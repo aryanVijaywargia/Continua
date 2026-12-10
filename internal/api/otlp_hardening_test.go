@@ -477,7 +477,7 @@ func TestOTLPTraces_ResponsesUseTheRequestEncoding(t *testing.T) {
 			http.StatusOK, proto.Unmarshal},
 		{"protobuf error", OTLPTracesContentType, []byte("not an OTLP export"), http.StatusBadRequest, proto.Unmarshal},
 		{"json success", OTLPTracesJSONContentType, []byte(jsonExport), http.StatusOK, protojson.Unmarshal},
-		{"json error", OTLPTracesJSONContentType, []byte(`{}`), http.StatusBadRequest, protojson.Unmarshal},
+		{"json error", OTLPTracesJSONContentType, []byte(`{"resourceSpans":"not a list"}`), http.StatusBadRequest, protojson.Unmarshal},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -719,9 +719,9 @@ func TestNormalizeOrdersTracesDeterministically(t *testing.T) {
 		return export
 	}
 
-	forward, err := otlp.Normalize(build(traceA, traceB), "batch-forward")
+	forward, _, err := otlp.Normalize(build(traceA, traceB), "batch-forward")
 	require.NoError(t, err)
-	reverse, err := otlp.Normalize(build(traceB, traceA), "batch-reverse")
+	reverse, _, err := otlp.Normalize(build(traceB, traceA), "batch-reverse")
 	require.NoError(t, err)
 
 	forwardIDs := make([]string, 0, len(forward.Traces))

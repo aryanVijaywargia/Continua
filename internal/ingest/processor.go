@@ -243,6 +243,9 @@ func (p *Processor) validateBatch(req *IngestRequest) []string {
 		if span.StartTime.IsZero() {
 			errs = append(errs, fmt.Sprintf("span[%d] missing required field: start_time", i))
 		}
+		if span.EndTime != nil && span.EndTime.Before(span.StartTime) {
+			errs = append(errs, fmt.Sprintf("span[%d] end_time is before start_time", i))
+		}
 		if span.TotalTokens != nil && span.PromptTokens == nil && span.CompletionTokens == nil {
 			errs = append(errs, fmt.Sprintf(
 				"span[%d] unsupported token format: total_tokens without prompt_tokens/completion_tokens",
@@ -369,8 +372,10 @@ func (p *Processor) upsertTrace(
 	trace, err := tx.UpsertTrace(ctx, &platform.UpsertTraceParams{
 		ProjectID:      projectID,
 		SessionID:      sessionID,
+		KeepSession:    input.KeepSession,
 		TraceID:        input.TraceID,
 		Name:           input.Name,
+		NameIsFallback: input.NameIsFallback,
 		UserID:         input.UserID,
 		Tags:           input.Tags,
 		Environment:    input.Environment,

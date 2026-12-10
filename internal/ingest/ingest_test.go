@@ -112,6 +112,32 @@ func TestIngest_RejectsTotalTokensOnlySpan(t *testing.T) {
 	assert.Contains(t, vErr.Errors[0], "unsupported token format")
 }
 
+// A span that ends before it starts used to be stored as completed with a negative
+// duration (#387).
+func TestIngest_RejectsSpanThatEndsBeforeItStarts(t *testing.T) {
+	svc := newTestService(nil)
+
+	start := time.Now()
+	end := start.Add(-time.Second)
+	resp, err := svc.Ingest(context.Background(), uuid.New(), &ingest.IngestRequest{
+		BatchKey: "batch-1",
+		Spans: []ingest.SpanInput{
+			{
+				TraceID:   "trace-1",
+				SpanID:    "span-1",
+				Name:      "span",
+				StartTime: start,
+				EndTime:   &end,
+			},
+		},
+	})
+
+	require.Nil(t, resp)
+	var vErr *ingest.ValidationError
+	require.ErrorAs(t, err, &vErr)
+	assert.Contains(t, vErr.Errors, "span[0] end_time is before start_time")
+}
+
 func TestIngest_RejectsSyntheticTimelineEventTypes(t *testing.T) {
 	svc := newTestService(nil)
 

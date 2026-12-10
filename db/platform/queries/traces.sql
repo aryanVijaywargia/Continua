@@ -164,8 +164,18 @@ INSERT INTO traces (
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (project_id, trace_id) DO UPDATE SET
-    session_id = COALESCE(EXCLUDED.session_id, traces.session_id),
-    name = COALESCE(EXCLUDED.name, traces.name),
+    -- A record that keeps the session (OTLP: spans in different exports can disagree)
+    -- only files a trace that has no session yet. Moving the trace used to leave the
+    -- first session listing nothing.
+    session_id = CASE
+        WHEN sqlc.arg(keep_session)::boolean THEN COALESCE(traces.session_id, EXCLUDED.session_id)
+        ELSE COALESCE(EXCLUDED.session_id, traces.session_id)
+    END,
+    -- A fallback name only fills a trace with no name; any other name replaces it.
+    name = CASE
+        WHEN sqlc.arg(name_is_fallback)::boolean THEN COALESCE(traces.name, EXCLUDED.name)
+        ELSE COALESCE(EXCLUDED.name, traces.name)
+    END,
     user_id = COALESCE(EXCLUDED.user_id, traces.user_id),
     tags = CASE WHEN EXCLUDED.tags IS NOT NULL AND array_length(EXCLUDED.tags, 1) > 0 THEN EXCLUDED.tags ELSE traces.tags END,
     environment = COALESCE(EXCLUDED.environment, traces.environment),

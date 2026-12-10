@@ -76,6 +76,26 @@ span IDs), `gzip` request encoding is supported, and the responses the OTLP hand
 itself writes - the `200` and its own errors - use the request's encoding. Those errors
 are a `google.rpc.Status`, not the JSON `Error` shape the rest of the API uses.
 
+An export maps onto Continua like this:
+
+- A span that cannot be stored (no start time, an end before its start, a malformed ID,
+  a NUL byte) is dropped. The `200` response counts it in `partialSuccess.rejectedSpans`
+  and gives the first reason in `errorMessage`. The export fails with `400` only when
+  every span in it is dropped. An export with no spans returns `200`. An empty span name
+  is stored as `(unnamed)`.
+- A trace starts at its earliest span. Its root span, the span without a parent, settles
+  it: the trace takes the root's end time, and `failed` for an `ERROR` status or
+  `completed` otherwise. Spans exported later never reopen it, and a trace whose root
+  never reaches Continua stays running.
+- The trace name is `gen_ai.workflow.name`, else the root span's name. Until one of those
+  arrives, the trace takes the name of its earliest span.
+- `session.id`, a string or an integer on the span or its resource, files the trace under
+  a session. A span attribute beats a resource attribute, and the first session a trace
+  is filed under keeps it.
+- Span events become timeline events. An `exception` event, which `record_exception`
+  writes, becomes an error-level `exception` event that keeps `exception.stacktrace` in its
+  payload. Span kind and links are kept in the span's `metadata.otel`.
+
 `401` and the preview-gate `404` are the exceptions: they never reach the handler.
 Shared auth and route-gate middleware answer them ahead of it, so they keep the
 platform's standard shapes - a JSON `Error` body for `401`, the router's plain-text not
