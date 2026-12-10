@@ -3,67 +3,417 @@
     {
       "resource": {
         "attributes": [
-          {"key": "service.name", "value": {"stringValue": "weather-agent"}}
+          {
+            "key": "telemetry.sdk.language",
+            "value": {
+              "stringValue": "python"
+            }
+          },
+          {
+            "key": "telemetry.sdk.name",
+            "value": {
+              "stringValue": "opentelemetry"
+            }
+          },
+          {
+            "key": "telemetry.sdk.version",
+            "value": {
+              "stringValue": "1.45.2"
+            }
+          },
+          {
+            "key": "service.instance.id",
+            "value": {
+              "stringValue": "d95cb794-d05f-472f-b0d5-b27555840a5b"
+            }
+          },
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "weather-agent"
+            }
+          }
         ]
       },
       "scopeSpans": [
         {
-          "scope": {"name": "gcp.vertex.agent", "version": "2.16.1"},
+          "scope": {
+            "name": "gcp.vertex.agent",
+            "version": "2.16.1"
+          },
           "spans": [
             {
-              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
-              "spanId": "a3ce929d0e0e4736",
-              "name": "invoke_agent weather_agent",
+              "traceId": "fb2fb0f329a7f38ab21dec3e1be5fbe9",
+              "spanId": "b82908b810503ae2",
+              "parentSpanId": "b9482f538c588954",
+              "name": "generate_content openai/gpt-4o-mini",
               "kind": 1,
-              "startTimeUnixNano": "1796896800000000000",
-              "endTimeUnixNano": "1796896803000000000",
+              "startTimeUnixNano": "1796942869514816000",
+              "endTimeUnixNano": "1796942874344971000",
               "attributes": [
-                {"key": "gen_ai.operation.name", "value": {"stringValue": "invoke_agent"}},
-                {"key": "gen_ai.agent.description", "value": {"stringValue": "Answers weather questions."}},
-                {"key": "gen_ai.agent.name", "value": {"stringValue": "weather_agent"}},
-                {"key": "gen_ai.conversation.id", "value": {"stringValue": "5f1c0a52-9b8e-4d0e-a3c4-2f6d1e7b9a10"}}
-              ]
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "generate_content"
+                  }
+                },
+                {
+                  "key": "gen_ai.request.model",
+                  "value": {
+                    "stringValue": "openai/gpt-4o-mini"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "weather_agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.conversation.id",
+                  "value": {
+                    "stringValue": "98146014-0a2c-40b2-856c-89e4b824285b"
+                  }
+                },
+                {
+                  "key": "gcp.vertex.agent.event_id",
+                  "value": {
+                    "stringValue": "fcb4810c-24bb-44d9-acee-2e101828257b"
+                  }
+                },
+                {
+                  "key": "gcp.vertex.agent.invocation_id",
+                  "value": {
+                    "stringValue": "e-bb36ba64-98cb-4652-8847-881b3f9fd804"
+                  }
+                },
+                {
+                  "key": "gen_ai.provider.name",
+                  "value": {
+                    "stringValue": "openai"
+                  }
+                },
+                {
+                  "key": "gen_ai.response.finish_reasons",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "stop"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "gen_ai.response.model",
+                  "value": {
+                    "stringValue": "gpt-4o-mini-2024-07-18"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.input_tokens",
+                  "value": {
+                    "intValue": "82"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.output_tokens",
+                  "value": {
+                    "intValue": "15"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.cache_read.input_tokens",
+                  "value": {
+                    "intValue": "0"
+                  }
+                },
+                {
+                  "key": "gen_ai.input.messages",
+                  "value": {
+                    "stringValue": "[{\"role\":\"user\",\"parts\":[{\"content\":\"What is the weather in Paris?\",\"type\":\"text\"}]}]"
+                  }
+                },
+                {
+                  "key": "gen_ai.system_instructions",
+                  "value": {
+                    "stringValue": "[{\"content\":\"Use the get_weather tool to answer weather questions.\\n\\nYou are an agent. Your internal name is \\\"weather_agent\\\". The description about you is \\\"Answers questions about the weather.\\\".\",\"type\":\"text\"}]"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.definitions",
+                  "value": {
+                    "stringValue": "[{\"name\":\"get_weather\",\"description\":\"Returns the current weather report for a city.\",\"parameters\":{\"properties\":{\"city\":{\"title\":\"City\",\"type\":\"string\"}},\"required\":[\"city\"],\"title\":\"get_weatherParams\",\"type\":\"object\"},\"type\":\"function\"}]"
+                  }
+                },
+                {
+                  "key": "gen_ai.output.messages",
+                  "value": {
+                    "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"id\":\"call_Qx8f2mJbT1sV0aZcK4nR\",\"name\":\"get_weather\",\"arguments\":{\"city\":\"Paris\"},\"type\":\"tool_call\"}],\"finish_reason\":\"stop\"}]"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 256
             },
             {
-              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
-              "spanId": "6e0c63257de34c92",
-              "parentSpanId": "a3ce929d0e0e4736",
-              "name": "generate_content gemini-2.5-flash",
-              "kind": 1,
-              "startTimeUnixNano": "1796896800100000000",
-              "endTimeUnixNano": "1796896801500000000",
-              "attributes": [
-                {"key": "gen_ai.operation.name", "value": {"stringValue": "generate_content"}},
-                {"key": "gen_ai.request.model", "value": {"stringValue": "gemini-2.5-flash"}},
-                {"key": "gen_ai.system", "value": {"stringValue": "gemini"}},
-                {"key": "gen_ai.provider.name", "value": {"stringValue": "gcp.gemini"}},
-                {"key": "gen_ai.response.model", "value": {"stringValue": "gemini-2.5-flash"}},
-                {"key": "gen_ai.response.finish_reasons", "value": {"arrayValue": {"values": [{"stringValue": "stop"}]}}},
-                {"key": "gen_ai.usage.input_tokens", "value": {"intValue": "112"}},
-                {"key": "gen_ai.usage.output_tokens", "value": {"intValue": "21"}}
-              ]
-            },
-            {
-              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
-              "spanId": "1f2e3d4c5b6a7980",
-              "parentSpanId": "a3ce929d0e0e4736",
+              "traceId": "fb2fb0f329a7f38ab21dec3e1be5fbe9",
+              "spanId": "149e63316a4e83f3",
+              "parentSpanId": "b9482f538c588954",
               "name": "execute_tool get_weather",
               "kind": 1,
-              "startTimeUnixNano": "1796896801600000000",
-              "endTimeUnixNano": "1796896801700000000",
+              "startTimeUnixNano": "1796942874349854000",
+              "endTimeUnixNano": "1796942874350804000",
               "attributes": [
-                {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
-                {"key": "gen_ai.tool.description", "value": {"stringValue": "Return the current weather for a city."}},
-                {"key": "gen_ai.tool.name", "value": {"stringValue": "get_weather"}},
-                {"key": "gen_ai.tool.type", "value": {"stringValue": "FunctionTool"}},
-                {"key": "gen_ai.agent.name", "value": {"stringValue": "weather_agent"}},
-                {"key": "gen_ai.tool.call.id", "value": {"stringValue": "adk-6c1d2f0e-8a4b-4f5e-9c7d-3b2a1e0f9d8c"}},
-                {"key": "gcp.vertex.agent.event_id", "value": {"stringValue": "9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"}},
-                {"key": "gen_ai.tool.call.arguments", "value": {"stringValue": "{\"city\": \"Paris\"}"}},
-                {"key": "gen_ai.tool.call.result", "value": {"stringValue": "{\"status\": \"success\", \"report\": \"Sunny, 22 C\"}"}}
-              ]
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "execute_tool"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.description",
+                  "value": {
+                    "stringValue": "Returns the current weather report for a city."
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.name",
+                  "value": {
+                    "stringValue": "get_weather"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.type",
+                  "value": {
+                    "stringValue": "FunctionTool"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "weather_agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.call.id",
+                  "value": {
+                    "stringValue": "call_Qx8f2mJbT1sV0aZcK4nR"
+                  }
+                },
+                {
+                  "key": "gcp.vertex.agent.event_id",
+                  "value": {
+                    "stringValue": "e4491a71-2c58-43c4-bcc3-7fb6c6711cd1"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.call.arguments",
+                  "value": {
+                    "stringValue": "{\"city\": \"Paris\"}"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.call.result",
+                  "value": {
+                    "stringValue": "{\"status\": \"success\", \"report\": \"Sunny, 22 C in Paris\"}"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 256
+            },
+            {
+              "traceId": "fb2fb0f329a7f38ab21dec3e1be5fbe9",
+              "spanId": "f3d88678208c88cf",
+              "parentSpanId": "b9482f538c588954",
+              "name": "generate_content openai/gpt-4o-mini",
+              "kind": 1,
+              "startTimeUnixNano": "1796942874352230000",
+              "endTimeUnixNano": "1796942874356414000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "generate_content"
+                  }
+                },
+                {
+                  "key": "gen_ai.request.model",
+                  "value": {
+                    "stringValue": "openai/gpt-4o-mini"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "weather_agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.conversation.id",
+                  "value": {
+                    "stringValue": "98146014-0a2c-40b2-856c-89e4b824285b"
+                  }
+                },
+                {
+                  "key": "gcp.vertex.agent.event_id",
+                  "value": {
+                    "stringValue": "b073143a-b36b-43ad-9305-58564d9279c6"
+                  }
+                },
+                {
+                  "key": "gcp.vertex.agent.invocation_id",
+                  "value": {
+                    "stringValue": "e-bb36ba64-98cb-4652-8847-881b3f9fd804"
+                  }
+                },
+                {
+                  "key": "gen_ai.provider.name",
+                  "value": {
+                    "stringValue": "openai"
+                  }
+                },
+                {
+                  "key": "gen_ai.response.finish_reasons",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "stop"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "gen_ai.response.model",
+                  "value": {
+                    "stringValue": "gpt-4o-mini-2024-07-18"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.input_tokens",
+                  "value": {
+                    "intValue": "104"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.output_tokens",
+                  "value": {
+                    "intValue": "11"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.cache_read.input_tokens",
+                  "value": {
+                    "intValue": "0"
+                  }
+                },
+                {
+                  "key": "gen_ai.input.messages",
+                  "value": {
+                    "stringValue": "[{\"role\":\"user\",\"parts\":[{\"content\":\"What is the weather in Paris?\",\"type\":\"text\"}]},{\"role\":\"assistant\",\"parts\":[{\"id\":\"call_Qx8f2mJbT1sV0aZcK4nR\",\"name\":\"get_weather\",\"arguments\":{\"city\":\"Paris\"},\"type\":\"tool_call\"}]},{\"role\":\"user\",\"parts\":[{\"id\":\"call_Qx8f2mJbT1sV0aZcK4nR\",\"response\":{\"status\":\"success\",\"report\":\"Sunny, 22 C in Paris\"},\"type\":\"tool_call_response\"}]}]"
+                  }
+                },
+                {
+                  "key": "gen_ai.system_instructions",
+                  "value": {
+                    "stringValue": "[{\"content\":\"Use the get_weather tool to answer weather questions.\\n\\nYou are an agent. Your internal name is \\\"weather_agent\\\". The description about you is \\\"Answers questions about the weather.\\\".\",\"type\":\"text\"}]"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.definitions",
+                  "value": {
+                    "stringValue": "[{\"name\":\"get_weather\",\"description\":\"Returns the current weather report for a city.\",\"parameters\":{\"properties\":{\"city\":{\"title\":\"City\",\"type\":\"string\"}},\"required\":[\"city\"],\"title\":\"get_weatherParams\",\"type\":\"object\"},\"type\":\"function\"}]"
+                  }
+                },
+                {
+                  "key": "gen_ai.output.messages",
+                  "value": {
+                    "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"content\":\"It is sunny and 22 C in Paris.\",\"type\":\"text\"}],\"finish_reason\":\"stop\"}]"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 256
+            },
+            {
+              "traceId": "fb2fb0f329a7f38ab21dec3e1be5fbe9",
+              "spanId": "b9482f538c588954",
+              "parentSpanId": "ed88832a2b63a5a9",
+              "name": "invoke_agent weather_agent",
+              "kind": 1,
+              "startTimeUnixNano": "1796942869451051000",
+              "endTimeUnixNano": "1796942874357837000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "invoke_agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.description",
+                  "value": {
+                    "stringValue": "Answers questions about the weather."
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "weather_agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.conversation.id",
+                  "value": {
+                    "stringValue": "98146014-0a2c-40b2-856c-89e4b824285b"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 256
+            },
+            {
+              "traceId": "fb2fb0f329a7f38ab21dec3e1be5fbe9",
+              "spanId": "ed88832a2b63a5a9",
+              "name": "invoke_workflow weather_agent",
+              "kind": 1,
+              "startTimeUnixNano": "1796942869443239000",
+              "endTimeUnixNano": "1796942874358706000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "invoke_workflow"
+                  }
+                },
+                {
+                  "key": "gen_ai.conversation.id",
+                  "value": {
+                    "stringValue": "98146014-0a2c-40b2-856c-89e4b824285b"
+                  }
+                },
+                {
+                  "key": "gen_ai.workflow.name",
+                  "value": {
+                    "stringValue": "weather_agent"
+                  }
+                },
+                {
+                  "key": "gcp.vertex.agent.invocation_id",
+                  "value": {
+                    "stringValue": "e-bb36ba64-98cb-4652-8847-881b3f9fd804"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 256
             }
-          ]
+          ],
+          "schemaUrl": "https://opentelemetry.io/schemas/1.36.0"
         }
       ]
     }

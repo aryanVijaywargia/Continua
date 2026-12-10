@@ -345,7 +345,13 @@ func (t *traceContext) observe(attrs, resourceAttrs map[string]any) {
 //     else session.id, else gen_ai.conversation.id. A trace already filed under a
 //     session stays there.
 func (t *traceContext) traceInput() (ingest.TraceInput, error) {
-	sessionID := cmp.Or(t.native.sessionID, t.standard.sessionID, t.conversationID)
+	// A GenAI conversation id is only a fallback session, so one over the limit files no
+	// session instead of rejecting the trace.
+	conversationID := t.conversationID
+	if len(conversationID) > maxIdentityBytes {
+		conversationID = ""
+	}
+	sessionID := cmp.Or(t.native.sessionID, t.standard.sessionID, conversationID)
 	userID := cmp.Or(t.native.userID, t.standard.userID)
 	userName := cmp.Or(t.native.userName, t.standard.userName)
 
@@ -455,8 +461,7 @@ func normalizeSpan(
 	input, output := inputSource.take(attrs, events), outputSource.take(attrs, events)
 	model := cmp.Or(stringAttr(attrs, attrGenAIResponseModel), stringAttr(attrs, attrGenAIRequestModel), stringAttr(attrs, attrOIModel))
 	provider := cmp.Or(stringAttr(attrs, attrGenAIProvider), stringAttr(attrs, attrGenAISystem), stringAttr(attrs, attrOIProvider))
-	promptTokens := int64Attr(attrs, attrGenAIInputTokens, attrGenAIPromptTokens, attrOIPromptTokens)
-	completionTokens := int64Attr(attrs, attrGenAIOutputTokens, attrGenAICompletionTokens, attrOICompletionTokens)
+	promptTokens, completionTokens, totalTokens := tokenUsage(attrs)
 
 	return ingest.SpanInput{
 		TraceID:          traceIDHex,
@@ -474,7 +479,7 @@ func normalizeSpan(
 		Provider:         nonEmptyPtr(provider),
 		PromptTokens:     promptTokens,
 		CompletionTokens: completionTokens,
-		TotalTokens:      totalTokens(attrs, promptTokens, completionTokens),
+		TotalTokens:      totalTokens,
 		Metadata:         spanMetadata(otel, attrs),
 	}, events, nil
 }

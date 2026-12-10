@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -808,44 +809,56 @@ func TestOTLPTraces_GenAISpansShowModelTokensAndPayloads(t *testing.T) {
 	traceIDHex := newTraceIDHex()
 	agentID, chatID, largeID := newSpanIDHex(), newSpanIDHex(), newSpanIDHex()
 	largeInput := `{"messages":[{"role":"user","content":"` + strings.Repeat("a", truncation.DefaultMaxBytes) + `"}]}`
-	body := encodeOTLPExport(t, otlpExportFixture{
-		TraceIDHex: traceIDHex,
-		Spans: []otlpSpanFixture{
-			{
-				Name:       "invoke_agent planner",
-				SpanIDHex:  agentID,
-				Attributes: map[string]any{"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "planner"},
+	// Two counts near the int64 maximum overflowed the rollup's bigint SUM; they are not counts.
+	outOfRange := func() otlpSpanFixture {
+		return otlpSpanFixture{
+			Name:        "chat with out-of-range counts",
+			SpanIDHex:   newSpanIDHex(),
+			ParentIDHex: agentID,
+			Attributes: map[string]any{
+				"gen_ai.operation.name":      "chat",
+				"gen_ai.usage.input_tokens":  int64(math.MaxInt64),
+				"gen_ai.usage.output_tokens": int64(math.MaxInt64),
 			},
-			{
-				Name:        "chat gpt-4o-mini",
-				SpanIDHex:   chatID,
-				ParentIDHex: agentID,
-				Attributes: map[string]any{
-					"gen_ai.operation.name":      "chat",
-					"gen_ai.provider.name":       "openai",
-					"gen_ai.request.model":       "gpt-4o-mini",
-					"gen_ai.response.model":      "gpt-4o-mini-2024-07-18",
-					"gen_ai.usage.input_tokens":  int64(24),
-					"gen_ai.usage.output_tokens": int64(18),
-					"gen_ai.input.messages":      `[{"role":"user","parts":[{"type":"text","content":"Tell me a joke"}]}]`,
-					"gen_ai.output.messages":     `[{"role":"assistant","parts":[{"type":"text","content":"No."}]}]`,
-				},
-			},
-			{
-				Name:        "ChatOpenAI",
-				SpanIDHex:   largeID,
-				ParentIDHex: agentID,
-				Attributes: map[string]any{
-					"openinference.span.kind":    "LLM",
-					"llm.model_name":             "gpt-4o",
-					"llm.token_count.prompt":     int64(100),
-					"llm.token_count.completion": int64(7),
-					"input.value":                largeInput,
-					"input.mime_type":            "application/json",
-				},
+		}
+	}
+	body := encodeOTLPExport(t, otlpExportFixture{TraceIDHex: traceIDHex, Spans: []otlpSpanFixture{
+		{
+			Name:       "invoke_agent planner",
+			SpanIDHex:  agentID,
+			Attributes: map[string]any{"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "planner"},
+		},
+		{
+			Name:        "chat gpt-4o-mini",
+			SpanIDHex:   chatID,
+			ParentIDHex: agentID,
+			Attributes: map[string]any{
+				"gen_ai.operation.name":      "chat",
+				"gen_ai.provider.name":       "openai",
+				"gen_ai.request.model":       "gpt-4o-mini",
+				"gen_ai.response.model":      "gpt-4o-mini-2024-07-18",
+				"gen_ai.usage.input_tokens":  int64(24),
+				"gen_ai.usage.output_tokens": int64(18),
+				"gen_ai.input.messages":      `[{"role":"user","parts":[{"type":"text","content":"Tell me a joke"}]}]`,
+				"gen_ai.output.messages":     `[{"role":"assistant","parts":[{"type":"text","content":"No."}]}]`,
 			},
 		},
-	})
+		{
+			Name:        "ChatOpenAI",
+			SpanIDHex:   largeID,
+			ParentIDHex: agentID,
+			Attributes: map[string]any{
+				"openinference.span.kind":    "LLM",
+				"llm.model_name":             "gpt-4o",
+				"llm.token_count.prompt":     int64(100),
+				"llm.token_count.completion": int64(7),
+				"input.value":                largeInput,
+				"input.mime_type":            "application/json",
+			},
+		},
+		outOfRange(),
+		outOfRange(),
+	}})
 	rec := invokeOTLPTraces(t, server, projectID, body)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
@@ -854,7 +867,7 @@ func TestOTLPTraces_GenAISpansShowModelTokensAndPayloads(t *testing.T) {
 	for _, span := range decodeJSONBody[SpanList](t, invokeListSpansByTrace(t, server, projectID, trace.ID)).Spans {
 		spans[span.SpanId] = span
 	}
-	require.Len(t, spans, 3)
+	require.Len(t, spans, 5)
 
 	assert.Equal(t, SpanKindAGENT, spans[agentID].Kind)
 	chat := spans[chatID]

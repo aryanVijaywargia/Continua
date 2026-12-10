@@ -65,18 +65,25 @@ const (
 
 const mimeTypeJSON = "application/json"
 
+// maxTokenCount caps one span's token count. The trace rollup sums its spans' counts into
+// a bigint, and two counts near the int64 maximum overflow it. No model call comes near
+// the cap.
+const maxTokenCount = 1_000_000_000_000
+
 // spanTypeByGenAIOperation maps the gen_ai.operation.name values of an inference,
 // embeddings, retrieval, agent, workflow, or tool operation onto Continua span types. A
 // workflow is an orchestration step, Continua's chain, rather than an agent.
 var spanTypeByGenAIOperation = map[string]string{
-	"chat":             "llm",
-	"generate_content": "llm",
-	"text_completion":  "llm",
-	"embeddings":       "embedding",
-	"retrieval":        "retrieval",
-	"invoke_agent":     "agent",
-	"invoke_workflow":  "chain",
-	"execute_tool":     "tool",
+	"chat":               "llm",
+	"generate_content":   "llm",
+	"text_completion":    "llm",
+	"realtime_inference": "llm",
+	"embeddings":         "embedding",
+	"retrieval":          "retrieval",
+	"create_agent":       "agent",
+	"invoke_agent":       "agent",
+	"invoke_workflow":    "chain",
+	"execute_tool":       "tool",
 }
 
 // payloadSource lists where a span's input or output comes from, in precedence order:
@@ -100,29 +107,38 @@ var (
 	}
 )
 
-// take returns the payload and deletes the attribute it came from: the payload moves to
-// the span's input or output, where the normal truncation applies, instead of being
-// stored twice. A content event stays a span event.
+// take returns the payload with the highest precedence and deletes every payload
+// attribute: the winner moves to the span's input or output, where the normal truncation
+// applies, and a loser, usually the same content from another convention, is dropped. A
+// content event stays a span event, attribute included, so its payload is a copy.
 func (s *payloadSource) take(attrs map[string]any, events []ingest.EventInput) any {
+	var payload any
 	for _, key := range s.genAI {
 		if value := attrs[key]; isPayload(value) {
 			delete(attrs, key)
-			return decodeJSONText(value)
+			if payload == nil {
+				payload = decodeJSONText(value)
+			}
 		}
 	}
-	for _, event := range events {
-		if event.Message != nil && *event.Message == s.event && isPayload(event.Payload[s.eventAttr]) {
-			return decodeJSONText(event.Payload[s.eventAttr])
+	if payload == nil {
+		for _, event := range events {
+			if event.Message != nil && *event.Message == s.event && isPayload(event.Payload[s.eventAttr]) {
+				payload = decodeJSONText(event.Payload[s.eventAttr])
+				break
+			}
 		}
 	}
 	if value := attrs[s.value]; isPayload(value) {
 		delete(attrs, s.value)
-		if stringAttr(attrs, s.mimeType) == mimeTypeJSON {
-			return decodeJSONText(value)
+		if payload == nil {
+			payload = value
+			if stringAttr(attrs, s.mimeType) == mimeTypeJSON {
+				payload = decodeJSONText(value)
+			}
 		}
-		return value
 	}
-	return nil
+	return payload
 }
 
 func isPayload(value any) bool {
@@ -131,17 +147,17 @@ func isPayload(value any) bool {
 
 // decodeJSONText decodes a payload sent as JSON text: a GenAI content attribute from an
 // exporter older than v0.1.0, which made them structured values, or an OpenInference
-// value whose mime type is JSON. Anything but a JSON object or array stays as it was
+// value whose mime type is JSON. Anything but one JSON object or array stays as it was
 // sent, and so does JSON that escapes a NUL character, which Postgres cannot store.
 func decodeJSONText(value any) any {
 	text, ok := value.(string)
-	if !ok || strings.Contains(text, `\u0000`) || !json.Valid([]byte(text)) {
+	if !ok || strings.Contains(text, `\u0000`) {
 		return value
 	}
 	decoder := json.NewDecoder(strings.NewReader(text))
 	decoder.UseNumber()
 	var decoded any
-	if err := decoder.Decode(&decoded); err != nil {
+	if decoder.Decode(&decoded) != nil || strings.Trim(text[decoder.InputOffset():], " \t\r\n") != "" {
 		return value
 	}
 	switch decoded.(type) {
@@ -152,32 +168,42 @@ func decodeJSONText(value any) any {
 	}
 }
 
-// int64Attr reads the first of keys that holds an integer; any other type reads as absent.
-func int64Attr(attrs map[string]any, keys ...string) *int64 {
+// tokenUsage returns a span's input, output, and total token counts, all from one family:
+// GenAI when it sends either count, else OpenInference. llm.token_count.total counts the
+// OpenInference tokens only, so GenAI counts are totalled by adding them. Native ingest
+// rejects a total without either count, so a span with neither gets no total.
+func tokenUsage(attrs map[string]any) (input, output, total *int64) {
+	input = tokenCount(attrs, attrGenAIInputTokens, attrGenAIPromptTokens)
+	output = tokenCount(attrs, attrGenAIOutputTokens, attrGenAICompletionTokens)
+	if input == nil && output == nil {
+		input = tokenCount(attrs, attrOIPromptTokens)
+		output = tokenCount(attrs, attrOICompletionTokens)
+		total = tokenCount(attrs, attrOITotalTokens)
+	}
+	if input == nil && output == nil {
+		return nil, nil, nil
+	}
+	if total == nil {
+		var sum int64 // each count is at most maxTokenCount, so the sum cannot overflow
+		for _, count := range []*int64{input, output} {
+			if count != nil {
+				sum += *count
+			}
+		}
+		total = &sum
+	}
+	return input, output, total
+}
+
+// tokenCount reads the first of keys that holds an integer from 0 to maxTokenCount. Any
+// other value or type reads as absent; the attribute stays in metadata either way.
+func tokenCount(attrs map[string]any, keys ...string) *int64 {
 	for _, key := range keys {
-		if value, ok := attrs[key].(int64); ok {
+		if value, ok := attrs[key].(int64); ok && value >= 0 && value <= maxTokenCount {
 			return &value
 		}
 	}
 	return nil
-}
-
-// totalTokens is llm.token_count.total, else the input plus the output count. Native
-// ingest rejects a total without either count, so a span with neither gets no total.
-func totalTokens(attrs map[string]any, input, output *int64) *int64 {
-	if input == nil && output == nil {
-		return nil
-	}
-	if total := int64Attr(attrs, attrOITotalTokens); total != nil {
-		return total
-	}
-	var sum int64
-	for _, count := range []*int64{input, output} {
-		if count != nil {
-			sum += *count
-		}
-	}
-	return &sum
 }
 
 // spanMetadata is the raw otel envelope plus the agent and tool identity.
