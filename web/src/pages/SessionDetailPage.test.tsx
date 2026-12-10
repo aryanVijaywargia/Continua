@@ -527,6 +527,49 @@ describe('SessionDetailPage', () => {
     );
   });
 
+  it('refreshes the newest trace of a long session when its running turn ends', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let finished = false;
+    const newestTrace = {
+      ...TRACE_ONE,
+      id: 'trace-newest',
+      started_at: '2026-03-15T12:00:00.000Z',
+    };
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionNarrative: () =>
+          jsonResponse({
+            ...TRUNCATED_SESSION_NARRATIVE,
+            summary: {
+              ...TRUNCATED_SESSION_NARRATIVE.summary,
+              running_trace_count: finished ? 0 : 1,
+            },
+          }),
+        list: (url) =>
+          jsonResponse({
+            traces:
+              url.searchParams.get('sort_dir') === 'desc'
+                ? [
+                    finished
+                      ? { ...newestTrace, status: 'COMPLETED', ended_at: '2026-03-15T12:00:04.000Z' }
+                      : { ...newestTrace, status: 'RUNNING', ended_at: undefined },
+                  ]
+                : [TRACE_ONE],
+            total: 150,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+    expect(await screen.findByText('Last turn running')).toBeInTheDocument();
+    finished = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(await screen.findByText('Last turn OK')).toBeInTheDocument();
+  }, 10_000);
+
   it('preserves returnTo when navigating from the thread to trace detail', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(buildFetchHandler());

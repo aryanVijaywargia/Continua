@@ -211,19 +211,26 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
   const total = tracesQuery.data?.total ?? 0;
 
   // The narrative holds only the oldest traces of a long session; the newest
-  // trace gives the true last activity and last-turn status.
+  // trace gives the true last activity and last-turn status. The polled
+  // narrative counts move when a trace starts or ends, which refetches it.
   const latestTraceParams = {
     project_id: filters.project_id,
     session_id: sessionId,
     sort_by: 'started_at' as const,
     sort_dir: 'desc' as const,
-    limit: DEFAULT_PAGE_SIZE,
+    limit: 1,
   };
   const latestTraceQuery = useQuery({
-    queryKey: ['session-traces', sessionId, buildCanonicalQueryString(latestTraceParams)],
+    queryKey: [
+      'session-traces',
+      sessionId,
+      buildCanonicalQueryString(latestTraceParams),
+      narrativeQuery.data?.summary.total_trace_count,
+      narrativeQuery.data?.summary.running_trace_count,
+    ],
     queryFn: () => fetchTraces(latestTraceParams),
     enabled: narrativeTruncated,
-    refetchInterval: (narrativeQuery.data?.summary.running_trace_count ?? 0) > 0 ? 30_000 : false,
+    placeholderData: keepPreviousData,
   });
   const latestTrace = narrativeTruncated ? latestTraceQuery.data?.traces[0] : undefined;
 
