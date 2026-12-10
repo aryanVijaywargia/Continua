@@ -58,11 +58,47 @@ func (t *projectionTarget) traceRef() *publicprojection.TraceRef {
 }
 
 type terminalProjection struct {
-	RunStatus     enginedb.EngineRunLifecycleStatus
-	Result        json.RawMessage
-	ErrorCode     string
-	ErrorMessage  string
-	CleanupReason string
+	RunStatus    enginedb.EngineRunLifecycleStatus
+	Result       json.RawMessage
+	ErrorCode    string
+	ErrorMessage string
+	Cleanup      terminalCleanup
+}
+
+// terminalCleanup closes the work a run's terminal transition abandoned: the spans of
+// its cancelled activity tasks and the waits on its discarded timers. Every ending
+// cancels its open tasks and discards its open inbox items, completed and failed runs
+// too since #359.
+type terminalCleanup struct {
+	Resolution   string // resolution of the closed waits
+	ErrorCode    string // error_code in the output of a closed activity span
+	ErrorMessage string // status message of a closed activity span
+}
+
+// endedEarly builds the projection of a run that ended before its workflow code
+// returned (cancelled, continued as new, terminated). Its open activity spans close
+// with the run's own error code and message.
+func endedEarly(
+	status enginedb.EngineRunLifecycleStatus,
+	resolution, errorCode, errorMessage string,
+) *terminalProjection {
+	return &terminalProjection{
+		RunStatus:    status,
+		ErrorCode:    errorCode,
+		ErrorMessage: errorMessage,
+		Cleanup:      terminalCleanup{Resolution: resolution, ErrorCode: errorCode, ErrorMessage: errorMessage},
+	}
+}
+
+// finishedRunCleanup is the cleanup of a run that completed or failed. Only the run's
+// end cancelled its open tasks, so a closed activity says that, not the run's result
+// or error.
+func finishedRunCleanup(ending string) terminalCleanup {
+	return terminalCleanup{
+		Resolution:   "cancelled",
+		ErrorCode:    "cancelled",
+		ErrorMessage: "activity cancelled: workflow " + ending,
+	}
 }
 
 func New(store *enginestore.Store) *Projector {
@@ -144,40 +180,30 @@ func projectHistoryRow(
 		return projectTerminalHistoryRow(ctx, tx, writer, target, row, &terminalProjection{
 			RunStatus: enginedb.EngineRunLifecycleStatusCompleted,
 			Result:    publicjsonraw.Clone(typed.Result),
+			Cleanup:   finishedRunCleanup("completed"),
 		})
 	case *publichistory.WorkflowFailedPayload:
 		return projectTerminalHistoryRow(ctx, tx, writer, target, row, &terminalProjection{
 			RunStatus:    enginedb.EngineRunLifecycleStatusFailed,
 			ErrorCode:    typed.ErrorCode,
 			ErrorMessage: typed.ErrorMessage,
+			Cleanup:      finishedRunCleanup("failed"),
 		})
 	case *publichistory.WorkflowCancelledPayload:
-		return projectTerminalHistoryRow(ctx, tx, writer, target, row, &terminalProjection{
-			RunStatus:     enginedb.EngineRunLifecycleStatusCancelled,
-			ErrorCode:     "cancelled",
-			ErrorMessage:  "workflow cancelled",
-			CleanupReason: "cancelled",
-		})
+		return projectTerminalHistoryRow(ctx, tx, writer, target, row,
+			endedEarly(enginedb.EngineRunLifecycleStatusCancelled, "cancelled", "cancelled", "workflow cancelled"))
 	case *publichistory.WorkflowContinuedAsNewPayload:
-		return projectTerminalHistoryRow(ctx, tx, writer, target, row, &terminalProjection{
-			RunStatus:     enginedb.EngineRunLifecycleStatusContinuedAsNew,
-			ErrorCode:     "continued_as_new",
-			ErrorMessage:  "workflow continued as new",
-			CleanupReason: "continued_as_new",
-		})
+		return projectTerminalHistoryRow(ctx, tx, writer, target, row,
+			endedEarly(enginedb.EngineRunLifecycleStatusContinuedAsNew, "continued_as_new", "continued_as_new", "workflow continued as new"))
 	case *publichistory.WorkflowTerminatedPayload:
-		return projectTerminalHistoryRow(ctx, tx, writer, target, row, &terminalProjection{
-			RunStatus:     enginedb.EngineRunLifecycleStatusTerminated,
-			ErrorCode:     typed.ErrorCode,
-			ErrorMessage:  typed.ErrorMessage,
-			CleanupReason: "terminated",
-		})
+		return projectTerminalHistoryRow(ctx, tx, writer, target, row,
+			endedEarly(enginedb.EngineRunLifecycleStatusTerminated, "terminated", typed.ErrorCode, typed.ErrorMessage))
 	case *publichistory.ActivityScheduledPayload:
 		return projectActivityScheduled(ctx, writer, target, row, typed)
 	case *publichistory.ActivityCompletedPayload:
-		return projectActivityCompleted(ctx, writer, target, row, typed)
+		return projectActivityOutcome(ctx, writer, target, row, completedActivity(typed))
 	case *publichistory.ActivityFailedPayload:
-		return projectActivityFailed(ctx, writer, target, row, typed)
+		return projectActivityOutcome(ctx, writer, target, row, failedActivity(typed))
 	case *publichistory.TimerScheduledPayload:
 		return writer.EmitEvent(ctx, &publicprojection.Event{
 			ProjectID:  target.ProjectID,
@@ -215,6 +241,8 @@ func projectHistoryRow(
 	}
 }
 
+// projectTerminalHistoryRow writes a run's terminal history row: its event, the
+// trace's terminal summary, then the cleanup of the run's open activity spans and waits.
 func projectTerminalHistoryRow(
 	ctx context.Context,
 	tx *enginestore.Tx,
@@ -239,26 +267,26 @@ func projectTerminalHistoryRow(
 		return err
 	}
 
-	if projection.CleanupReason != "" {
-		if err := projectTerminalCleanup(ctx, tx, writer, target, row, projection); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return projectTerminalCleanup(ctx, tx, writer, target, row, &projection.Cleanup)
 }
 
+// projectTerminalCleanup closes the activity spans and waits that a run left open when
+// it ended. A task that ended without a history row gets its real result; a task the
+// ending cancelled, and a discarded timer, get the cleanup's resolution. Spans that are
+// already closed are skipped, so projecting the terminal row again changes nothing.
 func projectTerminalCleanup(
 	ctx context.Context,
 	tx *enginestore.Tx,
 	writer *publicprojection.Writer,
 	target *projectionTarget,
 	row *enginedb.EngineHistory,
-	projection *terminalProjection,
+	cleanup *terminalCleanup,
 ) error {
-	if projection == nil {
-		return errors.New("terminal projection is required")
+	endedActivities, err := tx.ListEndedActivityTasksByRun(ctx, target.RunID)
+	if err != nil {
+		return err
 	}
+
 	cancelledActivities, err := tx.ListCancelledActivityTasksByRun(ctx, target.RunID)
 	if err != nil {
 		return err
@@ -270,6 +298,16 @@ func projectTerminalCleanup(
 	}
 
 	sequence := row.SequenceNo*10 + 1
+	for i := range endedActivities {
+		closed, err := closeUnrecordedActivitySpan(ctx, writer, target, row, &endedActivities[i], sequence)
+		if err != nil {
+			return err
+		}
+		if closed {
+			sequence += 2
+		}
+	}
+
 	for i := range cancelledActivities {
 		task := cancelledActivities[i]
 		if err := writer.CloseTerminalActivitySpan(
@@ -278,8 +316,8 @@ func projectTerminalCleanup(
 			row.ID,
 			row.CreatedAt,
 			task.ActivityKey,
-			projection.ErrorCode,
-			projection.ErrorMessage,
+			cleanup.ErrorCode,
+			cleanup.ErrorMessage,
 		); err != nil {
 			return err
 		}
@@ -294,11 +332,11 @@ func projectTerminalCleanup(
 				"wait_kind":  "activity",
 				"phase":      "resolved",
 				"wait_id":    "activity:" + task.ActivityKey,
-				"resolution": projection.CleanupReason,
+				"resolution": cleanup.Resolution,
 			}),
 			HistoryID:  row.ID,
 			RunID:      target.RunID,
-			VariantKey: projection.CleanupReason + ":activity:" + task.ActivityKey,
+			VariantKey: cleanup.Resolution + ":activity:" + task.ActivityKey,
 		}); err != nil {
 			return err
 		}
@@ -323,11 +361,11 @@ func projectTerminalCleanup(
 				"wait_kind":  "timer",
 				"phase":      "resolved",
 				"wait_id":    "timer:" + timerPayload.TimerKey,
-				"resolution": projection.CleanupReason,
+				"resolution": cleanup.Resolution,
 			}),
 			HistoryID:  row.ID,
 			RunID:      target.RunID,
-			VariantKey: projection.CleanupReason + ":timer:" + timerPayload.TimerKey,
+			VariantKey: cleanup.Resolution + ":timer:" + timerPayload.TimerKey,
 		}); err != nil {
 			return err
 		}
@@ -335,6 +373,34 @@ func projectTerminalCleanup(
 	}
 
 	return nil
+}
+
+// closeUnrecordedActivitySpan closes the open span of a task that a worker completed or
+// failed after the run's last activation began, so no history row records its outcome
+// (#364). The span and its events show the task's stored result at its completion time
+// (the terminal row's time if the task has none). A span that an activity history row
+// already closed stays as it is, and so does a span that an earlier projection of this
+// terminal row closed.
+func closeUnrecordedActivitySpan(
+	ctx context.Context,
+	writer *publicprojection.Writer,
+	target *projectionTarget,
+	row *enginedb.EngineHistory,
+	task *enginedb.EngineActivityTask,
+	sequence int32,
+) (bool, error) {
+	endedAt := row.CreatedAt
+	if task.CompletedAt.Valid {
+		endedAt = task.CompletedAt.Time
+	}
+	outcome := endedActivity(task)
+	span := outcome.span
+	span.EndTime = &endedAt
+	closed, err := writer.CloseOpenActivitySpan(ctx, target.traceRef(), row.ID, &span)
+	if err != nil || !closed {
+		return false, err
+	}
+	return true, outcome.emitEvents(ctx, writer, target, row.ID, endedAt, sequence, ":activity:"+task.ActivityKey)
 }
 
 func projectActivityScheduled(
@@ -391,96 +457,92 @@ func projectActivityScheduled(
 	})
 }
 
-func projectActivityCompleted(
-	ctx context.Context,
-	writer *publicprojection.Writer,
-	target *projectionTarget,
-	row *enginedb.EngineHistory,
-	payload *publichistory.ActivityCompletedPayload,
-) error {
-	if err := writer.UpsertActivitySpan(ctx, target.traceRef(), &publicprojection.ActivitySpanUpdate{
-		ActivityKey:  payload.ActivityKey,
-		ActivityType: payload.ActivityType,
-		Status:       "completed",
-		EndTime:      &row.CreatedAt,
-		Output:       publicjsonraw.Clone(payload.Output),
-	}); err != nil {
-		return err
-	}
-
-	if err := writer.EmitEvent(ctx, &publicprojection.Event{
-		ProjectID: target.ProjectID,
-		TraceID:   target.TraceID,
-		SpanID:    rootSpanExternalID(target.RunID),
-		EventType: "decision",
-		EventTS:   row.CreatedAt,
-		Sequence:  row.SequenceNo*10 + 1,
-		Payload: mustMarshalMap(map[string]any{
-			"question": "activity:" + payload.ActivityKey + ":outcome",
-			"chosen":   "completed",
-		}),
-		HistoryID:  row.ID,
-		RunID:      target.RunID,
-		VariantKey: "activity_decision_completed",
-	}); err != nil {
-		return err
-	}
-
-	return writer.EmitEvent(ctx, &publicprojection.Event{
-		ProjectID: target.ProjectID,
-		TraceID:   target.TraceID,
-		SpanID:    rootSpanExternalID(target.RunID),
-		EventType: "wait",
-		EventTS:   row.CreatedAt,
-		Sequence:  row.SequenceNo*10 + 2,
-		Payload: mustMarshalMap(map[string]any{
-			"wait_kind":  "activity",
-			"phase":      "resolved",
-			"wait_id":    "activity:" + payload.ActivityKey,
-			"resolution": "completed",
-		}),
-		HistoryID:  row.ID,
-		RunID:      target.RunID,
-		VariantKey: "activity_wait_resolved_completed",
-	})
+// activityOutcome is how an activity task ended: the final state of its span (without
+// an end time) and the payload of its outcome decision event.
+type activityOutcome struct {
+	span     publicprojection.ActivitySpanUpdate
+	decision map[string]any
 }
 
-func projectActivityFailed(
-	ctx context.Context,
-	writer *publicprojection.Writer,
-	target *projectionTarget,
-	row *enginedb.EngineHistory,
-	payload *publichistory.ActivityFailedPayload,
-) error {
-	if err := writer.UpsertActivitySpan(ctx, target.traceRef(), &publicprojection.ActivitySpanUpdate{
-		ActivityKey:   payload.ActivityKey,
-		ActivityType:  payload.ActivityType,
-		Status:        "failed",
-		EndTime:       &row.CreatedAt,
-		StatusMessage: stringPtr(strings.TrimSpace(payload.ErrorMessage)),
-		Output: mustMarshalMap(map[string]any{
-			"error_code":    payload.ErrorCode,
-			"error_message": payload.ErrorMessage,
-		}),
-	}); err != nil {
-		return err
+// completedActivity is the outcome of an activity.completed history row.
+func completedActivity(payload *publichistory.ActivityCompletedPayload) *activityOutcome {
+	return &activityOutcome{
+		span: publicprojection.ActivitySpanUpdate{
+			ActivityKey:  payload.ActivityKey,
+			ActivityType: payload.ActivityType,
+			Status:       "completed",
+			Output:       publicjsonraw.Clone(payload.Output),
+		},
+		decision: map[string]any{
+			"question": "activity:" + payload.ActivityKey + ":outcome",
+			"chosen":   "completed",
+		},
 	}
+}
 
-	if err := writer.EmitEvent(ctx, &publicprojection.Event{
-		ProjectID: target.ProjectID,
-		TraceID:   target.TraceID,
-		SpanID:    rootSpanExternalID(target.RunID),
-		EventType: "decision",
-		EventTS:   row.CreatedAt,
-		Sequence:  row.SequenceNo*10 + 1,
-		Payload: mustMarshalMap(map[string]any{
+// failedActivity is the outcome of an activity.failed history row.
+func failedActivity(payload *publichistory.ActivityFailedPayload) *activityOutcome {
+	return &activityOutcome{
+		span: publicprojection.ActivitySpanUpdate{
+			ActivityKey:   payload.ActivityKey,
+			ActivityType:  payload.ActivityType,
+			Status:        "failed",
+			StatusMessage: stringPtr(strings.TrimSpace(payload.ErrorMessage)),
+			Output: mustMarshalMap(map[string]any{
+				"error_code":    payload.ErrorCode,
+				"error_message": payload.ErrorMessage,
+			}),
+		},
+		decision: map[string]any{
 			"question":  "activity:" + payload.ActivityKey + ":outcome",
 			"chosen":    "failed",
 			"reasoning": payload.ErrorMessage,
-		}),
-		HistoryID:  row.ID,
+		},
+	}
+}
+
+// endedActivity is the outcome a completed or failed task stores, built the way a
+// replay records it in history.
+func endedActivity(task *enginedb.EngineActivityTask) *activityOutcome {
+	if task.Status == enginedb.EngineActivityTaskStatusCompleted {
+		return completedActivity(&publichistory.ActivityCompletedPayload{
+			ActivityKey:  task.ActivityKey,
+			ActivityType: task.ActivityType,
+			Output:       task.Output,
+		})
+	}
+	return failedActivity(&publichistory.ActivityFailedPayload{
+		ActivityKey:  task.ActivityKey,
+		ActivityType: task.ActivityType,
+		ErrorCode:    stringValue(task.LastErrorCode),
+		ErrorMessage: stringValue(task.LastErrorMessage),
+	})
+}
+
+// emitEvents writes the outcome's decision event at sequence and its resolved activity
+// wait at sequence+1. variantSuffix keeps the keys of several outcomes that one history
+// row projects apart.
+func (o *activityOutcome) emitEvents(
+	ctx context.Context,
+	writer *publicprojection.Writer,
+	target *projectionTarget,
+	historyID int64,
+	at time.Time,
+	sequence int32,
+	variantSuffix string,
+) error {
+	status := o.span.Status
+	if err := writer.EmitEvent(ctx, &publicprojection.Event{
+		ProjectID:  target.ProjectID,
+		TraceID:    target.TraceID,
+		SpanID:     rootSpanExternalID(target.RunID),
+		EventType:  "decision",
+		EventTS:    at,
+		Sequence:   sequence,
+		Payload:    mustMarshalMap(o.decision),
+		HistoryID:  historyID,
 		RunID:      target.RunID,
-		VariantKey: "activity_decision_failed",
+		VariantKey: "activity_decision_" + status + variantSuffix,
 	}); err != nil {
 		return err
 	}
@@ -490,18 +552,34 @@ func projectActivityFailed(
 		TraceID:   target.TraceID,
 		SpanID:    rootSpanExternalID(target.RunID),
 		EventType: "wait",
-		EventTS:   row.CreatedAt,
-		Sequence:  row.SequenceNo*10 + 2,
+		EventTS:   at,
+		Sequence:  sequence + 1,
 		Payload: mustMarshalMap(map[string]any{
 			"wait_kind":  "activity",
 			"phase":      "resolved",
-			"wait_id":    "activity:" + payload.ActivityKey,
-			"resolution": "failed",
+			"wait_id":    "activity:" + o.span.ActivityKey,
+			"resolution": status,
 		}),
-		HistoryID:  row.ID,
+		HistoryID:  historyID,
 		RunID:      target.RunID,
-		VariantKey: "activity_wait_resolved_failed",
+		VariantKey: "activity_wait_resolved_" + status + variantSuffix,
 	})
+}
+
+// projectActivityOutcome projects the activity.completed or activity.failed history row.
+func projectActivityOutcome(
+	ctx context.Context,
+	writer *publicprojection.Writer,
+	target *projectionTarget,
+	row *enginedb.EngineHistory,
+	outcome *activityOutcome,
+) error {
+	span := outcome.span
+	span.EndTime = &row.CreatedAt
+	if err := writer.UpsertActivitySpan(ctx, target.traceRef(), &span); err != nil {
+		return err
+	}
+	return outcome.emitEvents(ctx, writer, target, row.ID, row.CreatedAt, row.SequenceNo*10+1, "")
 }
 
 func projectCustomHistoryEvent(
@@ -722,6 +800,13 @@ func stringPtr(value string) *string {
 		return nil
 	}
 	return &value
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 type pgtypeTimestamptz struct {

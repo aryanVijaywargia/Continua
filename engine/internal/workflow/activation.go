@@ -62,7 +62,7 @@ func (a *Activator) Activate(ctx context.Context, claimedRun *enginedb.EngineRun
 		_ = tx.Rollback(ctx)
 	}()
 
-	run, err := tx.GetRunForUpdate(ctx, claimedRun.ID)
+	run, err := lockRunAfterParent(ctx, tx, claimedRun.ID)
 	if err != nil {
 		return err
 	}
@@ -145,6 +145,57 @@ func (a *Activator) Activate(ctx context.Context, claimedRun *enginedb.EngineRun
 	return tx.Commit(ctx)
 }
 
+// lockRunAfterParent locks a run for its activation, and first locks its parent run.
+//
+// Lock order for parent/child work, shared by every engine and platform path:
+//  1. Run rows, ancestor before descendant: by child_depth, then instance id, then
+//     run_number descending. So within one depth, the runs of one instance come
+//     together, the current run before its earlier runs (those that continued as new),
+//     newest first. Every key is immutable, so the order never changes under a held lock.
+//     A child's terminal commit wakes its parent, so the child locks the parent run
+//     before its own; parent_run_id never changes, so an unlocked read finds the parent.
+//     A cancelled run's cascade and TerminateRun then lock the earlier runs of an
+//     instance that still have active children (lockCancelCascade), because those
+//     children's relationships name the earlier run, and every write that replaces or
+//     ends such a child holds that earlier run. The cascade then locks the current run of
+//     each waiting child (one depth lower, by child instance id) to wake it.
+//     Every run lock is FOR NO KEY UPDATE. It serializes run writers, but does not
+//     conflict with the FOR KEY SHARE that a foreign key check takes when a new row
+//     names a run (root_run_id on a new child or continue-as-new run, run_id on a
+//     child's cancel inbox item). So those inserts never wait for a run lock, and can
+//     come late, after trace locks. No runtime path deletes a run or changes its keys,
+//     which would take FOR UPDATE.
+//  2. Then the projected trace rows, all of them in one statement in platform ingest's
+//     order (project, then external trace id in byte order), before writing any.
+//
+// Every write about a parent/child pair (the parent's activation and its wait, a child's
+// terminal or continuation commit, a terminate) holds the parent run lock first. So a
+// parent that reads a child as active commits its wait before that child can check for
+// a waiting parent, and no wake is lost.
+func lockRunAfterParent(ctx context.Context, tx *store.Tx, runID uuid.UUID) (enginedb.EngineRun, error) {
+	unlocked, err := tx.GetRun(ctx, runID)
+	if err != nil {
+		return enginedb.EngineRun{}, err
+	}
+	if unlocked.ParentRunID.Valid {
+		if _, err := tx.GetRunForUpdate(ctx, unlocked.ParentRunID.Bytes); err != nil {
+			return enginedb.EngineRun{}, fmt.Errorf("lock parent run: %w", err)
+		}
+	}
+	return tx.GetRunForUpdate(ctx, runID)
+}
+
+// decisionMayWakeParent reports whether committing the decision can wake the run's
+// parent, which then writes the parent's projected trace as well as the run's own.
+func decisionMayWakeParent(kind decisionKind) bool {
+	switch kind {
+	case decisionCompleted, decisionFailed, decisionCancelled, decisionContinuedAsNew:
+		return true
+	default:
+		return false
+	}
+}
+
 func nextHistorySequence(historyRows []enginedb.EngineHistory) int32 {
 	if len(historyRows) == 0 {
 		return 1
@@ -160,6 +211,26 @@ func (a *Activator) commitDecision(
 	workerClaimedBy *string,
 	decision *activationDecision,
 ) error {
+	// The cascade's run locks come before the trace locks below.
+	var cascade cancelCascade
+	if decision.Kind == decisionCancelled {
+		var err error
+		if cascade, err = lockCancelCascade(ctx, tx, run); err != nil {
+			return err
+		}
+	}
+	// Every trace the commit writes besides the run's own: the parent's when the run wakes
+	// it, and each child's that the cascade wakes. All of them lock in one statement.
+	traceRunIDs := append([]uuid.UUID{run.ID}, cascade.waitingChildRunIDs...)
+	if run.ParentRunID.Valid && decisionMayWakeParent(decision.Kind) {
+		traceRunIDs = append(traceRunIDs, run.ParentRunID.Bytes)
+	}
+	if len(traceRunIDs) > 1 {
+		if err := publicprojection.NewWriter(tx.Tx()).LockRunTraces(ctx, run.ProjectID, traceRunIDs); err != nil {
+			return err
+		}
+	}
+
 	sequence := decision.NextSequence
 	var activityHistoryID *int64
 	var timerHistoryID *int64
@@ -230,19 +301,20 @@ func (a *Activator) commitDecision(
 			return fmt.Errorf("activity schedule event missing history id")
 		}
 		if _, err := tx.CreateActivityTask(ctx, enginedb.CreateActivityTaskParams{
-			ProjectID:         run.ProjectID,
-			InstanceID:        run.InstanceID,
-			RunID:             run.ID,
-			HistoryID:         activityHistoryID,
-			ActivityKey:       decision.NewActivity.Scheduled.ActivityKey,
-			ActivityType:      decision.NewActivity.Scheduled.ActivityType,
-			Input:             decision.NewActivity.Scheduled.Input,
-			AvailableAt:       run.ReadyAt,
-			ExecutionTarget:   decision.NewActivity.Options.ExecutionTarget,
-			MaxAttempts:       decision.NewActivity.Options.MaxAttempts,
-			InitialBackoffMs:  decision.NewActivity.Options.InitialBackoffMS,
-			MaxBackoffMs:      decision.NewActivity.Options.MaxBackoffMS,
-			BackoffMultiplier: decision.NewActivity.Options.BackoffMultiplier,
+			ProjectID:             run.ProjectID,
+			InstanceID:            run.InstanceID,
+			RunID:                 run.ID,
+			HistoryID:             activityHistoryID,
+			ActivityKey:           decision.NewActivity.Scheduled.ActivityKey,
+			ActivityType:          decision.NewActivity.Scheduled.ActivityType,
+			Input:                 decision.NewActivity.Scheduled.Input,
+			AvailableAt:           run.ReadyAt,
+			ExecutionTarget:       decision.NewActivity.Options.ExecutionTarget,
+			MaxAttempts:           decision.NewActivity.Options.MaxAttempts,
+			InitialBackoffMs:      decision.NewActivity.Options.InitialBackoffMS,
+			MaxBackoffMs:          decision.NewActivity.Options.MaxBackoffMS,
+			BackoffMultiplier:     decision.NewActivity.Options.BackoffMultiplier,
+			StartToCloseTimeoutMs: decision.NewActivity.Options.StartToCloseTimeoutMS,
 		}); err != nil {
 			return err
 		}
@@ -271,7 +343,10 @@ func (a *Activator) commitDecision(
 
 	switch decision.Kind {
 	case decisionWaiting:
-		_, err := tx.TransitionRunToWaiting(ctx, enginedb.TransitionRunToWaitingParams{
+		if err := closeCancelledWait(ctx, tx, run.ID, decision.CancelledWait); err != nil {
+			return err
+		}
+		updatedRun, err := tx.TransitionRunToWaiting(ctx, enginedb.TransitionRunToWaitingParams{
 			ID:           run.ID,
 			ClaimedBy:    workerClaimedBy,
 			WaitingFor:   decision.WaitingFor,
@@ -280,7 +355,9 @@ func (a *Activator) commitDecision(
 		if err != nil {
 			return err
 		}
-		return nil
+		// The projector only follows new history rows, and a waiting activation
+		// may append none, so project the status change here.
+		return publicprojection.NewWriter(tx.Tx()).SyncRunSummary(ctx, &updatedRun)
 	case decisionCompleted:
 		updatedRun, err := tx.TransitionRunToCompleted(ctx, enginedb.TransitionRunToCompletedParams{
 			ID:           run.ID,
@@ -289,6 +366,9 @@ func (a *Activator) commitDecision(
 			CustomStatus: decision.CustomStatus,
 		})
 		if err != nil {
+			return err
+		}
+		if err := closeFinishedRunOpenWork(ctx, tx, run.ID); err != nil {
 			return err
 		}
 		if err := a.commitChildTerminalTransition(ctx, tx, &updatedRun, enginedb.EngineChildWorkflowStatusCompleted); err != nil {
@@ -304,6 +384,9 @@ func (a *Activator) commitDecision(
 			LastErrorMessage: &decision.FailureMessage,
 		})
 		if err != nil {
+			return err
+		}
+		if err := closeFinishedRunOpenWork(ctx, tx, run.ID); err != nil {
 			return err
 		}
 		if err := a.commitChildTerminalTransition(ctx, tx, &updatedRun, enginedb.EngineChildWorkflowStatusFailed); err != nil {
@@ -336,7 +419,7 @@ func (a *Activator) commitDecision(
 		if _, err := tx.DiscardOpenInboxItemsByRun(ctx, run.ID); err != nil {
 			return err
 		}
-		if err := a.enqueueChildCancelCascade(ctx, tx, &updatedRun); err != nil {
+		if err := enqueueChildCancelCascade(ctx, tx, &cascade); err != nil {
 			return err
 		}
 		if err := a.commitChildTerminalTransition(ctx, tx, &updatedRun, enginedb.EngineChildWorkflowStatusCancelled); err != nil {
@@ -354,6 +437,46 @@ func (a *Activator) commitDecision(
 	default:
 		return fmt.Errorf("unsupported activation decision kind %q", decision.Kind)
 	}
+}
+
+// closeCancelledWait stops the work behind a wait that a cancel request ended while the
+// run goes on to wait for something else (#391). A run that ends closes all its open work
+// instead. The caller holds the run lock and has written the run's trace, so the task is
+// locked after both, as in closeFinishedRunOpenWork.
+func closeCancelledWait(ctx context.Context, tx *store.Tx, runID uuid.UUID, wait *enginehistory.WaitCancelledPayload) error {
+	if wait == nil {
+		return nil
+	}
+	switch wait.Kind {
+	case enginehistory.WaitKindActivity:
+		// A task that still runs would append retry events after the ended wait.
+		if _, err := tx.CancelOpenActivityTask(ctx, runID, wait.Key); err != nil {
+			return fmt.Errorf("cancel activity task %q of run %s: %w", wait.Key, runID, err)
+		}
+	case enginehistory.WaitKindTimer:
+		// A due timer that no wait takes would wake the run on every maintenance pass.
+		if _, err := tx.DiscardOpenTimerInboxItem(ctx, runID, wait.Key); err != nil {
+			return fmt.Errorf("discard timer %q of run %s: %w", wait.Key, runID, err)
+		}
+	}
+	return nil
+}
+
+// closeFinishedRunOpenWork cancels the open activity tasks and discards the open inbox
+// items (timers, signals, cancel requests) of a run that just completed or failed. A
+// finished run never activates again, so that work can never resolve. An open task would
+// still take reports: a retry report would append history to the finished run, queue the
+// task again, and reopen a purged projection (#359). The caller holds the run lock and has
+// written the run's trace (the terminal history row moves its freshness checkpoint), so the
+// tasks are locked after both, as on the cancel, terminate and continue-as-new paths.
+func closeFinishedRunOpenWork(ctx context.Context, tx *store.Tx, runID uuid.UUID) error {
+	if _, err := tx.CancelOpenActivityTasksByRun(ctx, runID); err != nil {
+		return fmt.Errorf("cancel open activity tasks of finished run %s: %w", runID, err)
+	}
+	if _, err := tx.DiscardOpenInboxItemsByRun(ctx, runID); err != nil {
+		return fmt.Errorf("discard open inbox items of finished run %s: %w", runID, err)
+	}
+	return nil
 }
 
 func (a *Activator) commitContinuationDecision(
@@ -374,9 +497,6 @@ func (a *Activator) commitContinuationDecision(
 	}
 
 	if _, err := tx.CancelOpenActivityTasksByRun(ctx, run.ID); err != nil {
-		return err
-	}
-	if _, err := tx.DiscardOpenInboxItemsByRun(ctx, run.ID); err != nil {
 		return err
 	}
 
@@ -406,6 +526,14 @@ func (a *Activator) commitContinuationDecision(
 		})
 	}
 	if err != nil {
+		return err
+	}
+	// The API accepted these signals for the instance's current run, so the next run takes
+	// the ones this run did not (#390). The run's other inbox items end with it.
+	if _, err := tx.MovePendingSignalsToRun(ctx, run.ID, nextRun.ID); err != nil {
+		return fmt.Errorf("move pending signals to the next run: %w", err)
+	}
+	if _, err := tx.DiscardOpenInboxItemsByRun(ctx, run.ID); err != nil {
 		return err
 	}
 
@@ -449,10 +577,7 @@ func (a *Activator) commitContinuationDecision(
 			return err
 		}
 		if childWorkflow.ContinuationCount >= a.maxContinuationFollowDepth && !childWorkflow.ParentWaitFailedAt.Valid {
-			if _, err := tx.WakeWaitingChildWorkflowRun(ctx, enginedb.WakeWaitingChildWorkflowRunParams{
-				ID:       childWorkflow.ParentRunID,
-				ChildKey: childWorkflow.ChildKey,
-			}); err != nil {
+			if err := wakeParentWaitingOnChild(ctx, tx, &childWorkflow); err != nil {
 				return err
 			}
 		}
@@ -701,7 +826,12 @@ func (a *Activator) loadChildWorkflowBindingState(
 		}
 	}
 
-	relationship, err := tx.GetChildWorkflowByChildInstanceForUpdate(ctx, enginedb.GetChildWorkflowByChildInstanceForUpdateParams{
+	// A plain read, not a row lock: the row can belong to another parent run (for
+	// example an earlier run of this instance), and its writers hold that run's lock.
+	// Locking the row here, before the cancel cascade locks earlier runs, would invert
+	// the run-before-relationship order. The compared fields never change, and a row
+	// whose parent is this run was already found (and locked) by the lookup above.
+	relationship, err := tx.GetChildWorkflowByChildInstance(ctx, enginedb.GetChildWorkflowByChildInstanceParams{
 		ProjectID:       parentRun.ProjectID,
 		ChildInstanceID: childInstance.ID,
 	})
@@ -777,20 +907,88 @@ func (a *Activator) getOrCreateChildInstance(
 	return instance, false, nil
 }
 
-func (a *Activator) enqueueChildCancelCascade(ctx context.Context, tx *store.Tx, run *enginedb.EngineRun) error {
-	if run == nil {
-		return errors.New("run is required")
-	}
-	children, err := tx.ListActiveChildWorkflowsByParentRun(ctx, run.ProjectID, run.ID)
+// cancelCascade is what a cancelled run's cascade reaches. lockCancelCascade finds and
+// locks it before the activation takes any trace lock.
+type cancelCascade struct {
+	// children are the active children of the run and of its earlier runs.
+	children []enginedb.EngineChildWorkflow
+	// waitingChildRunIDs are the children's current runs that wait, each locked.
+	waitingChildRunIDs []uuid.UUID
+}
+
+// lockCancelCascade locks what a cancelled run's cascade changes, and returns it. The
+// activation already holds the run and its parent run.
+//
+// The workflow instance is the logical parent. Continue-as-new leaves a run's active
+// children in place, and their relationships keep naming the earlier run, so cancelling
+// the instance's current run must reach them too. Every write that adds, replaces or
+// ends a child of run X holds X (a child's continue-as-new or terminal commit locks its
+// parent first), so the cascade lists the children only after it holds each parent run.
+// Otherwise it can enqueue the cancel on a child run that is being replaced, and the run
+// that replaces it never sees the cancel.
+//
+// A child that waits sees the cancel only when it is woken, so the cascade wakes it and
+// projects its new status, which writes the child's trace.
+func lockCancelCascade(ctx context.Context, tx *store.Tx, run *enginedb.EngineRun) (cancelCascade, error) {
+	// Run locks follow the order in lockRunAfterParent. After the parent run and this run:
+	//  1. this instance's earlier runs that still have an active child, newest first (same
+	//     depth and instance, lower run_number);
+	//  2. then the children's current runs that wait, in child instance id order (one depth
+	//     lower, the order ListActiveChildWorkflowsByParentRuns returns);
+	//  3. then, in commitDecision, every trace the commit writes, in one statement.
+	earlier, err := tx.ListContinuedRunsWithActiveChildren(ctx, run.ProjectID, []uuid.UUID{run.InstanceID})
 	if err != nil {
-		return err
+		return cancelCascade{}, err
 	}
+	parentRunIDs := make([]uuid.UUID, 0, len(earlier)+1)
+	parentRunIDs = append(parentRunIDs, run.ID)
+	for i := range earlier {
+		if _, err := tx.GetRunForUpdate(ctx, earlier[i].ID); err != nil {
+			return cancelCascade{}, fmt.Errorf("lock earlier run: %w", err)
+		}
+		parentRunIDs = append(parentRunIDs, earlier[i].ID)
+	}
+
+	children, err := tx.ListActiveChildWorkflowsByParentRuns(ctx, run.ProjectID, parentRunIDs)
+	if err != nil {
+		return cancelCascade{}, err
+	}
+	cascade := cancelCascade{children: children}
+	for i := range children {
+		childRunID := children[i].CurrentChildRunID
+		// Only a run's own activation makes it wait, and that activation locks the run's
+		// parent first, which is held here. So a child read as not waiting stays so until
+		// this commit; it sees the cancel when it is next activated. A child read as
+		// waiting can still be woken (a signal, a due timer, a cancel through the API) or
+		// suspended by a writer that locks only the child, so the status that counts is
+		// the one read under the child's lock.
+		unlocked, err := tx.GetRun(ctx, childRunID)
+		if err != nil {
+			return cancelCascade{}, err
+		}
+		if unlocked.Status != enginedb.EngineRunLifecycleStatusWaiting {
+			continue
+		}
+		locked, err := tx.GetRunForUpdate(ctx, childRunID)
+		if err != nil {
+			return cancelCascade{}, fmt.Errorf("lock child run: %w", err)
+		}
+		if locked.Status == enginedb.EngineRunLifecycleStatusWaiting {
+			cascade.waitingChildRunIDs = append(cascade.waitingChildRunIDs, childRunID)
+		}
+	}
+	return cascade, nil
+}
+
+// enqueueChildCancelCascade asks every child in the cascade to cancel, and wakes each one
+// that waits. The caller holds every run lock and trace lock that lockCancelCascade names.
+func enqueueChildCancelCascade(ctx context.Context, tx *store.Tx, cascade *cancelCascade) error {
 	payload, err := enginehistory.MarshalPayload(enginehistory.CancelRequestedPayload{})
 	if err != nil {
 		return err
 	}
-	for i := range children {
-		child := children[i]
+	for i := range cascade.children {
+		child := cascade.children[i]
 		dedupeKey := "cancel:" + child.CurrentChildRunID.String()
 		if _, err := tx.Tx().Exec(ctx, "SAVEPOINT child_cancel_inbox"); err != nil {
 			return err
@@ -820,6 +1018,20 @@ func (a *Activator) enqueueChildCancelCascade(ctx context.Context, tx *store.Tx,
 			return err
 		}
 	}
+	// The wake appends no child history row for the projector to follow, so project the
+	// child's new status here.
+	for _, childRunID := range cascade.waitingChildRunIDs {
+		woken, err := tx.WakeWaitingRun(ctx, childRunID)
+		if err != nil {
+			return err
+		}
+		if !woken.Applied {
+			continue
+		}
+		if err := publicprojection.NewWriter(tx.Tx()).SyncRunSummary(ctx, &woken.Run); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -844,11 +1056,21 @@ func (a *Activator) commitChildTerminalTransition(
 	if childWorkflow.ParentWaitFailedAt.Valid {
 		return nil
 	}
-	_, err = tx.WakeWaitingChildWorkflowRun(ctx, enginedb.WakeWaitingChildWorkflowRunParams{
+	return wakeParentWaitingOnChild(ctx, tx, &childWorkflow)
+}
+
+// wakeParentWaitingOnChild queues a parent run that waits on this child and projects the
+// parent's new status: the wake appends no parent history row for the projector to
+// follow. The caller already holds the parent run lock and both trace locks.
+func wakeParentWaitingOnChild(ctx context.Context, tx *store.Tx, childWorkflow *enginedb.EngineChildWorkflow) error {
+	woken, err := tx.WakeWaitingChildWorkflowRun(ctx, enginedb.WakeWaitingChildWorkflowRunParams{
 		ID:       childWorkflow.ParentRunID,
 		ChildKey: childWorkflow.ChildKey,
 	})
-	return err
+	if err != nil || !woken.Applied {
+		return err
+	}
+	return publicprojection.NewWriter(tx.Tx()).SyncRunSummary(ctx, &woken.Run)
 }
 
 func updateRunInstanceStatus(

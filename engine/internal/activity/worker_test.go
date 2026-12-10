@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -44,7 +45,8 @@ func TestWorkerLateCompletionAfterTerminateReturnsNoOp(t *testing.T) {
 	worker := NewWorker(store, registry, time.Minute, nil)
 	workerDone := make(chan error, 1)
 	go func() {
-		workerDone <- worker.PollOnce(ctx, "activity-worker")
+		_, err := worker.PollOnce(ctx, "activity-worker")
+		workerDone <- err
 	}()
 
 	select {
@@ -166,7 +168,8 @@ func TestWorkerLongRunningLocalActivityHeartbeatsLease(t *testing.T) {
 	worker := NewWorker(store, registry, leaseTTL, nil)
 	workerDone := make(chan error, 1)
 	go func() {
-		workerDone <- worker.PollOnce(ctx, "activity-worker")
+		_, err := worker.PollOnce(ctx, "activity-worker")
+		workerDone <- err
 	}()
 
 	select {
@@ -270,7 +273,8 @@ func TestWorkerLocalActivityLeaseLossCancelsHandlerContext(t *testing.T) {
 	worker := NewWorker(store, registry, 200*time.Millisecond, nil)
 	workerDone := make(chan error, 1)
 	go func() {
-		workerDone <- worker.PollOnce(ctx, "activity-worker")
+		_, err := worker.PollOnce(ctx, "activity-worker")
+		workerDone <- err
 	}()
 
 	select {
@@ -408,9 +412,13 @@ func TestWorkerRetryableFailureSchedulesRetryWithoutWakingRun(t *testing.T) {
 	}
 
 	before := time.Now()
-	worker := NewWorker(store, registry, time.Minute, nil)
-	if err := worker.PollOnce(ctx, "activity-worker"); err != nil {
+	runWakes := 0
+	worker := NewWorker(store, registry, time.Minute, nil).WithRunWaker(func() { runWakes++ })
+	if _, err := worker.PollOnce(ctx, "activity-worker"); err != nil {
 		t.Fatalf("PollOnce() error = %v", err)
+	}
+	if runWakes != 0 {
+		t.Fatalf("run waker calls = %d, want 0 while a retry is scheduled", runWakes)
 	}
 
 	retriedTask, err := store.GetActivityTask(ctx, task.ID)
@@ -510,7 +518,7 @@ func TestWorkerRetryScheduledSequenceContinuesFromMaxHistory(t *testing.T) {
 	}
 
 	worker := NewWorker(store, registry, time.Minute, nil)
-	if err := worker.PollOnce(ctx, "activity-worker"); err != nil {
+	if _, err := worker.PollOnce(ctx, "activity-worker"); err != nil {
 		t.Fatalf("PollOnce() error = %v", err)
 	}
 
@@ -560,9 +568,13 @@ func TestWorkerSingleAttemptFailureWakesWaitingRun(t *testing.T) {
 		t.Fatalf("NewRegistry() error = %v", err)
 	}
 
-	worker := NewWorker(store, registry, time.Minute, nil)
-	if err := worker.PollOnce(ctx, "activity-worker"); err != nil {
+	runWakes := 0
+	worker := NewWorker(store, registry, time.Minute, nil).WithRunWaker(func() { runWakes++ })
+	if _, err := worker.PollOnce(ctx, "activity-worker"); err != nil {
 		t.Fatalf("PollOnce() error = %v", err)
+	}
+	if runWakes != 1 {
+		t.Fatalf("run waker calls = %d, want 1 after the failure wakes the run", runWakes)
 	}
 
 	failedTask, err := store.GetActivityTask(ctx, task.ID)
@@ -612,7 +624,7 @@ func TestWorkerNonRetryableFailureBypassesRetry(t *testing.T) {
 	}
 
 	worker := NewWorker(store, registry, time.Minute, nil)
-	if err := worker.PollOnce(ctx, "activity-worker"); err != nil {
+	if _, err := worker.PollOnce(ctx, "activity-worker"); err != nil {
 		t.Fatalf("PollOnce() error = %v", err)
 	}
 
@@ -669,13 +681,13 @@ func TestWorkerExhaustedRetriesWakesWaitingRun(t *testing.T) {
 	}
 
 	worker := NewWorker(store, registry, time.Minute, nil)
-	if err := worker.PollOnce(ctx, "activity-worker"); err != nil {
+	if _, err := worker.PollOnce(ctx, "activity-worker"); err != nil {
 		t.Fatalf("PollOnce() first attempt error = %v", err)
 	}
 
 	time.Sleep(20 * time.Millisecond)
 
-	if err := worker.PollOnce(ctx, "activity-worker"); err != nil {
+	if _, err := worker.PollOnce(ctx, "activity-worker"); err != nil {
 		t.Fatalf("PollOnce() second attempt error = %v", err)
 	}
 
@@ -716,6 +728,293 @@ func TestWorkerExhaustedRetriesWakesWaitingRun(t *testing.T) {
 	}
 }
 
+func TestWorkerFailsAttemptOnPoisonHandlerResult(t *testing.T) {
+	db := enginetest.NewTestDatabase(t)
+	store := enginestore.New(db.Pool)
+	ctx := context.Background()
+
+	tests := []struct {
+		name        string
+		handler     Handler
+		wantCode    string
+		wantMessage string
+	}{
+		{
+			name: "panic",
+			handler: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+				panic("activity boom")
+			},
+			wantCode:    "activity_panic",
+			wantMessage: "activity handler panicked: activity boom",
+		},
+		{
+			name: "output that is not JSON",
+			handler: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{not json`), nil
+			},
+			wantCode:    "activity_invalid_output",
+			wantMessage: "activity handler returned output that is not valid JSON",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, run, task := createWaitingRunWithPendingActivity(t, store, pendingActivityConfig{
+				projectID:   enginetest.DefaultPlatformProjectID,
+				instanceKey: "instance-activity-poison-" + tt.wantCode,
+				activityKey: "poison",
+				maxAttempts: 1,
+			})
+			registry, err := NewRegistry(map[string]Handler{testActivityType: tt.handler})
+			if err != nil {
+				t.Fatalf("NewRegistry() error = %v", err)
+			}
+
+			worker := NewWorker(store, registry, time.Minute, nil)
+			claimed, err := worker.PollOnce(ctx, "activity-worker")
+			if err != nil || !claimed {
+				t.Fatalf("PollOnce() = (%v, %v), want (true, nil)", claimed, err)
+			}
+
+			failedTask, err := store.GetActivityTask(ctx, task.ID)
+			if err != nil {
+				t.Fatalf("GetActivityTask() error = %v", err)
+			}
+			if failedTask.Status != enginedb.EngineActivityTaskStatusFailed ||
+				failedTask.LastErrorCode == nil || *failedTask.LastErrorCode != tt.wantCode ||
+				failedTask.LastErrorMessage == nil || *failedTask.LastErrorMessage != tt.wantMessage {
+				t.Fatalf("task after poison result = %+v, want failed with %s: %s", failedTask, tt.wantCode, tt.wantMessage)
+			}
+			wokenRun, err := store.GetRun(ctx, run.ID)
+			if err != nil {
+				t.Fatalf("GetRun() error = %v", err)
+			}
+			if wokenRun.Status != enginedb.EngineRunLifecycleStatusQueued {
+				t.Fatalf("run status = %s, want queued after the failed attempt wakes it", wokenRun.Status)
+			}
+		})
+	}
+}
+
+func TestWorkerFailsTaskWhoseLeaseKeptExpiring(t *testing.T) {
+	db := enginetest.NewTestDatabase(t)
+	store := enginestore.New(db.Pool)
+	ctx := context.Background()
+
+	_, run, task := createWaitingRunWithPendingActivity(t, store, pendingActivityConfig{
+		projectID:   enginetest.DefaultPlatformProjectID,
+		instanceKey: "instance-activity-lease-kept-expiring",
+		activityKey: "crashes-worker",
+		maxAttempts: 1,
+	})
+	// The task's single attempt and both crash re-runs each lost their lease.
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE engine.activity_tasks
+		SET status = 'claimed',
+		    claimed_by = 'crashed-worker',
+		    attempt_count = 3,
+		    lease_expires_at = NOW() - INTERVAL '1 second'
+		WHERE id = $1
+	`, task.ID); err != nil {
+		t.Fatalf("expire task lease error = %v", err)
+	}
+
+	handlerCalls := 0
+	registry, err := NewRegistry(map[string]Handler{
+		testActivityType: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+			handlerCalls++
+			return json.RawMessage(`{}`), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRegistry() error = %v", err)
+	}
+
+	worker := NewWorker(store, registry, time.Minute, nil)
+	if _, err := worker.PollOnce(ctx, "activity-worker"); err != nil {
+		t.Fatalf("PollOnce() error = %v", err)
+	}
+	if handlerCalls != 0 {
+		t.Fatalf("handler calls = %d, want 0 once the lease has expired too often", handlerCalls)
+	}
+
+	failedTask, err := store.GetActivityTask(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("GetActivityTask() error = %v", err)
+	}
+	if failedTask.Status != enginedb.EngineActivityTaskStatusFailed ||
+		failedTask.LastErrorCode == nil || *failedTask.LastErrorCode != "activity_lease_expired" {
+		t.Fatalf("task = %+v, want failed with activity_lease_expired", failedTask)
+	}
+	wokenRun, err := store.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	if wokenRun.Status != enginedb.EngineRunLifecycleStatusQueued {
+		t.Fatalf("run status = %s, want queued after the task fails", wokenRun.Status)
+	}
+}
+
+func TestWorkerRerunsTaskAfterOneLostLease(t *testing.T) {
+	db := enginetest.NewTestDatabase(t)
+	store := enginestore.New(db.Pool)
+	ctx := context.Background()
+
+	_, _, task := createWaitingRunWithPendingActivity(t, store, pendingActivityConfig{
+		projectID:   enginetest.DefaultPlatformProjectID,
+		instanceKey: "instance-activity-lease-lost-once",
+		activityKey: "crashed-once",
+		maxAttempts: 1,
+	})
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE engine.activity_tasks
+		SET status = 'claimed',
+		    claimed_by = 'crashed-worker',
+		    attempt_count = 1,
+		    lease_expires_at = NOW() - INTERVAL '1 second'
+		WHERE id = $1
+	`, task.ID); err != nil {
+		t.Fatalf("expire task lease error = %v", err)
+	}
+
+	registry, err := NewRegistry(map[string]Handler{
+		testActivityType: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+			return json.RawMessage(`{"ok":true}`), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRegistry() error = %v", err)
+	}
+
+	if _, err := NewWorker(store, registry, time.Minute, nil).PollOnce(ctx, "activity-worker"); err != nil {
+		t.Fatalf("PollOnce() error = %v", err)
+	}
+	completedTask, err := store.GetActivityTask(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("GetActivityTask() error = %v", err)
+	}
+	if completedTask.Status != enginedb.EngineActivityTaskStatusCompleted {
+		t.Fatalf("task = %+v, want a crash re-run to complete it", completedTask)
+	}
+}
+
+func TestWorkerStartToCloseTimeoutFailsAttempt(t *testing.T) {
+	db := enginetest.NewTestDatabase(t)
+	store := enginestore.New(db.Pool)
+	ctx := context.Background()
+
+	timeoutMS := int64(50)
+	_, run, task := createWaitingRunWithPendingActivity(t, store, pendingActivityConfig{
+		projectID:      enginetest.DefaultPlatformProjectID,
+		instanceKey:    "instance-activity-start-to-close",
+		activityKey:    "hangs",
+		maxAttempts:    1,
+		startToCloseMS: &timeoutMS,
+	})
+
+	registry, err := NewRegistry(map[string]Handler{
+		testActivityType: func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRegistry() error = %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := NewWorker(store, registry, time.Minute, nil).PollOnce(ctx, "activity-worker")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("PollOnce() error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("PollOnce() did not return within 5s for a 50ms start-to-close timeout")
+	}
+
+	failedTask, err := store.GetActivityTask(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("GetActivityTask() error = %v", err)
+	}
+	wantMessage := "activity start-to-close timeout exceeded after 50ms"
+	if failedTask.Status != enginedb.EngineActivityTaskStatusFailed ||
+		failedTask.LastErrorCode == nil || *failedTask.LastErrorCode != "activity_timeout" ||
+		failedTask.LastErrorMessage == nil || *failedTask.LastErrorMessage != wantMessage {
+		t.Fatalf("task = %+v, want failed with activity_timeout: %s", failedTask, wantMessage)
+	}
+	wokenRun, err := store.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	if wokenRun.Status != enginedb.EngineRunLifecycleStatusQueued {
+		t.Fatalf("run status = %s, want queued after the timed-out attempt", wokenRun.Status)
+	}
+}
+
+func TestPoolRunsTasksConcurrentlyUpToItsSize(t *testing.T) {
+	db := enginetest.NewTestDatabase(t)
+	store := enginestore.New(db.Pool)
+	ctx := context.Background()
+
+	tasks := make([]enginedb.EngineActivityTask, 3)
+	for i := range tasks {
+		_, _, tasks[i] = createRunWithPendingActivity(t, store, enginetest.DefaultPlatformProjectID, fmt.Sprintf("instance-activity-pool-%d", i), "slow")
+	}
+
+	started := make(chan struct{}, len(tasks))
+	release := make(chan struct{})
+	registry, err := NewRegistry(map[string]Handler{
+		testActivityType: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+			started <- struct{}{}
+			<-release
+			return json.RawMessage(`{"ok":true}`), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRegistry() error = %v", err)
+	}
+
+	pool := NewPool(ctx, NewWorker(store, registry, time.Minute, nil), 2)
+	for i := range 2 {
+		claimed, err := pool.PollOnce(ctx, "activity-worker")
+		if err != nil || !claimed {
+			t.Fatalf("PollOnce() #%d = (%v, %v), want (true, nil)", i+1, claimed, err)
+		}
+	}
+	for i := range 2 {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("handler %d of 2 did not start while the first still runs", i+1)
+		}
+	}
+
+	waitCtx, cancelWait := context.WithTimeout(ctx, 100*time.Millisecond)
+	claimed, err := pool.PollOnce(waitCtx, "activity-worker")
+	cancelWait()
+	if err != nil || claimed {
+		t.Fatalf("PollOnce() on a full pool = (%v, %v), want (false, nil) after waiting for a slot", claimed, err)
+	}
+
+	close(release)
+	pool.Wait()
+
+	statuses := map[enginedb.EngineActivityTaskStatus]int{}
+	for i, task := range tasks {
+		got, err := store.GetActivityTask(ctx, task.ID)
+		if err != nil {
+			t.Fatalf("GetActivityTask(%d) error = %v", i, err)
+		}
+		statuses[got.Status]++
+	}
+	if statuses[enginedb.EngineActivityTaskStatusCompleted] != 2 || statuses[enginedb.EngineActivityTaskStatusQueued] != 1 {
+		t.Fatalf("task statuses = %v, want 2 completed and 1 left queued for a free slot", statuses)
+	}
+}
+
 func TestWorkerMissingHandlerFailsImmediatelyWithoutRetry(t *testing.T) {
 	db := enginetest.NewTestDatabase(t)
 	store := enginestore.New(db.Pool)
@@ -741,7 +1040,7 @@ func TestWorkerMissingHandlerFailsImmediatelyWithoutRetry(t *testing.T) {
 	}
 
 	worker := NewWorker(store, registry, time.Minute, nil)
-	if err := worker.PollOnce(ctx, "activity-worker"); err != nil {
+	if _, err := worker.PollOnce(ctx, "activity-worker"); err != nil {
 		t.Fatalf("PollOnce() error = %v", err)
 	}
 
@@ -811,7 +1110,8 @@ func TestWorkerStaleRetryClaimReturnsNil(t *testing.T) {
 	worker := NewWorker(store, registry, time.Minute, nil)
 	workerDone := make(chan error, 1)
 	go func() {
-		workerDone <- worker.PollOnce(ctx, "activity-worker")
+		_, err := worker.PollOnce(ctx, "activity-worker")
+		workerDone <- err
 	}()
 
 	select {
@@ -896,6 +1196,7 @@ type pendingActivityConfig struct {
 	initialBackoffMS  *int64
 	maxBackoffMS      *int64
 	backoffMultiplier *float64
+	startToCloseMS    *int64
 	waiting           bool
 }
 
@@ -974,19 +1275,20 @@ func createRunWithPendingActivityConfig(
 	}
 
 	task, err := store.CreateActivityTask(ctx, enginedb.CreateActivityTaskParams{
-		ProjectID:         cfg.projectID,
-		InstanceID:        instance.ID,
-		RunID:             run.ID,
-		HistoryID:         &activityHistory.ID,
-		ActivityKey:       cfg.activityKey,
-		ActivityType:      cfg.activityType,
-		Input:             mustJSON(t, map[string]string{"step": "work"}),
-		AvailableAt:       time.Now().UTC(),
-		ExecutionTarget:   "local",
-		MaxAttempts:       cfg.maxAttempts,
-		InitialBackoffMs:  cfg.initialBackoffMS,
-		MaxBackoffMs:      cfg.maxBackoffMS,
-		BackoffMultiplier: cfg.backoffMultiplier,
+		ProjectID:             cfg.projectID,
+		InstanceID:            instance.ID,
+		RunID:                 run.ID,
+		HistoryID:             &activityHistory.ID,
+		ActivityKey:           cfg.activityKey,
+		ActivityType:          cfg.activityType,
+		Input:                 mustJSON(t, map[string]string{"step": "work"}),
+		AvailableAt:           time.Now().UTC(),
+		ExecutionTarget:       "local",
+		MaxAttempts:           cfg.maxAttempts,
+		InitialBackoffMs:      cfg.initialBackoffMS,
+		MaxBackoffMs:          cfg.maxBackoffMS,
+		BackoffMultiplier:     cfg.backoffMultiplier,
+		StartToCloseTimeoutMs: cfg.startToCloseMS,
 	})
 	if err != nil {
 		t.Fatalf("CreateActivityTask() error = %v", err)

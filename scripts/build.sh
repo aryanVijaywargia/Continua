@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-make generate
+pnpm install --frozen-lockfile
 make build
 
 echo "✅ Build complete: bin/continua"

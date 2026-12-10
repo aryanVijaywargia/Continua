@@ -213,6 +213,130 @@ func (q *Queries) GetSpanByExternalID(ctx context.Context, arg GetSpanByExternal
 	return i, err
 }
 
+const getSpanPayload = `-- name: GetSpanPayload :one
+SELECT input, output, metadata FROM spans
+WHERE id = $1
+  AND trace_id = $2
+  AND ($3::uuid IS NULL OR project_id = $3::uuid)
+`
+
+type GetSpanPayloadParams struct {
+	ID              uuid.UUID   `json:"id"`
+	TraceID         uuid.UUID   `json:"trace_id"`
+	ProjectFilterID pgtype.UUID `json:"project_filter_id"`
+}
+
+type GetSpanPayloadRow struct {
+	Input    []byte `json:"input"`
+	Output   []byte `json:"output"`
+	Metadata []byte `json:"metadata"`
+}
+
+func (q *Queries) GetSpanPayload(ctx context.Context, arg GetSpanPayloadParams) (GetSpanPayloadRow, error) {
+	row := q.db.QueryRow(ctx, getSpanPayload, arg.ID, arg.TraceID, arg.ProjectFilterID)
+	var i GetSpanPayloadRow
+	err := row.Scan(&i.Input, &i.Output, &i.Metadata)
+	return i, err
+}
+
+const listSpanSummariesByTrace = `-- name: ListSpanSummariesByTrace :many
+SELECT
+    id, trace_id, span_id, parent_span_id, name, type, status, status_message,
+    start_time, end_time, duration_ms,
+    (input IS NOT NULL)::boolean AS has_input,
+    input_truncated, input_original_size_bytes, input_truncation_reason,
+    (output IS NOT NULL)::boolean AS has_output,
+    output_truncated, output_original_size_bytes, output_truncation_reason,
+    model, provider, prompt_tokens, completion_tokens, total_cost, created_at, updated_at
+FROM spans
+WHERE trace_id = $1
+  AND ($2::uuid IS NULL OR project_id = $2::uuid)
+ORDER BY COALESCE(start_time, server_received_at) ASC, sequence NULLS LAST
+`
+
+type ListSpanSummariesByTraceParams struct {
+	TraceID         uuid.UUID   `json:"trace_id"`
+	ProjectFilterID pgtype.UUID `json:"project_filter_id"`
+}
+
+type ListSpanSummariesByTraceRow struct {
+	ID                      uuid.UUID          `json:"id"`
+	TraceID                 uuid.UUID          `json:"trace_id"`
+	SpanID                  string             `json:"span_id"`
+	ParentSpanID            *string            `json:"parent_span_id"`
+	Name                    string             `json:"name"`
+	Type                    string             `json:"type"`
+	Status                  string             `json:"status"`
+	StatusMessage           *string            `json:"status_message"`
+	StartTime               time.Time          `json:"start_time"`
+	EndTime                 pgtype.Timestamptz `json:"end_time"`
+	DurationMs              *int64             `json:"duration_ms"`
+	HasInput                bool               `json:"has_input"`
+	InputTruncated          *bool              `json:"input_truncated"`
+	InputOriginalSizeBytes  *int64             `json:"input_original_size_bytes"`
+	InputTruncationReason   *string            `json:"input_truncation_reason"`
+	HasOutput               bool               `json:"has_output"`
+	OutputTruncated         *bool              `json:"output_truncated"`
+	OutputOriginalSizeBytes *int64             `json:"output_original_size_bytes"`
+	OutputTruncationReason  *string            `json:"output_truncation_reason"`
+	Model                   *string            `json:"model"`
+	Provider                *string            `json:"provider"`
+	PromptTokens            *int64             `json:"prompt_tokens"`
+	CompletionTokens        *int64             `json:"completion_tokens"`
+	TotalCost               pgtype.Numeric     `json:"total_cost"`
+	CreatedAt               time.Time          `json:"created_at"`
+	UpdatedAt               time.Time          `json:"updated_at"`
+}
+
+// Reads no payload column (input, output, thinking, metadata, search_vector),
+// so the cost of a list read does not grow with payload size.
+func (q *Queries) ListSpanSummariesByTrace(ctx context.Context, arg ListSpanSummariesByTraceParams) ([]ListSpanSummariesByTraceRow, error) {
+	rows, err := q.db.Query(ctx, listSpanSummariesByTrace, arg.TraceID, arg.ProjectFilterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSpanSummariesByTraceRow{}
+	for rows.Next() {
+		var i ListSpanSummariesByTraceRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TraceID,
+			&i.SpanID,
+			&i.ParentSpanID,
+			&i.Name,
+			&i.Type,
+			&i.Status,
+			&i.StatusMessage,
+			&i.StartTime,
+			&i.EndTime,
+			&i.DurationMs,
+			&i.HasInput,
+			&i.InputTruncated,
+			&i.InputOriginalSizeBytes,
+			&i.InputTruncationReason,
+			&i.HasOutput,
+			&i.OutputTruncated,
+			&i.OutputOriginalSizeBytes,
+			&i.OutputTruncationReason,
+			&i.Model,
+			&i.Provider,
+			&i.PromptTokens,
+			&i.CompletionTokens,
+			&i.TotalCost,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSpansByTrace = `-- name: ListSpansByTrace :many
 SELECT id, project_id, trace_id, span_id, parent_span_id, name, type, status, status_message, level, start_time, end_time, server_received_at, duration_ms, input, input_truncated, input_original_size_bytes, input_truncation_reason, output, output_truncated, output_original_size_bytes, output_truncation_reason, thinking, thinking_truncated, model, provider, prompt_tokens, completion_tokens, total_tokens, total_cost, metadata, sequence, depth, version, created_at, updated_at, search_vector FROM spans
 WHERE trace_id = $1
@@ -506,14 +630,14 @@ VALUES (
 ON CONFLICT (trace_id, span_id) DO UPDATE SET
     parent_span_id = COALESCE(EXCLUDED.parent_span_id, spans.parent_span_id),
     name = COALESCE(EXCLUDED.name, spans.name),
-    type = COALESCE(EXCLUDED.type, spans.type),
-    -- Status protection: never downgrade from failed/error
+    type = CASE WHEN EXCLUDED.type = 'default' THEN spans.type ELSE EXCLUDED.type END,
     status = CASE
         WHEN spans.status IN ('failed', 'error') THEN spans.status
-        ELSE COALESCE(EXCLUDED.status, spans.status)
+        WHEN EXCLUDED.status = 'running' THEN spans.status
+        ELSE EXCLUDED.status
     END,
     status_message = COALESCE(EXCLUDED.status_message, spans.status_message),
-    level = COALESCE(EXCLUDED.level, spans.level),
+    level = CASE WHEN EXCLUDED.level = 'default' THEN spans.level ELSE EXCLUDED.level END,
     -- Use LEAST/GREATEST for time merging to handle out-of-order updates correctly
     start_time = COALESCE(
         LEAST(
@@ -541,14 +665,16 @@ ON CONFLICT (trace_id, span_id) DO UPDATE SET
         spans.end_time,
         $11
     ),
+    -- A payload's truncation state travels with the payload: a patch without one keeps
+    -- the stored state, and a new payload replaces all of it.
     input = COALESCE(EXCLUDED.input, spans.input),
-    input_truncated = COALESCE(EXCLUDED.input_truncated, spans.input_truncated),
-    input_original_size_bytes = COALESCE(EXCLUDED.input_original_size_bytes, spans.input_original_size_bytes),
-    input_truncation_reason = COALESCE(EXCLUDED.input_truncation_reason, spans.input_truncation_reason),
+    input_truncated = CASE WHEN EXCLUDED.input IS NULL THEN spans.input_truncated ELSE EXCLUDED.input_truncated END,
+    input_original_size_bytes = CASE WHEN EXCLUDED.input IS NULL THEN spans.input_original_size_bytes ELSE EXCLUDED.input_original_size_bytes END,
+    input_truncation_reason = CASE WHEN EXCLUDED.input IS NULL THEN spans.input_truncation_reason ELSE EXCLUDED.input_truncation_reason END,
     output = COALESCE(EXCLUDED.output, spans.output),
-    output_truncated = COALESCE(EXCLUDED.output_truncated, spans.output_truncated),
-    output_original_size_bytes = COALESCE(EXCLUDED.output_original_size_bytes, spans.output_original_size_bytes),
-    output_truncation_reason = COALESCE(EXCLUDED.output_truncation_reason, spans.output_truncation_reason),
+    output_truncated = CASE WHEN EXCLUDED.output IS NULL THEN spans.output_truncated ELSE EXCLUDED.output_truncated END,
+    output_original_size_bytes = CASE WHEN EXCLUDED.output IS NULL THEN spans.output_original_size_bytes ELSE EXCLUDED.output_original_size_bytes END,
+    output_truncation_reason = CASE WHEN EXCLUDED.output IS NULL THEN spans.output_truncation_reason ELSE EXCLUDED.output_truncation_reason END,
     model = COALESCE(EXCLUDED.model, spans.model),
     provider = COALESCE(EXCLUDED.provider, spans.provider),
     prompt_tokens = COALESCE(EXCLUDED.prompt_tokens, spans.prompt_tokens),
@@ -652,7 +778,9 @@ type UpsertSpanParams struct {
 }
 
 // Upsert span with patch semantics: NULL values don't overwrite existing.
-// Status is protected: 'failed'/'error' status can never be downgraded.
+// The ingest defaults for an absent value (type and level 'default', status 'running')
+// never replace a stored value either, so a late start record or a partial patch cannot
+// reopen a settled span or reset its kind and level. 'failed'/'error' is never downgraded.
 func (q *Queries) UpsertSpan(ctx context.Context, arg UpsertSpanParams) (Span, error) {
 	row := q.db.QueryRow(ctx, upsertSpan,
 		arg.ProjectID,

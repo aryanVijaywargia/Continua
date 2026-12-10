@@ -77,7 +77,10 @@ generate: ## Generate ALL code (contracts, sqlc, API types)
 # Build
 # ============================================================================
 
-build: build-server build-web ## Build everything
+# build-server embeds internal/web/static at compile time, so the web UI must be
+# built and copied first. The recipe keeps that order under `make -j` too.
+build: build-web ## Build the web UI, then the server binary that embeds it
+	@$(MAKE) --no-print-directory build-server
 
 build-server: ## Build Go server binary
 	@echo "==> Building continua server..."

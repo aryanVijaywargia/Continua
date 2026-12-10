@@ -14,6 +14,7 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
+	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 )
@@ -181,6 +182,55 @@ func TestGetTraceEvents_CursorPaginationDoesNotDuplicate(t *testing.T) {
 	assert.Equal(t, lateEventID.String(), incrementalPoll.Events[0].Id)
 	require.NotNil(t, incrementalPoll.PollCursor)
 	assert.NotEqual(t, *tailCursor, *incrementalPoll.PollCursor)
+}
+
+// #330 and #383: a poll keeps delivering, and keeps working, when a span that was created
+// before the cursor reaches or changes its terminal state after the cursor moved past it.
+func TestGetTraceEvents_PollDeliversLateTerminalStateChanges(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	server := NewServer(s, nil)
+	q := s.Queries()
+
+	projectID := testutil.CreateTestProject(t, ctx, q)
+	base := time.Date(2026, 3, 7, 11, 0, 0, 0, time.UTC)
+	trace := createTimelineTrace(ctx, t, q, projectID, "running", base, nil)
+	createTimelineSpan(ctx, t, q, projectID, trace.ID, "alpha", "Alpha Span", "running", base.Add(time.Second), nil)
+	createTimelineSpan(ctx, t, q, projectID, trace.ID, "beta", "Beta Span", "running", base.Add(2*time.Second), nil)
+
+	poll := func(after *string) ([]string, *string) {
+		t.Helper()
+		rec := invokeGetTraceEvents(t, server, projectID, trace.ID, GetTraceEventsParams{
+			After: after,
+			Limit: testutil.IntPtr(100),
+		})
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+		resp := decodeJSONBody[TimelineResponse](t, rec)
+		ids := make([]string, len(resp.Events))
+		for i := range resp.Events {
+			ids[i] = resp.Events[i].Id
+		}
+		return ids, resp.PollCursor
+	}
+
+	ids, cursor := poll(nil)
+	require.Equal(t, []string{"alpha:span_started", "beta:span_started"}, ids)
+
+	// alpha was created before beta, so its created_at sorts before the cursor.
+	createTimelineSpan(ctx, t, q, projectID, trace.ID, "alpha", "Alpha Span", "completed",
+		base.Add(time.Second), testutil.Ptr(base.Add(3*time.Second)))
+	ids, cursor = poll(cursor)
+	require.Equal(t, []string{"alpha:span_completed"}, ids)
+
+	// The cursor now names alpha:span_completed, an event that stops existing.
+	createTimelineSpan(ctx, t, q, projectID, trace.ID, "alpha", "Alpha Span", "failed",
+		base.Add(time.Second), testutil.Ptr(base.Add(4*time.Second)))
+	ids, cursor = poll(cursor)
+	require.Equal(t, []string{"alpha:span_failed"}, ids)
+
+	ids, _ = poll(cursor)
+	assert.Empty(t, ids)
 }
 
 func TestGetTraceEvents_PaginationHandlesMixedKnownAndUnknownEventTypes(t *testing.T) {
@@ -601,6 +651,157 @@ func TestListSpansByTrace_ReturnsLLMContextAndTruncationFields(t *testing.T) {
 	assert.Equal(t, outputSize, *span.OutputOriginalSizeBytes)
 	require.NotNil(t, span.OutputTruncationReason)
 	assert.Equal(t, reason, *span.OutputTruncationReason)
+}
+
+// Issue #317: the span list must not carry payloads; one span's payloads load on demand.
+func TestSpanPayloads_ListOmitsThemAndPayloadEndpointReturnsThem(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	server := NewServer(s, nil)
+	q := s.Queries()
+
+	projectID := testutil.CreateTestProject(t, ctx, q)
+	otherProjectID := testutil.CreateTestProject(t, ctx, q)
+	trace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+		ProjectID: projectID,
+		TraceID:   "payload-trace-317",
+		Status:    "running",
+		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 16, 0, 0, 0, time.UTC)),
+	})
+	withPayload := upsertSpanRecord(ctx, t, q, platform.UpsertSpanParams{
+		ProjectID: projectID,
+		TraceID:   trace.ID,
+		SpanID:    "with-payload",
+		Name:      "With payload",
+		Type:      "llm",
+		Status:    "completed",
+		Level:     "default",
+		StartTime: time.Date(2026, 3, 7, 16, 0, 1, 0, time.UTC),
+		Input:     []byte(`{"prompt":"hello"}`),
+		Output:    []byte(`{"answer":"world"}`),
+		Metadata:  []byte(`{"source":"test"}`),
+		TotalCost: testutil.PgtypeNumericFromFloat64(0),
+	})
+	upsertSpanRecord(ctx, t, q, platform.UpsertSpanParams{
+		ProjectID: projectID,
+		TraceID:   trace.ID,
+		SpanID:    "no-payload",
+		Name:      "No payload",
+		Type:      "tool",
+		Status:    "completed",
+		Level:     "default",
+		StartTime: time.Date(2026, 3, 7, 16, 0, 2, 0, time.UTC),
+		TotalCost: testutil.PgtypeNumericFromFloat64(0),
+	})
+
+	listRec := invokeListSpansByTrace(t, server, projectID, trace.ID)
+	require.Equal(t, http.StatusOK, listRec.Code)
+	var list struct {
+		Spans []map[string]json.RawMessage `json:"spans"`
+	}
+	require.NoError(t, json.Unmarshal(listRec.Body.Bytes(), &list))
+	require.Len(t, list.Spans, 2)
+	for _, span := range list.Spans {
+		assert.NotContains(t, span, "input")
+		assert.NotContains(t, span, "output")
+		assert.NotContains(t, span, "metadata")
+	}
+	assert.JSONEq(t, "true", string(list.Spans[0]["has_input"]))
+	assert.JSONEq(t, "true", string(list.Spans[0]["has_output"]))
+	assert.JSONEq(t, "false", string(list.Spans[1]["has_input"]))
+	assert.JSONEq(t, "false", string(list.Spans[1]["has_output"]))
+
+	tests := []struct {
+		name       string
+		projectID  uuid.UUID
+		spanUUID   uuid.UUID
+		wantStatus int
+	}{
+		{name: "returns the payloads", projectID: projectID, spanUUID: withPayload.ID, wantStatus: http.StatusOK},
+		{name: "unknown span", projectID: projectID, spanUUID: uuid.New(), wantStatus: http.StatusNotFound},
+		{name: "other project", projectID: otherProjectID, spanUUID: withPayload.ID, wantStatus: http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/traces/"+trace.ID.String()+"/spans/"+tt.spanUUID.String()+"/payload", nil)
+			req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, tt.projectID))
+			rec := httptest.NewRecorder()
+
+			server.GetSpanPayload(rec, req, trace.ID, tt.spanUUID, GetSpanPayloadParams{})
+
+			require.Equal(t, tt.wantStatus, rec.Code)
+			if tt.wantStatus == http.StatusOK {
+				assert.JSONEq(t, `{"input":{"prompt":"hello"},"output":{"answer":"world"},"metadata":{"source":"test"}}`, rec.Body.String())
+			}
+		})
+	}
+}
+
+// Issue #317: the public demo reads span payloads without credentials, but only from the demo project.
+func TestGetSpanPayload_PublicDemoRouterServesOnlyDemoProject(t *testing.T) {
+	ctx := context.Background()
+	s := store.New(testutil.TestDB(t))
+	q := s.Queries()
+
+	demoProjectID := testutil.CreateTestProject(t, ctx, q)
+	otherProjectID := testutil.CreateTestProject(t, ctx, q)
+	payloadPath := func(projectID uuid.UUID) string {
+		trace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+			ProjectID: projectID,
+			TraceID:   "demo-payload-" + uuid.NewString(),
+			Status:    "completed",
+			StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 16, 0, 0, 0, time.UTC)),
+		})
+		span := upsertSpanRecord(ctx, t, q, platform.UpsertSpanParams{
+			ProjectID: projectID,
+			TraceID:   trace.ID,
+			SpanID:    "demo-span",
+			Name:      "Demo span",
+			Type:      "llm",
+			Status:    "completed",
+			Level:     "default",
+			StartTime: time.Date(2026, 3, 7, 16, 0, 1, 0, time.UTC),
+			Input:     []byte(`{"prompt":"secret"}`),
+			TotalCost: testutil.PgtypeNumericFromFloat64(0),
+		})
+		return "/api/traces/" + trace.ID.String() + "/spans/" + span.ID.String() + "/payload"
+	}
+	demoPath := payloadPath(demoProjectID)
+	otherPath := payloadPath(otherProjectID)
+
+	authenticator, err := middleware.NewAuthenticator(s, &config.Config{
+		PublicDemo: config.PublicDemoConfig{Enabled: true, ProjectID: demoProjectID},
+	})
+	require.NoError(t, err)
+	router := NewRouter(NewServer(s, nil), authenticator)
+
+	tests := []struct {
+		name       string
+		target     string
+		wantStatus int
+	}{
+		{name: "span in the demo project", target: demoPath, wantStatus: http.StatusOK},
+		{name: "span in another project", target: otherPath, wantStatus: http.StatusNotFound},
+		{
+			name:       "project_id query cannot leave the demo project",
+			target:     otherPath + "?project_id=" + otherProjectID.String(),
+			wantStatus: http.StatusNotFound,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.target, nil))
+
+			require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
+			if tt.wantStatus == http.StatusOK {
+				assert.JSONEq(t, `{"input":{"prompt":"secret"}}`, rec.Body.String())
+			} else {
+				assert.NotContains(t, rec.Body.String(), "secret")
+			}
+		})
+	}
 }
 
 func TestListTraces_OmitsDetailFields(t *testing.T) {

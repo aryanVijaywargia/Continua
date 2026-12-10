@@ -47,17 +47,20 @@ WHERE project_id = $1
   AND id = $2;
 
 -- name: GetRunForUpdate :one
+-- Run coordination locks (this and GetRunByProjectAndIDForUpdate) take FOR NO KEY UPDATE:
+-- they serialize run writers, but do not block the FOR KEY SHARE that a foreign key check
+-- takes on a run that a new row names. No runtime path changes a run's keys or deletes it.
 SELECT *
 FROM engine.runs
 WHERE id = $1
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: GetRunByProjectAndIDForUpdate :one
 SELECT *
 FROM engine.runs
 WHERE project_id = $1
   AND id = $2
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: ListRetainableTerminalRunIDs :many
 SELECT r.id
@@ -85,7 +88,27 @@ WHERE r.id = sqlc.arg(run_id)
   AND t.engine_last_projected_history_id IS NOT NULL
   AND t.engine_last_projected_history_id >= t.engine_latest_history_id
   AND COALESCE(t.engine_projection_state, '') <> 'journal_expired'
-FOR UPDATE OF r, t;
+FOR NO KEY UPDATE OF r
+FOR UPDATE OF t;
+
+-- name: ListContinuedRunsWithActiveChildren :many
+-- Earlier runs of the instances (each one continued as new) that still have an active
+-- child, in run lock order: instance id, then the newest run first. The read takes no
+-- lock. A run that continued as new never gets a new child, and a child relationship
+-- never becomes active again, so a run this read skips has no active child later either.
+SELECT r.id, r.instance_id
+FROM engine.runs AS r
+WHERE r.project_id = sqlc.arg(project_id)
+  AND r.instance_id = ANY(sqlc.arg(instance_ids)::uuid[])
+  AND r.status = 'continued_as_new'
+  AND EXISTS (
+      SELECT 1
+      FROM engine.child_workflows AS cw
+      WHERE cw.project_id = r.project_id
+        AND cw.parent_run_id = r.id
+        AND cw.status = 'active'
+  )
+ORDER BY r.instance_id, r.run_number DESC;
 
 -- name: ListRunsByInstance :many
 SELECT *
@@ -291,25 +314,28 @@ WHERE id = sqlc.arg(id)
 RETURNING *;
 
 -- name: ClaimNextRun :one
-UPDATE engine.runs
-SET status = 'running',
-    claimed_by = sqlc.arg(claimed_by),
-    claimed_at = NOW(),
-    lease_expires_at = NOW() + (sqlc.arg(lease_duration_micros)::bigint * INTERVAL '1 microsecond'),
-    attempt_count = attempt_count + 1,
-    updated_at = NOW()
-WHERE id = (
+-- A claim appends no history row, so the projector never sees it. The statement
+-- mirrors the new status onto the run's trace itself (#347): next_run takes the
+-- run lock (FOR NO KEY UPDATE SKIP LOCKED, the run coordination lock mode, so a
+-- foreign key check that names the run does not make the claim skip it) before
+-- the trace write, which touches one trace row.
+-- The write is unconditional: a status filter would read the statement snapshot,
+-- so a release that commits before the run lock would leave the trace queued.
+WITH next_run AS (
     SELECT id
     FROM engine.runs
     WHERE (status = 'queued' AND ready_at <= NOW())
        OR (status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW())
     ORDER BY ready_at ASC, id ASC
     LIMIT 1
-    FOR UPDATE SKIP LOCKED
+    FOR NO KEY UPDATE SKIP LOCKED
+), projected AS (
+    UPDATE public.traces
+    SET engine_run_status = 'running',
+        updated_at = NOW(),
+        version = COALESCE(version, 1) + 1
+    WHERE engine_run_id = (SELECT id FROM next_run)
 )
-RETURNING *;
-
--- name: ClaimNextRunByProject :one
 UPDATE engine.runs
 SET status = 'running',
     claimed_by = sqlc.arg(claimed_by),
@@ -317,7 +343,12 @@ SET status = 'running',
     lease_expires_at = NOW() + (sqlc.arg(lease_duration_micros)::bigint * INTERVAL '1 microsecond'),
     attempt_count = attempt_count + 1,
     updated_at = NOW()
-WHERE id = (
+WHERE id = (SELECT id FROM next_run)
+RETURNING *;
+
+-- name: ClaimNextRunByProject :one
+-- Same as ClaimNextRun, limited to one project.
+WITH next_run AS (
     SELECT candidate.id
     FROM engine.runs AS candidate
     WHERE candidate.project_id = sqlc.arg(project_filter_id)
@@ -325,8 +356,22 @@ WHERE id = (
         OR (candidate.status = 'running' AND candidate.lease_expires_at IS NOT NULL AND candidate.lease_expires_at < NOW()))
     ORDER BY candidate.ready_at ASC, candidate.id ASC
     LIMIT 1
-    FOR UPDATE SKIP LOCKED
+    FOR NO KEY UPDATE SKIP LOCKED
+), projected AS (
+    UPDATE public.traces
+    SET engine_run_status = 'running',
+        updated_at = NOW(),
+        version = COALESCE(version, 1) + 1
+    WHERE engine_run_id = (SELECT id FROM next_run)
 )
+UPDATE engine.runs
+SET status = 'running',
+    claimed_by = sqlc.arg(claimed_by),
+    claimed_at = NOW(),
+    lease_expires_at = NOW() + (sqlc.arg(lease_duration_micros)::bigint * INTERVAL '1 microsecond'),
+    attempt_count = attempt_count + 1,
+    updated_at = NOW()
+WHERE id = (SELECT id FROM next_run)
 RETURNING *;
 
 -- name: ReleaseRunsByClaimant :many
@@ -339,3 +384,24 @@ SET status = 'queued',
 WHERE claimed_by = $1
   AND status = 'running'
 RETURNING *;
+
+-- name: LockRunTraces :exec
+-- Lock the projected traces of several runs in platform ingest's trace lock
+-- order (project, then external trace id in byte order), as the platform query
+-- LockEngineRunTraces does. Take it after the run locks and before any trace
+-- write, so a concurrent ingest batch queues instead of deadlocking.
+SELECT id
+FROM public.traces
+WHERE engine_run_id = ANY(sqlc.arg(run_ids)::uuid[])
+ORDER BY project_id, trace_id COLLATE "C"
+FOR NO KEY UPDATE;
+
+-- name: SyncProjectedRunStatuses :exec
+-- Mirror engine.runs.status onto the projected traces of the given runs.
+UPDATE public.traces AS t
+SET engine_run_status = r.status::text,
+    updated_at = NOW(),
+    version = COALESCE(t.version, 1) + 1
+FROM engine.runs AS r
+WHERE r.id = t.engine_run_id
+  AND t.engine_run_id = ANY(sqlc.arg(run_ids)::uuid[]);

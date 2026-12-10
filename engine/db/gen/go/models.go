@@ -287,32 +287,33 @@ func (ns NullEngineRunLifecycleStatus) Value() (driver.Value, error) {
 }
 
 type EngineActivityTask struct {
-	ID                uuid.UUID                `json:"id"`
-	ProjectID         uuid.UUID                `json:"project_id"`
-	InstanceID        uuid.UUID                `json:"instance_id"`
-	RunID             uuid.UUID                `json:"run_id"`
-	HistoryID         *int64                   `json:"history_id"`
-	ActivityKey       string                   `json:"activity_key"`
-	ActivityType      string                   `json:"activity_type"`
-	Input             []byte                   `json:"input"`
-	Output            []byte                   `json:"output"`
-	Status            EngineActivityTaskStatus `json:"status"`
-	AvailableAt       time.Time                `json:"available_at"`
-	AttemptCount      int32                    `json:"attempt_count"`
-	ClaimedBy         *string                  `json:"claimed_by"`
-	ClaimedAt         pgtype.Timestamptz       `json:"claimed_at"`
-	LeaseExpiresAt    pgtype.Timestamptz       `json:"lease_expires_at"`
-	LastErrorCode     *string                  `json:"last_error_code"`
-	LastErrorMessage  *string                  `json:"last_error_message"`
-	CompletedAt       pgtype.Timestamptz       `json:"completed_at"`
-	CreatedAt         time.Time                `json:"created_at"`
-	UpdatedAt         time.Time                `json:"updated_at"`
-	MaxAttempts       int32                    `json:"max_attempts"`
-	InitialBackoffMs  *int64                   `json:"initial_backoff_ms"`
-	MaxBackoffMs      *int64                   `json:"max_backoff_ms"`
-	BackoffMultiplier *float64                 `json:"backoff_multiplier"`
-	ExecutionTarget   string                   `json:"execution_target"`
-	LeaseDurationMs   *int64                   `json:"lease_duration_ms"`
+	ID                    uuid.UUID                `json:"id"`
+	ProjectID             uuid.UUID                `json:"project_id"`
+	InstanceID            uuid.UUID                `json:"instance_id"`
+	RunID                 uuid.UUID                `json:"run_id"`
+	HistoryID             *int64                   `json:"history_id"`
+	ActivityKey           string                   `json:"activity_key"`
+	ActivityType          string                   `json:"activity_type"`
+	Input                 []byte                   `json:"input"`
+	Output                []byte                   `json:"output"`
+	Status                EngineActivityTaskStatus `json:"status"`
+	AvailableAt           time.Time                `json:"available_at"`
+	AttemptCount          int32                    `json:"attempt_count"`
+	ClaimedBy             *string                  `json:"claimed_by"`
+	ClaimedAt             pgtype.Timestamptz       `json:"claimed_at"`
+	LeaseExpiresAt        pgtype.Timestamptz       `json:"lease_expires_at"`
+	LastErrorCode         *string                  `json:"last_error_code"`
+	LastErrorMessage      *string                  `json:"last_error_message"`
+	CompletedAt           pgtype.Timestamptz       `json:"completed_at"`
+	CreatedAt             time.Time                `json:"created_at"`
+	UpdatedAt             time.Time                `json:"updated_at"`
+	MaxAttempts           int32                    `json:"max_attempts"`
+	InitialBackoffMs      *int64                   `json:"initial_backoff_ms"`
+	MaxBackoffMs          *int64                   `json:"max_backoff_ms"`
+	BackoffMultiplier     *float64                 `json:"backoff_multiplier"`
+	ExecutionTarget       string                   `json:"execution_target"`
+	LeaseDurationMs       *int64                   `json:"lease_duration_ms"`
+	StartToCloseTimeoutMs *int64                   `json:"start_to_close_timeout_ms"`
 }
 
 type EngineChildWorkflow struct {
@@ -397,20 +398,21 @@ type EngineProjectionCheckpoint struct {
 }
 
 type EngineRequestDedupe struct {
-	ID              uuid.UUID                 `json:"id"`
-	ProjectID       uuid.UUID                 `json:"project_id"`
-	RequestScope    string                    `json:"request_scope"`
-	RequestKey      string                    `json:"request_key"`
-	InstanceID      pgtype.UUID               `json:"instance_id"`
-	RunID           pgtype.UUID               `json:"run_id"`
-	Status          EngineRequestDedupeStatus `json:"status"`
-	ResponsePayload []byte                    `json:"response_payload"`
-	ErrorCode       *string                   `json:"error_code"`
-	ErrorMessage    *string                   `json:"error_message"`
-	ExpiresAt       time.Time                 `json:"expires_at"`
-	FinalizedAt     pgtype.Timestamptz        `json:"finalized_at"`
-	CreatedAt       time.Time                 `json:"created_at"`
-	UpdatedAt       time.Time                 `json:"updated_at"`
+	ID                 uuid.UUID                 `json:"id"`
+	ProjectID          uuid.UUID                 `json:"project_id"`
+	RequestScope       string                    `json:"request_scope"`
+	RequestKey         string                    `json:"request_key"`
+	InstanceID         pgtype.UUID               `json:"instance_id"`
+	RunID              pgtype.UUID               `json:"run_id"`
+	Status             EngineRequestDedupeStatus `json:"status"`
+	ResponsePayload    []byte                    `json:"response_payload"`
+	ErrorCode          *string                   `json:"error_code"`
+	ErrorMessage       *string                   `json:"error_message"`
+	ExpiresAt          time.Time                 `json:"expires_at"`
+	FinalizedAt        pgtype.Timestamptz        `json:"finalized_at"`
+	CreatedAt          time.Time                 `json:"created_at"`
+	UpdatedAt          time.Time                 `json:"updated_at"`
+	RequestFingerprint *string                   `json:"request_fingerprint"`
 }
 
 type EngineRun struct {

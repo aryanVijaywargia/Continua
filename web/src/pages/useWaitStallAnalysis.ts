@@ -1,5 +1,10 @@
 import { useRef } from 'react';
-import type { Span, TimelineEvent, TimelineTraceStatus } from '../api/client';
+import type {
+  EngineWaitState,
+  Span,
+  TimelineEvent,
+  TimelineTraceStatus,
+} from '../api/client';
 import { evaluateStaleTraceSignal } from '../utils/failureAnalysis';
 import {
   classifyRunningTrace,
@@ -11,6 +16,7 @@ interface UseWaitStallAnalysisOptions {
   traceStartedAt: string | undefined;
   spans: Span[];
   events: TimelineEvent[];
+  engineWait?: EngineWaitState | null;
   hasTimelineSnapshot: boolean;
 }
 
@@ -28,6 +34,7 @@ export function useWaitStallAnalysis({
   traceStartedAt,
   spans,
   events,
+  engineWait,
   hasTimelineSnapshot,
 }: UseWaitStallAnalysisOptions): WaitStallAssessment | null {
   const cacheRef = useRef<WaitStallAnalysisCache | null>(null);
@@ -44,7 +51,9 @@ export function useWaitStallAnalysis({
     events,
     now,
   });
-  const signature = buildWaitStallSignature(traceStatus, spans, events);
+  const signature = `${buildWaitStallSignature(traceStatus, spans, events)}::${JSON.stringify(
+    engineWait ?? null
+  )}`;
 
   if (
     !cacheRef.current ||
@@ -56,6 +65,7 @@ export function useWaitStallAnalysis({
       traceStartedAt,
       spans,
       events,
+      engineWait,
       now,
     });
 

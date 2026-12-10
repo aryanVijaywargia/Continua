@@ -13,7 +13,9 @@ how that queue works, the three ingest modes, and when to poll for completion.
 1. Accepts trace / span / event writes from your application code.
 2. Flushes when it hits `batch_size` items **or** `flush_interval` seconds, whichever
    comes first.
-3. Sends each flush as one `POST /v1/ingest` request.
+3. Sends each flush as one or more `POST /v1/ingest` requests. Each request stays under
+   4 MiB, because the server rejects a body over 5 MiB with `413`. If the server still
+   answers `413`, the SDK splits that request in half and sends each half.
 4. Retries transient failures with exponential backoff (`max_retries`, `base_delay`,
    `max_delay`).
 5. Drains on process exit via an `atexit` handler.
@@ -113,6 +115,20 @@ deterministic ordering (CLI tools, tests).
 The client transparently retries `5xx`, `429`, and network errors up to `max_retries`
 with exponential backoff bounded by `base_delay` and `max_delay`. Only after retries are
 exhausted does the corresponding `ContinuaError` propagate.
+
+## Oversized payloads
+
+The server keeps at most 64 KiB of a trace or span `input` or `output`. If one item is
+larger than 4 MiB by itself, the SDK cuts its `input` and `output` to a 128 KiB prefix
+of their JSON text before it sends the item. The server then truncates the payload and
+marks it as truncated, as it does for any payload over 64 KiB.
+
+## Dropped batches
+
+The SDK never raises export errors into your code. When the server rejects a request
+(for example `400` for a validation error), or a request fails after all retries, the SDK
+drops that request and logs an `ERROR` record on the `continua` logger. The record gives
+the number of traces, spans, and events that were dropped, and the server's message.
 
 ## See also
 

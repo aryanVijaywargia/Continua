@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -17,10 +19,18 @@ import (
 	"github.com/continua-ai/continua/internal/store"
 )
 
+// writeJSON encodes v before it writes the status, so a value that cannot be encoded
+// (a time past year 9999) becomes a 500 instead of a success status with no body.
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
+	var body bytes.Buffer
+	if err := json.NewEncoder(&body).Encode(v); err != nil {
+		slog.Error("encode JSON response", "status", status, "err", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to encode the response")
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	_, _ = body.WriteTo(w)
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {

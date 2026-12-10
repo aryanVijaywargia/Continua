@@ -24,6 +24,8 @@ func TestClassifyRouteProtection_MatchesOperatorAuthPlan(t *testing.T) {
 	assert.Equal(t, routeProtectionComposite, classifyRouteProtection("/v1/engine/runs"))
 	assert.Equal(t, routeProtectionComposite, classifyRouteProtection("/v1/engine/instances/customer-123"))
 	assert.Equal(t, routeProtectionComposite, classifyRouteProtection("/v1/engine/projections/backfill"))
+	assert.Equal(t, routeProtectionComposite, classifyRouteProtection("/v1/engine/health"))
+	assert.Equal(t, routeProtectionComposite, classifyRouteProtection("/v1/engine/definitions"))
 	assert.Equal(t, routeProtectionComposite, classifyRouteProtection("/v1/engine/runs/11111111-1111-1111-1111-111111111111"))
 	assert.Equal(
 		t,
@@ -42,6 +44,7 @@ func TestPublicDemoReadRequest_OnlyMatchesDebuggerReadRoutes(t *testing.T) {
 	assert.True(t, isPublicDemoReadRequest(http.MethodGet, "/api/traces"))
 	assert.True(t, isPublicDemoReadRequest(http.MethodGet, "/api/traces/trace-123"))
 	assert.True(t, isPublicDemoReadRequest(http.MethodGet, "/api/traces/trace-123/spans"))
+	assert.True(t, isPublicDemoReadRequest(http.MethodGet, "/api/traces/trace-123/spans/span-123/payload"))
 	assert.True(t, isPublicDemoReadRequest(http.MethodGet, "/api/traces/trace-123/events"))
 	assert.True(t, isPublicDemoReadRequest(http.MethodGet, "/api/sessions"))
 	assert.True(t, isPublicDemoReadRequest(http.MethodGet, "/api/sessions/session-123"))
@@ -53,6 +56,8 @@ func TestPublicDemoReadRequest_OnlyMatchesDebuggerReadRoutes(t *testing.T) {
 	assert.True(t, isPublicDemoReadRequest(http.MethodGet, "/v1/engine/runs/run-123/history"))
 	assert.True(t, isPublicDemoReadRequest(http.MethodGet, "/v1/engine/runs/run-123/result"))
 	assert.False(t, isPublicDemoReadRequest(http.MethodGet, "/api/traces/trace-123/export"))
+	assert.False(t, isPublicDemoReadRequest(http.MethodGet, "/api/traces/trace-123/spans/span-123"))
+	assert.False(t, isPublicDemoReadRequest(http.MethodPost, "/api/traces/trace-123/spans/span-123/payload"))
 	assert.False(t, isPublicDemoReadRequest(http.MethodGet, "/api/sessions/session-123/admin"))
 	assert.False(t, isPublicDemoReadRequest(http.MethodPost, "/api/traces"))
 	assert.False(t, isPublicDemoReadRequest(http.MethodPost, "/v1/engine/runs"))

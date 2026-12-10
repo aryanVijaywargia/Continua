@@ -2,6 +2,8 @@
  * Formatting utilities.
  */
 
+import type { Trace } from '../api/client';
+
 /**
  * Format a duration in milliseconds to a human-readable string.
  */
@@ -82,4 +84,68 @@ export function calculateDuration(
   const start = new Date(startedAt).getTime();
   const end = endedAt ? new Date(endedAt).getTime() : Date.now();
   return end - start;
+}
+
+/** Whether a trace is still running, and its derived duration. */
+export interface TraceTiming {
+  running: boolean;
+  durationMs: number | null;
+}
+
+/** Tooltip for a terminal trace whose duration is unknown. */
+export const UNAVAILABLE_DURATION_TITLE = 'No end time recorded, so the duration is unavailable.';
+
+/**
+ * Status decides whether a missing end time means "still running". A RUNNING
+ * trace without an end runs its duration to now; a terminal trace without an
+ * end has no known duration.
+ */
+export function getTraceTiming(
+  trace: Pick<Trace, 'status' | 'started_at' | 'ended_at'>
+): TraceTiming {
+  const running = trace.status === 'RUNNING' && !trace.ended_at;
+  return {
+    running,
+    durationMs:
+      running || trace.ended_at ? calculateDuration(trace.started_at, trace.ended_at) : null,
+  };
+}
+
+/**
+ * Formats a derived duration. Values under 10 ms show as "<10 ms" because
+ * timestamp rounding makes smaller differences unreliable.
+ */
+export function formatDerivedDuration(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) {
+    return '—';
+  }
+  if (ms < 10) {
+    return '<10 ms';
+  }
+  if (ms < 1000) {
+    return `${Math.round(ms)} ms`;
+  }
+  if (ms < 60_000) {
+    return `${(ms / 1000).toFixed(2)}s`;
+  }
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1000);
+  return `${minutes}m ${seconds}s`;
+}
+
+/**
+ * Format an exact local time, e.g. "Aug 17, 03:02". Lists show exact times
+ * instead of relative ones so two rows can be compared.
+ */
+export function formatExactTime(dateStr: string | undefined | null): string {
+  if (!dateStr) return '-';
+  const date = new Date(dateStr);
+  if (Number.isNaN(date.getTime())) return '-';
+  return date.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }

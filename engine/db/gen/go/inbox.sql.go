@@ -168,6 +168,35 @@ func (q *Queries) DiscardOpenInboxItemsByRun(ctx context.Context, runID pgtype.U
 	return items, nil
 }
 
+const discardOpenTimerInboxItem = `-- name: DiscardOpenTimerInboxItem :execrows
+UPDATE engine.inbox
+SET status = 'discarded',
+    resolved_at = NOW(),
+    claimed_by = NULL,
+    claimed_at = NULL,
+    lease_expires_at = NULL,
+    updated_at = NOW()
+WHERE run_id = $1::uuid
+  AND kind = 'timer'
+  AND payload->>'timer_key' = $2::text
+  AND status IN ('pending', 'claimed')
+`
+
+type DiscardOpenTimerInboxItemParams struct {
+	RunID    uuid.UUID `json:"run_id"`
+	TimerKey string    `json:"timer_key"`
+}
+
+// A cancel request ended the workflow's wait on this timer. The run goes on, and the
+// timer must not wake it.
+func (q *Queries) DiscardOpenTimerInboxItem(ctx context.Context, arg DiscardOpenTimerInboxItemParams) (int64, error) {
+	result, err := q.db.Exec(ctx, discardOpenTimerInboxItem, arg.RunID, arg.TimerKey)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listDiscardedTimerInboxItemsByRun = `-- name: ListDiscardedTimerInboxItemsByRun :many
 SELECT id, project_id, instance_id, run_id, history_id, kind, payload, status, available_at, claimed_by, claimed_at, lease_expires_at, dedupe_key, resolved_at, created_at, updated_at, ordinal
 FROM engine.inbox
@@ -448,4 +477,28 @@ func (q *Queries) MarkInboxProcessed(ctx context.Context, id uuid.UUID) (EngineI
 		&i.Ordinal,
 	)
 	return i, err
+}
+
+const movePendingSignalsToRun = `-- name: MovePendingSignalsToRun :execrows
+UPDATE engine.inbox
+SET run_id = $1::uuid,
+    updated_at = NOW()
+WHERE run_id = $2::uuid
+  AND kind = 'signal'
+  AND status = 'pending'
+`
+
+type MovePendingSignalsToRunParams struct {
+	NextRunID uuid.UUID `json:"next_run_id"`
+	RunID     uuid.UUID `json:"run_id"`
+}
+
+// Continue-as-new hands the signals that a run did not take to the next run of its
+// instance. Their available_at and ordinal keep their order.
+func (q *Queries) MovePendingSignalsToRun(ctx context.Context, arg MovePendingSignalsToRunParams) (int64, error) {
+	result, err := q.db.Exec(ctx, movePendingSignalsToRun, arg.NextRunID, arg.RunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

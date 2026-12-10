@@ -19,6 +19,13 @@ export interface paths {
          *     Supports idempotent processing via batch_key.
          *     Maximum request body size is 5MB.
          *
+         *     A batch is stored or rejected as a whole. If any record is invalid, or a span or
+         *     event names a trace that neither the batch nor the project holds, the request
+         *     fails with `400`, nothing is stored, and the `batch_key` stays unclaimed, so the
+         *     corrected batch can be resent with the same key. In true async mode the reference
+         *     check runs in the worker: the batch waits for the missing trace, and fails as a
+         *     whole with `reference_timeout` if the trace never arrives.
+         *
          */
         post: operations["ingest"];
         delete?: never;
@@ -46,8 +53,10 @@ export interface paths {
          *
          *     Preview: the route 404s unless the server runs with `INGEST_OTLP_ENABLED=true`.
          *
-         *     Per the OTLP specification, the responses this handler writes are protobuf-encoded:
-         *     success is an `ExportTraceServiceResponse` and its errors are a `google.rpc.Status`.
+         *     Per the OTLP specification, the responses this handler writes use the request's
+         *     encoding: protobuf for a protobuf request and OTLP/JSON for an `application/json`
+         *     request. Success is an `ExportTraceServiceResponse` and its errors are a
+         *     `google.rpc.Status`. OTLP/JSON trace and span IDs are hex strings, not base64.
          *     `401` and the preview-gate `404` never reach the handler -- shared auth and
          *     route-gate middleware answer them with the platform's standard shapes (a JSON
          *     `Error` body, and the router's plain-text not found). Maximum body size is 5MB,
@@ -463,7 +472,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Auth0 runtime configuration for the debugger */
+        /**
+         * Get the debugger's runtime access configuration
+         * @description Reports which credential-free access modes the debugger may use for this
+         *     connection: the public read-only demo, and loopback-only local single-user mode.
+         *
+         */
         get: operations["getAuthConfig"];
         put?: never;
         post?: never;
@@ -483,8 +497,7 @@ export interface paths {
         /**
          * List all projects in the deployment
          * @description Returns every project the deployment knows about. Intended for the project-management
-         *     view in the debugger UI. In a remote multi-tenant deployment, pair this with operator
-         *     auth (Auth0) if API keys should not enumerate other projects.
+         *     view in the debugger UI.
          *
          */
         get: operations["listProjects"];
@@ -589,8 +602,30 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List spans for a trace */
+        /**
+         * List spans for a trace
+         * @description Returns every span of the trace without its input, output, or metadata
+         *     payloads. Use getSpanPayload to read one span's payloads.
+         *
+         */
         get: operations["listSpansByTrace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traces/{id}/spans/{span_uuid}/payload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the input, output, and metadata payloads of one span */
+        get: operations["getSpanPayload"];
         put?: never;
         post?: never;
         delete?: never;
@@ -689,10 +724,6 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         AuthConfig: {
-            enabled: boolean;
-            domain?: string;
-            client_id?: string;
-            audience?: string;
             /** @description Whether the deployment exposes a public read-only demo console. */
             public_demo_enabled?: boolean;
             /** @description Display label for the public demo banner shown in the debugger shell. */
@@ -716,7 +747,7 @@ export interface components {
         ProjectList: {
             /**
              * Format: uuid
-             * @description Project bound to the current API key when the request is API-key authenticated. Omitted for operator or unauthenticated bootstrap requests.
+             * @description Project bound to the current API key when the request is API-key authenticated. Omitted for local single-user or unauthenticated bootstrap requests.
              */
             authenticated_project_id?: string;
             projects: components["schemas"]["Project"][];
@@ -1131,6 +1162,9 @@ export interface components {
             traces: components["schemas"]["Trace"][];
             total: number;
         };
+        /** @description A span without its payloads. has_input and has_output tell whether a
+         *     payload is stored; getSpanPayload returns the payloads.
+         *      */
         Span: {
             /** Format: uuid */
             id: string;
@@ -1156,18 +1190,24 @@ export interface components {
             error_message?: string;
             model?: string;
             provider?: string;
-            /** @description Span input payload (any valid JSON) */
-            input?: unknown;
+            /** @description True when the span has a stored input payload */
+            has_input: boolean;
             input_truncated?: boolean;
             /** Format: int64 */
             input_original_size_bytes?: number;
             input_truncation_reason?: string;
-            /** @description Span output payload (any valid JSON) */
-            output?: unknown;
+            /** @description True when the span has a stored output payload */
+            has_output: boolean;
             output_truncated?: boolean;
             /** Format: int64 */
             output_original_size_bytes?: number;
             output_truncation_reason?: string;
+        };
+        SpanPayload: {
+            /** @description Span input payload (any valid JSON) */
+            input?: unknown;
+            /** @description Span output payload (any valid JSON) */
+            output?: unknown;
             metadata?: Record<string, never>;
         };
         SpanList: {
@@ -1402,6 +1442,7 @@ export interface components {
             trace_id: string;
             /** @description External session key. The server resolves/creates the internal session UUID from this value. */
             session_id?: string;
+            session?: components["schemas"]["IngestSessionContext"];
             name?: string;
             user_id?: string;
             tags?: string[];
@@ -1421,6 +1462,13 @@ export interface components {
             start_time?: string;
             /** Format: date-time */
             end_time?: string;
+        };
+        /** @description Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
+         *      */
+        IngestSessionContext: {
+            name?: string;
+            user_id?: string;
+            metadata?: Record<string, never>;
         };
         IngestSpanInput: {
             /** @description External trace identifier */
@@ -1561,7 +1609,10 @@ export interface components {
             event_count?: number;
             /** Format: int32 */
             accepted_count?: number;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Always 0. A batch is stored or rejected as a whole, and a rejected batch fails the request with `400`.
+             */
             rejected_count?: number;
             errors?: string[];
         };
@@ -1595,7 +1646,7 @@ export interface components {
     };
     responses: never;
     parameters: {
-        /** @description Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+        /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
         SelectedProjectId: string;
     };
     requestBodies: never;
@@ -1644,7 +1695,10 @@ export interface operations {
                     "application/json": components["schemas"]["IngestResponse"];
                 };
             };
-            /** @description Invalid request body or unsupported async version */
+            /** @description Invalid request body, unsupported async version, or a batch with at least one
+             *     invalid record. The message names the first invalid record by index, for
+             *     example `span[2] invalid status: done`. Nothing from the batch is stored.
+             *      */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1671,6 +1725,15 @@ export interface operations {
                     "application/json": components["schemas"]["SizeError"];
                 };
             };
+            /** @description The inline batch lost a lock conflict with concurrent writes on every attempt and nothing was stored; retry the same batch */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     OTLPTraces: {
@@ -1687,22 +1750,24 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Export ingested; body is a protobuf ExportTraceServiceResponse */
+            /** @description Export ingested; body is an ExportTraceServiceResponse in the request's encoding */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/x-protobuf": string;
+                    "application/json": string;
                 };
             };
-            /** @description Malformed or unnormalizable export; body is a protobuf google.rpc.Status */
+            /** @description Malformed or unnormalizable export; body is a google.rpc.Status in the request's encoding */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/x-protobuf": string;
+                    "application/json": string;
                 };
             };
             /** @description Unauthorized - missing or invalid API key */
@@ -1721,22 +1786,34 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Export exceeds the 5MB limit; body is a protobuf google.rpc.Status */
+            /** @description Export exceeds the 5MB limit; body is a google.rpc.Status in the request's encoding */
             413: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/x-protobuf": string;
+                    "application/json": string;
                 };
             };
-            /** @description Unsupported Content-Type or Content-Encoding; body is a protobuf google.rpc.Status */
+            /** @description Unsupported Content-Type or Content-Encoding; body is a google.rpc.Status in the request's encoding (protobuf for an unsupported Content-Type) */
             415: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/x-protobuf": string;
+                    "application/json": string;
+                };
+            };
+            /** @description The export lost a lock conflict with concurrent writes on every attempt and nothing was stored; body is a google.rpc.Status with code UNAVAILABLE in the request's encoding, which OTLP exporters retry */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-protobuf": string;
+                    "application/json": string;
                 };
             };
         };
@@ -2887,7 +2964,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Runtime Auth0 bootstrap configuration */
+            /** @description Runtime access configuration */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2918,15 +2995,6 @@ export interface operations {
             };
             /** @description Unauthorized - missing or invalid credentials */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description API-key callers are forbidden from project management when Auth0 is enabled */
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2976,15 +3044,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description API-key callers are forbidden from project management when Auth0 is enabled */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     deleteProject: {
@@ -3004,15 +3063,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description API-key callers are forbidden from project management when Auth0 is enabled */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
             };
             /** @description Project not found */
             404: {
@@ -3067,15 +3117,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description API-key callers are forbidden from project management when Auth0 is enabled */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             /** @description Project not found */
             404: {
                 headers: {
@@ -3107,15 +3148,6 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectWithKey"];
                 };
             };
-            /** @description API-key callers are forbidden from project management when Auth0 is enabled */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             /** @description Project not found */
             404: {
                 headers: {
@@ -3130,7 +3162,7 @@ export interface operations {
     listTraces: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
                 project_id?: components["parameters"]["SelectedProjectId"];
                 limit?: number;
                 offset?: number;
@@ -3171,7 +3203,7 @@ export interface operations {
                 engine_projection_state?: components["schemas"]["EngineProjectionState"];
                 /** @description When true, return only traces backed by an engine run. */
                 engine_only?: boolean;
-                /** @description Filter traces with errors (error_count > 0) */
+                /** @description Filter to traces with errors, meaning a failed status or at least one failed span (error_count > 0) */
                 has_errors?: boolean;
                 /** @description Filter traces with duration >= this value in milliseconds */
                 min_duration_ms?: number;
@@ -3214,7 +3246,7 @@ export interface operations {
     getTrace: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
                 project_id?: components["parameters"]["SelectedProjectId"];
             };
             header?: never;
@@ -3266,7 +3298,7 @@ export interface operations {
     listSpansByTrace: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
                 project_id?: components["parameters"]["SelectedProjectId"];
             };
             header?: never;
@@ -3315,10 +3347,64 @@ export interface operations {
             };
         };
     };
+    getSpanPayload: {
+        parameters: {
+            query?: {
+                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                id: string;
+                /** @description Internal span UUID (the `id` field of a Span) */
+                span_uuid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Span payloads */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpanPayload"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Project selection does not match the authenticated API key */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Trace or span not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getTraceEvents: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
                 project_id?: components["parameters"]["SelectedProjectId"];
                 /** @description Opaque cursor returned by a previous timeline response */
                 after?: string;
@@ -3383,7 +3469,7 @@ export interface operations {
     listSessions: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
                 project_id?: components["parameters"]["SelectedProjectId"];
                 limit?: number;
                 offset?: number;
@@ -3434,7 +3520,7 @@ export interface operations {
     getSession: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
                 project_id?: components["parameters"]["SelectedProjectId"];
             };
             header?: never;
@@ -3486,7 +3572,7 @@ export interface operations {
     getSessionNarrative: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
                 project_id?: components["parameters"]["SelectedProjectId"];
             };
             header?: never;
@@ -3538,7 +3624,7 @@ export interface operations {
     getSessionCompare: {
         parameters: {
             query: {
-                /** @description Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
                 project_id?: components["parameters"]["SelectedProjectId"];
                 baseline_trace_id: string;
                 candidate_trace_id: string;

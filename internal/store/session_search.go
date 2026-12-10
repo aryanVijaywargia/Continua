@@ -59,7 +59,7 @@ func buildSessionQueryPlan(filter *SessionFilter) sessionQueryPlan {
 	if hasSearch {
 		whereClauses = append(whereClauses,
 			fmt.Sprintf("(s.id::text ILIKE $%d OR s.external_id ILIKE $%d OR COALESCE(s.name, '') ILIKE $%d OR COALESCE(s.user_id, '') ILIKE $%d)", nextArgNum, nextArgNum, nextArgNum, nextArgNum))
-		projectIDArg = append(projectIDArg, "%"+trimmedQuery+"%")
+		projectIDArg = append(projectIDArg, "%"+escapeLike(trimmedQuery)+"%")
 		nextArgNum++
 	}
 
@@ -80,7 +80,7 @@ func buildSessionQueryPlan(filter *SessionFilter) sessionQueryPlan {
 		plan.exactArgNum = len(plan.listArgs) + 1
 		plan.listArgs = append(plan.listArgs, trimmedQuery)
 		plan.prefixArgNum = len(plan.listArgs) + 1
-		plan.listArgs = append(plan.listArgs, trimmedQuery+"%")
+		plan.listArgs = append(plan.listArgs, escapeLike(trimmedQuery)+"%")
 	}
 
 	return plan

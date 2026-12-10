@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -32,6 +34,7 @@ type claimStartRequestDedupeParams struct {
 	RequestScope string
 	RequestKey   string
 	ExpiresAt    time.Time
+	Fingerprint  string
 }
 
 type startRequestDedupeClaim struct {
@@ -42,13 +45,14 @@ type startRequestDedupeClaim struct {
 func claimStartRequestDedupe(
 	ctx context.Context,
 	engineTx *enginedb.Queries,
-	arg claimStartRequestDedupeParams,
+	arg *claimStartRequestDedupeParams,
 ) (startRequestDedupeClaim, error) {
 	createArg := enginedb.CreateStartRequestDedupeClaimParams{
-		ProjectID:    arg.ProjectID,
-		RequestScope: arg.RequestScope,
-		RequestKey:   arg.RequestKey,
-		ExpiresAt:    arg.ExpiresAt,
+		ProjectID:          arg.ProjectID,
+		RequestScope:       arg.RequestScope,
+		RequestKey:         arg.RequestKey,
+		ExpiresAt:          arg.ExpiresAt,
+		RequestFingerprint: &arg.Fingerprint,
 	}
 	lockArg := enginedb.GetRequestDedupeByScopeAndKeyForUpdateParams{
 		ProjectID:    arg.ProjectID,
@@ -95,8 +99,9 @@ func claimStartRequestDedupe(
 		}
 
 		renewed, renewErr := engineTx.RenewRequestDedupeClaim(ctx, enginedb.RenewRequestDedupeClaimParams{
-			ID:        row.ID,
-			ExpiresAt: arg.ExpiresAt,
+			ID:                 row.ID,
+			ExpiresAt:          arg.ExpiresAt,
+			RequestFingerprint: &arg.Fingerprint,
 		})
 		if renewErr != nil {
 			return startRequestDedupeClaim{}, renewErr
@@ -109,6 +114,18 @@ func claimStartRequestDedupe(
 	}
 
 	return startRequestDedupeClaim{}, errors.New("could not acquire request dedupe claim")
+}
+
+// startRequestFingerprint identifies what a start request asks for: its instance key,
+// definition, and input. The handler re-encodes the input from its decoded JSON value, so
+// key order and spacing do not change it. Session and trace display fields are left out.
+func startRequestFingerprint(req *engineStartRunRequest) (string, error) {
+	encoded, err := json.Marshal([]any{req.InstanceKey, req.DefinitionName, req.DefinitionVersion, req.Input})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func decodeStartRunReplay(row *enginedb.EngineRequestDedupe) (engineStartRunResult, error) {
@@ -260,10 +277,12 @@ func updateProjectedTraceLatestHistory(
 		return errors.New("transaction is required")
 	}
 
+	// A purged projection keeps its state, as in publicprojection.Writer.UpdateLatestHistory.
 	commandTag, err := tx.Tx().Exec(ctx, `
 		UPDATE public.traces
 		SET engine_latest_history_id = GREATEST(COALESCE(engine_latest_history_id, 0), $2),
 		    engine_projection_state = CASE
+		        WHEN engine_projection_state IN ($5, $6) THEN engine_projection_state
 		        WHEN COALESCE(engine_last_projected_history_id, 0) >= $2 THEN $3
 		        ELSE $4
 		    END,
@@ -271,7 +290,9 @@ func updateProjectedTraceLatestHistory(
 		    updated_at = NOW(),
 		    version = COALESCE(version, 1) + 1
 		WHERE engine_run_id = $1
-	`, runID, latestHistoryID, publicprojection.StateUpToDate.String(), publicprojection.StateCatchingUp.String())
+	`, runID, latestHistoryID,
+		publicprojection.StateUpToDate.String(), publicprojection.StateCatchingUp.String(),
+		publicprojection.StateSummaryOnly.String(), publicprojection.StateJournalExpired.String())
 	if err != nil {
 		return err
 	}

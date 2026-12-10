@@ -40,8 +40,11 @@ def session(
 | Parameter | Description |
 | --- | --- |
 | `session_id` | External session identifier. If `None`, no session key is attached |
-| `user_id` | Optional user identifier: propagates to every trace inside |
-| `metadata` | Optional metadata dictionary |
+| `user_id` | Optional user identifier: stored on the session and propagates to every trace inside |
+| `metadata` | Optional metadata dictionary: stored on the session and merged into each trace's metadata |
+
+The session row keeps the first non-empty `user_id` it receives. Metadata keys merge into
+the stored metadata, and a key that is already stored keeps its value.
 
 ## Accessing the current session
 

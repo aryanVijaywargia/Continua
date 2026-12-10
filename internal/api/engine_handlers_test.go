@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -250,7 +251,7 @@ func TestStartEngineRun_CreatesProjectedShellAndReplaysDedupe(t *testing.T) {
 	assert.Equal(t, "after", metadata["replace"])
 	assert.Equal(t, "value", metadata["new"])
 
-	spans, err := platformStore.ListSpansByTrace(ctx, store.BoundScope(projectID), trace.ID)
+	spans, err := platformStore.ListSpanSummariesByTrace(ctx, store.BoundScope(projectID), trace.ID)
 	require.NoError(t, err)
 	require.Len(t, spans, 1)
 	assert.Equal(t, "engine:root:"+first.RunId.String(), spans[0].SpanID)
@@ -314,6 +315,52 @@ func TestStartEngineRun_RejectsUnknownDefinitionAndInstanceConflict(t *testing.T
 	require.Equal(t, http.StatusConflict, replayedConflict.Code)
 	replayedResp := decodeJSONBody[Error](t, replayedConflict)
 	assert.Equal(t, "instance_conflict", replayedResp.Code)
+}
+
+// A request_key names one start request. A retry with the same key and the same request
+// gets the original run; reusing the key for a different request is a client bug, so it
+// is refused instead of answered with a run of another workflow or input (#401).
+func TestStartEngineRun_RejectsReusedRequestKeyForDifferentRequest(t *testing.T) {
+	ctx, _, engineQueries, server, projectID := setupEngineHandlerTest(t)
+	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
+	require.NoError(t, publishEngineDefinition(ctx, engineQueries, "refund"))
+
+	original := EngineStartRunRequest{
+		DefinitionName:    "checkout",
+		DefinitionVersion: "v1",
+		InstanceKey:       "instance-1",
+		RequestKey:        "req-1",
+		Input:             map[string]any{"cart_id": "cart-123", "items": 2},
+	}
+	first := decodeJSONBody[EngineStartRunResponse](t, invokeStartEngineRun(t, server, projectID, original))
+
+	retry := original
+	retry.Input = map[string]any{"items": 2, "cart_id": "cart-123"}
+	retry.Trace = &EngineStartTrace{Name: testutil.StrPtr("Retried")}
+	replayed := invokeStartEngineRun(t, server, projectID, retry)
+	require.Equal(t, http.StatusOK, replayed.Code, replayed.Body.String())
+	assert.Equal(t, first, decodeJSONBody[EngineStartRunResponse](t, replayed))
+
+	for name, change := range map[string]func(*EngineStartRunRequest){
+		"definition":   func(req *EngineStartRunRequest) { req.DefinitionName = "refund" },
+		"input":        func(req *EngineStartRunRequest) { req.Input = map[string]any{"cart_id": "cart-456", "items": 2} },
+		"no input":     func(req *EngineStartRunRequest) { req.Input = nil },
+		"instance key": func(req *EngineStartRunRequest) { req.InstanceKey = "instance-2" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := original
+			change(&req)
+			rec := invokeStartEngineRun(t, server, projectID, req)
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			assert.Equal(t, "request_key_conflict", decodeJSONBody[Error](t, rec).Code)
+		})
+	}
+
+	_, err := engineQueries.GetInstanceByProjectAndKey(ctx, enginedb.GetInstanceByProjectAndKeyParams{
+		ProjectID:   projectID,
+		InstanceKey: "instance-2",
+	})
+	require.ErrorIs(t, err, pgx.ErrNoRows)
 }
 
 func TestStartEngineRun_RejectsCatalogOnlyDefinitionAfterRegistryTruthSync(t *testing.T) {
@@ -981,7 +1028,6 @@ func TestTerminateEngineRun_RecursivelyTerminatesActiveDescendants(t *testing.T)
 		rootRun,
 		"charge-card",
 		"billing",
-		"v1",
 		"instance-terminate-descendants-child",
 	)
 	grandchildInstance, grandchildRun := seedEngineChildRun(
@@ -993,7 +1039,6 @@ func TestTerminateEngineRun_RecursivelyTerminatesActiveDescendants(t *testing.T)
 		childRun,
 		"issue-receipt",
 		"receipts",
-		"v1",
 		"instance-terminate-descendants-grandchild",
 	)
 
@@ -1002,9 +1047,9 @@ func TestTerminateEngineRun_RecursivelyTerminatesActiveDescendants(t *testing.T)
 	resp := decodeJSONBody[EngineRunResultResponse](t, rec)
 	assert.Equal(t, EngineRunStatusTERMINATED, resp.Status)
 
-	assertTerminatedRunState(t, ctx, engineQueries, projectID, rootRun.ID, publichistory.EventWorkflowTerminated)
-	assertTerminatedRunState(t, ctx, engineQueries, projectID, childRun.ID, publichistory.EventWorkflowTerminated)
-	assertTerminatedRunState(t, ctx, engineQueries, projectID, grandchildRun.ID, publichistory.EventWorkflowTerminated)
+	assertTerminatedRunState(t, ctx, engineQueries, projectID, rootRun.ID)
+	assertTerminatedRunState(t, ctx, engineQueries, projectID, childRun.ID)
+	assertTerminatedRunState(t, ctx, engineQueries, projectID, grandchildRun.ID)
 
 	childRelationship, err := engineQueries.GetChildWorkflowByParentRunAndKey(ctx, enginedb.GetChildWorkflowByParentRunAndKeyParams{
 		ProjectID:   projectID,
@@ -1035,6 +1080,102 @@ func TestTerminateEngineRun_RecursivelyTerminatesActiveDescendants(t *testing.T)
 
 	assert.Equal(t, childInstance.ID, childInstanceState.ID)
 	assert.Equal(t, grandchildInstance.ID, grandchildInstanceState.ID)
+}
+
+// Subtree termination must lock its traces in platform ingest's order (#333). An
+// ingest-like writer holds the first trace in that order while termination starts. Under
+// the old depth-order updates, termination then held the other two traces and the
+// writer's next lock deadlocked (40P01).
+func TestTerminateEngineRun_LocksSubtreeTracesInIngestOrder(t *testing.T) {
+	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	pool := platformStore.Pool()
+	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
+
+	start := decodeJSONBody[EngineStartRunResponse](t, invokeStartEngineRun(t, server, projectID, EngineStartRunRequest{
+		DefinitionName:    "checkout",
+		DefinitionVersion: "v1",
+		InstanceKey:       "instance-terminate-lock-order",
+		RequestKey:        "req-terminate-lock-order",
+	}))
+	rootRun, err := engineQueries.GetRunByProjectAndID(ctx, enginedb.GetRunByProjectAndIDParams{
+		ProjectID: projectID,
+		ID:        start.RunId,
+	})
+	require.NoError(t, err)
+	rootInstance, err := engineQueries.GetInstance(ctx, rootRun.InstanceID)
+	require.NoError(t, err)
+	childInstance, childRun := seedEngineChildRun(t, ctx, platformStore, engineQueries,
+		rootInstance, rootRun, "charge-card", "billing", "instance-terminate-lock-order-child")
+	_, grandchildRun := seedEngineChildRun(t, ctx, platformStore, engineQueries,
+		childInstance, childRun, "issue-receipt", "receipts", "instance-terminate-lock-order-grandchild")
+
+	// Termination updates grandchild, child, then root. Give the traces ids whose byte
+	// order is the reverse, so the old code always deadlocks. The ids also sort differently
+	// under a linguistic collation, so the lock query must compare bytes as ingest does.
+	ingestOrder := []string{"engine:Root", "engine:child", "engine:grandchild"}
+	require.True(t, slices.IsSorted(ingestOrder))
+	for i, runID := range []uuid.UUID{rootRun.ID, childRun.ID, grandchildRun.ID} {
+		_, err := pool.Exec(ctx, `UPDATE public.traces SET trace_id = $2 WHERE engine_run_id = $1`, runID, ingestOrder[i])
+		require.NoError(t, err)
+	}
+
+	writer, err := platformStore.BeginTx(ctx, pgx.TxOptions{})
+	require.NoError(t, err)
+	defer func() { _ = writer.Rollback(ctx) }()
+	var writerPID int32
+	require.NoError(t, writer.Tx().QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&writerPID))
+	_, err = writer.LockTraceUUID(ctx, projectID, ingestOrder[0])
+	require.NoError(t, err)
+
+	// The request carries the bounded ctx, so a timeout cancels a blocked termination,
+	// and the deferred join keeps its pool connection from outliving the test.
+	terminateDone := make(chan *httptest.ResponseRecorder, 1)
+	var rec *httptest.ResponseRecorder
+	go func() {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/engine/runs/"+rootRun.ID.String()+"/terminate", nil)
+		req.Header.Set(enginePreviewHeader, "1")
+		req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
+		recorder := httptest.NewRecorder()
+		server.TerminateEngineRun(recorder, req, rootRun.ID, TerminateEngineRunParams{})
+		terminateDone <- recorder
+	}()
+	defer func() {
+		if rec == nil {
+			cancel()
+			<-terminateDone
+		}
+	}()
+	require.Eventually(t, func() bool {
+		var blocked bool
+		err := pool.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, writerPID,
+		).Scan(&blocked)
+		return err == nil && blocked
+	}, 10*time.Second, 5*time.Millisecond, "termination never queued behind the writer's trace lock")
+
+	// Finish the batch the way ingest does: lock the remaining traces in order, then write
+	// under them (the span trigger bumps each trace's version).
+	for _, traceID := range ingestOrder[1:] {
+		_, err := writer.LockTraceUUID(ctx, projectID, traceID)
+		require.NoError(t, err, "ingest-like writer lost a lock-order conflict on %s", traceID)
+	}
+	_, err = writer.Tx().Exec(ctx,
+		`UPDATE public.traces SET version = version + 1 WHERE project_id = $1 AND trace_id = ANY($2)`,
+		projectID, ingestOrder)
+	require.NoError(t, err)
+	require.NoError(t, writer.Commit(ctx))
+
+	select {
+	case rec = <-terminateDone:
+	case <-ctx.Done():
+		t.Fatal("termination did not finish after the writer committed")
+	}
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	for _, runID := range []uuid.UUID{rootRun.ID, childRun.ID, grandchildRun.ID} {
+		assertTerminatedRunState(t, ctx, engineQueries, projectID, runID)
+	}
 }
 
 func TestTerminateEngineRun_ReturnsExistingTerminalStateWhenActivationWinsRowLock(t *testing.T) {
@@ -1959,7 +2100,7 @@ func TestPurgeEngineRun_ProjectionOnlyThenFullPreservesShell(t *testing.T) {
 	assert.False(t, idempotentProjectionOnly.Deleted)
 	assert.Equal(t, SummaryOnly, idempotentProjectionOnly.ProjectionState)
 
-	remainingSpans, err := platformStore.ListSpansByTrace(ctx, store.BoundScope(projectID), trace.ID)
+	remainingSpans, err := platformStore.ListSpanSummariesByTrace(ctx, store.BoundScope(projectID), trace.ID)
 	require.NoError(t, err)
 	require.Len(t, remainingSpans, 1)
 	assert.Equal(t, "engine:root:"+start.RunId.String(), remainingSpans[0].SpanID)
@@ -2730,7 +2871,7 @@ func TestRepairEngineRun_ProjectorEventuallyRebuildsPurgedDetail(t *testing.T) {
 	markEngineRunCompleted(t, ctx, platformStore, start.RunId, trace.ID)
 	setEngineProjectionCheckpoint(t, ctx, platformStore, trace.ID, "summary_only", activityHistory.ID, historyBefore[0].ID)
 
-	spansBefore, err := platformStore.ListSpansByTrace(ctx, store.BoundScope(projectID), trace.ID)
+	spansBefore, err := platformStore.ListSpanSummariesByTrace(ctx, store.BoundScope(projectID), trace.ID)
 	require.NoError(t, err)
 	require.Len(t, spansBefore, 1)
 
@@ -2748,7 +2889,7 @@ func TestRepairEngineRun_ProjectorEventuallyRebuildsPurgedDetail(t *testing.T) {
 
 	waitForProjectedTraceCaughtUp(t, ctx, platformStore.Pool(), trace.ID, activityHistory.ID)
 
-	spansAfter, err := platformStore.ListSpansByTrace(ctx, store.BoundScope(projectID), trace.ID)
+	spansAfter, err := platformStore.ListSpanSummariesByTrace(ctx, store.BoundScope(projectID), trace.ID)
 	require.NoError(t, err)
 	require.Len(t, spansAfter, 2)
 
@@ -3018,6 +3159,9 @@ func TestEngineRunPendingWorkCountsStayConsistentAcrossRunReadAndProjectedSummar
 		DedupeKey:   testutil.StrPtr("cancel:" + runID.String()),
 	})
 	require.NoError(t, err)
+	// The run waits, so the engine does not activate it: an activation would fail it (the
+	// engine registers no checkout definition), and a finished run discards its open inbox.
+	setEngineRunWaiting(t, ctx, platformStore, runID, map[string]any{"phase": "approval"})
 
 	trace, err := platformStore.Queries().GetTraceByExternalID(ctx, platformdb.GetTraceByExternalIDParams{
 		ProjectID: projectID,
@@ -3713,7 +3857,6 @@ func seedEngineChildRun(
 	parentRun enginedb.EngineRun,
 	childKey string,
 	definitionName string,
-	definitionVersion string,
 	instanceKey string,
 ) (enginedb.EngineInstance, enginedb.EngineRun) {
 	t.Helper()
@@ -3733,7 +3876,7 @@ func seedEngineChildRun(
 		ProjectID:          parentRun.ProjectID,
 		InstanceID:         childInstance.ID,
 		RunNumber:          1,
-		DefinitionVersion:  definitionVersion,
+		DefinitionVersion:  "v1",
 		ReadyAt:            time.Now().UTC().Add(-time.Minute),
 		ContinuedFromRunID: pgtype.UUID{},
 		ParentRunID:        pgtype.UUID{Bytes: parentRun.ID, Valid: true},
@@ -3754,7 +3897,7 @@ func seedEngineChildRun(
 		publichistory.EventWorkflowStarted,
 		publichistory.WorkflowStartedPayload{
 			DefinitionName:    definitionName,
-			DefinitionVersion: definitionVersion,
+			DefinitionVersion: "v1",
 			InstanceKey:       instanceKey,
 			Input:             []byte(`{"seeded":true}`),
 		},
@@ -3766,7 +3909,7 @@ func seedEngineChildRun(
 		ParentRunID:                parentRun.ID,
 		ChildKey:                   childKey,
 		RequestedDefinitionName:    definitionName,
-		RequestedDefinitionVersion: definitionVersion,
+		RequestedDefinitionVersion: "v1",
 		ChildInstanceID:            childInstance.ID,
 		ChildInstanceKey:           instanceKey,
 		CurrentChildRunID:          childRun.ID,
@@ -3836,7 +3979,6 @@ func assertTerminatedRunState(
 	engineQueries *enginedb.Queries,
 	projectID uuid.UUID,
 	runID uuid.UUID,
-	wantTerminalEvent string,
 ) {
 	t.Helper()
 
@@ -3850,7 +3992,7 @@ func assertTerminatedRunState(
 	historyRows, err := engineQueries.GetHistoryByRun(ctx, runID)
 	require.NoError(t, err)
 	require.NotEmpty(t, historyRows)
-	assert.Equal(t, wantTerminalEvent, historyRows[len(historyRows)-1].EventType)
+	assert.Equal(t, publichistory.EventWorkflowTerminated, historyRows[len(historyRows)-1].EventType)
 }
 
 //nolint:revive // Keep testing.T first in test helper signatures.
@@ -4115,7 +4257,7 @@ func waitForEngineRunLockWaiter(t *testing.T, pool interface {
 				WHERE datname = current_database()
 				  AND wait_event_type = 'Lock'
 				  AND query LIKE '%FROM engine.runs%'
-				  AND query LIKE '%FOR UPDATE%'
+				  AND query LIKE '%FOR NO KEY UPDATE%'
 			)
 		`).Scan(&waiting)
 		require.NoError(t, err)

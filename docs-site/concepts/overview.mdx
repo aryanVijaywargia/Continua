@@ -85,13 +85,14 @@ Implemented read endpoints:
 ```text
 GET /api/traces
 GET /api/traces/{id}
-GET /api/traces/{id}/spans
+GET /api/traces/{id}/spans   (span rows without input, output, or metadata payloads)
+GET /api/traces/{id}/spans/{span_uuid}/payload
 GET /api/traces/{id}/events
 GET /api/sessions
 GET /api/sessions/{id}
 GET /api/sessions/{id}/narrative
 GET /api/sessions/{id}/compare
-GET /api/projects             (list: Auth0 operators only)
+GET /api/projects             (list all projects)
 POST /api/projects            (create + receive plaintext key once)
 PATCH /api/projects/{id}      (update metadata)
 DELETE /api/projects/{id}     (soft delete)

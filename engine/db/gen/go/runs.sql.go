@@ -14,6 +14,21 @@ import (
 )
 
 const claimNextRun = `-- name: ClaimNextRun :one
+WITH next_run AS (
+    SELECT id
+    FROM engine.runs
+    WHERE (status = 'queued' AND ready_at <= NOW())
+       OR (status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW())
+    ORDER BY ready_at ASC, id ASC
+    LIMIT 1
+    FOR NO KEY UPDATE SKIP LOCKED
+), projected AS (
+    UPDATE public.traces
+    SET engine_run_status = 'running',
+        updated_at = NOW(),
+        version = COALESCE(version, 1) + 1
+    WHERE engine_run_id = (SELECT id FROM next_run)
+)
 UPDATE engine.runs
 SET status = 'running',
     claimed_by = $1,
@@ -21,15 +36,7 @@ SET status = 'running',
     lease_expires_at = NOW() + ($2::bigint * INTERVAL '1 microsecond'),
     attempt_count = attempt_count + 1,
     updated_at = NOW()
-WHERE id = (
-    SELECT id
-    FROM engine.runs
-    WHERE (status = 'queued' AND ready_at <= NOW())
-       OR (status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW())
-    ORDER BY ready_at ASC, id ASC
-    LIMIT 1
-    FOR UPDATE SKIP LOCKED
-)
+WHERE id = (SELECT id FROM next_run)
 RETURNING id, project_id, instance_id, run_number, definition_version, status, ready_at, attempt_count, last_error_code, last_error_message, claimed_by, claimed_at, lease_expires_at, created_at, updated_at, result, custom_status, waiting_for, completed_at, continued_from_run_id, continued_to_run_id, parent_run_id, root_run_id, child_key, child_depth
 `
 
@@ -38,6 +45,13 @@ type ClaimNextRunParams struct {
 	LeaseDurationMicros int64   `json:"lease_duration_micros"`
 }
 
+// A claim appends no history row, so the projector never sees it. The statement
+// mirrors the new status onto the run's trace itself (#347): next_run takes the
+// run lock (FOR NO KEY UPDATE SKIP LOCKED, the run coordination lock mode, so a
+// foreign key check that names the run does not make the claim skip it) before
+// the trace write, which touches one trace row.
+// The write is unconditional: a status filter would read the statement snapshot,
+// so a release that commits before the run lock would leave the trace queued.
 func (q *Queries) ClaimNextRun(ctx context.Context, arg ClaimNextRunParams) (EngineRun, error) {
 	row := q.db.QueryRow(ctx, claimNextRun, arg.ClaimedBy, arg.LeaseDurationMicros)
 	var i EngineRun
@@ -72,14 +86,7 @@ func (q *Queries) ClaimNextRun(ctx context.Context, arg ClaimNextRunParams) (Eng
 }
 
 const claimNextRunByProject = `-- name: ClaimNextRunByProject :one
-UPDATE engine.runs
-SET status = 'running',
-    claimed_by = $1,
-    claimed_at = NOW(),
-    lease_expires_at = NOW() + ($2::bigint * INTERVAL '1 microsecond'),
-    attempt_count = attempt_count + 1,
-    updated_at = NOW()
-WHERE id = (
+WITH next_run AS (
     SELECT candidate.id
     FROM engine.runs AS candidate
     WHERE candidate.project_id = $3
@@ -87,8 +94,22 @@ WHERE id = (
         OR (candidate.status = 'running' AND candidate.lease_expires_at IS NOT NULL AND candidate.lease_expires_at < NOW()))
     ORDER BY candidate.ready_at ASC, candidate.id ASC
     LIMIT 1
-    FOR UPDATE SKIP LOCKED
+    FOR NO KEY UPDATE SKIP LOCKED
+), projected AS (
+    UPDATE public.traces
+    SET engine_run_status = 'running',
+        updated_at = NOW(),
+        version = COALESCE(version, 1) + 1
+    WHERE engine_run_id = (SELECT id FROM next_run)
 )
+UPDATE engine.runs
+SET status = 'running',
+    claimed_by = $1,
+    claimed_at = NOW(),
+    lease_expires_at = NOW() + ($2::bigint * INTERVAL '1 microsecond'),
+    attempt_count = attempt_count + 1,
+    updated_at = NOW()
+WHERE id = (SELECT id FROM next_run)
 RETURNING id, project_id, instance_id, run_number, definition_version, status, ready_at, attempt_count, last_error_code, last_error_message, claimed_by, claimed_at, lease_expires_at, created_at, updated_at, result, custom_status, waiting_for, completed_at, continued_from_run_id, continued_to_run_id, parent_run_id, root_run_id, child_key, child_depth
 `
 
@@ -98,6 +119,7 @@ type ClaimNextRunByProjectParams struct {
 	ProjectFilterID     uuid.UUID `json:"project_filter_id"`
 }
 
+// Same as ClaimNextRun, limited to one project.
 func (q *Queries) ClaimNextRunByProject(ctx context.Context, arg ClaimNextRunByProjectParams) (EngineRun, error) {
 	row := q.db.QueryRow(ctx, claimNextRunByProject, arg.ClaimedBy, arg.LeaseDurationMicros, arg.ProjectFilterID)
 	var i EngineRun
@@ -328,7 +350,8 @@ WHERE r.id = $1
   AND t.engine_last_projected_history_id IS NOT NULL
   AND t.engine_last_projected_history_id >= t.engine_latest_history_id
   AND COALESCE(t.engine_projection_state, '') <> 'journal_expired'
-FOR UPDATE OF r, t
+FOR NO KEY UPDATE OF r
+FOR UPDATE OF t
 `
 
 type GetRetainableTerminalRunForUpdateParams struct {
@@ -432,7 +455,7 @@ SELECT id, project_id, instance_id, run_number, definition_version, status, read
 FROM engine.runs
 WHERE project_id = $1
   AND id = $2
-FOR UPDATE
+FOR NO KEY UPDATE
 `
 
 type GetRunByProjectAndIDForUpdateParams struct {
@@ -477,9 +500,12 @@ const getRunForUpdate = `-- name: GetRunForUpdate :one
 SELECT id, project_id, instance_id, run_number, definition_version, status, ready_at, attempt_count, last_error_code, last_error_message, claimed_by, claimed_at, lease_expires_at, created_at, updated_at, result, custom_status, waiting_for, completed_at, continued_from_run_id, continued_to_run_id, parent_run_id, root_run_id, child_key, child_depth
 FROM engine.runs
 WHERE id = $1
-FOR UPDATE
+FOR NO KEY UPDATE
 `
 
+// Run coordination locks (this and GetRunByProjectAndIDForUpdate) take FOR NO KEY UPDATE:
+// they serialize run writers, but do not block the FOR KEY SHARE that a foreign key check
+// takes on a run that a new row names. No runtime path changes a run's keys or deletes it.
 func (q *Queries) GetRunForUpdate(ctx context.Context, id uuid.UUID) (EngineRun, error) {
 	row := q.db.QueryRow(ctx, getRunForUpdate, id)
 	var i EngineRun
@@ -511,6 +537,56 @@ func (q *Queries) GetRunForUpdate(ctx context.Context, id uuid.UUID) (EngineRun,
 		&i.ChildDepth,
 	)
 	return i, err
+}
+
+const listContinuedRunsWithActiveChildren = `-- name: ListContinuedRunsWithActiveChildren :many
+SELECT r.id, r.instance_id
+FROM engine.runs AS r
+WHERE r.project_id = $1
+  AND r.instance_id = ANY($2::uuid[])
+  AND r.status = 'continued_as_new'
+  AND EXISTS (
+      SELECT 1
+      FROM engine.child_workflows AS cw
+      WHERE cw.project_id = r.project_id
+        AND cw.parent_run_id = r.id
+        AND cw.status = 'active'
+  )
+ORDER BY r.instance_id, r.run_number DESC
+`
+
+type ListContinuedRunsWithActiveChildrenParams struct {
+	ProjectID   uuid.UUID   `json:"project_id"`
+	InstanceIds []uuid.UUID `json:"instance_ids"`
+}
+
+type ListContinuedRunsWithActiveChildrenRow struct {
+	ID         uuid.UUID `json:"id"`
+	InstanceID uuid.UUID `json:"instance_id"`
+}
+
+// Earlier runs of the instances (each one continued as new) that still have an active
+// child, in run lock order: instance id, then the newest run first. The read takes no
+// lock. A run that continued as new never gets a new child, and a child relationship
+// never becomes active again, so a run this read skips has no active child later either.
+func (q *Queries) ListContinuedRunsWithActiveChildren(ctx context.Context, arg ListContinuedRunsWithActiveChildrenParams) ([]ListContinuedRunsWithActiveChildrenRow, error) {
+	rows, err := q.db.Query(ctx, listContinuedRunsWithActiveChildren, arg.ProjectID, arg.InstanceIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListContinuedRunsWithActiveChildrenRow{}
+	for rows.Next() {
+		var i ListContinuedRunsWithActiveChildrenRow
+		if err := rows.Scan(&i.ID, &i.InstanceID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listRetainableTerminalRunIDs = `-- name: ListRetainableTerminalRunIDs :many
@@ -615,6 +691,23 @@ func (q *Queries) ListRunsByInstance(ctx context.Context, arg ListRunsByInstance
 	return items, nil
 }
 
+const lockRunTraces = `-- name: LockRunTraces :exec
+SELECT id
+FROM public.traces
+WHERE engine_run_id = ANY($1::uuid[])
+ORDER BY project_id, trace_id COLLATE "C"
+FOR NO KEY UPDATE
+`
+
+// Lock the projected traces of several runs in platform ingest's trace lock
+// order (project, then external trace id in byte order), as the platform query
+// LockEngineRunTraces does. Take it after the run locks and before any trace
+// write, so a concurrent ingest batch queues instead of deadlocking.
+func (q *Queries) LockRunTraces(ctx context.Context, runIds []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockRunTraces, runIds)
+	return err
+}
+
 const releaseRunsByClaimant = `-- name: ReleaseRunsByClaimant :many
 UPDATE engine.runs
 SET status = 'queued',
@@ -671,6 +764,22 @@ func (q *Queries) ReleaseRunsByClaimant(ctx context.Context, claimedBy *string) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const syncProjectedRunStatuses = `-- name: SyncProjectedRunStatuses :exec
+UPDATE public.traces AS t
+SET engine_run_status = r.status::text,
+    updated_at = NOW(),
+    version = COALESCE(t.version, 1) + 1
+FROM engine.runs AS r
+WHERE r.id = t.engine_run_id
+  AND t.engine_run_id = ANY($1::uuid[])
+`
+
+// Mirror engine.runs.status onto the projected traces of the given runs.
+func (q *Queries) SyncProjectedRunStatuses(ctx context.Context, runIds []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, syncProjectedRunStatuses, runIds)
+	return err
 }
 
 const transitionRunToCancelled = `-- name: TransitionRunToCancelled :one

@@ -228,12 +228,6 @@ const TRACE_TIMELINE = {
 
 async function bootstrapOperatorSession(page: Page) {
   await page.addInitScript((operatorToken) => {
-    const e2eWindow = window as typeof window & {
-      __CONTINUA_E2E_AUTH_BYPASS__?: boolean;
-      __CONTINUA_E2E_AUTH_TOKEN__?: string;
-    };
-    e2eWindow.__CONTINUA_E2E_AUTH_BYPASS__ = true;
-    e2eWindow.__CONTINUA_E2E_AUTH_TOKEN__ = operatorToken;
     window.localStorage.setItem('continua_api_key', operatorToken);
     window.localStorage.setItem('continua_theme_mode', 'light');
   }, E2E_OPERATOR_TOKEN);
@@ -274,7 +268,7 @@ async function mockLocalSingleUserRoutes(page: Page) {
     const url = new URL(route.request().url());
 
     if (url.pathname === '/api/auth/config') {
-      return fulfillJson(route, { enabled: false, local_mode_enabled: true });
+      return fulfillJson(route, { local_mode_enabled: true });
     }
 
     // The whole point of the mode: no credential ever leaves the browser.
@@ -427,18 +421,12 @@ async function mockApiRoutes(page: Page, mode: 'operator' | 'public-demo' = 'ope
     if (url.pathname === '/api/auth/config') {
       if (mode === 'public-demo') {
         return fulfillJson(route, {
-          enabled: false,
           public_demo_enabled: true,
           public_demo_label: 'Sample data',
         });
       }
 
-      return fulfillJson(route, {
-        enabled: true,
-        domain: 'continua.us.auth0.com',
-        client_id: 'e2e-client-id',
-        audience: 'https://continua/e2e',
-      });
+      return fulfillJson(route, {});
     }
 
     if (mode === 'operator') {
@@ -541,7 +529,7 @@ async function mockLocalProjectRoutes(page: Page) {
     const url = new URL(route.request().url());
 
     if (url.pathname === '/api/auth/config') {
-      return fulfillJson(route, { enabled: false });
+      return fulfillJson(route, {});
     }
 
     if (url.pathname === '/api/projects') {
@@ -853,9 +841,8 @@ test('opens the console with no API key and switches projects in local single-us
   });
 });
 
-// Auth0 disabled and no project API key in the browser: the rotate failure has
-// to name the missing project API key instead of pointing at a sign-in flow this
-// deployment does not have.
+// No project API key in the browser: the rotate failure has to name the missing
+// project API key instead of pointing at a sign-in flow the console does not have.
 test('explains a failed rotate as a missing project API key in local mode', async ({
   page,
 }, testInfo) => {
@@ -869,7 +856,7 @@ test('explains a failed rotate as a missing project API key in local mode', asyn
     }
 
     if (url.pathname === '/api/auth/config') {
-      return fulfillJson(route, { enabled: false });
+      return fulfillJson(route, {});
     }
 
     if (method === 'GET' && url.pathname === '/api/projects') {
@@ -920,7 +907,7 @@ test('rotates a project key in local mode when an API key is present', async ({
     const url = new URL(route.request().url());
 
     if (url.pathname === '/api/auth/config') {
-      return fulfillJson(route, { enabled: false });
+      return fulfillJson(route, {});
     }
 
     const project = {
@@ -1009,8 +996,12 @@ test('captures trace, session, and compare workspaces', async ({ page }, testInf
     `/traces/${TRACE_ONE.id}?project_id=${PRIMARY_PROJECT_ID}`,
     () =>
       isMobile
-        ? expect(page.getByRole('button', { name: 'Summary' })).toBeVisible()
-        : expect(page.getByRole('heading', { name: 'Execution Waterfall' })).toBeVisible(),
+        ? expect(
+            page
+              .getByRole('navigation', { name: 'Trace detail sections' })
+              .getByRole('button', { name: 'Steps' })
+          ).toBeVisible()
+        : expect(page.getByRole('region', { name: 'Execution steps' })).toBeVisible(),
     `${prefix}-trace-detail`
   );
 
@@ -1026,7 +1017,7 @@ test('captures trace, session, and compare workspaces', async ({ page }, testInf
     page,
     testInfo,
     `/sessions/${SESSION_ID}/compare?project_id=${PRIMARY_PROJECT_ID}&baseline_trace_id=${SESSION_COMPARE.baseline.id}&candidate_trace_id=${SESSION_COMPARE.candidate.id}`,
-    () => expect(page.getByRole('heading', { name: 'Span Diff' })).toBeVisible(),
+    () => expect(page.getByRole('heading', { name: 'Step comparison' })).toBeVisible(),
     `${prefix}-session-compare`
   );
 });
@@ -1046,13 +1037,13 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
     exact: true,
   });
   expect((await navigation.getByRole('link').allTextContents()).map((text) => text.trim()))
-    .toEqual(['Overview', 'Traces', 'Engine Runs', 'Sessions', 'Projects', 'Settings']);
+    .toEqual(['Overview', 'Traces', 'Sessions', 'RunsPreview', 'Health', 'Projects', 'Settings']);
 
   const engineRunsRequest = page.waitForRequest((request) => {
     const url = new URL(request.url());
     return url.pathname === '/api/traces' && url.searchParams.get('engine_only') === 'true';
   });
-  await navigation.getByRole('link', { name: 'Engine Runs', exact: true }).click();
+  await navigation.getByRole('link', { name: 'Runs Preview', exact: true }).click();
   expect(new URL((await engineRunsRequest).url()).searchParams.get('engine_only')).toBe('true');
   await expect(page).toHaveURL(
     `/engine/runs?project_id=${PRIMARY_PROJECT_ID}`
@@ -1278,15 +1269,15 @@ test('walks the public demo flow from landing through debugger reads', async ({ 
   await page.goto(`/traces/${TRACE_ONE.id}`);
   await expect(
     isMobile
-      ? page.getByRole('button', { name: 'Summary' })
-      : page.getByRole('heading', { name: 'Execution Waterfall' })
+      ? page
+          .getByRole('navigation', { name: 'Trace detail sections' })
+          .getByRole('button', { name: 'Steps' })
+      : page.getByRole('region', { name: 'Execution steps' })
   ).toBeVisible();
   if (!isMobile) {
-    const costStrip = page
-      .locator('svg[aria-label="Cumulative cost chart"]')
-      .locator('xpath=ancestor::div[contains(@class, "grid")][1]');
-    await expect(costStrip).toBeVisible();
-    await expect(costStrip).not.toHaveCSS(
+    const executionSteps = page.getByRole('region', { name: 'Execution steps' });
+    await expect(executionSteps).toBeVisible();
+    await expect(executionSteps).not.toHaveCSS(
       'background-color',
       'rgb(255, 255, 255)'
     );
@@ -1298,5 +1289,69 @@ test('walks the public demo flow from landing through debugger reads', async ({ 
   await page.goto(
     `/sessions/${SESSION_ID}/compare?baseline_trace_id=${SESSION_COMPARE.baseline.id}&candidate_trace_id=${SESSION_COMPARE.candidate.id}`
   );
-  await expect(page.getByRole('heading', { name: 'Span Diff' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Step comparison' })).toBeVisible();
+});
+
+
+test('preserves the chosen theme from landing into the console', async ({
+  page,
+}, testInfo) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await mockApiRoutes(page, 'public-demo');
+  await page.goto('/');
+  await expect(
+    page.getByRole('link', { name: 'Open Demo' }).first(),
+  ).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.evaluate(() => document.fonts.ready);
+  expect(
+    await page.evaluate(() => document.fonts.check('600 16px Manrope')),
+  ).toBe(true);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await testInfo.attach('paper-landing', {
+    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+    contentType: 'image/png',
+  });
+
+  await page.getByRole('button', { name: 'Toggle theme', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await testInfo.attach('graphite-landing', {
+    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+    contentType: 'image/png',
+  });
+  await page.getByRole('link', { name: 'Open Demo' }).first().click();
+  await expect(
+    page.getByRole('heading', { name: 'Recent traces' }),
+  ).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(
+    page.getByRole('heading', { name: 'Recent traces' }),
+  ).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await testInfo.attach('graphite-console', {
+    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+    contentType: 'image/png',
+  });
+
+  await page.getByRole('button', { name: 'Toggle theme', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.goto('/traces');
+  await expect(
+    page.getByRole('heading', { name: 'Traces', exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await testInfo.attach('paper-traces', {
+    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+    contentType: 'image/png',
+  });
 });
