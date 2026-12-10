@@ -411,8 +411,9 @@ WHERE id = $2
   AND execution_target = 'remote'
   AND status = 'claimed'
   AND claimed_by = $4
+  AND attempt_count = $5
   AND lease_expires_at IS NOT NULL
-  AND lease_expires_at > NOW() - ($5::bigint * INTERVAL '1 millisecond')
+  AND lease_expires_at > NOW() - ($6::bigint * INTERVAL '1 millisecond')
 RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
@@ -421,16 +422,18 @@ type CompleteRemoteActivityTaskParams struct {
 	ID                uuid.UUID `json:"id"`
 	ProjectID         uuid.UUID `json:"project_id"`
 	ClaimedBy         *string   `json:"claimed_by"`
+	AttemptCount      int32     `json:"attempt_count"`
 	CompletionGraceMs int64     `json:"completion_grace_ms"`
 }
 
-// Completion-side fence only; grace never applies to claims; claimed_by + status = 'claimed' still guard re-claims.
+// Completion-side fence only; grace never applies to claims; claimed_by + attempt_count still guard re-claims.
 func (q *Queries) CompleteRemoteActivityTask(ctx context.Context, arg CompleteRemoteActivityTaskParams) (EngineActivityTask, error) {
 	row := q.db.QueryRow(ctx, completeRemoteActivityTask,
 		arg.Output,
 		arg.ID,
 		arg.ProjectID,
 		arg.ClaimedBy,
+		arg.AttemptCount,
 		arg.CompletionGraceMs,
 	)
 	var i EngineActivityTask
@@ -662,8 +665,9 @@ WHERE id = $3
   AND execution_target = 'remote'
   AND status = 'claimed'
   AND claimed_by = $5
+  AND attempt_count = $6
   AND lease_expires_at IS NOT NULL
-  AND lease_expires_at > NOW() - ($6::bigint * INTERVAL '1 millisecond')
+  AND lease_expires_at > NOW() - ($7::bigint * INTERVAL '1 millisecond')
 RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
@@ -673,10 +677,11 @@ type FailRemoteActivityTaskParams struct {
 	ID                uuid.UUID `json:"id"`
 	ProjectID         uuid.UUID `json:"project_id"`
 	ClaimedBy         *string   `json:"claimed_by"`
+	AttemptCount      int32     `json:"attempt_count"`
 	CompletionGraceMs int64     `json:"completion_grace_ms"`
 }
 
-// Completion-side fence only; grace never applies to claims; claimed_by + status = 'claimed' still guard re-claims.
+// Completion-side fence only; grace never applies to claims; claimed_by + attempt_count still guard re-claims.
 func (q *Queries) FailRemoteActivityTask(ctx context.Context, arg FailRemoteActivityTaskParams) (EngineActivityTask, error) {
 	row := q.db.QueryRow(ctx, failRemoteActivityTask,
 		arg.LastErrorCode,
@@ -684,6 +689,7 @@ func (q *Queries) FailRemoteActivityTask(ctx context.Context, arg FailRemoteActi
 		arg.ID,
 		arg.ProjectID,
 		arg.ClaimedBy,
+		arg.AttemptCount,
 		arg.CompletionGraceMs,
 	)
 	var i EngineActivityTask
@@ -978,6 +984,7 @@ WHERE id = $1
   AND execution_target = 'remote'
   AND status = 'claimed'
   AND claimed_by = $3
+  AND attempt_count = $4
   AND lease_duration_ms IS NOT NULL
   AND lease_duration_ms > 0
   AND lease_expires_at IS NOT NULL
@@ -986,13 +993,21 @@ RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activit
 `
 
 type HeartbeatRemoteActivityTaskParams struct {
-	ID        uuid.UUID `json:"id"`
-	ProjectID uuid.UUID `json:"project_id"`
-	ClaimedBy *string   `json:"claimed_by"`
+	ID           uuid.UUID `json:"id"`
+	ProjectID    uuid.UUID `json:"project_id"`
+	ClaimedBy    *string   `json:"claimed_by"`
+	AttemptCount int32     `json:"attempt_count"`
 }
 
+// A remote claim is its worker id plus its attempt, which the claim returns as the
+// claim token: a worker that claims its own expired task again gets a new attempt.
 func (q *Queries) HeartbeatRemoteActivityTask(ctx context.Context, arg HeartbeatRemoteActivityTaskParams) (EngineActivityTask, error) {
-	row := q.db.QueryRow(ctx, heartbeatRemoteActivityTask, arg.ID, arg.ProjectID, arg.ClaimedBy)
+	row := q.db.QueryRow(ctx, heartbeatRemoteActivityTask,
+		arg.ID,
+		arg.ProjectID,
+		arg.ClaimedBy,
+		arg.AttemptCount,
+	)
 	var i EngineActivityTask
 	err := row.Scan(
 		&i.ID,
@@ -1389,8 +1404,9 @@ WHERE id = $4
   AND execution_target = 'remote'
   AND status = 'claimed'
   AND claimed_by = $6
+  AND attempt_count = $7
   AND lease_expires_at IS NOT NULL
-  AND lease_expires_at > NOW() - ($7::bigint * INTERVAL '1 millisecond')
+  AND lease_expires_at > NOW() - ($8::bigint * INTERVAL '1 millisecond')
 RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
@@ -1401,10 +1417,11 @@ type RetryRemoteActivityTaskParams struct {
 	ID                uuid.UUID `json:"id"`
 	ProjectID         uuid.UUID `json:"project_id"`
 	ClaimedBy         *string   `json:"claimed_by"`
+	AttemptCount      int32     `json:"attempt_count"`
 	CompletionGraceMs int64     `json:"completion_grace_ms"`
 }
 
-// Completion-side fence only; grace never applies to claims; claimed_by + status = 'claimed' still guard re-claims.
+// Completion-side fence only; grace never applies to claims; claimed_by + attempt_count still guard re-claims.
 func (q *Queries) RetryRemoteActivityTask(ctx context.Context, arg RetryRemoteActivityTaskParams) (EngineActivityTask, error) {
 	row := q.db.QueryRow(ctx, retryRemoteActivityTask,
 		arg.RetryDelayMs,
@@ -1413,6 +1430,7 @@ func (q *Queries) RetryRemoteActivityTask(ctx context.Context, arg RetryRemoteAc
 		arg.ID,
 		arg.ProjectID,
 		arg.ClaimedBy,
+		arg.AttemptCount,
 		arg.CompletionGraceMs,
 	)
 	var i EngineActivityTask

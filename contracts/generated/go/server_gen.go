@@ -658,6 +658,9 @@ type EngineRemoteActivityClaimResponse struct {
 
 // EngineRemoteActivityCompleteRequest defines model for EngineRemoteActivityCompleteRequest.
 type EngineRemoteActivityCompleteRequest struct {
+	// Attempt The attempt from the claim response. A report for an earlier claim of the task gets 409.
+	Attempt int32 `json:"attempt"`
+
 	// Output Activity output payload (any valid JSON)
 	Output   interface{} `json:"output"`
 	WorkerId string      `json:"worker_id"`
@@ -665,6 +668,8 @@ type EngineRemoteActivityCompleteRequest struct {
 
 // EngineRemoteActivityFailRequest defines model for EngineRemoteActivityFailRequest.
 type EngineRemoteActivityFailRequest struct {
+	// Attempt The attempt from the claim response. A report for an earlier claim of the task gets 409.
+	Attempt      int32  `json:"attempt"`
 	ErrorCode    string `json:"error_code"`
 	ErrorMessage string `json:"error_message"`
 	NonRetryable *bool  `json:"non_retryable,omitempty"`
@@ -673,6 +678,8 @@ type EngineRemoteActivityFailRequest struct {
 
 // EngineRemoteActivityHeartbeatRequest defines model for EngineRemoteActivityHeartbeatRequest.
 type EngineRemoteActivityHeartbeatRequest struct {
+	// Attempt The attempt from the claim response. A report for an earlier claim of the task gets 409.
+	Attempt  int32  `json:"attempt"`
 	WorkerId string `json:"worker_id"`
 }
 
@@ -684,9 +691,12 @@ type EngineRemoteActivityHeartbeatResponse struct {
 
 // EngineRemoteActivityTask defines model for EngineRemoteActivityTask.
 type EngineRemoteActivityTask struct {
-	ActivityKey              string `json:"activity_key"`
-	ActivityType             string `json:"activity_type"`
-	EffectiveLeaseDurationMs int64  `json:"effective_lease_duration_ms"`
+	ActivityKey  string `json:"activity_key"`
+	ActivityType string `json:"activity_type"`
+
+	// Attempt The claim token. Each claim of the task adds one. Send it back on heartbeat, complete and fail.
+	Attempt                  int32 `json:"attempt"`
+	EffectiveLeaseDurationMs int64 `json:"effective_lease_duration_ms"`
 
 	// Input Activity input payload (any valid JSON)
 	Input          interface{}        `json:"input"`

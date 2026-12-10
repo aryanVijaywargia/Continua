@@ -189,7 +189,7 @@ func TestCompleteRemoteActivityTaskWithinGraceAccepted(t *testing.T) {
 
 	output := []byte(`{}`)
 	completed, err := ts.store.WithLeaseCompletionGrace(30*time.Second).CompleteRemoteActivityTask(
-		ts.ctx, projectID, claimed[0].ID, "worker-a", output,
+		ts.ctx, projectID, claimed[0].ID, "worker-a", 1, output,
 	)
 	if err != nil {
 		t.Fatalf("CompleteRemoteActivityTask() error = %v", err)
@@ -222,13 +222,13 @@ func TestCompleteRemoteActivityTaskBeyondGraceRejected(t *testing.T) {
 	ts.expireRemoteLeaseTestTask(t, task.ID)
 
 	_, err := ts.store.WithLeaseCompletionGrace(5*time.Second).CompleteRemoteActivityTask(
-		ts.ctx, projectID, task.ID, "worker-a", []byte(`{"late":true}`),
+		ts.ctx, projectID, task.ID, "worker-a", 1, []byte(`{"late":true}`),
 	)
 	if !errors.Is(err, ErrStaleClaim) {
 		t.Fatalf("grace completion error = %v, want ErrStaleClaim", err)
 	}
 	_, err = ts.store.CompleteRemoteActivityTask(
-		ts.ctx, projectID, task.ID, "worker-a", []byte(`{"late":true}`),
+		ts.ctx, projectID, task.ID, "worker-a", 1, []byte(`{"late":true}`),
 	)
 	if !errors.Is(err, ErrStaleClaim) {
 		t.Fatalf("zero-grace completion error = %v, want ErrStaleClaim", err)
@@ -258,7 +258,7 @@ func TestRemoteActivityTaskReclaimRejectsStaleOwnerDespiteGrace(t *testing.T) {
 	}
 
 	_, err := ts.store.WithLeaseCompletionGrace(30*time.Second).CompleteRemoteActivityTask(
-		ts.ctx, projectID, task.ID, "worker-a", []byte(`{"owner":"worker-a"}`),
+		ts.ctx, projectID, task.ID, "worker-a", 1, []byte(`{"owner":"worker-a"}`),
 	)
 	if !errors.Is(err, ErrStaleClaim) {
 		t.Fatalf("stale owner completion error = %v, want ErrStaleClaim", err)
@@ -273,7 +273,7 @@ func TestRemoteActivityTaskReclaimRejectsStaleOwnerDespiteGrace(t *testing.T) {
 	}
 
 	completed, err := ts.store.CompleteRemoteActivityTask(
-		ts.ctx, projectID, task.ID, "worker-b", []byte(`{"owner":"worker-b"}`),
+		ts.ctx, projectID, task.ID, "worker-b", 2, []byte(`{"owner":"worker-b"}`),
 	)
 	if err != nil {
 		t.Fatalf("current owner CompleteRemoteActivityTask() error = %v", err)
@@ -297,7 +297,7 @@ func TestRetryAndFailRemoteActivityTaskWithinGraceAccepted(t *testing.T) {
 	message := "remote activity failed"
 	graceStore := ts.store.WithLeaseCompletionGrace(30 * time.Second)
 	failed, err := graceStore.FailRemoteActivityTask(
-		ts.ctx, projectID, failTask.ID, "worker-a", &code, &message,
+		ts.ctx, projectID, failTask.ID, "worker-a", 1, &code, &message,
 	)
 	if err != nil {
 		t.Fatalf("FailRemoteActivityTask() error = %v", err)
@@ -309,7 +309,7 @@ func TestRetryAndFailRemoteActivityTaskWithinGraceAccepted(t *testing.T) {
 
 	retryStartedAt := time.Now()
 	retried, err := graceStore.RetryRemoteActivityTask(
-		ts.ctx, projectID, retryTask.ID, "worker-a", 1000, &code, &message,
+		ts.ctx, projectID, retryTask.ID, "worker-a", 1, 1000, &code, &message,
 	)
 	if err != nil {
 		t.Fatalf("RetryRemoteActivityTask() error = %v", err)
@@ -347,7 +347,7 @@ func TestHeartbeatRemoteActivityTaskIgnoresCompletionGrace(t *testing.T) {
 	ts.expireRemoteLeaseTestTask(t, task.ID)
 
 	_, err := ts.store.WithLeaseCompletionGrace(30*time.Second).HeartbeatRemoteActivityTask(
-		ts.ctx, projectID, task.ID, "worker-a",
+		ts.ctx, projectID, task.ID, "worker-a", 1,
 	)
 	if !errors.Is(err, ErrStaleClaim) {
 		t.Fatalf("HeartbeatRemoteActivityTask() error = %v, want ErrStaleClaim", err)

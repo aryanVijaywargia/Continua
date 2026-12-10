@@ -19,6 +19,7 @@ import (
 	platformdb "github.com/continua-ai/continua/db/gen/go/platform"
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
 	publichistory "github.com/continua-ai/continua/engine/pkg/history"
+	publicworkflow "github.com/continua-ai/continua/engine/pkg/workflow"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
@@ -89,6 +90,7 @@ func TestRemoteActivityClaimHeartbeatAndScoping(t *testing.T) {
 	require.Len(t, claimResp.Tasks, 1)
 	assert.Equal(t, remote.Task.ID, claimResp.Tasks[0].TaskId)
 	assert.Equal(t, int64(10000), claimResp.Tasks[0].EffectiveLeaseDurationMs)
+	assert.Equal(t, int32(1), claimResp.Tasks[0].Attempt)
 
 	claimedRemote, err := engineQueries.GetActivityTask(ctx, remote.Task.ID)
 	require.NoError(t, err)
@@ -115,16 +117,16 @@ func TestRemoteActivityClaimHeartbeatAndScoping(t *testing.T) {
 	require.Equal(t, http.StatusOK, emptyRec.Code)
 	assert.Empty(t, decodeJSONBody[EngineRemoteActivityClaimResponse](t, emptyRec).Tasks)
 
-	heartbeatRec := invokeHeartbeatRemoteActivityTask(t, server, projectID, remote.Task.ID, "worker-a")
+	heartbeatRec := invokeHeartbeatRemoteActivityTask(t, server, projectID, remote.Task.ID, "worker-a", 1)
 	require.Equal(t, http.StatusOK, heartbeatRec.Code)
 	heartbeatResp := decodeJSONBody[EngineRemoteActivityHeartbeatResponse](t, heartbeatRec)
 	assert.Equal(t, int64(10000), heartbeatResp.EffectiveLeaseDurationMs)
 	assert.True(t, heartbeatResp.LeaseExpiresAt.After(time.Now()))
 
-	require.Equal(t, http.StatusConflict, invokeHeartbeatRemoteActivityTask(t, server, projectID, remote.Task.ID, "worker-b").Code)
-	require.Equal(t, http.StatusConflict, invokeHeartbeatRemoteActivityTask(t, server, projectID, local.Task.ID, "worker-a").Code)
-	require.Equal(t, http.StatusNotFound, invokeHeartbeatRemoteActivityTask(t, server, projectID, crossProject.Task.ID, "worker-a").Code)
-	require.Equal(t, http.StatusNotFound, invokeHeartbeatRemoteActivityTask(t, server, projectID, uuid.New(), "worker-a").Code)
+	require.Equal(t, http.StatusConflict, invokeHeartbeatRemoteActivityTask(t, server, projectID, remote.Task.ID, "worker-b", 1).Code)
+	require.Equal(t, http.StatusConflict, invokeHeartbeatRemoteActivityTask(t, server, projectID, local.Task.ID, "worker-a", 1).Code)
+	require.Equal(t, http.StatusNotFound, invokeHeartbeatRemoteActivityTask(t, server, projectID, crossProject.Task.ID, "worker-a", 1).Code)
+	require.Equal(t, http.StatusNotFound, invokeHeartbeatRemoteActivityTask(t, server, projectID, uuid.New(), "worker-a", 1).Code)
 
 	_, err = platformStore.Pool().Exec(ctx, `
 		UPDATE engine.activity_tasks
@@ -132,7 +134,7 @@ func TestRemoteActivityClaimHeartbeatAndScoping(t *testing.T) {
 		WHERE id = $1
 	`, remote.Task.ID)
 	require.NoError(t, err)
-	require.Equal(t, http.StatusConflict, invokeHeartbeatRemoteActivityTask(t, server, projectID, remote.Task.ID, "worker-a").Code)
+	require.Equal(t, http.StatusConflict, invokeHeartbeatRemoteActivityTask(t, server, projectID, remote.Task.ID, "worker-a", 1).Code)
 
 	reclaimRec := invokeClaimRemoteActivityTasks(t, server, projectID, EngineRemoteActivityClaimRequest{
 		WorkerId:      "worker-b",
@@ -142,6 +144,7 @@ func TestRemoteActivityClaimHeartbeatAndScoping(t *testing.T) {
 	reclaimResp := decodeJSONBody[EngineRemoteActivityClaimResponse](t, reclaimRec)
 	require.Len(t, reclaimResp.Tasks, 1)
 	assert.Equal(t, remote.Task.ID, reclaimResp.Tasks[0].TaskId)
+	assert.Equal(t, int32(2), reclaimResp.Tasks[0].Attempt)
 	reclaimed, err := engineQueries.GetActivityTask(ctx, remote.Task.ID)
 	require.NoError(t, err)
 	require.NotNil(t, reclaimed.ClaimedBy)
@@ -150,6 +153,7 @@ func TestRemoteActivityClaimHeartbeatAndScoping(t *testing.T) {
 
 	staleCompleteRec := invokeCompleteRemoteActivityTask(t, server, projectID, remote.Task.ID, EngineRemoteActivityCompleteRequest{
 		WorkerId: "worker-a",
+		Attempt:  1,
 		Output:   map[string]any{"stale": true},
 	})
 	require.Equal(t, http.StatusConflict, staleCompleteRec.Code)
@@ -174,6 +178,7 @@ func TestRemoteActivityClaimHeartbeatAndScoping(t *testing.T) {
 
 	localFailRec := invokeFailRemoteActivityTask(t, server, projectID, local.Task.ID, EngineRemoteActivityFailRequest{
 		WorkerId:     "worker-a",
+		Attempt:      1,
 		ErrorCode:    "local_target",
 		ErrorMessage: "local target",
 	})
@@ -211,16 +216,146 @@ func TestRemoteActivityClaimRequestValidation(t *testing.T) {
 	}
 
 	taskID := uuid.New()
-	require.Equal(t, http.StatusBadRequest, invokeHeartbeatRemoteActivityTask(t, server, projectID, taskID, " ").Code)
+	require.Equal(t, http.StatusBadRequest, invokeHeartbeatRemoteActivityTask(t, server, projectID, taskID, " ", 1).Code)
+	require.Equal(t, http.StatusBadRequest, invokeHeartbeatRemoteActivityTask(t, server, projectID, taskID, "worker-a", 0).Code)
+	require.Equal(t, http.StatusBadRequest, invokeCompleteRemoteActivityTask(t, server, projectID, taskID, EngineRemoteActivityCompleteRequest{
+		WorkerId: "worker-a",
+		Output:   map[string]any{"ok": true},
+	}).Code)
+	require.Equal(t, http.StatusBadRequest, invokeFailRemoteActivityTask(t, server, projectID, taskID, EngineRemoteActivityFailRequest{
+		WorkerId:     "worker-a",
+		ErrorCode:    "failed",
+		ErrorMessage: "failed",
+	}).Code)
 	require.Equal(t, http.StatusBadRequest, invokeCompleteRemoteActivityTask(t, server, projectID, taskID, EngineRemoteActivityCompleteRequest{
 		WorkerId: longWorkerID,
+		Attempt:  1,
 		Output:   map[string]any{"ok": true},
 	}).Code)
 	require.Equal(t, http.StatusBadRequest, invokeFailRemoteActivityTask(t, server, projectID, taskID, EngineRemoteActivityFailRequest{
 		WorkerId:     " ",
+		Attempt:      1,
 		ErrorCode:    "failed",
 		ErrorMessage: "failed",
 	}).Code)
+}
+
+// A worker that claims its own expired task again holds a new attempt, so reports
+// for the earlier attempt get 409 even though the worker id is the same (#506).
+func TestRemoteActivityReportsForEarlierAttemptConflict(t *testing.T) {
+	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
+	fixture := createRemoteActivityTestTask(t, ctx, platformStore, engineQueries, createRemoteActivityTestTaskParams{
+		ProjectID:       projectID,
+		ActivityKey:     "same-worker-reclaim",
+		ActivityType:    "email.send",
+		ExecutionTarget: "remote",
+		AvailableAt:     time.Now().Add(-time.Minute),
+		MaxAttempts:     3,
+		Waiting:         true,
+	})
+	claimRemoteActivityForTest(t, server, projectID, "worker-a", fixture.Task.ActivityType)
+	_, err := platformStore.Pool().Exec(ctx, `
+		UPDATE engine.activity_tasks
+		SET lease_expires_at = NOW() - INTERVAL '1 minute'
+		WHERE id = $1
+	`, fixture.Task.ID)
+	require.NoError(t, err)
+	reclaimRec := invokeClaimRemoteActivityTasks(t, server, projectID, EngineRemoteActivityClaimRequest{
+		WorkerId:      "worker-a",
+		ActivityTypes: []string{fixture.Task.ActivityType},
+	})
+	require.Equal(t, http.StatusOK, reclaimRec.Code)
+	reclaimResp := decodeJSONBody[EngineRemoteActivityClaimResponse](t, reclaimRec)
+	require.Len(t, reclaimResp.Tasks, 1)
+	require.Equal(t, int32(2), reclaimResp.Tasks[0].Attempt)
+
+	require.Equal(t, http.StatusConflict, invokeHeartbeatRemoteActivityTask(t, server, projectID, fixture.Task.ID, "worker-a", 1).Code)
+	require.Equal(t, http.StatusConflict, invokeCompleteRemoteActivityTask(t, server, projectID, fixture.Task.ID, EngineRemoteActivityCompleteRequest{
+		WorkerId: "worker-a", Attempt: 1, Output: map[string]any{"stale": true},
+	}).Code)
+	require.Equal(t, http.StatusConflict, invokeFailRemoteActivityTask(t, server, projectID, fixture.Task.ID, EngineRemoteActivityFailRequest{
+		WorkerId: "worker-a", Attempt: 1, ErrorCode: "stale", ErrorMessage: "stale",
+	}).Code)
+	held, err := engineQueries.GetActivityTask(ctx, fixture.Task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, enginedb.EngineActivityTaskStatusClaimed, held.Status)
+	assert.Equal(t, int32(2), held.AttemptCount)
+
+	require.Equal(t, http.StatusOK, invokeHeartbeatRemoteActivityTask(t, server, projectID, fixture.Task.ID, "worker-a", 2).Code)
+	require.Equal(t, http.StatusNoContent, invokeCompleteRemoteActivityTask(t, server, projectID, fixture.Task.ID, EngineRemoteActivityCompleteRequest{
+		WorkerId: "worker-a", Attempt: 2, Output: map[string]any{"fresh": true},
+	}).Code)
+	completed, err := engineQueries.GetActivityTask(ctx, fixture.Task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, enginedb.EngineActivityTaskStatusCompleted, completed.Status)
+	assert.JSONEq(t, `{"fresh":true}`, string(completed.Output))
+}
+
+// A remote task whose lease keeps expiring is failed by the claim after
+// max_attempts + publicworkflow.MaxLostLeaseReruns claims, as a local task is (#506).
+func TestRemoteActivityClaimFailsTaskPastLostLeaseLimit(t *testing.T) {
+	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
+	exhausted := createRemoteActivityTestTask(t, ctx, platformStore, engineQueries, createRemoteActivityTestTaskParams{
+		ProjectID:       projectID,
+		ActivityKey:     "lease-keeps-expiring",
+		ActivityType:    "crash.loop",
+		ExecutionTarget: "remote",
+		AvailableAt:     time.Now().Add(-time.Minute),
+		MaxAttempts:     1,
+		Waiting:         true,
+	})
+
+	expire := func() {
+		t.Helper()
+		_, err := platformStore.Pool().Exec(ctx, `
+			UPDATE engine.activity_tasks
+			SET lease_expires_at = NOW() - INTERVAL '1 minute'
+			WHERE id = $1
+		`, exhausted.Task.ID)
+		require.NoError(t, err)
+	}
+	claimOne := func() {
+		t.Helper()
+		rec := invokeClaimRemoteActivityTasks(t, server, projectID, EngineRemoteActivityClaimRequest{
+			WorkerId:      "crashing-worker",
+			ActivityTypes: []string{exhausted.Task.ActivityType},
+		})
+		require.Equal(t, http.StatusOK, rec.Code)
+		resp := decodeJSONBody[EngineRemoteActivityClaimResponse](t, rec)
+		require.Len(t, resp.Tasks, 1)
+		require.Equal(t, exhausted.Task.ID, resp.Tasks[0].TaskId)
+	}
+	// max_attempts + MaxLostLeaseReruns claims run the activity; each lease expires.
+	for range exhausted.Task.MaxAttempts + publicworkflow.MaxLostLeaseReruns {
+		claimOne()
+		expire()
+	}
+	fresh := createRemoteActivityTestTask(t, ctx, platformStore, engineQueries, createRemoteActivityTestTaskParams{
+		ProjectID:       projectID,
+		ActivityKey:     "fresh-task",
+		ActivityType:    "crash.loop",
+		ExecutionTarget: "remote",
+		AvailableAt:     time.Now().Add(-time.Minute),
+		MaxAttempts:     1,
+	})
+
+	rec := invokeClaimRemoteActivityTasks(t, server, projectID, EngineRemoteActivityClaimRequest{
+		WorkerId:      "crashing-worker",
+		ActivityTypes: []string{exhausted.Task.ActivityType},
+	})
+	require.Equal(t, http.StatusOK, rec.Code)
+	resp := decodeJSONBody[EngineRemoteActivityClaimResponse](t, rec)
+	require.Len(t, resp.Tasks, 1)
+	assert.Equal(t, fresh.Task.ID, resp.Tasks[0].TaskId)
+
+	failed, err := engineQueries.GetActivityTask(ctx, exhausted.Task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, enginedb.EngineActivityTaskStatusFailed, failed.Status)
+	require.NotNil(t, failed.LastErrorCode)
+	assert.Equal(t, "activity_lease_expired", *failed.LastErrorCode)
+	run, err := engineQueries.GetRun(ctx, exhausted.Run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, enginedb.EngineRunLifecycleStatusQueued, run.Status)
 }
 
 func TestRemoteActivityRoutesRequireAuthAndPreview(t *testing.T) {
@@ -284,6 +419,7 @@ func TestRemoteActivityCompleteAndDuplicateConflict(t *testing.T) {
 
 	completeRec := invokeCompleteRemoteActivityTask(t, server, projectID, fixture.Task.ID, EngineRemoteActivityCompleteRequest{
 		WorkerId: "worker-a",
+		Attempt:  1,
 		Output:   map[string]any{"ok": true},
 	})
 	require.Equal(t, http.StatusNoContent, completeRec.Code)
@@ -299,16 +435,18 @@ func TestRemoteActivityCompleteAndDuplicateConflict(t *testing.T) {
 
 	duplicateRec := invokeCompleteRemoteActivityTask(t, server, projectID, fixture.Task.ID, EngineRemoteActivityCompleteRequest{
 		WorkerId: "worker-a",
+		Attempt:  1,
 		Output:   map[string]any{"ok": false},
 	})
 	require.Equal(t, http.StatusConflict, duplicateRec.Code)
-	require.Equal(t, http.StatusConflict, invokeHeartbeatRemoteActivityTask(t, server, projectID, fixture.Task.ID, "worker-a").Code)
+	require.Equal(t, http.StatusConflict, invokeHeartbeatRemoteActivityTask(t, server, projectID, fixture.Task.ID, "worker-a", 1).Code)
 	unchanged, err := engineQueries.GetActivityTask(ctx, fixture.Task.ID)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"ok":true}`, string(unchanged.Output))
 
 	failCompletedRec := invokeFailRemoteActivityTask(t, server, projectID, fixture.Task.ID, EngineRemoteActivityFailRequest{
 		WorkerId:     "worker-a",
+		Attempt:      1,
 		ErrorCode:    "already_completed",
 		ErrorMessage: "already completed",
 	})
@@ -317,12 +455,14 @@ func TestRemoteActivityCompleteAndDuplicateConflict(t *testing.T) {
 	otherProjectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
 	crossProjectRec := invokeCompleteRemoteActivityTask(t, server, otherProjectID, fixture.Task.ID, EngineRemoteActivityCompleteRequest{
 		WorkerId: "worker-a",
+		Attempt:  1,
 		Output:   map[string]any{"ok": true},
 	})
 	require.Equal(t, http.StatusNotFound, crossProjectRec.Code)
 
 	missingCompleteRec := invokeCompleteRemoteActivityTask(t, server, projectID, uuid.New(), EngineRemoteActivityCompleteRequest{
 		WorkerId: "worker-a",
+		Attempt:  1,
 		Output:   map[string]any{"ok": true},
 	})
 	require.Equal(t, http.StatusNotFound, missingCompleteRec.Code)
@@ -356,6 +496,7 @@ func TestCompleteRemoteActivityTaskHonorsCompletionGrace(t *testing.T) {
 	server.engineControl.completionGrace = 30 * time.Second
 	graceRec := invokeCompleteRemoteActivityTask(t, server, projectID, withinGrace.Task.ID, EngineRemoteActivityCompleteRequest{
 		WorkerId: "worker-a",
+		Attempt:  1,
 		Output:   map[string]any{"grace": true},
 	})
 	require.Equal(t, http.StatusNoContent, graceRec.Code)
@@ -367,6 +508,7 @@ func TestCompleteRemoteActivityTaskHonorsCompletionGrace(t *testing.T) {
 	server.engineControl.completionGrace = 0
 	zeroGraceRec := invokeCompleteRemoteActivityTask(t, server, projectID, zeroGrace.Task.ID, EngineRemoteActivityCompleteRequest{
 		WorkerId: "worker-a",
+		Attempt:  1,
 		Output:   map[string]any{"grace": false},
 	})
 	require.Equal(t, http.StatusConflict, zeroGraceRec.Code)
@@ -393,6 +535,7 @@ func TestRemoteActivityFailRetryAndNonRetryable(t *testing.T) {
 	longMessage := strings.Repeat("m", remoteActivityErrorMessageMaxLength+10)
 	retryRec := invokeFailRemoteActivityTask(t, server, projectID, retryFixture.Task.ID, EngineRemoteActivityFailRequest{
 		WorkerId:     "worker-a",
+		Attempt:      1,
 		ErrorCode:    "temporary_error",
 		ErrorMessage: longMessage,
 	})
@@ -413,6 +556,7 @@ func TestRemoteActivityFailRetryAndNonRetryable(t *testing.T) {
 
 	duplicateRetryRec := invokeFailRemoteActivityTask(t, server, projectID, retryFixture.Task.ID, EngineRemoteActivityFailRequest{
 		WorkerId:     "worker-a",
+		Attempt:      1,
 		ErrorCode:    "temporary_error",
 		ErrorMessage: "again",
 	})
@@ -437,6 +581,7 @@ func TestRemoteActivityFailRetryAndNonRetryable(t *testing.T) {
 	claimRemoteActivityForTest(t, server, projectID, "fresh-worker", staleFixture.Task.ActivityType)
 	staleFailRec := invokeFailRemoteActivityTask(t, server, projectID, staleFixture.Task.ID, EngineRemoteActivityFailRequest{
 		WorkerId:     "stale-worker",
+		Attempt:      1,
 		ErrorCode:    "stale",
 		ErrorMessage: "stale",
 	})
@@ -462,6 +607,7 @@ func TestRemoteActivityFailRetryAndNonRetryable(t *testing.T) {
 
 	terminalRec := invokeFailRemoteActivityTask(t, server, projectID, nonRetryableFixture.Task.ID, EngineRemoteActivityFailRequest{
 		WorkerId:     "worker-c",
+		Attempt:      1,
 		ErrorCode:    "bad_input",
 		ErrorMessage: "invalid",
 		NonRetryable: testutil.Ptr(true),
@@ -483,6 +629,7 @@ func TestRemoteActivityFailRetryAndNonRetryable(t *testing.T) {
 	claimRemoteActivityForTest(t, server, projectID, "worker-d", exhaustedFixture.Task.ActivityType)
 	exhaustedRec := invokeFailRemoteActivityTask(t, server, projectID, exhaustedFixture.Task.ID, EngineRemoteActivityFailRequest{
 		WorkerId:     "worker-d",
+		Attempt:      1,
 		ErrorCode:    "still_retryable",
 		ErrorMessage: "attempts exhausted",
 	})
@@ -494,6 +641,7 @@ func TestRemoteActivityFailRetryAndNonRetryable(t *testing.T) {
 
 	invalidCodeRec := invokeFailRemoteActivityTask(t, server, projectID, nonRetryableFixture.Task.ID, EngineRemoteActivityFailRequest{
 		WorkerId:     "worker-c",
+		Attempt:      1,
 		ErrorCode:    strings.Repeat("e", remoteActivityErrorCodeMaxLength+1),
 		ErrorMessage: "invalid",
 	})
@@ -502,6 +650,7 @@ func TestRemoteActivityFailRetryAndNonRetryable(t *testing.T) {
 	otherProjectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
 	crossProjectFailRec := invokeFailRemoteActivityTask(t, server, otherProjectID, nonRetryableFixture.Task.ID, EngineRemoteActivityFailRequest{
 		WorkerId:     "worker-c",
+		Attempt:      1,
 		ErrorCode:    "cross_project",
 		ErrorMessage: "cross project",
 	})
@@ -509,6 +658,7 @@ func TestRemoteActivityFailRetryAndNonRetryable(t *testing.T) {
 
 	missingFailRec := invokeFailRemoteActivityTask(t, server, projectID, uuid.New(), EngineRemoteActivityFailRequest{
 		WorkerId:     "worker-c",
+		Attempt:      1,
 		ErrorCode:    "missing",
 		ErrorMessage: "missing",
 	})
@@ -625,10 +775,11 @@ func invokeHeartbeatRemoteActivityTask(
 	projectID uuid.UUID,
 	taskID uuid.UUID,
 	workerID string,
+	attempt int32,
 ) *httptest.ResponseRecorder {
 	t.Helper()
 
-	body, err := json.Marshal(EngineRemoteActivityHeartbeatRequest{WorkerId: workerID})
+	body, err := json.Marshal(EngineRemoteActivityHeartbeatRequest{WorkerId: workerID, Attempt: attempt})
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/"+taskID.String()+"/heartbeat", bytes.NewReader(body))
 	req.Header.Set(enginePreviewHeader, "1")

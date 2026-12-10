@@ -855,12 +855,22 @@ export interface components {
             lease_expires_at: string;
             /** Format: int64 */
             effective_lease_duration_ms: number;
+            /**
+             * Format: int32
+             * @description The claim token. Each claim of the task adds one. Send it back on heartbeat, complete and fail.
+             */
+            attempt: number;
         };
         EngineRemoteActivityClaimResponse: {
             tasks: components["schemas"]["EngineRemoteActivityTask"][];
         };
         EngineRemoteActivityHeartbeatRequest: {
             worker_id: string;
+            /**
+             * Format: int32
+             * @description The attempt from the claim response. A report for an earlier claim of the task gets 409.
+             */
+            attempt: number;
         };
         EngineRemoteActivityHeartbeatResponse: {
             /** Format: date-time */
@@ -870,11 +880,21 @@ export interface components {
         };
         EngineRemoteActivityCompleteRequest: {
             worker_id: string;
+            /**
+             * Format: int32
+             * @description The attempt from the claim response. A report for an earlier claim of the task gets 409.
+             */
+            attempt: number;
             /** @description Activity output payload (any valid JSON) */
             output: unknown;
         };
         EngineRemoteActivityFailRequest: {
             worker_id: string;
+            /**
+             * Format: int32
+             * @description The attempt from the claim response. A report for an earlier claim of the task gets 409.
+             */
+            attempt: number;
             error_code: string;
             error_message: string;
             /** @default false */

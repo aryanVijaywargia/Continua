@@ -28,7 +28,7 @@ func TestPurgeAndRemoteActivityReportLockRunFirst(t *testing.T) {
 			name:        "complete",
 			maxAttempts: 1,
 			path:        "complete",
-			body:        EngineRemoteActivityCompleteRequest{WorkerId: "worker-a", Output: map[string]any{"ok": true}},
+			body:        EngineRemoteActivityCompleteRequest{WorkerId: "worker-a", Attempt: 1, Output: map[string]any{"ok": true}},
 			serve: func(s *Server, w http.ResponseWriter, r *http.Request, taskID uuid.UUID) {
 				s.CompleteRemoteActivityTask(w, r, taskID, CompleteRemoteActivityTaskParams{})
 			},
@@ -38,7 +38,7 @@ func TestPurgeAndRemoteActivityReportLockRunFirst(t *testing.T) {
 			name:        "fail with retry",
 			maxAttempts: 3,
 			path:        "fail",
-			body:        EngineRemoteActivityFailRequest{WorkerId: "worker-a", ErrorCode: "temporary", ErrorMessage: "try again"},
+			body:        EngineRemoteActivityFailRequest{WorkerId: "worker-a", Attempt: 1, ErrorCode: "temporary", ErrorMessage: "try again"},
 			serve: func(s *Server, w http.ResponseWriter, r *http.Request, taskID uuid.UUID) {
 				s.FailRemoteActivityTask(w, r, taskID, FailRemoteActivityTaskParams{})
 			},
@@ -49,7 +49,7 @@ func TestPurgeAndRemoteActivityReportLockRunFirst(t *testing.T) {
 			name:        "fail terminally",
 			maxAttempts: 1,
 			path:        "fail",
-			body:        EngineRemoteActivityFailRequest{WorkerId: "worker-a", ErrorCode: "fatal", ErrorMessage: "gave up"},
+			body:        EngineRemoteActivityFailRequest{WorkerId: "worker-a", Attempt: 1, ErrorCode: "fatal", ErrorMessage: "gave up"},
 			serve: func(s *Server, w http.ResponseWriter, r *http.Request, taskID uuid.UUID) {
 				s.FailRemoteActivityTask(w, r, taskID, FailRemoteActivityTaskParams{})
 			},

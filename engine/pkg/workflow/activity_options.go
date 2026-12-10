@@ -13,6 +13,17 @@ const (
 	ActivityExecutionTargetRemote = "remote"
 )
 
+// MaxLostLeaseReruns is how many times a local or remote task may be claimed past
+// its attempt budget. Those extra claims re-run an attempt whose lease expired,
+// usually because its worker crashed, so an activity still runs at least once
+// across a crash. The bound stops a handler that kills its process from
+// crash-looping every worker: the claim after it fails the task with
+// ActivityLeaseExpiredErrorCode.
+const MaxLostLeaseReruns = 2
+
+// ActivityLeaseExpiredErrorCode is the error code of a task failed past MaxLostLeaseReruns.
+const ActivityLeaseExpiredErrorCode = "activity_lease_expired"
+
 type RetryPolicy struct {
 	MaxAttempts       int
 	InitialBackoff    time.Duration

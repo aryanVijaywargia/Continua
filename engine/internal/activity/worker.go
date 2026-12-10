@@ -21,12 +21,6 @@ import (
 	publicworkflow "github.com/continua-ai/continua/engine/pkg/workflow"
 )
 
-// maxLostLeaseReruns is how many times a task may run past its attempt budget.
-// Those extra claims re-run an attempt whose lease expired, usually because its
-// worker crashed, so an activity still runs at least once across a crash. The
-// bound stops a handler that kills its process from crash-looping every worker.
-const maxLostLeaseReruns = 2
-
 var (
 	errHandlerPanic        = errors.New("activity handler panicked")
 	errInvalidOutput       = errors.New("activity handler returned output that cannot be stored as JSON")
@@ -154,8 +148,8 @@ func (w *Worker) claim(ctx context.Context, workerID string) (enginedb.EngineAct
 
 // run executes a claimed task's handler and records the attempt's outcome.
 func (w *Worker) run(ctx context.Context, task *enginedb.EngineActivityTask, workerID string) error {
-	if task.AttemptCount > task.MaxAttempts+maxLostLeaseReruns {
-		code := "activity_lease_expired"
+	if task.AttemptCount > task.MaxAttempts+publicworkflow.MaxLostLeaseReruns {
+		code := publicworkflow.ActivityLeaseExpiredErrorCode
 		message := fmt.Sprintf("activity task was claimed %d times for %d attempts; its lease kept expiring", task.AttemptCount, task.MaxAttempts)
 		return w.failTask(ctx, task, workerID, &code, &message)
 	}
