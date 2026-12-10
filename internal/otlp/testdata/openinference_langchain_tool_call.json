@@ -1,0 +1,85 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {"key": "service.name", "value": {"stringValue": "weather-bot"}},
+          {"key": "openinference.project.name", "value": {"stringValue": "weather-bot"}}
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {"name": "openinference.instrumentation.langchain", "version": "0.1.92"},
+          "spans": [
+            {
+              "traceId": "0af7651916cd43dd8448eb211c80319c",
+              "spanId": "b7ad6b7169203331",
+              "name": "weather_agent",
+              "kind": 1,
+              "startTimeUnixNano": "1796896800000000000",
+              "endTimeUnixNano": "1796896802000000000",
+              "attributes": [
+                {"key": "openinference.span.kind", "value": {"stringValue": "CHAIN"}},
+                {"key": "session.id", "value": {"stringValue": "chat-7f3a"}},
+                {"key": "input.value", "value": {"stringValue": "{\"input\": \"What is the weather in Paris?\"}"}},
+                {"key": "input.mime_type", "value": {"stringValue": "application/json"}},
+                {"key": "output.value", "value": {"stringValue": "{\"output\": \"It is sunny and 22 C in Paris.\"}"}},
+                {"key": "output.mime_type", "value": {"stringValue": "application/json"}}
+              ],
+              "status": {"code": 1}
+            },
+            {
+              "traceId": "0af7651916cd43dd8448eb211c80319c",
+              "spanId": "00f067aa0ba902b7",
+              "parentSpanId": "b7ad6b7169203331",
+              "name": "ChatOpenAI",
+              "kind": 1,
+              "startTimeUnixNano": "1796896800100000000",
+              "endTimeUnixNano": "1796896801100000000",
+              "attributes": [
+                {"key": "openinference.span.kind", "value": {"stringValue": "LLM"}},
+                {"key": "session.id", "value": {"stringValue": "chat-7f3a"}},
+                {"key": "llm.model_name", "value": {"stringValue": "gpt-4o-mini-2024-07-18"}},
+                {"key": "llm.provider", "value": {"stringValue": "openai"}},
+                {"key": "llm.system", "value": {"stringValue": "openai"}},
+                {"key": "llm.invocation_parameters", "value": {"stringValue": "{\"model_name\": \"gpt-4o-mini\", \"temperature\": 0.0, \"_type\": \"openai-chat\"}"}},
+                {"key": "input.value", "value": {"stringValue": "{\"messages\": [[{\"type\": \"human\", \"content\": \"What is the weather in Paris?\"}]]}"}},
+                {"key": "input.mime_type", "value": {"stringValue": "application/json"}},
+                {"key": "llm.input_messages.0.message.role", "value": {"stringValue": "user"}},
+                {"key": "llm.input_messages.0.message.content", "value": {"stringValue": "What is the weather in Paris?"}},
+                {"key": "output.value", "value": {"stringValue": "{\"generations\": [[{\"type\": \"ChatGeneration\", \"message\": {\"type\": \"ai\", \"tool_calls\": [{\"name\": \"get_weather\", \"args\": {\"city\": \"Paris\"}, \"id\": \"call_Qx8f2mJb\"}]}}]]}"}},
+                {"key": "output.mime_type", "value": {"stringValue": "application/json"}},
+                {"key": "llm.output_messages.0.message.role", "value": {"stringValue": "assistant"}},
+                {"key": "llm.output_messages.0.message.tool_calls.0.tool_call.id", "value": {"stringValue": "call_Qx8f2mJb"}},
+                {"key": "llm.output_messages.0.message.tool_calls.0.tool_call.function.name", "value": {"stringValue": "get_weather"}},
+                {"key": "llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments", "value": {"stringValue": "{\"city\": \"Paris\"}"}},
+                {"key": "llm.token_count.prompt", "value": {"intValue": "82"}},
+                {"key": "llm.token_count.completion", "value": {"intValue": "15"}},
+                {"key": "llm.token_count.total", "value": {"intValue": "97"}}
+              ],
+              "status": {"code": 1}
+            },
+            {
+              "traceId": "0af7651916cd43dd8448eb211c80319c",
+              "spanId": "53995c3f42cd8ad8",
+              "parentSpanId": "b7ad6b7169203331",
+              "name": "get_weather",
+              "kind": 1,
+              "startTimeUnixNano": "1796896801200000000",
+              "endTimeUnixNano": "1796896801300000000",
+              "attributes": [
+                {"key": "openinference.span.kind", "value": {"stringValue": "TOOL"}},
+                {"key": "session.id", "value": {"stringValue": "chat-7f3a"}},
+                {"key": "tool.name", "value": {"stringValue": "get_weather"}},
+                {"key": "tool.description", "value": {"stringValue": "Return the current weather for a city."}},
+                {"key": "input.value", "value": {"stringValue": "{'city': 'Paris'}"}},
+                {"key": "output.value", "value": {"stringValue": "It is sunny and 22 C in Paris."}}
+              ],
+              "status": {"code": 1}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

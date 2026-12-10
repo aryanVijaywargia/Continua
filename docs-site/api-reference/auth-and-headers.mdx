@@ -90,8 +90,9 @@ An export maps onto Continua like this:
 - The trace name is `gen_ai.workflow.name`, else the root span's name. Until one of those
   arrives, the trace takes the name of its earliest span.
 - `session.id`, a string or an integer on the span or its resource, files the trace under
-  a session. A span attribute beats a resource attribute, and the first session a trace
-  is filed under keeps it.
+  a session. `continua.session.id` beats it, and `gen_ai.conversation.id` is used only when
+  neither is sent. A span attribute beats a resource attribute, and the first session a
+  trace is filed under keeps it.
 - Span events become timeline events. An `exception` event, which `record_exception`
   writes, becomes an error-level `exception` event that keeps `exception.stacktrace` in its
   payload. Span kind and links are kept in the span's `metadata.otel`.
@@ -108,6 +109,46 @@ OpenTelemetry SDK derives from the same endpoint, return `501 Not Implemented` w
 Like the trace handler's errors, the Status uses the request's encoding: JSON for an
 `application/json` request, protobuf otherwise. An exporter reports this as a permanent
 error.
+
+### GenAI and OpenInference attributes
+
+Continua reads the OpenTelemetry GenAI semantic conventions as
+[semantic-conventions-genai v0.1.0](https://github.com/open-telemetry/semantic-conventions-genai/tree/v0.1.0)
+defines them, and the
+[OpenInference semantic conventions](https://github.com/Arize-ai/openinference/blob/main/spec/attributes/semantic-conventions.md).
+The GenAI conventions are still in Development status, so their names can change. When a
+span carries both, the GenAI attribute wins. In each cell, the first attribute the span
+sends wins.
+
+| Span field | GenAI | OpenInference |
+| --- | --- | --- |
+| Type | `gen_ai.operation.name` (see below) | `openinference.span.kind` |
+| Model | `gen_ai.response.model`, `gen_ai.request.model` | `llm.model_name` |
+| Provider | `gen_ai.provider.name`, `gen_ai.system` (deprecated) | `llm.provider` |
+| Input tokens | `gen_ai.usage.input_tokens`, `gen_ai.usage.prompt_tokens` (deprecated) | `llm.token_count.prompt` |
+| Output tokens | `gen_ai.usage.output_tokens`, `gen_ai.usage.completion_tokens` (deprecated) | `llm.token_count.completion` |
+| Input | `gen_ai.input.messages`, `gen_ai.tool.call.arguments`, the `gen_ai.prompt` attribute of a `gen_ai.content.prompt` event | `input.value` |
+| Output | `gen_ai.output.messages`, `gen_ai.tool.call.result`, the `gen_ai.completion` attribute of a `gen_ai.content.completion` event | `output.value` |
+| `metadata.agent_name` | `gen_ai.agent.name` | |
+| `metadata.tool_name` | `gen_ai.tool.name` | `tool.name` |
+| `metadata.tool_call_id` | `gen_ai.tool.call.id` | |
+
+- `gen_ai.operation.name` sets the type: `chat`, `generate_content` and `text_completion`
+  are `llm`, `embeddings` is `embedding`, `retrieval` is `retrieval`, `invoke_agent` is
+  `agent`, `invoke_workflow` is `chain` and `execute_tool` is `tool`. Any other operation
+  falls back to `openinference.span.kind`.
+- The response model wins over the request model, because it names the model that served
+  the request, such as a dated snapshot of the requested alias.
+- The total token count is `llm.token_count.total`, else the input plus the output count.
+  The input and output counts add to the trace totals like the tokens of a native span.
+- A payload sent as JSON text is stored as JSON when it is a JSON object or an array. An
+  OpenInference value is decoded only when its `input.mime_type` or `output.mime_type` is
+  `application/json`. Payloads go through the same truncation as native payloads.
+- The attribute that becomes the input or output moves there, so a long conversation is
+  not stored twice. Every other attribute stays in `metadata.otel.attributes`, mapped or
+  not. A content event also stays a timeline event.
+- The agent name, tool name and tool call ID have no span column, so they are stored in
+  the span's metadata.
 
 ## Response codes
 

@@ -374,6 +374,25 @@ func TestNormalizeResolvesTheSession(t *testing.T) {
 			},
 			want: "first",
 		},
+		{
+			name:  "gen_ai.conversation.id",
+			spans: []*tracepb.Span{withAttrs(testSpan(testRootID, "", "root", 0, time.Second), stringKV(attrGenAIConversationID, "conversation"))},
+			want:  "conversation",
+		},
+		{
+			name: "session.id beats gen_ai.conversation.id",
+			spans: []*tracepb.Span{
+				withAttrs(testSpan(testChild, testRootID, "child", 0, time.Second), stringKV(attrGenAIConversationID, "conversation")),
+				withAttrs(testSpan(testRootID, "", "root", 0, time.Second), stringKV(attrSessionID, "session")),
+			},
+			want: "session",
+		},
+		{
+			name: "continua.session.id beats gen_ai.conversation.id",
+			spans: []*tracepb.Span{withAttrs(testSpan(testRootID, "", "root", 0, time.Second),
+				stringKV(attrGenAIConversationID, "conversation"), stringKV(attrContinuaSessionID, "continua"))},
+			want: "continua",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -1,0 +1,71 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {"key": "service.name", "value": {"stringValue": "weather-agent"}}
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {"name": "gcp.vertex.agent", "version": "2.16.1"},
+          "spans": [
+            {
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "a3ce929d0e0e4736",
+              "name": "invoke_agent weather_agent",
+              "kind": 1,
+              "startTimeUnixNano": "1796896800000000000",
+              "endTimeUnixNano": "1796896803000000000",
+              "attributes": [
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "invoke_agent"}},
+                {"key": "gen_ai.agent.description", "value": {"stringValue": "Answers weather questions."}},
+                {"key": "gen_ai.agent.name", "value": {"stringValue": "weather_agent"}},
+                {"key": "gen_ai.conversation.id", "value": {"stringValue": "5f1c0a52-9b8e-4d0e-a3c4-2f6d1e7b9a10"}}
+              ]
+            },
+            {
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "6e0c63257de34c92",
+              "parentSpanId": "a3ce929d0e0e4736",
+              "name": "generate_content gemini-2.5-flash",
+              "kind": 1,
+              "startTimeUnixNano": "1796896800100000000",
+              "endTimeUnixNano": "1796896801500000000",
+              "attributes": [
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "generate_content"}},
+                {"key": "gen_ai.request.model", "value": {"stringValue": "gemini-2.5-flash"}},
+                {"key": "gen_ai.system", "value": {"stringValue": "gemini"}},
+                {"key": "gen_ai.provider.name", "value": {"stringValue": "gcp.gemini"}},
+                {"key": "gen_ai.response.model", "value": {"stringValue": "gemini-2.5-flash"}},
+                {"key": "gen_ai.response.finish_reasons", "value": {"arrayValue": {"values": [{"stringValue": "stop"}]}}},
+                {"key": "gen_ai.usage.input_tokens", "value": {"intValue": "112"}},
+                {"key": "gen_ai.usage.output_tokens", "value": {"intValue": "21"}}
+              ]
+            },
+            {
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "1f2e3d4c5b6a7980",
+              "parentSpanId": "a3ce929d0e0e4736",
+              "name": "execute_tool get_weather",
+              "kind": 1,
+              "startTimeUnixNano": "1796896801600000000",
+              "endTimeUnixNano": "1796896801700000000",
+              "attributes": [
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
+                {"key": "gen_ai.tool.description", "value": {"stringValue": "Return the current weather for a city."}},
+                {"key": "gen_ai.tool.name", "value": {"stringValue": "get_weather"}},
+                {"key": "gen_ai.tool.type", "value": {"stringValue": "FunctionTool"}},
+                {"key": "gen_ai.agent.name", "value": {"stringValue": "weather_agent"}},
+                {"key": "gen_ai.tool.call.id", "value": {"stringValue": "adk-6c1d2f0e-8a4b-4f5e-9c7d-3b2a1e0f9d8c"}},
+                {"key": "gcp.vertex.agent.event_id", "value": {"stringValue": "9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"}},
+                {"key": "gen_ai.tool.call.arguments", "value": {"stringValue": "{\"city\": \"Paris\"}"}},
+                {"key": "gen_ai.tool.call.result", "value": {"stringValue": "{\"status\": \"success\", \"report\": \"Sunny, 22 C\"}"}}
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

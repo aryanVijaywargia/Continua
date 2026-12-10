@@ -297,12 +297,13 @@ func checkStorableText(label string, values ...string) error {
 // traceContext accumulates the spans of one trace in an export and the session/user
 // context they contribute.
 type traceContext struct {
-	traceID  string
-	native   sessionContext
-	standard sessionContext
-	workflow string
-	spans    []ingest.SpanInput
-	events   []ingest.EventInput
+	traceID        string
+	native         sessionContext
+	standard       sessionContext
+	conversationID string
+	workflow       string
+	spans          []ingest.SpanInput
+	events         []ingest.EventInput
 }
 
 type sessionContext struct {
@@ -328,6 +329,7 @@ func (t *traceContext) observe(attrs, resourceAttrs map[string]any) {
 	t.standard.sessionID = cmp.Or(t.standard.sessionID, attr(attrSessionID))
 	t.standard.userID = cmp.Or(t.standard.userID, attr(attrUserID))
 	t.standard.userName = cmp.Or(t.standard.userName, attr(attrUserFullName), attr(attrUserName))
+	t.conversationID = cmp.Or(t.conversationID, attr(attrGenAIConversationID))
 
 	t.workflow = cmp.Or(t.workflow, attr(attrWorkflowName))
 }
@@ -339,10 +341,11 @@ func (t *traceContext) observe(attrs, resourceAttrs map[string]any) {
 //     reopen it, so a trace whose root is never exported here stays running.
 //   - the name is the workflow name, else the root span's name. Without either, the
 //     earliest span's name is a fallback that only fills a trace with no name yet.
-//   - the session is the first one the spans name, in export order. A trace already
-//     filed under a session stays there.
+//   - the session is the first one the spans name, in export order: continua.session.id,
+//     else session.id, else gen_ai.conversation.id. A trace already filed under a
+//     session stays there.
 func (t *traceContext) traceInput() (ingest.TraceInput, error) {
-	sessionID := cmp.Or(t.native.sessionID, t.standard.sessionID)
+	sessionID := cmp.Or(t.native.sessionID, t.standard.sessionID, t.conversationID)
 	userID := cmp.Or(t.native.userID, t.standard.userID)
 	userName := cmp.Or(t.native.userName, t.standard.userName)
 
@@ -447,17 +450,32 @@ func normalizeSpan(
 		otel[metaLinksKey] = links
 	}
 
+	// GenAI beats OpenInference for every field. The response model is the model that
+	// served the request, such as a dated snapshot of the requested alias.
+	input, output := inputSource.take(attrs, events), outputSource.take(attrs, events)
+	model := cmp.Or(stringAttr(attrs, attrGenAIResponseModel), stringAttr(attrs, attrGenAIRequestModel), stringAttr(attrs, attrOIModel))
+	provider := cmp.Or(stringAttr(attrs, attrGenAIProvider), stringAttr(attrs, attrGenAISystem), stringAttr(attrs, attrOIProvider))
+	promptTokens := int64Attr(attrs, attrGenAIInputTokens, attrGenAIPromptTokens, attrOIPromptTokens)
+	completionTokens := int64Attr(attrs, attrGenAIOutputTokens, attrGenAICompletionTokens, attrOICompletionTokens)
+
 	return ingest.SpanInput{
-		TraceID:       traceIDHex,
-		SpanID:        spanIDHex,
-		ParentSpanID:  parentSpanID,
-		Name:          cmp.Or(span.GetName(), unnamedSpan),
-		Type:          spanType(attrs),
-		Status:        spanStatus(span),
-		StatusMessage: nonEmptyPtr(span.GetStatus().GetMessage()),
-		StartTime:     startTime,
-		EndTime:       endTime,
-		Metadata:      map[string]any{metaOTelKey: otel},
+		TraceID:          traceIDHex,
+		SpanID:           spanIDHex,
+		ParentSpanID:     parentSpanID,
+		Name:             cmp.Or(span.GetName(), unnamedSpan),
+		Type:             spanType(attrs),
+		Status:           spanStatus(span),
+		StatusMessage:    nonEmptyPtr(span.GetStatus().GetMessage()),
+		StartTime:        startTime,
+		EndTime:          endTime,
+		Input:            input,
+		Output:           output,
+		Model:            nonEmptyPtr(model),
+		Provider:         nonEmptyPtr(provider),
+		PromptTokens:     promptTokens,
+		CompletionTokens: completionTokens,
+		TotalTokens:      totalTokens(attrs, promptTokens, completionTokens),
+		Metadata:         spanMetadata(otel, attrs),
 	}, events, nil
 }
 
@@ -543,9 +561,13 @@ func exceptionMessage(attrs map[string]any) string {
 	return cmp.Or(message, excType)
 }
 
+// spanType reads the GenAI operation name, else the OpenInference span kind.
 func spanType(attrs map[string]any) *string {
-	kind := strings.ToUpper(strings.TrimSpace(stringAttr(attrs, attrSpanKind)))
-	spanType, ok := spanTypeByOpenInferenceKind[kind]
+	spanType, ok := spanTypeByGenAIOperation[stringAttr(attrs, attrGenAIOperation)]
+	if !ok {
+		kind := strings.ToUpper(strings.TrimSpace(stringAttr(attrs, attrSpanKind)))
+		spanType, ok = spanTypeByOpenInferenceKind[kind]
+	}
 	if !ok {
 		return nil
 	}
