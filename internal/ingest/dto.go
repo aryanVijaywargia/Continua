@@ -44,11 +44,26 @@ type TraceInput struct {
 
 	SessionContext SessionContextInput `json:"session,omitzero"`
 
-	// NameIsFallback marks Name as a guess, which an adapter (today: OTLP) makes when it
-	// has no real trace name yet. A fallback fills a trace with no name and never
-	// replaces one; any other name replaces it.
-	NameIsFallback bool `json:"-"`
+	// NameSource says where an adapter (today: OTLP) found Name. Native clients leave
+	// it at TraceNameProducer.
+	NameSource TraceNameSource `json:"-"`
 }
+
+// TraceNameSource ranks where a trace name came from; a lower value is stronger. A name
+// fills a trace with no name. Otherwise a producer-set name always replaces the stored
+// one, and a derived name replaces only a weaker derived one, also across ingests.
+type TraceNameSource int16
+
+const (
+	// TraceNameProducer is a name the producer set: a native client's trace name or an
+	// OTLP workflow name.
+	TraceNameProducer TraceNameSource = iota
+	// TraceNameRootSpan is the name of the trace's root span.
+	TraceNameRootSpan
+	// TraceNameFallback is a guess, the earliest span's name, which only fills a trace
+	// with no name.
+	TraceNameFallback
+)
 
 // SpanInput represents a span in the ingest request.
 type SpanInput struct {
