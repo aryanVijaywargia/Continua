@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
 from typing import Any
+
+logger = logging.getLogger("continua")
 
 
 class BatchQueue:
@@ -102,7 +105,7 @@ class BatchQueue:
         try:
             self._flush_callback(traces, spans, events)
         except Exception as e:
-            print(f"Continua: Flush failed: {e}")
+            logger.error("Continua: flush failed, dropped the batch: %s", e)
 
     def shutdown(self) -> None:
         """Shutdown the queue and flush remaining items."""
