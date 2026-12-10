@@ -38,6 +38,7 @@ function LocationProbe() {
     <div data-testid="location-probe">
       {location.pathname}
       {location.search}
+      {location.hash}
     </div>
   );
 }
@@ -301,6 +302,16 @@ describe('AppShell', () => {
     await waitFor(() => {
       expect(screen.getByTestId('location-probe')).toHaveTextContent(
         `/dashboard?project_id=${PRIMARY_PROJECT_ID}`
+      );
+    });
+  });
+
+  it('keeps the URL hash when it adds the project to the URL', async () => {
+    await renderShell('/dashboard#projection-repair');
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location-probe')).toHaveTextContent(
+        `/dashboard?project_id=${PRIMARY_PROJECT_ID}#projection-repair`
       );
     });
   });
