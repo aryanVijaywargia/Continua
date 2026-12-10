@@ -19,6 +19,13 @@ export interface paths {
          *     Supports idempotent processing via batch_key.
          *     Maximum request body size is 5MB.
          *
+         *     A batch is stored or rejected as a whole. If any record is invalid, or a span or
+         *     event names a trace that neither the batch nor the project holds, the request
+         *     fails with `400`, nothing is stored, and the `batch_key` stays unclaimed, so the
+         *     corrected batch can be resent with the same key. In true async mode the reference
+         *     check runs in the worker: the batch waits for the missing trace, and fails as a
+         *     whole with `reference_timeout` if the trace never arrives.
+         *
          */
         post: operations["ingest"];
         delete?: never;
@@ -1602,7 +1609,10 @@ export interface components {
             event_count?: number;
             /** Format: int32 */
             accepted_count?: number;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Always 0. A batch is stored or rejected as a whole, and a rejected batch fails the request with `400`.
+             */
             rejected_count?: number;
             errors?: string[];
         };
@@ -1685,7 +1695,10 @@ export interface operations {
                     "application/json": components["schemas"]["IngestResponse"];
                 };
             };
-            /** @description Invalid request body or unsupported async version */
+            /** @description Invalid request body, unsupported async version, or a batch with at least one
+             *     invalid record. The message names the first invalid record by index, for
+             *     example `span[2] invalid status: done`. Nothing from the batch is stored.
+             *      */
             400: {
                 headers: {
                     [name: string]: unknown;
