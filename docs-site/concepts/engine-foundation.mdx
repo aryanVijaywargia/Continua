@@ -89,6 +89,11 @@ history replay. The end-to-end behaviour is covered by the runtime suite in
 [`engine/cmd/continua-engine/`](https://github.com/aryanVijaywargia/Continua/tree/main/engine/cmd/continua-engine),
 including timer/signal persistence and mid-activity restart recovery.
 
+An activation that returns an error, for example on history that does not decode, keeps
+its claim, and a worker tries the run again when the lease expires. After 5 failed
+activations in a row, the run is quarantined with failure code `activation_failed`. Fix
+the cause, then resume the run.
+
 ### Deterministic workflow authoring
 
 Workflow code is replayed from history after crashes, so wall-clock time, randomness, and
@@ -96,7 +101,10 @@ other non-deterministic values must be captured through workflow APIs instead of
 process-local sources directly. Use `ctx.Now()` to read a replay-stable timestamp,
 `ctx.Sleep(key, duration)` for relative timers, and `ctx.SideEffect(key, fn, out)` to run
 non-deterministic code once and store its JSON value in history. On replay, recorded
-values are returned without re-running the side effect.
+values are returned without re-running the side effect. If the function returns an error,
+or its value does not marshal to JSON, nothing is recorded and the run fails with error
+code `side_effect_failed`; the error does not return to the workflow code. To retry or
+handle a failure, put the call in an activity instead.
 
 `ctx.SleepUntil(key, at)` remains available for absolute deadlines, but the deadline must
 already be deterministic. For example, prefer `ctx.Sleep("wait", 5*time.Minute)` over
