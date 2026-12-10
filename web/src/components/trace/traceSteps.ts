@@ -99,25 +99,6 @@ export function hasRecordedUsage(trace: TraceDetail): boolean {
   return tokens > 0 || cost > 0;
 }
 
-/** Exact time with seconds and milliseconds, e.g. "Mar 14, 2026, 10:00:00.120 UTC". */
-export function formatPreciseTime(value: string | undefined | null): string {
-  const ms = parseMs(value);
-  if (ms === null) {
-    return '—';
-  }
-  return new Date(ms).toLocaleString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    fractionalSecondDigits: 3,
-    hour12: false,
-    timeZoneName: 'short',
-  });
-}
-
 export interface ReadableField {
   key: string;
   value: string;
