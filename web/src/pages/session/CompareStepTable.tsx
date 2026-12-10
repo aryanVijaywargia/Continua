@@ -8,11 +8,12 @@ import type {
   SpanDiffRow,
 } from '../../api/client';
 import { HonestyNote, NotAvailableCard } from '../../components/DataState';
-import { Chip, StatusDot } from '../../components/DebuggerKit';
+import { Chip } from '../../components/DebuggerKit';
+import { DateTime } from '../../components/ui/DateTime';
+import { StatusPill } from '../../components/ui/StatusPill';
 import {
   formatCost,
   formatDerivedDuration,
-  formatExactTime,
   formatTokens,
 } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
@@ -460,7 +461,7 @@ function SpanTimingCard({
         <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--c-text-muted)]">
           {label} timing
         </span>
-        <StatusDot status={span.status} />
+        <StatusPill className="text-[11px]" status={span.status} />
       </div>
       <p className="mt-1 font-mono text-[12px] tabular-nums text-[var(--c-text-primary)]">
         {formatClockTime(span.started_at)} → {formatClockTime(span.ended_at)}
@@ -551,7 +552,7 @@ function SemanticSide({
     <div className="min-w-0 rounded border border-[var(--c-border)] bg-[var(--c-app-bg)] px-2.5 py-2">
       <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--c-text-muted)]">
         <span className="font-semibold uppercase tracking-[0.06em]">{label}</span>
-        <span title={event.timestamp}>{formatExactTime(event.timestamp)}</span>
+        <DateTime value={event.timestamp} />
       </div>
       <p className="mt-1 text-[12.5px] font-medium text-[var(--c-text-primary)]">
         {event.message ?? '(no message)'}

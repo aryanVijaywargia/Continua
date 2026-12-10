@@ -18,6 +18,7 @@ describe('describeEngineStatus', () => {
     expect(describeEngineStatus(health(), null)).toEqual({
       tone: 'ok',
       label: 'Engine healthy',
+      short: 'Healthy',
       detail: 'lag 0',
     });
   });
@@ -25,7 +26,7 @@ describe('describeEngineStatus', () => {
   it('warns when the projector lags or a worker is stale', () => {
     expect(
       describeEngineStatus(health({ projector: { lag_rows: 7, runs_catching_up: 1 } }), null)
-    ).toMatchObject({ tone: 'warn', label: 'Engine lagging', detail: 'lag 7' });
+    ).toMatchObject({ tone: 'warn', label: 'Engine lagging', short: 'Lagging', detail: 'lag 7' });
     expect(
       describeEngineStatus(
         health({
@@ -48,14 +49,20 @@ describe('describeEngineStatus', () => {
     expect(describeEngineStatus(undefined, new ApiError(404, 'not_found', 'Not found'))).toEqual({
       tone: 'off',
       label: 'Engine off',
+      short: 'Off',
     });
     expect(describeEngineStatus(undefined, new ApiError(500, 'internal', 'boom'))).toEqual({
       tone: 'err',
       label: 'Engine unreachable',
+      short: 'Unreachable',
     });
     expect(
       describeEngineStatus(health(), new ApiError(401, 'missing_credentials', 'Authentication required'))
-    ).toEqual({ tone: 'off', label: 'Engine: no access' });
-    expect(describeEngineStatus(undefined, null)).toEqual({ tone: 'off', label: 'Engine status' });
+    ).toEqual({ tone: 'off', label: 'Engine: no access', short: 'No access' });
+    expect(describeEngineStatus(undefined, null)).toEqual({
+      tone: 'off',
+      label: 'Engine status',
+      short: 'Unknown',
+    });
   });
 });
