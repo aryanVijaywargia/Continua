@@ -56,9 +56,13 @@ export function TraceTimelineSection() {
     [rootSpanId, spans, totalMs, traceStartMs]
   );
 
+  const isEngineTrace = Boolean(trace.engine);
+  const timelineFilters = isEngineTrace
+    ? TIMELINE_FILTERS
+    : TIMELINE_FILTERS.filter((option) => option.id !== 'engine');
   const rows = useMemo<TimelineRow[]>(
-    () => buildTimelineRows(events, rootSpanId, traceStartMs),
-    [events, rootSpanId, traceStartMs]
+    () => buildTimelineRows(events, rootSpanId, traceStartMs, isEngineTrace),
+    [events, isEngineTrace, rootSpanId, traceStartMs]
   );
 
   const counts = useMemo(() => {
@@ -89,7 +93,7 @@ export function TraceTimelineSection() {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-[var(--c-border-subtle)] px-4 py-2.5">
         <div className="flex gap-1 rounded-md border border-[var(--c-border)] bg-[var(--c-surface-muted)] p-0.5">
-          {TIMELINE_FILTERS.map((option) => {
+          {timelineFilters.map((option) => {
             const active = filter === option.id;
             return (
               <button
