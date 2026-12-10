@@ -19,7 +19,7 @@ import {
   type Project,
   type ProjectWithKey,
 } from '../api/client';
-import { PageHeader } from '../components/DebuggerKit';
+import { PageHeader } from '../components/ui/PageHeader';
 import { CopyButton } from '../components/CopyButton';
 import { buildProjectPath } from '../utils/projectSearchParams';
 

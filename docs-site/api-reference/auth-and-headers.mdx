@@ -88,7 +88,8 @@ An export maps onto Continua like this:
   `completed` otherwise. Spans exported later never reopen it, and a trace whose root
   never reaches Continua stays running.
 - The trace name is `gen_ai.workflow.name`, else the root span's name. Until one of those
-  arrives, the trace takes the name of its earliest span.
+  arrives, the trace takes the name of its earliest span. This holds across exports: a
+  root span exported later does not replace a workflow name an earlier export set.
 - `session.id`, a string or an integer on the span or its resource, files the trace under
   a session. `continua.session.id` beats it, and `gen_ai.conversation.id` is used only when
   neither is sent. A `session.id` or `continua.session.id` over 512 bytes rejects the

@@ -33,7 +33,7 @@ describe('CommandPalette', () => {
     const user = userEvent.setup();
     renderCommandPalette(commands);
 
-    await user.click(screen.getByRole('button', { name: /Command Palette/i }));
+    await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
     await user.type(screen.getByRole('combobox', { name: 'Search commands' }), 'theme');
 
     expect(screen.getByRole('option', { name: /Toggle Theme/ })).toBeInTheDocument();
@@ -45,7 +45,7 @@ describe('CommandPalette', () => {
     const themeAction = commands[2].action as ReturnType<typeof vi.fn>;
     renderCommandPalette(commands);
 
-    await user.click(screen.getByRole('button', { name: /Command Palette/i }));
+    await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
     const input = screen.getByRole('combobox', { name: 'Search commands' });
 
     await user.type(input, 'toggle');

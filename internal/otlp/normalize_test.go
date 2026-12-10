@@ -295,10 +295,10 @@ func TestNormalizeNamesTheTrace(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name         string
-		spans        []*tracepb.Span
-		wantName     string
-		wantFallback bool
+		name       string
+		spans      []*tracepb.Span
+		wantName   string
+		wantSource ingest.TraceNameSource
 	}{
 		{
 			name: "workflow name beats the root name",
@@ -314,7 +314,8 @@ func TestNormalizeNamesTheTrace(t *testing.T) {
 				testSpan(testChild, testRootID, "child", 0, time.Second),
 				testSpan(testRootID, "", "root", 0, time.Second),
 			},
-			wantName: "root",
+			wantName:   "root",
+			wantSource: ingest.TraceNameRootSpan,
 		},
 		{
 			name: "children only fall back to the earliest span",
@@ -322,8 +323,8 @@ func TestNormalizeNamesTheTrace(t *testing.T) {
 				testSpan(testOther, testRootID, "later", 2*time.Second, 3*time.Second),
 				testSpan(testChild, testRootID, "earliest", time.Second, 3*time.Second),
 			},
-			wantName:     "earliest",
-			wantFallback: true,
+			wantName:   "earliest",
+			wantSource: ingest.TraceNameFallback,
 		},
 	}
 	for _, tt := range tests {
@@ -335,7 +336,7 @@ func TestNormalizeNamesTheTrace(t *testing.T) {
 			require.Len(t, req.Traces, 1)
 			require.NotNil(t, req.Traces[0].Name)
 			assert.Equal(t, tt.wantName, *req.Traces[0].Name)
-			assert.Equal(t, tt.wantFallback, req.Traces[0].NameIsFallback)
+			assert.Equal(t, tt.wantSource, req.Traces[0].NameSource)
 		})
 	}
 }
@@ -398,7 +399,7 @@ func TestNormalizeResolvesTheSession(t *testing.T) {
 			// Only an explicit session.id over the limit rejects the trace.
 			name: "a gen_ai.conversation.id over the limit files no session",
 			spans: []*tracepb.Span{withAttrs(testSpan(testRootID, "", "root", 0, time.Second),
-				stringKV(attrGenAIConversationID, strings.Repeat("c", maxIdentityBytes+1)))},
+				stringKV(attrGenAIConversationID, strings.Repeat("c", ingest.MaxIdentityBytes+1)))},
 		},
 	}
 	for _, tt := range tests {

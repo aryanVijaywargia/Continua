@@ -1,9 +1,24 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import type { EngineRunStatus, EngineRunSummary } from '../api/client';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  signalEngineRun,
+  type EngineRunStatus,
+  type EngineRunSummary,
+} from '../api/client';
 import { STATUS_TONE } from '../components/statusTone';
 import { EngineControlBar } from './EngineControlBar';
+
+vi.mock('../api/client', async () => {
+  const actual = await vi.importActual<typeof import('../api/client')>('../api/client');
+  return {
+    ...actual,
+    signalEngineRun: vi.fn(),
+  };
+});
+
+const RUN_ID = '123e4567-e89b-12d3-a456-426614174100';
 
 function renderEngineControlBar(status: EngineRunStatus) {
   const queryClient = new QueryClient({
@@ -15,7 +30,7 @@ function renderEngineControlBar(status: EngineRunStatus) {
     },
   });
   const engine: EngineRunSummary = {
-    run_id: '123e4567-e89b-12d3-a456-426614174100',
+    run_id: RUN_ID,
     instance_key: 'instance-quarantined',
     definition_name: 'demo',
     definition_version: 'v1',
@@ -38,11 +53,12 @@ function renderEngineControlBar(status: EngineRunStatus) {
     } as EngineRunSummary['wait_state'],
   };
 
-  return render(
+  render(
     <QueryClientProvider client={queryClient}>
       <EngineControlBar engine={engine} traceId="trace-quarantined" />
     </QueryClientProvider>
   );
+  return queryClient;
 }
 
 describe('EngineControlBar', () => {
@@ -53,5 +69,27 @@ describe('EngineControlBar', () => {
     expect(
       (STATUS_TONE as Record<string, { label: string }>).QUARANTINED
     ).toMatchObject({ label: 'Quarantined' });
+  });
+
+  it('invalidates every cached engine history page after a signal', async () => {
+    const user = userEvent.setup();
+    vi.mocked(signalEngineRun).mockResolvedValue({
+      run_id: RUN_ID,
+      instance_key: 'instance-quarantined',
+      accepted: true,
+      wake_applied: true,
+    });
+    const queryClient = renderEngineControlBar('WAITING');
+    const historyPage = { events: [], has_more: false, expired: false };
+    queryClient.setQueryData(['engineRunHistory', RUN_ID, null], historyPage);
+    queryClient.setQueryData(['engineRunHistory', RUN_ID, 50], historyPage);
+
+    await user.click(screen.getByRole('button', { name: 'Signal' }));
+    await user.type(screen.getByLabelText('Signal name'), 'go');
+    await user.click(screen.getByRole('button', { name: 'Send signal' }));
+
+    await waitFor(() => expect(screen.getByText('Signal accepted')).toBeInTheDocument());
+    expect(queryClient.getQueryState(['engineRunHistory', RUN_ID, null])?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(['engineRunHistory', RUN_ID, 50])?.isInvalidated).toBe(true);
   });
 });

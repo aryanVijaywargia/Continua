@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -753,14 +754,31 @@ func TestWorkerFailsAttemptOnPoisonHandlerResult(t *testing.T) {
 				return json.RawMessage(`{not json`), nil
 			},
 			wantCode:    "activity_invalid_output",
-			wantMessage: "activity handler returned output that is not valid JSON",
+			wantMessage: "activity handler returned output that cannot be stored as JSON",
+		},
+		{
+			// Valid JSON, but jsonb rejects the NUL escape.
+			name: "output with a NUL",
+			handler: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+				return json.Marshal(map[string]string{"a": "\x00"})
+			},
+			wantCode:    "activity_invalid_output",
+			wantMessage: "activity handler returned output that cannot be stored as JSON: ",
+		},
+		{
+			name: "error message with a NUL",
+			handler: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+				return nil, errors.New("bad\x00byte")
+			},
+			wantCode:    "activity_failed",
+			wantMessage: "badbyte",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, run, task := createWaitingRunWithPendingActivity(t, store, pendingActivityConfig{
 				projectID:   enginetest.DefaultPlatformProjectID,
-				instanceKey: "instance-activity-poison-" + tt.wantCode,
+				instanceKey: "instance-activity-poison-" + tt.name,
 				activityKey: "poison",
 				maxAttempts: 1,
 			})
@@ -781,8 +799,8 @@ func TestWorkerFailsAttemptOnPoisonHandlerResult(t *testing.T) {
 			}
 			if failedTask.Status != enginedb.EngineActivityTaskStatusFailed ||
 				failedTask.LastErrorCode == nil || *failedTask.LastErrorCode != tt.wantCode ||
-				failedTask.LastErrorMessage == nil || *failedTask.LastErrorMessage != tt.wantMessage {
-				t.Fatalf("task after poison result = %+v, want failed with %s: %s", failedTask, tt.wantCode, tt.wantMessage)
+				failedTask.LastErrorMessage == nil || !strings.HasPrefix(*failedTask.LastErrorMessage, tt.wantMessage) {
+				t.Fatalf("task after poison result = %+v, want failed with %s: %s...", failedTask, tt.wantCode, tt.wantMessage)
 			}
 			wokenRun, err := store.GetRun(ctx, run.ID)
 			if err != nil {
@@ -951,6 +969,100 @@ func TestWorkerStartToCloseTimeoutFailsAttempt(t *testing.T) {
 	}
 	if wokenRun.Status != enginedb.EngineRunLifecycleStatusQueued {
 		t.Fatalf("run status = %s, want queued after the timed-out attempt", wokenRun.Status)
+	}
+}
+
+func TestWorkerStartToCloseTimeoutDoesNotWaitForHandlerThatIgnoresContext(t *testing.T) {
+	db := enginetest.NewTestDatabase(t)
+	store := enginestore.New(db.Pool)
+	ctx := context.Background()
+
+	timeoutMS := int64(50)
+	_, _, task := createWaitingRunWithPendingActivity(t, store, pendingActivityConfig{
+		projectID:      enginetest.DefaultPlatformProjectID,
+		instanceKey:    "instance-activity-ignores-ctx",
+		activityKey:    "ignores-ctx",
+		maxAttempts:    1,
+		startToCloseMS: &timeoutMS,
+	})
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	registry, err := NewRegistry(map[string]Handler{
+		testActivityType: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+			<-release
+			return json.RawMessage(`{"ok":true}`), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRegistry() error = %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := NewWorker(store, registry, time.Minute, nil).PollOnce(ctx, "activity-worker")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("PollOnce() error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("PollOnce() waited for a handler that ignores its context past the start-to-close timeout")
+	}
+
+	failedTask, err := store.GetActivityTask(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("GetActivityTask() error = %v", err)
+	}
+	if failedTask.Status != enginedb.EngineActivityTaskStatusFailed ||
+		failedTask.LastErrorCode == nil || *failedTask.LastErrorCode != "activity_timeout" {
+		t.Fatalf("task = %+v, want failed with activity_timeout", failedTask)
+	}
+}
+
+func TestPoolWaitDoesNotBlockOnHandlerThatIgnoresShutdown(t *testing.T) {
+	db := enginetest.NewTestDatabase(t)
+	store := enginestore.New(db.Pool)
+
+	createRunWithPendingActivity(t, store, enginetest.DefaultPlatformProjectID, "instance-activity-ignores-shutdown", "ignores-shutdown")
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	registry, err := NewRegistry(map[string]Handler{
+		testActivityType: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+			close(started)
+			<-release
+			return json.RawMessage(`{"ok":true}`), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRegistry() error = %v", err)
+	}
+
+	workCtx, endGrace := context.WithCancel(context.Background())
+	pool := NewPool(workCtx, NewWorker(store, registry, time.Minute, nil), 1)
+	if claimed, err := pool.PollOnce(context.Background(), "activity-worker"); err != nil || !claimed {
+		t.Fatalf("PollOnce() = (%v, %v), want (true, nil)", claimed, err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("activity handler did not start")
+	}
+
+	endGrace()
+	waited := make(chan struct{})
+	go func() {
+		pool.Wait()
+		close(waited)
+	}()
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Pool.Wait() blocked on a handler that ignores the end of the shutdown grace")
 	}
 }
 

@@ -115,3 +115,54 @@ func createSignalInboxItem(t *testing.T, ctx context.Context, store *enginestore
 		t.Fatalf("CreateInboxItem(signal) error = %v", err)
 	}
 }
+
+// A cancel request that the run did not take goes to the next run with the signals queued
+// ahead of it, so the cancel the API accepted still ends the instance (E1). Without it the
+// next run waits for a signal forever.
+func TestActivatorContinueAsNewCarriesPendingCancelToNextRun(t *testing.T) {
+	db := enginetest.NewTestDatabase(t)
+	store := enginestore.New(db.Pool)
+	ctx := context.Background()
+
+	_, run := createStartedRun(t, store, workflowTestCase{
+		projectID:         enginetest.DefaultPlatformProjectID,
+		instanceKey:       "instance-entity",
+		definitionName:    "entity",
+		definitionVersion: "v1",
+		input:             mustJSON(t, map[string]int{"run": 1}),
+	})
+	createSignalInboxItem(t, ctx, store, &run, "go", map[string]int{"i": 1})
+	createSignalInboxItem(t, ctx, store, &run, "go", map[string]int{"i": 2})
+	requestCancel(t, ctx, store, run.ID)
+
+	activator := NewActivator(store, mustRegistry(t, publicworkflow.Definition{
+		Name:    "entity",
+		Version: "v1",
+		Run: func(ctx publicworkflow.Context) error {
+			var input struct {
+				Run int `json:"run"`
+			}
+			if err := ctx.Input(&input); err != nil {
+				return err
+			}
+			for {
+				if err := ctx.ReceiveSignal("go", nil); err != nil {
+					return err
+				}
+				if input.Run == 1 {
+					return publicworkflow.ContinueAsNew(map[string]int{"run": 2})
+				}
+			}
+		},
+	}))
+	runReadyRuns(t, ctx, store, activator)
+
+	firstRun, err := store.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetRun(first) error = %v", err)
+	}
+	if firstRun.Status != enginedb.EngineRunLifecycleStatusContinuedAsNew || !firstRun.ContinuedToRunID.Valid {
+		t.Fatalf("first run = %s, want continued_as_new with a next run", firstRun.Status)
+	}
+	assertRunCancelled(t, ctx, store, firstRun.ContinuedToRunID.Bytes)
+}

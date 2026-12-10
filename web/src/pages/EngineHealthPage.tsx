@@ -6,6 +6,7 @@ import {
   ApiError,
   fetchEngineHealth,
   isAuthError,
+  isEngineApiDisabled,
   type EngineHealthResponse,
 } from '../api/client';
 import { AuthErrorBanner } from '../components/AuthErrorBanner';
@@ -14,12 +15,12 @@ import {
   Btn,
   Chip,
   DataTable,
-  PageHeader,
   Td,
   Th,
   Tr,
 } from '../components/DebuggerKit';
-import { formatTimestamp } from '../utils/format';
+import { PageHeader } from '../components/ui/PageHeader';
+import { DateTime } from '../components/ui/DateTime';
 import {
   buildProjectPath,
   getProjectIdFromSearchParams,
@@ -33,15 +34,6 @@ const PRIMARY_LINK_CLASS =
   'inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-transparent bg-[var(--c-text-primary)] px-2.5 text-xs font-semibold text-[var(--c-app-bg)] transition';
 const SECONDARY_LINK_CLASS =
   'inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 text-xs font-medium text-[var(--c-text-primary)] transition hover:border-[var(--c-border-strong)]';
-
-/**
- * Every /v1/engine/* route returns 404 when the server runs with
- * ENGINE_PUBLIC_API_ENABLED off. That is a configuration fact, so the page
- * does not poll it (the default retry policy already skips 4xx answers).
- */
-function isEngineApiDisabled(error: unknown): error is ApiError {
-  return error instanceof ApiError && error.status === 404;
-}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Unknown error';
@@ -188,9 +180,7 @@ function HealthMetrics({
                       <span className="text-xs">{worker.id}</span>
                     </Td>
                     <Td mono dim>
-                      <time className="text-xs" dateTime={worker.last_claim_at}>
-                        {formatTimestamp(worker.last_claim_at)}
-                      </time>
+                      <DateTime className="text-xs" value={worker.last_claim_at} />
                     </Td>
                     <Td mono>
                       <span className="text-xs">
@@ -227,7 +217,7 @@ function HealthMetrics({
       </section>
 
       <p className="mt-4 text-right font-mono text-[11px] text-[var(--c-text-muted)]">
-        Generated {formatTimestamp(health.generated_at)}
+        Generated <DateTime value={health.generated_at} />
       </p>
     </>
   );

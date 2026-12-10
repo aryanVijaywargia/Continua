@@ -23,6 +23,8 @@
   "dependencies": {
     "@continua/contracts": "workspace:*",
     "@fontsource/ibm-plex-mono": "^5.2.7",
+    "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@fontsource/ibm-plex-sans-condensed": "^5.3.1",
     "@fontsource/inter": "^5.2.8",
     "@tanstack/react-query": "5.100.10",
     "class-variance-authority": "0.7.0",

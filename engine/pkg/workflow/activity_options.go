@@ -26,6 +26,7 @@ type ActivityOptions struct {
 	// StartToCloseTimeout bounds one attempt of a local activity. When it passes,
 	// the handler's context is cancelled and the attempt fails with code
 	// activity_timeout; the retry policy decides whether another attempt runs.
+	// The worker does not wait for a handler that ignores its context.
 	// Zero means no timeout. Remote activities do not support it yet.
 	StartToCloseTimeout time.Duration
 }

@@ -98,10 +98,6 @@ const (
 	// onto every span, so its cost is multiplied by the span count.
 	MaxResourceAttributesBytes = 8 * 1024
 
-	// maxIdentityBytes bounds attacker-controlled identity values that land in indexed
-	// session columns (Postgres btree tuples cap out at 2704 bytes).
-	maxIdentityBytes = 512
-
 	// maxDisplayNameBytes bounds the free-text display fields materialized onto a session.
 	maxDisplayNameBytes = 1024
 )
@@ -340,7 +336,8 @@ func (t *traceContext) observe(attrs, resourceAttrs map[string]any) {
 //     status and end time become the trace's. Spans from other exports never settle or
 //     reopen it, so a trace whose root is never exported here stays running.
 //   - the name is the workflow name, else the root span's name. Without either, the
-//     earliest span's name is a fallback that only fills a trace with no name yet.
+//     earliest span's name is a fallback that only fills a trace with no name yet. A root
+//     span's name likewise never replaces a workflow name an earlier export set.
 //   - the session is the first one the spans name, in export order: continua.session.id,
 //     else session.id, else gen_ai.conversation.id. A trace already filed under a
 //     session stays there.
@@ -348,7 +345,7 @@ func (t *traceContext) traceInput() (ingest.TraceInput, error) {
 	// A GenAI conversation id is only a fallback session, so one over the limit files no
 	// session instead of rejecting the trace.
 	conversationID := t.conversationID
-	if len(conversationID) > maxIdentityBytes {
+	if len(conversationID) > ingest.MaxIdentityBytes {
 		conversationID = ""
 	}
 	sessionID := cmp.Or(t.native.sessionID, t.standard.sessionID, conversationID)
@@ -364,8 +361,8 @@ func (t *traceContext) traceInput() (ingest.TraceInput, error) {
 		value     string
 		limit     int
 	}{
-		{attrSessionID, sessionID, maxIdentityBytes},
-		{attrUserID, userID, maxIdentityBytes},
+		{attrSessionID, sessionID, ingest.MaxIdentityBytes},
+		{attrUserID, userID, ingest.MaxIdentityBytes},
 		{attrContinuaSessionName, t.native.sessionName, maxDisplayNameBytes},
 		{attrUserName, userName, maxDisplayNameBytes},
 	} {
@@ -390,13 +387,16 @@ func (t *traceContext) traceInput() (ingest.TraceInput, error) {
 	}
 	if i := slices.IndexFunc(t.spans, func(span ingest.SpanInput) bool { return span.ParentSpanID == nil }); i >= 0 {
 		root := t.spans[i]
-		input.Name = cmp.Or(input.Name, &root.Name)
+		if input.Name == nil {
+			input.Name = &root.Name
+			input.NameSource = ingest.TraceNameRootSpan
+		}
 		input.Status = root.Status
 		input.EndTime = root.EndTime
 	}
 	if input.Name == nil {
 		input.Name = &earliest.Name
-		input.NameIsFallback = true
+		input.NameSource = ingest.TraceNameFallback
 	}
 	return input, nil
 }

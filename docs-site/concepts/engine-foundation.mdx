@@ -108,15 +108,19 @@ the code already saw the request through `ctx.CancellationRequested()`. Return t
 to end the run cancelled and cancel its child workflows. Later waits block as usual, so
 the code can clean up first.
 
-When a run continues as new, the signals that it did not receive go to the next run.
+When a run continues as new, the signals and the cancel request that it did not receive
+go to the next run, in their order. A cancel request that the run received stays with
+that run: its code saw the request and chose to continue as new.
 
 ### CLI (real)
 
 A separate binary `continua-engine` with `version`, `migrate up` / `migrate down`, and the
 runtime commands `serve`, `start`, `signal`, `cancel`, and `inspect`. Migrations are
 independent from platform migrations. `serve` runs only the built-in dark-launch demo
-definitions, and `start` starts only those definitions on a fixed demo project. Your own
-workflows run in a worker program; see [Run your own workflows](/guides/run-your-own-workflows).
+definitions, and `start` starts only those definitions on a fixed demo project. `signal`,
+`cancel`, and `inspect` work on any instance in the project that `ENGINE_PROJECT_ID` names,
+or in the demo project when it is not set. Your own workflows run in a worker program; see
+[Run your own workflows](/guides/run-your-own-workflows).
 
 ### Runs console UI (real)
 
