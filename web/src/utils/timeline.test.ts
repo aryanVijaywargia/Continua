@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createTimelineEvent } from '../test/traceFixtures';
-import { summarizeTimelineEvent } from './timeline';
+import { mergeTimelineEvents, summarizeTimelineEvent } from './timeline';
 
 describe('summarizeTimelineEvent', () => {
   it('summarizes state changes from semantic payload fields', () => {
@@ -177,5 +177,24 @@ describe('summarizeTimelineEvent', () => {
     expect(summarizeTimelineEvent(withMessage)).toBe('generic wait fallback');
     expect(summarizeTimelineEvent(withoutMessage)).toBe('wait');
     expect(summarizeTimelineEvent(nonWaitEvent)).toBe('plain log');
+  });
+});
+
+describe('mergeTimelineEvents', () => {
+  it("replaces a span's terminal event when the span's terminal state changes", () => {
+    const synthetic = (eventType: 'span_started' | 'span_completed' | 'span_failed') =>
+      createTimelineEvent({
+        id: `alpha:${eventType}`,
+        span_id: 'alpha',
+        source: 'synthetic',
+        event_type: eventType,
+      });
+
+    const merged = mergeTimelineEvents(
+      [synthetic('span_started'), synthetic('span_completed')],
+      [synthetic('span_failed')]
+    );
+
+    expect(merged.map((event) => event.id)).toEqual(['alpha:span_started', 'alpha:span_failed']);
   });
 });

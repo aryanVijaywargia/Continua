@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ApiError,
   fetchTimelineEvents,
   TimelineEvent,
+  TimelineResponse,
   TimelineTraceStatus,
 } from '../api/client';
 import { mergeTimelineEvents } from '../utils/timeline';
@@ -14,7 +16,7 @@ export const TIMELINE_POLL_INTERVAL_MS =
 /**
  * Fallback refresh for the span list of a running trace. A poll with new events
  * refreshes the list at once; this interval catches span updates that add no
- * event after the poll cursor, such as a late completion of an earlier span.
+ * timeline event, such as new output or token counts on a running span.
  */
 export const RUNNING_SPANS_REFRESH_INTERVAL_MS = 15_000;
 
@@ -23,6 +25,10 @@ interface TimelineSnapshot {
   traceStatus: TimelineTraceStatus;
   pollCursor: string | null;
 }
+
+type TimelinePollResult =
+  | { kind: 'page'; page: TimelineResponse }
+  | { kind: 'resync'; snapshot: TimelineSnapshot };
 
 export function useTraceTimeline(traceId: string, projectId?: string) {
   const [timelineSnapshot, setTimelineSnapshot] = useState<TimelineSnapshot | null>(null);
@@ -62,12 +68,7 @@ export function useTraceTimeline(traceId: string, projectId?: string) {
       'poll',
       timelineSnapshot?.pollCursor ?? 'head',
     ],
-    queryFn: () =>
-      fetchTimelineEvents(traceId, {
-        project_id: projectId,
-        after: timelineSnapshot?.pollCursor ?? undefined,
-        limit: TIMELINE_PAGE_LIMIT,
-      }),
+    queryFn: () => pollTimeline(traceId, projectId, timelineSnapshot?.pollCursor ?? undefined),
     enabled: pollingEnabled,
     refetchInterval: pollingEnabled ? TIMELINE_POLL_INTERVAL_MS : false,
     refetchOnWindowFocus: false,
@@ -78,7 +79,16 @@ export function useTraceTimeline(traceId: string, projectId?: string) {
       return;
     }
 
-    const pollResult = timelinePollQuery.data;
+    if (timelinePollQuery.data.kind === 'resync') {
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['trace', traceId, projectQueryKey] }),
+        queryClient.invalidateQueries({ queryKey: ['spans', traceId, projectQueryKey] }),
+      ]);
+      setTimelineSnapshot(timelinePollQuery.data.snapshot);
+      return;
+    }
+
+    const pollResult = timelinePollQuery.data.page;
 
     if (pollResult.trace_status !== 'RUNNING') {
       void Promise.all([
@@ -142,6 +152,30 @@ export function useTraceTimeline(traceId: string, projectId?: string) {
     rawError,
     error: queryErrorMessage(rawError),
   };
+}
+
+/**
+ * Fetch the events after the poll cursor. If the server rejects the cursor, polling it
+ * again would fail forever, so start over from a full snapshot instead.
+ */
+async function pollTimeline(
+  traceId: string,
+  projectId: string | undefined,
+  after: string | undefined
+): Promise<TimelinePollResult> {
+  try {
+    const page = await fetchTimelineEvents(traceId, {
+      project_id: projectId,
+      after,
+      limit: TIMELINE_PAGE_LIMIT,
+    });
+    return { kind: 'page', page };
+  } catch (error) {
+    if (!(error instanceof ApiError && error.code === 'invalid_cursor')) {
+      throw error;
+    }
+    return { kind: 'resync', snapshot: await fetchFullTimelineSnapshot(traceId, projectId) };
+  }
 }
 
 async function fetchFullTimelineSnapshot(
