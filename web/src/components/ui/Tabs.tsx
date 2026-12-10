@@ -40,6 +40,11 @@ export function Tabs<T extends string>({
   value: T;
 }) {
   const tabRefs = useRef(new Map<T, HTMLButtonElement>());
+  // When `value` matches no tab, the first tab keeps the strip reachable by Tab.
+  const focusIndex = Math.max(
+    0,
+    tabs.findIndex((tab) => tab.id === value)
+  );
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const nextIndex = NEXT_INDEX[event.key];
@@ -47,11 +52,7 @@ export function Tabs<T extends string>({
       return;
     }
     event.preventDefault();
-    const currentIndex = Math.max(
-      0,
-      tabs.findIndex((tab) => tab.id === value)
-    );
-    const next = tabs[nextIndex(currentIndex, tabs.length)];
+    const next = tabs[nextIndex(focusIndex, tabs.length)];
     onChange(next.id);
     tabRefs.current.get(next.id)?.focus();
   };
@@ -63,7 +64,7 @@ export function Tabs<T extends string>({
       onKeyDown={handleKeyDown}
       className={`flex gap-0.5 overflow-x-auto ${className}`}
     >
-      {tabs.map((tab) => {
+      {tabs.map((tab, index) => {
         const selected = tab.id === value;
         return (
           <button
@@ -80,7 +81,7 @@ export function Tabs<T extends string>({
             id={tabDomId(idPrefix, tab.id)}
             aria-selected={selected}
             aria-controls={panelDomId(idPrefix, tab.id)}
-            tabIndex={selected ? 0 : -1}
+            tabIndex={index === focusIndex ? 0 : -1}
             onClick={() => onChange(tab.id)}
             className={`-mb-px shrink-0 whitespace-nowrap border-b-2 ${
               size === 'sm' ? 'px-2 py-2 text-xs' : 'px-2 pb-2 pt-2.5 text-[13px]'

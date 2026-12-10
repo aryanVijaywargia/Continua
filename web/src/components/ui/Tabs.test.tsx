@@ -42,6 +42,24 @@ describe('Tabs', () => {
     );
   });
 
+  it('keeps the first tab reachable when the value matches no tab', () => {
+    render(
+      <Tabs
+        idPrefix="test"
+        label="Trace sections"
+        tabs={[
+          { id: 'execution', label: 'Execution' },
+          { id: 'events', label: 'Events' },
+        ]}
+        value="engine"
+        onChange={() => {}}
+      />
+    );
+
+    expect(screen.getByRole('tab', { name: 'Execution' })).toHaveAttribute('tabindex', '0');
+    expect(screen.getByRole('tab', { name: 'Events' })).toHaveAttribute('tabindex', '-1');
+  });
+
   it('moves selection and focus with arrow, Home, and End keys', async () => {
     const user = userEvent.setup();
     render(<SectionTabs />);
