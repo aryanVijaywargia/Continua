@@ -44,7 +44,7 @@ Activity handlers must therefore be idempotent: activity execution is at-least-o
 
 Each claim counts as an attempt. A lost lease allows two claims beyond the task's `max_attempts`; after that, the worker fails the task with `activity_lease_expired`, so a handler that crashes its process cannot run forever. A graceful shutdown hands its claims back without using up an attempt.
 
-A worker runs up to `ENGINE_ACTIVITY_CONCURRENCY` (default 5) local handlers at once. A handler that panics or returns output that is not valid JSON fails its attempt with `activity_panic` or `activity_invalid_output`; the worker keeps running. `ActivityOptions.StartToCloseTimeout` bounds one local attempt: when it passes, the handler's context is cancelled and the attempt fails with `activity_timeout`. The retry policy decides whether each of these failures gets another attempt.
+A worker runs up to `ENGINE_ACTIVITY_CONCURRENCY` (default 5) local handlers at once. A handler that panics or returns output that Postgres cannot store as JSON (not valid JSON, or a string with a NUL) fails its attempt with `activity_panic` or `activity_invalid_output`; the worker keeps running. `ActivityOptions.StartToCloseTimeout` bounds one local attempt: when it passes, the handler's context is cancelled and the attempt fails with `activity_timeout` at once. The worker does not wait for the handler, so a handler that ignores its context keeps running in the background, possibly next to a retry; handlers must return when their context is cancelled. The retry policy decides whether each of these failures gets another attempt.
 
 ## Timers
 
