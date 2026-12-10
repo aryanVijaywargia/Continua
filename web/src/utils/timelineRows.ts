@@ -23,9 +23,15 @@ export interface TimelinePhase {
   durationMs: number;
 }
 
+/**
+ * Only an engine-backed trace has engine rows: the journal events the engine
+ * projector records (decision, effect, wait). The same event types sent by
+ * an SDK are ordinary explicit events.
+ */
 export function classifyTimelineRow(
   event: TimelineEvent,
-  rootSpanId: string | undefined
+  rootSpanId: string | undefined,
+  isEngineTrace: boolean
 ): TimelineRowType {
   if (
     event.event_type === 'span_started' ||
@@ -35,10 +41,11 @@ export function classifyTimelineRow(
     return 'span';
   }
   if (
-    event.event_type === 'snapshot_marker' ||
-    event.event_type === 'state_change' ||
-    event.event_type === 'decision' ||
-    (event.source === 'synthetic' && event.span_id === rootSpanId)
+    isEngineTrace &&
+    (event.event_type === 'decision' ||
+      event.event_type === 'effect' ||
+      event.event_type === 'wait' ||
+      (event.source === 'synthetic' && event.span_id === rootSpanId))
   ) {
     return 'engine';
   }
@@ -64,7 +71,7 @@ export function timelineRowMessage(event: TimelineEvent): string {
     case 'span_failed':
       return `Span failed${event.span_name ? ` · ${event.span_name}` : ''}`;
     case 'snapshot_marker':
-      return 'Checkpoint persisted';
+      return 'Snapshot marker';
     case 'state_change':
       return 'State change';
     case 'decision':
@@ -105,7 +112,8 @@ export function findRootSpanId(spans: Span[]): string | undefined {
 export function buildTimelineRows(
   events: TimelineEvent[],
   rootSpanId: string | undefined,
-  traceStartMs: number
+  traceStartMs: number,
+  isEngineTrace: boolean
 ): TimelineRow[] {
   return events
     .map((event) => {
@@ -113,7 +121,7 @@ export function buildTimelineRows(
       return {
         id: event.id,
         offsetMs,
-        type: classifyTimelineRow(event, rootSpanId),
+        type: classifyTimelineRow(event, rootSpanId, isEngineTrace),
         level: classifyTimelineLevel(event),
         spanId: event.span_id,
         spanName: event.span_name ?? event.span_id ?? '—',

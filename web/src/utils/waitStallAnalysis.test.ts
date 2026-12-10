@@ -271,6 +271,30 @@ describe('classifyRunningTrace', () => {
     });
   });
 
+  it("classifies an engine run's declared wait as a declared wait without a wait event", () => {
+    const rootSpan = createSpan({
+      span_id: 'workflow-root',
+      kind: 'AGENT',
+      status: 'STARTED',
+      started_at: '2026-03-14T10:00:00.000Z',
+    });
+
+    const assessment = classifyRunningTrace({
+      traceStatus: 'RUNNING',
+      traceStartedAt: RUNNING_STARTED_AT,
+      spans: [rootSpan],
+      events: [],
+      engineWait: { kind: 'signal', signal_name: 'approval' },
+      now: STALE_NOW,
+    });
+
+    expect(assessment).toMatchObject({
+      classification: 'declared_wait',
+      basis: 'declared',
+      reason: 'open_declared_wait',
+    });
+  });
+
   it('waits for model spans when no declared wait is open', () => {
     const earlierOpenModel = createSpan({
       span_id: 'llm-1',

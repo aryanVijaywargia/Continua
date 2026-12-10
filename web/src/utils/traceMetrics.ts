@@ -52,15 +52,16 @@ export interface SpanMetricSeries {
 }
 
 /**
- * Per-span sparkline series in span-start order. Cost prefers the trace cost
- * series (which knows about missing telemetry) and falls back to summing
- * span-level cost.
+ * Per-span sparkline series in span-start order. Latency comes from
+ * `latencyOf` (null charts as 0). Cost prefers the trace cost series (which
+ * knows about missing telemetry) and falls back to summing span-level cost.
  */
 export function buildSpanMetricSeries(
   orderedSpans: Span[],
-  traceCostSeries: TraceCostSeries | null
+  traceCostSeries: TraceCostSeries | null,
+  latencyOf: (span: Span) => number | null
 ): SpanMetricSeries {
-  const latency = orderedSpans.map((span) => span.latency_ms ?? 0);
+  const latency = orderedSpans.map((span) => latencyOf(span) ?? 0);
 
   const cumulativeTokens: number[] = [];
   let runningTokens = 0;
