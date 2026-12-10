@@ -120,14 +120,15 @@ WHERE run_id = $1
   AND status IN ('pending', 'claimed')
 RETURNING *;
 
--- name: MovePendingSignalsToRun :execrows
--- Continue-as-new hands the signals that a run did not take to the next run of its
--- instance. Their available_at and ordinal keep their order.
+-- name: MovePendingSignalsAndCancelsToRun :execrows
+-- Continue-as-new hands the signals and cancel requests that a run did not take to the
+-- next run of its instance. Their available_at and ordinal keep their order. A cancel the
+-- run took is not handed on: that run's code saw it and chose to continue as new.
 UPDATE engine.inbox
 SET run_id = sqlc.arg(next_run_id)::uuid,
     updated_at = NOW()
 WHERE run_id = sqlc.arg(run_id)::uuid
-  AND kind = 'signal'
+  AND kind IN ('signal', 'cancel')
   AND status = 'pending';
 
 -- name: DiscardOpenTimerInboxItem :execrows
