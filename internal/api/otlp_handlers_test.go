@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	spb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -670,6 +671,28 @@ func TestOTLPTraces_TraceSettlesFromItsRootSpanAcrossExports(t *testing.T) {
 			assert.WithinDuration(t, start.Add(5*time.Second), trace.EndTime.Time, time.Microsecond)
 		})
 	}
+}
+
+// The workflow name came first only within one export: a root span exported later, with
+// no workflow attribute, renamed a trace that an earlier export named after its workflow.
+func TestOTLPTraces_RootSpanNameKeepsAnEarlierWorkflowName(t *testing.T) {
+	server, _, q, projectID := newOTLPServer(t)
+	traceIDHex, rootIDHex := newTraceIDHex(), newSpanIDHex()
+	start := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+	export := func(span *tracepb.Span) platform.Trace {
+		t.Helper()
+		rec := postOTLPExport(t, server, projectID, span)
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+		return requireTraceByExternalID(t, q, projectID, traceIDHex)
+	}
+
+	child := otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "plan", start, time.Second, 2*time.Second)
+	child.Attributes = []*commonpb.KeyValue{stringKV("gen_ai.workflow.name", "checkout")}
+	assert.Equal(t, "checkout", derefString(export(child).Name))
+
+	trace := export(otlpSpan(t, traceIDHex, rootIDHex, "", "agent", start, 0, 5*time.Second))
+	assert.Equal(t, "checkout", derefString(trace.Name), "the root name does not replace the workflow name")
+	assert.Equal(t, "completed", trace.Status, "the root still settles the trace")
 }
 
 // A later export whose spans name another session used to move the trace there (#388).
