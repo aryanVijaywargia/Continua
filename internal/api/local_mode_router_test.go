@@ -165,7 +165,7 @@ func newLocalModeAuthConfigRouter(t *testing.T) http.Handler {
 	})
 	require.NoError(t, err)
 
-	return NewRouter(server, authenticator)
+	return newTestRouter(server, authenticator)
 }
 
 // Local single-user mode is credential-free across the whole composite surface
@@ -282,5 +282,5 @@ func newLocalModeEngineRouter(t *testing.T) http.Handler {
 	})
 	require.NoError(t, err)
 
-	return NewRouter(server, authenticator)
+	return newTestRouter(server, authenticator)
 }

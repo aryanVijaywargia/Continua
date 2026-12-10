@@ -16,5 +16,13 @@ func newAuthenticatedRouter(t *testing.T, server *Server, platformStore *store.S
 	authenticator, err := middleware.NewAuthenticator(platformStore, nil)
 	require.NoError(t, err)
 
-	return NewRouter(server, authenticator)
+	return newTestRouter(server, authenticator)
+}
+
+// newTestRouter builds the production router for requests from
+// httptest.NewRequest, whose Host is example.com when the target is a bare
+// path. The server answers that host, as CONTINUA_ALLOWED_HOSTS would make it.
+func newTestRouter(server *Server, auth *middleware.Authenticator) http.Handler {
+	server.allowedHosts = []string{"example.com"}
+	return NewRouter(server, auth)
 }

@@ -99,7 +99,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 ## Config Reality
 - The live server config is env-only via `internal/config/config.go`.
 - Required env var: `DATABASE_URL`.
-- Important optional env vars include `HOST`, `PORT`, `INGEST_TRUE_ASYNC_DEFAULT`, `INGEST_DEPENDENCY_RETRY_WINDOW`, `INGEST_FAILED_PAYLOAD_RETENTION`, and the `RIVER_QUEUE_*` worker counts.
+- Important optional env vars include `HOST`, `PORT`, `CONTINUA_ALLOWED_HOSTS`, `INGEST_TRUE_ASYNC_DEFAULT`, `INGEST_DEPENDENCY_RETRY_WINDOW`, `INGEST_FAILED_PAYLOAD_RETENTION`, and the `RIVER_QUEUE_*` worker counts.
 - `config.example.yaml` is not the runtime config source and currently describes capabilities the server does not fully implement. Do not use it as the implementation contract.
 
 ## Frontend Reality

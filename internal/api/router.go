@@ -25,6 +25,9 @@ func NewRouter(server *Server, auth *middleware.Authenticator) http.Handler {
 	r.Use(chimiddleware.RealIP)
 	r.Use(chimiddleware.Logger)
 	r.Use(chimiddleware.Recoverer)
+	// The guard runs ahead of the route gates and of auth, which trusts a
+	// loopback peer: it keeps cross-site and DNS rebinding pages out.
+	r.Use(middleware.HostOriginGuard(server.allowedHosts))
 	// The OTLP gate runs at the root because the metrics and logs paths it rejects are
 	// not mounted; group middleware would never see them.
 	r.Use(otlpRouteAvailabilityMiddleware(server))

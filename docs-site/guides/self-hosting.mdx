@@ -21,6 +21,7 @@ The server reads configuration from environment variables (see
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Server bind host |
 | `PORT` | `8080` | Server bind port |
+| `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST`. See [Host and Origin checks](#host-and-origin-checks) |
 | `INGEST_TRUE_ASYNC_DEFAULT` | `false` | Server default async ingest behavior |
 | `INGEST_DEPENDENCY_RETRY_WINDOW` | `15m` | Retry window for async ingest dependency resolution |
 | `INGEST_FAILED_PAYLOAD_RETENTION` | `7d` | How long to retain failed async ingest payloads |
@@ -31,6 +32,43 @@ The server reads configuration from environment variables (see
 | `RIVER_FETCH_COOLDOWN` | `2ms` | Minimum gap between job fetches per queue, from `1ms` to `1s`. A queue drains at most workers ÷ cooldown jobs/s |
 
 Set `HOST=0.0.0.0` explicitly when you intend to expose the server on all network interfaces. If a reverse proxy forwards to `127.0.0.1:8080`, every request appears to come from a loopback peer, which exposes anonymous project bootstrap through the proxy.
+
+### Host and Origin checks
+
+The server rejects requests that a web page on another site can send. This stops DNS
+rebinding and cross-site requests against the loopback server. Every route except
+`GET /api/health` applies these rules. Health probes that address the server by IP
+therefore keep working.
+
+- The `Host` header must name `localhost`, a loopback address such as `127.0.0.1` or
+  `[::1]`, the `HOST` value, or a host in `CONTINUA_ALLOWED_HOSTS`. Any port matches.
+  Other hosts get `403 host_not_allowed`.
+- An `Origin` header must name a host from the same list. Other origins, and the opaque
+  origin `null`, get `403 origin_not_allowed`. A request without `Origin` passes, so
+  curl, the SDKs, OTLP exporters, and engine workers are not affected.
+- A `POST`, `PUT`, `PATCH`, or `DELETE` to `/api/*` or `/v1/engine/*` must send its body
+  as `Content-Type: application/json`. Other content types get
+  `415 unsupported_media_type`. A request without a body can omit the header.
+  `POST /v1/traces` keeps its OTLP content types.
+
+The server sends no CORS headers, so a browser page on another origin cannot read its
+responses.
+
+The web UI that the server serves passes these checks, because its `Origin` is the host
+that you opened. The Vite dev server (`make dev-web`) sets `Host` to `127.0.0.1:8080` and
+keeps the browser's `Origin`, such as `http://localhost:3000`, so its requests also pass.
+
+Set `CONTINUA_ALLOWED_HOSTS` to each host name that clients or browsers use to reach the
+server, if that name is not loopback and not the `HOST` value:
+
+| Deployment | Example |
+| --- | --- |
+| Public host or reverse proxy | `CONTINUA_ALLOWED_HOSTS=continua.example.com`. Browsers send this name in `Origin`, also when the proxy rewrites `Host` |
+| Docker or Kubernetes network | The service name, for example `continua`. The bundled `deploy/docker-compose/docker-compose.yml` sets it, so that the seed job can reach the server |
+| `HOST=0.0.0.0` on a LAN | The address or name that other machines use, for example `192.168.1.20` |
+
+An entry is a host name or an IP address. A port in an entry is ignored. The server does
+not start if an entry is a URL, such as `https://continua.example.com`.
 
 ### Demo mode
 
@@ -159,6 +197,12 @@ export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmod
 make migrate
 make dev-server
 ```
+
+### Requests fail with `403 host_not_allowed` or `403 origin_not_allowed`
+
+The request names a host that the server does not answer. Add that host name to
+`CONTINUA_ALLOWED_HOSTS` and restart the server. See
+[Host and Origin checks](#host-and-origin-checks).
 
 ### Native UI can't load data
 

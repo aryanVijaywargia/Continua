@@ -130,6 +130,7 @@ Common optional variables:
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Server bind host |
 | `PORT` | `8080` | Server bind port |
+| `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST` |
 | `INGEST_TRUE_ASYNC_DEFAULT` | `false` | Server default async ingest behavior |
 | `INGEST_DEPENDENCY_RETRY_WINDOW` | `15m` | Retry window for async batches waiting on dependencies |
 | `INGEST_FAILED_PAYLOAD_RETENTION` | `7d` | Retention window for failed async ingest payloads |
@@ -139,7 +140,10 @@ Common optional variables:
 | `RIVER_QUEUE_DEFAULT_WORKERS` | `1` | Catch-all queue concurrency |
 | `RIVER_FETCH_COOLDOWN` | `2ms` | Minimum gap between job fetches per queue, from `1ms` to `1s`. A queue drains at most workers ÷ cooldown jobs/s |
 
-Set `HOST=0.0.0.0` explicitly to listen on all network interfaces.
+Set `HOST=0.0.0.0` explicitly to listen on all network interfaces. The server rejects a
+request whose `Host` or `Origin` names a host other than loopback, `HOST`, or a host in
+`CONTINUA_ALLOWED_HOSTS`. Add the host names that other machines use. See
+[Host and Origin checks](/guides/self-hosting#host-and-origin-checks).
 
 Engine surface (preview: see [Roadmap](/roadmap) for status):
 

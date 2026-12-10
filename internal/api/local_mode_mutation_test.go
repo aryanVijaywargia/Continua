@@ -57,7 +57,7 @@ func newLocalModeMutationFixtureWithConfig(
 	require.NoError(t, err)
 
 	return localModeMutationFixture{
-		router:  NewRouter(NewServer(platformStore, nil), authenticator),
+		router:  newTestRouter(NewServer(platformStore, nil), authenticator),
 		store:   platformStore,
 		project: project,
 		apiKey:  apiKey,

@@ -27,6 +27,9 @@ type Server struct {
 	otlpIngestEnabled   bool
 	publicDemoConfig    config.PublicDemoConfig
 	localSingleUserMode bool
+	// allowedHosts are the hosts, beyond loopback, that a request may name in its
+	// Host or Origin header: the bind host plus CONTINUA_ALLOWED_HOSTS.
+	allowedHosts []string
 }
 
 // NewServer creates a new API server with the given dependencies.
@@ -52,6 +55,7 @@ func newConfiguredServer(
 		server.engineControl.completionGrace = cfg.Engine.LeaseCompletionGrace
 		server.publicDemoConfig = cfg.PublicDemo
 		server.localSingleUserMode = cfg.LocalSingleUserMode
+		server.allowedHosts = append([]string{cfg.Server.Host}, cfg.Server.AllowedHosts...)
 	}
 	return server
 }
