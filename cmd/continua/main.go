@@ -63,6 +63,11 @@ func serveCmd() *cobra.Command {
 }
 
 func runServer() error {
+	level, err := config.LogLevel()
+	if err != nil {
+		return err
+	}
+	slog.SetLogLoggerLevel(level)
 	app := newServerApp()
 	app.Run()
 	return nil
@@ -70,8 +75,8 @@ func runServer() error {
 
 func newServerApp() *fx.App {
 	return fx.New(
-		// Fx lifecycle events log at Debug, which the default slog handler drops;
-		// Fx errors still log at Error.
+		// Fx lifecycle events log at Debug, so they show only with LOG_LEVEL=debug;
+		// Fx errors always log at Error.
 		fx.WithLogger(func() fxevent.Logger {
 			logger := &fxevent.SlogLogger{Logger: slog.Default()}
 			logger.UseLogLevel(slog.LevelDebug)
