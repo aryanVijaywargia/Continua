@@ -216,16 +216,16 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
   );
 }
 
-/**
- * Layout and section switching for a loaded trace. Owns only page-local UI
- * state (active section, events view, narrow step view, trace-context
- * overlay); everything else comes from the workspace context.
- */
 const EVENTS_VIEW_OPTIONS = [
   ['timeline', 'Timeline view'],
   ['logs', 'Logs and errors'],
 ] as const;
 
+/**
+ * Layout and section switching for a loaded trace. Owns only page-local UI
+ * state (active section, events view, narrow step view, trace-context
+ * overlay); everything else comes from the workspace context.
+ */
 function TraceDetailBody({
   childTraces,
   childTracesLoading,
