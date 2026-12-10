@@ -366,11 +366,9 @@ func TestOTLPTraces_DoesNotDowngradeCompletedTraceStatus(t *testing.T) {
 		"an OTLP export must never downgrade an already-terminal trace status")
 }
 
-// The guard above must key off "the caller supplied no status", not off the value
-// 'running', which is also what the processor defaults an absent status to. A native
-// client that explicitly reopens a settled trace is a supported update on the shared
-// ingest path and must not be collateral damage of the OTLP fix.
-func TestNativeIngest_ExplicitRunningStatusReopensACompletedTrace(t *testing.T) {
+// A native start record that lands after the end record carries an explicit
+// status:running. It must not reopen the settled trace either (#371).
+func TestNativeIngest_LateRunningStatusDoesNotReopenACompletedTrace(t *testing.T) {
 	server, _, q, projectID := newOTLPServer(t)
 
 	traceIDHex := newTraceIDHex()
@@ -387,8 +385,8 @@ func TestNativeIngest_ExplicitRunningStatusReopensACompletedTrace(t *testing.T) 
 	rec = invokeIngest(t, server, projectID, reopen, IngestParams{Sync: &sync}, nil)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	assert.Equal(t, "running", requireTraceByExternalID(t, q, projectID, traceIDHex).Status,
-		"an explicit native status:running must be honored on a settled trace")
+	assert.Equal(t, "completed", requireTraceByExternalID(t, q, projectID, traceIDHex).Status,
+		"a late native status:running must not reopen a settled trace")
 }
 
 // ---------------------------------------------------------------------------

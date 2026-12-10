@@ -365,11 +365,6 @@ func (p *Processor) upsertTrace(
 		endTime = pgtype.Timestamptz{Time: *input.EndTime, Valid: true}
 	}
 
-	// A trace with no status starts 'running', but the upsert has to tell that default
-	// apart from an explicit 'running' so it can hold a settled trace's status against
-	// a status-less update (every OTLP export) without swallowing a real one.
-	status := defaultString(input.Status, "running")
-
 	trace, err := tx.UpsertTrace(ctx, &platform.UpsertTraceParams{
 		ProjectID:      projectID,
 		SessionID:      sessionID,
@@ -384,8 +379,7 @@ func (p *Processor) upsertTrace(
 		Metadata:       metadata,
 		Input:          inputData,
 		Output:         outputData,
-		Status:         status,
-		StatusSupplied: input.Status != nil,
+		Status:         defaultString(input.Status, "running"),
 		StartTime:      startTime,
 		EndTime:        endTime,
 	})
