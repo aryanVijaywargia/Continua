@@ -1056,6 +1056,21 @@ export async function fetchTraces(params: FetchTracesParams = {}): Promise<Trace
 }
 
 /**
+ * Count engine runs, optionally for one status. `fetchTraces` rounds
+ * `limit` up to a page size, so this asks for one row directly.
+ */
+export async function fetchEngineRunTotal(
+  engineRunStatus?: FetchTracesParams['engine_run_status']
+): Promise<number> {
+  const query = new URLSearchParams({ engine_only: 'true', limit: '1' });
+  if (engineRunStatus) {
+    query.set('engine_run_status', engineRunStatus);
+  }
+  const page = await fetchAPI<TraceList>(`/api/traces?${query.toString()}`);
+  return page.total;
+}
+
+/**
  * Fetch a single trace by ID.
  */
 export async function fetchTrace(

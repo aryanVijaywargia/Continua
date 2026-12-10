@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   fetchEnginePendingWork,
+  isAuthError,
+  isEngineApiDisabled,
   type EnginePendingWorkResponse,
   type EngineRunStatus,
 } from '../api/client';
@@ -22,6 +24,11 @@ export function shouldPollEnginePendingWork(
   );
 }
 
+/** A disabled engine API (404) or missing access (401, 403) will not change on the next poll. */
+export function stopsEnginePolling(error: unknown): boolean {
+  return isEngineApiDisabled(error) || isAuthError(error);
+}
+
 export function useEnginePendingWork(
   runId: string | undefined,
   engineStatus: EngineRunStatus | undefined
@@ -38,7 +45,8 @@ export function useEnginePendingWork(
       return fetchEnginePendingWork(runId);
     },
     enabled: Boolean(runId),
-    refetchInterval: pollingEnabled ? TIMELINE_POLL_INTERVAL_MS : false,
+    refetchInterval: (query) =>
+      pollingEnabled && !stopsEnginePolling(query.state.error) ? TIMELINE_POLL_INTERVAL_MS : false,
     refetchOnWindowFocus: false,
   });
 }

@@ -141,4 +141,26 @@ describe('useEnginePendingWork', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('stops polling once the engine API answers 404', async () => {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ code: 'not_found', message: 'engine API disabled' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+    );
+    const queryClient = createQueryClient();
+    const wrapper = createWrapper(queryClient);
+
+    const { result } = renderHook(() => useEnginePendingWork('run-1', 'WAITING'), { wrapper });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, TIMELINE_POLL_INTERVAL_MS * 3));
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
