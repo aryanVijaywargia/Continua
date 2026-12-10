@@ -122,6 +122,9 @@ export function EngineControlBar({
       queryClient.invalidateQueries({
         queryKey: ['enginePendingWork', engine.run_id],
       }),
+      queryClient.invalidateQueries({
+        queryKey: ['engineRunHistory', engine.run_id],
+      }),
       queryClient.invalidateQueries({ queryKey: ['traces'] }),
     ]);
   }
