@@ -162,9 +162,15 @@ export function OverviewPage() {
   const tracesLink = (extra?: Record<string, string>) =>
     appendProjectToPath(buildTracesLink(from, extra), currentProjectId);
   const total = rangeQuery.data?.total;
-  const failedTotal = failedQuery.data?.total;
+  // A failed count is only paired with a total from the same range; while a
+  // range change is in flight, one of them may still be the previous range's.
+  const failedTotal =
+    rangeQuery.isPlaceholderData || failedQuery.isPlaceholderData ? undefined : failedQuery.data?.total;
   const priorTotal = priorQuery.data?.total;
-  const priorFailedTotal = priorFailedQuery.data?.total;
+  const priorFailedTotal =
+    priorQuery.isPlaceholderData || priorFailedQuery.isPlaceholderData
+      ? undefined
+      : priorFailedQuery.data?.total;
   const runningTotal = runningQuery.data?.total;
 
   const durations = rangeQuery.data ? durationStats(sample) : null;
@@ -315,7 +321,7 @@ export function OverviewPage() {
             }
             label="Failure rate"
             to={tracesLink({ status: 'failed' })}
-            tone={(failedTotal ?? 0) > 0 ? 'err' : 'default'}
+            tone={total !== undefined && (failedTotal ?? 0) > 0 ? 'err' : 'default'}
             value={
               total === undefined || failedTotal === undefined ? '—' : formatShare(failedTotal, total)
             }
