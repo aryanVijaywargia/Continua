@@ -135,7 +135,7 @@ export function OverviewPage() {
       queryFn: () => fetchSpans(id, currentProjectId),
       staleTime: SPANS_STALE_MS,
       refetchOnWindowFocus: false,
-      refetchInterval: runningIds.has(id) ? RUNNING_POLL_MS : false,
+      refetchInterval: runningIds.has(id) ? RUNNING_POLL_MS : undefined,
     })),
   });
   const spansById = new Map(spanTraceIds.map((id, index) => [id, spanQueries[index]]));
