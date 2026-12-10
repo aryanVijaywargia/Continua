@@ -138,6 +138,12 @@ func (p *Processor) ProcessBatch(
 // session UUID for each trace index. Traces are visited stably sorted by session id, so
 // session row locks follow one global order while each session still merges its traces'
 // context in request order.
+//
+// A trace keeps the first session it is filed under: the stored one, else the first one
+// the batch names for it. A record that names another session is left out here, so its
+// session is not created and lists with no traces. The stored sessions are read without
+// a lock; a batch that files the trace in between only leaves that empty session behind,
+// and upsertTrace still keeps the first session.
 func (p *Processor) upsertSessions(
 	ctx context.Context,
 	tx *store.Tx,
@@ -150,6 +156,27 @@ func (p *Processor) upsertSessions(
 			order = append(order, i)
 		}
 	}
+	traceIDs := make([]string, 0, len(order))
+	for _, i := range order {
+		traceIDs = append(traceIDs, traces[i].TraceID)
+	}
+	firstSession, err := tx.TraceSessionExternalIDs(ctx, projectID, traceIDs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the sessions of the batch's traces: %w", err)
+	}
+	order = slices.DeleteFunc(order, func(i int) bool {
+		trace := &traces[i]
+		kept, ok := firstSession[trace.TraceID]
+		if !ok {
+			firstSession[trace.TraceID] = *trace.SessionID
+			return false
+		}
+		if kept == *trace.SessionID {
+			return false
+		}
+		warnSessionKept(ctx, projectID, trace.TraceID, kept, *trace.SessionID)
+		return true
+	})
 	slices.SortStableFunc(order, func(a, b int) int {
 		return strings.Compare(*traces[a].SessionID, *traces[b].SessionID)
 	})
@@ -228,6 +255,7 @@ func (p *Processor) validateBatch(req *IngestRequest) []string {
 	if strings.ContainsRune(req.BatchKey, 0) {
 		errs = append(errs, "batch_key contains a NUL character")
 	}
+	errs = appendIdentityError(errs, "", "batch_key", &req.BatchKey)
 	for i := range req.Traces {
 		errs = append(errs, validateTrace(fmt.Sprintf("trace[%d]", i), &req.Traces[i])...)
 	}
@@ -259,11 +287,19 @@ var (
 // maxSpanCost is the largest value spans.total_cost, a NUMERIC(12,6), can hold.
 const maxSpanCost = 999999.999999
 
+// MaxIdentityBytes bounds every id and key that lands in a btree-indexed column. A
+// Postgres btree tuple caps out at 2704 bytes, and past that the write failed the
+// whole batch with "index row size ... exceeds btree version 4 maximum".
+const MaxIdentityBytes = 512
+
 func validateTrace(label string, trace *TraceInput) []string {
 	var errs []string
 	if strings.TrimSpace(trace.TraceID) == "" {
 		errs = append(errs, label+" missing required field: trace_id")
 	}
+	errs = appendIdentityError(errs, label, "trace_id", &trace.TraceID)
+	errs = appendIdentityError(errs, label, "session_id", trace.SessionID)
+	errs = appendIdentityError(errs, label, "session.user_id", trace.SessionContext.UserID)
 	errs = appendEnumError(errs, label, "status", trace.Status, ingestStatuses)
 	errs = appendTimeError(errs, label, "start_time", trace.StartTime)
 	errs = appendTimeError(errs, label, "end_time", trace.EndTime)
@@ -278,6 +314,9 @@ func validateSpan(label string, span *SpanInput) []string {
 	if strings.TrimSpace(span.SpanID) == "" {
 		errs = append(errs, label+" missing required field: span_id")
 	}
+	errs = appendIdentityError(errs, label, "trace_id", &span.TraceID)
+	errs = appendIdentityError(errs, label, "span_id", &span.SpanID)
+	errs = appendIdentityError(errs, label, "parent_span_id", span.ParentSpanID)
 	if span.Name == "" {
 		errs = append(errs, label+" missing required field: name")
 	}
@@ -310,6 +349,9 @@ func validateEvent(label string, event *EventInput) []string {
 	if strings.TrimSpace(event.SpanID) == "" {
 		errs = append(errs, label+" missing required field: span_id")
 	}
+	errs = appendIdentityError(errs, label, "trace_id", &event.TraceID)
+	errs = appendIdentityError(errs, label, "span_id", &event.SpanID)
+	errs = appendIdentityError(errs, label, "idempotency_key", event.IdempotencyKey)
 	if event.EventType != nil && !isValidIngestEventType(*event.EventType) {
 		errs = append(errs, fmt.Sprintf("%s invalid event_type: %s", label, *event.EventType))
 	}
@@ -322,6 +364,16 @@ func validateEvent(label string, event *EventInput) []string {
 func appendEnumError(errs []string, label, field string, value *string, allowed []string) []string {
 	if value != nil && !slices.Contains(allowed, *value) {
 		errs = append(errs, fmt.Sprintf("%s invalid %s: %s", label, field, *value))
+	}
+	return errs
+}
+
+// appendIdentityError rejects an id longer than MaxIdentityBytes. label is empty for a
+// batch-level field.
+func appendIdentityError(errs []string, label, field string, value *string) []string {
+	if value != nil && len(*value) > MaxIdentityBytes {
+		errs = append(errs, fmt.Sprintf("%s is %d bytes, the limit is %d",
+			strings.TrimSpace(label+" "+field), len(*value), MaxIdentityBytes))
 	}
 	return errs
 }
@@ -452,40 +504,45 @@ func (p *Processor) upsertTrace(
 	}
 
 	trace, err := tx.UpsertTrace(ctx, &platform.UpsertTraceParams{
-		ProjectID:      projectID,
-		SessionID:      sessionID,
-		TraceID:        input.TraceID,
-		Name:           input.Name,
-		NameIsFallback: input.NameIsFallback,
-		UserID:         input.UserID,
-		Tags:           input.Tags,
-		Environment:    input.Environment,
-		Release:        input.Release,
-		Metadata:       metadata,
-		Input:          inputData,
-		Output:         outputData,
-		Status:         defaultString(input.Status, "running"),
-		StartTime:      startTime,
-		EndTime:        endTime,
+		ProjectID:   projectID,
+		SessionID:   sessionID,
+		TraceID:     input.TraceID,
+		Name:        input.Name,
+		NameSource:  int16(input.NameSource),
+		UserID:      input.UserID,
+		Tags:        input.Tags,
+		Environment: input.Environment,
+		Release:     input.Release,
+		Metadata:    metadata,
+		Input:       inputData,
+		Output:      outputData,
+		Status:      defaultString(input.Status, "running"),
+		StartTime:   startTime,
+		EndTime:     endTime,
 	})
 	if err != nil {
 		return uuid.Nil, err
 	}
 
+	// Reached only when another batch filed the trace after upsertSessions read it.
 	if sessionID.Valid && trace.SessionID != sessionID {
 		kept, err := tx.GetSession(ctx, trace.SessionID.Bytes)
 		if err != nil {
 			return uuid.Nil, fmt.Errorf("resolve kept session: %w", err)
 		}
-		slog.WarnContext(ctx, "trace_session_kept",
-			"project_id", projectID,
-			"trace_id", input.TraceID,
-			"kept_session_id", kept.ExternalID,
-			"rejected_session_id", *input.SessionID,
-		)
+		warnSessionKept(ctx, projectID, input.TraceID, kept.ExternalID, *input.SessionID)
 	}
 
 	return trace.ID, nil
+}
+
+func warnSessionKept(ctx context.Context, projectID uuid.UUID, traceID, kept, rejected string) {
+	slog.WarnContext(ctx, "trace_session_kept",
+		"project_id", projectID,
+		"trace_id", traceID,
+		"kept_session_id", kept,
+		"rejected_session_id", rejected,
+	)
 }
 
 func (p *Processor) upsertSpan(ctx context.Context, tx *store.Tx, projectID, traceUUID uuid.UUID, input *SpanInput) error {

@@ -1,5 +1,5 @@
 import { type EngineWaitState } from '../api/client';
-import { formatTimestamp } from '../utils/format';
+import { formatDateTime } from '../utils/format';
 
 export interface EngineWaitStateSummary {
   heading: string;
@@ -25,7 +25,7 @@ export function describeEngineWaitState(
       return {
         heading: 'Waiting on timer',
         detail: waitState.due_at
-          ? `Scheduled for ${formatTimestamp(waitState.due_at)}`
+          ? `Scheduled for ${formatDateTime(waitState.due_at)}`
           : (waitState.timer_key ?? 'Timer wait'),
       };
     case 'signal':

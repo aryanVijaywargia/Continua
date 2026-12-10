@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation } from 'react-router-dom';
 import { clearApiKey, getApiKey, setApiKey } from '../api/client';
 import { useTheme } from '../hooks/useTheme';
 import { useRuntimeAuth } from '../auth/runtime';
-import { PageHeader } from '../components/DebuggerKit';
+import { PageHeader } from '../components/ui/PageHeader';
 import {
   buildProjectPath,
   getProjectIdFromSearchParams,
@@ -32,11 +32,6 @@ export function SettingsPage() {
       <PageHeader
         description="Local self-host access uses a project API key. Theme controls stay here."
         title="Settings"
-        tabs={[
-          { id: 'general', label: 'General', active: true },
-          { id: 'keys', label: 'API keys' },
-          { id: 'appearance', label: 'Appearance' },
-        ]}
       />
 
       <div className="grid max-w-5xl gap-8 p-6 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">

@@ -170,66 +170,6 @@ export function Chip({
   );
 }
 
-export function PageHeader({
-  actions,
-  description,
-  eyebrow,
-  tabs,
-  title,
-}: {
-  actions?: ReactNode;
-  description?: ReactNode;
-  eyebrow?: ReactNode;
-  tabs?: Array<{ active?: boolean; count?: number; id: string; label: string; onClick?: () => void }>;
-  title: ReactNode;
-}) {
-  return (
-    <header className={`console-page-header border-b border-[var(--c-border)] px-6 pt-5 ${tabs ? 'pb-0' : 'pb-4'}`}>
-      <div className="flex items-start justify-between gap-6">
-        <div className="min-w-0">
-          {eyebrow ? (
-            <div className="mb-1.5 text-[11px] font-medium tracking-[0.01em] text-[var(--c-text-muted)]">
-              {eyebrow}
-            </div>
-          ) : null}
-          <h1 className="m-0 text-xl font-bold leading-tight tracking-[-0.015em] text-[var(--c-text-primary)]">
-            {title}
-          </h1>
-          {description ? (
-            <p className="mt-1.5 max-w-3xl text-[13px] leading-6 text-[var(--c-text-secondary)]">
-              {description}
-            </p>
-          ) : null}
-        </div>
-        {actions ? <div className="flex shrink-0 items-center gap-1.5">{actions}</div> : null}
-      </div>
-      {tabs ? (
-        <div className="mt-3 flex border-b border-[var(--c-border)]">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={tab.onClick}
-              className={`-mb-px border-b-2 px-3.5 py-2 text-[13px] font-medium ${
-                tab.active
-                  ? 'border-[var(--c-accent)] text-[var(--c-text-primary)]'
-                  : 'border-transparent text-[var(--c-text-secondary)]'
-              }`}
-            >
-              {tab.label}
-              {tab.count != null ? (
-                <span className="ml-1.5 font-mono text-[11px] tabular-nums text-[var(--c-text-muted)]">
-                  {tab.count}
-                </span>
-              ) : null}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </header>
-  );
-}
-
 export function FilterBar({
   children,
   className = '',

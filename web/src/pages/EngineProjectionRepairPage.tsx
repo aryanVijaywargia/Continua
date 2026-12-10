@@ -11,7 +11,8 @@ import {
   type EngineRunStatus,
 } from '../api/client';
 import { AuthErrorBanner } from '../components/AuthErrorBanner';
-import { Btn, Chip, DataTable, PageHeader, Td, Th, Tr } from '../components/DebuggerKit';
+import { Btn, Chip, DataTable, Td, Th, Tr } from '../components/DebuggerKit';
+import { PageHeader } from '../components/ui/PageHeader';
 import { formatProjectionStateLabel } from '../components/engineProjectionState';
 import {
   buildProjectPath,
@@ -210,6 +211,10 @@ export function EngineProjectionRepairPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
+        breadcrumbs={[
+          { label: 'Settings', to: buildProjectPath('/settings', projectId) },
+          { label: 'Engine projection repair' },
+        ]}
         description="Preview and repair stale engine trace projections."
         title="Engine projection repair"
       />

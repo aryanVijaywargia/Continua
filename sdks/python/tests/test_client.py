@@ -347,6 +347,48 @@ def test_single_item_over_the_body_limit_is_sent_with_a_cut_payload(sync_client)
     assert huge == {"content": "y" * (6 * 1024 * 1024)}, "the caller's object is not mutated"
 
 
+def test_single_item_with_oversized_object_fields_keeps_them_objects(sync_client):
+    """An event payload or span metadata over the limit used to be sent whole and dropped on 413.
+
+    The server types them as JSON objects, so the cut keeps them objects: a string there
+    would fail validation for the whole request.
+    """
+    client, mock_client = sync_client
+    mock_client.post.return_value = _ingest_response(200)
+    blob = "z" * (5 * 1024 * 1024)
+    many = {f"doc{i}": "d" * (100 * 1024) for i in range(60)}
+
+    client.ingest(
+        traces=[{"trace_id": "t1", "name": "small"}],
+        spans=[{"trace_id": "t1", "span_id": "s1", "name": "tool", "metadata": {**many, "k": "v"}}],
+        events=[
+            {
+                "trace_id": "t1",
+                "span_id": "s1",
+                "event_type": "state_change",
+                "message": "m" * (5 * 1024 * 1024),
+                "payload": {"key": "plan", "blob": blob},
+            }
+        ],
+        flush=True,
+    )
+
+    payloads = [call.kwargs["json"] for call in mock_client.post.call_args_list]
+    assert all(_encoded_size(payload) < _SERVER_BODY_LIMIT for payload in payloads)
+    [event] = _sent_items(mock_client, "events")
+    assert event["payload"]["key"] == "plan"
+    assert event["payload"]["blob"] == "z" * (128 * 1024)
+    # Longer than the server's 64 KiB payload limit, so the server still flags it truncated.
+    assert 64 * 1024 < len(json.dumps(event["payload"])) <= 256 * 1024
+    assert event["message"] == "m" * (128 * 1024)
+    [span] = _sent_items(mock_client, "spans")
+    metadata = span["metadata"]
+    assert isinstance(metadata, dict)
+    assert metadata["doc0"] == many["doc0"], "entries that fit are kept whole"
+    assert metadata["k"] == "v", "a small entry after the cut-off still fits"
+    assert 64 * 1024 < len(json.dumps(metadata)) <= 256 * 1024
+
+
 def test_rejected_batch_is_logged_with_what_was_dropped(sync_client, caplog):
     client, mock_client = sync_client
     mock_client.post.return_value = _ingest_response(
