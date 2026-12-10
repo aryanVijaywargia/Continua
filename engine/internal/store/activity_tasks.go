@@ -127,14 +127,18 @@ func (o *storeOps) HeartbeatRemoteActivityTask(
 	return enginedb.EngineActivityTask{}, o.classifyRemoteActivityTaskCASMiss(ctx, projectID, id, err)
 }
 
+// HeartbeatLocalActivityTask, CompleteActivityTask, FailActivityTask, and
+// RetryActivityTask act only on the claim that claimedBy made at attempt.
 func (o *storeOps) HeartbeatLocalActivityTask(
 	ctx context.Context,
 	id uuid.UUID,
 	claimedBy string,
+	attempt int32,
 ) (enginedb.EngineActivityTask, error) {
 	task, err := o.q.HeartbeatLocalActivityTask(ctx, enginedb.HeartbeatLocalActivityTaskParams{
-		ID:        id,
-		ClaimedBy: nullableWorkerID(claimedBy),
+		ID:           id,
+		ClaimedBy:    nullableWorkerID(claimedBy),
+		AttemptCount: attempt,
 	})
 	if err == nil {
 		return task, nil
@@ -146,12 +150,14 @@ func (o *storeOps) CompleteActivityTask(
 	ctx context.Context,
 	id uuid.UUID,
 	claimedBy string,
+	attempt int32,
 	output []byte,
 ) (enginedb.EngineActivityTask, error) {
 	task, err := o.q.CompleteActivityTask(ctx, enginedb.CompleteActivityTaskParams{
-		ID:        id,
-		ClaimedBy: nullableWorkerID(claimedBy),
-		Output:    output,
+		ID:           id,
+		ClaimedBy:    nullableWorkerID(claimedBy),
+		Output:       output,
+		AttemptCount: attempt,
 	})
 	if err == nil {
 		return task, nil
@@ -183,6 +189,7 @@ func (o *storeOps) FailActivityTask(
 	ctx context.Context,
 	id uuid.UUID,
 	claimedBy string,
+	attempt int32,
 	errorCode *string,
 	errorMessage *string,
 ) (enginedb.EngineActivityTask, error) {
@@ -191,6 +198,7 @@ func (o *storeOps) FailActivityTask(
 		ClaimedBy:        nullableWorkerID(claimedBy),
 		LastErrorCode:    errorCode,
 		LastErrorMessage: errorMessage,
+		AttemptCount:     attempt,
 	})
 	if err == nil {
 		return task, nil
@@ -253,6 +261,7 @@ func (o *storeOps) RetryActivityTask(
 	ctx context.Context,
 	id uuid.UUID,
 	claimedBy string,
+	attempt int32,
 	retryDelayMS int64,
 ) (enginedb.EngineActivityTask, error) {
 	var task enginedb.EngineActivityTask
@@ -262,6 +271,7 @@ func (o *storeOps) RetryActivityTask(
 			ID:           id,
 			ClaimedBy:    nullableWorkerID(claimedBy),
 			RetryDelayMs: retryDelayMS,
+			AttemptCount: attempt,
 		})
 		return err
 	})

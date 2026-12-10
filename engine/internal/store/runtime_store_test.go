@@ -49,34 +49,68 @@ func TestWakeWaitingRunReportsAppliedAndNoOp(t *testing.T) {
 
 func TestActivityTaskCASRejectsStaleClaim(t *testing.T) {
 	ts := newTestStore(t)
-	projectID := uuidOrFatal(t)
-	instance := ts.createInstance(t, projectID, "instance-stale-activity")
-	run := ts.createRun(t, instance, 1)
-	history := ts.createHistory(t, projectID, instance.ID, run.ID, 1, "activity.scheduled")
+	task := ts.createLocalActivityTask(t, "instance-stale-activity")
 
-	task, err := ts.store.CreateActivityTask(ts.ctx, enginedb.CreateActivityTaskParams{
-		ProjectID:       projectID,
-		InstanceID:      instance.ID,
-		RunID:           run.ID,
-		HistoryID:       &history.ID,
-		ActivityKey:     "activity-1",
-		ActivityType:    "demo.echo",
-		Input:           []byte(`{"name":"Ada"}`),
-		AvailableAt:     time.Now().Add(-time.Minute),
-		ExecutionTarget: "local",
-		MaxAttempts:     1,
-	})
+	claimed, err := ts.store.ClaimNextActivityTask(ts.ctx, "worker-a", time.Minute)
 	if err != nil {
-		t.Fatalf("CreateActivityTask() error = %v", err)
-	}
-
-	if _, err := ts.store.ClaimNextActivityTask(ts.ctx, "worker-a", time.Minute); err != nil {
 		t.Fatalf("ClaimNextActivityTask() error = %v", err)
 	}
 
-	_, err = ts.store.CompleteActivityTask(ts.ctx, task.ID, "worker-b", []byte(`{"ok":true}`))
+	_, err = ts.store.CompleteActivityTask(ts.ctx, task.ID, "worker-b", claimed.AttemptCount, []byte(`{"ok":true}`))
 	if !errors.Is(err, ErrStaleClaim) {
 		t.Fatalf("expected ErrStaleClaim, got %v", err)
+	}
+}
+
+// One runtime claims every task under the same worker id, so only the attempt
+// count tells an expired claim from the same worker's later claim of the task.
+func TestActivityTaskCASRejectsEarlierClaimOfSameWorker(t *testing.T) {
+	ts := newTestStore(t)
+	task := ts.createLocalActivityTask(t, "instance-reclaimed-activity")
+
+	first, err := ts.store.ClaimNextActivityTask(ts.ctx, "worker-a", time.Minute)
+	if err != nil {
+		t.Fatalf("ClaimNextActivityTask(first) error = %v", err)
+	}
+	if _, err := ts.db.Pool.Exec(ts.ctx, `
+		UPDATE engine.activity_tasks
+		SET lease_expires_at = NOW() - INTERVAL '1 second'
+		WHERE id = $1
+	`, task.ID); err != nil {
+		t.Fatalf("expire lease error = %v", err)
+	}
+	second, err := ts.store.ClaimNextActivityTask(ts.ctx, "worker-a", time.Minute)
+	if err != nil {
+		t.Fatalf("ClaimNextActivityTask(second) error = %v", err)
+	}
+
+	stale := first.AttemptCount
+	staleWrites := map[string]func() error{
+		"heartbeat": func() error {
+			_, err := ts.store.HeartbeatLocalActivityTask(ts.ctx, task.ID, "worker-a", stale)
+			return err
+		},
+		"complete": func() error {
+			_, err := ts.store.CompleteActivityTask(ts.ctx, task.ID, "worker-a", stale, []byte(`{"ok":true}`))
+			return err
+		},
+		"fail": func() error {
+			_, err := ts.store.FailActivityTask(ts.ctx, task.ID, "worker-a", stale, nil, nil)
+			return err
+		},
+		"retry": func() error {
+			_, err := ts.store.RetryActivityTask(ts.ctx, task.ID, "worker-a", stale, 0)
+			return err
+		},
+	}
+	for name, write := range staleWrites {
+		if err := write(); !errors.Is(err, ErrStaleClaim) {
+			t.Fatalf("%s with the earlier attempt: error = %v, want ErrStaleClaim", name, err)
+		}
+	}
+
+	if _, err := ts.store.CompleteActivityTask(ts.ctx, task.ID, "worker-a", second.AttemptCount, []byte(`{"ok":true}`)); err != nil {
+		t.Fatalf("CompleteActivityTask(current attempt) error = %v", err)
 	}
 }
 
