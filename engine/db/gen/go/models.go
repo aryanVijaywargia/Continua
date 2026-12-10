@@ -398,20 +398,21 @@ type EngineProjectionCheckpoint struct {
 }
 
 type EngineRequestDedupe struct {
-	ID              uuid.UUID                 `json:"id"`
-	ProjectID       uuid.UUID                 `json:"project_id"`
-	RequestScope    string                    `json:"request_scope"`
-	RequestKey      string                    `json:"request_key"`
-	InstanceID      pgtype.UUID               `json:"instance_id"`
-	RunID           pgtype.UUID               `json:"run_id"`
-	Status          EngineRequestDedupeStatus `json:"status"`
-	ResponsePayload []byte                    `json:"response_payload"`
-	ErrorCode       *string                   `json:"error_code"`
-	ErrorMessage    *string                   `json:"error_message"`
-	ExpiresAt       time.Time                 `json:"expires_at"`
-	FinalizedAt     pgtype.Timestamptz        `json:"finalized_at"`
-	CreatedAt       time.Time                 `json:"created_at"`
-	UpdatedAt       time.Time                 `json:"updated_at"`
+	ID                 uuid.UUID                 `json:"id"`
+	ProjectID          uuid.UUID                 `json:"project_id"`
+	RequestScope       string                    `json:"request_scope"`
+	RequestKey         string                    `json:"request_key"`
+	InstanceID         pgtype.UUID               `json:"instance_id"`
+	RunID              pgtype.UUID               `json:"run_id"`
+	Status             EngineRequestDedupeStatus `json:"status"`
+	ResponsePayload    []byte                    `json:"response_payload"`
+	ErrorCode          *string                   `json:"error_code"`
+	ErrorMessage       *string                   `json:"error_message"`
+	ExpiresAt          time.Time                 `json:"expires_at"`
+	FinalizedAt        pgtype.Timestamptz        `json:"finalized_at"`
+	CreatedAt          time.Time                 `json:"created_at"`
+	UpdatedAt          time.Time                 `json:"updated_at"`
+	RequestFingerprint *string                   `json:"request_fingerprint"`
 }
 
 type EngineRun struct {

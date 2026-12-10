@@ -15,9 +15,10 @@ INSERT INTO engine.request_dedupe (
     project_id,
     request_scope,
     request_key,
-    expires_at
+    expires_at,
+    request_fingerprint
 )
-VALUES ($1, $2, $3, $4)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (project_id, request_scope, request_key) DO NOTHING
 RETURNING *;
 
@@ -45,6 +46,7 @@ SET status = 'in_progress',
     error_code = NULL,
     error_message = NULL,
     expires_at = $2,
+    request_fingerprint = $3,
     finalized_at = NULL,
     updated_at = NOW()
 WHERE id = $1

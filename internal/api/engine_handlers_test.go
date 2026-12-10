@@ -317,6 +317,52 @@ func TestStartEngineRun_RejectsUnknownDefinitionAndInstanceConflict(t *testing.T
 	assert.Equal(t, "instance_conflict", replayedResp.Code)
 }
 
+// A request_key names one start request. A retry with the same key and the same request
+// gets the original run; reusing the key for a different request is a client bug, so it
+// is refused instead of answered with a run of another workflow or input (#401).
+func TestStartEngineRun_RejectsReusedRequestKeyForDifferentRequest(t *testing.T) {
+	ctx, _, engineQueries, server, projectID := setupEngineHandlerTest(t)
+	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
+	require.NoError(t, publishEngineDefinition(ctx, engineQueries, "refund"))
+
+	original := EngineStartRunRequest{
+		DefinitionName:    "checkout",
+		DefinitionVersion: "v1",
+		InstanceKey:       "instance-1",
+		RequestKey:        "req-1",
+		Input:             map[string]any{"cart_id": "cart-123", "items": 2},
+	}
+	first := decodeJSONBody[EngineStartRunResponse](t, invokeStartEngineRun(t, server, projectID, original))
+
+	retry := original
+	retry.Input = map[string]any{"items": 2, "cart_id": "cart-123"}
+	retry.Trace = &EngineStartTrace{Name: testutil.StrPtr("Retried")}
+	replayed := invokeStartEngineRun(t, server, projectID, retry)
+	require.Equal(t, http.StatusOK, replayed.Code, replayed.Body.String())
+	assert.Equal(t, first, decodeJSONBody[EngineStartRunResponse](t, replayed))
+
+	for name, change := range map[string]func(*EngineStartRunRequest){
+		"definition":   func(req *EngineStartRunRequest) { req.DefinitionName = "refund" },
+		"input":        func(req *EngineStartRunRequest) { req.Input = map[string]any{"cart_id": "cart-456", "items": 2} },
+		"no input":     func(req *EngineStartRunRequest) { req.Input = nil },
+		"instance key": func(req *EngineStartRunRequest) { req.InstanceKey = "instance-2" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := original
+			change(&req)
+			rec := invokeStartEngineRun(t, server, projectID, req)
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			assert.Equal(t, "request_key_conflict", decodeJSONBody[Error](t, rec).Code)
+		})
+	}
+
+	_, err := engineQueries.GetInstanceByProjectAndKey(ctx, enginedb.GetInstanceByProjectAndKeyParams{
+		ProjectID:   projectID,
+		InstanceKey: "instance-2",
+	})
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+}
+
 func TestStartEngineRun_RejectsCatalogOnlyDefinitionAfterRegistryTruthSync(t *testing.T) {
 	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
 
