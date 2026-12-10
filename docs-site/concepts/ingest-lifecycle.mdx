@@ -82,6 +82,15 @@ as, its spans and events.
 For the same reason, `rejected_count` in the ingest response is always 0: a batch with a
 rejected record is not stored at all.
 
+## A trace keeps its first session
+
+A trace that is sent again patches the stored trace, but its session never changes once
+set. If a later record names a different `session_id` for the same `trace_id`, the trace
+stays in its first session, the rest of the record is still applied, and the server logs a
+`trace_session_kept` warning with the project, the trace id, and both session ids. A
+trace stored without a session takes the first session a later record names. OTLP ingest
+follows the same rule.
+
 ## Polling for completion
 
 True async is **not read-after-write**. If your code needs the batch to be fully processed

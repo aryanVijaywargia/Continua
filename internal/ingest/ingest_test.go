@@ -2,9 +2,12 @@ package ingest_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -513,6 +516,75 @@ func TestIngest_UUIDLookingSessionKeyIsTreatedAsExternalID(t *testing.T) {
 	session, err := q.GetSession(ctx, trace.SessionID.Bytes)
 	require.NoError(t, err)
 	assert.Equal(t, sessionKey, session.ExternalID)
+}
+
+// A later batch that names another session used to move the trace there, leaving the
+// first session listing nothing. The first session a trace gets is the one it keeps.
+func TestIngest_TraceKeepsItsFirstSession(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	svc := newTestService(s)
+	q := s.Queries()
+	projectID := testutil.CreateTestProject(t, ctx, q)
+
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	tests := []struct {
+		name         string
+		firstSession *string
+		wantWarning  bool
+	}{
+		{name: "a different session is rejected", firstSession: testutil.StrPtr("first-" + uuid.NewString()[:8]), wantWarning: true},
+		{name: "a trace with no session takes the first one named", firstSession: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs.Reset()
+			traceID := "trace-" + uuid.NewString()[:8]
+			laterSession := "later-" + uuid.NewString()[:8]
+			ingestTrace := func(sessionID *string, spanID string) {
+				t.Helper()
+				_, err := svc.Ingest(ctx, projectID, &ingest.IngestRequest{
+					BatchKey: "batch-" + uuid.NewString()[:8],
+					Traces:   []ingest.TraceInput{{TraceID: traceID, SessionID: sessionID}},
+					Spans: []ingest.SpanInput{{
+						TraceID: traceID, SpanID: spanID, Name: spanID, StartTime: time.Now(),
+					}},
+				})
+				require.NoError(t, err)
+			}
+
+			ingestTrace(tt.firstSession, "span-1")
+			ingestTrace(&laterSession, "span-2")
+
+			trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
+			require.NoError(t, err)
+			require.True(t, trace.SessionID.Valid)
+			session, err := q.GetSession(ctx, trace.SessionID.Bytes)
+			require.NoError(t, err)
+			assert.Equal(t, *cmp.Or(tt.firstSession, &laterSession), session.ExternalID)
+
+			spans, err := q.ListSpansByTrace(ctx, platform.ListSpansByTraceParams{TraceID: trace.ID})
+			require.NoError(t, err)
+			assert.Len(t, spans, 2, "spans from both batches land on the trace")
+
+			if !tt.wantWarning {
+				assert.Empty(t, logs.String())
+				return
+			}
+			var record map[string]any
+			require.NoError(t, json.Unmarshal(logs.Bytes(), &record), "logs: %s", logs.String())
+			assert.Equal(t, "WARN", record["level"])
+			assert.Equal(t, projectID.String(), record["project_id"])
+			assert.Equal(t, traceID, record["trace_id"])
+			assert.Equal(t, *tt.firstSession, record["kept_session_id"])
+			assert.Equal(t, laterSession, record["rejected_session_id"])
+		})
+	}
 }
 
 func TestAcceptAsync_StoresPayloadAndReturnsAccepted(t *testing.T) {

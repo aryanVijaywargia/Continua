@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"maps"
 	"math"
 	"reflect"
@@ -453,7 +454,6 @@ func (p *Processor) upsertTrace(
 	trace, err := tx.UpsertTrace(ctx, &platform.UpsertTraceParams{
 		ProjectID:      projectID,
 		SessionID:      sessionID,
-		KeepSession:    input.KeepSession,
 		TraceID:        input.TraceID,
 		Name:           input.Name,
 		NameIsFallback: input.NameIsFallback,
@@ -470,6 +470,19 @@ func (p *Processor) upsertTrace(
 	})
 	if err != nil {
 		return uuid.Nil, err
+	}
+
+	if sessionID.Valid && trace.SessionID != sessionID {
+		kept, err := tx.GetSession(ctx, trace.SessionID.Bytes)
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("resolve kept session: %w", err)
+		}
+		slog.WarnContext(ctx, "trace_session_kept",
+			"project_id", projectID,
+			"trace_id", input.TraceID,
+			"kept_session_id", kept.ExternalID,
+			"rejected_session_id", *input.SessionID,
+		)
 	}
 
 	return trace.ID, nil
