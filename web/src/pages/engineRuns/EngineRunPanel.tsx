@@ -13,6 +13,7 @@ import {
   type EngineWaitState,
   type Trace,
 } from '../../api/client';
+import { formatProjectionStateLabel } from '../../components/engineProjectionState';
 import { DateTime } from '../../components/ui/DateTime';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
@@ -190,6 +191,12 @@ function RunDetails({
           <dd className="m-0">
             <DateTime value={startedAt} />
           </dd>
+          {engine.projection_state !== 'up_to_date' ? (
+            <>
+              <dt className="text-fg-3">projection</dt>
+              <dd className="m-0 text-warn">{formatProjectionStateLabel(engine.projection_state)}</dd>
+            </>
+          ) : null}
         </dl>
         {readOnly || !status ? (
           <div className="flex flex-wrap gap-2">{openTrace}</div>

@@ -918,6 +918,19 @@ describe('EngineRunsPage selected run', () => {
     expect(requestedUrls().some((url) => url.pathname.endsWith('/pending-work'))).toBe(false);
   });
 
+  it('warns in the panel when the run projection is not up to date', async () => {
+    const catchingUp: Trace = {
+      ...RUNNING_ENGINE_TRACE,
+      engine: { ...RUNNING_ENGINE_TRACE.engine!, projection_state: 'catching_up' },
+    };
+    mockEngineRequests({ traces: [catchingUp, ENGINE_TRACE] });
+
+    renderEngineRunsPage(`/engine/runs?trace=${catchingUp.id}`);
+
+    const panel = await selectedRunPanel();
+    expect(await within(panel).findByText('Catching up')).toHaveClass('text-warn');
+  });
+
   it('says when the selected trace cannot be loaded', async () => {
     mockEngineRequests();
 
