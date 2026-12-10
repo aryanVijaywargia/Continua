@@ -9,14 +9,13 @@ import {
   type Trace,
 } from '../api/client';
 import { AuthErrorBanner } from '../components/AuthErrorBanner';
-import { ExecutionWaterfall } from '../components/ExecutionWaterfall';
+import { SegmentedToggle } from '../components/trace/SegmentedToggle';
 import { useStepDurations } from '../components/trace/useStepDurations';
 import { ReasoningTab } from '../components/ReasoningTab';
 import { TabPanel } from '../components/ui/Tabs';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { buildTraceLineageChain, getReturnToDestination } from '../utils/traceLineage';
 import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
-import { deriveVisibleRows } from '../utils/spanTree';
 import {
   RUNNING_SPANS_REFRESH_INTERVAL_MS,
   useTraceTimeline,
@@ -35,6 +34,8 @@ import { TraceDetailHeader } from './traceDetail/TraceDetailHeader';
 import { TraceDetailWorkspaceProvider } from './traceDetail/TraceDetailWorkspaceProvider';
 import { TraceContextDrawer, TraceContextSheet } from './traceDetail/TraceContextPanels';
 import { TraceEngineSection } from './traceDetail/TraceEngineSection';
+import { TraceExecutionView } from './traceDetail/TraceExecutionView';
+import { TraceFailureBanner } from './traceDetail/TraceFailureBanner';
 import { TraceLineageCard } from './traceDetail/TraceLineagePanels';
 import { TraceLogsSection } from './traceDetail/TraceLogsSection';
 import { TraceMetricsSection } from './traceDetail/TraceMetricsSection';
@@ -220,6 +221,11 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
  * state (active section, events view, narrow step view, trace-context
  * overlay); everything else comes from the workspace context.
  */
+const EVENTS_VIEW_OPTIONS = [
+  ['timeline', 'Timeline view'],
+  ['logs', 'Logs and errors'],
+] as const;
+
 function TraceDetailBody({
   childTraces,
   childTracesLoading,
@@ -237,18 +243,15 @@ function TraceDetailBody({
 }) {
   const {
     events,
-    expandedSpanIds,
     projectId,
     reasoningEntries,
     returnTo,
     selectSpan,
     selectSpanAndShowDetails,
     selectedSpanId,
-    spanTree,
     spans,
-    toggleExpandedSpan,
+    timelineStatus,
     trace,
-    visibleRetrySafetyAssessments,
   } = useTraceDetailWorkspace();
   const isDesktop = useMediaQuery(DESKTOP_MEDIA_QUERY);
   const isMediumUp = useMediaQuery(MEDIUM_MEDIA_QUERY);
@@ -260,10 +263,6 @@ function TraceDetailBody({
   const [isTraceContextOpen, setIsTraceContextOpen] = useState(false);
   const replayPreviewEnabled = isReplayPreviewEnabled();
   const durations = useStepDurations(spans);
-  const visibleRows = useMemo(
-    () => deriveVisibleRows(spanTree, expandedSpanIds),
-    [expandedSpanIds, spanTree]
-  );
 
   useEffect(() => {
     if (activeSection === 'engine' && !trace.engine) {
@@ -276,22 +275,13 @@ function TraceDetailBody({
 
   const timelineAuthError = isAuthError(timelineRawError);
 
-  const executionTable = (
-    <ExecutionWaterfall
-      events={events}
-      rows={visibleRows}
-      spans={spans}
-      durations={durations}
-      selectedSpanId={selectedSpanId}
-      onSelectSpan={selectSpan}
-      revealTarget={selectedSpanId}
-      expandedSpanIds={expandedSpanIds}
-      onToggleExpand={toggleExpandedSpan}
-      spanAssessments={visibleRetrySafetyAssessments}
-      traceEndedAt={trace.ended_at}
-      traceStartedAt={trace.started_at}
-    />
-  );
+  const jumpToSpan = (spanId: string) => {
+    selectSpanAndShowDetails(spanId);
+    setActiveSection('execution');
+    setIsNarrowStepOpen(true);
+  };
+
+  const executionTable = <TraceExecutionView durations={durations} />;
 
   const executionContent = isNarrow ? (
     isNarrowStepOpen && selectedSpanId ? (
@@ -306,43 +296,29 @@ function TraceDetailBody({
       />
     )
   ) : isDesktop ? (
-    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(22rem,26rem)]">
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(22rem,25rem)]">
       <div className="min-h-0 min-w-0">{executionTable}</div>
-      <div className="min-h-0 border-l border-[var(--c-border)]">
+      <div className="min-h-0 border-l border-line">
         <TraceInspector durations={durations} />
       </div>
     </div>
   ) : (
     <div className="grid min-h-0 flex-1 grid-rows-[minmax(18rem,1fr)_minmax(20rem,1fr)]">
       <div className="min-h-0 min-w-0">{executionTable}</div>
-      <div className="min-h-0 border-t border-[var(--c-border)]">
+      <div className="min-h-0 border-t border-line">
         <TraceInspector durations={durations} />
       </div>
     </div>
   );
 
   const eventsViewToggle = (
-    <div className="flex gap-1 border-b border-[var(--c-border)] px-4 py-2 md:px-6">
-      {(
-        [
-          ['timeline', 'Timeline view'],
-          ['logs', 'Logs and errors'],
-        ] as const
-      ).map(([id, label]) => (
-        <button
-          key={id}
-          type="button"
-          aria-pressed={eventsView === id}
-          onClick={() => setEventsView(id)}
-          className={`h-7 rounded-md border px-2.5 text-xs font-medium ${
-            eventsView === id
-              ? 'border-[var(--c-accent-border)] bg-[var(--c-accent-faint)] text-[var(--c-accent-text)]'
-              : 'border-[var(--c-border)] text-[var(--c-text-secondary)] hover:text-[var(--c-text-primary)]'
-          }`}
-        >
-          {label}
-        </button>
-      ))}
+    <div className="border-b border-line px-4 py-2 md:px-5">
+      <SegmentedToggle
+        label="Events view"
+        options={EVENTS_VIEW_OPTIONS}
+        value={eventsView}
+        onChange={setEventsView}
+      />
     </div>
   );
 
@@ -429,6 +405,8 @@ function TraceDetailBody({
         onToggleTraceContext={() => setIsTraceContextOpen((open) => !open)}
         replayPreviewEnabled={replayPreviewEnabled}
       />
+
+      {timelineStatus === 'FAILED' ? <TraceFailureBanner onJumpToSpan={jumpToSpan} /> : null}
 
       <TraceDetailTabs
         activeSection={activeSection}

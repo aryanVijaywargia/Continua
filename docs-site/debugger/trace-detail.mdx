@@ -13,10 +13,12 @@ The page is composed of these surfaces, all wired to the same selected span:
 
 | Surface | Component | What it shows |
 | --- | --- | --- |
-| Header | None | Trace name, status badge, duration, cost, token totals, copy-link button |
-| Failure summary | `FailureSummary` | When the trace failed, a breadcrumb to the failing span + the error message |
-| Execution waterfall | `ExecutionWaterfall` | One Step / Timing / Duration row per span; nesting shown by indentation with expand toggles; bar colour by status |
-| Inspector | `TraceInspector` | Right-hand pane for the selected step: Input / Output / Details tabs |
+| Header | `TraceDetailHeader` | Trace name, status, start time, and a stats strip: duration, steps (with the failed count), tokens, cost, models, session, and user. The breadcrumb shows the external `trace_id` with a copy-link button |
+| Failure banner | `TraceFailureBanner` | When the trace failed: "Failed at step N of M", the failing span, its error, the attempt count, the retry-safety verdict, and a **Jump to failure** button |
+| Failure summary | `FailureSummary` | In the inspector with no step selected: the failing span, failure counts, trace retry safety, and the failure path |
+| Execution | `TraceExecutionView` | **Waterfall** and **Tree** views of the spans, with an **Errors only** toggle, a slow-step focus, and span-kind filters |
+| Execution waterfall | `ExecutionWaterfall` | One row per span: kind, indented name, a bar on the trace time axis, duration, tokens, and cost |
+| Inspector | `TraceInspector` | Right-hand pane for the selected step: Payload / Attributes / Events / State diff / Error tabs |
 | Events | `TraceTimelineSection` | Merged explicit events + synthetic span lifecycle markers across the whole trace |
 | Payload inspector | `PayloadInspector` | The inspector's Raw JSON view: interactive JSON tree with search, copy, expand-all |
 
@@ -36,11 +38,22 @@ fills in live as new events arrive. There is no WebSocket today; see [Roadmap](/
 
 Click any span to populate the inspector. Tabs include:
 
-- **Input / Output**: the JSON payload set via `set_input` / `set_output` on the SDK.
-  Toggle **Raw JSON** for the interactive `PayloadInspector`.
-- **Details**: span metadata, a **State** diff of the span's `state_change` events
-  (old value against new value, grouped by namespace), and the chronological list of
-  explicit events on this span.
+- **Payload**: the input and output set via `set_input` / `set_output` on the SDK.
+  A chat-style input (a list of `{role, content}` messages, or an object with a
+  `messages` list) shows one card per message, labelled by role. Toggle **Raw JSON**
+  for the interactive `PayloadInspector`.
+- **Attributes**: span identifiers, kind, status, timestamps, model, tokens, cost, and
+  metadata.
+- **Events**: the chronological list of explicit events on this span.
+- **State diff**: the span's `state_change` events (old value against new value,
+  grouped by namespace).
+- **Error**: shown for failed spans. The error message, the attempt count, and the
+  retry-safety verdict with the reason behind it. Attempts are counted from steps with
+  the same name under the same parent, because spans carry no attempt number.
+
+With no step selected, the inspector summarises the trace: the failure summary, the
+trace request and result, and trace details. Close a step with the **×** button to
+return to this summary.
 
 Reasoning tokens (Claude-style `set_tokens` with a reasoning bucket) appear in the
 **Reasoning** panel of the Metrics section.
@@ -54,12 +67,18 @@ needed.
 
 When you open a failed trace:
 
-1. The waterfall scrolls to the first failing span.
-2. The failure summary surfaces the error message + a breadcrumb of parent spans.
-3. The span detail pane opens to the **Events** tab so you can see the error event in
-   context.
+1. The failing span is selected and the waterfall scrolls to it.
+2. The failure banner under the header names the failing step, its error, and its
+   retry safety. **Jump to failure** selects that span again from anywhere on the page.
+3. The inspector opens the failing span on the **Events** tab so you can see the error
+   event in context.
 
-For passing traces, the page opens to the root span and the Input tab.
+For other traces, no span is selected until you pick one, and the inspector opens a
+step on the **Payload** tab.
+
+Retry safety is advisory. It is inferred from recorded effect metadata. When a failed
+span has no effect events, the verdict is **Retry safety unknown**; the tree view does
+not repeat that verdict on each row, and the Error tab explains the reason.
 
 ## Engine runs
 

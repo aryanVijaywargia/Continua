@@ -13,6 +13,8 @@ export interface StepDuration {
   running: boolean;
 }
 
+export const UNKNOWN_DURATION: StepDuration = { ms: null, derived: false, running: false };
+
 function parseMs(value: string | undefined | null): number | null {
   if (!value) {
     return null;
@@ -223,4 +225,15 @@ export function toReadablePayload(value: unknown): ReadablePayload {
   }
 
   return { text: null, fields, hiddenCount };
+}
+
+const KIND_BAR_COLORS: Partial<Record<Span['kind'], string>> = {
+  LLM: 'var(--kind-llm)',
+  TOOL: 'var(--kind-tool)',
+  AGENT: 'var(--kind-agent)',
+};
+
+/** The waterfall bar color of a span kind; CHAIN and CUSTOM use the neutral bar. */
+export function spanKindBarColor(kind: Span['kind']): string {
+  return KIND_BAR_COLORS[kind] ?? 'var(--bar)';
 }
