@@ -39,23 +39,10 @@ install_go_tool() {
     echo "✓ $bin_name installed to $GOBIN_DIR"
 }
 
-install_golangci_lint() {
-    if command -v golangci-lint &> /dev/null; then
-        echo "✓ golangci-lint found"
-        return
-    fi
-    echo "→ Installing golangci-lint via official installer"
-    curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh \
-        | sh -s -- -b "$GOBIN_DIR"
-    echo "✓ golangci-lint installed to $GOBIN_DIR"
-}
-
 echo ""
 echo "Installing Go developer tools..."
 install_go_tool air         github.com/air-verse/air@latest
-install_go_tool sqlc        github.com/sqlc-dev/sqlc/cmd/sqlc@latest
-install_go_tool oapi-codegen github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@latest
-install_golangci_lint
+echo "  sqlc, oapi-codegen and golangci-lint need no install: make runs pinned versions with go run."
 
 case ":$PATH:" in
     *":$GOBIN_DIR:"*) ;;

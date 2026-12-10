@@ -3,18 +3,20 @@
 # ONE generation command: `make generate`
 # CI fails on drift after running generate
 
-GO_BIN_DIR := $(shell go env GOPATH)/bin
-PATH := $(GO_BIN_DIR):$(PATH)
-export PATH
-GOLANGCI_LINT := $(GO_BIN_DIR)/golangci-lint
-
-# sqlc is pinned: generated output is version-stamped, so a mismatched sqlc dirties
-# db/gen and engine/db/gen. $(GO_BIN_DIR) is prepended to PATH above and may hold a
-# different sqlc that would shadow the pinned one, so select the pinned binary explicitly.
+# Developer tools are pinned here and run with `go run pkg@version`. They stay out of
+# go.mod, so `go mod download` for the app does not fetch them, and every machine runs
+# the same version. Go caches the built tool, so only the first run compiles it.
+# sqlc output is version-stamped: another sqlc version dirties db/gen and engine/db/gen.
+# CGO_ENABLED=0 makes sqlc use its WebAssembly Postgres parser: same output, no C
+# compiler, and no build failure against newer macOS SDKs.
+# The CI lint job pins the same golangci-lint version in .github/workflows/ci.yml, and
+# contracts/package.json pins oapi-codegen.
 SQLC_VERSION := v1.27.0
-SQLC := $(shell for c in '$(GO_BIN_DIR)/sqlc' /opt/homebrew/bin/sqlc /usr/local/bin/sqlc "$$(command -v sqlc 2>/dev/null)"; do \
-	  [ -x "$$c" ] && [ "$$($$c version 2>/dev/null)" = "$(SQLC_VERSION)" ] && { echo "$$c"; break; }; \
-	done)
+GOLANGCI_LINT_VERSION := v2.12.2
+MIGRATE_VERSION := v4.18.1
+SQLC := CGO_ENABLED=0 go run github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)
+GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+MIGRATE := go run github.com/golang-migrate/migrate/v4/cmd/migrate@$(MIGRATE_VERSION)
 GO_BUILD_CACHE ?= /tmp/continua-go-build
 GOLANGCI_LINT_CACHE ?= /tmp/continua-golangci-cache
 LINT_ENV := GOCACHE=$(GO_BUILD_CACHE) GOLANGCI_LINT_CACHE=$(GOLANGCI_LINT_CACHE)
@@ -48,13 +50,7 @@ setup: ## Install all dependencies
 generate: ## Generate ALL code (contracts, sqlc, API types)
 	@echo "==> Generating contracts..."
 	pnpm --filter @continua/contracts generate
-	@if [ -z "$(SQLC)" ]; then \
-		echo "❌ sqlc $(SQLC_VERSION) not found; this repo pins $(SQLC_VERSION)."; \
-		echo "   Note: \$$GOPATH/bin is prepended to PATH and may shadow a pinned Homebrew sqlc."; \
-		echo "   Install sqlc $(SQLC_VERSION) (e.g. 'brew install sqlc' or the pinned release)."; \
-		exit 1; \
-	fi
-	@echo "==> Generating platform database code (using $(SQLC), $(SQLC_VERSION))..."
+	@echo "==> Generating platform database code (sqlc $(SQLC_VERSION))..."
 	cd db/platform && $(SQLC) generate
 	@echo "==> Generating engine database code..."
 	cd engine/db && $(SQLC) generate
@@ -207,7 +203,7 @@ migrate-down: ## Rollback last migration
 
 migrate-create: ## Create a new migration (usage: make migrate-create name=add_users)
 	@echo "==> Creating migration..."
-	migrate create -ext sql -dir db/platform/migrations/postgres -seq $(name)
+	$(MIGRATE) create -ext sql -dir db/platform/migrations/postgres -seq $(name)
 
 # ============================================================================
 # Docker
