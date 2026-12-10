@@ -83,7 +83,7 @@ export function Tabs<T extends string>({
             aria-controls={panelDomId(idPrefix, tab.id)}
             tabIndex={index === focusIndex ? 0 : -1}
             onClick={() => onChange(tab.id)}
-            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 ${
+            className={`shrink-0 whitespace-nowrap border-b-2 ${
               size === 'sm' ? 'px-2 py-2 text-xs' : 'px-2 pb-2 pt-2.5 text-[13px]'
             } ${
               selected
