@@ -34,11 +34,13 @@ type Server struct {
 
 // NewServer creates a new API server with the given dependencies.
 func NewServer(s *store.Store, ingestService *ingest.Service) *Server {
+	// NewServer's callers apply every migration up front.
+	schema := newEngineSchema(nil)
+	schema.ready.Store(true)
 	return &Server{
 		store:         s,
 		ingestService: ingestService,
-		// NewServer's callers apply every migration up front.
-		engineSchema: &engineSchema{ready: true},
+		engineSchema:  schema,
 	}
 }
 
@@ -52,9 +54,9 @@ func newConfiguredServer(
 	server.engineControl = newEngineControlService(s)
 	server.engineSharedControl = shared
 	// Migrate the database the store talks to.
-	server.engineSchema = &engineSchema{migrate: func(ctx context.Context) error {
+	server.engineSchema = newEngineSchema(func(ctx context.Context) error {
 		return store.MigrateEngine(ctx, s.Pool().Config().ConnString())
-	}}
+	})
 	if cfg != nil {
 		server.enginePublicAPIEnabled = cfg.Engine.PublicAPIEnabled
 		server.otlpIngestEnabled = cfg.Ingest.OTLPEnabled

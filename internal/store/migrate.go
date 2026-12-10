@@ -106,7 +106,7 @@ func lockMigrations(ctx context.Context, databaseURL string) (_ *pgx.Conn, err e
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("wait for migration lock: %w", ctx.Err())
+			return nil, fmt.Errorf("another process holds the migration lock: %w", ctx.Err())
 		case <-retry.C:
 		}
 	}

@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -186,12 +188,52 @@ func TestServeStopsOnFailedMigration(t *testing.T) {
 			cmd := newRootCmd()
 			cmd.SetArgs(args)
 
-			err := cmd.Execute()
+			var err error
+			fxLog := captureStderr(t, func() { err = cmd.Execute() })
 
-			require.ErrorContains(t, err, "apply platform migrations")
-			assert.ErrorContains(t, err, "Dirty database version")
+			// main prints the returned error, so Fx must not print it too.
+			require.Error(t, err)
+			assert.True(t, strings.HasPrefix(err.Error(), "apply platform migrations: Dirty database version"), err.Error())
+			assert.NotContains(t, fxLog, "Dirty database version")
 		})
 	}
+}
+
+// The recovery for a dirty version: after the operator checks the schema,
+// migrate force clears the flag and serve can start again.
+func TestMigrateForceClearsADirtyVersion(t *testing.T) {
+	db := newIsolatedPlatformTestDatabase(t)
+	var version int
+	require.NoError(t, db.pool.QueryRow(context.Background(),
+		"UPDATE schema_migrations SET dirty = true RETURNING version").Scan(&version))
+	t.Setenv("DATABASE_URL", db.databaseURL)
+
+	cmd := newRootCmd()
+	cmd.SetArgs([]string{"migrate", "force", strconv.Itoa(version)})
+	require.NoError(t, cmd.Execute())
+
+	requirePlatformSchemaCurrent(t, db.databaseURL)
+}
+
+// captureStderr returns what fn writes to os.Stderr.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	output := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(r)
+		output <- string(b)
+	}()
+
+	stderr := os.Stderr
+	os.Stderr = w
+	defer func() { os.Stderr = stderr }()
+	fn()
+	require.NoError(t, w.Close())
+	return <-output
 }
 
 // setServeTestEnv points serve at databaseURL on a free loopback port, with the

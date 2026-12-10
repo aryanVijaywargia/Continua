@@ -13,7 +13,9 @@ import (
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/spf13/cobra"
+	"go.uber.org/dig"
 	"go.uber.org/fx"
+	"go.uber.org/fx/fxevent"
 
 	"github.com/continua-ai/continua/internal/api"
 	"github.com/continua-ai/continua/internal/config"
@@ -68,7 +70,8 @@ func serveCmd() *cobra.Command {
 func runServer() error {
 	app := newServerApp()
 	if err := app.Err(); err != nil {
-		return err
+		// Drop Fx's chain of constructor names: the cause is what to fix.
+		return dig.RootCause(err)
 	}
 	app.Run()
 	return nil
@@ -76,6 +79,10 @@ func runServer() error {
 
 func newServerApp(opts ...fx.Option) *fx.App {
 	return fx.New(
+		fx.WithLogger(func() fxevent.Logger {
+			return constructionErrorFilter{&fxevent.ConsoleLogger{W: os.Stderr}}
+		}),
+
 		// Provide configuration
 		config.Module,
 
@@ -94,10 +101,6 @@ func newServerApp(opts ...fx.Option) *fx.App {
 		// Provide API handlers
 		api.Module,
 
-		// Fx runs every invoke before any OnStart hook, so the schema is
-		// current before River starts and the server listens.
-		fx.Invoke(migrateDatabase),
-
 		// Start HTTP server
 		fx.Invoke(startHTTPServer),
 
@@ -105,18 +108,22 @@ func newServerApp(opts ...fx.Option) *fx.App {
 	)
 }
 
-// migrateDatabase applies the platform migrations. The engine schema waits for
-// the first /v1/engine request, unless engine retention is on: its River job
-// reads the engine tables from its first run.
-func migrateDatabase(cfg *config.Config) error {
-	ctx := context.Background()
-	if err := store.MigratePlatform(ctx, cfg.Database.URL); err != nil {
-		return err
+// constructionErrorFilter drops Fx's reports of a failed constructor or
+// invoke. fx.New returns that error, and main prints it once.
+type constructionErrorFilter struct{ fxevent.Logger }
+
+func (l constructionErrorFilter) LogEvent(event fxevent.Event) {
+	switch e := event.(type) {
+	case *fxevent.Run:
+		if e.Err != nil {
+			return
+		}
+	case *fxevent.Invoked:
+		if e.Err != nil {
+			return
+		}
 	}
-	if cfg.Engine.ProjectionRetentionAfter > 0 {
-		return store.MigrateEngine(ctx, cfg.Database.URL)
-	}
-	return nil
+	l.Logger.LogEvent(event)
 }
 
 func migrateCmd() *cobra.Command {
@@ -152,6 +159,25 @@ func migrateCmd() *cobra.Command {
 		},
 	})
 
+	cmd.AddCommand(&cobra.Command{
+		Use:   "force <version>",
+		Short: "Set the migration version and clear the dirty flag",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			version, err := strconv.Atoi(args[0])
+			if err != nil {
+				return fmt.Errorf("invalid version %q: must be an integer", args[0])
+			}
+			return withPlatformMigrator(func(m *migrate.Migrate) error {
+				if err := m.Force(version); err != nil {
+					return fmt.Errorf("force migration version: %w", err)
+				}
+				fmt.Printf("Set migration version to %d\n", version)
+				return nil
+			})
+		},
+	})
+
 	return cmd
 }
 
@@ -170,6 +196,16 @@ func runMigrationsUp() error {
 }
 
 func runMigrationsDown(steps int) error {
+	return withPlatformMigrator(func(m *migrate.Migrate) error {
+		if err := m.Steps(-steps); err != nil {
+			return fmt.Errorf("rollback migrations: %w", err)
+		}
+		fmt.Printf("Rolled back %d migration step(s)\n", steps)
+		return nil
+	})
+}
+
+func withPlatformMigrator(fn func(*migrate.Migrate) error) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -180,13 +216,7 @@ func runMigrationsDown(steps int) error {
 		return err
 	}
 	defer closeMigrator(m)
-
-	if err := m.Steps(-steps); err != nil {
-		return fmt.Errorf("rollback migrations: %w", err)
-	}
-
-	fmt.Printf("Rolled back %d migration step(s)\n", steps)
-	return nil
+	return fn(m)
 }
 
 func closeMigrator(m *migrate.Migrate) {

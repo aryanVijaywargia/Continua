@@ -91,6 +91,34 @@ The engine schema is not created at start. The server creates it on the first
 `continua-engine migrate up` still applies it, for a worker that starts before the server
 gets an engine request.
 
+A server waits at most 15 seconds for the migration lock. After that, the start stops with
+`another process holds the migration lock`. Let the other process finish, then start again.
+
+### Recover a dirty migration version
+
+A migration that fails part of the way through marks its version dirty. Each later start
+stops with `Dirty database version N. Fix and force version.` Continua cannot know which
+changes of migration `N` the database has, so you fix it by hand:
+
+1. Read migration `N` in `db/platform/migrations/postgres/`. Find which of its changes are
+   in the database.
+2. Apply the missing changes, or undo the applied ones.
+3. Record the version that the schema now matches: `N` if migration `N` is complete, or
+   the version before `N` if you undid it.
+
+   ```bash
+   continua migrate force <version>
+   ```
+
+4. Start the server. It applies the migrations after that version.
+
+A dirty engine version (`apply engine migrations: Dirty database version N`) has the same
+fix. Its migrations are in `engine/db/migrations/postgres/`, and step 3 is this SQL:
+
+```sql
+UPDATE engine_schema_migrations SET version = <version>, dirty = false;
+```
+
 Migrations are immutable once committed. Create new ones with:
 
 ```bash

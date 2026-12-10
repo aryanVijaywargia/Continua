@@ -61,6 +61,7 @@ func TestApplyRepoMigrationsStopsWaitingForAHeldLock(t *testing.T) {
 	select {
 	case err := <-result:
 		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, "another process holds the migration lock")
 	case <-time.After(5 * time.Second):
 		t.Fatal("applyRepoMigrations kept waiting for the held lock after its context expired")
 	}

@@ -75,6 +75,11 @@ type EngineConfig struct {
 	LeaseCompletionGrace     time.Duration
 }
 
+// RetentionEnabled reports whether the engine retention job runs.
+func (c EngineConfig) RetentionEnabled() bool {
+	return c.ProjectionRetentionAfter > 0 || c.HistoryRetentionAfter > 0
+}
+
 // PublicDemoConfig controls the hosted public portfolio demo mode.
 type PublicDemoConfig struct {
 	Enabled   bool

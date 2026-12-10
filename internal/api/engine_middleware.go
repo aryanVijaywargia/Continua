@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
+	"sync/atomic"
 )
 
 const enginePreviewHeader = "X-Continua-Engine-Preview"
@@ -32,22 +32,35 @@ func engineRouteAvailabilityMiddleware(server *Server) func(http.Handler) http.H
 // so a server that never uses the engine has no engine schema. A failed
 // attempt is retried on the next request.
 type engineSchema struct {
-	mu      sync.Mutex
-	ready   bool
+	ready atomic.Bool
+	// turn holds one token. The request that holds it runs the migration.
+	turn    chan struct{}
 	migrate func(context.Context) error
 }
 
-func (e *engineSchema) ensure(ctx context.Context) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+func newEngineSchema(migrate func(context.Context) error) *engineSchema {
+	return &engineSchema{turn: make(chan struct{}, 1), migrate: migrate}
+}
 
-	if e.ready {
+func (e *engineSchema) ensure(ctx context.Context) error {
+	if e.ready.Load() {
+		return nil
+	}
+
+	select {
+	case e.turn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-e.turn }()
+
+	if e.ready.Load() {
 		return nil
 	}
 	if err := e.migrate(ctx); err != nil {
 		return err
 	}
-	e.ready = true
+	e.ready.Store(true)
 	return nil
 }
 
