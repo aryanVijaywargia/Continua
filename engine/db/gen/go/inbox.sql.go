@@ -449,3 +449,27 @@ func (q *Queries) MarkInboxProcessed(ctx context.Context, id uuid.UUID) (EngineI
 	)
 	return i, err
 }
+
+const movePendingSignalsToRun = `-- name: MovePendingSignalsToRun :execrows
+UPDATE engine.inbox
+SET run_id = $1::uuid,
+    updated_at = NOW()
+WHERE run_id = $2::uuid
+  AND kind = 'signal'
+  AND status = 'pending'
+`
+
+type MovePendingSignalsToRunParams struct {
+	NextRunID uuid.UUID `json:"next_run_id"`
+	RunID     uuid.UUID `json:"run_id"`
+}
+
+// Continue-as-new hands the signals that a run did not take to the next run of its
+// instance. Their available_at and ordinal keep their order.
+func (q *Queries) MovePendingSignalsToRun(ctx context.Context, arg MovePendingSignalsToRunParams) (int64, error) {
+	result, err := q.db.Exec(ctx, movePendingSignalsToRun, arg.NextRunID, arg.RunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

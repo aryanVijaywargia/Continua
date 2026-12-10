@@ -97,6 +97,16 @@ WHERE run_id = $1
   AND status IN ('pending', 'claimed')
 RETURNING *;
 
+-- name: MovePendingSignalsToRun :execrows
+-- Continue-as-new hands the signals that a run did not take to the next run of its
+-- instance. Their available_at and ordinal keep their order.
+UPDATE engine.inbox
+SET run_id = sqlc.arg(next_run_id)::uuid,
+    updated_at = NOW()
+WHERE run_id = sqlc.arg(run_id)::uuid
+  AND kind = 'signal'
+  AND status = 'pending';
+
 -- name: ClearInboxHistoryByRun :execrows
 UPDATE engine.inbox
 SET history_id = NULL,

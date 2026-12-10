@@ -472,9 +472,6 @@ func (a *Activator) commitContinuationDecision(
 	if _, err := tx.CancelOpenActivityTasksByRun(ctx, run.ID); err != nil {
 		return err
 	}
-	if _, err := tx.DiscardOpenInboxItemsByRun(ctx, run.ID); err != nil {
-		return err
-	}
 
 	startedAt := timeNowUTC()
 	var nextRun enginedb.EngineRun
@@ -502,6 +499,14 @@ func (a *Activator) commitContinuationDecision(
 		})
 	}
 	if err != nil {
+		return err
+	}
+	// The API accepted these signals for the instance's current run, so the next run takes
+	// the ones this run did not (#390). The run's other inbox items end with it.
+	if _, err := tx.MovePendingSignalsToRun(ctx, run.ID, nextRun.ID); err != nil {
+		return fmt.Errorf("move pending signals to the next run: %w", err)
+	}
+	if _, err := tx.DiscardOpenInboxItemsByRun(ctx, run.ID); err != nil {
 		return err
 	}
 
