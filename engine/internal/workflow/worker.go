@@ -3,11 +3,18 @@ package workflow
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/continua-ai/continua/engine/internal/store"
 )
+
+// maxFailedActivations is how many claims of a run in a row may end in an
+// activation error before the run is quarantined. A failed activation keeps
+// its claim, so the lease TTL is the delay between attempts. runs.attempt_count
+// counts the claims and resets when an activation commits a wait.
+const maxFailedActivations = 5
 
 type Worker struct {
 	store       *store.Store
@@ -61,7 +68,13 @@ func (w *Worker) PollOnce(ctx context.Context, workerID string) (bool, error) {
 			)
 			return true, nil
 		}
-		return true, err
+		if run.AttemptCount < maxFailedActivations {
+			return true, err
+		}
+		if quarantineErr := w.activator.quarantineFailedActivation(ctx, &run, err); quarantineErr != nil {
+			return true, errors.Join(err, fmt.Errorf("quarantine run after failed activations: %w", quarantineErr))
+		}
+		return true, fmt.Errorf("run quarantined after %d failed activations: %w", run.AttemptCount, err)
 	}
 
 	return true, nil
