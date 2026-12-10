@@ -227,6 +227,15 @@ export function isAuthError(error: unknown): error is ApiError {
   );
 }
 
+/**
+ * Every /v1/engine/* route returns 404 when the server runs with
+ * ENGINE_PUBLIC_API_ENABLED off. That is a configuration fact, so callers
+ * do not poll it (the default retry policy already skips 4xx answers).
+ */
+export function isEngineApiDisabled(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status === 404;
+}
+
 export interface ComparisonTooLargeErrorDetail {
   baseline_span_count: number;
   candidate_span_count: number;

@@ -125,7 +125,22 @@ async function renderShell(
   };
 }
 
+const HEALTHY_ENGINE = {
+  generated_at: '2026-03-14T10:00:00.000Z',
+  projector: { lag_rows: 0, runs_catching_up: 0 },
+  queues: { runs_ready: 0, activity_tasks_pending: 0, inbox_pending: 0 },
+  workers: [],
+  retention: { summary_only_runs: 0, journal_expired_runs: 0 },
+};
+
 let fetchMock: ReturnType<typeof vi.fn>;
+let engineHealthMock: ReturnType<typeof vi.fn>;
+
+function requestPath(input: RequestInfo | URL): string {
+  const requestUrl =
+    typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  return new URL(requestUrl, 'http://localhost').pathname;
+}
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -167,7 +182,20 @@ beforeEach(() => {
 
     throw new Error(`Unhandled request: ${url.pathname} ${String(init?.method ?? 'GET')}`);
   });
-  vi.stubGlobal('fetch', fetchMock);
+  engineHealthMock = vi.fn(
+    async () =>
+      new Response(JSON.stringify(HEALTHY_ENGINE), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+  );
+  // The shell's engine status pill polls /v1/engine/health; keep those
+  // requests out of fetchMock so project-request assertions stay exact.
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+    requestPath(input) === '/v1/engine/health'
+      ? engineHealthMock(input, init)
+      : fetchMock(input, init)
+  );
   clearApiKey();
   setApiKey('test-key');
 });
@@ -176,6 +204,7 @@ afterEach(() => {
   cleanup();
   clearApiKey();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('AppShell', () => {
@@ -183,7 +212,6 @@ describe('AppShell', () => {
     await renderShell(`/sessions?project_id=${PRIMARY_PROJECT_ID}`);
 
     expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
-    expect(screen.getByText('Local API key')).toBeInTheDocument();
     expect(screen.getByText('Session list content')).toBeInTheDocument();
     expect(screen.getByText('Session list content').closest('.console-theme')).not.toBeNull();
 
@@ -200,10 +228,14 @@ describe('AppShell', () => {
       'href',
       `/engine/runs?project_id=${PRIMARY_PROJECT_ID}`
     );
-    expect(within(primaryNav).getByText('Health').closest('a')).toHaveAttribute(
+    expect(
+      await within(primaryNav).findByRole('link', { name: /Engine healthy\s*lag 0/ })
+    ).toHaveAttribute('href', `/tools/engine-health?project_id=${PRIMARY_PROJECT_ID}`);
+    expect(within(primaryNav).getByText('Settings').closest('a')).toHaveAttribute(
       'href',
-      `/tools/engine-health?project_id=${PRIMARY_PROJECT_ID}`
+      `/settings?project_id=${PRIMARY_PROJECT_ID}`
     );
+    expect(within(primaryNav).queryByText('Projects')).not.toBeInTheDocument();
     expect(within(primaryNav).getByText('Sessions').closest('a')).toHaveAttribute(
       'aria-current',
       'page'
@@ -372,7 +404,8 @@ describe('AppShell', () => {
 
     await renderShell('/dashboard');
 
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+    expect(await screen.findByText('Overview content')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Active project')).not.toBeInTheDocument();
     await waitFor(() => {
       expect(getKnownProjectApiKey(PRIMARY_PROJECT_ID)).toBe('pk_manually_pasted');
     });
@@ -445,7 +478,7 @@ describe('AppShell', () => {
 
     const { queryClient } = await renderShell('/dashboard');
 
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+    expect(await screen.findByText('Overview content')).toBeInTheDocument();
 
     await act(async () => {
       await queryClient.invalidateQueries({ queryKey: ['projects'] });
@@ -485,13 +518,21 @@ describe('AppShell', () => {
 
     await renderShell('/dashboard');
 
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('location-probe')).toHaveTextContent(
+        `/dashboard?project_id=${PRIMARY_PROJECT_ID}`
+      );
+    });
 
     act(() => {
       setApiKey('next-key');
     });
 
-    expect(await screen.findByDisplayValue('Secondary Project')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('location-probe')).toHaveTextContent(
+        `/dashboard?project_id=${SECONDARY_PROJECT_ID}`
+      );
+    });
     expect(fetchMock).toHaveBeenLastCalledWith(
       expect.any(String),
       expect.objectContaining({
@@ -519,7 +560,7 @@ describe('AppShell', () => {
     await renderShell();
 
     expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Command Palette/i }));
+    await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
     expect(screen.getByRole('combobox', { name: 'Search commands' })).toBeInTheDocument();
   });
 
@@ -540,7 +581,8 @@ describe('AppShell', () => {
 
     await renderShell();
 
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+    expect(await screen.findByText('Overview content')).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Primary' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Open navigation' }));
 
     expect(screen.getByRole('navigation', { name: 'Mobile primary' })).toBeInTheDocument();
@@ -562,8 +604,85 @@ describe('AppShell', () => {
       screen.getByRole('link', { name: 'Run locally' })
     ).toBeInTheDocument();
     expect(screen.queryByLabelText('Active project')).not.toBeInTheDocument();
-    expect(screen.queryByText('Local API key')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /^Engine/ })).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(engineHealthMock).not.toHaveBeenCalled();
+  });
+
+  it('hides the project switcher when the deployment has one project', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          projects: [
+            {
+              id: PRIMARY_PROJECT_ID,
+              name: 'Primary Project',
+              created_at: '2026-03-14T10:00:00.000Z',
+              updated_at: '2026-03-14T10:00:00.000Z',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    await renderShell('/dashboard');
+
+    expect(await screen.findByText('Overview content')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Active project')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  });
+
+  it('polls engine health and stops once the engine API reports disabled', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    engineHealthMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ...HEALTHY_ENGINE,
+          projector: { lag_rows: 12, runs_catching_up: 2 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    await renderShell();
+
+    const primaryNav = screen.getByRole('navigation', { name: 'Primary' });
+    expect(
+      await within(primaryNav).findByRole('link', { name: /Engine lagging\s*lag 12/ })
+    ).toBeInTheDocument();
+
+    engineHealthMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: 'not_found', message: 'Not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+
+    expect(
+      await within(primaryNav).findByRole('link', { name: 'Engine off' })
+    ).toHaveAttribute('href', `/tools/engine-health?project_id=${PRIMARY_PROJECT_ID}`);
+
+    const callsWhenDisabled = engineHealthMock.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(90_000);
+    });
+    expect(engineHealthMock).toHaveBeenCalledTimes(callsWhenDisabled);
+  });
+
+  it('switches the theme mode from the command palette', async () => {
+    const user = userEvent.setup();
+    await renderShell();
+
+    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
+    await user.click(screen.getByRole('option', { name: /Theme: Light/ }));
+
+    expect(document.documentElement).not.toHaveClass('dark');
+    expect(window.localStorage.getItem('continua_theme_mode')).toBe('light');
   });
 });

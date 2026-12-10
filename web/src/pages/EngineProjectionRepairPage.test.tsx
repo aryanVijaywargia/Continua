@@ -99,6 +99,11 @@ describe('EngineProjectionRepairPage', () => {
     expect(
       screen.getByRole('heading', { name: 'Engine projection repair' })
     ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('link', {
+        name: 'Settings',
+      })
+    ).toHaveAttribute('href', '/settings');
     expect(screen.getByLabelText(/^Projection state/)).toHaveValue('summary_only');
     expect(
       screen.getByText(

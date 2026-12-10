@@ -1,8 +1,12 @@
 import type { ReactNode } from 'react';
 import type { TraceDetail } from '../../api/client';
+import { Tabs, type TabItem } from '../../components/ui/Tabs';
 import { describeEngineWaitState } from '../engineWaitState';
 
 export type TraceDetailSectionId = 'execution' | 'events' | 'metrics' | 'engine' | 'replay';
+
+/** Shared by the section tabs and their panel. */
+export const TRACE_SECTION_TABS_ID = 'trace-section';
 
 export function TraceDetailEmptyState({ children }: { children: ReactNode }) {
   return (
@@ -38,7 +42,7 @@ export function TraceDetailTabs({
   onChange: (section: TraceDetailSectionId) => void;
   replayPreviewEnabled: boolean;
 }) {
-  const tabs: Array<{ id: TraceDetailSectionId; label: string; count?: number }> = [
+  const tabs: Array<TabItem<TraceDetailSectionId>> = [
     { id: 'execution', label: isNarrow ? 'Steps' : 'Execution' },
     { id: 'events', label: 'Events', count: eventCount },
     { id: 'metrics', label: 'Metrics' },
@@ -47,31 +51,14 @@ export function TraceDetailTabs({
   ];
 
   return (
-    <nav
-      aria-label="Trace detail sections"
-      className="flex overflow-x-auto border-b border-[var(--c-border)] bg-[var(--c-app-bg)] px-2 md:px-4"
-    >
-      {tabs.map((tab) => (
-        <button
-          key={tab.id}
-          type="button"
-          aria-pressed={activeSection === tab.id}
-          onClick={() => onChange(tab.id)}
-          className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-[13px] font-medium ${
-            activeSection === tab.id
-              ? 'border-[var(--c-accent)] text-[var(--c-text-primary)]'
-              : 'border-transparent text-[var(--c-text-secondary)] hover:text-[var(--c-text-primary)]'
-          }`}
-        >
-          {tab.label}
-          {tab.count != null ? (
-            <span className="ml-1.5 font-mono text-[11px] text-[var(--c-text-muted)]">
-              {tab.count}
-            </span>
-          ) : null}
-        </button>
-      ))}
-    </nav>
+    <Tabs
+      className="border-b border-line px-2 md:px-3.5"
+      idPrefix={TRACE_SECTION_TABS_ID}
+      label="Trace detail sections"
+      tabs={tabs}
+      value={activeSection}
+      onChange={onChange}
+    />
   );
 }
 

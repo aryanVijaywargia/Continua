@@ -12,6 +12,7 @@ import { AuthErrorBanner } from '../components/AuthErrorBanner';
 import { ExecutionWaterfall } from '../components/ExecutionWaterfall';
 import { useStepDurations } from '../components/trace/useStepDurations';
 import { ReasoningTab } from '../components/ReasoningTab';
+import { TabPanel } from '../components/ui/Tabs';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { buildTraceLineageChain, getReturnToDestination } from '../utils/traceLineage';
 import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
@@ -26,6 +27,7 @@ import {
   TraceDetailEmptyState,
   TraceDetailErrorState,
   TraceDetailTabs,
+  TRACE_SECTION_TABS_ID,
   TraceSectionSurface,
   type TraceDetailSectionId,
 } from './traceDetail/TraceDetailChrome';
@@ -444,9 +446,13 @@ function TraceDetailBody({
       {trace.engine?.failure?.error_code === 'definition_version_mismatch' ? (
         <DefinitionVersionMismatchBanner />
       ) : null}
-      <div className="flex min-h-0 flex-1 flex-col">
+      <TabPanel
+        className="flex min-h-0 flex-1 flex-col"
+        id={activeSection}
+        idPrefix={TRACE_SECTION_TABS_ID}
+      >
         {sectionContent}
-      </div>
+      </TabPanel>
 
       {isMediumUp && isTraceContextOpen ? (
         <TraceContextDrawer

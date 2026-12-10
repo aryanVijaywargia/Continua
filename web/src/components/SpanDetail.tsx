@@ -7,9 +7,9 @@ import { JsonViewer } from './JsonViewer';
 import {
   formatCost,
   formatDuration,
-  formatTimestamp,
   formatTokens,
 } from '../utils/format';
+import { DateTime } from './ui/DateTime';
 import type { BreadcrumbSegment } from '../utils/failureAnalysis';
 import {
   formatInlineSemanticValue,
@@ -337,13 +337,13 @@ export function SpanDetail({
         <div className="app-surface-muted p-3 text-sm text-[var(--c-text-primary)]">
           <DetailRow
             label="Started"
-            value={formatTimestamp(span.started_at)}
+            value={<DateTime value={span.started_at} />}
             mono
           />
           {span.ended_at && (
             <DetailRow
               label="Ended"
-              value={formatTimestamp(span.ended_at)}
+              value={<DateTime value={span.ended_at} />}
               mono
               className="mt-1"
             />
