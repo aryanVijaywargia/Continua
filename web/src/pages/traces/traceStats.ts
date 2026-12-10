@@ -91,9 +91,9 @@ export function bucketTraces(
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Evenly spaced axis labels. Spans up to a day and a half read as clock times
+ * Evenly spaced axis labels. Labels less than a day apart read as clock times
  * with the weekday where the day changes ("Thu 14:00", "20:00", "Fri 02:00");
- * longer spans read as calendar days ("Dec 8").
+ * labels a day or more apart read as calendar days ("Dec 8").
  */
 export function axisLabels(
   { start, end }: { start: number; end: number },
@@ -103,7 +103,7 @@ export function axisLabels(
   let previousDay = '';
   return Array.from({ length: count }, (_, index) => {
     const date = new Date(start + index * step);
-    if (end - start > 1.5 * DAY_MS) {
+    if (step >= DAY_MS) {
       return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     }
     const time = date.toLocaleTimeString('en-US', {

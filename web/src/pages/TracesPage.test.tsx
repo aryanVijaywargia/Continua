@@ -943,6 +943,25 @@ describe('TracesPage', () => {
     ).toBeInTheDocument();
   });
 
+  it('starts a partial sample chart at its oldest trace, not at the filter start', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        list: () => jsonResponse({ traces: [TRACE_ONE, TRACE_THREE], total: 1500 }),
+      })
+    );
+    const from = localDateToISOStart('2026-03-01');
+    const to = localDateToISOEnd('2026-03-14');
+
+    renderTraceRoutes([
+      `/traces?start_time_from=${encodeURIComponent(from)}&start_time_to=${encodeURIComponent(to)}`,
+    ]);
+
+    // The two sampled traces span hours, so the axis reads clock times, not March 1 onward.
+    expect(
+      await screen.findByRole('img', { name: /^Traces over time, \w{3} \d{2}:\d{2} to / })
+    ).toBeInTheDocument();
+  });
+
   it('gives a trace without a name a visible, named link to its detail', async () => {
     fetchMock.mockImplementation(
       buildFetchHandler({

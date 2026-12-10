@@ -51,8 +51,11 @@ export function TracesKpiStrip({
   toMs?: number;
   total?: number;
 }) {
-  const domain = sample ? histogramDomain(sample, { fromMs, toMs, now }) : null;
   const sampled = sample !== undefined && total !== undefined && total > sample.length;
+  // A partial sample stops short of the filter start, so the chart starts at its oldest trace.
+  const domain = sample
+    ? histogramDomain(sample, { fromMs: sampled ? undefined : fromMs, toMs, now })
+    : null;
 
   return (
     <section

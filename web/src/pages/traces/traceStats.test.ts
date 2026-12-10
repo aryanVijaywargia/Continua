@@ -99,5 +99,13 @@ describe('traceStats', () => {
       'Dec 12',
       'Dec 14',
     ]);
+    // Two days over five labels would repeat a date, so it stays on clock times.
+    expect(axisLabels({ start, end: start + 2 * 24 * 60 * 60 * 1000 }, 5)).toEqual([
+      'Thu 14:00',
+      'Fri 02:00',
+      '14:00',
+      'Sat 02:00',
+      '14:00',
+    ]);
   });
 });
