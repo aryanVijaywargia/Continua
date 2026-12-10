@@ -288,7 +288,8 @@ export function AppShell() {
     // Same key as EngineHealthPage, so both read one cache entry.
     queryKey: ['engine-health', currentProjectId ?? null],
     queryFn: fetchEngineHealth,
-    enabled: isPublicDemo || (projectsReady && selectedProjectId !== undefined),
+    // The public demo allowlist has no /v1/engine/health, so it would 401.
+    enabled: !isPublicDemo && projectsReady && selectedProjectId !== undefined,
     refetchInterval: (query) =>
       isEngineApiDisabled(query.state.error) || isAuthError(query.state.error)
         ? false
@@ -552,16 +553,18 @@ function RailNav({
         </div>
         <RailLink item={ENGINE_RUNS_NAV} projectId={projectId} />
       </div>
-      <div className="mt-auto flex flex-col gap-px">
-        <NavLink
-          to={buildProjectPath('/tools/engine-health', projectId)}
-          title="Open engine health"
-          className={RAIL_LINK_CLASS}
-        >
-          <EngineStatusPill status={engineStatus} />
-        </NavLink>
-        {isPublicDemo ? null : <RailLink item={SETTINGS_NAV} projectId={projectId} />}
-      </div>
+      {isPublicDemo ? null : (
+        <div className="mt-auto flex flex-col gap-px">
+          <NavLink
+            to={buildProjectPath('/tools/engine-health', projectId)}
+            title="Open engine health"
+            className={RAIL_LINK_CLASS}
+          >
+            <EngineStatusPill status={engineStatus} />
+          </NavLink>
+          <RailLink item={SETTINGS_NAV} projectId={projectId} />
+        </div>
+      )}
     </nav>
   );
 }

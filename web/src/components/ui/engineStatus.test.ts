@@ -53,6 +53,9 @@ describe('describeEngineStatus', () => {
       tone: 'err',
       label: 'Engine unreachable',
     });
+    expect(
+      describeEngineStatus(health(), new ApiError(401, 'missing_credentials', 'Authentication required'))
+    ).toEqual({ tone: 'off', label: 'Engine: no access' });
     expect(describeEngineStatus(undefined, null)).toEqual({ tone: 'off', label: 'Engine status' });
   });
 });

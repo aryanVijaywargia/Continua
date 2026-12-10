@@ -1,4 +1,4 @@
-import { isEngineApiDisabled, type EngineHealthResponse } from '../../api/client';
+import { isAuthError, isEngineApiDisabled, type EngineHealthResponse } from '../../api/client';
 
 export type EngineStatusTone = 'ok' | 'warn' | 'err' | 'off';
 
@@ -14,10 +14,14 @@ export function describeEngineStatus(
   health: EngineHealthResponse | undefined,
   error: unknown
 ): EngineStatus {
+  if (isEngineApiDisabled(error)) {
+    return { tone: 'off', label: 'Engine off' };
+  }
+  if (isAuthError(error)) {
+    return { tone: 'off', label: 'Engine: no access' };
+  }
   if (error) {
-    return isEngineApiDisabled(error)
-      ? { tone: 'off', label: 'Engine off' }
-      : { tone: 'err', label: 'Engine unreachable' };
+    return { tone: 'err', label: 'Engine unreachable' };
   }
   if (!health) {
     return { tone: 'off', label: 'Engine status' };

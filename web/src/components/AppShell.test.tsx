@@ -204,6 +204,7 @@ afterEach(() => {
   cleanup();
   clearApiKey();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('AppShell', () => {
@@ -604,7 +605,9 @@ describe('AppShell', () => {
     ).toBeInTheDocument();
     expect(screen.queryByLabelText('Active project')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /^Engine/ })).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(engineHealthMock).not.toHaveBeenCalled();
   });
 
   it('hides the project switcher when the deployment has one project', async () => {
@@ -631,7 +634,8 @@ describe('AppShell', () => {
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
-  it('shows a lagging engine and stops polling when the engine API is disabled', async () => {
+  it('polls engine health and stops once the engine API reports disabled', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     engineHealthMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -642,7 +646,7 @@ describe('AppShell', () => {
       )
     );
 
-    const { queryClient } = await renderShell();
+    await renderShell();
 
     const primaryNav = screen.getByRole('navigation', { name: 'Primary' });
     expect(
@@ -656,12 +660,18 @@ describe('AppShell', () => {
       })
     );
     await act(async () => {
-      await queryClient.refetchQueries({ queryKey: ['engine-health'] });
+      await vi.advanceTimersByTimeAsync(30_000);
     });
 
     expect(
       await within(primaryNav).findByRole('link', { name: 'Engine off' })
     ).toHaveAttribute('href', `/tools/engine-health?project_id=${PRIMARY_PROJECT_ID}`);
+
+    const callsWhenDisabled = engineHealthMock.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(90_000);
+    });
+    expect(engineHealthMock).toHaveBeenCalledTimes(callsWhenDisabled);
   });
 
   it('switches the theme mode from the command palette', async () => {
