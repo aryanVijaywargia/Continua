@@ -24,8 +24,8 @@ export function CompactPayloadInspector({
   const isObject = value !== null && typeof value === 'object';
 
   if (!isObject) {
-    // Inline text, not flex: a long value wraps onto the next line as a whole
-    // and only breaks inside a token when it is wider than the panel.
+    // The value is an inline block: a long value moves onto the next line as a
+    // whole and only breaks inside when it is wider than the panel.
     return (
       <div className="break-words font-mono text-xs leading-6">
         {name !== undefined ? (
@@ -34,8 +34,10 @@ export function CompactPayloadInspector({
             <span className="text-fg-3">: </span>
           </>
         ) : null}
-        <PayloadPrimitive value={value} />
-        {!isLast ? <span className="text-fg-3">,</span> : null}
+        <span className="inline-block max-w-full align-top">
+          <PayloadPrimitive value={value} />
+          {!isLast ? <span className="text-fg-3">,</span> : null}
+        </span>
       </div>
     );
   }
