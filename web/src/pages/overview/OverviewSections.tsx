@@ -276,9 +276,12 @@ export function NeedsAttention({
 }
 
 export function DurationByName({
+  message,
   note,
   rows,
 }: {
+  /** Shown in place of the rows, e.g. when the traces did not load. */
+  message?: string;
   note?: string;
   rows: NameDurations[] | undefined;
 }) {
@@ -290,7 +293,9 @@ export function DurationByName({
       subtitle="p50 is the dark part of each bar, p95 is the full bar"
       title="Duration by trace"
     >
-      {rows === undefined ? (
+      {message ? (
+        <PanelMessage>{message}</PanelMessage>
+      ) : rows === undefined ? (
         <PanelMessage>Loading traces…</PanelMessage>
       ) : rows.length === 0 ? (
         <PanelMessage>
@@ -412,12 +417,22 @@ export function RunningNow({
   );
 }
 
-export function CostByModel({ models, note }: { models: ModelCost[] | undefined; note?: string }) {
+export function CostByModel({
+  message,
+  models,
+  note,
+}: {
+  message?: string;
+  models: ModelCost[] | undefined;
+  note?: string;
+}) {
   const max = Math.max(...(models ?? []).map((item) => item.costUsd), 0);
 
   return (
     <Panel id="overview-cost" title="Cost by model">
-      {models === undefined ? (
+      {message ? (
+        <PanelMessage>{message}</PanelMessage>
+      ) : models === undefined ? (
         <PanelMessage>Loading steps…</PanelMessage>
       ) : models.length === 0 ? (
         <PanelMessage>No step recorded a cost.</PanelMessage>
@@ -446,9 +461,11 @@ export function CostByModel({ models, note }: { models: ModelCost[] | undefined;
 
 export function DataCoverage({
   coverage,
+  message,
   note,
 }: {
   coverage: StepCoverage | undefined;
+  message?: string;
   note?: string;
 }) {
   const rows: Array<{ label: string; value: string; warn?: boolean }> = coverage
@@ -471,7 +488,9 @@ export function DataCoverage({
 
   return (
     <Panel id="overview-coverage" title="Data coverage">
-      {coverage === undefined ? (
+      {message ? (
+        <PanelMessage>{message}</PanelMessage>
+      ) : coverage === undefined ? (
         <PanelMessage>Loading steps…</PanelMessage>
       ) : coverage.steps === 0 ? (
         <PanelMessage>No steps recorded in these traces.</PanelMessage>

@@ -170,6 +170,26 @@ export function OverviewPage() {
   const durations = rangeQuery.data ? durationStats(sample) : null;
   const priorDurations = priorQuery.data ? durationStats(priorQuery.data.traces) : null;
   const usage = rangeQuery.data ? summarizeUsage(sample) : null;
+  const priorSample = priorQuery.data?.traces.length ?? 0;
+  const figuresNote = [
+    total !== undefined && sample.length < total
+      ? `Duration and cost use ${describeSample(sample.length, total)}. The trace and failure counts cover the whole range.`
+      : null,
+    prior && priorTotal !== undefined && priorSample < priorTotal
+      ? `The p95 change uses ${describeSample(priorSample, priorTotal, `in ${prior.label}`)}.`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  // Stands in for the trace and step panels when there is nothing to derive from.
+  const sampleMessage =
+    rangeQuery.isError && !rangeQuery.data
+      ? 'Could not load traces.'
+      : rangeQuery.data?.traces.length === 0
+        ? range === 'all'
+          ? 'No traces yet.'
+          : 'No traces in this range.'
+        : undefined;
 
   const stepSpans = settleSpans(stepSample.map((trace) => trace.id));
   const loadedStepSpans =
@@ -329,12 +349,7 @@ export function OverviewPage() {
             value={usage?.costUsd != null ? formatCost(usage.costUsd) : '—'}
           />
         </section>
-        {total !== undefined && sample.length < total ? (
-          <p className="-mt-2 text-[11.5px] text-fg-3">
-            Duration and cost use {describeSample(sample.length, total)}. The trace and failure
-            counts cover the whole range.
-          </p>
-        ) : null}
+        {figuresNote ? <p className="-mt-2 text-[11.5px] text-fg-3">{figuresNote}</p> : null}
 
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex min-w-0 flex-[999_1_520px] flex-col gap-4">
@@ -343,7 +358,11 @@ export function OverviewPage() {
               groupLink={(group) => tracesLink({ has_errors: 'true', q: group.step })}
               state={attentionState}
             />
-            <DurationByName note={durationNote} rows={durationRows?.slice(0, DURATION_ROW_LIMIT)} />
+            <DurationByName
+              message={sampleMessage}
+              note={durationNote}
+              rows={durationRows?.slice(0, DURATION_ROW_LIMIT)}
+            />
           </div>
 
           <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
@@ -361,11 +380,13 @@ export function OverviewPage() {
               total={runningTotal}
             />
             <CostByModel
+              message={sampleMessage}
               models={loadedStepSpans ? costByModel(loadedStepSpans) : undefined}
               note={stepNote}
             />
             <DataCoverage
               coverage={loadedStepSpans ? stepCoverage(loadedStepSpans) : undefined}
+              message={sampleMessage}
               note={stepNote}
             />
           </div>

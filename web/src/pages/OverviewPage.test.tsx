@@ -225,7 +225,7 @@ describe('OverviewPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('says when duration and cost come from a sample of the range', async () => {
+  it('says when duration, cost, and the p95 change come from a sample', async () => {
     fetchMock.mockImplementation(
       buildFetchHandler({
         list: listByFilter({
@@ -235,15 +235,34 @@ describe('OverviewPage', () => {
       })
     );
 
-    renderTraceRoutes(['/dashboard']);
+    renderTraceRoutes(['/dashboard?range=24h']);
 
     expect(
       await screen.findByText(
-        'Duration and cost use the 3 most recent of 250 traces in range. The trace and failure counts cover the whole range.'
+        'Duration and cost use the 3 most recent of 250 traces in range. The trace and failure counts cover the whole range. The p95 change uses the 3 most recent of 250 traces in the prior 24 hours.'
       )
     ).toBeInTheDocument();
     const traces = await findCard(screen.getByRole('region', { name: 'Key figures' }), 'Traces');
     expect(within(traces).getByText('250')).toBeInTheDocument();
+  });
+
+  it('says when the trace list did not load instead of loading forever', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        list: listByFilter({
+          all: () => jsonResponse({ message: 'Trace list unavailable' }, 500),
+        }),
+        spans: spansByTrace,
+      })
+    );
+
+    renderTraceRoutes(['/dashboard']);
+
+    for (const name of ['Duration by trace', 'Cost by model', 'Data coverage']) {
+      expect(
+        await within(screen.getByRole('region', { name })).findByText('Could not load traces.')
+      ).toBeInTheDocument();
+    }
   });
 
   it('moves the range end to now when the tab regains focus', async () => {
