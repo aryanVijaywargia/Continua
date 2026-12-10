@@ -23,23 +23,28 @@ import (
 //     preflight, but not a JSON one, and the server answers no preflight: it
 //     sends no CORS headers.
 //
-// GET /api/health is exempt, so that probes which address the server by IP
-// keep working. The guard is independent of auth and must run ahead of it,
+// GET and HEAD /api/health are exempt, so that probes which address the
+// server by IP keep working. The guard is independent of auth and must run ahead of it,
 // because auth trusts any request from a loopback peer.
 func HostOriginGuard(allowedHosts []string) func(http.Handler) http.Handler {
 	allowed := map[string]bool{"localhost": true}
-	for _, host := range allowedHosts {
-		allowed[hostName(host)] = true
+	for _, entry := range allowedHosts {
+		// A wildcard bind address (HOST=0.0.0.0 or ::) names no host that a
+		// client can address, and an empty entry would admit an empty Host.
+		host := hostName(entry)
+		if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+			continue
+		}
+		allowed[host] = true
 	}
 	isAllowed := func(hostport string) bool {
 		host := hostName(hostport)
-		ip := net.ParseIP(host)
-		return allowed[host] || (ip != nil && ip.IsLoopback())
+		return allowed[host] || isLoopbackIP(host)
 	}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodGet && r.URL.Path == "/api/health" {
+			if (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/api/health" {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -65,13 +70,18 @@ func HostOriginGuard(allowedHosts []string) func(http.Handler) http.Handler {
 }
 
 // hostName returns the lower-case host of a host[:port] value, without the
-// brackets of an IPv6 literal.
+// brackets of an IPv6 literal. A value without a port is taken whole.
 func hostName(hostport string) string {
 	host, _, err := net.SplitHostPort(hostport)
 	if err != nil {
 		host = hostport
 	}
 	return strings.ToLower(strings.Trim(host, "[]"))
+}
+
+func isLoopbackIP(host string) bool {
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func isJSONWrite(r *http.Request) bool {

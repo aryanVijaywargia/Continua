@@ -39,7 +39,10 @@ func TestHostOriginGuard(t *testing.T) {
 		{name: "foreign host on web ui", method: http.MethodGet, path: "/", host: "evil.example", wantStatus: http.StatusForbidden, wantCode: "host_not_allowed"},
 		{name: "loopback subdomain", method: http.MethodGet, path: "/api/traces", host: "localhost.evil.example", wantStatus: http.StatusForbidden, wantCode: "host_not_allowed"},
 		{name: "empty host", method: http.MethodGet, path: "/api/traces", host: "", wantStatus: http.StatusForbidden, wantCode: "host_not_allowed"},
+		{name: "wildcard ipv4 bind host", method: http.MethodGet, path: "/api/traces", host: "0.0.0.0:8080", wantStatus: http.StatusForbidden, wantCode: "host_not_allowed"},
+		{name: "wildcard ipv6 bind host", method: http.MethodGet, path: "/api/traces", host: "[::]:8080", wantStatus: http.StatusForbidden, wantCode: "host_not_allowed"},
 		{name: "health check exempt", method: http.MethodGet, path: "/api/health", host: "10.1.2.3:8080", wantStatus: http.StatusNoContent},
+		{name: "health head exempt", method: http.MethodHead, path: "/api/health", host: "10.1.2.3:8080", wantStatus: http.StatusNoContent},
 
 		// Origin rule.
 		{name: "same origin ui write", method: http.MethodPost, path: "/api/projects", host: "localhost:8080", origin: "http://localhost:8080", contentType: "application/json", body: `{}`, wantStatus: http.StatusNoContent},
@@ -47,6 +50,7 @@ func TestHostOriginGuard(t *testing.T) {
 		{name: "configured origin", method: http.MethodGet, path: "/api/traces", host: "continua.example.com", origin: "https://continua.example.com", wantStatus: http.StatusNoContent},
 		{name: "foreign origin read", method: http.MethodGet, path: "/api/traces", host: "localhost:8080", origin: "http://evil.example", wantStatus: http.StatusForbidden, wantCode: "origin_not_allowed"},
 		{name: "foreign origin write", method: http.MethodPost, path: "/api/projects", host: "127.0.0.1:8080", origin: "http://evil.example", contentType: "application/json", body: `{"name":"x"}`, wantStatus: http.StatusForbidden, wantCode: "origin_not_allowed"},
+		{name: "wildcard bind origin", method: http.MethodPost, path: "/api/projects", host: "127.0.0.1:8080", origin: "http://0.0.0.0:8080", contentType: "application/json", body: `{}`, wantStatus: http.StatusForbidden, wantCode: "origin_not_allowed"},
 		{name: "opaque origin", method: http.MethodPost, path: "/api/projects", host: "127.0.0.1:8080", origin: "null", contentType: "application/json", body: `{}`, wantStatus: http.StatusForbidden, wantCode: "origin_not_allowed"},
 
 		// Content-Type rule.
@@ -61,7 +65,8 @@ func TestHostOriginGuard(t *testing.T) {
 		{name: "otlp protobuf export", method: http.MethodPost, path: "/v1/traces", host: "localhost", contentType: "application/x-protobuf", body: "\x0a\x00", wantStatus: http.StatusNoContent},
 	}
 
-	guard := HostOriginGuard([]string{"continua.example.com", "[fd00::5]"})
+	// "", 0.0.0.0 and :: stand for a HOST bind value that names no host.
+	guard := HostOriginGuard([]string{"continua.example.com", "[fd00::5]", "", "0.0.0.0", "::"})
 	handler := guard(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))

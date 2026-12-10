@@ -35,12 +35,12 @@ a key while public demo mode is off. This lets a fresh install create its first 
 
 ## Host, Origin, and Content-Type
 
-Before auth, the server checks every request except `GET /api/health`:
+Before auth, the server checks every request except `GET` and `HEAD /api/health`:
 
-- `Host` and `Origin` must name `localhost`, a loopback address, the `HOST` bind value,
-  or a host in `CONTINUA_ALLOWED_HOSTS`. Any port matches. Otherwise the server returns
-  `403` with code `host_not_allowed` or `origin_not_allowed`. A request without `Origin`
-  passes.
+- `Host` and `Origin` must name `localhost`, a loopback address, the `HOST` bind value
+  (not `0.0.0.0` or `::`), or a host in `CONTINUA_ALLOWED_HOSTS`. Any port matches.
+  Otherwise the server returns `403` with code `host_not_allowed` or
+  `origin_not_allowed`. A request without `Origin` passes.
 - A `POST`, `PUT`, `PATCH`, or `DELETE` to `/api/*` or `/v1/engine/*` must send its body
   as `application/json`. Otherwise the server returns `415` with code
   `unsupported_media_type`. A request without a body can omit `Content-Type`.

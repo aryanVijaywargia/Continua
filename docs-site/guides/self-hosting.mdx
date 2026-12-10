@@ -37,11 +37,12 @@ Set `HOST=0.0.0.0` explicitly when you intend to expose the server on all networ
 
 The server rejects requests that a web page on another site can send. This stops DNS
 rebinding and cross-site requests against the loopback server. Every route except
-`GET /api/health` applies these rules. Health probes that address the server by IP
-therefore keep working.
+`GET` and `HEAD /api/health` applies these rules. Health probes that address the server
+by IP therefore keep working.
 
 - The `Host` header must name `localhost`, a loopback address such as `127.0.0.1` or
   `[::1]`, the `HOST` value, or a host in `CONTINUA_ALLOWED_HOSTS`. Any port matches.
+  `HOST=0.0.0.0` and `HOST=::` name no host, so they add nothing to this list.
   Other hosts get `403 host_not_allowed`.
 - An `Origin` header must name a host from the same list. Other origins, and the opaque
   origin `null`, get `403 origin_not_allowed`. A request without `Origin` passes, so
@@ -66,6 +67,7 @@ server, if that name is not loopback and not the `HOST` value:
 | Public host or reverse proxy | `CONTINUA_ALLOWED_HOSTS=continua.example.com`. Browsers send this name in `Origin`, also when the proxy rewrites `Host` |
 | Docker or Kubernetes network | The service name, for example `continua`. The bundled `deploy/docker-compose/docker-compose.yml` sets it, so that the seed job can reach the server |
 | `HOST=0.0.0.0` on a LAN | The address or name that other machines use, for example `192.168.1.20` |
+| Agent in a container, server on the host | `host.docker.internal`, the name that Docker gives the host machine |
 
 An entry is a host name or an IP address. A port in an entry is ignored. The server does
 not start if an entry is a URL, such as `https://continua.example.com`.
@@ -203,6 +205,10 @@ make dev-server
 The request names a host that the server does not answer. Add that host name to
 `CONTINUA_ALLOWED_HOSTS` and restart the server. See
 [Host and Origin checks](#host-and-origin-checks).
+
+An agent or SDK in a Docker container often reaches a server on the host machine as
+`http://host.docker.internal:8080`. Set `CONTINUA_ALLOWED_HOSTS=host.docker.internal`
+for that case.
 
 ### Native UI can't load data
 

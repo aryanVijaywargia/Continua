@@ -71,6 +71,10 @@ func TestNewRouter_HostOriginGuard(t *testing.T) {
 			host: "10.9.9.9:8080", peer: "10.9.9.1:40000", want: http.StatusOK,
 		},
 		{
+			name: "health head probe by address", method: http.MethodHead, path: "/api/health",
+			host: "10.9.9.9:8080", peer: "10.9.9.1:40000", want: http.StatusOK,
+		},
+		{
 			name: "web ui on foreign host", method: http.MethodGet, path: "/",
 			host: "evil.example", peer: loopbackPeer, want: http.StatusForbidden,
 		},

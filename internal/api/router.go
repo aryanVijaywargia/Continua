@@ -34,6 +34,7 @@ func NewRouter(server *Server, auth *middleware.Authenticator) http.Handler {
 
 	// Public: health endpoint (NOT in OpenAPI - routed directly)
 	r.Get("/api/health", server.HealthCheck)
+	r.Head("/api/health", server.HealthCheck)
 
 	// Protected: all OpenAPI routes
 	r.Group(func(r chi.Router) {
