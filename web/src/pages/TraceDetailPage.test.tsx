@@ -484,6 +484,32 @@ describe('TraceDetailPage', () => {
     expect(within(durationCard).getByText('No end time recorded')).toBeInTheDocument();
   });
 
+  it('derives metrics latency from span timestamps when latency_ms is not recorded', async () => {
+    const derivedSpan = (name: string, endedAt: string) => ({
+      ...createSpan({ name, started_at: '2026-03-14T10:00:00.000Z', ended_at: endedAt }),
+      latency_ms: undefined,
+    });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () =>
+          jsonResponse({
+            spans: [
+              derivedSpan('Plan', '2026-03-14T10:00:02.000Z'),
+              derivedSpan('Act', '2026-03-14T10:00:07.000Z'),
+            ],
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const sectionTabs = await screen.findByRole('navigation', { name: 'Trace detail sections' });
+    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Metrics/i }));
+    expect(await screen.findByText('9.0s span time')).toBeInTheDocument();
+    const signals = screen.getByText('Avg span latency').parentElement as HTMLElement;
+    expect(within(signals).getByText('4.5s')).toBeInTheDocument();
+  });
+
   it('bounds the timeline of a completed trace without an end time by its last recorded activity', async () => {
     fetchMock.mockImplementation(
       buildFetchHandler({
