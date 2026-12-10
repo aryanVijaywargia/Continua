@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   parseSpanParam,
   serializeSpanParam,
@@ -7,6 +7,9 @@ import {
 
 export function useTraceDetailSearchParams() {
   const [searchParams, setSearchParams] = useSearchParams();
+  // Span changes replace the history entry; carry its state (the Back
+  // destination) along, or the back link falls back to /traces.
+  const { state } = useLocation();
   const rawSpanParam = searchParams.get('span');
   const spanParam = parseSpanParam(searchParams);
 
@@ -15,14 +18,14 @@ export function useTraceDetailSearchParams() {
       return;
     }
 
-    setSearchParams(serializeSpanParam(searchParams, null), { replace: true });
-  }, [rawSpanParam, searchParams, setSearchParams]);
+    setSearchParams(serializeSpanParam(searchParams, null), { replace: true, state });
+  }, [rawSpanParam, searchParams, setSearchParams, state]);
 
   const setSpanParam = useCallback(
     (spanId: string | null) => {
-      setSearchParams(serializeSpanParam(searchParams, spanId), { replace: true });
+      setSearchParams(serializeSpanParam(searchParams, spanId), { replace: true, state });
     },
-    [searchParams, setSearchParams]
+    [searchParams, setSearchParams, state]
   );
 
   return {

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { formatDuration } from '../../utils/format';
+import { formatDuration, getTraceTiming } from '../../utils/format';
 import {
   buildTimelinePhases,
   buildTimelineRows,
@@ -10,6 +10,7 @@ import {
   type TimelineRowLevel,
   type TimelineRowType,
 } from '../../utils/timelineRows';
+import { deriveWaterfallWindow } from '../../utils/waterfallTime';
 import { InspectorEmptyState } from './CompactPayloadInspector';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
@@ -31,9 +32,20 @@ export function TraceTimelineSection() {
     () => new Date(trace.started_at).getTime(),
     [trace.started_at]
   );
+  const { running } = getTraceTiming(trace);
+  // A terminal trace without an end time is bounded by its last recorded activity.
+  const boundedByActivity = !running && !trace.ended_at;
   const traceEndMs = useMemo(
-    () => (trace.ended_at ? new Date(trace.ended_at).getTime() : Date.now()),
-    [trace.ended_at]
+    () =>
+      running
+        ? Date.now()
+        : (deriveWaterfallWindow({
+            traceStartedAt: trace.started_at,
+            traceEndedAt: trace.ended_at,
+            spans,
+            events,
+          })?.endMs ?? traceStartMs),
+    [events, running, spans, trace.ended_at, trace.started_at, traceStartMs]
   );
   const totalMs = Math.max(traceEndMs - traceStartMs, 1);
 
@@ -44,9 +56,13 @@ export function TraceTimelineSection() {
     [rootSpanId, spans, totalMs, traceStartMs]
   );
 
+  const isEngineTrace = Boolean(trace.engine);
+  const timelineFilters = isEngineTrace
+    ? TIMELINE_FILTERS
+    : TIMELINE_FILTERS.filter((option) => option.id !== 'engine');
   const rows = useMemo<TimelineRow[]>(
-    () => buildTimelineRows(events, rootSpanId, traceStartMs),
-    [events, rootSpanId, traceStartMs]
+    () => buildTimelineRows(events, rootSpanId, traceStartMs, isEngineTrace),
+    [events, isEngineTrace, rootSpanId, traceStartMs]
   );
 
   const counts = useMemo(() => {
@@ -77,7 +93,7 @@ export function TraceTimelineSection() {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-[var(--c-border-subtle)] px-4 py-2.5">
         <div className="flex gap-1 rounded-md border border-[var(--c-border)] bg-[var(--c-surface-muted)] p-0.5">
-          {TIMELINE_FILTERS.map((option) => {
+          {timelineFilters.map((option) => {
             const active = filter === option.id;
             return (
               <button
@@ -153,7 +169,13 @@ export function TraceTimelineSection() {
           <span>{formatDuration(totalMs * 0.25)}</span>
           <span>{formatDuration(totalMs * 0.5)}</span>
           <span>{formatDuration(totalMs * 0.75)}</span>
-          <span>{formatDuration(totalMs)}</span>
+          {boundedByActivity ? (
+            <span title="No end time recorded. The range ends at the last recorded span or event.">
+              {`${formatDuration(totalMs)} · last activity`}
+            </span>
+          ) : (
+            <span>{formatDuration(totalMs)}</span>
+          )}
         </div>
       </div>
 

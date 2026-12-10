@@ -1,6 +1,7 @@
 package darklaunch
 
 import (
+	"errors"
 	"os"
 	"time"
 
@@ -313,7 +314,7 @@ func runDemoLikeWorkflow(ctx workflow.Context, cancelReturnsCancelled bool) erro
 
 	var activityOutput ActivityOutput
 	if err := ctx.Activity("compose-greeting", DemoActivityType, ActivityInput{Name: input.Name}, &activityOutput); err != nil {
-		return err
+		return waitOutcome(err, cancelReturnsCancelled)
 	}
 
 	if err := ctx.SetCustomStatus(map[string]string{"phase": "timer"}); err != nil {
@@ -323,7 +324,7 @@ func runDemoLikeWorkflow(ctx workflow.Context, cancelReturnsCancelled bool) erro
 		return cancelOutcome(cancelReturnsCancelled)
 	}
 	if err := ctx.SleepUntil("demo-timer", timerDeadline(input)); err != nil {
-		return err
+		return waitOutcome(err, cancelReturnsCancelled)
 	}
 
 	if err := ctx.SetCustomStatus(map[string]string{"phase": "signal"}); err != nil {
@@ -335,7 +336,7 @@ func runDemoLikeWorkflow(ctx workflow.Context, cancelReturnsCancelled bool) erro
 
 	var signal SignalPayload
 	if err := ctx.ReceiveSignal("approval", &signal); err != nil {
-		return err
+		return waitOutcome(err, cancelReturnsCancelled)
 	}
 
 	result := WorkflowResult{
@@ -349,6 +350,14 @@ func runDemoLikeWorkflow(ctx workflow.Context, cancelReturnsCancelled bool) erro
 		return err
 	}
 	return nil
+}
+
+// waitOutcome ends the run as cancelOutcome does when a cancel request ended the wait.
+func waitOutcome(err error, cancelReturnsCancelled bool) error {
+	if errors.Is(err, workflow.ErrCancelled) {
+		return cancelOutcome(cancelReturnsCancelled)
+	}
+	return err
 }
 
 func cancelOutcome(cancelReturnsCancelled bool) error {

@@ -6,11 +6,10 @@ import (
 	"github.com/continua-ai/continua/internal/api/middleware"
 )
 
-// GetAuthConfig returns the runtime Auth0 bootstrap configuration for the web debugger.
+// GetAuthConfig tells the web debugger which credential-free access modes this
+// connection may use: the public demo and loopback local single-user mode.
 func (s *Server) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
-	response := AuthConfig{
-		Enabled: s.auth0Config.Enabled,
-	}
+	var response AuthConfig
 
 	// Only ever advertise the credential-free bypass to a caller that could
 	// actually use it. A remote client must not learn the mode exists.
@@ -19,17 +18,8 @@ func (s *Server) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.publicDemoConfig.Enabled {
-		response.Enabled = false
 		response.PublicDemoEnabled = boolValuePtr(true)
 		response.PublicDemoLabel = &s.publicDemoConfig.Label
-		writeJSON(w, http.StatusOK, response)
-		return
-	}
-
-	if s.auth0Config.Enabled {
-		response.Domain = &s.auth0Config.Domain
-		response.ClientId = &s.auth0Config.ClientID
-		response.Audience = &s.auth0Config.Audience
 	}
 
 	writeJSON(w, http.StatusOK, response)

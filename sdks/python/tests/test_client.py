@@ -1,7 +1,10 @@
 """Tests for the Continua client."""
 
+import json
+import logging
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 
@@ -238,3 +241,127 @@ def test_wait_for_batch_not_found_is_clear():
             client.wait_for_batch("batch-1", timeout=1, poll_interval=0.01)
 
         client._batch.shutdown()
+
+
+_SERVER_BODY_LIMIT = 5 * 1024 * 1024  # internal/api/server.go MaxBodySize
+
+
+def _ingest_response(status_code: int, body: dict | None = None) -> httpx.Response:
+    return httpx.Response(
+        status_code,
+        json=body or {},
+        request=httpx.Request("POST", "http://localhost:8080/v1/ingest"),
+    )
+
+
+def _encoded_size(payload: dict) -> int:
+    return len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+@pytest.fixture
+def sync_client():
+    with patch("continua.client.httpx.Client") as mock_client_class:
+        mock_client = MagicMock()
+        mock_client_class.return_value = mock_client
+
+        from continua import Continua
+
+        Continua._instance = None
+        client = Continua(api_key="test-key", ingest_mode="sync")
+        yield client, mock_client
+        client._batch.shutdown()
+
+
+def _sent_items(mock_client: MagicMock, kind: str) -> list[dict]:
+    return [
+        item
+        for call in mock_client.post.call_args_list
+        for item in call.kwargs["json"].get(kind, [])
+    ]
+
+
+def test_flush_splits_a_batch_over_the_server_body_limit(sync_client):
+    client, mock_client = sync_client
+    mock_client.post.return_value = _ingest_response(200)
+    big_output = "x" * (2 * 1024 * 1024)
+    spans = [
+        {"trace_id": "t1", "span_id": f"s{i}", "name": "tool", "output": big_output}
+        for i in range(3)
+    ]
+
+    client.ingest(traces=[{"trace_id": "t1", "name": "small"}], spans=spans, flush=True)
+
+    payloads = [call.kwargs["json"] for call in mock_client.post.call_args_list]
+    assert len(payloads) > 1
+    assert all(_encoded_size(payload) < _SERVER_BODY_LIMIT for payload in payloads)
+    assert len({payload["batch_key"] for payload in payloads}) == len(payloads)
+    # Traces go first so every later request can reference them.
+    assert payloads[0]["traces"] == [{"trace_id": "t1", "name": "small"}]
+    assert [span["span_id"] for span in _sent_items(mock_client, "spans")] == ["s0", "s1", "s2"]
+
+
+def test_payload_too_large_response_splits_and_retries(sync_client):
+    client, mock_client = sync_client
+    accepted: list[str] = []
+
+    def respond(path, **kwargs):
+        items = [
+            item.get("span_id", item["trace_id"])
+            for kind in ("traces", "spans", "events")
+            for item in kwargs["json"].get(kind, [])
+        ]
+        if len(items) > 1:
+            return _ingest_response(413, {"error": "batch exceeds 5MB limit"})
+        accepted.extend(items)
+        return _ingest_response(200)
+
+    mock_client.post.side_effect = respond
+    client.ingest(
+        traces=[{"trace_id": "t1", "name": "small"}],
+        spans=[{"trace_id": "t1", "span_id": f"s{i}", "name": "tool"} for i in range(2)],
+        flush=True,
+    )
+
+    assert accepted == ["t1", "s0", "s1"]
+
+
+def test_single_item_over_the_body_limit_is_sent_with_a_cut_payload(sync_client):
+    client, mock_client = sync_client
+    mock_client.post.return_value = _ingest_response(200)
+    huge = {"content": "y" * (6 * 1024 * 1024)}
+
+    client.ingest(
+        traces=[{"trace_id": "t1", "name": "small"}],
+        spans=[{"trace_id": "t1", "span_id": "big", "name": "tool", "input": "q", "output": huge}],
+        flush=True,
+    )
+
+    payloads = [call.kwargs["json"] for call in mock_client.post.call_args_list]
+    assert all(_encoded_size(payload) < _SERVER_BODY_LIMIT for payload in payloads)
+    assert _sent_items(mock_client, "traces") == [{"trace_id": "t1", "name": "small"}]
+    [span] = _sent_items(mock_client, "spans")
+    assert span["input"] == "q"
+    # Longer than the server's 64 KiB payload limit, so the server still flags it truncated.
+    assert span["output"].startswith('{"content":"yyy')
+    assert 64 * 1024 < len(span["output"].encode()) <= 128 * 1024
+    assert huge == {"content": "y" * (6 * 1024 * 1024)}, "the caller's object is not mutated"
+
+
+def test_rejected_batch_is_logged_with_what_was_dropped(sync_client, caplog):
+    client, mock_client = sync_client
+    mock_client.post.return_value = _ingest_response(
+        400,
+        {"code": "validation_error", "message": "validation failed: unknown trace reference: t9"},
+    )
+
+    with caplog.at_level(logging.ERROR, logger="continua"):
+        client.ingest(
+            spans=[{"trace_id": "t9", "span_id": "s1", "name": "orphan"}],
+            events=[{"trace_id": "t9", "span_id": "s1", "event_type": "log"}],
+            flush=True,
+        )
+
+    [record] = caplog.records
+    assert record.levelno == logging.ERROR
+    assert "dropped 0 traces, 1 spans, 1 events" in record.getMessage()
+    assert "unknown trace reference: t9" in record.getMessage()

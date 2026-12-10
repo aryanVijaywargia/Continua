@@ -268,3 +268,41 @@ func TestReplayGetVersionRecordedBelowMinSupportedFailsControlled(t *testing.T) 
 		t.Fatalf("expected failure code %q, got %q (%q)", "version_unsupported", decision.FailureCode, decision.FailureMessage)
 	}
 }
+
+// A marker above maxSupported comes from newer code, as after a rollback. The run must not
+// run a branch the code does not know, and must not fail for good either: newer code can
+// still finish it, so it quarantines (#397).
+func TestReplayGetVersionRecordedAboveMaxSupportedQuarantines(t *testing.T) {
+	definition := publicworkflow.Definition{
+		Name:    "version-demo",
+		Version: "v1",
+		Run: func(ctx publicworkflow.Context) error {
+			version := ctx.GetVersion(versionDemoChangeID, 1, 1)
+			return ctx.SetResult(map[string]int{"version": version})
+		},
+	}
+
+	rows := append(versionStartedHistory(t), historyRow(
+		t,
+		2,
+		enginehistory.EventWorkflowVersionMarker,
+		enginehistory.WorkflowVersionMarkerPayload{
+			ChangeID: versionDemoChangeID,
+			Version:  2,
+		},
+	))
+
+	decision, err := replayDefinition(definition, rows, nil, nil)
+	if err != nil {
+		t.Fatalf("replayDefinition() error = %v", err)
+	}
+	if decision.Kind != decisionQuarantined {
+		t.Fatalf("expected quarantine when recorded version is above maxSupported, got %+v", decision)
+	}
+	if decision.FailureCode != "version_unsupported" {
+		t.Fatalf("expected failure code %q, got %q (%q)", "version_unsupported", decision.FailureCode, decision.FailureMessage)
+	}
+	if len(decision.Events) != 0 {
+		t.Fatalf("expected quarantine to append no history, got %+v", decision.Events)
+	}
+}

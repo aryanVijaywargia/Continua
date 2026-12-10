@@ -163,6 +163,33 @@ func TestListSessionsFiltered_SearchMatchesSessionID(t *testing.T) {
 	assert.Equal(t, matching.ID, result.Sessions[0].ID)
 }
 
+// LIKE wildcards in the query match only themselves (#381).
+func TestListSessionsFiltered_SearchWildcardsMatchLiterally(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	q := s.Queries()
+
+	projectID := testutil.CreateTestProject(t, ctx, q)
+	base := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+
+	literal := createSessionAt(t, ctx, s, projectID, "sess_1", "50% done", "", base)
+	_ = createSessionAt(t, ctx, s, projectID, "sessx1", "500 done", "", base.Add(time.Hour))
+
+	for _, query := range []string{"_", "%", "sess_1", "50%"} {
+		t.Run(query, func(t *testing.T) {
+			result, err := s.ListSessionsFiltered(ctx, store.SessionFilter{
+				Scope: store.BoundScope(projectID),
+				Query: query,
+				Limit: 10,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), result.Total)
+			assert.Equal(t, []uuid.UUID{literal.ID}, sessionIDs(result.Sessions))
+		})
+	}
+}
+
 func TestListSessionsFiltered_ProjectScopingAndStablePagination(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()

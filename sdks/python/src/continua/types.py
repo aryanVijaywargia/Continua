@@ -12,10 +12,6 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 
 class AuthConfig(BaseModel):
-    enabled: bool
-    domain: str | None = None
-    client_id: str | None = None
-    audience: str | None = None
     public_demo_enabled: bool | None = Field(
         None,
         description="Whether the deployment exposes a public read-only demo console.",
@@ -45,7 +41,7 @@ class Project(BaseModel):
 class ProjectList(BaseModel):
     authenticated_project_id: UUID | None = Field(
         None,
-        description="Project bound to the current API key when the request is API-key authenticated. Omitted for operator or unauthenticated bootstrap requests.",
+        description="Project bound to the current API key when the request is API-key authenticated. Omitted for local single-user or unauthenticated bootstrap requests.",
     )
     projects: list[Project]
 
@@ -444,6 +440,12 @@ class Status2(Enum):
 
 
 class Span(BaseModel):
+    """
+    A span without its payloads. has_input and has_output tell whether a
+    payload is stored; getSpanPayload returns the payloads.
+
+    """
+
     id: UUID
     trace_id: UUID
     span_id: str = Field(
@@ -465,14 +467,23 @@ class Span(BaseModel):
     error_message: str | None = None
     model: str | None = None
     provider: str | None = None
-    input: Any | None = Field(None, description="Span input payload (any valid JSON)")
+    has_input: bool = Field(
+        ..., description="True when the span has a stored input payload"
+    )
     input_truncated: bool | None = None
     input_original_size_bytes: int | None = None
     input_truncation_reason: str | None = None
-    output: Any | None = Field(None, description="Span output payload (any valid JSON)")
+    has_output: bool = Field(
+        ..., description="True when the span has a stored output payload"
+    )
     output_truncated: bool | None = None
     output_original_size_bytes: int | None = None
     output_truncation_reason: str | None = None
+
+
+class SpanPayload(BaseModel):
+    input: Any | None = Field(None, description="Span input payload (any valid JSON)")
+    output: Any | None = Field(None, description="Span output payload (any valid JSON)")
     metadata: dict[str, Any] | None = None
 
 
@@ -649,27 +660,15 @@ class Status6(Enum):
     failed = "failed"
 
 
-class IngestTraceInput(BaseModel):
-    trace_id: str = Field(..., description="External trace identifier")
-    session_id: str | None = Field(
-        None,
-        description="External session key. The server resolves/creates the internal session UUID from this value.",
-    )
+class IngestSessionContext(BaseModel):
+    """
+    Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
+
+    """
+
     name: str | None = None
     user_id: str | None = None
-    tags: list[str] | None = None
-    environment: str | None = None
-    release: str | None = None
     metadata: dict[str, Any] | None = None
-    input: Any | None = Field(
-        None, description="Trace input data (any JSON-serializable value)"
-    )
-    output: Any | None = Field(
-        None, description="Trace output data (any JSON-serializable value)"
-    )
-    status: Status6 | None = Status6.running
-    start_time: AwareDatetime | None = None
-    end_time: AwareDatetime | None = None
 
 
 class Type1(Enum):
@@ -867,7 +866,10 @@ class IngestResponse(BaseModel):
     span_count: int | None = None
     event_count: int | None = None
     accepted_count: int | None = None
-    rejected_count: int | None = None
+    rejected_count: int | None = Field(
+        None,
+        description="Always 0. A batch is stored or rejected as a whole, and a rejected batch fails the request with `400`.",
+    )
     errors: list[str] | None = None
 
 
@@ -1040,14 +1042,28 @@ class SemanticDiffGroup(BaseModel):
     candidate_event: CompareSemanticSummary | None
 
 
-class IngestRequest(BaseModel):
-    batch_key: str = Field(
-        ...,
-        description="Unique identifier for idempotency. Same batch_key returns success without reprocessing.",
+class IngestTraceInput(BaseModel):
+    trace_id: str = Field(..., description="External trace identifier")
+    session_id: str | None = Field(
+        None,
+        description="External session key. The server resolves/creates the internal session UUID from this value.",
     )
-    traces: list[IngestTraceInput] | None = None
-    spans: list[IngestSpanInput] | None = None
-    events: list[IngestEventInput] | None = None
+    session: IngestSessionContext | None = None
+    name: str | None = None
+    user_id: str | None = None
+    tags: list[str] | None = None
+    environment: str | None = None
+    release: str | None = None
+    metadata: dict[str, Any] | None = None
+    input: Any | None = Field(
+        None, description="Trace input data (any JSON-serializable value)"
+    )
+    output: Any | None = Field(
+        None, description="Trace output data (any JSON-serializable value)"
+    )
+    status: Status6 | None = Status6.running
+    start_time: AwareDatetime | None = None
+    end_time: AwareDatetime | None = None
 
 
 class SessionNarrativeResponse(BaseModel):
@@ -1064,6 +1080,16 @@ class SpanDiffRow(BaseModel):
     candidate_span: CompareSpanSummary | None
     semantic_groups: list[SemanticDiffGroup]
     depth: int
+
+
+class IngestRequest(BaseModel):
+    batch_key: str = Field(
+        ...,
+        description="Unique identifier for idempotency. Same batch_key returns success without reprocessing.",
+    )
+    traces: list[IngestTraceInput] | None = None
+    spans: list[IngestSpanInput] | None = None
+    events: list[IngestEventInput] | None = None
 
 
 class SessionCompareResponse(BaseModel):

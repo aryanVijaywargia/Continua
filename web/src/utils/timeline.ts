@@ -18,13 +18,27 @@ export function mergeTimelineEvents(
   const merged = new Map<string, TimelineEvent>();
 
   for (const event of existing) {
-    merged.set(event.id, event);
+    merged.set(timelineMergeKey(event), event);
   }
   for (const event of incoming) {
-    merged.set(event.id, event);
+    merged.set(timelineMergeKey(event), event);
   }
 
   return Array.from(merged.values()).sort(compareTimelineEvents);
+}
+
+/**
+ * A span has one terminal state, so a later span_completed or span_failed event replaces
+ * the one already shown, for example when a completed span is marked failed.
+ */
+function timelineMergeKey(event: TimelineEvent): string {
+  if (
+    event.source === 'synthetic' &&
+    (event.event_type === 'span_completed' || event.event_type === 'span_failed')
+  ) {
+    return `${event.span_id}:terminal`;
+  }
+  return event.id;
 }
 
 export function compareTimelineEvents(a: TimelineEvent, b: TimelineEvent): number {

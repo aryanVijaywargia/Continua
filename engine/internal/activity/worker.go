@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,17 +20,37 @@ import (
 	publicworkflow "github.com/continua-ai/continua/engine/pkg/workflow"
 )
 
+// maxLostLeaseReruns is how many times a task may run past its attempt budget.
+// Those extra claims re-run an attempt whose lease expired, usually because its
+// worker crashed, so an activity still runs at least once across a crash. The
+// bound stops a handler that kills its process from crash-looping every worker.
+const maxLostLeaseReruns = 2
+
+var (
+	errHandlerPanic        = errors.New("activity handler panicked")
+	errInvalidOutput       = errors.New("activity handler returned output that is not valid JSON")
+	errStartToCloseTimeout = errors.New("activity start-to-close timeout exceeded")
+)
+
 type Worker struct {
 	store            *store.Store
 	registry         *Registry
 	activityLeaseTTL time.Duration
 	logger           *slog.Logger
 	retryWaker       func(time.Duration)
+	runWaker         func()
 }
 
 // WithRetryWaker schedules an activity poll when a local retry becomes available.
 func (w *Worker) WithRetryWaker(waker func(time.Duration)) *Worker {
 	w.retryWaker = waker
+	return w
+}
+
+// WithRunWaker schedules a workflow poll after a task outcome makes its run ready,
+// so the run does not depend only on the NOTIFY that the commit sends.
+func (w *Worker) WithRunWaker(waker func()) *Worker {
+	w.runWaker = waker
 	return w
 }
 
@@ -44,16 +66,98 @@ func NewWorker(engineStore *store.Store, registry *Registry, activityLeaseTTL ti
 	}
 }
 
-func (w *Worker) PollOnce(ctx context.Context, workerID string) error {
-	task, err := w.store.ClaimNextActivityTask(ctx, workerID, w.activityLeaseTTL)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			w.store.Metrics().IncClaim("activity_task", "empty")
-			return nil
+// PollOnce claims and runs at most one activity task and reports whether it claimed one.
+func (w *Worker) PollOnce(ctx context.Context, workerID string) (bool, error) {
+	task, claimed, err := w.claim(ctx, workerID)
+	if err != nil || !claimed {
+		return false, err
+	}
+	return true, w.run(ctx, &task, workerID)
+}
+
+// Pool runs claimed activity tasks on their own goroutines, at most size at
+// once, so one slow handler does not hold up the other tasks.
+type Pool struct {
+	worker  *Worker
+	workCtx context.Context
+	slots   chan struct{}
+	running sync.WaitGroup
+}
+
+// NewPool returns a pool that claims w's tasks and runs them under workCtx.
+// size must be positive.
+func NewPool(workCtx context.Context, w *Worker, size int32) *Pool {
+	return &Pool{worker: w, workCtx: workCtx, slots: make(chan struct{}, size)}
+}
+
+// PollOnce waits for a free slot, then claims at most one task and starts it on
+// its own goroutine. It reports whether it claimed a task. ctx ends the wait and
+// stops new claims; a started task runs under the pool's work context.
+func (p *Pool) PollOnce(ctx context.Context, workerID string) (bool, error) {
+	select {
+	case p.slots <- struct{}{}:
+	case <-ctx.Done():
+		return false, nil
+	}
+	var (
+		task    enginedb.EngineActivityTask
+		claimed bool
+		err     error
+	)
+	if ctx.Err() == nil {
+		task, claimed, err = p.worker.claim(p.workCtx, workerID)
+	}
+	if err != nil || !claimed {
+		<-p.slots
+		return false, err
+	}
+
+	p.running.Add(1)
+	go func() {
+		defer p.running.Done()
+		defer func() { <-p.slots }()
+		// After the shutdown grace the outcome cannot be recorded; the runtime
+		// releases the claim instead.
+		if err := p.worker.run(p.workCtx, &task, workerID); err != nil && p.workCtx.Err() == nil {
+			p.worker.logger.Error("activity worker could not record the task outcome",
+				"worker", "activity",
+				"worker_id", workerID,
+				"project_id", task.ProjectID,
+				"run_id", task.RunID,
+				"task_id", task.ID,
+				"event", "task_outcome_failed",
+				"err", err,
+			)
 		}
-		return err
+	}()
+	return true, nil
+}
+
+// Wait blocks until every task the pool started has finished.
+func (p *Pool) Wait() {
+	p.running.Wait()
+}
+
+func (w *Worker) claim(ctx context.Context, workerID string) (enginedb.EngineActivityTask, bool, error) {
+	task, err := w.store.ClaimNextActivityTask(ctx, workerID, w.activityLeaseTTL)
+	if errors.Is(err, store.ErrNotFound) {
+		w.store.Metrics().IncClaim("activity_task", "empty")
+		return task, false, nil
+	}
+	if err != nil {
+		return task, false, err
 	}
 	w.store.Metrics().IncClaim("activity_task", "claimed")
+	return task, true, nil
+}
+
+// run executes a claimed task's handler and records the attempt's outcome.
+func (w *Worker) run(ctx context.Context, task *enginedb.EngineActivityTask, workerID string) error {
+	if task.AttemptCount > task.MaxAttempts+maxLostLeaseReruns {
+		code := "activity_lease_expired"
+		message := fmt.Sprintf("activity task was claimed %d times for %d attempts; its lease kept expiring", task.AttemptCount, task.MaxAttempts)
+		return w.failTask(ctx, task.ID, task.RunID, workerID, &code, &message)
+	}
 
 	handler, ok := w.registry.Get(task.ActivityType)
 	if !ok {
@@ -62,12 +166,15 @@ func (w *Worker) PollOnce(ctx context.Context, workerID string) error {
 		return w.failTask(ctx, task.ID, task.RunID, workerID, &code, &message)
 	}
 
-	output, handlerErr := w.runHandlerWithHeartbeat(ctx, handler, &task, workerID)
+	output, handlerErr := w.runHandlerWithHeartbeat(ctx, handler, task, workerID)
+	if handlerErr == nil && len(output) > 0 && !json.Valid(output) {
+		handlerErr = errInvalidOutput
+	}
 	if handlerErr != nil {
-		if w.shouldRetryTask(&task, handlerErr) {
-			return w.retryTask(ctx, &task, workerID, handlerErr)
+		if w.shouldRetryTask(task, handlerErr) {
+			return w.retryTask(ctx, task, workerID, handlerErr)
 		}
-		code := "activity_failed"
+		code := activityErrorCode(handlerErr)
 		message := handlerErr.Error()
 		return w.failTask(ctx, task.ID, task.RunID, workerID, &code, &message)
 	}
@@ -78,6 +185,11 @@ func (w *Worker) PollOnce(ctx context.Context, workerID string) error {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Lock the run before the task, as an activation or a terminate does when it cancels
+	// the run's open tasks; holding the task while waiting for the run deadlocks (#352).
+	if _, err := tx.GetRunForUpdate(ctx, task.RunID); err != nil {
+		return err
+	}
 	_, err = tx.CompleteActivityTask(ctx, task.ID, workerID, output)
 	if err != nil {
 		if errors.Is(err, store.ErrStaleClaim) {
@@ -107,6 +219,7 @@ func (w *Worker) PollOnce(ctx context.Context, workerID string) error {
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	w.wakeRun(wake.Applied)
 	w.store.Metrics().IncActivityAttempt("completed")
 	return nil
 }
@@ -124,9 +237,30 @@ func (w *Worker) runHandlerWithHeartbeat(
 ) (json.RawMessage, error) {
 	handlerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if task.StartToCloseTimeoutMs != nil {
+		timeout := time.Duration(*task.StartToCloseTimeoutMs) * time.Millisecond
+		var cancelTimeout context.CancelFunc
+		handlerCtx, cancelTimeout = context.WithTimeoutCause(handlerCtx, timeout, fmt.Errorf("%w after %s", errStartToCloseTimeout, timeout))
+		defer cancelTimeout()
+	}
 
 	results := make(chan handlerResult, 1)
 	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				w.logger.Error("activity handler panicked",
+					"worker", "activity",
+					"worker_id", workerID,
+					"project_id", task.ProjectID,
+					"run_id", task.RunID,
+					"task_id", task.ID,
+					"event", "handler_panic",
+					"panic", recovered,
+					"stack", string(debug.Stack()),
+				)
+				results <- handlerResult{err: fmt.Errorf("%w: %v", errHandlerPanic, recovered)}
+			}
+		}()
 		output, err := handler(handlerCtx, task.Input)
 		results <- handlerResult{output: output, err: err}
 	}()
@@ -142,17 +276,21 @@ func (w *Worker) runHandlerWithHeartbeat(
 	ticker := time.NewTicker(heartbeatInterval)
 	defer ticker.Stop()
 	heartbeatC := ticker.C
-	ctxDone := ctx.Done()
+	handlerDone := handlerCtx.Done()
 
 	for {
 		select {
 		case result := <-results:
+			if cause := context.Cause(handlerCtx); errors.Is(cause, errStartToCloseTimeout) {
+				return nil, cause
+			}
 			return result.output, result.err
-		case <-ctxDone:
-			cancel()
+		case <-handlerDone:
+			// Shutdown, a lost lease, or the start-to-close timeout cancelled the
+			// handler. Stop heartbeating and wait for it to return.
 			ticker.Stop()
 			heartbeatC = nil
-			ctxDone = nil
+			handlerDone = nil
 		case <-heartbeatC:
 			heartbeatCtx, heartbeatCancel := context.WithTimeout(ctx, heartbeatTimeout)
 			_, err := w.store.HeartbeatLocalActivityTask(heartbeatCtx, task.ID, workerID)
@@ -271,6 +409,12 @@ func (w *Worker) retryTask(
 	return nil
 }
 
+func (w *Worker) wakeRun(applied bool) {
+	if applied && w.runWaker != nil {
+		w.runWaker()
+	}
+}
+
 func (w *Worker) shouldRetryTask(task *enginedb.EngineActivityTask, handlerErr error) bool {
 	if task == nil || handlerErr == nil {
 		return false
@@ -290,10 +434,18 @@ func nextHistorySequence(ctx context.Context, tx *store.Tx, runID uuid.UUID) (in
 }
 
 func activityErrorCode(err error) string {
-	if err == nil {
+	switch {
+	case err == nil:
 		return ""
+	case errors.Is(err, errHandlerPanic):
+		return "activity_panic"
+	case errors.Is(err, errInvalidOutput):
+		return "activity_invalid_output"
+	case errors.Is(err, errStartToCloseTimeout):
+		return "activity_timeout"
+	default:
+		return "activity_failed"
 	}
-	return "activity_failed"
 }
 
 func computeRetryDelayMS(task *enginedb.EngineActivityTask) (int64, error) {
@@ -326,6 +478,10 @@ func (w *Worker) failTask(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Run before task, as in PollOnce.
+	if _, err := tx.GetRunForUpdate(ctx, runID); err != nil {
+		return err
+	}
 	_, err = tx.FailActivityTask(ctx, taskID, workerID, errorCode, errorMessage)
 	if err != nil {
 		if errors.Is(err, store.ErrStaleClaim) {
@@ -354,6 +510,7 @@ func (w *Worker) failTask(
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	w.wakeRun(wake.Applied)
 	w.store.Metrics().IncActivityAttempt("failed")
 	return nil
 }

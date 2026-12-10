@@ -67,6 +67,9 @@ type Options struct {
 	DBHealthCheckPeriod time.Duration
 	// ProjectorBatchSize bounds rows projected per poll; non-positive values use the engine default.
 	ProjectorBatchSize int32
+	// ActivityConcurrency bounds how many local activity handlers run at once;
+	// non-positive values use the engine default (5).
+	ActivityConcurrency int32
 	// MaxChildDepth and MaxContinuationFollowDepth bound child workflow traversal;
 	// non-positive values use the engine defaults.
 	MaxChildDepth              int32
@@ -260,13 +263,26 @@ func (r *Runtime) Run(ctx context.Context) error {
 	}()
 
 	workflowIteration := withIterationContext(workCtx, trackIterations(tracker, "workflow", observeIterations(recorder, "workflow", workflowWorker.PollOnce)))
-	activityIteration := withIterationContext(workCtx, trackIterations(tracker, "activity", observeIterations(recorder, "activity", activityWorker.PollOnce)))
+	// The pool stops claiming when the loop context ends at shutdown, and runs
+	// handlers under workCtx, so in-flight tasks still get the shutdown grace.
+	activityPool := activity.NewPool(workCtx, activityWorker, cfg.Runtime.ActivityConcurrency)
+	activityIteration := trackIterations(tracker, "activity", observeIterations(recorder, "activity", activityPool.PollOnce))
 	if cfg.Runtime.NotifyEnabled {
 		listener := enginenotify.NewListener(pool, logger)
+		// A local activity outcome wakes the workflow loop directly, so a lost
+		// run NOTIFY does not stall the run for a full fallback interval.
+		runReadyWake := make(chan struct{}, 1)
+		activityWorker.WithRunWaker(func() {
+			select {
+			case runReadyWake <- struct{}{}:
+			default:
+			}
+		})
 		workflowWake := mergeWakeChannels(
 			groupCtx,
 			listener.Subscribe(publicnotify.ChannelRuns),
 			listener.Subscribe(publicnotify.ChannelInbox),
+			runReadyWake,
 		)
 		activityRetryWake := make(chan struct{}, 64)
 		activityWake := mergeWakeChannels(
@@ -287,6 +303,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		group.Go(func() error {
 			return engineworker.RunLoopWithWake(
 				groupCtx,
+				logger,
 				cfg.Runtime.WorkflowPollInterval,
 				cfg.Runtime.NotifyFallbackInterval,
 				listener.Healthy,
@@ -298,6 +315,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		group.Go(func() error {
 			return engineworker.RunLoopWithWake(
 				groupCtx,
+				logger,
 				cfg.Runtime.ActivityPollInterval,
 				cfg.Runtime.NotifyFallbackInterval,
 				listener.Healthy,
@@ -310,6 +328,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		group.Go(func() error {
 			return engineworker.RunLoop(
 				groupCtx,
+				logger,
 				cfg.Runtime.WorkflowPollInterval,
 				workflowWorkerID,
 				workflowIteration,
@@ -318,6 +337,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		group.Go(func() error {
 			return engineworker.RunLoop(
 				groupCtx,
+				logger,
 				cfg.Runtime.ActivityPollInterval,
 				activityWorkerID,
 				activityIteration,
@@ -328,9 +348,10 @@ func (r *Runtime) Run(ctx context.Context) error {
 		group.Go(func() error {
 			return engineworker.RunLoop(
 				groupCtx,
+				logger,
 				cfg.Runtime.MetricsSampleInterval,
 				"metrics:"+runtimeID,
-				trackIterations(tracker, "metrics", observeIterations(recorder, "metrics", maintenanceWorker.PollMetricsOnce)),
+				trackIterations(tracker, "metrics", observeIterations(recorder, "metrics", engineworker.Idle(maintenanceWorker.PollMetricsOnce))),
 			)
 		})
 	}
@@ -338,36 +359,40 @@ func (r *Runtime) Run(ctx context.Context) error {
 		group.Go(func() error {
 			return engineworker.RunLoop(
 				groupCtx,
+				logger,
 				cfg.Runtime.MaintenancePollInterval,
 				"retention:"+runtimeID,
-				observeIterations(recorder, "retention", retentionWorker.PollOnce),
+				observeIterations(recorder, "retention", engineworker.Idle(retentionWorker.PollOnce)),
 			)
 		})
 	}
 	group.Go(func() error {
 		return engineworker.RunLoop(
 			groupCtx,
+			logger,
 			cfg.Runtime.MaintenancePollInterval,
 			"maintenance:"+runtimeID,
-			trackIterations(tracker, "maintenance", observeIterations(recorder, "maintenance", maintenanceWorker.PollOnce)),
+			trackIterations(tracker, "maintenance", observeIterations(recorder, "maintenance", engineworker.Idle(maintenanceWorker.PollOnce))),
 		)
 	})
 	group.Go(func() error {
 		return engineworker.RunLoop(
 			groupCtx,
+			logger,
 			cfg.Runtime.MaintenancePollInterval,
 			"catalog-heartbeat:"+runtimeID,
-			trackIterations(tracker, "catalog-heartbeat", observeIterations(recorder, "catalog-heartbeat", func(ctx context.Context, _ string) error {
+			trackIterations(tracker, "catalog-heartbeat", observeIterations(recorder, "catalog-heartbeat", engineworker.Idle(func(ctx context.Context, _ string) error {
 				return catalog.HeartbeatStoreDefinitions(ctx, store, r.definitions.List())
-			})),
+			}))),
 		)
 	})
 	group.Go(func() error {
 		return engineworker.RunLoop(
 			groupCtx,
+			logger,
 			cfg.Runtime.WorkflowPollInterval,
 			"projector:"+runtimeID,
-			trackIterations(tracker, "projector", observeIterations(recorder, "projector", projectorWorker.PollOnce)),
+			trackIterations(tracker, "projector", observeIterations(recorder, "projector", engineworker.Idle(projectorWorker.PollOnce))),
 		)
 	})
 	var serverGroup errgroup.Group
@@ -431,6 +456,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		}
 	}
 
+	activityPool.Wait()
 	releaseWorkerClaims(ctx, store, logger, activityWorkerID, workflowWorkerID)
 	shutdownRuntimeServer(ctx, metricsServer)
 	shutdownRuntimeServer(ctx, httpServer)
@@ -488,7 +514,7 @@ func observeIterations(
 	worker string,
 	fn engineworker.IterationFunc,
 ) engineworker.IterationFunc {
-	return func(ctx context.Context, workerID string) (err error) {
+	return func(ctx context.Context, workerID string) (claimed bool, err error) {
 		startedAt := time.Now()
 		defer func() {
 			recorder.ObserveWorkerIteration(worker, time.Since(startedAt))
@@ -501,15 +527,15 @@ func observeIterations(
 }
 
 func trackIterations(tracker *health.Tracker, worker string, fn engineworker.IterationFunc) engineworker.IterationFunc {
-	return func(ctx context.Context, workerID string) error {
-		err := fn(ctx, workerID)
+	return func(ctx context.Context, workerID string) (bool, error) {
+		claimed, err := fn(ctx, workerID)
 		tracker.MarkIteration(worker)
-		return err
+		return claimed, err
 	}
 }
 
 func withIterationContext(ctx context.Context, fn engineworker.IterationFunc) engineworker.IterationFunc {
-	return func(_ context.Context, workerID string) error {
+	return func(_ context.Context, workerID string) (bool, error) {
 		return fn(ctx, workerID)
 	}
 }
@@ -558,30 +584,26 @@ func workerStaleAfter(pollInterval time.Duration) time.Duration {
 	return staleAfter
 }
 
-func mergeWakeChannels(ctx context.Context, first, second <-chan struct{}) <-chan struct{} {
+func mergeWakeChannels(ctx context.Context, inputs ...<-chan struct{}) <-chan struct{} {
 	merged := make(chan struct{}, 1)
-	go func() {
-		for first != nil || second != nil {
-			select {
-			case <-ctx.Done():
-				return
-			case _, ok := <-first:
-				if !ok {
-					first = nil
-					continue
+	for _, input := range inputs {
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case _, ok := <-input:
+					if !ok {
+						return
+					}
 				}
-			case _, ok := <-second:
-				if !ok {
-					second = nil
-					continue
+				select {
+				case merged <- struct{}{}:
+				default:
 				}
 			}
-			select {
-			case merged <- struct{}{}:
-			default:
-			}
-		}
-	}()
+		}()
+	}
 	return merged
 }
 
@@ -623,6 +645,9 @@ func applyRuntimeOverrides(cfg *config.Config, opts *Options) {
 	}
 	if opts.ProjectorBatchSize > 0 {
 		cfg.Runtime.ProjectorBatchSize = opts.ProjectorBatchSize
+	}
+	if opts.ActivityConcurrency > 0 {
+		cfg.Runtime.ActivityConcurrency = opts.ActivityConcurrency
 	}
 	if opts.MaxChildDepth > 0 {
 		cfg.Runtime.MaxChildDepth = opts.MaxChildDepth

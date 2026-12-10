@@ -61,7 +61,7 @@ describe('buildSpanMetricSeries', () => {
       cost_usd: 0.02,
     });
 
-    const series = buildSpanMetricSeries([ok, failed], null);
+    const series = buildSpanMetricSeries([ok, failed], null, (span) => span.latency_ms ?? null);
     expect(series.latency).toEqual([100, 300]);
     expect(series.cumulativeTokens).toEqual([15, 40]);
     expect(series.cumulativeCost).toEqual([0.01, 0.03]);
@@ -77,7 +77,20 @@ describe('buildSpanMetricSeries', () => {
         { anchorMs: 100, cumulativeCostUsd: 0.2, incrementalCostUsd: 0.1 },
       ],
       totalCostUsd: 0.2,
-    });
+    }, () => null);
     expect(series.cumulativeCost).toEqual([0.1, 0.2]);
+  });
+
+  it('takes latency from the given measure and charts an unmeasured span as 0', () => {
+    const measured = createSpan();
+    const unmeasured = createSpan();
+    const latencies = new Map([[measured.span_id, 2000]]);
+
+    const series = buildSpanMetricSeries(
+      [measured, unmeasured],
+      null,
+      (span) => latencies.get(span.span_id) ?? null
+    );
+    expect(series.latency).toEqual([2000, 0]);
   });
 });

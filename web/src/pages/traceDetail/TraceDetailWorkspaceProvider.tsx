@@ -169,6 +169,10 @@ export function TraceDetailWorkspaceProvider({
     [setSpanParam]
   );
 
+  const clearSelection = useCallback(() => {
+    setSpanParam(null);
+  }, [setSpanParam]);
+
   const selectSpanAndShowDetails = useCallback(
     (spanId: string) => {
       setSpanParam(spanId);
@@ -198,6 +202,7 @@ export function TraceDetailWorkspaceProvider({
     traceStartedAt: trace.started_at,
     spans,
     events,
+    engineWait: trace.engine?.status === 'WAITING' ? trace.engine.wait_state : null,
     hasTimelineSnapshot,
   });
   const retrySafetyAnalysisRaw = useRetrySafetyAnalysis(spans, events);
@@ -260,6 +265,7 @@ export function TraceDetailWorkspaceProvider({
       collapseAll,
       setExact,
       selectSpan,
+      clearSelection,
       selectSpanAndShowDetails,
       buildCopyTraceUrl,
       exportTrace,
@@ -295,6 +301,7 @@ export function TraceDetailWorkspaceProvider({
       collapseAll,
       setExact,
       selectSpan,
+      clearSelection,
       selectSpanAndShowDetails,
       buildCopyTraceUrl,
       exportTrace,

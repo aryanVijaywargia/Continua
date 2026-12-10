@@ -1,6 +1,27 @@
 package projection
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
+	jsonraw "github.com/continua-ai/continua/engine/pkg/jsonraw"
+)
+
+// IsTerminalRunStatus reports whether an engine run has reached a state that
+// accepts no further control operations. continued_as_new is terminal for the
+// run that handed off, because its successor owns subsequent work.
+func IsTerminalRunStatus(status enginedb.EngineRunLifecycleStatus) bool {
+	switch status {
+	case enginedb.EngineRunLifecycleStatusCompleted,
+		enginedb.EngineRunLifecycleStatusFailed,
+		enginedb.EngineRunLifecycleStatusCancelled,
+		enginedb.EngineRunLifecycleStatusTerminated,
+		enginedb.EngineRunLifecycleStatusContinuedAsNew:
+		return true
+	default:
+		return false
+	}
+}
 
 func TerminalStatuses(runStatus string) (traceStatus, spanStatus string) {
 	switch runStatus {
@@ -24,7 +45,7 @@ func TerminalOutputPayload(
 	errorMessage *string,
 ) (json.RawMessage, error) {
 	if runStatus == "completed" {
-		return cloneRaw(result), nil
+		return jsonraw.Clone(result), nil
 	}
 	if runStatus == "continued_as_new" {
 		return nil, nil
@@ -34,13 +55,6 @@ func TerminalOutputPayload(
 		"error_message": derefString(errorMessage),
 		"status":        runStatus,
 	})
-}
-
-func cloneRaw(raw json.RawMessage) json.RawMessage {
-	if len(raw) == 0 {
-		return nil
-	}
-	return append(json.RawMessage(nil), raw...)
 }
 
 func derefString(value *string) string {

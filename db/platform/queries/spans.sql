@@ -1,6 +1,3 @@
--- name: GetSpan :one
-SELECT * FROM spans WHERE id = $1;
-
 -- name: GetSpanByExternalID :one
 SELECT * FROM spans WHERE trace_id = $1 AND span_id = $2;
 
@@ -10,16 +7,27 @@ WHERE trace_id = sqlc.arg(trace_id)
   AND (sqlc.narg(project_filter_id)::uuid IS NULL OR project_id = sqlc.narg(project_filter_id)::uuid)
 ORDER BY COALESCE(start_time, server_received_at) ASC, sequence NULLS LAST;
 
--- name: ListSpansSummaryByTrace :many
-SELECT id, project_id, trace_id, span_id, parent_span_id, name, type, status,
-       start_time, end_time, duration_ms, model, total_tokens, total_cost,
-       input_truncated, output_truncated, depth
+-- name: ListSpanSummariesByTrace :many
+-- Reads no payload column (input, output, thinking, metadata, search_vector),
+-- so the cost of a list read does not grow with payload size.
+SELECT
+    id, trace_id, span_id, parent_span_id, name, type, status, status_message,
+    start_time, end_time, duration_ms,
+    (input IS NOT NULL)::boolean AS has_input,
+    input_truncated, input_original_size_bytes, input_truncation_reason,
+    (output IS NOT NULL)::boolean AS has_output,
+    output_truncated, output_original_size_bytes, output_truncation_reason,
+    model, provider, prompt_tokens, completion_tokens, total_cost, created_at, updated_at
 FROM spans
-WHERE trace_id = $1
+WHERE trace_id = sqlc.arg(trace_id)
+  AND (sqlc.narg(project_filter_id)::uuid IS NULL OR project_id = sqlc.narg(project_filter_id)::uuid)
 ORDER BY COALESCE(start_time, server_received_at) ASC, sequence NULLS LAST;
 
--- name: CountSpansByTrace :one
-SELECT COUNT(*) FROM spans WHERE trace_id = $1;
+-- name: GetSpanPayload :one
+SELECT input, output, metadata FROM spans
+WHERE id = sqlc.arg(id)
+  AND trace_id = sqlc.arg(trace_id)
+  AND (sqlc.narg(project_filter_id)::uuid IS NULL OR project_id = sqlc.narg(project_filter_id)::uuid);
 
 -- name: CreateSpan :one
 INSERT INTO spans (
@@ -42,7 +50,9 @@ RETURNING *;
 
 -- name: UpsertSpan :one
 -- Upsert span with patch semantics: NULL values don't overwrite existing.
--- Status is protected: 'failed'/'error' status can never be downgraded.
+-- The ingest defaults for an absent value (type and level 'default', status 'running')
+-- never replace a stored value either, so a late start record or a partial patch cannot
+-- reopen a settled span or reset its kind and level. 'failed'/'error' is never downgraded.
 INSERT INTO spans (
     project_id, trace_id, span_id, parent_span_id, name, type,
     status, status_message, level, start_time, end_time,
@@ -62,14 +72,14 @@ VALUES (
 ON CONFLICT (trace_id, span_id) DO UPDATE SET
     parent_span_id = COALESCE(EXCLUDED.parent_span_id, spans.parent_span_id),
     name = COALESCE(EXCLUDED.name, spans.name),
-    type = COALESCE(EXCLUDED.type, spans.type),
-    -- Status protection: never downgrade from failed/error
+    type = CASE WHEN EXCLUDED.type = 'default' THEN spans.type ELSE EXCLUDED.type END,
     status = CASE
         WHEN spans.status IN ('failed', 'error') THEN spans.status
-        ELSE COALESCE(EXCLUDED.status, spans.status)
+        WHEN EXCLUDED.status = 'running' THEN spans.status
+        ELSE EXCLUDED.status
     END,
     status_message = COALESCE(EXCLUDED.status_message, spans.status_message),
-    level = COALESCE(EXCLUDED.level, spans.level),
+    level = CASE WHEN EXCLUDED.level = 'default' THEN spans.level ELSE EXCLUDED.level END,
     -- Use LEAST/GREATEST for time merging to handle out-of-order updates correctly
     start_time = COALESCE(
         LEAST(
@@ -97,14 +107,16 @@ ON CONFLICT (trace_id, span_id) DO UPDATE SET
         spans.end_time,
         $11
     ),
+    -- A payload's truncation state travels with the payload: a patch without one keeps
+    -- the stored state, and a new payload replaces all of it.
     input = COALESCE(EXCLUDED.input, spans.input),
-    input_truncated = COALESCE(EXCLUDED.input_truncated, spans.input_truncated),
-    input_original_size_bytes = COALESCE(EXCLUDED.input_original_size_bytes, spans.input_original_size_bytes),
-    input_truncation_reason = COALESCE(EXCLUDED.input_truncation_reason, spans.input_truncation_reason),
+    input_truncated = CASE WHEN EXCLUDED.input IS NULL THEN spans.input_truncated ELSE EXCLUDED.input_truncated END,
+    input_original_size_bytes = CASE WHEN EXCLUDED.input IS NULL THEN spans.input_original_size_bytes ELSE EXCLUDED.input_original_size_bytes END,
+    input_truncation_reason = CASE WHEN EXCLUDED.input IS NULL THEN spans.input_truncation_reason ELSE EXCLUDED.input_truncation_reason END,
     output = COALESCE(EXCLUDED.output, spans.output),
-    output_truncated = COALESCE(EXCLUDED.output_truncated, spans.output_truncated),
-    output_original_size_bytes = COALESCE(EXCLUDED.output_original_size_bytes, spans.output_original_size_bytes),
-    output_truncation_reason = COALESCE(EXCLUDED.output_truncation_reason, spans.output_truncation_reason),
+    output_truncated = CASE WHEN EXCLUDED.output IS NULL THEN spans.output_truncated ELSE EXCLUDED.output_truncated END,
+    output_original_size_bytes = CASE WHEN EXCLUDED.output IS NULL THEN spans.output_original_size_bytes ELSE EXCLUDED.output_original_size_bytes END,
+    output_truncation_reason = CASE WHEN EXCLUDED.output IS NULL THEN spans.output_truncation_reason ELSE EXCLUDED.output_truncation_reason END,
     model = COALESCE(EXCLUDED.model, spans.model),
     provider = COALESCE(EXCLUDED.provider, spans.provider),
     prompt_tokens = COALESCE(EXCLUDED.prompt_tokens, spans.prompt_tokens),

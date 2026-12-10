@@ -2,8 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -84,7 +85,7 @@ func (s *Server) Ingest(w http.ResponseWriter, r *http.Request, params IngestPar
 				writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 				return
 			}
-			log.Printf("ingest true async acceptance failed: %v", err)
+			slog.Error("ingest true async acceptance failed", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal_error", "An internal error occurred")
 			return
 		}
@@ -99,7 +100,12 @@ func (s *Server) Ingest(w http.ResponseWriter, r *http.Request, params IngestPar
 			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 			return
 		}
-		log.Printf("ingest inline mode failed: %v", err)
+		if errors.Is(err, ingest.ErrWriteConflict) {
+			writeError(w, http.StatusServiceUnavailable, "ingest_conflict",
+				"The batch conflicted with concurrent writes and was not stored; retry it")
+			return
+		}
+		slog.Error("ingest inline mode failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "An internal error occurred")
 		return
 	}
@@ -192,6 +198,13 @@ func convertTraceInput(t *IngestTraceInput) ingest.TraceInput {
 	}
 	if t.Metadata != nil {
 		input.Metadata = *t.Metadata
+	}
+	if t.Session != nil {
+		input.SessionContext.Name = t.Session.Name
+		input.SessionContext.UserID = t.Session.UserId
+		if t.Session.Metadata != nil {
+			input.SessionContext.Metadata = *t.Session.Metadata
+		}
 	}
 	if t.Input != nil {
 		input.Input = t.Input

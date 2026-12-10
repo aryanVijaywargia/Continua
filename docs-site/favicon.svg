@@ -1,12 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Continua" fill="none">
-  <defs>
-    <linearGradient id="cont-favicon-grad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#e99a4d"/>
-      <stop offset="1" stop-color="#c96a26"/>
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="14" fill="url(#cont-favicon-grad)"/>
-  <path d="M 46 18 A 18 18 0 1 0 46 46" stroke="#ffffff" stroke-width="6" stroke-linecap="round" fill="none"/>
-  <circle cx="46" cy="18" r="4" fill="#ffffff"/>
-  <circle cx="46" cy="46" r="4" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Continua" fill="none">
+  <path d="M24 6H13a10 10 0 0 0 0 20h11M24 12H13a4 4 0 0 0 0 8h11" stroke="#262626" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="24" cy="6" r="2.2" fill="#262626"/>
+  <circle cx="24" cy="20" r="2.2" fill="#262626"/>
 </svg>

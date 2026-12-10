@@ -31,14 +31,11 @@ without navigating.
 
 Some pages add their own keyboard affordances:
 
-- **Traces / Sessions / Engine runs**: filter inputs respond to `Enter` to commit a
-  draft value and `Esc` to revert.
-- **Trace detail span tree**: `↑` / `↓` move the selection; `→` / `←` expand and
-  collapse children.
-- **Payload inspector**: `/` focuses the in-payload search input.
-
-These are wired locally inside each component; the goal is that any frequently-needed
-action can be reached without taking your hands off the keyboard.
+- **Traces**: the search and advanced filter inputs commit on `Enter` instead of
+  waiting for the short typing debounce.
+- **Trace detail**: there are no single-key shortcuts. Steps, their expand toggles, and
+  the inspector tabs are buttons, so `Tab` reaches them and `Enter` or `Space` activates
+  them.
 
 ## What's not there yet
 

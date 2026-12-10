@@ -1,6 +1,8 @@
 // writer.go holds the projection Writer: the single owner of every engine-run
 // write into the platform debugger tables (public.traces, public.spans, and
-// public.span_events).
+// public.span_events). One exception: run claim and shutdown release mirror
+// engine_run_status from the claim and release queries in
+// engine/db/queries/runs.sql, so the hot claim path stays one statement.
 //
 // The Writer sits at the engine→platform seam and has exactly two adapters:
 //
@@ -38,6 +40,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
+	jsonraw "github.com/continua-ai/continua/engine/pkg/jsonraw"
 )
 
 // Sentinel errors surfaced by Writer reads that guard writes.
@@ -146,7 +149,9 @@ type Event struct {
 }
 
 // UpdateLatestHistory advances the stored per-trace history freshness
-// checkpoint after new history rows are appended for a run.
+// checkpoint after new history rows are appended for a run. A purged projection
+// (summary_only or journal_expired) keeps its state: the projector skips such a
+// trace, so catching_up would never clear, and the purge must not be undone.
 func (w *Writer) UpdateLatestHistory(
 	ctx context.Context,
 	projectID uuid.UUID,
@@ -157,6 +162,7 @@ func (w *Writer) UpdateLatestHistory(
 		UPDATE public.traces
 		SET engine_latest_history_id = GREATEST(COALESCE(engine_latest_history_id, 0), $2),
 		    engine_projection_state = CASE
+		        WHEN engine_projection_state IN ($5, $6) THEN engine_projection_state
 		        WHEN COALESCE(engine_last_projected_history_id, 0) >= $2 THEN $3
 		        ELSE $4
 		    END,
@@ -164,7 +170,7 @@ func (w *Writer) UpdateLatestHistory(
 		    updated_at = NOW(),
 		    version = COALESCE(version, 1) + 1
 		WHERE engine_run_id = $1
-	`, runID, latestHistoryID, StateUpToDate.String(), StateCatchingUp.String())
+	`, runID, latestHistoryID, StateUpToDate.String(), StateCatchingUp.String(), StateSummaryOnly.String(), StateJournalExpired.String())
 	if err != nil {
 		return err
 	}
@@ -248,6 +254,23 @@ func (w *Writer) WriteTerminalSummary(
 	})
 }
 
+// LockRunTraces locks the projected traces of several runs until the transaction ends,
+// in platform ingest's trace lock order: by project, then external trace id in byte
+// order (ingest sorts the ids in Go, hence COLLATE "C"). It takes FOR UPDATE, the
+// strongest lock any later write in an activation takes (LoadContinuationSeed), so no
+// lock is upgraded mid-transaction.
+func (w *Writer) LockRunTraces(ctx context.Context, projectID uuid.UUID, runIDs []uuid.UUID) error {
+	_, err := w.tx.Exec(ctx, `
+		SELECT id
+		FROM public.traces
+		WHERE project_id = $1
+		  AND engine_run_id = ANY($2::uuid[])
+		ORDER BY project_id, trace_id COLLATE "C"
+		FOR UPDATE
+	`, projectID, runIDs)
+	return err
+}
+
 // SyncRunSummary refreshes the projected engine summary columns (run status,
 // custom status, wait state, pending-work counters) on the trace shell.
 func (w *Writer) SyncRunSummary(ctx context.Context, run *enginedb.EngineRun) error {
@@ -277,7 +300,7 @@ func (w *Writer) SyncRunSummary(ctx context.Context, run *enginedb.EngineRun) er
 		    updated_at = NOW(),
 		    version = COALESCE(version, 1) + 1
 		WHERE engine_run_id = $1
-	`, run.ID, string(run.Status), cloneRaw(run.CustomStatus), cloneRaw(run.WaitingFor), pendingActivityTasks, pendingInboxItems)
+	`, run.ID, string(run.Status), jsonraw.Clone(run.CustomStatus), jsonraw.Clone(run.WaitingFor), pendingActivityTasks, pendingInboxItems)
 	if err != nil {
 		return err
 	}
@@ -408,19 +431,42 @@ func (w *Writer) CloseTerminalActivitySpan(
 	errorCode string,
 	errorMessage string,
 ) error {
-	if ref == nil {
-		return errors.New("projection target is required")
+	_, err := w.CloseOpenActivitySpan(ctx, ref, historyID, &ActivitySpanUpdate{
+		ActivityKey:   activityKey,
+		Status:        "failed",
+		EndTime:       &closedAt,
+		StatusMessage: &errorMessage,
+		Output: mustMarshalMap(map[string]any{
+			"error_code":    errorCode,
+			"error_message": errorMessage,
+		}),
+	})
+	return err
+}
+
+// CloseOpenActivitySpan ends a still-open activity span with the update's status,
+// status message, end time and output, and marks it with the terminal history row
+// that closed it. It reports whether the span was open; it leaves an ended span as
+// it is.
+func (w *Writer) CloseOpenActivitySpan(
+	ctx context.Context,
+	ref *TraceRef,
+	historyID int64,
+	update *ActivitySpanUpdate,
+) (bool, error) {
+	if ref == nil || update == nil || update.EndTime == nil {
+		return false, errors.New("projection target and activity end time are required")
 	}
 
-	_, err := w.tx.Exec(ctx, `
+	tag, err := w.tx.Exec(ctx, `
 		UPDATE public.spans
-		SET status = 'failed',
-		    status_message = $3,
-		    end_time = $4::timestamptz,
-		    output = $5::jsonb,
-		    metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object($6::text, to_jsonb($7::bigint)),
+		SET status = $3,
+		    status_message = $4,
+		    end_time = $5::timestamptz,
+		    output = $6::jsonb,
+		    metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object($7::text, to_jsonb($8::bigint)),
 		    duration_ms = CASE
-		        WHEN start_time IS NOT NULL THEN EXTRACT(EPOCH FROM ($4::timestamptz - start_time)) * 1000
+		        WHEN start_time IS NOT NULL THEN EXTRACT(EPOCH FROM ($5::timestamptz - start_time)) * 1000
 		        ELSE duration_ms
 		    END,
 		    updated_at = NOW(),
@@ -428,11 +474,12 @@ func (w *Writer) CloseTerminalActivitySpan(
 		WHERE trace_id = $1
 		  AND span_id = $2
 		  AND end_time IS NULL
-	`, ref.TraceID, ActivitySpanExternalID(ref.RunID, activityKey), errorMessage, closedAt, mustMarshalMap(map[string]any{
-		"error_code":    errorCode,
-		"error_message": errorMessage,
-	}), TerminalHistoryMetadataKey, historyID)
-	return err
+	`, ref.TraceID, ActivitySpanExternalID(ref.RunID, update.ActivityKey), update.Status, update.StatusMessage,
+		*update.EndTime, update.Output, TerminalHistoryMetadataKey, historyID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // UpsertActivitySpan creates or patches the projected span for an activity.

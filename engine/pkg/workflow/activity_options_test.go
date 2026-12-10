@@ -21,6 +21,9 @@ func TestNormalizeActivityOptions(t *testing.T) {
 		if normalized.InitialBackoffMS != nil || normalized.MaxBackoffMS != nil || normalized.BackoffMultiplier != nil {
 			t.Fatalf("expected empty retry columns for default options, got %+v", normalized)
 		}
+		if normalized.StartToCloseTimeoutMS != nil {
+			t.Fatalf("expected no start-to-close timeout by default, got %d", *normalized.StartToCloseTimeoutMS)
+		}
 	})
 
 	t.Run("converts persisted representation", func(t *testing.T) {
@@ -46,6 +49,16 @@ func TestNormalizeActivityOptions(t *testing.T) {
 		}
 		if normalized.ExecutionTarget != ActivityExecutionTargetLocal {
 			t.Fatalf("expected execution_target=local, got %q", normalized.ExecutionTarget)
+		}
+	})
+
+	t.Run("converts start-to-close timeout", func(t *testing.T) {
+		normalized, err := NormalizeActivityOptions(ActivityOptions{StartToCloseTimeout: 90 * time.Second})
+		if err != nil {
+			t.Fatalf("NormalizeActivityOptions() error = %v", err)
+		}
+		if normalized.StartToCloseTimeoutMS == nil || *normalized.StartToCloseTimeoutMS != 90_000 {
+			t.Fatalf("expected start_to_close_timeout_ms=90000, got %+v", normalized.StartToCloseTimeoutMS)
 		}
 	})
 
@@ -98,6 +111,18 @@ func TestNormalizeActivityOptions(t *testing.T) {
 			{
 				name: "invalid execution target",
 				opts: ActivityOptions{ExecutionTarget: "gpu_cluster"},
+			},
+			{
+				name: "negative start-to-close timeout",
+				opts: ActivityOptions{StartToCloseTimeout: -time.Second},
+			},
+			{
+				name: "sub millisecond start-to-close timeout",
+				opts: ActivityOptions{StartToCloseTimeout: 500 * time.Microsecond},
+			},
+			{
+				name: "start-to-close timeout on a remote activity",
+				opts: ActivityOptions{ExecutionTarget: ActivityExecutionTargetRemote, StartToCloseTimeout: time.Minute},
 			},
 		}
 

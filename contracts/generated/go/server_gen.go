@@ -16,8 +16,7 @@ import (
 )
 
 const (
-	ApiKeyScopes      = "apiKey.Scopes"
-	Auth0BearerScopes = "auth0Bearer.Scopes"
+	ApiKeyScopes = "apiKey.Scopes"
 )
 
 // Defines values for BatchStatusResponseStatus.
@@ -326,11 +325,6 @@ const (
 
 // AuthConfig defines model for AuthConfig.
 type AuthConfig struct {
-	Audience *string `json:"audience,omitempty"`
-	ClientId *string `json:"client_id,omitempty"`
-	Domain   *string `json:"domain,omitempty"`
-	Enabled  bool    `json:"enabled"`
-
 	// LocalModeEnabled Whether API-key-free single-user local mode is active for this connection. True only when the server has local single-user mode enabled and the requesting connection originates from loopback.
 	LocalModeEnabled *bool `json:"local_mode_enabled,omitempty"`
 
@@ -929,12 +923,14 @@ type IngestResponse struct {
 
 	// BatchId Stable batch identifier returned for sync responses, true-async acceptance,
 	// and duplicates. It may be omitted for the legacy Stage A fake-async path.
-	BatchId       *openapi_types.UUID `json:"batch_id,omitempty"`
-	BatchKey      string              `json:"batch_key"`
-	Errors        *[]string           `json:"errors,omitempty"`
-	EventCount    *int32              `json:"event_count,omitempty"`
-	RejectedCount *int32              `json:"rejected_count,omitempty"`
-	SpanCount     *int32              `json:"span_count,omitempty"`
+	BatchId    *openapi_types.UUID `json:"batch_id,omitempty"`
+	BatchKey   string              `json:"batch_key"`
+	Errors     *[]string           `json:"errors,omitempty"`
+	EventCount *int32              `json:"event_count,omitempty"`
+
+	// RejectedCount Always 0. A batch is stored or rejected as a whole, and a rejected batch fails the request with `400`.
+	RejectedCount *int32 `json:"rejected_count,omitempty"`
+	SpanCount     *int32 `json:"span_count,omitempty"`
 
 	// Status Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
 	Status     IngestResponseStatus `json:"status"`
@@ -943,6 +939,13 @@ type IngestResponse struct {
 
 // IngestResponseStatus Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
 type IngestResponseStatus string
+
+// IngestSessionContext Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
+type IngestSessionContext struct {
+	Metadata *map[string]interface{} `json:"metadata,omitempty"`
+	Name     *string                 `json:"name,omitempty"`
+	UserId   *string                 `json:"user_id,omitempty"`
+}
 
 // IngestSpanInput defines model for IngestSpanInput.
 type IngestSpanInput struct {
@@ -1005,6 +1008,9 @@ type IngestTraceInput struct {
 	Output  interface{} `json:"output,omitempty"`
 	Release *string     `json:"release,omitempty"`
 
+	// Session Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
+	Session *IngestSessionContext `json:"session,omitempty"`
+
 	// SessionId External session key. The server resolves/creates the internal session UUID from this value.
 	SessionId *string                 `json:"session_id,omitempty"`
 	StartTime *time.Time              `json:"start_time,omitempty"`
@@ -1029,7 +1035,7 @@ type Project struct {
 
 // ProjectList defines model for ProjectList.
 type ProjectList struct {
-	// AuthenticatedProjectId Project bound to the current API key when the request is API-key authenticated. Omitted for operator or unauthenticated bootstrap requests.
+	// AuthenticatedProjectId Project bound to the current API key when the request is API-key authenticated. Omitted for local single-user or unauthenticated bootstrap requests.
 	AuthenticatedProjectId *openapi_types.UUID `json:"authenticated_project_id,omitempty"`
 	Projects               []Project           `json:"projects"`
 }
@@ -1177,29 +1183,29 @@ type SizeError struct {
 	Error string `json:"error"`
 }
 
-// Span defines model for Span.
+// Span A span without its payloads. has_input and has_output tell whether a
+// payload is stored; getSpanPayload returns the payloads.
 type Span struct {
-	CostUsd      *float32           `json:"cost_usd,omitempty"`
-	EndedAt      *time.Time         `json:"ended_at,omitempty"`
-	ErrorMessage *string            `json:"error_message,omitempty"`
-	Id           openapi_types.UUID `json:"id"`
+	CostUsd      *float32   `json:"cost_usd,omitempty"`
+	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	ErrorMessage *string    `json:"error_message,omitempty"`
 
-	// Input Span input payload (any valid JSON)
-	Input                  interface{}             `json:"input,omitempty"`
-	InputOriginalSizeBytes *int64                  `json:"input_original_size_bytes,omitempty"`
-	InputTruncated         *bool                   `json:"input_truncated,omitempty"`
-	InputTruncationReason  *string                 `json:"input_truncation_reason,omitempty"`
-	Kind                   SpanKind                `json:"kind"`
-	LatencyMs              *int                    `json:"latency_ms,omitempty"`
-	Metadata               *map[string]interface{} `json:"metadata,omitempty"`
-	Model                  *string                 `json:"model,omitempty"`
-	Name                   string                  `json:"name"`
+	// HasInput True when the span has a stored input payload
+	HasInput bool `json:"has_input"`
 
-	// Output Span output payload (any valid JSON)
-	Output                  interface{} `json:"output,omitempty"`
-	OutputOriginalSizeBytes *int64      `json:"output_original_size_bytes,omitempty"`
-	OutputTruncated         *bool       `json:"output_truncated,omitempty"`
-	OutputTruncationReason  *string     `json:"output_truncation_reason,omitempty"`
+	// HasOutput True when the span has a stored output payload
+	HasOutput               bool               `json:"has_output"`
+	Id                      openapi_types.UUID `json:"id"`
+	InputOriginalSizeBytes  *int64             `json:"input_original_size_bytes,omitempty"`
+	InputTruncated          *bool              `json:"input_truncated,omitempty"`
+	InputTruncationReason   *string            `json:"input_truncation_reason,omitempty"`
+	Kind                    SpanKind           `json:"kind"`
+	LatencyMs               *int               `json:"latency_ms,omitempty"`
+	Model                   *string            `json:"model,omitempty"`
+	Name                    string             `json:"name"`
+	OutputOriginalSizeBytes *int64             `json:"output_original_size_bytes,omitempty"`
+	OutputTruncated         *bool              `json:"output_truncated,omitempty"`
+	OutputTruncationReason  *string            `json:"output_truncation_reason,omitempty"`
 
 	// ParentSpanId External parent span identifier
 	ParentSpanId *string `json:"parent_span_id,omitempty"`
@@ -1235,6 +1241,16 @@ type SpanDiffRow struct {
 // SpanList defines model for SpanList.
 type SpanList struct {
 	Spans []Span `json:"spans"`
+}
+
+// SpanPayload defines model for SpanPayload.
+type SpanPayload struct {
+	// Input Span input payload (any valid JSON)
+	Input    interface{}             `json:"input,omitempty"`
+	Metadata *map[string]interface{} `json:"metadata,omitempty"`
+
+	// Output Span output payload (any valid JSON)
+	Output interface{} `json:"output,omitempty"`
 }
 
 // TimelineEvent defines model for TimelineEvent.
@@ -1359,7 +1375,7 @@ type SelectedProjectId = openapi_types.UUID
 
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
-	// ProjectId Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 	Limit     *int               `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset    *int               `form:"offset,omitempty" json:"offset,omitempty"`
@@ -1385,13 +1401,13 @@ type ListSessionsParamsSortDir string
 
 // GetSessionParams defines parameters for GetSession.
 type GetSessionParams struct {
-	// ProjectId Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
 // GetSessionCompareParams defines parameters for GetSessionCompare.
 type GetSessionCompareParams struct {
-	// ProjectId Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
 	ProjectId        *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 	BaselineTraceId  openapi_types.UUID `form:"baseline_trace_id" json:"baseline_trace_id"`
 	CandidateTraceId openapi_types.UUID `form:"candidate_trace_id" json:"candidate_trace_id"`
@@ -1399,13 +1415,13 @@ type GetSessionCompareParams struct {
 
 // GetSessionNarrativeParams defines parameters for GetSessionNarrative.
 type GetSessionNarrativeParams struct {
-	// ProjectId Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
 // ListTracesParams defines parameters for ListTraces.
 type ListTracesParams struct {
-	// ProjectId Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
 	ProjectId *SelectedProjectId  `form:"project_id,omitempty" json:"project_id,omitempty"`
 	Limit     *int                `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset    *int                `form:"offset,omitempty" json:"offset,omitempty"`
@@ -1465,7 +1481,7 @@ type ListTracesParams struct {
 	// EngineOnly When true, return only traces backed by an engine run.
 	EngineOnly *bool `form:"engine_only,omitempty" json:"engine_only,omitempty"`
 
-	// HasErrors Filter traces with errors (error_count > 0)
+	// HasErrors Filter to traces with errors, meaning a failed status or at least one failed span (error_count > 0)
 	HasErrors *bool `form:"has_errors,omitempty" json:"has_errors,omitempty"`
 
 	// MinDurationMs Filter traces with duration >= this value in milliseconds
@@ -1486,13 +1502,13 @@ type ListTracesParamsEngineRunStatus string
 
 // GetTraceParams defines parameters for GetTrace.
 type GetTraceParams struct {
-	// ProjectId Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
 // GetTraceEventsParams defines parameters for GetTraceEvents.
 type GetTraceEventsParams struct {
-	// ProjectId Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 
 	// After Opaque cursor returned by a previous timeline response
@@ -1504,7 +1520,13 @@ type GetTraceEventsParams struct {
 
 // ListSpansByTraceParams defines parameters for ListSpansByTrace.
 type ListSpansByTraceParams struct {
-	// ProjectId Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// GetSpanPayloadParams defines parameters for GetSpanPayload.
+type GetSpanPayloadParams struct {
+	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
@@ -1802,7 +1824,7 @@ func (a EngineWaitState) MarshalJSON() ([]byte, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-	// Get Auth0 runtime configuration for the debugger
+	// Get the debugger's runtime access configuration
 	// (GET /api/auth/config)
 	GetAuthConfig(w http.ResponseWriter, r *http.Request)
 	// List all projects in the deployment
@@ -1844,6 +1866,9 @@ type ServerInterface interface {
 	// List spans for a trace
 	// (GET /api/traces/{id}/spans)
 	ListSpansByTrace(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params ListSpansByTraceParams)
+	// Get the input, output, and metadata payloads of one span
+	// (GET /api/traces/{id}/spans/{span_uuid}/payload)
+	GetSpanPayload(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, spanUuid openapi_types.UUID, params GetSpanPayloadParams)
 	// Claim remote engine activity tasks
 	// (POST /v1/engine/activities/claim)
 	ClaimRemoteActivityTasks(w http.ResponseWriter, r *http.Request, params ClaimRemoteActivityTasksParams)
@@ -1919,7 +1944,7 @@ type ServerInterface interface {
 
 type Unimplemented struct{}
 
-// Get Auth0 runtime configuration for the debugger
+// Get the debugger's runtime access configuration
 // (GET /api/auth/config)
 func (_ Unimplemented) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -2000,6 +2025,12 @@ func (_ Unimplemented) GetTraceEvents(w http.ResponseWriter, r *http.Request, id
 // List spans for a trace
 // (GET /api/traces/{id}/spans)
 func (_ Unimplemented) ListSpansByTrace(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params ListSpansByTraceParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Get the input, output, and metadata payloads of one span
+// (GET /api/traces/{id}/spans/{span_uuid}/payload)
+func (_ Unimplemented) GetSpanPayload(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, spanUuid openapi_types.UUID, params GetSpanPayloadParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2169,8 +2200,6 @@ func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.R
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -2190,8 +2219,6 @@ func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.R
 func (siw *ServerInterfaceWrapper) CreateProject(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
 
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
@@ -2224,8 +2251,6 @@ func (siw *ServerInterfaceWrapper) DeleteProject(w http.ResponseWriter, r *http.
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -2256,8 +2281,6 @@ func (siw *ServerInterfaceWrapper) UpdateProject(w http.ResponseWriter, r *http.
 	}
 
 	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
 
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
@@ -2290,8 +2313,6 @@ func (siw *ServerInterfaceWrapper) RotateProjectAPIKey(w http.ResponseWriter, r 
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -2313,8 +2334,6 @@ func (siw *ServerInterfaceWrapper) ListSessions(w http.ResponseWriter, r *http.R
 	var err error
 
 	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
 
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
@@ -2406,8 +2425,6 @@ func (siw *ServerInterfaceWrapper) GetSession(w http.ResponseWriter, r *http.Req
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -2449,8 +2466,6 @@ func (siw *ServerInterfaceWrapper) GetSessionCompare(w http.ResponseWriter, r *h
 	}
 
 	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
 
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
@@ -2524,8 +2539,6 @@ func (siw *ServerInterfaceWrapper) GetSessionNarrative(w http.ResponseWriter, r 
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -2558,8 +2571,6 @@ func (siw *ServerInterfaceWrapper) ListTraces(w http.ResponseWriter, r *http.Req
 	var err error
 
 	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
 
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
@@ -2787,8 +2798,6 @@ func (siw *ServerInterfaceWrapper) GetTrace(w http.ResponseWriter, r *http.Reque
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -2830,8 +2839,6 @@ func (siw *ServerInterfaceWrapper) GetTraceEvents(w http.ResponseWriter, r *http
 	}
 
 	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
 
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
@@ -2891,8 +2898,6 @@ func (siw *ServerInterfaceWrapper) ListSpansByTrace(w http.ResponseWriter, r *ht
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -2910,6 +2915,57 @@ func (siw *ServerInterfaceWrapper) ListSpansByTrace(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListSpansByTrace(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSpanPayload operation middleware
+func (siw *ServerInterfaceWrapper) GetSpanPayload(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "span_uuid" -------------
+	var spanUuid openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "span_uuid", chi.URLParam(r, "span_uuid"), &spanUuid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "span_uuid", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetSpanPayloadParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSpanPayload(w, r, id, spanUuid, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3135,8 +3191,6 @@ func (siw *ServerInterfaceWrapper) ListEngineDefinitions(w http.ResponseWriter, 
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -3156,8 +3210,6 @@ func (siw *ServerInterfaceWrapper) ListEngineDefinitions(w http.ResponseWriter, 
 func (siw *ServerInterfaceWrapper) GetEngineHealth(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
 
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
@@ -3190,8 +3242,6 @@ func (siw *ServerInterfaceWrapper) GetEngineInstance(w http.ResponseWriter, r *h
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -3213,8 +3263,6 @@ func (siw *ServerInterfaceWrapper) BackfillEngineProjections(w http.ResponseWrit
 	var err error
 
 	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
 
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
@@ -3261,8 +3309,6 @@ func (siw *ServerInterfaceWrapper) StartEngineRun(w http.ResponseWriter, r *http
 	var err error
 
 	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
 
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
@@ -3319,8 +3365,6 @@ func (siw *ServerInterfaceWrapper) GetEngineRun(w http.ResponseWriter, r *http.R
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -3351,8 +3395,6 @@ func (siw *ServerInterfaceWrapper) CancelEngineRun(w http.ResponseWriter, r *htt
 	}
 
 	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
 
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
@@ -3409,8 +3451,6 @@ func (siw *ServerInterfaceWrapper) GetEngineRunHistory(w http.ResponseWriter, r 
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -3461,8 +3501,6 @@ func (siw *ServerInterfaceWrapper) GetEngineRunPendingWork(w http.ResponseWriter
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -3493,8 +3531,6 @@ func (siw *ServerInterfaceWrapper) PurgeEngineRun(w http.ResponseWriter, r *http
 	}
 
 	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
 
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
@@ -3551,8 +3587,6 @@ func (siw *ServerInterfaceWrapper) RepairEngineRun(w http.ResponseWriter, r *htt
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -3608,8 +3642,6 @@ func (siw *ServerInterfaceWrapper) GetEngineRunResult(w http.ResponseWriter, r *
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -3640,8 +3672,6 @@ func (siw *ServerInterfaceWrapper) ResumeEngineRun(w http.ResponseWriter, r *htt
 	}
 
 	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
 
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
@@ -3698,8 +3728,6 @@ func (siw *ServerInterfaceWrapper) SignalEngineRun(w http.ResponseWriter, r *htt
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -3755,8 +3783,6 @@ func (siw *ServerInterfaceWrapper) SuspendEngineRun(w http.ResponseWriter, r *ht
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
-
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
 	r = r.WithContext(ctx)
@@ -3811,8 +3837,6 @@ func (siw *ServerInterfaceWrapper) TerminateEngineRun(w http.ResponseWriter, r *
 	}
 
 	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, Auth0BearerScopes, []string{})
 
 	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
 
@@ -4112,6 +4136,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/traces/{id}/spans", wrapper.ListSpansByTrace)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/traces/{id}/spans/{span_uuid}/payload", wrapper.GetSpanPayload)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/engine/activities/claim", wrapper.ClaimRemoteActivityTasks)

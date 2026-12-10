@@ -14,13 +14,17 @@ import { ThemeProvider } from './hooks/ThemeProvider';
 import { AppShell } from './components/AppShell';
 import { OverviewPage } from './pages/OverviewPage';
 import { LandingPage } from './pages/LandingPage';
+import { NotFoundPage } from './pages/NotFoundPage';
+import { shouldRetryQuery } from './api/client';
 import {
-  Auth0RuntimeProvider,
   ConsoleRoute,
+  RuntimeAuthProvider,
   useRuntimeAuthState,
 } from './auth/runtime';
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: shouldRetryQuery } },
+});
 
 export function App() {
   const auth = useRuntimeAuthState();
@@ -29,7 +33,7 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <BrowserRouter>
-          <Auth0RuntimeProvider auth={auth}>
+          <RuntimeAuthProvider auth={auth}>
             <Routes>
               <Route path="/" element={<LandingPage />} />
               <Route element={<ConsoleRoute auth={auth} />}>
@@ -45,10 +49,11 @@ export function App() {
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="/tools/engine-projections" element={<EngineProjectionRepairPage />} />
                   <Route path="/tools/engine-health" element={<EngineHealthPage />} />
+                  <Route path="*" element={<NotFoundPage />} />
                 </Route>
               </Route>
             </Routes>
-          </Auth0RuntimeProvider>
+          </RuntimeAuthProvider>
         </BrowserRouter>
       </ThemeProvider>
     </QueryClientProvider>
