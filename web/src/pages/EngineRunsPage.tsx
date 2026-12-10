@@ -1,11 +1,10 @@
-import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, FilterX, Plus, RefreshCw, Workflow, type LucideIcon } from 'lucide-react';
 import {
   ApiError,
   fetchEngineHealth,
-  fetchEngineRunTotal,
   fetchTraces,
   isAuthError,
   type Trace,
@@ -29,6 +28,7 @@ import {
 import { EngineRunPanel } from './engineRuns/EngineRunPanel';
 import { EngineRunsTable } from './engineRuns/EngineRunsTable';
 import { StartEngineRunDialog } from './engineRuns/StartEngineRunDialog';
+import { useEngineRunCounts } from './engineRuns/useEngineRunCounts';
 import {
   ENGINE_RUNS_POLL_MS,
   engineRunsTabs,
@@ -143,6 +143,12 @@ export function EngineRunsPage() {
   const engineRunStatus = parseStatusFilter(searchParams.get(STATUS_PARAM));
   const selectedTraceId = searchParams.get(SELECTED_TRACE_PARAM) ?? undefined;
   const [offset, setOffset] = useState(0);
+  const [offsetStatus, setOffsetStatus] = useState(engineRunStatus);
+  if (offsetStatus !== engineRunStatus) {
+    // A status change, from a tab or from Back, starts at the first page.
+    setOffsetStatus(engineRunStatus);
+    setOffset(0);
+  }
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [dialogOpen, setDialogOpen] = useState(false);
   const refetchInterval: number | false = isPublicDemo ? false : ENGINE_RUNS_POLL_MS;
@@ -159,17 +165,13 @@ export function EngineRunsPage() {
     placeholderData: keepPreviousData,
     refetchInterval,
   });
-  const countQueries = useQueries({
-    queries: [undefined, ...ENGINE_RUN_STATUS_FILTER_VALUES].map((status) => ({
-      queryKey: ['engine-runs', projectId ?? null, 'count', status ?? 'all'],
-      queryFn: () => fetchEngineRunTotal(status),
-      refetchInterval,
-    })),
+  const selectedTab: EngineRunsTab = engineRunStatus ?? 'all';
+  const counts = useEngineRunCounts({
+    listTotal: runsQuery.isPlaceholderData ? undefined : runsQuery.data?.total,
+    poll: !isPublicDemo,
+    projectId,
+    selectedTab,
   });
-  const allCount = countQueries[0].data;
-  const statusCounts: Partial<Record<EngineRunStatusFilter, number>> = Object.fromEntries(
-    ENGINE_RUN_STATUS_FILTER_VALUES.map((status, index) => [status, countQueries[index + 1].data])
-  );
   const traces = runsQuery.data?.traces ?? EMPTY_TRACES;
   const total = runsQuery.data?.total ?? 0;
   const returnTo = `${location.pathname}${location.search}`;
@@ -198,7 +200,6 @@ export function EngineRunsPage() {
     search: searchWith((params) => params.set(SELECTED_TRACE_PARAM, traceId)),
   });
   const setStatusFilter = (value: EngineRunStatusFilter | undefined) => {
-    setOffset(0);
     navigate({
       pathname: location.pathname,
       search: searchWith((params) => {
@@ -212,8 +213,8 @@ export function EngineRunsPage() {
     });
   };
   const statusLabel = engineRunStatus ? formatEngineRunStatusLabel(engineRunStatus) : null;
-  const tabs = engineRunsTabs(statusCounts, engineRunStatus).map((id) => {
-    const count = id === 'all' ? allCount : statusCounts[id];
+  const tabs = engineRunsTabs(counts, engineRunStatus).map((id) => {
+    const count = counts[id];
     return {
       id,
       label: id === 'all' ? 'All' : formatEngineRunStatusLabel(id),
@@ -221,7 +222,6 @@ export function EngineRunsPage() {
       countClassName: id !== 'all' && (count ?? 0) > 0 ? COUNT_TONE_CLASS[id] : undefined,
     };
   });
-  const selectedTab: EngineRunsTab = engineRunStatus ?? 'all';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
@@ -295,7 +295,7 @@ export function EngineRunsPage() {
                 state="filter-no-matches"
                 icon={FilterX}
                 title="No runs match this filter"
-                body={describeFilterNoMatches(statusLabel.toLowerCase(), allCount)}
+                body={describeFilterNoMatches(statusLabel.toLowerCase(), counts.all)}
               >
                 <Btn kind="secondary" size="sm" onClick={() => setStatusFilter(undefined)}>
                   Clear filter

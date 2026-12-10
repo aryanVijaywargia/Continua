@@ -163,4 +163,43 @@ describe('useEnginePendingWork', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('polls a newly selected run after the previous run answered 404', async () => {
+    fetchMock.mockImplementation((input: string) =>
+      Promise.resolve(
+        input.includes('/runs/run-1/')
+          ? new Response(JSON.stringify({ code: 'not_found', message: 'run not found' }), {
+              status: 404,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          : new Response(
+              JSON.stringify({
+                run_id: 'run-2',
+                current_wait: null,
+                activities: [],
+                timers: [],
+                signals: [],
+                pending_activity_tasks: 0,
+                pending_inbox_items: 0,
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            )
+      )
+    );
+    const queryClient = createQueryClient();
+    const wrapper = createWrapper(queryClient);
+    const callsFor = (runId: string) =>
+      fetchMock.mock.calls.filter(([input]) => String(input).includes(`/runs/${runId}/`)).length;
+
+    const { result, rerender } = renderHook(
+      ({ runId }: { runId: string }) => useEnginePendingWork(runId, 'WAITING'),
+      { wrapper, initialProps: { runId: 'run-1' } }
+    );
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    rerender({ runId: 'run-2' });
+
+    await waitFor(() => expect(callsFor('run-2')).toBeGreaterThanOrEqual(2));
+    expect(callsFor('run-1')).toBe(1);
+  });
 });

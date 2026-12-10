@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -7,6 +7,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
 } from 'react-router-dom';
 import {
   clearApiKey,
@@ -166,6 +167,7 @@ const DEFINITIONS = [
 
 function LocationProbe() {
   const location = useLocation();
+  const navigate = useNavigate();
   const state = location.state as { returnTo?: string } | null;
 
   return (
@@ -173,6 +175,9 @@ function LocationProbe() {
       <div data-testid="probe-pathname">{location.pathname}</div>
       <div data-testid="probe-search">{location.search}</div>
       <div data-testid="probe-return-to">{state?.returnTo}</div>
+      <button type="button" onClick={() => navigate(-1)}>
+        Probe back
+      </button>
     </>
   );
 }
@@ -234,6 +239,12 @@ function isListRequest(url: URL): boolean {
 function requestedUrls(): URL[] {
   return fetchMock.mock.calls.map(
     ([input]) => new URL(readRequestUrl(input as RequestInput), 'http://localhost')
+  );
+}
+
+function countRequests(): URL[] {
+  return requestedUrls().filter(
+    (url) => url.pathname === '/api/traces' && url.searchParams.get('limit') === '1'
   );
 }
 
@@ -448,7 +459,59 @@ describe('EngineRunsPage', () => {
     expect(within(tablist).getByText('1', { selector: '#engine-runs-tab-failed span' })).toHaveClass(
       'text-err'
     );
-    expect(requestedUrls().filter((url) => url.searchParams.get('limit') === '1')).toHaveLength(11);
+    expect(countRequests()).toHaveLength(11);
+  });
+
+  it('counts the rarer statuses only while the common counts leave runs out', async () => {
+    mockEngineRequests({ traces: [RUNNING_ENGINE_TRACE, FAILED_ENGINE_TRACE] });
+
+    renderEngineRunsPage();
+
+    const tablist = await screen.findByRole('tablist', { name: 'Run status' });
+    await waitFor(() => {
+      expect(within(tablist).getByRole('tab', { name: 'Cancelled 0' })).toBeInTheDocument();
+    });
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(6);
+    expect(countRequests().map((url) => url.searchParams.get('engine_run_status'))).toEqual([
+      null,
+      'running',
+      'waiting',
+      'failed',
+      'completed',
+      'cancelled',
+    ]);
+  });
+
+  it('polls the tab counts every 30s and the selected list every 5s', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mockEngineRequests({ traces: [RUNNING_ENGINE_TRACE, FAILED_ENGINE_TRACE] });
+
+      renderEngineRunsPage('/engine/runs?engine_run_status=running');
+
+      await screen.findByRole('table');
+      await waitFor(() => expect(countRequests()).toHaveLength(6));
+      expect(
+        within(screen.getByRole('tablist', { name: 'Run status' })).getByRole('tab', {
+          selected: true,
+        })
+      ).toHaveTextContent('Running1');
+      fetchMock.mockClear();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_100);
+      });
+      expect(requestedUrls().filter(isListRequest).length).toBeGreaterThanOrEqual(1);
+      expect(countRequests()).toHaveLength(0);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(25_000);
+      });
+      expect(requestedUrls().filter(isListRequest).length).toBeGreaterThanOrEqual(5);
+      expect(countRequests()).toHaveLength(6);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('filters runs by engine status through the URL-driven status tabs', async () => {
@@ -505,6 +568,39 @@ describe('EngineRunsPage', () => {
       'aria-selected',
       'true'
     );
+  });
+
+  it('starts a status reached with Back at the first page', async () => {
+    const user = userEvent.setup();
+    mockEngineRequests({
+      traces: [ENGINE_TRACE, QUARANTINED_ENGINE_TRACE],
+      total: DEFAULT_PAGE_SIZE + 1,
+    });
+
+    renderEngineRunsPage('/engine/runs?engine_run_status=quarantined');
+
+    await screen.findByRole('table');
+    await user.click(screen.getByRole('tab', { name: /^All/ }));
+    await user.click(await screen.findByRole('button', { name: 'Next page' }));
+    await waitFor(() => {
+      expect(
+        requestedUrls().some(
+          (url) =>
+            isListRequest(url) && url.searchParams.get('offset') === String(DEFAULT_PAGE_SIZE)
+        )
+      ).toBe(true);
+    });
+    fetchMock.mockClear();
+
+    await user.click(screen.getByRole('button', { name: 'Probe back' }));
+
+    expect(currentSearch().get('engine_run_status')).toBe('quarantined');
+    await screen.findByText('Showing 1-1 of 1');
+    const listRequests = requestedUrls().filter(isListRequest);
+    expect(listRequests.length).toBeGreaterThan(0);
+    for (const url of listRequests) {
+      expect(url.searchParams.get('offset')).toBeNull();
+    }
   });
 
   it('sends engine_only with pagination params and renders the locked column order', async () => {

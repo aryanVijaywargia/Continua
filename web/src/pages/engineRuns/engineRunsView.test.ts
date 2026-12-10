@@ -6,6 +6,7 @@ import {
   engineRunsTabs,
   findWaitStart,
   formatPendingWork,
+  hasRareStatusRuns,
 } from './engineRunsView';
 
 function historyEvent(
@@ -40,6 +41,20 @@ describe('engineRunsTabs', () => {
       'quarantined',
       'terminated',
     ]);
+  });
+});
+
+describe('hasRareStatusRuns', () => {
+  const common = { running: 2, waiting: 1, failed: 0, completed: 3, cancelled: 1 };
+
+  it('is true only when All counts more runs than the common statuses', () => {
+    expect(hasRareStatusRuns({ all: 7, ...common })).toBe(false);
+    expect(hasRareStatusRuns({ all: 9, ...common })).toBe(true);
+  });
+
+  it('is false while any count it needs is missing', () => {
+    expect(hasRareStatusRuns(common)).toBe(false);
+    expect(hasRareStatusRuns({ ...common, all: 9, failed: undefined })).toBe(false);
   });
 });
 

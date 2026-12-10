@@ -15,7 +15,10 @@ export type EngineRunsTab = 'all' | EngineRunStatusFilter;
 /** How often the runs console refreshes a live run; the public demo does not poll. */
 export const ENGINE_RUNS_POLL_MS = 5000;
 
-const PRIMARY_STATUS_TABS: readonly EngineRunStatusFilter[] = [
+/** The tab counts are one request per status, so they refresh less often than the list. */
+export const ENGINE_RUN_COUNTS_POLL_MS = 30_000;
+
+export const PRIMARY_STATUS_TABS: readonly EngineRunStatusFilter[] = [
   'running',
   'waiting',
   'failed',
@@ -23,20 +26,35 @@ const PRIMARY_STATUS_TABS: readonly EngineRunStatusFilter[] = [
   'cancelled',
 ];
 
+/** Queued, suspended, quarantined, terminated, and continued as new. */
+export const RARE_STATUS_TABS: readonly EngineRunStatusFilter[] =
+  ENGINE_RUN_STATUS_FILTER_VALUES.filter((status) => !PRIMARY_STATUS_TABS.includes(status));
+
 /**
  * The status tabs: All and the five common statuses always. A rarer status
- * (queued, suspended, quarantined, terminated, continued as new) gets a tab
- * only while it has runs or the URL selects it.
+ * gets a tab only while it has runs or the URL selects it.
  */
 export function engineRunsTabs(
   counts: Partial<Record<EngineRunStatusFilter, number>>,
   selected: EngineRunStatusFilter | undefined
 ): EngineRunsTab[] {
-  const rare = ENGINE_RUN_STATUS_FILTER_VALUES.filter(
-    (status) =>
-      !PRIMARY_STATUS_TABS.includes(status) && (status === selected || (counts[status] ?? 0) > 0)
+  const rare = RARE_STATUS_TABS.filter(
+    (status) => status === selected || (counts[status] ?? 0) > 0
   );
   return ['all', ...PRIMARY_STATUS_TABS, ...rare];
+}
+
+/**
+ * Whether some runs have a rarer status: the All count is more than the
+ * common statuses add up to. Unknown while any of those counts is missing.
+ */
+export function hasRareStatusRuns(counts: Partial<Record<EngineRunsTab, number>>): boolean {
+  const all = counts.all;
+  const common = PRIMARY_STATUS_TABS.map((status) => counts[status]);
+  if (all === undefined || common.some((count) => count === undefined)) {
+    return false;
+  }
+  return all > common.reduce<number>((sum, count) => sum + (count ?? 0), 0);
 }
 
 export function plural(count: number, one: string, many: string): string {
