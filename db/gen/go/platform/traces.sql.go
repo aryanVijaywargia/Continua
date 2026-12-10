@@ -1138,16 +1138,13 @@ INSERT INTO traces (
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (project_id, trace_id) DO UPDATE SET
-    -- A record that keeps the session (OTLP: spans in different exports can disagree)
-    -- only files a trace that has no session yet. Moving the trace used to leave the
-    -- first session listing nothing.
-    session_id = CASE
-        WHEN $15::boolean THEN COALESCE(traces.session_id, EXCLUDED.session_id)
-        ELSE COALESCE(EXCLUDED.session_id, traces.session_id)
-    END,
+    -- A trace keeps the first session it is filed under; a later session only files a
+    -- trace that has none yet. Moving the trace used to leave the first session listing
+    -- nothing.
+    session_id = COALESCE(traces.session_id, EXCLUDED.session_id),
     -- A fallback name only fills a trace with no name; any other name replaces it.
     name = CASE
-        WHEN $16::boolean THEN COALESCE(traces.name, EXCLUDED.name)
+        WHEN $15::boolean THEN COALESCE(traces.name, EXCLUDED.name)
         ELSE COALESCE(EXCLUDED.name, traces.name)
     END,
     user_id = COALESCE(EXCLUDED.user_id, traces.user_id),
@@ -1198,7 +1195,6 @@ type UpsertTraceParams struct {
 	Status         string             `json:"status"`
 	StartTime      pgtype.Timestamptz `json:"start_time"`
 	EndTime        pgtype.Timestamptz `json:"end_time"`
-	KeepSession    bool               `json:"keep_session"`
 	NameIsFallback bool               `json:"name_is_fallback"`
 }
 
@@ -1221,7 +1217,6 @@ func (q *Queries) UpsertTrace(ctx context.Context, arg UpsertTraceParams) (Trace
 		arg.Status,
 		arg.StartTime,
 		arg.EndTime,
-		arg.KeepSession,
 		arg.NameIsFallback,
 	)
 	var i Trace
