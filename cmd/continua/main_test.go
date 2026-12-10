@@ -48,9 +48,13 @@ func TestRunMigrationsDownRejectsTerminatedTracesWithIdentifiers(t *testing.T) {
 		t.Fatalf("insert terminated trace: %v", err)
 	}
 
-	err = runMigrationsDown(6)
+	// Step down through 000017, whose down migration holds the guard, whatever the
+	// number of later migrations.
+	var version int
+	require.NoError(t, db.pool.QueryRow(context.Background(), "SELECT version FROM schema_migrations").Scan(&version))
+	err = runMigrationsDown(version - 16)
 	if err == nil {
-		t.Fatal("expected migrate down 6 to fail when terminated trace rows exist")
+		t.Fatal("expected migrating down through 000017 to fail when terminated trace rows exist")
 	}
 
 	message := err.Error()

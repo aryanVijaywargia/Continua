@@ -17,9 +17,9 @@ INSERT INTO span_events (
     project_id, trace_id, span_id, event_type, level,
     event_ts, sequence, message, payload,
     truncated, original_size_bytes, truncation_reason,
-    idempotency_key
+    idempotency_key, created_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, clock_timestamp())
 ON CONFLICT (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL
 DO NOTHING
 RETURNING id
@@ -42,7 +42,8 @@ type InsertSpanEventParams struct {
 }
 
 // Returns no row when the idempotency_key already exists, so the caller can tell a
-// stored event from a deduplicated one.
+// stored event from a deduplicated one. created_at keys the live timeline poll, so it is
+// the write time, for the reason UpsertSpan gives.
 func (q *Queries) InsertSpanEvent(ctx context.Context, arg InsertSpanEventParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, insertSpanEvent,
 		arg.ProjectID,
