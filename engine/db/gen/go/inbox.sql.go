@@ -502,3 +502,42 @@ func (q *Queries) MovePendingSignalsToRun(ctx context.Context, arg MovePendingSi
 	}
 	return result.RowsAffected(), nil
 }
+
+const nextTimerDelayMS = `-- name: NextTimerDelayMS :one
+SELECT CEIL(EXTRACT(EPOCH FROM available_at - NOW()) * 1000)::bigint AS delay_ms
+FROM engine.inbox
+WHERE kind = 'timer'
+  AND run_id IS NOT NULL
+  AND status = 'pending'
+  AND available_at > NOW()
+ORDER BY available_at ASC
+LIMIT 1
+`
+
+// Milliseconds until the earliest pending timer that is not due yet. The
+// database clock measures both ends, so clock skew cannot make it negative.
+func (q *Queries) NextTimerDelayMS(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, nextTimerDelayMS)
+	var delay_ms int64
+	err := row.Scan(&delay_ms)
+	return delay_ms, err
+}
+
+const nextTimerDelayMSByProject = `-- name: NextTimerDelayMSByProject :one
+SELECT CEIL(EXTRACT(EPOCH FROM available_at - NOW()) * 1000)::bigint AS delay_ms
+FROM engine.inbox
+WHERE project_id = $1
+  AND kind = 'timer'
+  AND run_id IS NOT NULL
+  AND status = 'pending'
+  AND available_at > NOW()
+ORDER BY available_at ASC
+LIMIT 1
+`
+
+func (q *Queries) NextTimerDelayMSByProject(ctx context.Context, projectID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, nextTimerDelayMSByProject, projectID)
+	var delay_ms int64
+	err := row.Scan(&delay_ms)
+	return delay_ms, err
+}

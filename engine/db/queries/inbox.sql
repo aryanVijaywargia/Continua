@@ -62,6 +62,29 @@ WHERE project_id = $1
   AND available_at <= NOW()
 ORDER BY run_id ASC;
 
+-- name: NextTimerDelayMS :one
+-- Milliseconds until the earliest pending timer that is not due yet. The
+-- database clock measures both ends, so clock skew cannot make it negative.
+SELECT CEIL(EXTRACT(EPOCH FROM available_at - NOW()) * 1000)::bigint AS delay_ms
+FROM engine.inbox
+WHERE kind = 'timer'
+  AND run_id IS NOT NULL
+  AND status = 'pending'
+  AND available_at > NOW()
+ORDER BY available_at ASC
+LIMIT 1;
+
+-- name: NextTimerDelayMSByProject :one
+SELECT CEIL(EXTRACT(EPOCH FROM available_at - NOW()) * 1000)::bigint AS delay_ms
+FROM engine.inbox
+WHERE project_id = $1
+  AND kind = 'timer'
+  AND run_id IS NOT NULL
+  AND status = 'pending'
+  AND available_at > NOW()
+ORDER BY available_at ASC
+LIMIT 1;
+
 -- name: MarkInboxProcessed :one
 UPDATE engine.inbox
 SET status = 'processed',
