@@ -116,9 +116,15 @@ func (s *Server) OTLPTraces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, err := otlp.Normalize(&export, otlpBatchKey(body))
+	req, partialSuccess, err := otlp.Normalize(&export, otlpBatchKey(body))
 	if err != nil {
 		writeOTLPError(w, r, http.StatusBadRequest, otlpCodeInvalidArgument, err.Error())
+		return
+	}
+
+	// An export with no spans has nothing to store, and the OTLP spec says it SHOULD succeed.
+	if len(req.Spans) == 0 {
+		writeOTLPMessage(w, r, http.StatusOK, &coltracepb.ExportTraceServiceResponse{})
 		return
 	}
 
@@ -137,7 +143,7 @@ func (s *Server) OTLPTraces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeOTLPMessage(w, r, http.StatusOK, &coltracepb.ExportTraceServiceResponse{})
+	writeOTLPMessage(w, r, http.StatusOK, &coltracepb.ExportTraceServiceResponse{PartialSuccess: partialSuccess})
 }
 
 // readOTLPExportBody reads the export bytes, decompressing the request body when the

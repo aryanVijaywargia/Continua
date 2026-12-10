@@ -43,6 +43,15 @@ type TraceInput struct {
 	EndTime     *time.Time     `json:"end_time,omitempty"`
 
 	SessionContext SessionContextInput `json:"-"`
+
+	// KeepSession makes SessionID file only a trace with no session yet, never move one.
+	// An adapter (today: OTLP) sets it because its producers' spans can disagree.
+	KeepSession bool `json:"-"`
+
+	// NameIsFallback marks Name as a guess, which an adapter (today: OTLP) makes when it
+	// has no real trace name yet. A fallback fills a trace with no name and never
+	// replaces one; any other name replaces it.
+	NameIsFallback bool `json:"-"`
 }
 
 // SpanInput represents a span in the ingest request.
