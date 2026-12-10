@@ -54,7 +54,7 @@ export function TracesColumnsMenu({
       {open ? (
         <fieldset
           id={MENU_ID}
-          className="absolute right-0 top-full z-20 mt-1 min-w-[180px] rounded-[3px] border border-line-strong bg-panel p-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)]"
+          className="absolute right-0 top-full z-20 mt-1 min-w-[180px] rounded-[3px] border border-line-strong bg-panel p-1 shadow-lg"
         >
           <legend className="sr-only">Visible columns</legend>
           {TRACE_COLUMNS.map((column) => (
