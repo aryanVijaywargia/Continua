@@ -57,14 +57,18 @@ debugger renders the run's expired-history state.
 
 ## Projection repair
 
-The Projection repair page at `/tools/engine-projections` is an operator tool for
-inspecting and repairing the projection state on a run. Use it when:
+Projection repair is a section of the Engine health page
+(`/tools/engine-health#projection-repair`); the old `/tools/engine-projections` URL
+redirects there. It is an operator tool for inspecting and repairing the projection
+state on a run. Use it when:
 
 - The runs list shows a projection-state label that is unexpected (e.g. stuck in
   rebuilding).
 - An incident requires backfilling projections from history.
 
-The page calls `POST /v1/engine/projections/backfill` and reports per-run progress.
+The section calls `POST /v1/engine/projections/backfill`. Run a dry run first: it reports
+the eligible, skipped, and repair-requested counts and the action for each run. The
+repair then asks for confirmation before it sends the same filters with `dry_run: false`.
 
 ## What's real and what isn't
 

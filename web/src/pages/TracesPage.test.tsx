@@ -364,7 +364,7 @@ describe('TracesPage', () => {
       await router.navigate(-1);
     });
 
-    await screen.findByRole('heading', { name: 'Recent traces' });
+    await screen.findByRole('heading', { name: 'Overview' });
     expect(router.state.location.pathname).toBe('/dashboard');
   });
 

@@ -4,13 +4,11 @@ import { ChevronDown, Menu, Moon, Sun, X } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   clearApiKey,
-  fetchEngineHealth,
   fetchProjects,
   getFallbackProjectApiKey,
   getApiKey,
   getKnownProjectApiKey,
   isAuthError,
-  isEngineApiDisabled,
   LOCAL_API_KEY_CHANGED_EVENT,
   rememberProjectApiKey,
   setApiKey,
@@ -21,7 +19,11 @@ import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTheme } from '../hooks/useTheme';
 import { BrandMark } from './BrandMark';
 import { CommandPalette, type CommandPaletteCommand } from './CommandPalette';
-import { describeEngineStatus, type EngineStatus } from './ui/engineStatus';
+import {
+  describeEngineStatus,
+  engineHealthQueryOptions,
+  type EngineStatus,
+} from './ui/engineStatus';
 import { EngineStatusPill } from './ui/EngineStatusPill';
 import {
   buildProjectPath,
@@ -211,12 +213,14 @@ export function AppShell() {
       {
         pathname: location.pathname,
         search: `?${nextParams.toString()}`,
+        hash: location.hash,
       },
       { replace: true }
     );
   }, [
     currentProjectId,
     isPublicDemo,
+    location.hash,
     location.pathname,
     location.search,
     navigate,
@@ -285,15 +289,9 @@ export function AppShell() {
       : 'Failed to load projects.';
 
   const engineHealthQuery = useQuery({
-    // Same key as EngineHealthPage, so both read one cache entry.
-    queryKey: ['engine-health', currentProjectId ?? null],
-    queryFn: fetchEngineHealth,
+    ...engineHealthQueryOptions(currentProjectId, ENGINE_STATUS_POLL_MS),
     // The public demo allowlist has no /v1/engine/health, so it would 401.
     enabled: !isPublicDemo && projectsReady && selectedProjectId !== undefined,
-    refetchInterval: (query) =>
-      isEngineApiDisabled(query.state.error) || isAuthError(query.state.error)
-        ? false
-        : ENGINE_STATUS_POLL_MS,
   });
   const engineStatus = describeEngineStatus(engineHealthQuery.data, engineHealthQuery.error);
 

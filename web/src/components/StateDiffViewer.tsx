@@ -1,4 +1,5 @@
 import { JsonViewer } from './JsonViewer';
+import { DateTime } from './ui/DateTime';
 import {
   formatInlineSemanticValue,
   isStructuredSemanticValue,
@@ -15,28 +16,24 @@ export function StateDiffViewer({ changes }: StateDiffViewerProps) {
   const groups = groupStateChanges(changes);
 
   return (
-    <section className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-[var(--continua-border-soft)] bg-[var(--continua-surface-elevated)] shadow-sm">
-      <div className="border-b border-[var(--continua-border-soft)] bg-[var(--continua-surface-muted)] px-4 py-3">
-        <h2 className="text-sm font-semibold uppercase tracking-[0.2em] text-[var(--continua-text-secondary)]">
-          State
-        </h2>
-        <p className="mt-1 text-sm text-[var(--continua-text-muted)]">
-          Structured state transitions grouped by namespace.
-        </p>
+    <section className="flex flex-col gap-3">
+      <div>
+        <h2 className="text-[11px] uppercase tracking-[0.04em] text-fg-3">State</h2>
+        <p className="mt-0.5 text-xs text-fg-2">Structured state transitions grouped by namespace.</p>
       </div>
 
       {changes.length === 0 ? (
-        <div className="px-4 py-12 text-center text-sm text-[var(--continua-text-muted)]">
+        <div className="rounded-[3px] border border-dashed border-line-strong px-4 py-5 text-[13px] text-fg-3">
           No structured state changes recorded for this trace.
         </div>
       ) : (
-        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
+        <div className="flex flex-col gap-4">
           {groups.map(([namespace, namespaceChanges]) => (
             <div key={namespace}>
-              <h3 className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--continua-text-muted)]">
+              <h3 className="font-mono text-[11px] uppercase tracking-[0.04em] text-fg-3">
                 {namespace}
               </h3>
-              <div className="mt-3 space-y-3">
+              <div className="mt-1.5 flex flex-col gap-2">
                 {namespaceChanges.map((change) => (
                   <StateChangeCard key={change.event.id} change={change} />
                 ))}
@@ -55,23 +52,23 @@ function StateChangeCard({ change }: { change: ExtractedStateChange }) {
     isStructuredSemanticValue(change.newValue);
 
   return (
-    <div className="rounded-xl border border-[var(--continua-border-soft)] bg-[var(--continua-surface-muted)] p-4">
-      <div className="text-sm font-semibold text-[var(--continua-text-primary)]">{change.key}</div>
-      <div className="mt-1 text-xs text-[var(--continua-text-muted)]">
+    <div className="rounded-[3px] border border-line bg-ground px-3 py-2.5">
+      <div className="font-mono text-[13px] font-medium text-fg">{change.key}</div>
+      <div className="mt-0.5 text-xs text-fg-3">
         {change.event.span_name ?? change.event.span_id ?? 'Trace'}
         {' · '}
-        {formatStateChangeTime(change.event.timestamp)}
+        <DateTime value={change.event.timestamp} />
       </div>
 
       {usesStructuredView ? (
-        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <div className="mt-2.5 grid gap-3 lg:grid-cols-2">
           <StructuredValuePanel label="Old value" value={change.oldValue} />
           <StructuredValuePanel label="New value" value={change.newValue} />
         </div>
       ) : (
-        <div className="mt-4 flex flex-wrap items-center gap-2 text-sm font-medium text-[var(--continua-text-primary)]">
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
           <InlineValuePill>{formatInlineSemanticValue(change.oldValue)}</InlineValuePill>
-          <span className="text-[var(--continua-text-muted)]">→</span>
+          <span className="text-fg-3">→</span>
           <InlineValuePill tone="accent">
             {formatInlineSemanticValue(change.newValue)}
           </InlineValuePill>
@@ -90,13 +87,13 @@ function StructuredValuePanel({
 }) {
   return (
     <div>
-      <div className="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-[var(--continua-text-muted)]">
+      <div className="mb-1.5 text-[11px] uppercase tracking-[0.04em] text-fg-3">
         {label}
       </div>
       {isStructuredSemanticValue(value) ? (
         <JsonViewer data={value} className="max-h-64 overflow-y-auto" />
       ) : (
-        <div className="rounded-lg border border-[var(--continua-border-soft)] bg-[var(--continua-surface-elevated)] px-3 py-2 text-sm text-[var(--continua-text-secondary)]">
+        <div className="rounded-[3px] border border-line bg-code px-2.5 py-1.5 font-mono text-xs text-fg-2">
           {formatInlineSemanticValue(value)}
         </div>
       )}
@@ -113,10 +110,10 @@ function InlineValuePill({
 }) {
   return (
     <span
-      className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
+      className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-xs ${
         tone === 'accent'
-          ? 'border-[var(--continua-accent)] bg-[var(--continua-accent-faint)] text-[var(--continua-accent-strong)]'
-          : 'border-[var(--continua-border-soft)] bg-[var(--continua-surface-elevated)] text-[var(--continua-text-secondary)]'
+          ? 'border-[var(--c-accent-border)] bg-accent-bg text-accent'
+          : 'border-line-strong bg-code text-fg-2'
       }`}
     >
       {children}
@@ -135,13 +132,4 @@ function groupStateChanges(changes: ExtractedStateChange[]) {
   }
 
   return Array.from(grouped.entries());
-}
-
-function formatStateChangeTime(timestamp: string) {
-  return new Date(timestamp).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
 }

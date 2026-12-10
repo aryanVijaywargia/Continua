@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { Span } from '../api/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getAccessibleSummary, type RetrySafetyAssessment } from '../utils/retrySafety';
 import { buildSpanTree, deriveVisibleRows } from '../utils/spanTree';
 import {
   createSpan,
@@ -51,12 +50,13 @@ beforeEach(() => {
   resetTestEntityCounter();
 });
 
-describe('ExecutionWaterfall retry safety', () => {
-  it('renders failed-span badges in the label container without breaking truncation', () => {
+describe('ExecutionWaterfall', () => {
+  it('shows kind, tokens, and cost per row and no retry-safety pill on failed rows', () => {
     const rootSpan = createSpan({
       span_id: 'waterfall-root',
       name: 'Waterfall root',
-      status: 'COMPLETED',
+      kind: 'AGENT',
+      status: 'FAILED',
       started_at: '2026-03-14T10:00:00.000Z',
       ended_at: '2026-03-14T10:00:04.000Z',
       latency_ms: 4000,
@@ -64,90 +64,45 @@ describe('ExecutionWaterfall retry safety', () => {
     const failedSpan = createSpan({
       span_id: 'waterfall-failed',
       name: 'Failed waterfall span',
+      kind: 'TOOL',
       parent_span_id: rootSpan.span_id,
       status: 'FAILED',
       started_at: '2026-03-14T10:00:01.000Z',
       ended_at: '2026-03-14T10:00:02.000Z',
       latency_ms: 1000,
     });
-    const completedSpan = createSpan({
-      span_id: 'waterfall-completed',
-      name: 'Completed waterfall span',
+    const llmSpan = createSpan({
+      span_id: 'waterfall-llm',
+      name: 'Plan step',
+      kind: 'LLM',
       parent_span_id: rootSpan.span_id,
-      status: 'COMPLETED',
       started_at: '2026-03-14T10:00:02.000Z',
       ended_at: '2026-03-14T10:00:03.000Z',
       latency_ms: 1000,
+      tokens_in: 900,
+      tokens_out: 304,
+      cost_usd: 0.002,
     });
+    renderWaterfall([rootSpan, failedSpan, llmSpan]);
 
-    const rows = deriveVisibleRows(
-      buildSpanTree([rootSpan, failedSpan, completedSpan]),
-      new Set([rootSpan.span_id])
-    );
-
-    render(
-      <ExecutionWaterfall
-        events={[]}
-        rows={rows}
-        selectedSpanId={null}
-        durations={buildDurations([rootSpan, failedSpan, completedSpan])}
-        onSelectSpan={vi.fn()}
-        revealTarget={null}
-        spans={[rootSpan, failedSpan, completedSpan]}
-        traceStartedAt={rootSpan.started_at}
-        traceEndedAt={rootSpan.ended_at}
-        spanAssessments={
-          new Map<string, RetrySafetyAssessment>([
-            [
-              failedSpan.span_id,
-              {
-                classification: 'unsafe',
-                reason: 'mutating_non_idempotent',
-                decisiveSpanId: failedSpan.span_id,
-                decisiveSpanName: failedSpan.name,
-                decisiveEventId: 'effect-1',
-              },
-            ],
-          ])
-        }
-      />
-    );
-
-    const section = screen
-      .getByRole('region', { name: 'Execution steps' });
-
-    const badge = within(section).getByLabelText(getAccessibleSummary('unsafe'));
-    expect(badge).toHaveClass('whitespace-nowrap');
-
-    const failedName = Array.from(section.querySelectorAll('span')).find(
-      (element) =>
-        element.textContent === 'Failed waterfall span' &&
-        element.className.includes('truncate')
-    );
-    expect(failedName).not.toBeUndefined();
-    expect(failedName).toHaveClass('truncate');
-
-    const failedRowButton = screen.getByRole('button', {
-      name: 'Select step Failed waterfall span',
-    });
+    const section = screen.getByRole('region', { name: 'Execution steps' });
+    expect(within(section).queryByText(/retry/i)).not.toBeInTheDocument();
+    expect(within(section).getByText('Failed waterfall span')).toHaveClass('truncate', 'text-err');
+    expect(within(section).getByText('Plan step')).toHaveClass('text-fg');
+    expect(within(section).getByText('1.2K')).toBeInTheDocument();
+    expect(within(section).getByText('$0.0020')).toBeInTheDocument();
     expect(
-      within(failedRowButton).queryByLabelText(getAccessibleSummary('unsafe'))
-    ).not.toBeInTheDocument();
+      Array.from(section.querySelectorAll('[data-kind]')).map((tag) => tag.textContent)
+    ).toEqual(['AGENT', 'TOOL', 'LLM']);
 
-    const completedName = Array.from(section.querySelectorAll('span')).find(
-      (element) =>
-        element.textContent === 'Completed waterfall span' &&
-        element.className.includes('truncate')
-    );
-    expect(completedName).not.toBeUndefined();
-    expect(completedName).toHaveClass('truncate');
-    expect(
-      within(section).getAllByLabelText(getAccessibleSummary('unsafe'))
-    ).toHaveLength(1);
+    const [rootBar, failedBar, llmBar] = screen.getAllByTestId('step-bar');
+    expect(rootBar.style.border).toContain('var(--err)');
+    expect(failedBar.style.background).toBe('var(--err)');
+    expect(llmBar.style.background).toBe('var(--kind-llm)');
   });
 
   it('uses a uniform row height and selects a step from its row', () => {
-    expect(WATERFALL_ROW_HEIGHT).toBe(33);
+    expect(WATERFALL_ROW_HEIGHT).toBe(30);
     const root = createSpan({
       span_id: 'root',
       name: 'Root step',
@@ -157,8 +112,8 @@ describe('ExecutionWaterfall retry safety', () => {
     });
     const onSelectSpan = renderWaterfall([root]);
 
-    expect(screen.getByText('All 1 steps')).toBeInTheDocument();
-    expect(screen.getByText('0 – 2.00s')).toBeInTheDocument();
+    expect(screen.getByText('0ms')).toBeInTheDocument();
+    expect(screen.getByText('2.0s')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Select step Root step' }));
     expect(onSelectSpan).toHaveBeenCalledWith('root');
     expect(screen.queryByText(DERIVED_DURATION_NOTE)).not.toBeInTheDocument();
@@ -180,32 +135,21 @@ describe('ExecutionWaterfall retry safety', () => {
     expect(screen.getAllByText(/derived/i).length).toBeGreaterThan(0);
   });
 
-  it('hides fast steps when focus slow steps is on', () => {
-    const root = createSpan({
-      span_id: 'focus-root',
-      name: 'Focus root',
-      started_at: '2026-03-14T10:00:00.000Z',
-      ended_at: '2026-03-14T10:00:02.000Z',
-      latency_ms: 2000,
-    });
-    const fast = createSpan({
-      span_id: 'focus-fast',
-      name: 'Fast child',
-      parent_span_id: root.span_id,
-      started_at: '2026-03-14T10:00:00.000Z',
-      ended_at: '2026-03-14T10:00:00.002Z',
-      latency_ms: 2,
-    });
-    renderWaterfall([root, fast]);
-
-    const toggle = screen.getByRole('button', { name: /Focus slow steps/ });
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('button', { name: 'Select step Fast child' })).not.toBeInTheDocument();
-    expect(screen.getByText('1 of 2 steps')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Show all 2' }));
-    expect(screen.getByRole('button', { name: 'Select step Fast child' })).toBeInTheDocument();
+  it('says when the filters leave no rows', () => {
+    const root = createSpan({ span_id: 'only', name: 'Only step' });
+    render(
+      <ExecutionWaterfall
+        events={[]}
+        rows={[]}
+        spans={[root]}
+        durations={buildDurations([root])}
+        selectedSpanId={null}
+        onSelectSpan={vi.fn()}
+        revealTarget={null}
+        traceStartedAt={root.started_at}
+      />
+    );
+    expect(screen.getByText('No steps match these filters.')).toBeInTheDocument();
   });
 
   it('shows an empty state without steps', () => {
