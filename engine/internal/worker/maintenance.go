@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -11,11 +12,20 @@ import (
 )
 
 type MaintenanceWorker struct {
-	store *store.Store
+	store      *store.Store
+	timerWaker func(time.Duration)
 }
 
 func NewMaintenanceWorker(engineStore *store.Store) *MaintenanceWorker {
 	return &MaintenanceWorker{store: engineStore}
+}
+
+// WithTimerWaker sets a callback that PollOnce calls with the wait until the
+// next pending timer is due, so the runtime can poll again at that moment
+// instead of at the next poll interval.
+func (w *MaintenanceWorker) WithTimerWaker(waker func(time.Duration)) *MaintenanceWorker {
+	w.timerWaker = waker
+	return w
 }
 
 func (w *MaintenanceWorker) PollOnce(ctx context.Context, _ string) error {
@@ -43,6 +53,16 @@ func (w *MaintenanceWorker) PollOnce(ctx context.Context, _ string) error {
 		}
 		if err := tx.Commit(ctx); err != nil {
 			_ = tx.Rollback(ctx)
+			return err
+		}
+	}
+
+	if w.timerWaker != nil {
+		delay, err := w.store.NextTimerDelay(ctx)
+		switch {
+		case err == nil:
+			w.timerWaker(delay)
+		case !errors.Is(err, store.ErrNotFound):
 			return err
 		}
 	}
