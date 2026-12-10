@@ -39,6 +39,14 @@ _MAX_REQUEST_BYTES = 4 * 1024 * 1024
 # The server keeps at most 64 KiB of a payload. A cut stays above that, so the server
 # still truncates the payload and marks it truncated.
 _PAYLOAD_CUT_BYTES = 128 * 1024
+# A cut object keeps entries up to this size, which still holds one entry cut to
+# _PAYLOAD_CUT_BYTES.
+_OBJECT_CUT_BYTES = 2 * _PAYLOAD_CUT_BYTES
+# The unbounded fields of a trace, span, or event that a cut may shorten.
+_CUT_FIELDS = ("input", "output", "metadata", "payload", "message")
+# The server types these as JSON objects, so a cut keeps them objects: a string there
+# would fail validation for the whole request.
+_OBJECT_FIELDS = ("metadata", "payload")
 
 INGEST_MODE_SYNC = "sync"
 INGEST_MODE_ASYNC_V2 = "async_v2"
@@ -474,14 +482,44 @@ def _json_bytes(value: Any) -> bytes:
 
 
 def _cut_payloads(item: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy of item with an oversized input or output cut to a JSON-text prefix."""
+    """Return a copy of item with each oversized field in _CUT_FIELDS cut.
+
+    An object field keeps its type (see _cut_object); any other field becomes a text prefix.
+    """
     cut = dict(item)
-    for field in ("input", "output"):
-        if field not in cut:
+    for field in _CUT_FIELDS:
+        if field not in cut or len(_json_bytes(cut[field])) <= _PAYLOAD_CUT_BYTES:
             continue
-        encoded = _json_bytes(cut[field])
-        if len(encoded) > _PAYLOAD_CUT_BYTES:
-            cut[field] = encoded[:_PAYLOAD_CUT_BYTES].decode("utf-8", errors="ignore")
+        value = cut[field]
+        if field in _OBJECT_FIELDS and isinstance(value, dict):
+            cut[field] = _cut_object(value)
+        else:
+            cut[field] = _cut_text(value)
+    return cut
+
+
+def _cut_text(value: Any) -> str:
+    """Return a prefix of a string, or of any other value's JSON text."""
+    encoded = value.encode() if isinstance(value, str) else _json_bytes(value)
+    return encoded[:_PAYLOAD_CUT_BYTES].decode("utf-8", errors="ignore")
+
+
+def _cut_object(value: dict[str, Any]) -> dict[str, Any]:
+    """Cut each oversized entry to a text prefix, then keep entries, in order, while they fit.
+
+    An entry that does not fit is skipped, not the rest, so a small key such as an event's
+    semantic "key" after a large one is kept.
+    """
+    cut: dict[str, Any] = {}
+    size = len(b"{}")
+    for key, entry in value.items():
+        if len(_json_bytes(entry)) > _PAYLOAD_CUT_BYTES:
+            entry = _cut_text(entry)
+        entry_size = len(_json_bytes({key: entry})) - len(b"{}") + len(b",")
+        if size + entry_size > _OBJECT_CUT_BYTES:
+            continue
+        cut[key] = entry
+        size += entry_size
     return cut
 
 
@@ -490,8 +528,8 @@ def _pack_by_size(
 ) -> Iterator[list[tuple[str, dict[str, Any]]]]:
     """Group items, in order, into chunks whose encoded size stays under _MAX_REQUEST_BYTES.
 
-    An item too large to send even alone has its input and output cut first, because the
-    server would truncate them to 64 KiB anyway.
+    An item too large to send even alone has its payload fields cut first (see
+    _cut_payloads), because the server would truncate them to 64 KiB anyway.
     """
     chunk: list[tuple[str, dict[str, Any]]] = []
     chunk_bytes = 0
