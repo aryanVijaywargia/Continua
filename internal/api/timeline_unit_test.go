@@ -95,6 +95,50 @@ func TestPaginateTimelineEntries_EmptyAndCursorAtEnd(t *testing.T) {
 	assert.Equal(t, *fullPage.pollCursor, *endPage.pollCursor)
 }
 
+// #383: a cursor is a position, not a reference to one event, so it stays valid when the
+// event it was issued for changes type or disappears.
+func TestPaginateTimelineEntries_CursorOutlivesTheEventItNames(t *testing.T) {
+	base := time.Date(2026, 3, 7, 11, 0, 0, 0, time.UTC)
+	span := func(status string, updatedAt time.Time) platform.ListSpanSummariesByTraceRow {
+		row := platform.ListSpanSummariesByTraceRow{
+			SpanID:    "alpha",
+			Status:    status,
+			StartTime: base,
+			CreatedAt: base,
+			UpdatedAt: updatedAt,
+		}
+		if status != "running" {
+			row.EndTime = pgtype.Timestamptz{Time: updatedAt, Valid: true}
+		}
+		return row
+	}
+
+	completed, err := paginateTimelineEntries(
+		buildTimelineEntries(nil, []platform.ListSpanSummariesByTraceRow{span("completed", base.Add(time.Second))}), nil, 10)
+	require.NoError(t, err)
+	require.NotNil(t, completed.pollCursor)
+
+	for _, tc := range []struct {
+		name    string
+		span    platform.ListSpanSummariesByTraceRow
+		wantIDs []string
+	}{
+		{"terminal type changed", span("failed", base.Add(2*time.Second)), []string{"alpha:span_failed"}},
+		{"terminal event removed", span("running", base.Add(2*time.Second)), []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page, err := paginateTimelineEntries(
+				buildTimelineEntries(nil, []platform.ListSpanSummariesByTraceRow{tc.span}), completed.pollCursor, 10)
+			require.NoError(t, err)
+			ids := make([]string, len(page.page))
+			for i := range page.page {
+				ids[i] = page.page[i].event.Id
+			}
+			assert.Equal(t, tc.wantIDs, ids)
+		})
+	}
+}
+
 func TestEncodeDecodeTimelineCursor_RoundTrip(t *testing.T) {
 	base := time.Date(2026, 3, 7, 12, 0, 0, 0, time.UTC)
 	entry := unitTimelineEntry("event-a", Explicit, TimelineEventTypeLog, base, base.Add(time.Millisecond), int32Ptr(3))
@@ -103,9 +147,7 @@ func TestEncodeDecodeTimelineCursor_RoundTrip(t *testing.T) {
 	decoded, err := decodeTimelineCursor(encoded)
 	require.NoError(t, err)
 
-	assert.Equal(t, entry.event.Id, decoded.ID)
-	assert.Equal(t, string(entry.event.Source), decoded.Source)
-	assert.Equal(t, entry.cursorTimestamp.UTC().Format(time.RFC3339Nano), decoded.CursorTimestamp)
+	assert.Zero(t, compareTimelinePositions(entry.position(), decoded))
 }
 
 func TestSortTimelineEntriesByDisplay_TieBreaksBySourceSequencePhaseAndID(t *testing.T) {

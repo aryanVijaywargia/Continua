@@ -184,6 +184,55 @@ func TestGetTraceEvents_CursorPaginationDoesNotDuplicate(t *testing.T) {
 	assert.NotEqual(t, *tailCursor, *incrementalPoll.PollCursor)
 }
 
+// #330 and #383: a poll keeps delivering, and keeps working, when a span that was created
+// before the cursor reaches or changes its terminal state after the cursor moved past it.
+func TestGetTraceEvents_PollDeliversLateTerminalStateChanges(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	server := NewServer(s, nil)
+	q := s.Queries()
+
+	projectID := testutil.CreateTestProject(t, ctx, q)
+	base := time.Date(2026, 3, 7, 11, 0, 0, 0, time.UTC)
+	trace := createTimelineTrace(ctx, t, q, projectID, "running", base, nil)
+	createTimelineSpan(ctx, t, q, projectID, trace.ID, "alpha", "Alpha Span", "running", base.Add(time.Second), nil)
+	createTimelineSpan(ctx, t, q, projectID, trace.ID, "beta", "Beta Span", "running", base.Add(2*time.Second), nil)
+
+	poll := func(after *string) ([]string, *string) {
+		t.Helper()
+		rec := invokeGetTraceEvents(t, server, projectID, trace.ID, GetTraceEventsParams{
+			After: after,
+			Limit: testutil.IntPtr(100),
+		})
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+		resp := decodeJSONBody[TimelineResponse](t, rec)
+		ids := make([]string, len(resp.Events))
+		for i := range resp.Events {
+			ids[i] = resp.Events[i].Id
+		}
+		return ids, resp.PollCursor
+	}
+
+	ids, cursor := poll(nil)
+	require.Equal(t, []string{"alpha:span_started", "beta:span_started"}, ids)
+
+	// alpha was created before beta, so its created_at sorts before the cursor.
+	createTimelineSpan(ctx, t, q, projectID, trace.ID, "alpha", "Alpha Span", "completed",
+		base.Add(time.Second), testutil.Ptr(base.Add(3*time.Second)))
+	ids, cursor = poll(cursor)
+	require.Equal(t, []string{"alpha:span_completed"}, ids)
+
+	// The cursor now names alpha:span_completed, an event that stops existing.
+	createTimelineSpan(ctx, t, q, projectID, trace.ID, "alpha", "Alpha Span", "failed",
+		base.Add(time.Second), testutil.Ptr(base.Add(4*time.Second)))
+	ids, cursor = poll(cursor)
+	require.Equal(t, []string{"alpha:span_failed"}, ids)
+
+	ids, _ = poll(cursor)
+	assert.Empty(t, ids)
+}
+
 func TestGetTraceEvents_PaginationHandlesMixedKnownAndUnknownEventTypes(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
