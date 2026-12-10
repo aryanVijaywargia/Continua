@@ -247,7 +247,7 @@ SELECT
     input_truncated, input_original_size_bytes, input_truncation_reason,
     (output IS NOT NULL)::boolean AS has_output,
     output_truncated, output_original_size_bytes, output_truncation_reason,
-    model, provider, prompt_tokens, completion_tokens, total_cost, created_at
+    model, provider, prompt_tokens, completion_tokens, total_cost, created_at, updated_at
 FROM spans
 WHERE trace_id = $1
   AND ($2::uuid IS NULL OR project_id = $2::uuid)
@@ -285,6 +285,7 @@ type ListSpanSummariesByTraceRow struct {
 	CompletionTokens        *int64             `json:"completion_tokens"`
 	TotalCost               pgtype.Numeric     `json:"total_cost"`
 	CreatedAt               time.Time          `json:"created_at"`
+	UpdatedAt               time.Time          `json:"updated_at"`
 }
 
 // Reads no payload column (input, output, thinking, metadata, search_vector),
@@ -324,6 +325,7 @@ func (q *Queries) ListSpanSummariesByTrace(ctx context.Context, arg ListSpanSumm
 			&i.CompletionTokens,
 			&i.TotalCost,
 			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

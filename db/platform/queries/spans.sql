@@ -17,7 +17,7 @@ SELECT
     input_truncated, input_original_size_bytes, input_truncation_reason,
     (output IS NOT NULL)::boolean AS has_output,
     output_truncated, output_original_size_bytes, output_truncation_reason,
-    model, provider, prompt_tokens, completion_tokens, total_cost, created_at
+    model, provider, prompt_tokens, completion_tokens, total_cost, created_at, updated_at
 FROM spans
 WHERE trace_id = sqlc.arg(trace_id)
   AND (sqlc.narg(project_filter_id)::uuid IS NULL OR project_id = sqlc.narg(project_filter_id)::uuid)
