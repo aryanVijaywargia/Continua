@@ -368,6 +368,32 @@ describe('TraceDetailPage', () => {
     expect(within(tree).getByRole('button', { name: 'Select span support_agent.run' })).toBeInTheDocument();
   });
 
+  it('keeps the execution view and filters in the URL', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: createFailedRefundSpans() }),
+      })
+    );
+
+    const { router } = renderTraceRoutes([`/traces/${TRACE_ONE.id}?span=plan&view=tree&errors=1`]);
+
+    const tree = await screen.findByRole('list', { name: 'Span tree' });
+    expect(screen.getByRole('button', { name: 'Errors only 3' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(tree).getAllByRole('button', { name: 'Select span refund.create' })).toHaveLength(2);
+
+    await user.click(screen.getByRole('button', { name: 'Errors only 3' }));
+    await user.click(within(screen.getByRole('group', { name: 'Step kinds' })).getByRole('button', { name: 'LLM' }));
+    await user.click(screen.getByRole('button', { name: 'Waterfall' }));
+
+    const search = new URLSearchParams(router.state.location.search);
+    expect(search.get('span')).toBe('plan');
+    expect(search.get('kinds')).toBe('LLM');
+    expect(search.has('errors')).toBe(false);
+    expect(search.has('view')).toBe(false);
+    expect(router.state.historyAction).toBe('REPLACE');
+  });
+
   it('shows a chat payload as messages by role', async () => {
     const span = createSpan({ span_id: 'llm', name: 'classify', kind: 'LLM', has_input: true });
     fetchMock.mockImplementation(

@@ -19,6 +19,31 @@ export function hasStepFilters(filters: StepFilters): boolean {
   return filters.errorsOnly || filters.slowOnly || filters.kinds.size > 0;
 }
 
+const SPAN_KINDS: ReadonlySet<string> = new Set<Span['kind']>(['LLM', 'TOOL', 'AGENT', 'CHAIN', 'CUSTOM']);
+
+/** Reads the step filters from the URL: `errors=1`, `slow=1`, `kinds=LLM,TOOL`. */
+export function parseStepFilters(searchParams: URLSearchParams): StepFilters {
+  const kinds = (searchParams.get('kinds') ?? '').split(',').filter((kind) => SPAN_KINDS.has(kind));
+  return {
+    errorsOnly: searchParams.get('errors') === '1',
+    slowOnly: searchParams.get('slow') === '1',
+    kinds: new Set(kinds),
+  };
+}
+
+/** A copy of the URL params with the filters written in and the inactive ones removed. */
+export function serializeStepFilters(
+  searchParams: URLSearchParams,
+  filters: StepFilters
+): URLSearchParams {
+  const next = new URLSearchParams(searchParams);
+  const write = (key: string, value: string) => (value ? next.set(key, value) : next.delete(key));
+  write('errors', filters.errorsOnly ? '1' : '');
+  write('slow', filters.slowOnly ? '1' : '');
+  write('kinds', [...filters.kinds].join(','));
+  return next;
+}
+
 /** The span kinds present in the trace, in first-seen order. */
 export function listSpanKinds(spans: readonly Span[]): Span['kind'][] {
   return [...new Set(spans.map((span) => span.kind))];

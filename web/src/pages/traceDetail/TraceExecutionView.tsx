@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import type { Span } from '../../api/client';
 import { ExecutionWaterfall } from '../../components/ExecutionWaterfall';
 import { SpanTree } from '../../components/SpanTree';
@@ -7,6 +8,8 @@ import {
   hasStepFilters,
   listSpanKinds,
   NO_STEP_FILTERS,
+  parseStepFilters,
+  serializeStepFilters,
   type StepFilters,
 } from '../../components/trace/stepFilters';
 import { SegmentedToggle } from '../../components/trace/SegmentedToggle';
@@ -65,7 +68,8 @@ function ToggleButton({
 
 /**
  * The Execution section: Waterfall and Tree views of the steps, with
- * "Errors only", slow-step, and span-kind filters.
+ * "Errors only", slow-step, and span-kind filters. The view and the filters
+ * live in the URL (`view=tree`, `errors=1`, `slow=1`, `kinds=LLM,TOOL`).
  */
 export function TraceExecutionView({ durations }: { durations: StepDurations }) {
   const {
@@ -82,8 +86,22 @@ export function TraceExecutionView({ durations }: { durations: StepDurations }) 
     trace,
     visibleRetrySafetyAssessments,
   } = useTraceDetailWorkspace();
-  const [view, setView] = useState<ExecutionViewMode>('waterfall');
-  const [filters, setFilters] = useState<StepFilters>(NO_STEP_FILTERS);
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Like span selection, these replace the history entry and keep its state (the Back destination).
+  const { state } = useLocation();
+  const view: ExecutionViewMode = searchParams.get('view') === 'tree' ? 'tree' : 'waterfall';
+  const filters = useMemo(() => parseStepFilters(searchParams), [searchParams]);
+  const setView = (next: ExecutionViewMode) => {
+    const params = new URLSearchParams(searchParams);
+    if (next === 'tree') {
+      params.set('view', 'tree');
+    } else {
+      params.delete('view');
+    }
+    setSearchParams(params, { replace: true, state });
+  };
+  const setFilters = (next: StepFilters) =>
+    setSearchParams(serializeStepFilters(searchParams, next), { replace: true, state });
   const isFiltering = hasStepFilters(filters);
   const kinds = useMemo(() => listSpanKinds(spans), [spans]);
   const failedCount = failureAnalysis.failedSpanIds.size;
@@ -98,14 +116,13 @@ export function TraceExecutionView({ durations }: { durations: StepDurations }) 
   );
   const onToggleExpand = isFiltering ? undefined : toggleExpandedSpan;
 
-  const toggleKind = (kind: string) =>
-    setFilters((current) => {
-      const next = new Set(current.kinds);
-      if (!next.delete(kind)) {
-        next.add(kind);
-      }
-      return { ...current, kinds: next };
-    });
+  const toggleKind = (kind: string) => {
+    const nextKinds = new Set(filters.kinds);
+    if (!nextKinds.delete(kind)) {
+      nextKinds.add(kind);
+    }
+    setFilters({ ...filters, kinds: nextKinds });
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -115,13 +132,13 @@ export function TraceExecutionView({ durations }: { durations: StepDurations }) 
           tone="error"
           pressed={filters.errorsOnly}
           disabled={failedCount === 0 && !filters.errorsOnly}
-          onClick={() => setFilters((current) => ({ ...current, errorsOnly: !current.errorsOnly }))}
+          onClick={() => setFilters({ ...filters, errorsOnly: !filters.errorsOnly })}
         >
           Errors only <span className="font-mono">{failedCount}</span>
         </ToggleButton>
         <ToggleButton
           pressed={filters.slowOnly}
-          onClick={() => setFilters((current) => ({ ...current, slowOnly: !current.slowOnly }))}
+          onClick={() => setFilters({ ...filters, slowOnly: !filters.slowOnly })}
         >
           Focus slow steps
         </ToggleButton>

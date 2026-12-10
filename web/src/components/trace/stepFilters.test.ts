@@ -7,6 +7,8 @@ import {
   hasStepFilters,
   listSpanKinds,
   NO_STEP_FILTERS,
+  parseStepFilters,
+  serializeStepFilters,
   type StepFilters,
 } from './stepFilters';
 import { getStepDuration } from './traceSteps';
@@ -61,5 +63,15 @@ describe('step filter helpers', () => {
     expect(listSpanKinds(setup().spans)).toEqual(['AGENT', 'LLM', 'TOOL']);
     expect(hasStepFilters(NO_STEP_FILTERS)).toBe(false);
     expect(hasStepFilters({ ...NO_STEP_FILTERS, kinds: new Set(['TOOL']) })).toBe(true);
+  });
+
+  it('reads and writes the filters in the URL, keeping other params', () => {
+    const params = new URLSearchParams('span=s1&errors=1&kinds=LLM,BOGUS,TOOL');
+    const filters = parseStepFilters(params);
+    expect(filters).toEqual({ errorsOnly: true, slowOnly: false, kinds: new Set(['LLM', 'TOOL']) });
+
+    const next = serializeStepFilters(params, { ...filters, errorsOnly: false, slowOnly: true });
+    expect(next.toString()).toBe('span=s1&kinds=LLM%2CTOOL&slow=1');
+    expect(serializeStepFilters(next, NO_STEP_FILTERS).toString()).toBe('span=s1');
   });
 });
