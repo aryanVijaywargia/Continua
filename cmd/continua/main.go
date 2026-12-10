@@ -18,6 +18,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
+	"go.uber.org/fx/fxevent"
 
 	pgmigrations "github.com/continua-ai/continua/db/platform/migrations/postgres"
 	"github.com/continua-ai/continua/internal/api"
@@ -69,6 +70,14 @@ func runServer() error {
 
 func newServerApp() *fx.App {
 	return fx.New(
+		// Fx lifecycle events log at Debug, which the default slog handler drops;
+		// Fx errors still log at Error.
+		fx.WithLogger(func() fxevent.Logger {
+			logger := &fxevent.SlogLogger{Logger: slog.Default()}
+			logger.UseLogLevel(slog.LevelDebug)
+			return logger
+		}),
+
 		// Provide configuration
 		config.Module,
 
@@ -220,7 +229,7 @@ func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, handler http.Handler) 
 				return fmt.Errorf("listen on %s: %w", cfg.Server.Address(), err)
 			}
 
-			fmt.Printf("Starting Continua server on %s\n", cfg.Server.Address())
+			fmt.Printf("Continua is running at %s\n", serverURL(listener.Addr().(*net.TCPAddr)))
 			go func() {
 				if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					slog.Error("http server stopped unexpectedly", "err", err)
@@ -234,6 +243,16 @@ func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, handler http.Handler) 
 			return server.Shutdown(ctx)
 		},
 	})
+}
+
+// serverURL returns the URL to open for the listener address. A wildcard bind
+// (0.0.0.0 or ::) is reachable as localhost.
+func serverURL(addr *net.TCPAddr) string {
+	host := addr.IP.String()
+	if addr.IP.IsUnspecified() {
+		host = "localhost"
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(addr.Port))
 }
 
 func versionCmd() *cobra.Command {
