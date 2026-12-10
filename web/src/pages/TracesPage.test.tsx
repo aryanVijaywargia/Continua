@@ -13,7 +13,9 @@ import {
 } from '../api/client';
 import { downloadJsonFile } from '../utils/downloadJson';
 import { localDateToISOEnd, localDateToISOStart } from '../utils/tracesSearchParams';
+import { TRACE_SAMPLE_LIMIT } from './traces/traceStats';
 import {
+  SESSION_EXTERNAL_ID,
   SESSION_ID,
   TRACE_ONE,
   TRACE_THREE,
@@ -34,8 +36,19 @@ vi.mock('../utils/downloadJson', () => ({
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
+const SUMMARY_LIMITS = new Set(['1', String(TRACE_SAMPLE_LIMIT)]);
+
+/** Requests for the table page; the KPI sample and view counts are left out. */
 function getTraceListRequests(): URL[] {
-  return getRequests(fetchMock, '/api/traces');
+  return getRequests(fetchMock, '/api/traces').filter(
+    (url) => !SUMMARY_LIMITS.has(url.searchParams.get('limit') ?? '')
+  );
+}
+
+function getSummaryRequests(): URL[] {
+  return getRequests(fetchMock, '/api/traces').filter((url) =>
+    SUMMARY_LIMITS.has(url.searchParams.get('limit') ?? '')
+  );
 }
 
 function countTraceDetailRequests(): number {
@@ -46,7 +59,7 @@ function countTraceDetailRequests(): number {
 }
 
 function getTraceRow(name: string): HTMLElement {
-  const row = screen.getByRole('link', { name }).closest('article');
+  const row = screen.getByRole('link', { name }).closest('tr');
   if (!row) {
     throw new Error(`Expected a table row for ${name}`);
   }
@@ -166,9 +179,9 @@ describe('TracesPage', () => {
     renderTraceRoutes(['/traces']);
 
     expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
-    expect(
-      screen.getAllByText('Search names, user IDs, and matching span names.').length
-    ).toBeGreaterThan(0);
+    expect(screen.getByLabelText('Search')).toHaveAccessibleDescription(
+      'Search checks trace names and IDs, user IDs, session IDs, and step names. Press / to focus it.'
+    );
     await waitForListFetch('?limit=20');
     await waitFor(() => {
       expect(countTraceDetailRequests()).toBe(0);
@@ -346,7 +359,7 @@ describe('TracesPage', () => {
     await waitForListFetch('?limit=20&q=errors');
   });
 
-  it('replaces history entries for debounced text filters', async () => {
+  it('pushes one history entry for a new search and replaces it while typing continues', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(buildFetchHandler());
 
@@ -356,7 +369,10 @@ describe('TracesPage', () => {
     expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
 
     const searchInput = screen.getByLabelText('Search');
-    await user.type(searchInput, 'latency');
+    await user.type(searchInput, 'late');
+    await waitForDebounce();
+    await waitForListFetch('?limit=20&q=late');
+    await user.type(searchInput, 'ncy');
     await waitForDebounce();
     await waitForListFetch('?limit=20&q=latency');
 
@@ -364,8 +380,11 @@ describe('TracesPage', () => {
       await router.navigate(-1);
     });
 
-    await screen.findByRole('heading', { name: 'Recent traces' });
-    expect(router.state.location.pathname).toBe('/dashboard');
+    expect(router.state.location.pathname).toBe('/traces');
+    expect(router.state.location.search).toBe('');
+    await waitFor(() => {
+      expect(screen.getByLabelText('Search')).toHaveValue('');
+    });
   });
 
   it('commits engine filters with lowercase query values and removable chips', async () => {
@@ -395,7 +414,7 @@ describe('TracesPage', () => {
       '?limit=20&engine_instance_key=order-123&engine_run_status=suspended&engine_projection_state=summary_only'
     );
 
-    expect(screen.getByText('Engine status:')).toBeInTheDocument();
+    expect(screen.getByText('Engine status')).toBeInTheDocument();
     expect(screen.getAllByText('Suspended').length).toBeGreaterThan(0);
     expect(
       screen.getByRole('button', { name: 'Clear Engine status filter' })
@@ -487,7 +506,7 @@ describe('TracesPage', () => {
     await user.click(screen.getByRole('button', { name: 'Next page' }));
     await waitForListFetch('?limit=20&offset=20');
 
-    await user.selectOptions(screen.getByLabelText('Status'), 'running');
+    await user.click(screen.getByRole('tab', { name: /^Running/ }));
     await waitForListFetch('?limit=20&status=running');
     await waitFor(() => {
       expect(router.state.location.search).toBe('?status=running');
@@ -524,23 +543,18 @@ describe('TracesPage', () => {
     expect(router.state.location.search).toBe('?offset=20');
   });
 
-  it('validates inverted date ranges and suppresses the fetch until corrected', async () => {
+  it('validates inverted date ranges, suppresses the fetch, and clears stale counts', async () => {
+    const end = localDateToISOEnd('2026-03-14');
     fetchMock.mockImplementation(buildFetchHandler());
 
-    renderTraceRoutes(['/traces']);
+    renderTraceRoutes([`/traces?start_time_to=${encodeURIComponent(end)}`]);
     expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+    await waitForListFetch(`?limit=20&start_time_to=${encodeURIComponent(end)}`);
+    expect(await screen.findByRole('tab', { name: 'All traces 2' })).toBeInTheDocument();
+    const summary = screen.getByRole('region', { name: 'Trace summary' });
+    expect(within(summary).getAllByText('2').length).toBeGreaterThan(0);
 
     fetchMock.mockClear();
-
-    fireEvent.change(screen.getByLabelText('End Date'), {
-      target: { value: '2026-03-14' },
-    });
-    await waitForListFetch(
-      `?limit=20&start_time_to=${encodeURIComponent(localDateToISOEnd('2026-03-14'))}`
-    );
-
-    fetchMock.mockClear();
-
     fireEvent.change(screen.getByLabelText('Start Date'), {
       target: { value: '2026-03-15' },
     });
@@ -549,7 +563,11 @@ describe('TracesPage', () => {
       await screen.findByText('Start date must be on or before the end date.')
     ).toBeInTheDocument();
     expect(screen.getByText('Fix the date range to load traces.')).toBeInTheDocument();
-    expect(getTraceListRequests()).toHaveLength(0);
+    expect(getRequests(fetchMock, '/api/traces')).toHaveLength(0);
+    expect(screen.getByRole('tab', { name: 'All traces' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Failures' })).toBeInTheDocument();
+    expect(within(summary).queryByText('2')).not.toBeInTheDocument();
+    expect(within(summary).queryByRole('img')).not.toBeInTheDocument();
   });
 
   it('honors session_id filters, clears chips individually, and clears all filters', async () => {
@@ -566,7 +584,7 @@ describe('TracesPage', () => {
 
     expect(screen.getAllByText(SESSION_ID).length).toBeGreaterThan(0);
 
-    await user.click(screen.getByRole('button', { name: 'Clear Search filter' }));
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
     await waitForListFetch(`?limit=20&session_id=${SESSION_ID}&has_errors=true`);
 
     await user.click(screen.getByRole('button', { name: 'Clear Session filter' }));
@@ -613,7 +631,7 @@ describe('TracesPage', () => {
     fetchMock.mockImplementation(
       buildFetchHandler({
         list: (url) =>
-          url.searchParams.get('status') === 'running'
+          url.searchParams.get('status') === 'running' && url.searchParams.get('limit') === '20'
             ? deferred.promise
             : jsonResponse({ traces: [TRACE_ONE], total: 1 }),
       })
@@ -622,7 +640,7 @@ describe('TracesPage', () => {
     renderTraceRoutes(['/traces']);
     expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText('Status'), 'running');
+    await user.click(screen.getByRole('tab', { name: /^Running/ }));
 
     expect(screen.getByText('Checkout Trace')).toBeInTheDocument();
     expect(screen.getByText('Refreshing…')).toBeInTheDocument();
@@ -718,7 +736,7 @@ describe('TracesPage', () => {
     );
   });
 
-  it('keeps dense filter controls and chip dismiss buttons reachable with visible focus classes', async () => {
+  it('keeps every filter control and chip dismiss button reachable', async () => {
     fetchMock.mockImplementation(buildFetchHandler());
 
     renderTraceRoutes([
@@ -726,34 +744,26 @@ describe('TracesPage', () => {
     ]);
     expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
 
-    const searchInput = screen.getByLabelText('Search');
-    const statusSelect = screen.getByLabelText('Status');
-    const startDate = screen.getByLabelText('Start Date');
-    const endDate = screen.getByLabelText('End Date');
-    const userIdInput = screen.getByLabelText('User ID');
-    const minDurationInput = screen.getByLabelText('Min Duration (ms)');
-    const hasErrorsCheckbox = screen.getByLabelText('Only show traces with errors');
-    const engineInstanceInput = screen.getByLabelText('Engine Instance Key');
-    const clearSearch = screen.getByRole('button', { name: 'Clear Search filter' });
-    const clearErrors = screen.getByRole('button', { name: 'Clear Errors filter' });
-    const clearSession = screen.getByRole('button', { name: 'Clear Session filter' });
-    const clearAll = screen.getByRole('button', { name: 'Clear (3)' });
-    expect(searchInput).toBeEnabled();
-    expect(statusSelect).toBeEnabled();
-    expect(startDate).toBeEnabled();
-    expect(endDate).toBeEnabled();
-    expect(userIdInput).toBeEnabled();
-    expect(minDurationInput).toBeEnabled();
-    expect(hasErrorsCheckbox).toBeEnabled();
-    expect(engineInstanceInput).toBeEnabled();
-    expect(clearSearch).toBeEnabled();
-    expect(clearErrors).toBeEnabled();
-    expect(clearSession).toBeEnabled();
-    expect(clearAll).toBeEnabled();
-
-    expect(searchInput).toHaveClass('app-input');
-    expect(clearSearch.className).toContain('focus:ring-2');
-    expect(clearAll.className).toContain('focus:ring-2');
+    for (const control of [
+      screen.getByLabelText('Search'),
+      screen.getByRole('button', { name: 'Clear search' }),
+      screen.getByRole('button', { name: 'Live', pressed: true }),
+      screen.getByLabelText('Time range'),
+      screen.getByRole('button', { name: 'Columns' }),
+      screen.getByLabelText('Status'),
+      screen.getByLabelText('User ID'),
+      screen.getByLabelText('Min Duration (ms)'),
+      screen.getByLabelText('Only show traces with errors'),
+      screen.getByLabelText('Engine Instance Key'),
+      screen.getByRole('button', { name: 'Clear Errors filter' }),
+      screen.getByRole('button', { name: 'Clear Session filter' }),
+      screen.getByRole('button', { name: 'Clear (3)' }),
+    ]) {
+      expect(control).toBeEnabled();
+    }
+    expect(
+      screen.queryByRole('button', { name: 'Clear Search filter' })
+    ).not.toBeInTheDocument();
   });
 
   it('rehydrates draft text inputs on back and forward navigation', async () => {
@@ -795,7 +805,9 @@ describe('TracesPage', () => {
     await waitFor(() => {
       expect(router.state.location.search).toBe('');
     });
-    expect(screen.queryByText('Session:')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Clear Session filter' })
+    ).not.toBeInTheDocument();
   });
 
   it('normalizes whitespace-only q params away without rendering a ghost chip', async () => {
@@ -852,26 +864,60 @@ describe('TracesPage', () => {
     expect(screen.getAllByText('Started').length).toBeGreaterThan(0);
   });
 
-  it('states the match count, what search checks, and the exact-time note', async () => {
-    fetchMock.mockImplementation(buildFetchHandler());
+  it('shows view counts and summary KPIs for the filters without the view', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        list: (url) => {
+          const status = url.searchParams.get('status');
+          if (status === 'failed') {
+            return jsonResponse({ traces: [TRACE_ONE], total: 1 });
+          }
+          if (status === 'running') {
+            return jsonResponse({ traces: [TRACE_TWO], total: 1 });
+          }
+          return jsonResponse({ traces: [TRACE_ONE, TRACE_TWO, TRACE_THREE], total: 3 });
+        },
+      })
+    );
 
-    const firstView = renderTraceRoutes(['/traces']);
-    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
-    expect(screen.getByText('2 traces')).toBeInTheDocument();
-    expect(screen.queryByText(/search checks/)).not.toBeInTheDocument();
-    expect(screen.getByText(/Start times are exact/)).toBeInTheDocument();
-    const runningRow = screen.getByRole('link', { name: 'Latency Trace' }).closest('tr');
-    expect(runningRow).not.toBeNull();
-    expect(within(runningRow as HTMLElement).getByText('running')).toBeInTheDocument();
-    firstView.unmount();
+    renderTraceRoutes(['/traces?q=trace']);
 
-    renderTraceRoutes(['/traces?q=checkout']);
-    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
-    expect(screen.getByText('2 traces match')).toBeInTheDocument();
     expect(
-      screen.getByText(
-        'search checks trace names and IDs, user IDs, session IDs, and step names'
-      )
+      await screen.findByRole('tab', { name: 'All traces 3', selected: true })
+    ).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Failures 1' })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Running 1' })).toBeInTheDocument();
+    expect(getSummaryRequests().map((request) => request.search).sort()).toEqual([
+      '?limit=1&q=trace&status=failed',
+      '?limit=1&q=trace&status=running',
+      `?limit=${TRACE_SAMPLE_LIMIT}&q=trace`,
+    ]);
+
+    const summary = screen.getByRole('region', { name: 'Trace summary' });
+    expect(within(summary).getByText('33.3%')).toBeInTheDocument();
+    // p95 of the recorded 2s and 3s durations; the running trace has none yet.
+    expect(within(summary).getByText('3.00s')).toBeInTheDocument();
+    expect(within(summary).getByText('$0.16')).toBeInTheDocument();
+    expect(within(summary).getByRole('img', { name: /^Traces over time/ })).toHaveAccessibleName(
+      expect.stringContaining('3 traces, 1 failed')
+    );
+    expect(within(summary).queryByText(/p95, cost, and the chart use/)).not.toBeInTheDocument();
+
+    const runningRow = getTraceRow('Latency Trace');
+    expect(within(runningRow).getByTitle('Running; elapsed time so far.')).toBeInTheDocument();
+  });
+
+  it('says when the KPIs come from one page of a larger result', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        list: () => jsonResponse({ traces: [TRACE_ONE, TRACE_THREE], total: 1500 }),
+      })
+    );
+
+    renderTraceRoutes(['/traces']);
+
+    expect(
+      await screen.findByText('p95, cost, and the chart use the newest 2 of 1,500 traces.')
     ).toBeInTheDocument();
   });
 
@@ -917,15 +963,214 @@ describe('TracesPage', () => {
     }
   });
 
-  it('renders trace ID as the secondary trace row identifier', async () => {
+  it('renders the trace ID under the name and links the session', async () => {
     fetchMock.mockImplementation(buildFetchHandler());
 
     renderTraceRoutes(['/traces']);
     expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
 
-    const shortId = within(getTraceRow('Checkout Trace')).getByText(TRACE_ONE.id.slice(0, 8));
-    expect(shortId).toHaveAttribute('title', TRACE_ONE.id);
-    expect(screen.queryByText('conv-checkout-123')).not.toBeInTheDocument();
-    expect(screen.queryByText(SESSION_ID)).not.toBeInTheDocument();
+    const row = getTraceRow('Checkout Trace');
+    expect(within(row).getByText(TRACE_ONE.id.slice(0, 8))).toHaveAttribute('title', TRACE_ONE.id);
+    expect(within(row).getByRole('link', { name: SESSION_EXTERNAL_ID })).toHaveAttribute(
+      'href',
+      `/sessions/${SESSION_ID}`
+    );
+    expect(within(row).getByText('2 failed')).toBeInTheDocument();
+  });
+
+  it('opens a trace from anywhere on its row and keeps the list as the return URL', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    const { router } = renderTraceRoutes(['/traces?q=checkout']);
+    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+
+    await user.click(within(getTraceRow('Checkout Trace')).getByText('$0.12'));
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/traces/${TRACE_ONE.id}`);
+    });
+    expect(router.state.location.state).toEqual({ returnTo: '/traces?q=checkout' });
+  });
+
+  it('follows the session link instead of opening the trace', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    const { router } = renderTraceRoutes(['/traces']);
+    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+
+    await user.click(
+      within(getTraceRow('Checkout Trace')).getByRole('link', { name: SESSION_EXTERNAL_ID })
+    );
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/sessions/${SESSION_ID}`);
+    });
+  });
+
+  it('moves row focus with J and K and opens the focused trace with Enter', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    const { router } = renderTraceRoutes(['/traces']);
+    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+
+    await user.keyboard('j');
+    expect(getTraceRow('Checkout Trace')).toHaveFocus();
+    await user.keyboard('j');
+    expect(getTraceRow('Latency Trace')).toHaveFocus();
+    await user.keyboard('j');
+    expect(getTraceRow('Latency Trace')).toHaveFocus();
+    await user.keyboard('k');
+    expect(getTraceRow('Checkout Trace')).toHaveFocus();
+
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/traces/${TRACE_ONE.id}`);
+    });
+  });
+
+  it('focuses the search box with / and ignores J and K while typing', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    renderTraceRoutes(['/traces']);
+    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+
+    await user.keyboard('/');
+    const searchInput = screen.getByLabelText('Search');
+    expect(searchInput).toHaveFocus();
+    expect(searchInput).toHaveValue('');
+
+    await user.keyboard('jk');
+    expect(searchInput).toHaveFocus();
+    expect(searchInput).toHaveValue('jk');
+  });
+
+  it('switches views through URL presets and keeps the other filters', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    const { router } = renderTraceRoutes([`/traces?q=checkout&session_id=${SESSION_ID}`]);
+    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^All traces/ })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+
+    await user.click(screen.getByRole('tab', { name: /^Failures/ }));
+    await waitFor(() => {
+      expect(router.state.location.search).toBe(
+        `?session_id=${SESSION_ID}&q=checkout&status=failed`
+      );
+    });
+    expect(screen.getByRole('tab', { name: /^Failures/ })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.getByRole('tabpanel')).toHaveAttribute(
+      'aria-labelledby',
+      'traces-view-tab-failed'
+    );
+    expect(screen.queryByRole('button', { name: 'Clear Status filter' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Slower than 10s' }));
+    await waitFor(() => {
+      expect(router.state.location.search).toBe(
+        `?session_id=${SESSION_ID}&q=checkout&min_duration_ms=10000`
+      );
+    });
+    expect(screen.getByRole('button', { name: /Advanced/ })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+
+    await act(async () => {
+      await router.navigate('/traces?status=completed');
+    });
+    for (const tab of screen.getAllByRole('tab')) {
+      expect(tab).toHaveAttribute('aria-selected', 'false');
+    }
+    expect(screen.getByRole('button', { name: 'Clear Status filter' })).toBeInTheDocument();
+  });
+
+  it('applies a rolling time range and switches to custom dates', async () => {
+    const user = userEvent.setup();
+    const dayMs = 24 * 60 * 60 * 1000;
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    const { router } = renderTraceRoutes(['/traces']);
+    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Start Date')).not.toBeInTheDocument();
+
+    fetchMock.mockClear();
+    const before = Date.now();
+    await user.selectOptions(screen.getByLabelText('Time range'), '24h');
+
+    await waitFor(() => {
+      expect(router.state.location.search).toBe('?range=24h');
+    });
+    await waitFor(() => {
+      expect(getTraceListRequests().length).toBeGreaterThan(0);
+    });
+    const from = Date.parse(
+      getTraceListRequests().at(-1)?.searchParams.get('start_time_from') ?? ''
+    );
+    expect(from).toBeGreaterThanOrEqual(before - dayMs);
+    expect(from).toBeLessThanOrEqual(Date.now() - dayMs);
+    expect(screen.getByRole('button', { name: 'Clear Time filter' })).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Time range'), 'custom');
+    await waitFor(() => {
+      expect(router.state.location.search).toMatch(/^\?start_time_from=/);
+    });
+    expect(screen.getByLabelText('Start Date')).not.toHaveValue('');
+    expect(screen.getByLabelText('End Date')).toHaveValue('');
+  });
+
+  it('hides a column from the Columns menu and remembers it in this browser', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    const firstView = renderTraceRoutes(['/traces']);
+    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Tokens' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Columns' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Tokens' }));
+
+    expect(screen.queryByRole('columnheader', { name: 'Tokens' })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('checkbox', { name: 'Tokens' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Columns' })).toHaveFocus();
+    firstView.unmount();
+
+    renderTraceRoutes(['/traces']);
+    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Tokens' })).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Cost' })).toBeInTheDocument();
+  });
+
+  it('stops polling every trace query while Live is off', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    const { queryClient } = renderTraceRoutes(['/traces']);
+    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+    const intervals = () =>
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .flatMap((query) => query.observers.map((observer) => observer.options.refetchInterval));
+
+    expect(new Set(intervals())).toEqual(new Set([5000]));
+
+    await user.click(screen.getByRole('button', { name: 'Live' }));
+
+    expect(screen.getByRole('button', { name: 'Live' })).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => {
+      expect(new Set(intervals())).toEqual(new Set([false]));
+    });
   });
 });
