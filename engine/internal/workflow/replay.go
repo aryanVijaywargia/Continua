@@ -950,13 +950,15 @@ func (r *workflowRunner) SideEffect(key string, fn func() (any, error), out any)
 		return unmarshalOptional(recorded.Value, out)
 	}
 
+	// A failed side effect records no history, so code that went on after the error
+	// would not match history on replay. Fail the run instead (#507).
 	value, err := fn()
 	if err != nil {
-		return err
+		r.failControlled("side_effect_failed", fmt.Sprintf("side effect %q failed: %v", key, err))
 	}
 	valueRaw, err := enginehistory.MarshalPayload(value)
 	if err != nil {
-		return err
+		r.failControlled("side_effect_failed", fmt.Sprintf("side effect %q value is not JSON: %v", key, err))
 	}
 	recorded := enginehistory.WorkflowSideEffectRecordedPayload{
 		SideEffectKey: key,
