@@ -313,6 +313,8 @@ func isEngineAPIKeyOnlyRoute(path string) bool {
 
 func isEngineConsoleRoute(path string) bool {
 	return path == "/v1/engine/runs" ||
+		path == "/v1/engine/health" ||
+		path == "/v1/engine/definitions" ||
 		strings.HasPrefix(path, "/v1/engine/instances/") ||
 		path == "/v1/engine/projections/backfill"
 }
