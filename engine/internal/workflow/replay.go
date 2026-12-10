@@ -486,21 +486,20 @@ func (r *workflowRunner) execute(definition publicworkflow.Definition) (decision
 			return r.continuedAsNewDecision(continuedAsNew.Input), nil
 		}
 
+		// The code comes from the error the workflow wraps; the message stays the workflow's
+		// own, so the context it adds around that error is kept.
 		code := "workflow_failed"
-		message := runErr.Error()
 		var coded codedWorkflowError
 		if errors.As(runErr, &coded) {
 			code = coded.code
-			message = coded.message
 		}
 		var childErr *publicworkflow.ChildWorkflowError
 		if errors.As(runErr, &childErr) {
 			code = childErr.Code()
-			message = childErr.Message()
 		}
 		failure := enginehistory.WorkflowFailedPayload{
 			ErrorCode:    code,
-			ErrorMessage: message,
+			ErrorMessage: runErr.Error(),
 		}
 		if next, ok := r.peek(); ok {
 			recorded, ok := next.Payload.(*enginehistory.WorkflowFailedPayload)

@@ -3,6 +3,7 @@ package workflow
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -1033,6 +1034,100 @@ func TestReplayDefinitionSkipsRecordedActivityRetryEventsBeforeFailure(t *testin
 	}
 	if decision.FailureCode != "activity_failed" || decision.FailureMessage != "final failure" {
 		t.Fatalf("expected exhausted retry replay failure, got code=%q message=%q", decision.FailureCode, decision.FailureMessage)
+	}
+}
+
+// A workflow that wraps an activity or child error fails with the error code it wraps,
+// and with its own message, so the context it adds is kept (#400).
+func TestReplayDefinitionFailureKeepsWorkflowErrorWrapping(t *testing.T) {
+	projectID := uuid.New()
+	runID := uuid.New()
+	childInstanceID := uuid.New()
+	childRunID := uuid.New()
+	childInstanceKey := defaultChildInstanceKey(projectID, runID, "charge-card")
+	terminatedCode := "terminated"
+	terminatedMessage := "run terminated by operator"
+
+	testCases := []struct {
+		name        string
+		history     []enginedb.EngineHistory
+		children    []enginedb.ListChildWorkflowOutcomesByParentRunRow
+		run         func(publicworkflow.Context) error
+		wantCode    string
+		wantMessage string
+	}{
+		{
+			name: "activity failure",
+			history: []enginedb.EngineHistory{
+				historyRow(t, 1, enginehistory.EventWorkflowStarted, enginehistory.WorkflowStartedPayload{
+					DefinitionName:    "checkout",
+					DefinitionVersion: "v1",
+					InstanceKey:       "instance-checkout",
+				}),
+				historyRow(t, 2, enginehistory.EventActivityScheduled, enginehistory.ActivityScheduledPayload{
+					ActivityKey:  "charge",
+					ActivityType: "demo.charge",
+				}),
+				historyRow(t, 3, enginehistory.EventActivityFailed, enginehistory.ActivityFailedPayload{
+					ActivityKey:  "charge",
+					ActivityType: "demo.charge",
+					ErrorCode:    "card_declined",
+					ErrorMessage: "always fails",
+				}),
+			},
+			run: func(ctx publicworkflow.Context) error {
+				err := ctx.Activity("charge", "demo.charge", nil, nil)
+				return fmt.Errorf("charging card for order 42: %w", err)
+			},
+			wantCode:    "card_declined",
+			wantMessage: "charging card for order 42: always fails",
+		},
+		{
+			name:    "terminated child",
+			history: childWorkflowStartedHistory(t, runID, childInstanceID, childRunID, nil, childInstanceKey),
+			children: []enginedb.ListChildWorkflowOutcomesByParentRunRow{{
+				ChildKey:                   "charge-card",
+				RequestedDefinitionName:    "billing",
+				RequestedDefinitionVersion: "v1",
+				ChildInstanceID:            childInstanceID,
+				ChildInstanceKey:           childInstanceKey,
+				CurrentChildRunID:          childRunID,
+				TerminalChildRunID:         pgtype.UUID{Bytes: childRunID, Valid: true},
+				RootRunID:                  runID,
+				ChildDepth:                 1,
+				Status:                     enginedb.EngineChildWorkflowStatusTerminated,
+				TerminalLastErrorCode:      &terminatedCode,
+				TerminalLastErrorMessage:   &terminatedMessage,
+			}},
+			run: func(ctx publicworkflow.Context) error {
+				err := ctx.ChildWorkflow("charge-card", "billing", "v1", nil, nil)
+				return fmt.Errorf("child1: %w", err)
+			},
+			wantCode:    "terminated",
+			wantMessage: "child1: run terminated by operator",
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			decision, err := replayDefinitionForRun(
+				publicworkflow.Definition{Name: "checkout", Version: "v1", Run: testCase.run},
+				&enginedb.EngineRun{ID: runID, ProjectID: projectID, RootRunID: runID},
+				testCase.history,
+				nil,
+				testCase.children,
+				nil,
+			)
+			if err != nil {
+				t.Fatalf("replayDefinitionForRun() error = %v", err)
+			}
+			if decision.Kind != decisionFailed {
+				t.Fatalf("expected failed decision, got %+v", decision)
+			}
+			if decision.FailureCode != testCase.wantCode || decision.FailureMessage != testCase.wantMessage {
+				t.Fatalf("failure = %q / %q, want %q / %q", decision.FailureCode, decision.FailureMessage, testCase.wantCode, testCase.wantMessage)
+			}
+		})
 	}
 }
 
