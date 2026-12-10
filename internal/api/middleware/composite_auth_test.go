@@ -24,6 +24,8 @@ func TestClassifyRouteProtection_MatchesOperatorAuthPlan(t *testing.T) {
 	assert.Equal(t, routeProtectionComposite, classifyRouteProtection("/v1/engine/runs"))
 	assert.Equal(t, routeProtectionComposite, classifyRouteProtection("/v1/engine/instances/customer-123"))
 	assert.Equal(t, routeProtectionComposite, classifyRouteProtection("/v1/engine/projections/backfill"))
+	assert.Equal(t, routeProtectionComposite, classifyRouteProtection("/v1/engine/health"))
+	assert.Equal(t, routeProtectionComposite, classifyRouteProtection("/v1/engine/definitions"))
 	assert.Equal(t, routeProtectionComposite, classifyRouteProtection("/v1/engine/runs/11111111-1111-1111-1111-111111111111"))
 	assert.Equal(
 		t,
