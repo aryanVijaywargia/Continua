@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -100,6 +102,7 @@ type SessionContextParams struct {
 	Name     *string
 	UserID   *string
 	UserName *string
+	Metadata map[string]any
 }
 
 // sessionUserNameKey is where a session's display user name lives inside sessions.metadata.
@@ -114,9 +117,16 @@ func (t *Tx) UpsertSessionContext(
 	externalID string,
 	params SessionContextParams,
 ) (platform.Session, error) {
-	metadata := []byte("{}")
+	metadata := maps.Clone(params.Metadata)
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
 	if params.UserName != nil {
-		metadata, _ = json.Marshal(map[string]string{sessionUserNameKey: *params.UserName})
+		metadata[sessionUserNameKey] = *params.UserName
+	}
+	encoded, err := json.Marshal(metadata)
+	if err != nil {
+		return platform.Session{}, fmt.Errorf("encode session metadata: %w", err)
 	}
 
 	return t.q.UpsertSessionContext(ctx, platform.UpsertSessionContextParams{
@@ -124,7 +134,7 @@ func (t *Tx) UpsertSessionContext(
 		ExternalID: externalID,
 		Name:       params.Name,
 		UserID:     params.UserID,
-		Metadata:   metadata,
+		Metadata:   encoded,
 	})
 }
 

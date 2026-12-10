@@ -199,6 +199,13 @@ func convertTraceInput(t *IngestTraceInput) ingest.TraceInput {
 	if t.Metadata != nil {
 		input.Metadata = *t.Metadata
 	}
+	if t.Session != nil {
+		input.SessionContext.Name = t.Session.Name
+		input.SessionContext.UserID = t.Session.UserId
+		if t.Session.Metadata != nil {
+			input.SessionContext.Metadata = *t.Session.Metadata
+		}
+	}
 	if t.Input != nil {
 		input.Input = t.Input
 	}

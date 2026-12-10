@@ -71,6 +71,14 @@ class TraceContext:
         else:
             self.session_id = None
 
+        # The session's own user_id and metadata, sent for the session row
+        self._session_context: dict[str, Any] = {}
+        if current_session is not None and current_session.session_id == self.session_id:
+            if current_session.user_id:
+                self._session_context["user_id"] = current_session.user_id
+            if current_session.metadata:
+                self._session_context["metadata"] = current_session.metadata
+
         if user_id is not None:
             self.user_id = user_id
         elif current_session is not None and current_session.user_id is not None:
@@ -136,6 +144,8 @@ class TraceContext:
         }
         if self.session_id:
             trace_data["session_id"] = self.session_id
+            if self._session_context:
+                trace_data["session"] = self._session_context
         if self.user_id:
             trace_data["user_id"] = self.user_id
         if self.tags:

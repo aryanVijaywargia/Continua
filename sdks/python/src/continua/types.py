@@ -660,27 +660,15 @@ class Status6(Enum):
     failed = "failed"
 
 
-class IngestTraceInput(BaseModel):
-    trace_id: str = Field(..., description="External trace identifier")
-    session_id: str | None = Field(
-        None,
-        description="External session key. The server resolves/creates the internal session UUID from this value.",
-    )
+class IngestSessionContext(BaseModel):
+    """
+    Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
+
+    """
+
     name: str | None = None
     user_id: str | None = None
-    tags: list[str] | None = None
-    environment: str | None = None
-    release: str | None = None
     metadata: dict[str, Any] | None = None
-    input: Any | None = Field(
-        None, description="Trace input data (any JSON-serializable value)"
-    )
-    output: Any | None = Field(
-        None, description="Trace output data (any JSON-serializable value)"
-    )
-    status: Status6 | None = Status6.running
-    start_time: AwareDatetime | None = None
-    end_time: AwareDatetime | None = None
 
 
 class Type1(Enum):
@@ -1051,14 +1039,28 @@ class SemanticDiffGroup(BaseModel):
     candidate_event: CompareSemanticSummary | None
 
 
-class IngestRequest(BaseModel):
-    batch_key: str = Field(
-        ...,
-        description="Unique identifier for idempotency. Same batch_key returns success without reprocessing.",
+class IngestTraceInput(BaseModel):
+    trace_id: str = Field(..., description="External trace identifier")
+    session_id: str | None = Field(
+        None,
+        description="External session key. The server resolves/creates the internal session UUID from this value.",
     )
-    traces: list[IngestTraceInput] | None = None
-    spans: list[IngestSpanInput] | None = None
-    events: list[IngestEventInput] | None = None
+    session: IngestSessionContext | None = None
+    name: str | None = None
+    user_id: str | None = None
+    tags: list[str] | None = None
+    environment: str | None = None
+    release: str | None = None
+    metadata: dict[str, Any] | None = None
+    input: Any | None = Field(
+        None, description="Trace input data (any JSON-serializable value)"
+    )
+    output: Any | None = Field(
+        None, description="Trace output data (any JSON-serializable value)"
+    )
+    status: Status6 | None = Status6.running
+    start_time: AwareDatetime | None = None
+    end_time: AwareDatetime | None = None
 
 
 class SessionNarrativeResponse(BaseModel):
@@ -1075,6 +1077,16 @@ class SpanDiffRow(BaseModel):
     candidate_span: CompareSpanSummary | None
     semantic_groups: list[SemanticDiffGroup]
     depth: int
+
+
+class IngestRequest(BaseModel):
+    batch_key: str = Field(
+        ...,
+        description="Unique identifier for idempotency. Same batch_key returns success without reprocessing.",
+    )
+    traces: list[IngestTraceInput] | None = None
+    spans: list[IngestSpanInput] | None = None
+    events: list[IngestEventInput] | None = None
 
 
 class SessionCompareResponse(BaseModel):

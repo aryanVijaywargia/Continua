@@ -938,6 +938,13 @@ type IngestResponse struct {
 // IngestResponseStatus Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
 type IngestResponseStatus string
 
+// IngestSessionContext Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
+type IngestSessionContext struct {
+	Metadata *map[string]interface{} `json:"metadata,omitempty"`
+	Name     *string                 `json:"name,omitempty"`
+	UserId   *string                 `json:"user_id,omitempty"`
+}
+
 // IngestSpanInput defines model for IngestSpanInput.
 type IngestSpanInput struct {
 	CompletionTokens *int64     `json:"completion_tokens,omitempty"`
@@ -998,6 +1005,9 @@ type IngestTraceInput struct {
 	// Output Trace output data (any JSON-serializable value)
 	Output  interface{} `json:"output,omitempty"`
 	Release *string     `json:"release,omitempty"`
+
+	// Session Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
+	Session *IngestSessionContext `json:"session,omitempty"`
 
 	// SessionId External session key. The server resolves/creates the internal session UUID from this value.
 	SessionId *string                 `json:"session_id,omitempty"`
