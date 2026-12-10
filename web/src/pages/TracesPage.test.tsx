@@ -568,6 +568,7 @@ describe('TracesPage', () => {
     expect(screen.getByRole('tab', { name: 'Failures' })).toBeInTheDocument();
     expect(within(summary).queryByText('2')).not.toBeInTheDocument();
     expect(within(summary).queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.queryByText('Refreshing…')).not.toBeInTheDocument();
   });
 
   it('honors session_id filters, clears chips individually, and clears all filters', async () => {
@@ -907,6 +908,27 @@ describe('TracesPage', () => {
     expect(within(runningRow).getByTitle('Running; elapsed time so far.')).toBeInTheDocument();
   });
 
+  it('counts the selected view from the table, which refreshes more often', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        list: (url) =>
+          jsonResponse({
+            traces: [TRACE_ONE, TRACE_TWO],
+            // The table page has seen one more trace than the slower summary queries.
+            total: url.searchParams.get('limit') === '20' ? 5 : 4,
+          }),
+      })
+    );
+
+    renderTraceRoutes(['/traces?status=failed']);
+
+    expect(
+      await screen.findByRole('tab', { name: 'Failures 5', selected: true })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'All traces 4' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Running 4' })).toBeInTheDocument();
+  });
+
   it('says when the KPIs come from one page of a larger result', async () => {
     fetchMock.mockImplementation(
       buildFetchHandler({
@@ -1164,7 +1186,8 @@ describe('TracesPage', () => {
         .getAll()
         .flatMap((query) => query.observers.map((observer) => observer.options.refetchInterval));
 
-    expect(new Set(intervals())).toEqual(new Set([5000]));
+    // The table refreshes every 5 seconds; the view counts and KPI sample every 30.
+    expect(new Set(intervals())).toEqual(new Set([5000, 30_000]));
 
     await user.click(screen.getByRole('button', { name: 'Live' }));
 

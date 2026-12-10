@@ -45,6 +45,7 @@ import {
 
 const DEBOUNCE_MS = 300;
 const LIVE_REFRESH_MS = 5000;
+const SUMMARY_REFRESH_MS = 30_000;
 const ADVANCED_PANEL_ID = 'traces-advanced-filters';
 const VIEW_TABS_ID = 'traces-view';
 const SEARCH_HINT_ID = 'traces-search-hint';
@@ -183,9 +184,14 @@ export function TracesPage() {
   const startDate = isoToLocalDateInputValue(filters.start_time_from);
   const endDate = isoToLocalDateInputValue(filters.start_time_to);
   const dateRangeError = getDateRangeError(startDate, endDate);
-  const queryOptions = {
+  const tableOptions = {
     enabled: !dateRangeError,
     refetchInterval: live ? LIVE_REFRESH_MS : (false as const),
+  };
+  // The view counts and the KPI sample (up to 200 traces) refresh less often than the table.
+  const summaryOptions = {
+    enabled: !dateRangeError,
+    refetchInterval: live ? SUMMARY_REFRESH_MS : (false as const),
   };
   // Counts and KPIs describe the filters without the view preset.
   const scope: TracesFilterState = {
@@ -194,22 +200,23 @@ export function TracesPage() {
     sort_by: undefined,
     sort_dir: undefined,
   };
-  const tracesQuery = useTracePage('traces', filters, queryOptions);
+  const tracesQuery = useTracePage('traces', filters, tableOptions);
   const summaryQuery = useTracePage(
     'traces-summary',
     { ...scope, limit: TRACE_SAMPLE_LIMIT },
-    queryOptions
+    summaryOptions
   );
   const failedQuery = useTracePage(
     'traces-count',
     { ...scope, ...viewFilters('failed'), limit: 1 },
-    queryOptions
+    summaryOptions
   );
   const runningQuery = useTracePage(
     'traces-count',
     { ...scope, ...viewFilters('running'), limit: 1 },
-    queryOptions
+    summaryOptions
   );
+  const activeView = activeTraceView(filters);
   // A disabled query still shows its placeholder; an invalid range shows no numbers.
   const summary = dateRangeError ? undefined : summaryQuery.data;
   const viewCounts: Partial<Record<TraceViewId, number>> = dateRangeError
@@ -219,12 +226,16 @@ export function TracesPage() {
         failed: failedQuery.data?.total,
         running: runningQuery.data?.total,
       };
+  // The table refreshes more often, so its total is the newer count for the selected view.
+  const tableTotal = tracesQuery.isPlaceholderData ? undefined : tracesQuery.data?.total;
+  if (activeView && activeView in viewCounts && tableTotal !== undefined) {
+    viewCounts[activeView] = tableTotal;
+  }
   const sampleStats = summary ? summarizeTraces(summary.traces) : null;
 
   const traces = tracesQuery.data?.traces ?? [];
   const total = tracesQuery.data?.total ?? 0;
   const currentListUrl = `${location.pathname}${location.search}`;
-  const activeView = activeTraceView(filters);
   const activeChips = deriveActiveChips(filters);
   const hasActiveFilters = activeChips.length > 0;
   // The selected view tab already shows its status and duration filters.
@@ -549,7 +560,9 @@ export function TracesPage() {
           </button>
         ) : null}
         <span className="text-xs text-fg-3">
-          {tracesQuery.isPlaceholderData ? 'Refreshing…' : 'Filters are saved in the page URL'}
+          {tracesQuery.isPlaceholderData && !dateRangeError
+            ? 'Refreshing…'
+            : 'Filters are saved in the page URL'}
         </span>
       </div>
 
