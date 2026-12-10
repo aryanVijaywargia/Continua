@@ -46,7 +46,7 @@ export function TraceDetailTabs({
     { id: 'execution', label: isNarrow ? 'Steps' : 'Execution' },
     { id: 'events', label: 'Events', count: eventCount },
     { id: 'metrics', label: 'Metrics' },
-    ...(hasEngine ? [{ id: 'engine' as const, label: 'Engine state' }] : []),
+    ...(hasEngine ? [{ id: 'engine' as const, label: 'Engine' }] : []),
     ...(replayPreviewEnabled ? [{ id: 'replay' as const, label: 'Replay' }] : []),
   ];
 
@@ -74,12 +74,10 @@ export function TraceSectionSurface({
   title: string;
 }) {
   return (
-    <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--c-app-bg)]">
-      <div className="border-b border-[var(--c-border)] px-6 py-3">
-        <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--c-text-muted)]">
-          {title}
-        </h2>
-        <p className="mt-1 text-sm text-[var(--c-text-secondary)]">{description}</p>
+    <section className="flex h-full min-h-0 flex-col overflow-hidden">
+      <div className="border-b border-line px-5 py-2.5">
+        <h2 className="text-[11px] uppercase tracking-[0.04em] text-fg-3">{title}</h2>
+        <p className="mt-0.5 text-xs text-fg-2">{description}</p>
       </div>
       <div className={flush ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'min-h-0 flex-1 overflow-auto p-4'}>
         {children}
@@ -99,23 +97,23 @@ export function EngineWaitStateSummary({
   }
 
   return (
-    <section className="mt-3 rounded-md border border-[var(--c-blue-border)] bg-[var(--c-blue-faint)] px-3 py-2 text-[var(--c-blue-text)]">
+    <section className="rounded-[3px] border border-[var(--c-accent-border)] bg-accent-bg px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-sm font-semibold">{summary.heading}</h2>
-        <span className="text-[11px] font-medium uppercase tracking-[0.08em] opacity-75">
+        <h2 className="text-[13px] font-medium text-accent">{summary.heading}</h2>
+        <span className="font-mono text-[11px] text-fg-3">
           {engine.pending_work.pending_activity_tasks} tasks · {engine.pending_work.pending_inbox_items} inbox
         </span>
       </div>
-      <p className="mt-1 text-sm leading-6">{summary.detail}</p>
+      <p className="mt-1 text-xs leading-5 text-fg-2">{summary.detail}</p>
     </section>
   );
 }
 
 export function DefinitionVersionMismatchBanner() {
   return (
-    <section className="rounded-[1rem] border border-amber-300/50 bg-amber-100/70 px-4 py-3 text-sm text-amber-950 shadow-[var(--continua-shadow-soft)] dark:border-amber-300/20 dark:bg-amber-400/10 dark:text-amber-100">
-      <p className="font-semibold">Definition version mismatch</p>
-      <p className="mt-1">
+    <section className="border-b border-warn-line bg-warn-bg px-5 py-2.5 text-xs text-fg">
+      <p className="text-[13px] font-medium text-warn">Definition version mismatch</p>
+      <p className="mt-0.5 text-fg-2">
         This run failed because the engine definition version could not be
         matched during activation.
       </p>

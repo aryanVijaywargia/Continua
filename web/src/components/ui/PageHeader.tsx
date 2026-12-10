@@ -7,6 +7,8 @@ export interface Crumb {
   to?: To;
   /** Ids render in the mono font. */
   mono?: boolean;
+  /** Accessible name for a linked crumb, when the label alone is too terse. */
+  ariaLabel?: string;
 }
 
 /**
@@ -50,7 +52,7 @@ export function PageHeader({
                   ) : null}
                   <li className={`min-w-0 truncate ${crumb.mono ? 'font-mono' : ''}`}>
                     {crumb.to ? (
-                      <Link to={crumb.to} className="hover:text-fg">
+                      <Link to={crumb.to} aria-label={crumb.ariaLabel} className="hover:text-fg">
                         {crumb.label}
                       </Link>
                     ) : (
