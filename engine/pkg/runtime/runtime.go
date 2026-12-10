@@ -262,7 +262,21 @@ func (r *Runtime) Run(ctx context.Context) error {
 		}
 	}()
 
-	workflowIteration := withIterationContext(workCtx, trackIterations(tracker, "workflow", observeIterations(recorder, "workflow", workflowWorker.PollOnce)))
+	// The maintenance loop wakes runs whose timers are due. Besides its poll
+	// interval, it polls when the next timer is due, and after each workflow
+	// activation, which may have scheduled a timer due sooner.
+	maintenanceWake := make(chan struct{}, 1)
+	wakeMaintenance := func() {
+		select {
+		case maintenanceWake <- struct{}{}:
+		default:
+		}
+	}
+	nextTimerWake := time.AfterFunc(cfg.Runtime.MaintenancePollInterval, wakeMaintenance)
+	defer nextTimerWake.Stop()
+	maintenanceWorker.WithTimerWaker(func(delay time.Duration) { nextTimerWake.Reset(delay) })
+
+	workflowIteration := wakeAfterClaim(wakeMaintenance, withIterationContext(workCtx, trackIterations(tracker, "workflow", observeIterations(recorder, "workflow", workflowWorker.PollOnce))))
 	// The pool stops claiming when the loop context ends at shutdown, and runs
 	// handlers under workCtx, so in-flight tasks still get the shutdown grace.
 	activityPool := activity.NewPool(workCtx, activityWorker, cfg.Runtime.ActivityConcurrency)
@@ -367,10 +381,13 @@ func (r *Runtime) Run(ctx context.Context) error {
 		})
 	}
 	group.Go(func() error {
-		return engineworker.RunLoop(
+		return engineworker.RunLoopWithWake(
 			groupCtx,
 			logger,
 			cfg.Runtime.MaintenancePollInterval,
+			cfg.Runtime.MaintenancePollInterval,
+			func() bool { return false },
+			maintenanceWake,
 			"maintenance:"+runtimeID,
 			trackIterations(tracker, "maintenance", observeIterations(recorder, "maintenance", engineworker.Idle(maintenanceWorker.PollOnce))),
 		)
@@ -530,6 +547,17 @@ func trackIterations(tracker *health.Tracker, worker string, fn engineworker.Ite
 	return func(ctx context.Context, workerID string) (bool, error) {
 		claimed, err := fn(ctx, workerID)
 		tracker.MarkIteration(worker)
+		return claimed, err
+	}
+}
+
+// wakeAfterClaim calls wake after each poll of fn that claimed work.
+func wakeAfterClaim(wake func(), fn engineworker.IterationFunc) engineworker.IterationFunc {
+	return func(ctx context.Context, workerID string) (bool, error) {
+		claimed, err := fn(ctx, workerID)
+		if claimed {
+			wake()
+		}
 		return claimed, err
 	}
 }
