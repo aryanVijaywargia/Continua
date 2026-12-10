@@ -285,4 +285,5 @@ type Trace struct {
 	EngineRootRunID              pgtype.UUID        `json:"engine_root_run_id"`
 	EngineChildKey               *string            `json:"engine_child_key"`
 	EngineChildDepth             *int32             `json:"engine_child_depth"`
+	NameSource                   int16              `json:"name_source"`
 }
