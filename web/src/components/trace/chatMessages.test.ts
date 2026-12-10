@@ -40,6 +40,13 @@ describe('toChatMessages', () => {
     ]);
   });
 
+  it('shows the tool calls of a message whose content is null', () => {
+    const toolCalls = [{ id: 'call_1', function: { name: 'lookup', arguments: '{}' } }];
+    expect(toChatMessages([{ role: 'assistant', content: null, tool_calls: toolCalls }])).toEqual([
+      { role: 'assistant', text: JSON.stringify({ tool_calls: toolCalls }, null, 2) },
+    ]);
+  });
+
   it('returns null for other payloads', () => {
     expect(toChatMessages({ order_id: 'A-1' })).toBeNull();
     expect(toChatMessages([{ role: 'user' }, { text: 'no role' }])).toBeNull();

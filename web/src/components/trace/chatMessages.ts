@@ -27,12 +27,12 @@ function contentText(message: Record<string, unknown>): string {
       })
       .join('\n');
   }
-  if (content !== undefined) {
+  if (content !== undefined && content !== null) {
     return JSON.stringify(content, null, 2);
   }
   // No content (e.g. an assistant tool call): show the other fields.
   return JSON.stringify(
-    Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'role')),
+    Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'role' && key !== 'content')),
     null,
     2
   );
