@@ -30,7 +30,7 @@ export function SpanKindTag({
     <span
       data-kind={key}
       className={`font-mono text-[10px] uppercase tracking-[0.04em] ${tag.color} ${
-        boxed ? 'rounded border border-line-strong px-[5px] py-px' : ''
+        boxed ? 'rounded-[4px] border border-line-strong px-[5px] py-px' : ''
       } ${className}`}
     >
       {tag.label}

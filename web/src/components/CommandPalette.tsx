@@ -156,7 +156,7 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
           onClick={() => setIsOpen(false)}
         >
           <div
-            className="w-full max-w-2xl overflow-hidden rounded border border-line-strong bg-panel shadow-2xl"
+            className="w-full max-w-2xl overflow-hidden rounded-[4px] border border-line-strong bg-panel shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="border-b border-line px-4 py-4">
