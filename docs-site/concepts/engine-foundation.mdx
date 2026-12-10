@@ -108,7 +108,9 @@ the code already saw the request through `ctx.CancellationRequested()`. Return t
 to end the run cancelled and cancel its child workflows. Later waits block as usual, so
 the code can clean up first.
 
-When a run continues as new, the signals that it did not receive go to the next run.
+When a run continues as new, the signals and the cancel request that it did not receive
+go to the next run, in their order. A cancel request that the run received stays with
+that run: its code saw the request and chose to continue as new.
 
 ### CLI (real)
 
