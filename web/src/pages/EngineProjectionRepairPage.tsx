@@ -211,6 +211,10 @@ export function EngineProjectionRepairPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
+        breadcrumbs={[
+          { label: 'Settings', to: buildProjectPath('/settings', projectId) },
+          { label: 'Engine projection repair' },
+        ]}
         description="Preview and repair stale engine trace projections."
         title="Engine projection repair"
       />
