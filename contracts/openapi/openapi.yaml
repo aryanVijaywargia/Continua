@@ -12,7 +12,6 @@ servers:
     description: Relative path (works with any host)
 
 security:
-  - auth0Bearer: []
   - apiKey: []
 
 paths:
@@ -27,6 +26,13 @@ paths:
         Batch ingestion endpoint for traces, spans, and events.
         Supports idempotent processing via batch_key.
         Maximum request body size is 5MB.
+
+        A batch is stored or rejected as a whole. If any record is invalid, or a span or
+        event names a trace that neither the batch nor the project holds, the request
+        fails with `400`, nothing is stored, and the `batch_key` stays unclaimed, so the
+        corrected batch can be resent with the same key. In true async mode the reference
+        check runs in the worker: the batch waits for the missing trace, and fails as a
+        whole with `reference_timeout` if the trace never arrives.
       tags: [Ingest]
       security:
         - apiKey: []
@@ -65,7 +71,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/IngestResponse'
         '400':
-          description: Invalid request body or unsupported async version
+          description: |
+            Invalid request body, unsupported async version, or a batch with at least one
+            invalid record. The message names the first invalid record by index, for
+            example `span[2] invalid status: done`. Nothing from the batch is stored.
           content:
             application/json:
               schema:
@@ -82,6 +91,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SizeError'
+        '503':
+          description: The inline batch lost a lock conflict with concurrent writes on every attempt and nothing was stored; retry the same batch
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /v1/traces:
     post:
@@ -96,8 +111,10 @@ paths:
 
         Preview: the route 404s unless the server runs with `INGEST_OTLP_ENABLED=true`.
 
-        Per the OTLP specification, the responses this handler writes are protobuf-encoded:
-        success is an `ExportTraceServiceResponse` and its errors are a `google.rpc.Status`.
+        Per the OTLP specification, the responses this handler writes use the request's
+        encoding: protobuf for a protobuf request and OTLP/JSON for an `application/json`
+        request. Success is an `ExportTraceServiceResponse` and its errors are a
+        `google.rpc.Status`. OTLP/JSON trace and span IDs are hex strings, not base64.
         `401` and the preview-gate `404` never reach the handler -- shared auth and
         route-gate middleware answer them with the platform's standard shapes (a JSON
         `Error` body, and the router's plain-text not found). Maximum body size is 5MB,
@@ -118,16 +135,24 @@ paths:
               format: binary
       responses:
         '200':
-          description: Export ingested; body is a protobuf ExportTraceServiceResponse
+          description: Export ingested; body is an ExportTraceServiceResponse in the request's encoding
           content:
             application/x-protobuf:
               schema:
                 type: string
                 format: binary
+            application/json:
+              schema:
+                type: string
+                format: binary
         '400':
-          description: Malformed or unnormalizable export; body is a protobuf google.rpc.Status
+          description: Malformed or unnormalizable export; body is a google.rpc.Status in the request's encoding
           content:
             application/x-protobuf:
+              schema:
+                type: string
+                format: binary
+            application/json:
               schema:
                 type: string
                 format: binary
@@ -140,16 +165,35 @@ paths:
         '404':
           description: OTLP ingestion is not enabled on this server
         '413':
-          description: Export exceeds the 5MB limit; body is a protobuf google.rpc.Status
+          description: Export exceeds the 5MB limit; body is a google.rpc.Status in the request's encoding
           content:
             application/x-protobuf:
               schema:
                 type: string
                 format: binary
+            application/json:
+              schema:
+                type: string
+                format: binary
         '415':
-          description: Unsupported Content-Type or Content-Encoding; body is a protobuf google.rpc.Status
+          description: Unsupported Content-Type or Content-Encoding; body is a google.rpc.Status in the request's encoding (protobuf for an unsupported Content-Type)
           content:
             application/x-protobuf:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                type: string
+                format: binary
+        '503':
+          description: The export lost a lock conflict with concurrent writes on every attempt and nothing was stored; body is a google.rpc.Status with code UNAVAILABLE in the request's encoding, which OTLP exporters retry
+          content:
+            application/x-protobuf:
+              schema:
+                type: string
+                format: binary
+            application/json:
               schema:
                 type: string
                 format: binary
@@ -1106,12 +1150,15 @@ paths:
   /api/auth/config:
     get:
       operationId: getAuthConfig
-      summary: Get Auth0 runtime configuration for the debugger
+      summary: Get the debugger's runtime access configuration
+      description: |
+        Reports which credential-free access modes the debugger may use for this
+        connection: the public read-only demo, and loopback-only local single-user mode.
       tags: [Auth]
       security: []
       responses:
         '200':
-          description: Runtime Auth0 bootstrap configuration
+          description: Runtime access configuration
           content:
             application/json:
               schema:
@@ -1123,8 +1170,7 @@ paths:
       summary: List all projects in the deployment
       description: |
         Returns every project the deployment knows about. Intended for the project-management
-        view in the debugger UI. In a remote multi-tenant deployment, pair this with operator
-        auth (Auth0) if API keys should not enumerate other projects.
+        view in the debugger UI.
       tags: [Projects]
       responses:
         '200':
@@ -1135,12 +1181,6 @@ paths:
                 $ref: '#/components/schemas/ProjectList'
         '401':
           description: Unauthorized - missing or invalid credentials
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: API-key callers are forbidden from project management when Auth0 is enabled
           content:
             application/json:
               schema:
@@ -1178,12 +1218,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '403':
-          description: API-key callers are forbidden from project management when Auth0 is enabled
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
 
   /api/projects/{id}:
     patch:
@@ -1216,12 +1250,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '403':
-          description: API-key callers are forbidden from project management when Auth0 is enabled
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '404':
           description: Project not found
           content:
@@ -1245,12 +1273,6 @@ paths:
       responses:
         '204':
           description: Project deleted
-        '403':
-          description: API-key callers are forbidden from project management when Auth0 is enabled
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '404':
           description: Project not found
           content:
@@ -1286,12 +1308,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProjectWithKey'
-        '403':
-          description: API-key callers are forbidden from project management when Auth0 is enabled
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '404':
           description: Project not found
           content:
@@ -1423,7 +1439,7 @@ paths:
             default: false
         - name: has_errors
           in: query
-          description: Filter traces with errors (error_count > 0)
+          description: Filter to traces with errors, meaning a failed status or at least one failed span (error_count > 0)
           schema:
             type: boolean
         - name: min_duration_ms
@@ -1495,6 +1511,9 @@ paths:
     get:
       operationId: listSpansByTrace
       summary: List spans for a trace
+      description: |
+        Returns every span of the trace without its input, output, or metadata
+        payloads. Use getSpanPayload to read one span's payloads.
       tags: [Spans]
       parameters:
         - name: id
@@ -1525,6 +1544,52 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: Trace not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/traces/{id}/spans/{span_uuid}/payload:
+    get:
+      operationId: getSpanPayload
+      summary: Get the input, output, and metadata payloads of one span
+      tags: [Spans]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: span_uuid
+          in: path
+          required: true
+          description: Internal span UUID (the `id` field of a Span)
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: Span payloads
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpanPayload'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Project selection does not match the authenticated API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Trace or span not found
           content:
             application/json:
               schema:
@@ -1793,7 +1858,7 @@ components:
     SelectedProjectId:
       name: project_id
       in: query
-      description: Required as a selection filter when authenticating with an Auth0 bearer token. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+      description: Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
       schema:
         type: string
         format: uuid
@@ -1802,26 +1867,12 @@ components:
       type: apiKey
       in: header
       name: X-API-Key
-      description: API key for authentication
-    auth0Bearer:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: Auth0 access token for debugger operator authentication
+      description: 'Project API key. The server also accepts it as `Authorization: Bearer <key>`.'
 
   schemas:
     AuthConfig:
       type: object
-      required: [enabled]
       properties:
-        enabled:
-          type: boolean
-        domain:
-          type: string
-        client_id:
-          type: string
-        audience:
-          type: string
         public_demo_enabled:
           type: boolean
           description: Whether the deployment exposes a public read-only demo console.
@@ -1867,7 +1918,7 @@ components:
         authenticated_project_id:
           type: string
           format: uuid
-          description: Project bound to the current API key when the request is API-key authenticated. Omitted for operator or unauthenticated bootstrap requests.
+          description: Project bound to the current API key when the request is API-key authenticated. Omitted for local single-user or unauthenticated bootstrap requests.
         projects:
           type: array
           items:
@@ -2695,7 +2746,10 @@ components:
 
     Span:
       type: object
-      required: [id, trace_id, span_id, name, kind, status, started_at]
+      description: |
+        A span without its payloads. has_input and has_output tell whether a
+        payload is stored; getSpanPayload returns the payloads.
+      required: [id, trace_id, span_id, name, kind, status, started_at, has_input, has_output]
       properties:
         id:
           type: string
@@ -2737,8 +2791,9 @@ components:
           type: string
         provider:
           type: string
-        input:
-          description: Span input payload (any valid JSON)
+        has_input:
+          type: boolean
+          description: True when the span has a stored input payload
         input_truncated:
           type: boolean
         input_original_size_bytes:
@@ -2746,8 +2801,9 @@ components:
           format: int64
         input_truncation_reason:
           type: string
-        output:
-          description: Span output payload (any valid JSON)
+        has_output:
+          type: boolean
+          description: True when the span has a stored output payload
         output_truncated:
           type: boolean
         output_original_size_bytes:
@@ -2755,6 +2811,14 @@ components:
           format: int64
         output_truncation_reason:
           type: string
+
+    SpanPayload:
+      type: object
+      properties:
+        input:
+          description: Span input payload (any valid JSON)
+        output:
+          description: Span output payload (any valid JSON)
         metadata:
           type: object
 
@@ -3273,6 +3337,8 @@ components:
         session_id:
           type: string
           description: External session key. The server resolves/creates the internal session UUID from this value.
+        session:
+          $ref: '#/components/schemas/IngestSessionContext'
         name:
           type: string
         user_id:
@@ -3301,6 +3367,20 @@ components:
         end_time:
           type: string
           format: date-time
+
+    IngestSessionContext:
+      type: object
+      description: >
+        Fields to store on the session that session_id names. The server ignores this object
+        when session_id is empty. A stored non-empty name or user_id is never replaced, and
+        metadata keys merge into the stored metadata with the stored keys winning.
+      properties:
+        name:
+          type: string
+        user_id:
+          type: string
+        metadata:
+          type: object
 
     IngestSpanInput:
       type: object
@@ -3536,6 +3616,7 @@ components:
         rejected_count:
           type: integer
           format: int32
+          description: Always 0. A batch is stored or rejected as a whole, and a rejected batch fails the request with `400`.
         errors:
           type: array
           items:

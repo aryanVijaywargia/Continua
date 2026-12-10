@@ -330,6 +330,33 @@ class TestSessionContextManager:
             assert client._batch._traces[0].get("session_id") == "sess_123"
             client.shutdown()
 
+    def test_session_user_and_metadata_reach_the_session_row(self):
+        """Scenario: session(user_id=..., metadata=...) is sent as the trace's session context
+        WHEN a trace starts inside `with continua.session("sess_123", user_id=..., metadata=...)`
+        THEN the trace start carries them in its `session` object
+        AND a trace pinned to another session id does not
+        """
+        with patch("continua.client.httpx.Client") as mock_client_class:
+            mock_client_class.return_value = MagicMock()
+
+            from continua import Continua, TraceContext, session
+
+            Continua._instance = None
+            client = Continua.init(api_key="test-key", endpoint="http://localhost:8080")
+
+            with session("sess_123", user_id="user-1", metadata={"tier": "gold"}):
+                with TraceContext(name="inside"):
+                    pass
+                with TraceContext(name="elsewhere", session_id="other"):
+                    pass
+
+            inside_start, inside_end, other_start, _ = client._batch._traces
+            assert inside_start["session"] == {"user_id": "user-1", "metadata": {"tier": "gold"}}
+            assert "session" not in inside_end
+            assert other_start["session_id"] == "other"
+            assert "session" not in other_start
+            client.shutdown()
+
     def test_session_context_without_id_keeps_session_none(self):
         """Scenario: Session context without explicit ID
         WHEN code runs inside `with continua.session():` (no ID)

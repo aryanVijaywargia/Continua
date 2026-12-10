@@ -5,13 +5,15 @@
 package otlp
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,12 +54,31 @@ const (
 	metaSchemaURLKey  = "schema_url"
 	metaNameKey       = "name"
 	metaVersionKey    = "version"
+	metaKindKey       = "kind"
+	metaLinksKey      = "links"
+	metaTraceIDKey    = "trace_id"
+	metaSpanIDKey     = "span_id"
+	metaTraceStateKey = "trace_state"
 	metaTruncatedKey  = "_truncated"
 )
 
 const (
 	statusCompleted = "completed"
 	statusFailed    = "failed"
+
+	// unnamedSpan stands in for an empty span name, which the OTLP proto defines as
+	// "equivalent to an unknown span name" rather than as an invalid span.
+	unnamedSpan = "(unnamed)"
+)
+
+// The OpenTelemetry semantic convention for a recorded exception: an event named
+// "exception" whose attributes carry the type, message, and stack trace.
+const (
+	exceptionEventName   = "exception"
+	attrExceptionType    = "exception.type"
+	attrExceptionMessage = "exception.message"
+	eventTypeException   = "exception"
+	eventLevelError      = "error"
 )
 
 // Limits on one export. OTLP is far denser than native JSON ingest — a span costs
@@ -68,6 +89,10 @@ const (
 	// MaxSpansPerExport bounds the sequential span upserts one export can force into
 	// a single open transaction.
 	MaxSpansPerExport = 10000
+
+	// MaxEventsPerExport bounds the span event inserts the same way. It admits a full
+	// default OTel SDK batch: 512 spans with the SDK's limit of 128 events each.
+	MaxEventsPerExport = 512 * 128
 
 	// MaxResourceAttributesBytes bounds the resource attribute block. It is copied
 	// onto every span, so its cost is multiplied by the span count.
@@ -97,76 +122,44 @@ var spanTypeByOpenInferenceKind = map[string]string{
 }
 
 // Normalize converts an OTLP/HTTP export into a native ingest batch.
-func Normalize(export *coltracepb.ExportTraceServiceRequest, batchKey string) (*ingest.IngestRequest, error) {
+//
+// A span that cannot be normalized is left out of the batch and counted in the returned
+// partial success. An OTLP exporter does not retry a 400, so failing the export for one
+// bad span used to lose every other span in it. Normalize returns an error only when the
+// export has nothing to ingest: it is over the size limits, or every span is rejected.
+// An export with no spans at all is not an error; the OTLP spec says it SHOULD succeed.
+func Normalize(
+	export *coltracepb.ExportTraceServiceRequest,
+	batchKey string,
+) (*ingest.IngestRequest, *coltracepb.ExportTracePartialSuccess, error) {
 	// OTLP packs a span into roughly 50 bytes, an order of magnitude denser than the
 	// native JSON the shared 5MB body ceiling was calibrated for, so the ceiling alone
 	// admits six figures of sequential span upserts inside one open transaction.
-	if total := exportSpanCount(export); total > MaxSpansPerExport {
-		return nil, fmt.Errorf("%w: export carries %d spans, the limit is %d", ErrInvalidExport, total, MaxSpansPerExport)
+	spanCount, eventCount := exportSize(export)
+	if spanCount > MaxSpansPerExport {
+		return nil, nil, fmt.Errorf("%w: export carries %d spans, the limit is %d", ErrInvalidExport, spanCount, MaxSpansPerExport)
+	}
+	if eventCount > MaxEventsPerExport {
+		return nil, nil, fmt.Errorf("%w: export carries %d span events, the limit is %d", ErrInvalidExport, eventCount, MaxEventsPerExport)
 	}
 
-	req := &ingest.IngestRequest{BatchKey: batchKey}
 	traces := make(map[string]*traceContext)
+	var rejected rejection
 
 	for _, resourceSpans := range export.GetResourceSpans() {
-		resourceAttrs, err := attributeMap(resourceSpans.GetResource().GetAttributes())
-		if err != nil {
-			return nil, err
-		}
-		if err := checkStorableText("resource schema url", resourceSpans.GetSchemaUrl()); err != nil {
-			return nil, err
-		}
-
-		resource := map[string]any{
-			metaAttributesKey: boundedResourceAttributes(resourceAttrs),
-			metaSchemaURLKey:  resourceSpans.GetSchemaUrl(),
-		}
-
+		resourceAttrs, resource, resourceErr := resourceMetadata(resourceSpans)
 		for _, scopeSpans := range resourceSpans.GetScopeSpans() {
-			scope, err := scopeMetadata(scopeSpans)
-			if err != nil {
-				return nil, err
-			}
-
+			scope, scopeErr := scopeMetadata(scopeSpans)
 			for _, span := range scopeSpans.GetSpans() {
-				traceIDHex, err := encodeID(span.GetTraceId(), 16, "trace id")
+				err := cmp.Or(resourceErr, scopeErr)
+				if err == nil {
+					err = addSpan(traces, span, resourceAttrs, resource, scope)
+				}
 				if err != nil {
-					return nil, err
+					rejected.add(1, err)
 				}
-
-				attrs, err := attributeMap(span.GetAttributes())
-				if err != nil {
-					return nil, err
-				}
-
-				spanInput, err := normalizeSpan(span, traceIDHex, attrs, resource, scope)
-				if err != nil {
-					return nil, err
-				}
-				req.Spans = append(req.Spans, spanInput)
-
-				trace, ok := traces[traceIDHex]
-				if !ok {
-					trace = &traceContext{traceID: traceIDHex}
-					traces[traceIDHex] = trace
-					req.Traces = append(req.Traces, ingest.TraceInput{})
-					trace.index = len(req.Traces) - 1
-				}
-				trace.observe(span, attrs)
 			}
 		}
-	}
-
-	if len(req.Spans) == 0 {
-		return nil, fmt.Errorf("%w: export contains no spans", ErrInvalidExport)
-	}
-
-	for _, trace := range traces {
-		input, err := trace.traceInput()
-		if err != nil {
-			return nil, err
-		}
-		req.Traces[trace.index] = input
 	}
 
 	// Traces are upserted in slice order, so the order decides which rows a transaction
@@ -174,19 +167,101 @@ func Normalize(export *coltracepb.ExportTraceServiceRequest, batchKey string) (*
 	// an overlapping set of traces can take those locks in opposite orders and deadlock;
 	// OTLP ingest is synchronous, so nothing retries the loser. Sort by trace id, which
 	// every concurrent export agrees on.
-	sort.Slice(req.Traces, func(i, j int) bool { return req.Traces[i].TraceID < req.Traces[j].TraceID })
+	req := &ingest.IngestRequest{BatchKey: batchKey}
+	for _, traceID := range slices.Sorted(maps.Keys(traces)) {
+		trace := traces[traceID]
+		input, err := trace.traceInput()
+		if err != nil {
+			rejected.add(len(trace.spans), err)
+			continue
+		}
+		req.Traces = append(req.Traces, input)
+		req.Spans = append(req.Spans, trace.spans...)
+		req.Events = append(req.Events, trace.events...)
+	}
 
-	return req, nil
+	if rejected.spans == 0 {
+		return req, nil, nil
+	}
+	if len(req.Spans) == 0 {
+		return nil, nil, rejected.err()
+	}
+	return req, &coltracepb.ExportTracePartialSuccess{
+		RejectedSpans: rejected.spans,
+		ErrorMessage:  rejected.err().Error(),
+	}, nil
 }
 
-func exportSpanCount(export *coltracepb.ExportTraceServiceRequest) int {
-	total := 0
+// rejection counts the spans an export loses and keeps the first reason, which is
+// enough for an operator to find the producer bug without a message per span.
+type rejection struct {
+	spans int64
+	first error
+}
+
+func (r *rejection) add(spans int, err error) {
+	if r.first == nil {
+		r.first = err
+	}
+	r.spans += int64(spans)
+}
+
+func (r *rejection) err() error {
+	return fmt.Errorf("%w (rejected spans: %d)", r.first, r.spans)
+}
+
+// addSpan normalizes one span into the context of its trace.
+func addSpan(
+	traces map[string]*traceContext,
+	span *tracepb.Span,
+	resourceAttrs, resource, scope map[string]any,
+) error {
+	attrs, err := attributeMap(span.GetAttributes())
+	if err != nil {
+		return err
+	}
+	input, events, err := normalizeSpan(span, attrs, resource, scope)
+	if err != nil {
+		return err
+	}
+
+	trace, ok := traces[input.TraceID]
+	if !ok {
+		trace = &traceContext{traceID: input.TraceID}
+		traces[input.TraceID] = trace
+	}
+	trace.observe(attrs, resourceAttrs)
+	trace.spans = append(trace.spans, input)
+	trace.events = append(trace.events, events...)
+	return nil
+}
+
+func exportSize(export *coltracepb.ExportTraceServiceRequest) (spans, events int) {
 	for _, resourceSpans := range export.GetResourceSpans() {
 		for _, scopeSpans := range resourceSpans.GetScopeSpans() {
-			total += len(scopeSpans.GetSpans())
+			spans += len(scopeSpans.GetSpans())
+			for _, span := range scopeSpans.GetSpans() {
+				events += len(span.GetEvents())
+			}
 		}
 	}
-	return total
+	return spans, events
+}
+
+// resourceMetadata returns the resource attributes, which supply session and user
+// context to every span of the resource, and the envelope retained on each span.
+func resourceMetadata(resourceSpans *tracepb.ResourceSpans) (attrs, metadata map[string]any, err error) {
+	attrs, err = attributeMap(resourceSpans.GetResource().GetAttributes())
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkStorableText("resource schema url", resourceSpans.GetSchemaUrl()); err != nil {
+		return nil, nil, err
+	}
+	return attrs, map[string]any{
+		metaAttributesKey: boundedResourceAttributes(attrs),
+		metaSchemaURLKey:  resourceSpans.GetSchemaUrl(),
+	}, nil
 }
 
 func scopeMetadata(scopeSpans *tracepb.ScopeSpans) (map[string]any, error) {
@@ -219,14 +294,15 @@ func checkStorableText(label string, values ...string) error {
 	return nil
 }
 
-// traceContext accumulates the session/user context contributed by every span of one trace.
+// traceContext accumulates the spans of one trace in an export and the session/user
+// context they contribute.
 type traceContext struct {
 	traceID  string
-	index    int
 	native   sessionContext
 	standard sessionContext
 	workflow string
-	rootName string
+	spans    []ingest.SpanInput
+	events   []ingest.EventInput
 }
 
 type sessionContext struct {
@@ -236,29 +312,39 @@ type sessionContext struct {
 	userName    string
 }
 
-func (t *traceContext) observe(span *tracepb.Span, attrs map[string]any) {
-	t.native.sessionID = firstNonEmpty(t.native.sessionID, stringAttr(attrs, attrContinuaSessionID))
-	t.native.sessionName = firstNonEmpty(t.native.sessionName, stringAttr(attrs, attrContinuaSessionName))
-	t.native.userID = firstNonEmpty(t.native.userID, stringAttr(attrs, attrContinuaUserID))
-	t.native.userName = firstNonEmpty(t.native.userName, stringAttr(attrs, attrContinuaUserName))
-
-	t.standard.sessionID = firstNonEmpty(t.standard.sessionID, stringAttr(attrs, attrSessionID))
-	t.standard.userID = firstNonEmpty(t.standard.userID, stringAttr(attrs, attrUserID))
-	t.standard.userName = firstNonEmpty(
-		t.standard.userName,
-		firstNonEmpty(stringAttr(attrs, attrUserFullName), stringAttr(attrs, attrUserName)),
-	)
-
-	t.workflow = firstNonEmpty(t.workflow, stringAttr(attrs, attrWorkflowName))
-	if len(span.GetParentSpanId()) == 0 {
-		t.rootName = firstNonEmpty(t.rootName, span.GetName())
+// observe takes the first non-empty value of each context attribute in export order.
+// A resource attribute applies to every span of its resource, so a span's own
+// attribute beats it.
+func (t *traceContext) observe(attrs, resourceAttrs map[string]any) {
+	attr := func(key string) string {
+		return cmp.Or(stringAttr(attrs, key), stringAttr(resourceAttrs, key))
 	}
+
+	t.native.sessionID = cmp.Or(t.native.sessionID, attr(attrContinuaSessionID))
+	t.native.sessionName = cmp.Or(t.native.sessionName, attr(attrContinuaSessionName))
+	t.native.userID = cmp.Or(t.native.userID, attr(attrContinuaUserID))
+	t.native.userName = cmp.Or(t.native.userName, attr(attrContinuaUserName))
+
+	t.standard.sessionID = cmp.Or(t.standard.sessionID, attr(attrSessionID))
+	t.standard.userID = cmp.Or(t.standard.userID, attr(attrUserID))
+	t.standard.userName = cmp.Or(t.standard.userName, attr(attrUserFullName), attr(attrUserName))
+
+	t.workflow = cmp.Or(t.workflow, attr(attrWorkflowName))
 }
 
+// traceInput derives the trace row from its spans. OTLP has no trace record, so:
+//   - the start is the earliest span start; the upsert keeps the earliest across exports.
+//   - the root span (the one without a parent) settles the trace: once it has ended, its
+//     status and end time become the trace's. Spans from other exports never settle or
+//     reopen it, so a trace whose root is never exported here stays running.
+//   - the name is the workflow name, else the root span's name. Without either, the
+//     earliest span's name is a fallback that only fills a trace with no name yet.
+//   - the session is the first one the spans name, in export order. A trace already
+//     filed under a session stays there.
 func (t *traceContext) traceInput() (ingest.TraceInput, error) {
-	sessionID := firstNonEmpty(t.native.sessionID, t.standard.sessionID)
-	userID := firstNonEmpty(t.native.userID, t.standard.userID)
-	userName := firstNonEmpty(t.native.userName, t.standard.userName)
+	sessionID := cmp.Or(t.native.sessionID, t.standard.sessionID)
+	userID := cmp.Or(t.native.userID, t.standard.userID)
+	userName := cmp.Or(t.native.userName, t.standard.userName)
 
 	// These are the only attacker-controlled values materialized onto a session row.
 	// sessions.user_id and sessions.external_id are both btree-indexed, and a Postgres
@@ -280,65 +366,182 @@ func (t *traceContext) traceInput() (ingest.TraceInput, error) {
 		}
 	}
 
-	return ingest.TraceInput{
-		TraceID:   t.traceID,
-		Name:      nonEmptyPtr(firstNonEmpty(t.workflow, t.rootName)),
-		SessionID: nonEmptyPtr(sessionID),
-		UserID:    nonEmptyPtr(userID),
+	earliest := slices.MinFunc(t.spans, func(a, b ingest.SpanInput) int { return a.StartTime.Compare(b.StartTime) })
+	input := ingest.TraceInput{
+		TraceID:     t.traceID,
+		Name:        nonEmptyPtr(t.workflow),
+		SessionID:   nonEmptyPtr(sessionID),
+		KeepSession: true,
+		UserID:      nonEmptyPtr(userID),
+		StartTime:   &earliest.StartTime,
 		SessionContext: ingest.SessionContextInput{
 			Name:     nonEmptyPtr(t.native.sessionName),
 			UserID:   nonEmptyPtr(userID),
 			UserName: nonEmptyPtr(userName),
 		},
-	}, nil
+	}
+	if i := slices.IndexFunc(t.spans, func(span ingest.SpanInput) bool { return span.ParentSpanID == nil }); i >= 0 {
+		root := t.spans[i]
+		input.Name = cmp.Or(input.Name, &root.Name)
+		input.Status = root.Status
+		input.EndTime = root.EndTime
+	}
+	if input.Name == nil {
+		input.Name = &earliest.Name
+		input.NameIsFallback = true
+	}
+	return input, nil
 }
 
 func normalizeSpan(
 	span *tracepb.Span,
-	traceIDHex string,
-	attrs map[string]any,
-	resource, scope map[string]any,
-) (ingest.SpanInput, error) {
+	attrs, resource, scope map[string]any,
+) (ingest.SpanInput, []ingest.EventInput, error) {
 	if err := checkStorableText("span name", span.GetName()); err != nil {
-		return ingest.SpanInput{}, err
+		return ingest.SpanInput{}, nil, err
 	}
 	if err := checkStorableText("span status message", span.GetStatus().GetMessage()); err != nil {
-		return ingest.SpanInput{}, err
+		return ingest.SpanInput{}, nil, err
 	}
 
+	traceIDHex, err := encodeID(span.GetTraceId(), 16, "trace id")
+	if err != nil {
+		return ingest.SpanInput{}, nil, err
+	}
 	spanIDHex, err := encodeID(span.GetSpanId(), 8, "span id")
 	if err != nil {
-		return ingest.SpanInput{}, err
+		return ingest.SpanInput{}, nil, err
 	}
-
 	parentSpanID, err := parentSpanIDHex(span.GetParentSpanId())
 	if err != nil {
-		return ingest.SpanInput{}, err
+		return ingest.SpanInput{}, nil, err
 	}
 
-	input := ingest.SpanInput{
-		TraceID:      traceIDHex,
-		SpanID:       spanIDHex,
-		ParentSpanID: parentSpanID,
-		Name:         span.GetName(),
-		Type:         spanType(attrs),
-		Status:       spanStatus(span),
-		StartTime:    spanTimestamp(span.GetStartTimeUnixNano()),
-		Metadata: map[string]any{
-			metaOTelKey: map[string]any{
-				metaAttributesKey: attrs,
-				metaResourceKey:   resource,
-				metaScopeKey:      scope,
-			},
-		},
+	startTime := spanTimestamp(span.GetStartTimeUnixNano())
+	if startTime.IsZero() {
+		return ingest.SpanInput{}, nil, fmt.Errorf("%w: span %s has no start time", ErrInvalidExport, spanIDHex)
+	}
+	var endTime *time.Time
+	if end := spanTimestamp(span.GetEndTimeUnixNano()); !end.IsZero() {
+		if end.Before(startTime) {
+			return ingest.SpanInput{}, nil, fmt.Errorf("%w: span %s ends before it starts", ErrInvalidExport, spanIDHex)
+		}
+		endTime = &end
 	}
 
-	if endTime := spanTimestamp(span.GetEndTimeUnixNano()); !endTime.IsZero() {
-		input.EndTime = &endTime
+	links, err := spanLinks(span.GetLinks())
+	if err != nil {
+		return ingest.SpanInput{}, nil, err
 	}
-	input.StatusMessage = nonEmptyPtr(span.GetStatus().GetMessage())
+	events, err := spanEvents(span.GetEvents(), traceIDHex, spanIDHex)
+	if err != nil {
+		return ingest.SpanInput{}, nil, err
+	}
 
-	return input, nil
+	otel := map[string]any{
+		metaAttributesKey: attrs,
+		metaResourceKey:   resource,
+		metaScopeKey:      scope,
+		metaKindKey:       span.GetKind().String(),
+	}
+	if len(links) > 0 {
+		otel[metaLinksKey] = links
+	}
+
+	return ingest.SpanInput{
+		TraceID:       traceIDHex,
+		SpanID:        spanIDHex,
+		ParentSpanID:  parentSpanID,
+		Name:          cmp.Or(span.GetName(), unnamedSpan),
+		Type:          spanType(attrs),
+		Status:        spanStatus(span),
+		StatusMessage: nonEmptyPtr(span.GetStatus().GetMessage()),
+		StartTime:     startTime,
+		EndTime:       endTime,
+		Metadata:      map[string]any{metaOTelKey: otel},
+	}, events, nil
+}
+
+// spanLinks keeps a span's links on its metadata. Unlike a span's own IDs, an all-zero
+// link ID is allowed: the OTel trace API asks SDKs to record links to an invalid
+// SpanContext that carry attributes or a TraceState.
+func spanLinks(links []*tracepb.Span_Link) ([]map[string]any, error) {
+	out := make([]map[string]any, 0, len(links))
+	for _, link := range links {
+		if err := checkIDWidth(link.GetTraceId(), 16, "link trace id"); err != nil {
+			return nil, err
+		}
+		if err := checkIDWidth(link.GetSpanId(), 8, "link span id"); err != nil {
+			return nil, err
+		}
+		if err := checkStorableText("link trace state", link.GetTraceState()); err != nil {
+			return nil, err
+		}
+		attrs, err := attributeMap(link.GetAttributes())
+		if err != nil {
+			return nil, err
+		}
+
+		entry := map[string]any{
+			metaTraceIDKey: hex.EncodeToString(link.GetTraceId()),
+			metaSpanIDKey:  hex.EncodeToString(link.GetSpanId()),
+		}
+		if link.GetTraceState() != "" {
+			entry[metaTraceStateKey] = link.GetTraceState()
+		}
+		if len(attrs) > 0 {
+			entry[metaAttributesKey] = attrs
+		}
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+// spanEvents maps a span's events onto span events. An exception event, which
+// record_exception writes, becomes an error-level exception event; its attributes,
+// stack trace included, are the payload like any other event's.
+func spanEvents(events []*tracepb.Span_Event, traceIDHex, spanIDHex string) ([]ingest.EventInput, error) {
+	out := make([]ingest.EventInput, 0, len(events))
+	for i, event := range events {
+		if err := checkStorableText("span event name", event.GetName()); err != nil {
+			return nil, err
+		}
+		attrs, err := attributeMap(event.GetAttributes())
+		if err != nil {
+			return nil, err
+		}
+
+		// A span is immutable once exported, so an exporter that re-sends it in a
+		// different export sends the same events in the same order.
+		idempotencyKey := fmt.Sprintf("otlp:%s:%s:%d", traceIDHex, spanIDHex, i)
+		input := ingest.EventInput{
+			TraceID:        traceIDHex,
+			SpanID:         spanIDHex,
+			Message:        nonEmptyPtr(event.GetName()),
+			Payload:        attrs,
+			IdempotencyKey: &idempotencyKey,
+		}
+		if ts := spanTimestamp(event.GetTimeUnixNano()); !ts.IsZero() {
+			input.EventTs = &ts
+		}
+		if event.GetName() == exceptionEventName {
+			eventType, level := eventTypeException, eventLevelError
+			input.EventType, input.Level = &eventType, &level
+			input.Message = nonEmptyPtr(cmp.Or(exceptionMessage(attrs), event.GetName()))
+		}
+		out = append(out, input)
+	}
+	return out, nil
+}
+
+// exceptionMessage renders an exception the way a stack trace's last line does,
+// "ValueError: bad input", from whichever parts the producer recorded.
+func exceptionMessage(attrs map[string]any) string {
+	excType, message := stringAttr(attrs, attrExceptionType), stringAttr(attrs, attrExceptionMessage)
+	if excType != "" && message != "" {
+		return excType + ": " + message
+	}
+	return cmp.Or(message, excType)
 }
 
 func spanType(attrs map[string]any) *string {
@@ -363,8 +566,8 @@ func spanStatus(span *tracepb.Span) *string {
 }
 
 // spanTimestamp converts an OTLP nanosecond timestamp. An absent (0) or out-of-range
-// value yields the zero time, which the ingest validator rejects for start_time and the
-// adapter reads as "still running" for end_time.
+// value yields the zero time, which rejects a span as a start time and reads as "still
+// running" as an end time.
 func spanTimestamp(unixNano uint64) time.Time {
 	if unixNano == 0 || unixNano > math.MaxInt64 {
 		return time.Time{}
@@ -372,11 +575,22 @@ func spanTimestamp(unixNano uint64) time.Time {
 	return time.Unix(0, int64(unixNano)).UTC()
 }
 
+// encodeID hex-encodes a span's trace or span ID. OTLP defines an all-zero ID as invalid.
 func encodeID(id []byte, size int, label string) (string, error) {
-	if len(id) != size {
-		return "", fmt.Errorf("%w: %s must be %d bytes, got %d", ErrInvalidExport, label, size, len(id))
+	if err := checkIDWidth(id, size, label); err != nil {
+		return "", err
+	}
+	if isZeroID(id) {
+		return "", fmt.Errorf("%w: %s must not be all zeros", ErrInvalidExport, label)
 	}
 	return hex.EncodeToString(id), nil
+}
+
+func checkIDWidth(id []byte, size int, label string) error {
+	if len(id) != size {
+		return fmt.Errorf("%w: %s must be %d bytes, got %d", ErrInvalidExport, label, size, len(id))
+	}
+	return nil
 }
 
 // parentSpanIDHex resolves the parent link. Root spans carry either an empty parent
@@ -479,16 +693,17 @@ func attributeValue(value *commonpb.AnyValue) (any, error) {
 	}
 }
 
+// stringAttr reads an attribute as text. An integer, such as a numeric session.id, is
+// read in base 10; any other type reads as absent.
 func stringAttr(attrs map[string]any, key string) string {
-	value, _ := attrs[key].(string)
-	return value
-}
-
-func firstNonEmpty(current, candidate string) string {
-	if current != "" {
-		return current
+	switch value := attrs[key].(type) {
+	case string:
+		return value
+	case int64:
+		return strconv.FormatInt(value, 10)
+	default:
+		return ""
 	}
-	return candidate
 }
 
 func nonEmptyPtr(value string) *string {

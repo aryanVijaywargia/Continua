@@ -15,6 +15,7 @@ import (
 
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
 	enginehistory "github.com/continua-ai/continua/engine/internal/history"
+	publicjsonraw "github.com/continua-ai/continua/engine/pkg/jsonraw"
 	publicworkflow "github.com/continua-ai/continua/engine/pkg/workflow"
 )
 
@@ -59,6 +60,7 @@ type activationDecision struct {
 	ContinuationInput json.RawMessage
 	ConsumedInboxIDs  []uuid.UUID
 	ChildWaitFailures []childWaitFailure
+	CancelledWait     *enginehistory.WaitCancelledPayload // the wait a cancel request ended, if any
 	FailureCode       string
 	FailureMessage    string
 }
@@ -170,6 +172,7 @@ type workflowRunner struct {
 	customStatus               json.RawMessage
 	result                     json.RawMessage
 	cancelRequested            bool
+	cancelDelivered            bool // code saw the request: CancellationRequested or a cancelled wait
 	pendingActivities          map[string]activityOutcome
 	pendingChildren            map[string]childWorkflowOutcome
 	pendingSignals             map[string][]pendingSignal
@@ -183,6 +186,7 @@ type workflowRunner struct {
 	newChildWorkflow  *newChildWorkflow
 	consumedInboxIDs  []uuid.UUID
 	childWaitFailures []childWaitFailure
+	cancelledWait     *enginehistory.WaitCancelledPayload
 }
 
 //nolint:unparam // Test helper wrapper keeps the optional pending activity input explicit.
@@ -307,7 +311,7 @@ func newWorkflowRunner(
 	}
 
 	runner := &workflowRunner{
-		input:                      cloneRaw(startedPayload.Input),
+		input:                      publicjsonraw.Clone(startedPayload.Input),
 		nextSequence:               historyRows[len(historyRows)-1].SequenceNo + 1,
 		maxChildDepth:              maxChildDepth,
 		maxContinuationFollowDepth: maxContinuationFollowDepth,
@@ -335,7 +339,7 @@ func newWorkflowRunner(
 			continue
 		}
 		if statusPayload, ok := payload.(*enginehistory.CustomStatusUpdatedPayload); ok {
-			runner.customStatus = cloneRaw(statusPayload.Status)
+			runner.customStatus = publicjsonraw.Clone(statusPayload.Status)
 		}
 
 		runner.replayEvents = append(runner.replayEvents, decodedEvent{
@@ -352,7 +356,7 @@ func newWorkflowRunner(
 				completed: &enginehistory.ActivityCompletedPayload{
 					ActivityKey:  task.ActivityKey,
 					ActivityType: task.ActivityType,
-					Output:       cloneRaw(task.Output),
+					Output:       publicjsonraw.Clone(task.Output),
 				},
 			}
 		case enginedb.EngineActivityTaskStatusFailed:
@@ -462,7 +466,7 @@ func (r *workflowRunner) execute(definition publicworkflow.Definition) (decision
 		}
 		if errors.Is(runErr, publicworkflow.ErrContinueAsNew) {
 			continuationInput, _ := publicworkflow.ContinueAsNewInput(runErr)
-			continuedAsNew := enginehistory.WorkflowContinuedAsNewPayload{Input: cloneRaw(continuationInput)}
+			continuedAsNew := enginehistory.WorkflowContinuedAsNewPayload{Input: publicjsonraw.Clone(continuationInput)}
 			if next, ok := r.peek(); ok {
 				recorded, ok := next.Payload.(*enginehistory.WorkflowContinuedAsNewPayload)
 				if !ok {
@@ -485,21 +489,20 @@ func (r *workflowRunner) execute(definition publicworkflow.Definition) (decision
 			return r.continuedAsNewDecision(continuedAsNew.Input), nil
 		}
 
+		// The code comes from the error the workflow wraps; the message stays the workflow's
+		// own, so the context it adds around that error is kept.
 		code := "workflow_failed"
-		message := runErr.Error()
 		var coded codedWorkflowError
 		if errors.As(runErr, &coded) {
 			code = coded.code
-			message = coded.message
 		}
 		var childErr *publicworkflow.ChildWorkflowError
 		if errors.As(runErr, &childErr) {
 			code = childErr.Code()
-			message = childErr.Message()
 		}
 		failure := enginehistory.WorkflowFailedPayload{
 			ErrorCode:    code,
-			ErrorMessage: message,
+			ErrorMessage: runErr.Error(),
 		}
 		if next, ok := r.peek(); ok {
 			recorded, ok := next.Payload.(*enginehistory.WorkflowFailedPayload)
@@ -516,7 +519,7 @@ func (r *workflowRunner) execute(definition publicworkflow.Definition) (decision
 		return r.failedDecision(failure), nil
 	}
 
-	completed := enginehistory.WorkflowCompletedPayload{Result: cloneRaw(r.result)}
+	completed := enginehistory.WorkflowCompletedPayload{Result: publicjsonraw.Clone(r.result)}
 	if next, ok := r.peek(); ok {
 		recorded, ok := next.Payload.(*enginehistory.WorkflowCompletedPayload)
 		if !ok {
@@ -572,6 +575,9 @@ func (r *workflowRunner) ActivityWithOptions(
 		return err
 	}
 
+	if r.replayWaitCancelled(enginehistory.WaitKindActivity, key) {
+		return publicworkflow.ErrCancelled
+	}
 	if next, ok := r.peek(); ok {
 		scheduled, ok := next.Payload.(*enginehistory.ActivityScheduledPayload)
 		if !ok {
@@ -587,6 +593,7 @@ func (r *workflowRunner) ActivityWithOptions(
 		r.cursor++
 		r.advanceState()
 		r.skipRecordedActivityRetryEvents(key)
+		r.advanceState()
 
 		if outcomeEvent, ok := r.peek(); ok {
 			switch payload := outcomeEvent.Payload.(type) {
@@ -604,6 +611,9 @@ func (r *workflowRunner) ActivityWithOptions(
 					}
 				}
 			}
+		}
+		if r.replayWaitCancelled(enginehistory.WaitKindActivity, key) {
+			return publicworkflow.ErrCancelled
 		}
 
 		if outcome, ok := r.pendingActivities[key]; ok {
@@ -623,6 +633,9 @@ func (r *workflowRunner) ActivityWithOptions(
 		if nextAfter, ok := r.peek(); ok {
 			r.replayMismatch(enginehistory.EventActivityCompleted, key, nextAfter, "activity history is missing a terminal outcome")
 		}
+		if r.cancelWait(enginehistory.WaitKindActivity, key) {
+			return publicworkflow.ErrCancelled
+		}
 
 		r.blockOnWait(enginehistory.ActivityWait{
 			Kind:         enginehistory.WaitKindActivity,
@@ -633,10 +646,13 @@ func (r *workflowRunner) ActivityWithOptions(
 	}
 
 	r.advanceState()
+	if r.cancelWait(enginehistory.WaitKindActivity, key) {
+		return publicworkflow.ErrCancelled
+	}
 	scheduled := enginehistory.ActivityScheduledPayload{
 		ActivityKey:  key,
 		ActivityType: activityType,
-		Input:        cloneRaw(inputRaw),
+		Input:        publicjsonraw.Clone(inputRaw),
 	}
 	r.newActivity = &newActivityTask{
 		Scheduled: scheduled,
@@ -690,6 +706,9 @@ func (r *workflowRunner) ChildWorkflowWithOptions(
 		instanceKey = defaultChildInstanceKey(r.projectID, r.runID, childKey)
 	}
 
+	if r.replayWaitCancelled(enginehistory.WaitKindChildWorkflow, childKey) {
+		return publicworkflow.ErrCancelled
+	}
 	if next, ok := r.peek(); ok {
 		scheduled, ok := next.Payload.(*enginehistory.ChildWorkflowScheduledPayload)
 		if !ok {
@@ -727,6 +746,9 @@ func (r *workflowRunner) ChildWorkflowWithOptions(
 				return nil
 			}
 		}
+		if r.replayWaitCancelled(enginehistory.WaitKindChildWorkflow, childKey) {
+			return publicworkflow.ErrCancelled
+		}
 
 		if outcome, ok := r.pendingChildren[childKey]; ok {
 			if outcome.requestedDefinitionName != definitionName || outcome.requestedDefinitionVersion != definitionVersion {
@@ -750,6 +772,9 @@ func (r *workflowRunner) ChildWorkflowWithOptions(
 		if nextAfter, ok := r.peek(); ok {
 			r.replayMismatch(enginehistory.EventChildWorkflowCompleted, childKey, nextAfter, "child workflow history is missing a terminal outcome")
 		}
+		if r.cancelWait(enginehistory.WaitKindChildWorkflow, childKey) {
+			return publicworkflow.ErrCancelled
+		}
 
 		r.blockOnWait(enginehistory.ChildWorkflowWait{
 			Kind:     enginehistory.WaitKindChildWorkflow,
@@ -759,6 +784,9 @@ func (r *workflowRunner) ChildWorkflowWithOptions(
 	}
 
 	r.advanceState()
+	if r.cancelWait(enginehistory.WaitKindChildWorkflow, childKey) {
+		return publicworkflow.ErrCancelled
+	}
 	if r.childDepth >= r.maxChildDepth {
 		return codedWorkflowError{
 			code:    "max_child_depth_exceeded",
@@ -769,7 +797,7 @@ func (r *workflowRunner) ChildWorkflowWithOptions(
 		ChildKey:          childKey,
 		DefinitionName:    definitionName,
 		DefinitionVersion: definitionVersion,
-		Input:             cloneRaw(inputRaw),
+		Input:             publicjsonraw.Clone(inputRaw),
 		ChildInstanceKey:  instanceKey,
 	}
 	if r.validateNewChild != nil {
@@ -838,6 +866,9 @@ func (r *workflowRunner) SleepUntil(key string, at time.Time) error {
 	}
 	r.advanceState()
 
+	if r.replayWaitCancelled(enginehistory.WaitKindTimer, key) {
+		return publicworkflow.ErrCancelled
+	}
 	if next, ok := r.peek(); ok {
 		scheduled, ok := next.Payload.(*enginehistory.TimerScheduledPayload)
 		if !ok || scheduled.TimerKey != key || !scheduled.DueAt.Equal(at) {
@@ -853,6 +884,9 @@ func (r *workflowRunner) SleepUntil(key string, at time.Time) error {
 				return nil
 			}
 		}
+		if r.replayWaitCancelled(enginehistory.WaitKindTimer, key) {
+			return publicworkflow.ErrCancelled
+		}
 
 		if pending, ok := r.pendingTimers[key]; ok && pending.payload.DueAt.Equal(at) {
 			r.removePendingFrontier(pending.inboxID)
@@ -865,6 +899,9 @@ func (r *workflowRunner) SleepUntil(key string, at time.Time) error {
 		if nextAfter, ok := r.peek(); ok {
 			r.replayMismatch(enginehistory.EventTimerFired, key, nextAfter, "timer history is missing a fired event")
 		}
+		if r.cancelWait(enginehistory.WaitKindTimer, key) {
+			return publicworkflow.ErrCancelled
+		}
 
 		r.blockOnWait(enginehistory.TimerWait{
 			Kind:     enginehistory.WaitKindTimer,
@@ -875,6 +912,9 @@ func (r *workflowRunner) SleepUntil(key string, at time.Time) error {
 	}
 
 	r.advanceState()
+	if r.cancelWait(enginehistory.WaitKindTimer, key) {
+		return publicworkflow.ErrCancelled
+	}
 	scheduled := enginehistory.TimerScheduledPayload{
 		TimerKey: key,
 		DueAt:    at,
@@ -920,7 +960,7 @@ func (r *workflowRunner) SideEffect(key string, fn func() (any, error), out any)
 	}
 	recorded := enginehistory.WorkflowSideEffectRecordedPayload{
 		SideEffectKey: key,
-		Value:         cloneRaw(valueRaw),
+		Value:         publicjsonraw.Clone(valueRaw),
 	}
 	r.queueEvent(enginehistory.EventWorkflowSideEffectRecorded, recorded)
 	return unmarshalOptional(recorded.Value, out)
@@ -953,6 +993,12 @@ func (r *workflowRunner) GetVersion(changeID string, minSupported, maxSupported 
 		if recorded.Version < int32(minSupported) {
 			r.failControlled("version_unsupported", fmt.Sprintf("workflow version %d for change %q is below min_supported %d", recorded.Version, changeID, minSupported))
 		}
+		if recorded.Version > int32(maxSupported) {
+			// Newer code recorded the marker, as before a rollback. Quarantine like a replay
+			// mismatch, so the run resumes once code that knows the version is deployed again.
+			detail := fmt.Sprintf("workflow version %d for change %q is above max_supported %d", recorded.Version, changeID, maxSupported)
+			panic(replayMismatchPanic{payload: replayMismatchPayload("", "", next, detail), failureCode: "version_unsupported"})
+		}
 		return int(recorded.Version)
 	}
 
@@ -966,6 +1012,9 @@ func (r *workflowRunner) GetVersion(changeID string, minSupported, maxSupported 
 
 func (r *workflowRunner) ReceiveSignal(name string, out any) error {
 	r.advanceState()
+	if r.replayWaitCancelled(enginehistory.WaitKindSignal, name) {
+		return publicworkflow.ErrCancelled
+	}
 	if next, ok := r.peek(); ok {
 		recorded, ok := next.Payload.(*enginehistory.SignalReceivedPayload)
 		if !ok || recorded.SignalName != name {
@@ -983,6 +1032,9 @@ func (r *workflowRunner) ReceiveSignal(name string, out any) error {
 		r.consumedInboxIDs = append(r.consumedInboxIDs, nextSignal.inboxID)
 		return unmarshalOptional(nextSignal.payload.Payload, out)
 	}
+	if r.cancelWait(enginehistory.WaitKindSignal, name) {
+		return publicworkflow.ErrCancelled
+	}
 
 	r.blockOnWait(enginehistory.SignalWait{
 		Kind:       enginehistory.WaitKindSignal,
@@ -993,6 +1045,9 @@ func (r *workflowRunner) ReceiveSignal(name string, out any) error {
 
 func (r *workflowRunner) CancellationRequested() bool {
 	r.advanceState()
+	if r.cancelRequested {
+		r.cancelDelivered = true
+	}
 	return r.cancelRequested
 }
 
@@ -1016,14 +1071,14 @@ func (r *workflowRunner) SetCustomStatus(value any) error {
 		if !equal {
 			r.replayMismatch(enginehistory.EventCustomStatusUpdated, "", next, "custom status update did not match recorded history")
 		}
-		r.customStatus = cloneRaw(statusRaw)
+		r.customStatus = publicjsonraw.Clone(statusRaw)
 		r.cursor++
 		return nil
 	}
 
-	r.customStatus = cloneRaw(statusRaw)
+	r.customStatus = publicjsonraw.Clone(statusRaw)
 	r.queueEvent(enginehistory.EventCustomStatusUpdated, enginehistory.CustomStatusUpdatedPayload{
-		Status: cloneRaw(statusRaw),
+		Status: publicjsonraw.Clone(statusRaw),
 	})
 	return nil
 }
@@ -1034,7 +1089,7 @@ func (r *workflowRunner) SetResult(value any) error {
 	if err != nil {
 		return err
 	}
-	r.result = cloneRaw(resultRaw)
+	r.result = publicjsonraw.Clone(resultRaw)
 	return nil
 }
 
@@ -1060,12 +1115,57 @@ func (r *workflowRunner) consumeFrontierCancels() {
 	}
 
 	for len(r.pendingFrontier) > 0 && r.pendingFrontier[0].kind == "cancel" {
-		nextCancel := r.pendingFrontier[0]
-		r.pendingFrontier = r.pendingFrontier[1:]
-		r.cancelRequested = true
-		r.queueEvent(enginehistory.EventCancelRequested, enginehistory.CancelRequestedPayload{})
-		r.consumedInboxIDs = append(r.consumedInboxIDs, nextCancel.inboxID)
+		r.takeFrontierCancel(0)
 	}
+}
+
+func (r *workflowRunner) takeFrontierCancel(idx int) {
+	cancelItem := r.pendingFrontier[idx]
+	r.pendingFrontier = append(r.pendingFrontier[:idx], r.pendingFrontier[idx+1:]...)
+	r.cancelRequested = true
+	r.queueEvent(enginehistory.EventCancelRequested, enginehistory.CancelRequestedPayload{})
+	r.consumedInboxIDs = append(r.consumedInboxIDs, cancelItem.inboxID)
+}
+
+// cancelWait ends a wait that would block when workflow code has not seen a cancel
+// request yet, so the code can clean up and return ErrCancelled (#391). A blocked wait
+// cannot take the signals queued ahead of a cancel request, so it takes every pending
+// cancel request. History records the ended wait, and replay ends the same wait. Call it
+// only at the end of recorded history, where the wait would block.
+func (r *workflowRunner) cancelWait(kind, key string) bool {
+	for idx := 0; idx < len(r.pendingFrontier); {
+		if r.pendingFrontier[idx].kind == "cancel" {
+			r.takeFrontierCancel(idx)
+			continue
+		}
+		idx++
+	}
+	if !r.cancelRequested || r.cancelDelivered {
+		return false
+	}
+	r.cancelDelivered = true
+	r.cancelledWait = &enginehistory.WaitCancelledPayload{Kind: kind, Key: key}
+	r.queueEvent(enginehistory.EventWaitCancelled, *r.cancelledWait)
+	return true
+}
+
+// replayWaitCancelled reports whether history records that a cancel request ended this
+// wait.
+func (r *workflowRunner) replayWaitCancelled(kind, key string) bool {
+	next, ok := r.peek()
+	if !ok {
+		return false
+	}
+	recorded, ok := next.Payload.(*enginehistory.WaitCancelledPayload)
+	if !ok {
+		return false
+	}
+	if recorded.Kind != kind || recorded.Key != key {
+		r.replayMismatch(enginehistory.EventWaitCancelled, key, next, "cancelled wait did not match recorded history")
+	}
+	r.cursor++
+	r.cancelDelivered = true
+	return true
 }
 
 func (r *workflowRunner) peek() (decodedEvent, bool) {
@@ -1165,13 +1265,14 @@ func (r *workflowRunner) waitingDecision() activationDecision {
 		Kind:              decisionWaiting,
 		Events:            append([]queuedHistoryEvent(nil), r.queuedEvents...),
 		NextSequence:      r.nextSequence,
-		WaitingFor:        cloneRaw(r.waitingFor),
-		CustomStatus:      cloneRaw(r.customStatus),
+		WaitingFor:        publicjsonraw.Clone(r.waitingFor),
+		CustomStatus:      publicjsonraw.Clone(r.customStatus),
 		NewActivity:       r.newActivity,
 		NewTimer:          r.newTimer,
 		NewChildWorkflow:  r.newChildWorkflow,
 		ConsumedInboxIDs:  append([]uuid.UUID(nil), r.consumedInboxIDs...),
 		ChildWaitFailures: append([]childWaitFailure(nil), r.childWaitFailures...),
+		CancelledWait:     r.cancelledWait,
 	}
 }
 
@@ -1180,8 +1281,8 @@ func (r *workflowRunner) completedDecision() activationDecision {
 		Kind:              decisionCompleted,
 		Events:            append([]queuedHistoryEvent(nil), r.queuedEvents...),
 		NextSequence:      r.nextSequence,
-		CustomStatus:      cloneRaw(r.customStatus),
-		Result:            cloneRaw(r.result),
+		CustomStatus:      publicjsonraw.Clone(r.customStatus),
+		Result:            publicjsonraw.Clone(r.result),
 		ConsumedInboxIDs:  append([]uuid.UUID(nil), r.consumedInboxIDs...),
 		ChildWaitFailures: append([]childWaitFailure(nil), r.childWaitFailures...),
 	}
@@ -1192,7 +1293,7 @@ func (r *workflowRunner) failedDecision(failure enginehistory.WorkflowFailedPayl
 		Kind:              decisionFailed,
 		Events:            append([]queuedHistoryEvent(nil), r.queuedEvents...),
 		NextSequence:      r.nextSequence,
-		CustomStatus:      cloneRaw(r.customStatus),
+		CustomStatus:      publicjsonraw.Clone(r.customStatus),
 		ConsumedInboxIDs:  append([]uuid.UUID(nil), r.consumedInboxIDs...),
 		FailureCode:       failure.ErrorCode,
 		FailureMessage:    failure.ErrorMessage,
@@ -1217,8 +1318,8 @@ func (r *workflowRunner) quarantinedDecision(mismatch *replayMismatchPanic) acti
 	return activationDecision{
 		Kind:           decisionQuarantined,
 		NextSequence:   r.nextSequence,
-		WaitingFor:     cloneRaw(waitingFor),
-		CustomStatus:   cloneRaw(r.customStatus),
+		WaitingFor:     publicjsonraw.Clone(waitingFor),
+		CustomStatus:   publicjsonraw.Clone(r.customStatus),
 		FailureCode:    failureCode,
 		FailureMessage: payload.Detail,
 	}
@@ -1232,8 +1333,8 @@ func (r *workflowRunner) invariantQuarantinedDecision(detail string) activationD
 	return activationDecision{
 		Kind:           decisionQuarantined,
 		NextSequence:   r.nextSequence,
-		WaitingFor:     cloneRaw(waitingFor),
-		CustomStatus:   cloneRaw(r.customStatus),
+		WaitingFor:     publicjsonraw.Clone(waitingFor),
+		CustomStatus:   publicjsonraw.Clone(r.customStatus),
 		FailureCode:    "engine_invariant",
 		FailureMessage: detail,
 	}
@@ -1244,7 +1345,7 @@ func (r *workflowRunner) cancelledDecision() activationDecision {
 		Kind:              decisionCancelled,
 		Events:            append([]queuedHistoryEvent(nil), r.queuedEvents...),
 		NextSequence:      r.nextSequence,
-		CustomStatus:      cloneRaw(r.customStatus),
+		CustomStatus:      publicjsonraw.Clone(r.customStatus),
 		ConsumedInboxIDs:  append([]uuid.UUID(nil), r.consumedInboxIDs...),
 		FailureCode:       "cancelled",
 		FailureMessage:    "workflow cancelled",
@@ -1257,8 +1358,8 @@ func (r *workflowRunner) continuedAsNewDecision(input json.RawMessage) activatio
 		Kind:              decisionContinuedAsNew,
 		Events:            append([]queuedHistoryEvent(nil), r.queuedEvents...),
 		NextSequence:      r.nextSequence,
-		CustomStatus:      cloneRaw(r.customStatus),
-		ContinuationInput: cloneRaw(input),
+		CustomStatus:      publicjsonraw.Clone(r.customStatus),
+		ContinuationInput: publicjsonraw.Clone(input),
 		ConsumedInboxIDs:  append([]uuid.UUID(nil), r.consumedInboxIDs...),
 		ChildWaitFailures: append([]childWaitFailure(nil), r.childWaitFailures...),
 	}
@@ -1315,7 +1416,7 @@ func childWorkflowOutcomeFromRow(row *enginedb.ListChildWorkflowOutcomesByParent
 		parentWaitFailed:           row.ParentWaitFailedAt.Valid,
 		parentWaitErrorCode:        stringValue(row.ParentWaitErrorCode),
 		parentWaitErrorMessage:     stringValue(row.ParentWaitErrorMessage),
-		terminalResult:             cloneRaw(row.TerminalResult),
+		terminalResult:             publicjsonraw.Clone(row.TerminalResult),
 		terminalLastErrorCode:      stringValue(row.TerminalLastErrorCode),
 		terminalLastErrorMessage:   stringValue(row.TerminalLastErrorMessage),
 	}
@@ -1394,7 +1495,7 @@ func (r *workflowRunner) applyPendingChildWorkflowOutcome(outcome *childWorkflow
 			ChildKey:           outcome.childKey,
 			ChildInstanceID:    outcome.childInstanceID.String(),
 			TerminalChildRunID: outcome.terminalChildRunID.String(),
-			Result:             cloneRaw(outcome.terminalResult),
+			Result:             publicjsonraw.Clone(outcome.terminalResult),
 		})
 		return unmarshalOptional(outcome.terminalResult, out)
 	case enginedb.EngineChildWorkflowStatusFailed:
@@ -1534,13 +1635,6 @@ func decodeJSONValue(raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	return value, nil
-}
-
-func cloneRaw(raw json.RawMessage) json.RawMessage {
-	if len(raw) == 0 {
-		return nil
-	}
-	return append(json.RawMessage(nil), raw...)
 }
 
 func stringValue(value *string) string {

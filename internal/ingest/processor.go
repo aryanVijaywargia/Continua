@@ -6,7 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
+	"math"
+	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -75,55 +79,44 @@ func (p *Processor) ProcessBatch(
 	projectID uuid.UUID,
 	req *IngestRequest,
 ) (*ProcessedBatch, error) {
-	traceMap := make(map[string]uuid.UUID)
-	affectedTraceIDs := make(map[uuid.UUID]struct{})
+	// Every row lock this batch takes is on a session or a trace, or is reached through
+	// a trace it already holds: the span trigger bumps the parent trace's version, and
+	// span, event, and rollup inserts all key on the trace. Locking sessions, then every
+	// referenced trace, each sorted by external id, before any span or event write gives
+	// all concurrent batches one global lock order, so they queue instead of deadlocking.
+	sessionIDs, err := p.upsertSessions(ctx, tx, projectID, req.Traces)
+	if err != nil {
+		return nil, err
+	}
 
-	for i := range req.Traces {
-		trace := &req.Traces[i]
-		internalID, err := p.upsertTrace(ctx, tx, projectID, trace)
-		if err != nil {
-			return nil, fmt.Errorf("failed to upsert trace %s: %w", trace.TraceID, err)
-		}
-		traceMap[trace.TraceID] = internalID
-		affectedTraceIDs[internalID] = struct{}{}
+	traceMap, err := p.lockTraces(ctx, tx, projectID, req, sessionIDs)
+	if err != nil {
+		return nil, err
 	}
 
 	for i := range req.Spans {
 		span := &req.Spans[i]
-		traceUUID, err := p.resolveTraceUUID(ctx, tx, projectID, traceMap, span.TraceID)
-		if err != nil {
-			return nil, err
-		}
-		if err := p.upsertSpan(ctx, tx, projectID, traceUUID, span); err != nil {
+		if err := p.upsertSpan(ctx, tx, projectID, traceMap[span.TraceID], span); err != nil {
 			return nil, fmt.Errorf("failed to upsert span %s: %w", span.SpanID, err)
 		}
-		affectedTraceIDs[traceUUID] = struct{}{}
 	}
 
 	actualEventInserts := int32(0)
 	for i := range req.Events {
 		event := &req.Events[i]
-		traceUUID, err := p.resolveTraceUUID(ctx, tx, projectID, traceMap, event.TraceID)
-		if err != nil {
-			return nil, err
-		}
-		inserted, err := p.insertEvent(ctx, tx, projectID, traceUUID, event)
+		inserted, err := p.insertEvent(ctx, tx, projectID, traceMap[event.TraceID], event)
 		if err != nil {
 			return nil, fmt.Errorf("failed to insert event for span %s: %w", event.SpanID, err)
 		}
 		if inserted {
 			actualEventInserts++
 		}
-		affectedTraceIDs[traceUUID] = struct{}{}
 	}
 
 	// Go randomizes map iteration, and callers enqueue a rollup per id inside this same
 	// transaction, so an unsorted slice means two concurrent batches touching the same
 	// traces can take the rollup insert locks in opposite orders and deadlock.
-	traceIDs := make([]uuid.UUID, 0, len(affectedTraceIDs))
-	for traceID := range affectedTraceIDs {
-		traceIDs = append(traceIDs, traceID)
-	}
+	traceIDs := slices.Collect(maps.Values(traceMap))
 	slices.SortFunc(traceIDs, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
 
 	traceCount := int32(len(req.Traces))
@@ -140,82 +133,241 @@ func (p *Processor) ProcessBatch(
 	}, nil
 }
 
-func (p *Processor) resolveTraceUUID(
+// upsertSessions materializes the session of every trace that names one and returns the
+// session UUID for each trace index. Traces are visited stably sorted by session id, so
+// session row locks follow one global order while each session still merges its traces'
+// context in request order.
+func (p *Processor) upsertSessions(
 	ctx context.Context,
 	tx *store.Tx,
 	projectID uuid.UUID,
-	traceMap map[string]uuid.UUID,
-	traceID string,
-) (uuid.UUID, error) {
-	if traceUUID, ok := traceMap[traceID]; ok {
-		return traceUUID, nil
-	}
-
-	traceUUID, err := tx.GetTraceUUID(ctx, projectID, traceID)
-	if err != nil {
-		if store.IsNotFound(err) {
-			return uuid.Nil, &DependencyNotReadyError{
-				Message: fmt.Sprintf("unknown trace reference: %s", traceID),
-			}
+	traces []TraceInput,
+) ([]pgtype.UUID, error) {
+	order := make([]int, 0, len(traces))
+	for i := range traces {
+		if traces[i].SessionID != nil && *traces[i].SessionID != "" {
+			order = append(order, i)
 		}
-		return uuid.Nil, fmt.Errorf("failed to lookup trace %s: %w", traceID, err)
 	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return strings.Compare(*traces[a].SessionID, *traces[b].SessionID)
+	})
 
-	traceMap[traceID] = traceUUID
-	return traceUUID, nil
+	sessionIDs := make([]pgtype.UUID, len(traces))
+	for _, i := range order {
+		trace := &traces[i]
+		session, err := tx.UpsertSessionContext(ctx, projectID, *trace.SessionID, store.SessionContextParams{
+			Name:     trace.SessionContext.Name,
+			UserID:   trace.SessionContext.UserID,
+			UserName: trace.SessionContext.UserName,
+			Metadata: trace.SessionContext.Metadata,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to upsert trace %s: resolve session: %w", trace.TraceID, err)
+		}
+		sessionIDs[i] = pgtype.UUID{Bytes: session.ID, Valid: true}
+	}
+	return sessionIDs, nil
+}
+
+// lockTraces upserts or row-locks every trace the batch references, sorted by external
+// trace id, and maps each external id to its internal UUID. A trace referenced only by
+// spans or events must already exist; otherwise the batch is not ready yet.
+func (p *Processor) lockTraces(
+	ctx context.Context,
+	tx *store.Tx,
+	projectID uuid.UUID,
+	req *IngestRequest,
+	sessionIDs []pgtype.UUID,
+) (map[string]uuid.UUID, error) {
+	inputs := make(map[string][]int, len(req.Traces))
+	externalIDs := make([]string, 0, len(req.Traces)+len(req.Spans)+len(req.Events))
+	for i := range req.Traces {
+		inputs[req.Traces[i].TraceID] = append(inputs[req.Traces[i].TraceID], i)
+		externalIDs = append(externalIDs, req.Traces[i].TraceID)
+	}
+	for i := range req.Spans {
+		externalIDs = append(externalIDs, req.Spans[i].TraceID)
+	}
+	for i := range req.Events {
+		externalIDs = append(externalIDs, req.Events[i].TraceID)
+	}
+	slices.Sort(externalIDs)
+	externalIDs = slices.Compact(externalIDs)
+
+	traceMap := make(map[string]uuid.UUID, len(externalIDs))
+	for _, traceID := range externalIDs {
+		if indices := inputs[traceID]; len(indices) > 0 {
+			for _, i := range indices {
+				internalID, err := p.upsertTrace(ctx, tx, projectID, &req.Traces[i], sessionIDs[i])
+				if err != nil {
+					return nil, fmt.Errorf("failed to upsert trace %s: %w", traceID, err)
+				}
+				traceMap[traceID] = internalID
+			}
+			continue
+		}
+
+		internalID, err := tx.LockTraceUUID(ctx, projectID, traceID)
+		if err != nil {
+			if store.IsNotFound(err) {
+				return nil, &DependencyNotReadyError{
+					Message: fmt.Sprintf("unknown trace reference: %s", traceID),
+				}
+			}
+			return nil, fmt.Errorf("failed to lookup trace %s: %w", traceID, err)
+		}
+		traceMap[traceID] = internalID
+	}
+	return traceMap, nil
 }
 
 func (p *Processor) validateBatch(req *IngestRequest) []string {
 	var errs []string
-
+	if strings.ContainsRune(req.BatchKey, 0) {
+		errs = append(errs, "batch_key contains a NUL character")
+	}
 	for i := range req.Traces {
-		trace := &req.Traces[i]
-		if trace.TraceID == "" {
-			errs = append(errs, "trace missing required field: trace_id")
-		}
+		errs = append(errs, validateTrace(fmt.Sprintf("trace[%d]", i), &req.Traces[i])...)
 	}
-
 	for i := range req.Spans {
-		span := &req.Spans[i]
-		if span.TraceID == "" {
-			errs = append(errs, fmt.Sprintf("span[%d] missing required field: trace_id", i))
-		}
-		if span.SpanID == "" {
-			errs = append(errs, fmt.Sprintf("span[%d] missing required field: span_id", i))
-		}
-		if span.Name == "" {
-			errs = append(errs, fmt.Sprintf("span[%d] missing required field: name", i))
-		}
-		if span.StartTime.IsZero() {
-			errs = append(errs, fmt.Sprintf("span[%d] missing required field: start_time", i))
-		}
-		if span.TotalTokens != nil && span.PromptTokens == nil && span.CompletionTokens == nil {
-			errs = append(errs, fmt.Sprintf(
-				"span[%d] unsupported token format: total_tokens without prompt_tokens/completion_tokens",
-				i,
-			))
-		}
+		errs = append(errs, validateSpan(fmt.Sprintf("span[%d]", i), &req.Spans[i])...)
 	}
-
 	for i := range req.Events {
-		event := &req.Events[i]
-		if event.TraceID == "" {
-			errs = append(errs, fmt.Sprintf("event[%d] missing required field: trace_id", i))
-		}
-		if event.SpanID == "" {
-			errs = append(errs, fmt.Sprintf("event[%d] missing required field: span_id", i))
-		}
-		if event.EventType != nil && !isValidIngestEventType(*event.EventType) {
-			errs = append(errs, fmt.Sprintf("event[%d] invalid event_type: %s", i, *event.EventType))
-		}
-		if event.Level != nil && !isValidIngestEventLevel(*event.Level) {
-			errs = append(errs, fmt.Sprintf("event[%d] invalid level: %s", i, *event.Level))
-		}
-
-		warnForMissingSemanticPayloadFields(event)
+		errs = append(errs, validateEvent(fmt.Sprintf("event[%d]", i), &req.Events[i])...)
 	}
-
 	return errs
+}
+
+// The accepted values of the ingest enums in contracts/openapi/openapi.yaml.
+var (
+	ingestStatuses    = []string{"running", "completed", "failed"}
+	ingestSpanTypes   = []string{"default", "llm", "tool", "agent", "chain", "retrieval", "embedding", "generation", "evaluator", "guardrail"}
+	ingestSpanLevels  = []string{"debug", "default", "warning", "error"}
+	ingestEventLevels = []string{"debug", "info", "warning", "error"}
+)
+
+// An ingest timestamp must fall in this window. Earlier values come from an unset
+// client clock. Later ones can pass year 9999 once read back in the server's zone,
+// and time.Time cannot encode that as JSON, so every read of the record would fail.
+var (
+	minIngestTime = time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
+	maxIngestTime = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+)
+
+// maxSpanCost is the largest value spans.total_cost, a NUMERIC(12,6), can hold.
+const maxSpanCost = 999999.999999
+
+func validateTrace(label string, trace *TraceInput) []string {
+	var errs []string
+	if strings.TrimSpace(trace.TraceID) == "" {
+		errs = append(errs, label+" missing required field: trace_id")
+	}
+	errs = appendEnumError(errs, label, "status", trace.Status, ingestStatuses)
+	errs = appendTimeError(errs, label, "start_time", trace.StartTime)
+	errs = appendTimeError(errs, label, "end_time", trace.EndTime)
+	return appendNULError(errs, label, trace)
+}
+
+func validateSpan(label string, span *SpanInput) []string {
+	var errs []string
+	if strings.TrimSpace(span.TraceID) == "" {
+		errs = append(errs, label+" missing required field: trace_id")
+	}
+	if strings.TrimSpace(span.SpanID) == "" {
+		errs = append(errs, label+" missing required field: span_id")
+	}
+	if span.Name == "" {
+		errs = append(errs, label+" missing required field: name")
+	}
+	if span.StartTime.IsZero() {
+		errs = append(errs, label+" missing required field: start_time")
+	} else {
+		errs = appendTimeError(errs, label, "start_time", &span.StartTime)
+	}
+	errs = appendTimeError(errs, label, "end_time", span.EndTime)
+	if span.EndTime != nil && span.EndTime.Before(span.StartTime) {
+		errs = append(errs, label+" end_time is before start_time")
+	}
+	errs = appendEnumError(errs, label, "type", span.Type, ingestSpanTypes)
+	errs = appendEnumError(errs, label, "status", span.Status, ingestStatuses)
+	errs = appendEnumError(errs, label, "level", span.Level, ingestSpanLevels)
+	if span.TotalTokens != nil && span.PromptTokens == nil && span.CompletionTokens == nil {
+		errs = append(errs, label+" unsupported token format: total_tokens without prompt_tokens/completion_tokens")
+	}
+	if span.TotalCost != nil && math.Abs(*span.TotalCost) > maxSpanCost {
+		errs = append(errs, fmt.Sprintf("%s total_cost out of range: %v exceeds %v", label, *span.TotalCost, maxSpanCost))
+	}
+	return appendNULError(errs, label, span)
+}
+
+func validateEvent(label string, event *EventInput) []string {
+	var errs []string
+	if strings.TrimSpace(event.TraceID) == "" {
+		errs = append(errs, label+" missing required field: trace_id")
+	}
+	if strings.TrimSpace(event.SpanID) == "" {
+		errs = append(errs, label+" missing required field: span_id")
+	}
+	if event.EventType != nil && !isValidIngestEventType(*event.EventType) {
+		errs = append(errs, fmt.Sprintf("%s invalid event_type: %s", label, *event.EventType))
+	}
+	errs = appendEnumError(errs, label, "level", event.Level, ingestEventLevels)
+	errs = appendTimeError(errs, label, "event_ts", event.EventTs)
+	warnForMissingSemanticPayloadFields(event)
+	return appendNULError(errs, label, event)
+}
+
+func appendEnumError(errs []string, label, field string, value *string, allowed []string) []string {
+	if value != nil && !slices.Contains(allowed, *value) {
+		errs = append(errs, fmt.Sprintf("%s invalid %s: %s", label, field, *value))
+	}
+	return errs
+}
+
+func appendTimeError(errs []string, label, field string, value *time.Time) []string {
+	if value != nil && (value.Before(minIngestTime) || !value.Before(maxIngestTime)) {
+		errs = append(errs, fmt.Sprintf("%s %s out of range: %s is not between %s and %s", label, field,
+			value.Format(time.RFC3339), minIngestTime.Format(time.DateOnly), maxIngestTime.Format(time.DateOnly)))
+	}
+	return errs
+}
+
+// appendNULError rejects a record with a NUL character in any of its strings, payload
+// keys and values included: Postgres stores one in neither text nor jsonb.
+func appendNULError(errs []string, label string, record any) []string {
+	if containsNUL(reflect.ValueOf(record)) {
+		errs = append(errs, label+" contains a NUL character, which cannot be stored")
+	}
+	return errs
+}
+
+func containsNUL(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.String:
+		return strings.ContainsRune(v.String(), 0)
+	case reflect.Pointer, reflect.Interface:
+		return !v.IsNil() && containsNUL(v.Elem())
+	case reflect.Slice:
+		for i := range v.Len() {
+			if containsNUL(v.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Map:
+		for iter := v.MapRange(); iter.Next(); {
+			if containsNUL(iter.Key()) || containsNUL(iter.Value()) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() && containsNUL(v.Field(i)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isValidIngestEventType(eventType string) bool {
@@ -275,16 +427,13 @@ func hasSemanticStringField(payload map[string]any, field string) bool {
 	return ok && text != ""
 }
 
-func isValidIngestEventLevel(level string) bool {
-	switch level {
-	case "debug", "info", "warning", "error":
-		return true
-	default:
-		return false
-	}
-}
-
-func (p *Processor) upsertTrace(ctx context.Context, tx *store.Tx, projectID uuid.UUID, input *TraceInput) (uuid.UUID, error) {
+func (p *Processor) upsertTrace(
+	ctx context.Context,
+	tx *store.Tx,
+	projectID uuid.UUID,
+	input *TraceInput,
+	sessionID pgtype.UUID,
+) (uuid.UUID, error) {
 	var metadata []byte
 	if input.Metadata != nil {
 		metadata, _ = json.Marshal(input.Metadata)
@@ -301,29 +450,13 @@ func (p *Processor) upsertTrace(ctx context.Context, tx *store.Tx, projectID uui
 		endTime = pgtype.Timestamptz{Time: *input.EndTime, Valid: true}
 	}
 
-	var sessionID pgtype.UUID
-	if input.SessionID != nil && *input.SessionID != "" {
-		session, err := tx.UpsertSessionContext(ctx, projectID, *input.SessionID, store.SessionContextParams{
-			Name:     input.SessionContext.Name,
-			UserID:   input.SessionContext.UserID,
-			UserName: input.SessionContext.UserName,
-		})
-		if err != nil {
-			return uuid.Nil, fmt.Errorf("resolve session: %w", err)
-		}
-		sessionID = pgtype.UUID{Bytes: session.ID, Valid: true}
-	}
-
-	// A trace with no status starts 'running', but the upsert has to tell that default
-	// apart from an explicit 'running' so it can hold a settled trace's status against
-	// a status-less update (every OTLP export) without swallowing a real one.
-	status := defaultString(input.Status, "running")
-
 	trace, err := tx.UpsertTrace(ctx, &platform.UpsertTraceParams{
 		ProjectID:      projectID,
 		SessionID:      sessionID,
+		KeepSession:    input.KeepSession,
 		TraceID:        input.TraceID,
 		Name:           input.Name,
+		NameIsFallback: input.NameIsFallback,
 		UserID:         input.UserID,
 		Tags:           input.Tags,
 		Environment:    input.Environment,
@@ -331,8 +464,7 @@ func (p *Processor) upsertTrace(ctx context.Context, tx *store.Tx, projectID uui
 		Metadata:       metadata,
 		Input:          inputData,
 		Output:         outputData,
-		Status:         status,
-		StatusSupplied: input.Status != nil,
+		Status:         defaultString(input.Status, "running"),
 		StartTime:      startTime,
 		EndTime:        endTime,
 	})

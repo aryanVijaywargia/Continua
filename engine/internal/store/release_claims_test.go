@@ -187,8 +187,8 @@ func TestReleaseActivityTasksByClaimantReleasesOnlyOwnClaimedTasks(t *testing.T)
 		released[0].ClaimedBy != nil || released[0].ClaimedAt.Valid || released[0].LeaseExpiresAt.Valid {
 		t.Fatalf("released task has stale claim state: %+v", released[0])
 	}
-	if released[0].AttemptCount != 1 {
-		t.Fatalf("released task attempt_count = %d, want unchanged value 1", released[0].AttemptCount)
+	if released[0].AttemptCount != 0 {
+		t.Fatalf("released task attempt_count = %d, want 0: a released claim hands its attempt back", released[0].AttemptCount)
 	}
 
 	refetched1, err := ts.store.GetActivityTask(ts.ctx, task1.ID)
@@ -197,7 +197,7 @@ func TestReleaseActivityTasksByClaimantReleasesOnlyOwnClaimedTasks(t *testing.T)
 	}
 	if refetched1.Status != enginedb.EngineActivityTaskStatusQueued ||
 		refetched1.ClaimedBy != nil || refetched1.ClaimedAt.Valid ||
-		refetched1.LeaseExpiresAt.Valid || refetched1.AttemptCount != 1 {
+		refetched1.LeaseExpiresAt.Valid || refetched1.AttemptCount != 0 {
 		t.Fatalf("persisted task 1 has wrong released state: %+v", refetched1)
 	}
 
@@ -216,5 +216,8 @@ func TestReleaseActivityTasksByClaimantReleasesOnlyOwnClaimedTasks(t *testing.T)
 	}
 	if reclaimed.ID != task1.ID {
 		t.Fatalf("ClaimNextActivityTask(post-drain-worker) ID = %s, want immediately released task %s", reclaimed.ID, task1.ID)
+	}
+	if reclaimed.AttemptCount != 1 {
+		t.Fatalf("reclaimed task attempt_count = %d, want 1: the drain must not use up an attempt", reclaimed.AttemptCount)
 	}
 }

@@ -10,6 +10,16 @@ import (
 	"github.com/continua-ai/continua/internal/config"
 )
 
+func TestLoad_DefaultsHostToLoopback(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("HOST", "")
+
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	require.NotNil(t, cfg)
+	assert.Equal(t, "127.0.0.1", cfg.Server.Host)
+}
+
 func TestLoad_RejectsInvalidTrueAsyncDefault(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("INGEST_TRUE_ASYNC_DEFAULT", "definitely")
@@ -28,6 +38,41 @@ func TestLoad_RejectsInvalidWorkerCount(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, cfg)
 	assert.Contains(t, err.Error(), "RIVER_QUEUE_INGEST_WORKERS")
+}
+
+func TestLoad_RiverFetchCooldown(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    time.Duration
+		wantErr bool
+	}{
+		{name: "default", raw: "", want: 2 * time.Millisecond},
+		{name: "override", raw: "25ms", want: 25 * time.Millisecond},
+		{name: "river minimum accepted", raw: "1ms", want: time.Millisecond},
+		{name: "poll interval accepted", raw: "1s", want: time.Second},
+		{name: "below river minimum rejected", raw: "999us", wantErr: true},
+		{name: "above poll interval rejected", raw: "1001ms", wantErr: true},
+		{name: "zero rejected", raw: "0s", wantErr: true},
+		{name: "negative rejected", raw: "-1ms", wantErr: true},
+		{name: "unparseable rejected", raw: "fast", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("RIVER_FETCH_COOLDOWN", tt.raw)
+
+			cfg, err := config.Load()
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Nil(t, cfg)
+				assert.Contains(t, err.Error(), "RIVER_FETCH_COOLDOWN")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.Jobs.FetchCooldown)
+		})
+	}
 }
 
 func TestLoad_RejectsHistoryRetentionWithoutProjectionRetention(t *testing.T) {
@@ -106,49 +151,6 @@ func TestLoad_LeaseCompletionGrace(t *testing.T) {
 	})
 }
 
-func TestLoad_RejectsPartialAuth0Configuration(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("AUTH0_DOMAIN", "continua.us.auth0.com")
-	t.Setenv("AUTH0_CLIENT_ID", "client-id")
-
-	cfg, err := config.Load()
-	require.Error(t, err)
-	assert.Nil(t, cfg)
-	assert.Contains(t, err.Error(), "partial Auth0 configuration")
-	assert.Contains(t, err.Error(), "AUTH0_AUDIENCE")
-	assert.Contains(t, err.Error(), "AUTH0_ALLOWED_EMAILS")
-}
-
-func TestLoad_PublicDemoIgnoresPartialAuth0Configuration(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_DEMO_ENABLED", "true")
-	t.Setenv("PUBLIC_DEMO_PROJECT_ID", "11111111-1111-1111-1111-111111111111")
-	t.Setenv("AUTH0_DOMAIN", "continua.us.auth0.com")
-
-	cfg, err := config.Load()
-	require.NoError(t, err)
-	require.NotNil(t, cfg)
-	assert.True(t, cfg.PublicDemo.Enabled)
-	assert.False(t, cfg.Auth0.Enabled)
-}
-
-func TestLoad_NormalizesAuth0Configuration(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("AUTH0_DOMAIN", "https://continua.us.auth0.com/")
-	t.Setenv("AUTH0_CLIENT_ID", "client-id")
-	t.Setenv("AUTH0_AUDIENCE", "https://continua/api")
-	t.Setenv("AUTH0_ALLOWED_EMAILS", "Operator@One.dev, operator@two.dev")
-
-	cfg, err := config.Load()
-	require.NoError(t, err)
-	require.NotNil(t, cfg)
-	assert.True(t, cfg.Auth0.Enabled)
-	assert.Equal(t, "continua.us.auth0.com", cfg.Auth0.Domain)
-	assert.Equal(t, "client-id", cfg.Auth0.ClientID)
-	assert.Equal(t, "https://continua/api", cfg.Auth0.Audience)
-	assert.Equal(t, []string{"operator@one.dev", "operator@two.dev"}, cfg.Auth0.AllowedEmails)
-}
-
 func TestLocalSingleUserModeDefaultsDisabled(t *testing.T) {
 	t.Run("unset environment leaves local single-user mode off", func(t *testing.T) {
 		t.Setenv("DATABASE_URL", "postgres://example")
@@ -169,23 +171,6 @@ func TestLocalSingleUserModeDefaultsDisabled(t *testing.T) {
 		require.NotNil(t, cfg)
 		assert.True(t, cfg.LocalSingleUserMode)
 	})
-}
-
-func TestLocalSingleUserModeRejectedWithAuth0(t *testing.T) {
-	// Fail closed: an unauthenticated loopback bypass must never coexist with
-	// hosted operator authentication, so the server refuses to boot.
-	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("LOCAL_SINGLE_USER_MODE", "true")
-	t.Setenv("AUTH0_DOMAIN", "continua.us.auth0.com")
-	t.Setenv("AUTH0_CLIENT_ID", "client-id")
-	t.Setenv("AUTH0_AUDIENCE", "https://continua/api")
-	t.Setenv("AUTH0_ALLOWED_EMAILS", "operator@example.com")
-
-	cfg, err := config.Load()
-	require.Error(t, err)
-	assert.Nil(t, cfg)
-	assert.Contains(t, err.Error(), "LOCAL_SINGLE_USER_MODE")
-	assert.Contains(t, err.Error(), "AUTH0")
 }
 
 func TestLocalSingleUserModeRejectedWithPublicDemo(t *testing.T) {

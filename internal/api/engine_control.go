@@ -14,6 +14,7 @@ import (
 	platformdb "github.com/continua-ai/continua/db/gen/go/platform"
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
 	publichistory "github.com/continua-ai/continua/engine/pkg/history"
+	publicjsonraw "github.com/continua-ai/continua/engine/pkg/jsonraw"
 	publicnotify "github.com/continua-ai/continua/engine/pkg/notify"
 	publicprojection "github.com/continua-ai/continua/engine/pkg/projection"
 	"github.com/continua-ai/continua/internal/store"
@@ -271,6 +272,11 @@ func (s *engineControlService) StartRun(
 		}
 	}
 
+	fingerprint, err := startRequestFingerprint(req)
+	if err != nil {
+		return engineStartRunResult{}, err
+	}
+
 	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return engineStartRunResult{}, err
@@ -280,11 +286,12 @@ func (s *engineControlService) StartRun(
 	}()
 
 	engineTx := enginedb.New(tx.Tx())
-	claim, err := claimStartRequestDedupe(ctx, engineTx, claimStartRequestDedupeParams{
+	claim, err := claimStartRequestDedupe(ctx, engineTx, &claimStartRequestDedupeParams{
 		ProjectID:    projectID,
 		RequestScope: engineRequestScopeStart,
 		RequestKey:   req.RequestKey,
 		ExpiresAt:    time.Now().Add(time.Hour),
+		Fingerprint:  fingerprint,
 	})
 	if err != nil {
 		return engineStartRunResult{}, err
@@ -292,6 +299,14 @@ func (s *engineControlService) StartRun(
 
 	switch claim.State {
 	case startRequestDedupeClaimStateExistingFinalized:
+		// A row from before #401 has no fingerprint and replays as before.
+		if claim.Row.RequestFingerprint != nil && *claim.Row.RequestFingerprint != fingerprint {
+			return engineStartRunResult{}, &engineAPIError{
+				Code:       "request_key_conflict",
+				Message:    "request_key was already used for a start request with a different instance key, definition, or input",
+				HTTPStatus: 409,
+			}
+		}
 		return decodeStartRunReplay(&claim.Row)
 	case startRequestDedupeClaimStateExistingInProgress:
 		return engineStartRunResult{}, &engineAPIError{
@@ -377,7 +392,7 @@ func (s *engineControlService) StartRun(
 		DefinitionName:    req.DefinitionName,
 		DefinitionVersion: req.DefinitionVersion,
 		InstanceKey:       req.InstanceKey,
-		Input:             cloneRaw(req.Input),
+		Input:             publicjsonraw.Clone(req.Input),
 	})
 	if err != nil {
 		return engineStartRunResult{}, err
@@ -439,7 +454,7 @@ func (s *engineControlService) StartRun(
 		Environment:                  stringPtr(req.TraceEnvironment()),
 		Release:                      stringPtr(req.TraceRelease()),
 		Metadata:                     traceMetadata,
-		Input:                        cloneRaw(req.Input),
+		Input:                        publicjsonraw.Clone(req.Input),
 		Output:                       nil,
 		Status:                       "running",
 		StartTime:                    pgtype.Timestamptz{Time: now, Valid: true},
@@ -476,7 +491,7 @@ func (s *engineControlService) StartRun(
 		Status:    "running",
 		Level:     "default",
 		StartTime: now,
-		Input:     cloneRaw(req.Input),
+		Input:     publicjsonraw.Clone(req.Input),
 		Metadata:  nil,
 		Depth:     int32Pointer(0),
 	}); err != nil {
@@ -581,7 +596,7 @@ func (s *engineControlService) GetRunResult(
 		return engineRunSummary{}, err
 	}
 
-	if !isTerminalEngineRun(summary.Status) {
+	if !publicprojection.IsTerminalRunStatus(summary.Status) {
 		return engineRunSummary{}, &engineAPIError{
 			Code:       "run_not_terminal",
 			Message:    "run has not reached a terminal state",
@@ -629,7 +644,7 @@ func (s *engineControlService) GetRunPendingWork(
 
 	result := enginePendingWorkResult{
 		RunID:       run.ID,
-		CurrentWait: cloneRaw(run.WaitingFor),
+		CurrentWait: publicjsonraw.Clone(run.WaitingFor),
 		Activities:  make([]enginePendingActivityItem, 0, len(activities)),
 		Timers:      make([]enginePendingTimerItem, 0, len(timers)),
 		Signals:     make([]enginePendingSignalItem, 0, len(signals)),
@@ -768,7 +783,7 @@ func (s *engineControlService) SignalRun(
 		}
 		return engineControlResult{}, err
 	}
-	if isTerminalEngineRun(run.Status) {
+	if publicprojection.IsTerminalRunStatus(run.Status) {
 		return engineControlResult{}, &engineAPIError{
 			Code:       "run_terminal",
 			Message:    "cannot signal a terminal run",
@@ -783,7 +798,7 @@ func (s *engineControlService) SignalRun(
 
 	payload, err := publichistory.MarshalPayload(publichistory.SignalReceivedPayload{
 		SignalName: req.SignalName,
-		Payload:    cloneRaw(req.Payload),
+		Payload:    publicjsonraw.Clone(req.Payload),
 	})
 	if err != nil {
 		return engineControlResult{}, err
@@ -841,7 +856,7 @@ func (s *engineControlService) TerminateRun(
 	}()
 
 	engineTx := enginedb.New(tx.Tx())
-	run, err := engineTx.GetRunByProjectAndIDForUpdate(ctx, enginedb.GetRunByProjectAndIDForUpdateParams{
+	target, err := engineTx.GetRunByProjectAndID(ctx, enginedb.GetRunByProjectAndIDParams{
 		ProjectID: projectID,
 		ID:        runID,
 	})
@@ -856,34 +871,66 @@ func (s *engineControlService) TerminateRun(
 		return engineRunSummary{}, err
 	}
 
-	if isTerminalEngineRun(run.Status) {
+	// Run locks go ancestor before descendant, by child_depth, then instance id, then
+	// run_number descending (an instance's current run before its earlier runs), and come
+	// before every trace lock: the order engine activations use (lockRunAfterParent in
+	// the engine's workflow activator). Terminating a child wakes its parent, so
+	// the parent run is locked first. parent_run_id never changes, so the unlocked read
+	// above finds it. Holding the parent's lock also orders this terminate against the
+	// parent's own activation committing a wait on this child, so no wake is lost.
+	// Every run lock here is FOR NO KEY UPDATE, like the engine's. It does not conflict
+	// with the FOR KEY SHARE that a foreign key check takes when another transaction
+	// inserts a row that names one of these runs (a descendant's new child or
+	// continue-as-new run names the root, a cancel inbox item names its run). So a
+	// subtree run this terminate holds never makes such an insert wait.
+	if target.ParentRunID.Valid {
+		if _, err := engineTx.GetRunForUpdate(ctx, target.ParentRunID.Bytes); err != nil {
+			return engineRunSummary{}, fmt.Errorf("lock parent run: %w", err)
+		}
+	}
+	run, err := engineTx.GetRunByProjectAndIDForUpdate(ctx, enginedb.GetRunByProjectAndIDForUpdateParams{
+		ProjectID: projectID,
+		ID:        runID,
+	})
+	if err != nil {
+		return engineRunSummary{}, err
+	}
+
+	if publicprojection.IsTerminalRunStatus(run.Status) {
 		if err := tx.Commit(ctx); err != nil {
 			return engineRunSummary{}, err
 		}
 		return terminalRunSummaryFromRun(&run), nil
 	}
 
-	descendants, err := engineTx.ListActiveChildWorkflowDescendants(ctx, enginedb.ListActiveChildWorkflowDescendantsParams{
-		ProjectID:   projectID,
-		ParentRunID: run.ID,
-	})
+	levels, err := lockActiveDescendantRuns(ctx, engineTx, &run)
 	if err != nil {
 		return engineRunSummary{}, err
 	}
-
-	for i := range descendants {
-		descendantRun, err := engineTx.GetRunByProjectAndIDForUpdate(ctx, enginedb.GetRunByProjectAndIDForUpdateParams{
-			ProjectID: projectID,
-			ID:        descendants[i].CurrentChildRunID,
-		})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return engineRunSummary{}, fmt.Errorf("terminate descendant invariant failed for run %s", descendants[i].CurrentChildRunID)
-			}
-			return engineRunSummary{}, err
+	traceRunIDs := []uuid.UUID{run.ID}
+	if run.ParentRunID.Valid {
+		traceRunIDs = append(traceRunIDs, run.ParentRunID.Bytes)
+	}
+	for _, level := range levels {
+		for i := range level {
+			traceRunIDs = append(traceRunIDs, level[i].ID)
 		}
-		if _, err := terminateLockedRun(ctx, tx, engineTx, &descendantRun, false); err != nil {
-			return engineRunSummary{}, err
+	}
+
+	// The updates below touch the subtree's traces in depth order, and the parent wake
+	// writes the external parent's trace, but platform ingest locks traces in external
+	// trace id order. Taking every one of those trace locks up front in ingest's order,
+	// after all run locks, makes a concurrent batch queue instead of deadlocking.
+	if err := tx.LockEngineRunTraces(ctx, projectID, traceRunIDs); err != nil {
+		return engineRunSummary{}, fmt.Errorf("lock subtree traces: %w", err)
+	}
+
+	// Terminate the deepest runs first.
+	for i := len(levels) - 1; i >= 0; i-- {
+		for j := range levels[i] {
+			if _, err := terminateLockedRun(ctx, tx, engineTx, &levels[i][j], false); err != nil {
+				return engineRunSummary{}, err
+			}
 		}
 	}
 
@@ -896,6 +943,133 @@ func (s *engineControlService) TerminateRun(
 		return engineRunSummary{}, err
 	}
 	return terminalRunSummaryFromRun(&updatedRun), nil
+}
+
+// lockActiveDescendantRuns locks the active subtree under a locked run and returns it
+// one level per depth, shallowest first. It lists a run's children only after it holds
+// that run. Every write that adds or replaces a child of run X holds X's run lock: X's
+// own activation starts a child, and a child's activation that continues as new or ends
+// locks X before itself. So once X is locked its active children are final, and the next
+// statement sees every committed one; a subtree listed before waiting for a lock can miss
+// a run added during the wait.
+//
+// The workflow instance is the logical parent. Continue-as-new leaves a run's active
+// children in place, under relationships that still name the earlier run. So at every
+// level, including the target, the subtree also takes the active children of each
+// visited instance's earlier runs. Those earlier runs are already terminal: they are
+// locked only to list their children, and are not terminated again.
+//
+// A level's runs share one child_depth. Its children come in instance id order, and each
+// child's current run is locked before its instance's earlier runs, newest first, so the
+// locks follow the global run order.
+func lockActiveDescendantRuns(
+	ctx context.Context,
+	engineTx *enginedb.Queries,
+	run *enginedb.EngineRun,
+) ([][]enginedb.EngineRun, error) {
+	earlier, err := listEarlierRunsWithActiveChildren(ctx, engineTx, run.ProjectID, []uuid.UUID{run.InstanceID})
+	if err != nil {
+		return nil, err
+	}
+	parentRunIDs, _, err := lockEarlierRuns(ctx, engineTx, run.ProjectID, run.InstanceID, earlier, []uuid.UUID{run.ID})
+	if err != nil {
+		return nil, err
+	}
+
+	var levels [][]enginedb.EngineRun
+	for len(parentRunIDs) > 0 {
+		children, err := engineTx.ListActiveChildWorkflowsByParentRuns(ctx, enginedb.ListActiveChildWorkflowsByParentRunsParams{
+			ProjectID:    run.ProjectID,
+			ParentRunIds: parentRunIDs,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("list active children: %w", err)
+		}
+		if len(children) == 0 {
+			break
+		}
+		// Reading the earlier runs before locking the children is safe: an instance gets
+		// a new earlier run only when its current run continues as new, which locks the
+		// relationship's parent, held here.
+		instanceIDs := make([]uuid.UUID, len(children))
+		for i := range children {
+			instanceIDs[i] = children[i].ChildInstanceID
+		}
+		earlier, err = listEarlierRunsWithActiveChildren(ctx, engineTx, run.ProjectID, instanceIDs)
+		if err != nil {
+			return nil, err
+		}
+		level := make([]enginedb.EngineRun, 0, len(children))
+		parentRunIDs = make([]uuid.UUID, 0, len(children)+len(earlier))
+		for i := range children {
+			childRun, err := engineTx.GetRunByProjectAndIDForUpdate(ctx, enginedb.GetRunByProjectAndIDForUpdateParams{
+				ProjectID: run.ProjectID,
+				ID:        children[i].CurrentChildRunID,
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil, fmt.Errorf("terminate descendant invariant failed for run %s", children[i].CurrentChildRunID)
+				}
+				return nil, err
+			}
+			// The lock returns the run's latest committed status. Every write that ends a
+			// child run also holds its parent, so a listed child is not terminal; skip one
+			// rather than fail the terminate if that ever stops holding.
+			if !publicprojection.IsTerminalRunStatus(childRun.Status) {
+				level = append(level, childRun)
+				parentRunIDs = append(parentRunIDs, childRun.ID)
+			}
+			parentRunIDs, earlier, err = lockEarlierRuns(ctx, engineTx, run.ProjectID, children[i].ChildInstanceID, earlier, parentRunIDs)
+			if err != nil {
+				return nil, err
+			}
+		}
+		levels = append(levels, level)
+	}
+	return levels, nil
+}
+
+// listEarlierRunsWithActiveChildren reads, without a lock, the earlier runs of the
+// instances that still have an active child, in run lock order. Each one continued as
+// new, so it never gets a new child, and a child relationship never becomes active
+// again: a run this read skips has no active child to terminate later either.
+func listEarlierRunsWithActiveChildren(
+	ctx context.Context,
+	engineTx *enginedb.Queries,
+	projectID uuid.UUID,
+	instanceIDs []uuid.UUID,
+) ([]enginedb.ListContinuedRunsWithActiveChildrenRow, error) {
+	earlier, err := engineTx.ListContinuedRunsWithActiveChildren(ctx, enginedb.ListContinuedRunsWithActiveChildrenParams{
+		ProjectID:   projectID,
+		InstanceIds: instanceIDs,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list earlier runs with active children: %w", err)
+	}
+	return earlier, nil
+}
+
+// lockEarlierRuns locks the leading runs of earlier that belong to the instance, newest
+// first, appends their ids to runIDs, and returns the rest of earlier.
+func lockEarlierRuns(
+	ctx context.Context,
+	engineTx *enginedb.Queries,
+	projectID uuid.UUID,
+	instanceID uuid.UUID,
+	earlier []enginedb.ListContinuedRunsWithActiveChildrenRow,
+	runIDs []uuid.UUID,
+) ([]uuid.UUID, []enginedb.ListContinuedRunsWithActiveChildrenRow, error) {
+	for len(earlier) > 0 && earlier[0].InstanceID == instanceID {
+		if _, err := engineTx.GetRunByProjectAndIDForUpdate(ctx, enginedb.GetRunByProjectAndIDForUpdateParams{
+			ProjectID: projectID,
+			ID:        earlier[0].ID,
+		}); err != nil {
+			return nil, nil, fmt.Errorf("lock earlier run %s: %w", earlier[0].ID, err)
+		}
+		runIDs = append(runIDs, earlier[0].ID)
+		earlier = earlier[1:]
+	}
+	return runIDs, earlier, nil
 }
 
 func (s *engineControlService) SuspendRun(
@@ -951,7 +1125,7 @@ func (s *engineControlService) SuspendRun(
 			HTTPStatus: 409,
 		}
 	}
-	if isTerminalEngineRun(run.Status) {
+	if publicprojection.IsTerminalRunStatus(run.Status) {
 		return engineRunSummary{}, &engineAPIError{
 			Code:       "run_terminal",
 			Message:    "cannot suspend a terminal run",
@@ -1032,7 +1206,7 @@ func terminateLockedRun(
 	}); err != nil {
 		return enginedb.EngineRun{}, err
 	}
-	if err := terminateChildRelationship(ctx, engineTx, &updatedRun, wakeParent); err != nil {
+	if err := terminateChildRelationship(ctx, tx, engineTx, &updatedRun, wakeParent); err != nil {
 		return enginedb.EngineRun{}, err
 	}
 	return updatedRun, nil
@@ -1040,6 +1214,7 @@ func terminateLockedRun(
 
 func terminateChildRelationship(
 	ctx context.Context,
+	tx *store.Tx,
 	engineTx *enginedb.Queries,
 	run *enginedb.EngineRun,
 	wakeParent bool,
@@ -1059,13 +1234,19 @@ func terminateChildRelationship(
 	if !wakeParent || childWorkflow.ParentWaitFailedAt.Valid {
 		return nil
 	}
-	if _, err := engineTx.WakeWaitingChildWorkflowRun(ctx, enginedb.WakeWaitingChildWorkflowRunParams{
+	woken, err := engineTx.WakeWaitingChildWorkflowRun(ctx, enginedb.WakeWaitingChildWorkflowRunParams{
 		ID:       childWorkflow.ParentRunID,
 		ChildKey: childWorkflow.ChildKey,
-	}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	return nil
+	// The wake appends no parent history row for the projector to follow, so project the
+	// parent's new status here, under the trace lock TerminateRun already holds.
+	return syncProjectedTraceSummary(ctx, tx, engineTx, &woken)
 }
 
 func (s *engineControlService) ResumeRun(
@@ -1102,7 +1283,7 @@ func (s *engineControlService) ResumeRun(
 		return engineRunSummary{}, err
 	}
 
-	if isTerminalEngineRun(run.Status) {
+	if publicprojection.IsTerminalRunStatus(run.Status) {
 		return engineRunSummary{}, &engineAPIError{
 			Code:       "run_terminal",
 			Message:    "cannot resume a terminal run",
@@ -1184,7 +1365,7 @@ func (s *engineControlService) CancelRun(
 		}
 		return engineControlResult{}, err
 	}
-	if isTerminalEngineRun(run.Status) {
+	if publicprojection.IsTerminalRunStatus(run.Status) {
 		return engineControlResult{}, &engineAPIError{
 			Code:       "run_terminal",
 			Message:    "cannot cancel a terminal run",
@@ -1309,11 +1490,11 @@ func (s *engineControlService) buildRunSummary(
 		CreatedAt:            run.CreatedAt,
 		UpdatedAt:            run.UpdatedAt,
 		CompletedAt:          pgTimePtr(run.CompletedAt),
-		CustomStatus:         cloneRaw(run.CustomStatus),
-		WaitState:            cloneRaw(run.WaitingFor),
+		CustomStatus:         publicjsonraw.Clone(run.CustomStatus),
+		WaitState:            publicjsonraw.Clone(run.WaitingFor),
 		PendingActivityTasks: pendingActivityTasks,
 		PendingInboxItems:    pendingInboxItems,
-		Result:               cloneRaw(run.Result),
+		Result:               publicjsonraw.Clone(run.Result),
 		LastErrorCode:        run.LastErrorCode,
 		LastErrorMessage:     run.LastErrorMessage,
 	}, nil
@@ -1543,25 +1724,12 @@ func syncProjectedTraceSummary(
 	_, err = tx.UpdateEngineTraceSummary(ctx, &platformdb.UpdateEngineTraceSummaryParams{
 		EngineRunID:                pgtype.UUID{Bytes: run.ID, Valid: true},
 		EngineRunStatus:            stringPtr(string(run.Status)),
-		EngineCustomStatus:         cloneRaw(run.CustomStatus),
-		EngineWaitState:            cloneRaw(run.WaitingFor),
+		EngineCustomStatus:         publicjsonraw.Clone(run.CustomStatus),
+		EngineWaitState:            publicjsonraw.Clone(run.WaitingFor),
 		EnginePendingActivityTasks: int64Ptr(pendingActivityTasks),
 		EnginePendingInboxItems:    int64Ptr(pendingInboxItems),
 	})
 	return err
-}
-
-func isTerminalEngineRun(status enginedb.EngineRunLifecycleStatus) bool {
-	switch status {
-	case enginedb.EngineRunLifecycleStatusCompleted,
-		enginedb.EngineRunLifecycleStatusFailed,
-		enginedb.EngineRunLifecycleStatusCancelled,
-		enginedb.EngineRunLifecycleStatusTerminated,
-		enginedb.EngineRunLifecycleStatusContinuedAsNew:
-		return true
-	default:
-		return false
-	}
 }
 
 func terminalRunSummaryFromRun(run *enginedb.EngineRun) engineRunSummary {
@@ -1583,7 +1751,7 @@ func terminalRunSummaryFromRun(run *enginedb.EngineRun) engineRunSummary {
 		ContinuedFromTraceID: engineTraceIDPtr(continuedFromRunID),
 		ContinuedToTraceID:   engineTraceIDPtr(continuedToRunID),
 		Status:               run.Status,
-		Result:               cloneRaw(run.Result),
+		Result:               publicjsonraw.Clone(run.Result),
 		LastErrorCode:        run.LastErrorCode,
 		LastErrorMessage:     run.LastErrorMessage,
 		PendingActivityTasks: 0,

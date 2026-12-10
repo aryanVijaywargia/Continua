@@ -3,7 +3,9 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+	spb "google.golang.org/genproto/googleapis/rpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
@@ -62,6 +66,44 @@ func TestOTLPTraces_RouteIsPreviewGated(t *testing.T) {
 	enabledCode := call(enabled)
 	assert.NotEqual(t, http.StatusNotFound, enabledCode, "OTLP route must be mounted while the preview flag is on")
 	assert.Less(t, enabledCode, http.StatusInternalServerError, "enabled OTLP route must not 5xx on a valid export")
+}
+
+// An OTel SDK derives /v1/metrics and /v1/logs from the same endpoint as /v1/traces.
+// Those exports must fail visibly with a google.rpc.Status in the request's encoding,
+// never as a 200 SPA page, whatever the OTLP preview flag says.
+func TestOTLPUnsupportedSignalsAreRejected(t *testing.T) {
+	s := store.New(testutil.TestDB(t))
+	encodings := []struct {
+		contentType string
+		unmarshal   func([]byte, proto.Message) error
+	}{
+		{OTLPTracesContentType, proto.Unmarshal},
+		{OTLPTracesJSONContentType, protojson.Unmarshal},
+	}
+
+	for _, enabled := range []bool{false, true} {
+		server := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
+		server.otlpIngestEnabled = enabled
+		router := newAuthenticatedRouter(t, server, s)
+
+		for _, path := range []string{"/v1/metrics", "/v1/logs"} {
+			for _, encoding := range encodings {
+				t.Run(fmt.Sprintf("%s %s otlp_enabled=%t", path, encoding.contentType, enabled), func(t *testing.T) {
+					req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader([]byte("export")))
+					req.Header.Set("Content-Type", encoding.contentType)
+					rec := httptest.NewRecorder()
+					router.ServeHTTP(rec, req)
+
+					require.Equal(t, http.StatusNotImplemented, rec.Code, "body: %s", rec.Body.String())
+					assert.Equal(t, encoding.contentType, rec.Header().Get("Content-Type"))
+					var status spb.Status
+					require.NoError(t, encoding.unmarshal(rec.Body.Bytes(), &status))
+					assert.EqualValues(t, otlpCodeUnimplemented, status.GetCode())
+					assert.Contains(t, status.GetMessage(), OTLPTracesPath)
+				})
+			}
+		}
+	}
 }
 
 // Acceptance criterion: "An OTLP trace containing session.id and user.id populates the
@@ -524,7 +566,6 @@ func TestOTLPTraces_MalformedBodyReturnsClientError(t *testing.T) {
 
 	cases := map[string][]byte{
 		"not_protobuf": []byte("this is definitely not an OTLP protobuf export"),
-		"empty_body":   {},
 		"truncated_protobuf": func() []byte {
 			body := encodeOTLPExport(t, otlpExportFixture{
 				TraceIDHex: newTraceIDHex(),
@@ -550,4 +591,204 @@ func TestOTLPTraces_MalformedBodyReturnsClientError(t *testing.T) {
 			assert.Less(t, rec.Code, http.StatusInternalServerError, "malformed OTLP body must not be a server error")
 		})
 	}
+}
+
+// postOTLPExport encodes a raw export and posts it as protobuf.
+func postOTLPExport(t *testing.T, server *Server, projectID uuid.UUID, spans ...*tracepb.Span) *httptest.ResponseRecorder {
+	t.Helper()
+
+	export := &coltracepb.ExportTraceServiceRequest{ResourceSpans: []*tracepb.ResourceSpans{{
+		ScopeSpans: []*tracepb.ScopeSpans{{Spans: spans}},
+	}}}
+	return invokeOTLPTraces(t, server, projectID, marshalExport(t, export))
+}
+
+// otlpSpan builds a finished span offset from start. A parentHex of "" makes it a root.
+func otlpSpan(t *testing.T, traceIDHex, spanIDHex, parentHex, name string, start time.Time, from, to time.Duration) *tracepb.Span {
+	t.Helper()
+
+	decode := func(text string) []byte {
+		raw, err := hex.DecodeString(text)
+		require.NoError(t, err)
+		return raw
+	}
+	return &tracepb.Span{
+		TraceId:           decode(traceIDHex),
+		SpanId:            decode(spanIDHex),
+		ParentSpanId:      decode(parentHex),
+		Name:              name,
+		StartTimeUnixNano: uint64(start.Add(from).UnixNano()), //nolint:gosec // positive test timestamps
+		EndTimeUnixNano:   uint64(start.Add(to).UnixNano()),   //nolint:gosec // positive test timestamps
+		Status:            &tracepb.Status{Code: tracepb.Status_STATUS_CODE_OK},
+	}
+}
+
+// OTLP-only traces used to stay running with the server receive time as their start
+// (#306) and, from a child-only export, without a name (#307). An OTel SDK exports a
+// span when it ends, so children usually arrive before their root.
+func TestOTLPTraces_TraceSettlesFromItsRootSpanAcrossExports(t *testing.T) {
+	tests := []struct {
+		name       string
+		rootStatus tracepb.Status_StatusCode
+		wantStatus string
+	}{
+		{name: "completed root", rootStatus: tracepb.Status_STATUS_CODE_OK, wantStatus: "completed"},
+		{name: "failed root", rootStatus: tracepb.Status_STATUS_CODE_ERROR, wantStatus: "failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server, _, q, projectID := newOTLPServer(t)
+			traceIDHex, rootIDHex := newTraceIDHex(), newSpanIDHex()
+			start := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+			export := func(span *tracepb.Span) platform.Trace {
+				t.Helper()
+				rec := postOTLPExport(t, server, projectID, span)
+				require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+				return requireTraceByExternalID(t, q, projectID, traceIDHex)
+			}
+
+			trace := export(otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "plan", start, time.Second, 2*time.Second))
+			assert.Equal(t, "running", trace.Status, "a child cannot settle the trace")
+			assert.Equal(t, "plan", derefString(trace.Name), "a child-only export names the trace after its earliest span")
+			require.True(t, trace.StartTime.Valid)
+			assert.WithinDuration(t, start.Add(time.Second), trace.StartTime.Time, time.Microsecond)
+			assert.False(t, trace.EndTime.Valid)
+
+			root := otlpSpan(t, traceIDHex, rootIDHex, "", "agent", start, 0, 5*time.Second)
+			root.Status = &tracepb.Status{Code: tt.rootStatus}
+			trace = export(root)
+			assert.Equal(t, tt.wantStatus, trace.Status, "the finished root settles the trace")
+			assert.Equal(t, "agent", derefString(trace.Name), "the root name replaces the fallback")
+			assert.WithinDuration(t, start, trace.StartTime.Time, time.Microsecond)
+			require.True(t, trace.EndTime.Valid)
+			assert.WithinDuration(t, start.Add(5*time.Second), trace.EndTime.Time, time.Microsecond)
+
+			trace = export(otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "late", start, 3*time.Second, 4*time.Second))
+			assert.Equal(t, tt.wantStatus, trace.Status, "a late child does not reopen the trace")
+			assert.Equal(t, "agent", derefString(trace.Name), "a fallback never replaces a real name")
+			assert.WithinDuration(t, start, trace.StartTime.Time, time.Microsecond)
+			assert.WithinDuration(t, start.Add(5*time.Second), trace.EndTime.Time, time.Microsecond)
+		})
+	}
+}
+
+// A later export whose spans name another session used to move the trace there (#388).
+func TestOTLPTraces_TraceKeepsItsFirstSession(t *testing.T) {
+	server, _, q, projectID := newOTLPServer(t)
+	traceIDHex, rootIDHex := newTraceIDHex(), newSpanIDHex()
+	start := time.Now().UTC().Add(-time.Minute)
+	firstSession := "first-" + uuid.NewString()[:8]
+
+	root := otlpSpan(t, traceIDHex, rootIDHex, "", "root", start, 0, time.Second)
+	root.Attributes = keyValues(t, map[string]any{otelAttrSessionID: firstSession})
+	rec := postOTLPExport(t, server, projectID, root)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	child := otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "child", start, 0, time.Second)
+	child.Attributes = keyValues(t, map[string]any{otelAttrSessionID: "second-" + uuid.NewString()[:8]})
+	rec = postOTLPExport(t, server, projectID, child)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	session := requireSessionForTrace(t, q, requireTraceByExternalID(t, q, projectID, traceIDHex))
+	assert.Equal(t, firstSession, session.ExternalID)
+}
+
+// One bad span used to fail the whole export with a 400 the exporter never retries (#385, #387).
+func TestOTLPTraces_PartialSuccessKeepsTheGoodSpans(t *testing.T) {
+	server, _, q, projectID := newOTLPServer(t)
+	traceIDHex, rootIDHex, unnamedIDHex := newTraceIDHex(), newSpanIDHex(), newSpanIDHex()
+	start := time.Now().UTC().Add(-time.Minute)
+
+	noStart := otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "no start", start, 0, time.Second)
+	noStart.StartTimeUnixNano = 0
+	endsFirst := otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "ends first", start, 2*time.Second, time.Second)
+
+	rec := postOTLPExport(t, server, projectID,
+		otlpSpan(t, traceIDHex, rootIDHex, "", "root", start, 0, 3*time.Second),
+		otlpSpan(t, traceIDHex, unnamedIDHex, rootIDHex, "", start, 0, time.Second),
+		noStart,
+		endsFirst,
+	)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	var resp coltracepb.ExportTraceServiceResponse
+	require.NoError(t, proto.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.EqualValues(t, 2, resp.GetPartialSuccess().GetRejectedSpans())
+	assert.NotEmpty(t, resp.GetPartialSuccess().GetErrorMessage())
+
+	spans := spansByExternalID(t, q, requireTraceByExternalID(t, q, projectID, traceIDHex))
+	assert.Len(t, spans, 2, "the root and the unnamed span are stored")
+	assert.NotEmpty(t, spans[unnamedIDHex].Name, "an empty OTLP span name is an unknown name, not a bad span")
+}
+
+// The OTLP spec says a request with no telemetry SHOULD succeed (#386).
+func TestOTLPTraces_EmptyExportSucceeds(t *testing.T) {
+	server, _, _, projectID := newOTLPServer(t)
+
+	tests := []struct {
+		name        string
+		contentType string
+		body        []byte
+		unmarshal   func([]byte, proto.Message) error
+	}{
+		{"protobuf", OTLPTracesContentType, nil, proto.Unmarshal},
+		{"json object", OTLPTracesJSONContentType, []byte(`{}`), protojson.Unmarshal},
+		{"json without spans", OTLPTracesJSONContentType, []byte(`{"resourceSpans":[{"scopeSpans":[]}]}`), protojson.Unmarshal},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := postOTLP(t, server, projectID, tt.body, map[string]string{"Content-Type": tt.contentType})
+			require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+			var resp coltracepb.ExportTraceServiceResponse
+			require.NoError(t, tt.unmarshal(rec.Body.Bytes(), &resp))
+			assert.Nil(t, resp.GetPartialSuccess())
+		})
+	}
+}
+
+// Span events, record_exception's stack trace included, used to be dropped (#384).
+func TestOTLPTraces_SpanEventsAreStoredOnce(t *testing.T) {
+	server, _, q, projectID := newOTLPServer(t)
+	traceIDHex, rootIDHex := newTraceIDHex(), newSpanIDHex()
+	start := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+
+	root := otlpSpan(t, traceIDHex, rootIDHex, "", "tool", start, 0, 3*time.Second)
+	root.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_ERROR, Message: "tool failed"}
+	root.Events = []*tracepb.Span_Event{
+		{Name: "retrying", TimeUnixNano: uint64(start.Add(time.Second).UnixNano())}, //nolint:gosec // positive test timestamp
+		{
+			Name:         "exception",
+			TimeUnixNano: uint64(start.Add(2 * time.Second).UnixNano()), //nolint:gosec // positive test timestamp
+			Attributes: keyValues(t, map[string]any{
+				"exception.type":       "ValueError",
+				"exception.message":    "bad input",
+				"exception.stacktrace": "Traceback (most recent call last):\n  ValueError: bad input",
+			}),
+		},
+	}
+
+	rec := postOTLPExport(t, server, projectID, root)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	// The same span re-sent in a different export must not duplicate its events.
+	rec = postOTLPExport(t, server, projectID, root, otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "child", start, 0, time.Second))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
+	events, err := q.ListSpanEventsByTrace(context.Background(), platform.ListSpanEventsByTraceParams{TraceID: trace.ID})
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+
+	retrying, exception := events[0], events[1]
+	assert.Equal(t, rootIDHex, retrying.SpanID)
+	assert.Equal(t, "log", retrying.EventType)
+	assert.Equal(t, "retrying", derefString(retrying.Message))
+
+	assert.Equal(t, "exception", exception.EventType)
+	assert.Equal(t, "error", exception.Level)
+	assert.Equal(t, "ValueError: bad input", derefString(exception.Message))
+	require.True(t, exception.EventTs.Valid)
+	assert.WithinDuration(t, start.Add(2*time.Second), exception.EventTs.Time, time.Microsecond)
+	assert.Equal(t, "Traceback (most recent call last):\n  ValueError: bad input",
+		jsonObject(t, exception.Payload)["exception.stacktrace"])
 }

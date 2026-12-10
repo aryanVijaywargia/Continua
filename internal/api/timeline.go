@@ -28,10 +28,26 @@ type timelineEntry struct {
 	spanID           string
 }
 
+// timelineCursor is the position of the last entry a page covered. A page resumes at the
+// first entry after that position, so a cursor stays valid when the entry it was issued for
+// changes type or disappears (#383).
 type timelineCursor struct {
 	CursorTimestamp string `json:"cts"`
 	Source          string `json:"src"`
-	ID              string `json:"id"`
+	Sequence        *int32 `json:"seq,omitempty"`
+	Phase           int    `json:"ph,omitempty"`
+	Key             string `json:"key"`
+}
+
+// timelinePosition is an entry's place in cursor order: cursor timestamp, then source, then
+// the explicit event's sequence or the synthetic event's phase, then key. The key is the
+// explicit event's id or the synthetic event's span id.
+type timelinePosition struct {
+	timestamp time.Time
+	source    TimelineEventSource
+	sequence  *int32
+	phase     int
+	key       string
 }
 
 type paginatedTimelineEntries struct {
@@ -41,7 +57,7 @@ type paginatedTimelineEntries struct {
 	pollCursor *string
 }
 
-func buildTimelineEntries(explicitEvents []platform.SpanEvent, spans []platform.Span) []timelineEntry {
+func buildTimelineEntries(explicitEvents []platform.SpanEvent, spans []platform.ListSpanSummariesByTraceRow) []timelineEntry {
 	spanNames := make(map[string]string, len(spans))
 	entries := make([]timelineEntry, 0, len(explicitEvents)+(len(spans)*2))
 
@@ -71,7 +87,7 @@ func buildTimelineEntries(explicitEvents []platform.SpanEvent, spans []platform.
 	return entries
 }
 
-func syntheticTimelineEntriesFromSpan(sp *platform.Span) []timelineEntry {
+func syntheticTimelineEntriesFromSpan(sp *platform.ListSpanSummariesByTraceRow) []timelineEntry {
 	entries := make([]timelineEntry, 0, 2)
 
 	if !sp.StartTime.IsZero() {
@@ -87,18 +103,21 @@ func syntheticTimelineEntriesFromSpan(sp *platform.Span) []timelineEntry {
 		return entries
 	}
 
+	// The terminal event sorts by the span's last write, not by its creation. A span that
+	// was created before a poll cursor and ends after it then sorts after that cursor, so
+	// the next poll returns it (#330).
 	switch sp.Status {
 	case "completed":
 		entries = append(entries, timelineEntry{
 			event:           syntheticTimelineEventToAPI(sp, TimelineEventTypeSpanCompleted, sp.EndTime.Time),
-			cursorTimestamp: sp.CreatedAt,
+			cursorTimestamp: sp.UpdatedAt,
 			syntheticPhase:  timelinePhaseTerminal,
 			spanID:          sp.SpanID,
 		})
 	case "failed", "error":
 		entries = append(entries, timelineEntry{
 			event:           syntheticTimelineEventToAPI(sp, TimelineEventTypeSpanFailed, sp.EndTime.Time),
-			cursorTimestamp: sp.CreatedAt,
+			cursorTimestamp: sp.UpdatedAt,
 			syntheticPhase:  timelinePhaseTerminal,
 			spanID:          sp.SpanID,
 		})
@@ -118,16 +137,9 @@ func paginateTimelineEntries(entries []timelineEntry, after *string, limit int) 
 			return paginatedTimelineEntries{}, errInvalidTimelineCursor
 		}
 
-		cursorIndex := resolveTimelineCursorIndex(cursorOrdered, cursor)
-		if cursorIndex < 0 {
-			return paginatedTimelineEntries{}, errInvalidTimelineCursor
-		}
-
-		startIndex = cursorIndex + 1
-	}
-
-	if startIndex > len(cursorOrdered) {
-		startIndex = len(cursorOrdered)
+		startIndex = sort.Search(len(cursorOrdered), func(i int) bool {
+			return compareTimelinePositions(cursorOrdered[i].position(), cursor) > 0
+		})
 	}
 
 	endIndex := startIndex + limit
@@ -191,27 +203,40 @@ func compareTimelineEntriesByDisplay(a, b *timelineEntry) int {
 }
 
 func compareTimelineEntriesByCursor(a, b *timelineEntry) int {
-	if cmp := compareTimes(a.cursorTimestamp, b.cursorTimestamp); cmp != 0 {
-		return cmp
-	}
-	if cmp := compareTimelineSources(a.event.Source, b.event.Source); cmp != 0 {
-		return cmp
-	}
+	return compareTimelinePositions(a.position(), b.position())
+}
 
-	switch {
-	case a.event.Source == Explicit && b.event.Source == Explicit:
-		if cmp := compareNullableInt32(a.explicitSequence, b.explicitSequence); cmp != 0 {
-			return cmp
+func (e *timelineEntry) position() timelinePosition {
+	if e.event.Source == Explicit {
+		return timelinePosition{
+			timestamp: e.cursorTimestamp,
+			source:    Explicit,
+			sequence:  e.explicitSequence,
+			key:       e.event.Id,
 		}
-		return compareStrings(a.event.Id, b.event.Id)
-	case a.event.Source == Synthetic && b.event.Source == Synthetic:
-		if cmp := compareInts(a.syntheticPhase, b.syntheticPhase); cmp != 0 {
-			return cmp
-		}
-		return compareStrings(a.spanID, b.spanID)
-	default:
-		return compareStrings(a.event.Id, b.event.Id)
 	}
+	return timelinePosition{
+		timestamp: e.cursorTimestamp,
+		source:    Synthetic,
+		phase:     e.syntheticPhase,
+		key:       e.spanID,
+	}
+}
+
+func compareTimelinePositions(a, b timelinePosition) int {
+	if cmp := compareTimes(a.timestamp, b.timestamp); cmp != 0 {
+		return cmp
+	}
+	if cmp := compareTimelineSources(a.source, b.source); cmp != 0 {
+		return cmp
+	}
+	if cmp := compareNullableInt32(a.sequence, b.sequence); cmp != 0 {
+		return cmp
+	}
+	if cmp := compareInts(a.phase, b.phase); cmp != 0 {
+		return cmp
+	}
+	return compareStrings(a.key, b.key)
 }
 
 func compareTimelineSources(a, b TimelineEventSource) int {
@@ -285,56 +310,49 @@ func timelinePollCursor(pageCursorOrdered []timelineEntry, after *string) *strin
 }
 
 func encodeTimelineCursor(entry *timelineEntry) string {
+	position := entry.position()
 	payload, _ := json.Marshal(timelineCursor{
-		CursorTimestamp: entry.cursorTimestamp.UTC().Format(time.RFC3339Nano),
-		Source:          string(entry.event.Source),
-		ID:              entry.event.Id,
+		CursorTimestamp: position.timestamp.UTC().Format(time.RFC3339Nano),
+		Source:          string(position.source),
+		Sequence:        position.sequence,
+		Phase:           position.phase,
+		Key:             position.key,
 	})
 
 	return base64.RawURLEncoding.EncodeToString(payload)
 }
 
-func decodeTimelineCursor(raw string) (timelineCursor, error) {
+func decodeTimelineCursor(raw string) (timelinePosition, error) {
 	if raw == "" {
-		return timelineCursor{}, errInvalidTimelineCursor
+		return timelinePosition{}, errInvalidTimelineCursor
 	}
 
 	decoded, err := base64.RawURLEncoding.DecodeString(raw)
 	if err != nil {
-		return timelineCursor{}, errInvalidTimelineCursor
+		return timelinePosition{}, errInvalidTimelineCursor
 	}
 
 	var cursor timelineCursor
 	if err := json.Unmarshal(decoded, &cursor); err != nil {
-		return timelineCursor{}, errInvalidTimelineCursor
+		return timelinePosition{}, errInvalidTimelineCursor
 	}
 
-	if cursor.ID == "" || cursor.CursorTimestamp == "" {
-		return timelineCursor{}, errInvalidTimelineCursor
+	if cursor.Key == "" {
+		return timelinePosition{}, errInvalidTimelineCursor
 	}
 	if cursor.Source != string(Explicit) && cursor.Source != string(Synthetic) {
-		return timelineCursor{}, errInvalidTimelineCursor
+		return timelinePosition{}, errInvalidTimelineCursor
 	}
-	if _, err := time.Parse(time.RFC3339Nano, cursor.CursorTimestamp); err != nil {
-		return timelineCursor{}, errInvalidTimelineCursor
-	}
-
-	return cursor, nil
-}
-
-func resolveTimelineCursorIndex(entries []timelineEntry, cursor timelineCursor) int {
-	for i := range entries {
-		if entries[i].event.Id != cursor.ID {
-			continue
-		}
-		if string(entries[i].event.Source) != cursor.Source {
-			continue
-		}
-		if entries[i].cursorTimestamp.UTC().Format(time.RFC3339Nano) != cursor.CursorTimestamp {
-			continue
-		}
-		return i
+	timestamp, err := time.Parse(time.RFC3339Nano, cursor.CursorTimestamp)
+	if err != nil {
+		return timelinePosition{}, errInvalidTimelineCursor
 	}
 
-	return -1
+	return timelinePosition{
+		timestamp: timestamp,
+		source:    TimelineEventSource(cursor.Source),
+		sequence:  cursor.Sequence,
+		phase:     cursor.Phase,
+		key:       cursor.Key,
+	}, nil
 }

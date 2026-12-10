@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import atexit
+import json
+import logging
 import random
 import time
 import uuid
+from collections.abc import Iterable, Iterator
 from typing import Any, cast
 
 import httpx
@@ -18,6 +21,8 @@ from .exceptions import (
     ValidationError,
 )
 
+logger = logging.getLogger("continua")
+
 # Module-level reference for shutdown handler
 _current_client: Continua | None = None
 _atexit_registered: bool = False
@@ -27,6 +32,13 @@ DEFAULT_MAX_RETRIES = 3
 DEFAULT_BASE_DELAY = 1.0  # seconds
 DEFAULT_MAX_DELAY = 30.0  # seconds
 DEFAULT_BATCH_POLL_INTERVAL = 1.0  # seconds
+
+# The server answers 413 to an ingest body over 5 MiB (internal/api/server.go MaxBodySize).
+# Requests are packed to 4 MiB, so JSON framing and encoder differences stay under it.
+_MAX_REQUEST_BYTES = 4 * 1024 * 1024
+# The server keeps at most 64 KiB of a payload. A cut stays above that, so the server
+# still truncates the payload and marks it truncated.
+_PAYLOAD_CUT_BYTES = 128 * 1024
 
 INGEST_MODE_SYNC = "sync"
 INGEST_MODE_ASYNC_V2 = "async_v2"
@@ -259,19 +271,20 @@ class Continua:
         spans: list[dict[str, Any]],
         events: list[dict[str, Any]],
     ) -> None:
-        """Send a batch of traces, spans, and events to the server."""
-        if not traces and not spans and not events:
-            return
+        """Send queued items in requests that each fit under the server body limit."""
+        items = (
+            [("traces", item) for item in traces]
+            + [("spans", item) for item in spans]
+            + [("events", item) for item in events]
+        )
+        for chunk in _pack_by_size(items):
+            self._send_chunk(chunk)
 
-        batch_key = str(uuid.uuid4())
-        payload: dict[str, Any] = {"batch_key": batch_key}
-
-        if traces:
-            payload["traces"] = traces
-        if spans:
-            payload["spans"] = spans
-        if events:
-            payload["events"] = events
+    def _send_chunk(self, chunk: list[tuple[str, dict[str, Any]]]) -> None:
+        """Send one ingest request, splitting it again if the server answers 413."""
+        payload: dict[str, Any] = {"batch_key": str(uuid.uuid4())}
+        for kind, item in chunk:
+            payload.setdefault(kind, []).append(item)
 
         try:
             params, headers = self._ingest_request_options()
@@ -282,8 +295,20 @@ class Continua:
                 headers=headers,
             )
         except (AuthenticationError, ValidationError, RateLimitError, NetworkError) as e:
+            cause = e.__cause__
+            too_large = (
+                isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code == 413
+            )
+            if too_large and len(chunk) > 1:
+                middle = len(chunk) // 2
+                self._send_chunk(chunk[:middle])
+                self._send_chunk(chunk[middle:])
+                return
             # Log but don't raise - we don't want to crash the application
-            print(f"Continua: Failed to send batch: {e}")
+            dropped = ", ".join(
+                f"{len(payload.get(kind, []))} {kind}" for kind in ("traces", "spans", "events")
+            )
+            logger.error("Continua: dropped %s: %s", dropped, e)
 
     def _send_with_retry(
         self,
@@ -441,3 +466,44 @@ class Continua:
         delay += jitter
         # Cap at max_delay
         return float(min(delay, self.max_delay))
+
+
+def _json_bytes(value: Any) -> bytes:
+    """Encode value the way httpx encodes a json= request body."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _cut_payloads(item: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of item with an oversized input or output cut to a JSON-text prefix."""
+    cut = dict(item)
+    for field in ("input", "output"):
+        if field not in cut:
+            continue
+        encoded = _json_bytes(cut[field])
+        if len(encoded) > _PAYLOAD_CUT_BYTES:
+            cut[field] = encoded[:_PAYLOAD_CUT_BYTES].decode("utf-8", errors="ignore")
+    return cut
+
+
+def _pack_by_size(
+    items: Iterable[tuple[str, dict[str, Any]]],
+) -> Iterator[list[tuple[str, dict[str, Any]]]]:
+    """Group items, in order, into chunks whose encoded size stays under _MAX_REQUEST_BYTES.
+
+    An item too large to send even alone has its input and output cut first, because the
+    server would truncate them to 64 KiB anyway.
+    """
+    chunk: list[tuple[str, dict[str, Any]]] = []
+    chunk_bytes = 0
+    for kind, item in items:
+        size = len(_json_bytes(item))
+        if size > _MAX_REQUEST_BYTES:
+            item = _cut_payloads(item)
+            size = len(_json_bytes(item))
+        if chunk and chunk_bytes + size > _MAX_REQUEST_BYTES:
+            yield chunk
+            chunk, chunk_bytes = [], 0
+        chunk.append((kind, item))
+        chunk_bytes += size + 1  # the comma between array items
+    if chunk:
+        yield chunk

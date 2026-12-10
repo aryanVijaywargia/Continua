@@ -12,9 +12,10 @@ INSERT INTO engine.activity_tasks (
     max_attempts,
     initial_backoff_ms,
     max_backoff_ms,
-    backoff_multiplier
+    backoff_multiplier,
+    start_to_close_timeout_ms
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 RETURNING *;
 
 -- name: GetActivityTask :one
@@ -53,6 +54,13 @@ FROM engine.activity_tasks
 WHERE run_id = $1
   AND status = 'cancelled'
 ORDER BY available_at ASC, id ASC;
+
+-- name: ListEndedActivityTasksByRun :many
+SELECT *
+FROM engine.activity_tasks
+WHERE run_id = $1
+  AND status IN ('completed', 'failed')
+ORDER BY completed_at ASC, id ASC;
 
 -- name: ClaimNextActivityTask :one
 UPDATE engine.activity_tasks
@@ -98,8 +106,11 @@ WHERE id = (
 RETURNING *;
 
 -- name: ReleaseActivityTasksByClaimant :many
+-- A released claim hands its attempt back: the worker stopped the attempt, so it
+-- did not fail and its lease did not expire.
 UPDATE engine.activity_tasks
 SET status = 'queued',
+    attempt_count = GREATEST(attempt_count - 1, 0),
     claimed_by = NULL,
     claimed_at = NULL,
     lease_expires_at = NULL,
@@ -135,6 +146,13 @@ RETURNING task.*;
 
 -- name: GetActivityTaskRemoteConflictState :one
 SELECT id, project_id, execution_target, status, claimed_by, lease_expires_at, completed_at
+FROM engine.activity_tasks
+WHERE id = $1
+  AND project_id = $2;
+
+-- name: GetActivityTaskRunIDByProject :one
+-- Unlocked: a task's run_id never changes, so a caller can lock the run before the task.
+SELECT run_id
 FROM engine.activity_tasks
 WHERE id = $1
   AND project_id = $2;
@@ -287,6 +305,20 @@ SET status = 'cancelled',
 WHERE run_id = $1
   AND status IN ('queued', 'claimed')
 RETURNING *;
+
+-- name: CancelOpenActivityTask :execrows
+-- A cancel request ended the workflow's wait on this activity. The run goes on, and the
+-- task must not run again or record retries in its history.
+UPDATE engine.activity_tasks
+SET status = 'cancelled',
+    completed_at = NOW(),
+    claimed_by = NULL,
+    claimed_at = NULL,
+    lease_expires_at = NULL,
+    updated_at = NOW()
+WHERE run_id = sqlc.arg(run_id)::uuid
+  AND activity_key = sqlc.arg(activity_key)::text
+  AND status IN ('queued', 'claimed');
 
 -- name: ClearActivityTaskHistoryByRun :execrows
 UPDATE engine.activity_tasks

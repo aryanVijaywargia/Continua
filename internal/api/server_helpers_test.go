@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -203,5 +205,24 @@ func TestScopeFromRequest_OperatorDetailRejectsInvalidProjectID(t *testing.T) {
 	}
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected status %d, got %d", http.StatusBadRequest, rec.Code)
+	}
+}
+
+// A value that cannot be encoded must surface as a 500, not as a 200 with an empty
+// body. A far-future timestamp read back in a positive-offset zone is such a value (#370).
+func TestWriteJSON_EncodeFailureReturns500(t *testing.T) {
+	rec := httptest.NewRecorder()
+
+	writeJSON(rec, http.StatusOK, map[string]time.Time{"start": time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)})
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d with body %q", rec.Code, rec.Body.String())
+	}
+	var body Error
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode error body %q: %v", rec.Body.String(), err)
+	}
+	if body.Code != "internal_error" {
+		t.Fatalf("expected internal_error, got %q", body.Code)
 	}
 }

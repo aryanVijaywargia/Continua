@@ -908,6 +908,46 @@ func (q *Queries) ListTracesBySessionAsc(ctx context.Context, arg ListTracesBySe
 	return items, nil
 }
 
+const lockEngineRunTraces = `-- name: LockEngineRunTraces :exec
+SELECT id FROM traces
+WHERE project_id = $1
+  AND engine_run_id = ANY($2::uuid[])
+ORDER BY project_id, trace_id COLLATE "C"
+FOR NO KEY UPDATE
+`
+
+type LockEngineRunTracesParams struct {
+	ProjectID    uuid.UUID   `json:"project_id"`
+	EngineRunIds []uuid.UUID `json:"engine_run_ids"`
+}
+
+// Lock the projected traces of several engine runs in ingest's lock order: the lock
+// LockTraceUUID takes, by project, then external trace id in byte order (ingest sorts the
+// ids in Go, hence COLLATE "C"). A subtree write and an ingest batch over the same traces
+// then queue instead of deadlocking.
+func (q *Queries) LockEngineRunTraces(ctx context.Context, arg LockEngineRunTracesParams) error {
+	_, err := q.db.Exec(ctx, lockEngineRunTraces, arg.ProjectID, arg.EngineRunIds)
+	return err
+}
+
+const lockTraceUUID = `-- name: LockTraceUUID :one
+SELECT id FROM traces WHERE project_id = $1 AND trace_id = $2 FOR NO KEY UPDATE
+`
+
+type LockTraceUUIDParams struct {
+	ProjectID uuid.UUID `json:"project_id"`
+	TraceID   string    `json:"trace_id"`
+}
+
+// Resolve a trace by external ID and take the same row lock an UPDATE takes, so ingest
+// can lock every trace it writes under in one deterministic order before writing.
+func (q *Queries) LockTraceUUID(ctx context.Context, arg LockTraceUUIDParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockTraceUUID, arg.ProjectID, arg.TraceID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const updateEngineTraceSummary = `-- name: UpdateEngineTraceSummary :one
 UPDATE traces
 SET engine_run_status = $2,
@@ -1098,8 +1138,18 @@ INSERT INTO traces (
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (project_id, trace_id) DO UPDATE SET
-    session_id = COALESCE(EXCLUDED.session_id, traces.session_id),
-    name = COALESCE(EXCLUDED.name, traces.name),
+    -- A record that keeps the session (OTLP: spans in different exports can disagree)
+    -- only files a trace that has no session yet. Moving the trace used to leave the
+    -- first session listing nothing.
+    session_id = CASE
+        WHEN $15::boolean THEN COALESCE(traces.session_id, EXCLUDED.session_id)
+        ELSE COALESCE(EXCLUDED.session_id, traces.session_id)
+    END,
+    -- A fallback name only fills a trace with no name; any other name replaces it.
+    name = CASE
+        WHEN $16::boolean THEN COALESCE(traces.name, EXCLUDED.name)
+        ELSE COALESCE(EXCLUDED.name, traces.name)
+    END,
     user_id = COALESCE(EXCLUDED.user_id, traces.user_id),
     tags = CASE WHEN EXCLUDED.tags IS NOT NULL AND array_length(EXCLUDED.tags, 1) > 0 THEN EXCLUDED.tags ELSE traces.tags END,
     environment = COALESCE(EXCLUDED.environment, traces.environment),
@@ -1110,19 +1160,12 @@ ON CONFLICT (project_id, trace_id) DO UPDATE SET
     END,
     input = COALESCE(EXCLUDED.input, traces.input),
     output = COALESCE(EXCLUDED.output, traces.output),
-    -- Status protection: never downgrade from failed/error, and never let an upsert
-    -- that carries no status at all reopen a settled trace. Every OTLP export is such
-    -- an upsert -- OTLP has no trace-completion concept -- so without this a straggler
-    -- export would permanently flip an already-completed trace back to running.
-    --
-    -- Whether the caller supplied a status travels as its own flag rather than being
-    -- inferred from the value: traces.status is NOT NULL and the processor defaults an
-    -- absent status to 'running', so by the time it reaches EXCLUDED an omitted status
-    -- and an explicit 'running' are the same string. Branching on the value would
-    -- therefore also swallow a legitimate native completed -> running update.
+    -- A settled trace is never reopened: not by a status-less upsert (every OTLP export,
+    -- since OTLP has no trace-completion concept) and not by a start record that lands
+    -- after the end record (the Python SDK sends them in separate, concurrent batches).
     status = CASE
         WHEN traces.status IN ('failed', 'error') THEN traces.status
-        WHEN NOT $15::boolean THEN traces.status
+        WHEN EXCLUDED.status = 'running' THEN traces.status
         ELSE EXCLUDED.status
     END,
     start_time = COALESCE(
@@ -1155,11 +1198,13 @@ type UpsertTraceParams struct {
 	Status         string             `json:"status"`
 	StartTime      pgtype.Timestamptz `json:"start_time"`
 	EndTime        pgtype.Timestamptz `json:"end_time"`
-	StatusSupplied bool               `json:"status_supplied"`
+	KeepSession    bool               `json:"keep_session"`
+	NameIsFallback bool               `json:"name_is_fallback"`
 }
 
 // Upsert trace with patch semantics: NULL values don't overwrite existing.
-// Status is protected: 'failed'/'error' status can never be downgraded.
+// 'running', which is also the ingest default for an absent status, never replaces a
+// stored status, and 'failed'/'error' is never downgraded.
 func (q *Queries) UpsertTrace(ctx context.Context, arg UpsertTraceParams) (Trace, error) {
 	row := q.db.QueryRow(ctx, upsertTrace,
 		arg.ProjectID,
@@ -1176,7 +1221,8 @@ func (q *Queries) UpsertTrace(ctx context.Context, arg UpsertTraceParams) (Trace
 		arg.Status,
 		arg.StartTime,
 		arg.EndTime,
-		arg.StatusSupplied,
+		arg.KeepSession,
+		arg.NameIsFallback,
 	)
 	var i Trace
 	err := row.Scan(

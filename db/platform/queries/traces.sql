@@ -22,6 +22,22 @@ FOR UPDATE;
 -- name: GetTraceUUID :one
 SELECT id FROM traces WHERE project_id = $1 AND trace_id = $2;
 
+-- name: LockTraceUUID :one
+-- Resolve a trace by external ID and take the same row lock an UPDATE takes, so ingest
+-- can lock every trace it writes under in one deterministic order before writing.
+SELECT id FROM traces WHERE project_id = $1 AND trace_id = $2 FOR NO KEY UPDATE;
+
+-- name: LockEngineRunTraces :exec
+-- Lock the projected traces of several engine runs in ingest's lock order: the lock
+-- LockTraceUUID takes, by project, then external trace id in byte order (ingest sorts the
+-- ids in Go, hence COLLATE "C"). A subtree write and an ingest batch over the same traces
+-- then queue instead of deadlocking.
+SELECT id FROM traces
+WHERE project_id = sqlc.arg(project_id)
+  AND engine_run_id = ANY(sqlc.arg(engine_run_ids)::uuid[])
+ORDER BY project_id, trace_id COLLATE "C"
+FOR NO KEY UPDATE;
+
 -- name: ListTraces :many
 SELECT sqlc.embed(t), s.external_id AS session_external_id
 FROM traces t
@@ -140,7 +156,8 @@ WHERE engine_run_id = $1
 
 -- name: UpsertTrace :one
 -- Upsert trace with patch semantics: NULL values don't overwrite existing.
--- Status is protected: 'failed'/'error' status can never be downgraded.
+-- 'running', which is also the ingest default for an absent status, never replaces a
+-- stored status, and 'failed'/'error' is never downgraded.
 INSERT INTO traces (
     project_id, session_id, trace_id, name, user_id, tags,
     environment, release, metadata, input, output,
@@ -148,8 +165,18 @@ INSERT INTO traces (
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (project_id, trace_id) DO UPDATE SET
-    session_id = COALESCE(EXCLUDED.session_id, traces.session_id),
-    name = COALESCE(EXCLUDED.name, traces.name),
+    -- A record that keeps the session (OTLP: spans in different exports can disagree)
+    -- only files a trace that has no session yet. Moving the trace used to leave the
+    -- first session listing nothing.
+    session_id = CASE
+        WHEN sqlc.arg(keep_session)::boolean THEN COALESCE(traces.session_id, EXCLUDED.session_id)
+        ELSE COALESCE(EXCLUDED.session_id, traces.session_id)
+    END,
+    -- A fallback name only fills a trace with no name; any other name replaces it.
+    name = CASE
+        WHEN sqlc.arg(name_is_fallback)::boolean THEN COALESCE(traces.name, EXCLUDED.name)
+        ELSE COALESCE(EXCLUDED.name, traces.name)
+    END,
     user_id = COALESCE(EXCLUDED.user_id, traces.user_id),
     tags = CASE WHEN EXCLUDED.tags IS NOT NULL AND array_length(EXCLUDED.tags, 1) > 0 THEN EXCLUDED.tags ELSE traces.tags END,
     environment = COALESCE(EXCLUDED.environment, traces.environment),
@@ -160,19 +187,12 @@ ON CONFLICT (project_id, trace_id) DO UPDATE SET
     END,
     input = COALESCE(EXCLUDED.input, traces.input),
     output = COALESCE(EXCLUDED.output, traces.output),
-    -- Status protection: never downgrade from failed/error, and never let an upsert
-    -- that carries no status at all reopen a settled trace. Every OTLP export is such
-    -- an upsert -- OTLP has no trace-completion concept -- so without this a straggler
-    -- export would permanently flip an already-completed trace back to running.
-    --
-    -- Whether the caller supplied a status travels as its own flag rather than being
-    -- inferred from the value: traces.status is NOT NULL and the processor defaults an
-    -- absent status to 'running', so by the time it reaches EXCLUDED an omitted status
-    -- and an explicit 'running' are the same string. Branching on the value would
-    -- therefore also swallow a legitimate native completed -> running update.
+    -- A settled trace is never reopened: not by a status-less upsert (every OTLP export,
+    -- since OTLP has no trace-completion concept) and not by a start record that lands
+    -- after the end record (the Python SDK sends them in separate, concurrent batches).
     status = CASE
         WHEN traces.status IN ('failed', 'error') THEN traces.status
-        WHEN NOT sqlc.arg(status_supplied)::boolean THEN traces.status
+        WHEN EXCLUDED.status = 'running' THEN traces.status
         ELSE EXCLUDED.status
     END,
     start_time = COALESCE(

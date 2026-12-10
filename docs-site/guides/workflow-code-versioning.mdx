@@ -85,6 +85,11 @@ If a replay sees a recorded `workflow.version_marker` whose version is below
 `version_unsupported`. This is not a replay mismatch: it means the deployed code
 intentionally no longer supports that in-flight branch.
 
+If a replay sees a recorded marker whose version is above `maxSupported`, newer code
+recorded it, for example before a rollback. The run is quarantined with failure code
+`version_unsupported` instead of taking a branch the code does not know. Deploy code that
+supports the recorded version again, then resume the run.
+
 ## Single-node upgrade playbook
 
 1. Check whether the definition version has non-terminal runs.

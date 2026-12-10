@@ -30,6 +30,7 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/otlp"
+	"github.com/continua-ai/continua/internal/testutil"
 )
 
 // ---------------------------------------------------------------------------
@@ -365,11 +366,9 @@ func TestOTLPTraces_DoesNotDowngradeCompletedTraceStatus(t *testing.T) {
 		"an OTLP export must never downgrade an already-terminal trace status")
 }
 
-// The guard above must key off "the caller supplied no status", not off the value
-// 'running', which is also what the processor defaults an absent status to. A native
-// client that explicitly reopens a settled trace is a supported update on the shared
-// ingest path and must not be collateral damage of the OTLP fix.
-func TestNativeIngest_ExplicitRunningStatusReopensACompletedTrace(t *testing.T) {
+// A native start record that lands after the end record carries an explicit
+// status:running. It must not reopen the settled trace either (#371).
+func TestNativeIngest_LateRunningStatusDoesNotReopenACompletedTrace(t *testing.T) {
 	server, _, q, projectID := newOTLPServer(t)
 
 	traceIDHex := newTraceIDHex()
@@ -386,30 +385,40 @@ func TestNativeIngest_ExplicitRunningStatusReopensACompletedTrace(t *testing.T) 
 	rec = invokeIngest(t, server, projectID, reopen, IngestParams{Sync: &sync}, nil)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	assert.Equal(t, "running", requireTraceByExternalID(t, q, projectID, traceIDHex).Status,
-		"an explicit native status:running must be honored on a settled trace")
+	assert.Equal(t, "completed", requireTraceByExternalID(t, q, projectID, traceIDHex).Status,
+		"a late native status:running must not reopen a settled trace")
 }
 
 // ---------------------------------------------------------------------------
 // M6: Content-Type
 // ---------------------------------------------------------------------------
 
-// OTLP/JSON is a spec-defined encoding and a documented Collector option.
+// OTLP/JSON is a spec-defined encoding and a documented Collector option. It encodes
+// traceId and spanId as case-insensitive hex, not the base64 that the standard protobuf
+// JSON mapping uses for bytes, so the fixture is written by hand rather than with
+// protojson.Marshal.
 func TestOTLPTraces_JSONEncodedExportIsIngested(t *testing.T) {
 	server, _, q, projectID := newOTLPServer(t)
 
-	traceID := newRawTraceID()
-	export := rawExport(traceID, []*commonpb.KeyValue{stringKV("service.name", "json-agent")},
-		[]*commonpb.KeyValue{stringKV(otelAttrSessionID, "json-session")}, 1, "json-root")
+	traceID := hex.EncodeToString(newRawTraceID())
+	start := time.Now().UTC().Add(-time.Second).UnixNano()
+	body := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[
+		{"traceId":%[1]q,"spanId":"0123456789abcdef","parentSpanId":"","name":"json-root",
+		 "startTimeUnixNano":"%[3]d","endTimeUnixNano":"%[4]d"},
+		{"traceId":%[2]q,"spanId":"0a0b0c0d0e0f1011","parentSpanId":"0123456789ABCDEF","name":"json-child",
+		 "startTimeUnixNano":"%[3]d","endTimeUnixNano":"%[4]d",
+		 "links":[{"traceId":%[2]q,"spanId":"FEDCBA9876543210"}]}]}]}]}`,
+		traceID, strings.ToUpper(traceID), start, start+int64(time.Millisecond))
 
-	body, err := protojson.Marshal(export)
-	require.NoError(t, err)
+	rec := postOTLP(t, server, projectID, []byte(body), map[string]string{"Content-Type": "application/json"})
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", errorMessageOf(t, rec))
 
-	rec := postOTLP(t, server, projectID, body, map[string]string{"Content-Type": "application/json"})
-	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
-
-	trace := requireTraceByExternalID(t, q, projectID, hex.EncodeToString(traceID))
-	assert.Equal(t, hex.EncodeToString(traceID), trace.TraceID)
+	spans := spansByExternalID(t, q, requireTraceByExternalID(t, q, projectID, traceID))
+	require.Contains(t, spans, "0123456789abcdef")
+	require.Contains(t, spans, "0a0b0c0d0e0f1011")
+	child := spans["0a0b0c0d0e0f1011"]
+	require.NotNil(t, child.ParentSpanID)
+	assert.Equal(t, "0123456789abcdef", *child.ParentSpanID)
 }
 
 func TestOTLPTraces_UnsupportedContentTypeIsRejected(t *testing.T) {
@@ -426,7 +435,8 @@ func TestOTLPTraces_UnsupportedContentTypeIsRejected(t *testing.T) {
 // M7: protobuf Status error bodies
 // ---------------------------------------------------------------------------
 
-// The OTLP spec requires 4xx/5xx bodies to be a protobuf-encoded google.rpc.Status.
+// The OTLP spec requires 4xx/5xx bodies to be a google.rpc.Status, protobuf-encoded for
+// a protobuf request.
 // The Collector parses the body as one and discards the details when it cannot,
 // which is what makes an encoding mismatch undiagnosable in the field.
 func TestOTLPTraces_ErrorResponsesAreProtobufStatus(t *testing.T) {
@@ -442,6 +452,79 @@ func TestOTLPTraces_ErrorResponsesAreProtobufStatus(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(rec.Body.Bytes(), &status),
 		"OTLP error bodies must be a protobuf google.rpc.Status")
 	assert.NotEmpty(t, status.GetMessage(), "the Status carries the explanation the Collector logs")
+}
+
+// The OTLP/HTTP spec requires the response to use the request's Content-Type, on
+// success and on failure, so an OTLP/JSON exporter can decode the Status it gets.
+func TestOTLPTraces_ResponsesUseTheRequestEncoding(t *testing.T) {
+	server, _, _, projectID := newOTLPServer(t)
+
+	start := time.Now().UTC().Add(-time.Second).UnixNano()
+	jsonExport := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":%q,
+		"spanId":"0123456789abcdef","name":"root","startTimeUnixNano":"%d","endTimeUnixNano":"%d"}]}]}]}`,
+		hex.EncodeToString(newRawTraceID()), start, start+int64(time.Millisecond))
+
+	tests := []struct {
+		name        string
+		contentType string
+		body        []byte
+		wantStatus  int
+		unmarshal   func([]byte, proto.Message) error
+	}{
+		{"protobuf success", OTLPTracesContentType, marshalExport(t, rawExport(newRawTraceID(), nil, nil, 1, "root")),
+			http.StatusOK, proto.Unmarshal},
+		{"protobuf error", OTLPTracesContentType, []byte("not an OTLP export"), http.StatusBadRequest, proto.Unmarshal},
+		{"json success", OTLPTracesJSONContentType, []byte(jsonExport), http.StatusOK, protojson.Unmarshal},
+		{"json error", OTLPTracesJSONContentType, []byte(`{"resourceSpans":"not a list"}`), http.StatusBadRequest, protojson.Unmarshal},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := postOTLP(t, server, projectID, tt.body, map[string]string{"Content-Type": tt.contentType})
+			require.Equal(t, tt.wantStatus, rec.Code, "body: %s", rec.Body.String())
+			assert.Equal(t, tt.contentType, rec.Header().Get("Content-Type"))
+
+			if tt.wantStatus == http.StatusOK {
+				require.NoError(t, tt.unmarshal(rec.Body.Bytes(), &coltracepb.ExportTraceServiceResponse{}))
+				return
+			}
+			var status spb.Status
+			require.NoError(t, tt.unmarshal(rec.Body.Bytes(), &status))
+			assert.NotEmpty(t, status.GetMessage())
+		})
+	}
+}
+
+// An OTLP exporter retries only the statuses the spec marks retryable. When an export
+// keeps losing lock conflicts with other writers, it must get 503 with google.rpc.Status
+// UNAVAILABLE in its own encoding, so it retries instead of dropping the spans.
+func TestOTLPTraces_ConflictRetryExhaustionReturnsUnavailable(t *testing.T) {
+	server, s, _, projectID := newOTLPServer(t)
+	testutil.ForceInsertSQLState(t, s.Pool(), "ingest_batches", projectID, "40P01")
+
+	jsonExport := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":%q,
+		"spanId":"0123456789abcdef","name":"root","startTimeUnixNano":"1"}]}]}]}`,
+		hex.EncodeToString(newRawTraceID()))
+
+	tests := []struct {
+		name        string
+		contentType string
+		body        []byte
+		unmarshal   func([]byte, proto.Message) error
+	}{
+		{"protobuf", OTLPTracesContentType, marshalExport(t, rawExport(newRawTraceID(), nil, nil, 1, "root")), proto.Unmarshal},
+		{"json", OTLPTracesJSONContentType, []byte(jsonExport), protojson.Unmarshal},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := postOTLP(t, server, projectID, tt.body, map[string]string{"Content-Type": tt.contentType})
+			require.Equal(t, http.StatusServiceUnavailable, rec.Code, "body: %s", rec.Body.String())
+			assert.Equal(t, tt.contentType, rec.Header().Get("Content-Type"))
+
+			var status spb.Status
+			require.NoError(t, tt.unmarshal(rec.Body.Bytes(), &status))
+			assert.Equal(t, int32(14), status.GetCode(), "google.rpc.Code UNAVAILABLE")
+		})
+	}
 }
 
 // The protobuf claim only covers what the handler itself writes. Auth and the
@@ -634,9 +717,9 @@ func TestNormalizeOrdersTracesDeterministically(t *testing.T) {
 		return export
 	}
 
-	forward, err := otlp.Normalize(build(traceA, traceB), "batch-forward")
+	forward, _, err := otlp.Normalize(build(traceA, traceB), "batch-forward")
 	require.NoError(t, err)
-	reverse, err := otlp.Normalize(build(traceB, traceA), "batch-reverse")
+	reverse, _, err := otlp.Normalize(build(traceB, traceA), "batch-reverse")
 	require.NoError(t, err)
 
 	forwardIDs := make([]string, 0, len(forward.Traces))

@@ -292,6 +292,35 @@ func TestIngest_SyncSnapshotMarkerRoundTripsThroughTimeline(t *testing.T) {
 	assert.Empty(t, *snapshotEvents[0].Payload)
 }
 
+// #378: the Python SDK's session(user_id=..., metadata=...) must reach the session row,
+// not only the traces, so /api/sessions?user_id= finds SDK sessions.
+func TestIngest_SessionContextReachesSessionRow(t *testing.T) {
+	server, _, q, projectID := newAsyncIngestServer(t)
+	traceID := "trace-" + uuid.NewString()[:8]
+	sessionID := "session-" + uuid.NewString()[:8]
+	sync := true
+
+	rec := invokeIngest(
+		t,
+		server,
+		projectID,
+		`{"batch_key":"batch-session-context","traces":[{
+			"trace_id":"`+traceID+`",
+			"session_id":"`+sessionID+`",
+			"session":{"name":"Support chat","user_id":"user-1","metadata":{"tier":"gold"}}
+		}]}`,
+		IngestParams{Sync: &sync},
+		nil,
+	)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	session := requireSessionForTrace(t, q, requireTraceByExternalID(t, q, projectID, traceID))
+	assert.Equal(t, sessionID, session.ExternalID)
+	assert.Equal(t, "Support chat", derefString(session.Name))
+	assert.Equal(t, "user-1", derefString(session.UserID))
+	assert.Equal(t, map[string]any{"tier": "gold"}, jsonObject(t, session.Metadata))
+}
+
 func TestIngest_InvalidAsyncVersionReturnsBadRequest(t *testing.T) {
 	server, _, _, projectID := newAsyncIngestServer(t)
 
@@ -307,6 +336,20 @@ func TestIngest_InvalidAsyncVersionReturnsBadRequest(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	resp := decodeJSONBody[Error](t, rec)
 	assert.Equal(t, "unsupported_async_version", resp.Code)
+}
+
+// When an inline batch keeps losing lock conflicts with other writers, its retries run
+// out. That is transient, so the client must get a retryable 503, not a 500.
+func TestIngest_ConflictRetryExhaustionReturnsServiceUnavailable(t *testing.T) {
+	server, s, _, projectID := newOTLPServer(t)
+	testutil.ForceInsertSQLState(t, s.Pool(), "ingest_batches", projectID, "40P01")
+
+	sync := true
+	rec := invokeIngest(t, server, projectID,
+		`{"batch_key":"batch-conflict","traces":[{"trace_id":"trace-conflict"}]}`, IngestParams{Sync: &sync}, nil)
+
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, "body: %s", rec.Body.String())
+	assert.Equal(t, "ingest_conflict", decodeJSONBody[Error](t, rec).Code)
 }
 
 func TestGetBatchStatus_ReturnsProcessing(t *testing.T) {

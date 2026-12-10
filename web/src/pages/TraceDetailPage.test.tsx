@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearApiKey,
   setApiKey,
+  type SpanPayload,
+  type TimelineEvent,
   type TraceDetail,
 } from '../api/client';
 import { setMatchMediaMatches } from '../test/matchMedia';
@@ -36,11 +38,26 @@ function getTraceDetailRequests(): URL[] {
   return getRequests(fetchMock, `/api/traces/${TRACE_ONE.id}`);
 }
 
-function countSpanRequests(): number {
+function countRequests(pattern: RegExp, withParam?: string): number {
   return fetchMock.mock.calls.filter(([input]) => {
     const url = new URL(readRequestUrl(input), 'http://localhost');
-    return /^\/api\/traces\/[^/]+\/spans$/.test(url.pathname);
+    return pattern.test(url.pathname) && (!withParam || url.searchParams.has(withParam));
   }).length;
+}
+
+function countSpanRequests(): number {
+  return countRequests(/^\/api\/traces\/[^/]+\/spans$/);
+}
+
+function getSpanPayloadRequests(): URL[] {
+  return fetchMock.mock.calls
+    .map(([input]) => new URL(readRequestUrl(input), 'http://localhost'))
+    .filter((url) => url.pathname.endsWith('/payload'));
+}
+
+/** Serves span payloads by span UUID, as GET /spans/{span_uuid}/payload does. */
+function payloadsBySpanUuid(payloads: Record<string, SpanPayload>) {
+  return (url: URL) => jsonResponse(payloads[url.pathname.split('/')[5]] ?? {});
 }
 
 function createEngineTraceDetail(
@@ -135,20 +152,20 @@ afterEach(() => {
 
 describe('TraceDetailPage', () => {
   it('renders the debugger-kit trace header, waterfall workspace, and inspector', async () => {
-    const rootSpan = createSpan({
-      span_id: 'root',
-      name: 'Root span',
-      input: { cart_id: 'cart_123' },
-    });
+    const rootSpan = createSpan({ span_id: 'root', name: 'Root span', has_input: true });
     const childSpan = createSpan({
       span_id: 'child',
       name: 'Child span',
       parent_span_id: 'root',
-      output: { ok: true },
+      has_output: true,
     });
     fetchMock.mockImplementation(
       buildFetchHandler({
         spans: () => jsonResponse({ spans: [rootSpan, childSpan] }),
+        spanPayload: payloadsBySpanUuid({
+          [rootSpan.id]: { input: { cart_id: 'cart_123' } },
+          [childSpan.id]: { output: { ok: true } },
+        }),
         timeline: () =>
           jsonResponse({
             events: [
@@ -171,27 +188,36 @@ describe('TraceDetailPage', () => {
     expect(await screen.findByRole('heading', { name: 'Checkout Trace' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Replay' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export JSON' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open in workspace' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Trace Context' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Execution Waterfall' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Root span COMPLETED 1.0s' })).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Child span COMPLETED 1.0s' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Execution steps' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Focus slow steps/ })).toBeInTheDocument();
+    expect(screen.getByText(/tokens ·/)).toBeInTheDocument();
+    expect(screen.queryByText('Usage not verified')).not.toBeInTheDocument();
+    expect(screen.getByText('Select a step to inspect its input, output, and details.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Select step Root span' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Select step Child span' })).toBeInTheDocument();
+    expect(getSpanPayloadRequests()).toHaveLength(0);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Child span COMPLETED 1.0s' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Select step Child span' }));
     expect(screen.getByRole('heading', { name: 'Child span' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Output' })).toHaveAttribute('aria-pressed', 'false');
     await userEvent.click(screen.getByRole('button', { name: 'Output' }));
-    expect(screen.getByText('"ok"')).toBeInTheDocument();
+    expect(await screen.findByText('ok')).toBeInTheDocument();
+    expect(getSpanPayloadRequests().map((url) => url.pathname)).toEqual([
+      `/api/traces/${TRACE_ONE.id}/spans/${childSpan.id}/payload`,
+    ]);
+    await userEvent.click(screen.getByRole('button', { name: 'Raw JSON' }));
+    expect(screen.getByRole('button', { name: 'Raw JSON' })).toHaveAttribute('aria-pressed', 'true');
 
     const sectionTabs = screen.getByRole('navigation', { name: 'Trace detail sections' });
-    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Timeline/i }));
+    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Events/i }));
     expect(screen.getAllByRole('heading', { name: 'Timeline' }).length).toBeGreaterThan(0);
-    expect(within(sectionTabs).getByRole('button', { name: /Timeline/i })).toHaveAttribute(
+    expect(within(sectionTabs).getByRole('button', { name: /Events/i })).toHaveAttribute(
       'aria-pressed',
       'true'
     );
 
-    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Logs/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Logs and errors' }));
     expect(screen.getByText(/Explicit logs, errors, exceptions/i)).toBeInTheDocument();
     expect(screen.getByText('Called checkout tool')).toBeInTheDocument();
 
@@ -202,19 +228,19 @@ describe('TraceDetailPage', () => {
 
     expect(within(sectionTabs).queryByRole('button', { name: 'Replay' })).not.toBeInTheDocument();
 
-    await userEvent.click(within(sectionTabs).getByRole('button', { name: 'Overview' }));
-    expect(screen.getByRole('heading', { name: 'Execution Waterfall' })).toBeInTheDocument();
+    await userEvent.click(within(sectionTabs).getByRole('button', { name: 'Execution' }));
+    expect(screen.getByRole('region', { name: 'Execution steps' })).toBeInTheDocument();
   });
 
   it('shows truncation metadata inside the active span inspector', async () => {
     const truncatedSpan = createSpan({
       span_id: 'truncated',
       name: 'Truncated payload span',
-      input: { prompt: 'shortened' },
+      has_input: true,
       input_truncated: true,
       input_original_size_bytes: 70_000,
       input_truncation_reason: 'max_bytes_exceeded',
-      output: { answer: 'shortened' },
+      has_output: true,
       output_truncated: true,
       output_original_size_bytes: 80_000,
       output_truncation_reason: 'max_bytes_exceeded',
@@ -222,13 +248,15 @@ describe('TraceDetailPage', () => {
     fetchMock.mockImplementation(
       buildFetchHandler({
         spans: () => jsonResponse({ spans: [truncatedSpan] }),
+        spanPayload: () =>
+          jsonResponse({ input: { prompt: 'shortened' }, output: { answer: 'shortened' } }),
       })
     );
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}?span=truncated`]);
 
     expect(await screen.findByRole('heading', { name: 'Truncated payload span' })).toBeInTheDocument();
-    expect(screen.getByText('Input payload was truncated before storage.')).toBeInTheDocument();
+    expect(await screen.findByText('Input payload was truncated before storage.')).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Output' }));
 
@@ -248,7 +276,6 @@ describe('TraceDetailPage', () => {
     await userEvent.click(within(sectionTabs).getByRole('button', { name: 'Replay' }));
     expect(screen.getByText('Replay is coming soon')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Run replay' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Open in workspace' })).toBeDisabled();
     expect(screen.getByText('Replay source')).toBeInTheDocument();
     expect(screen.getByText('Determinism overrides')).toBeInTheDocument();
   });
@@ -260,7 +287,6 @@ describe('TraceDetailPage', () => {
       span_id: 'child',
       name: 'Child span',
       parent_span_id: 'root',
-      input: { selected: true },
     });
     fetchMock.mockImplementation(
       buildFetchHandler({
@@ -273,12 +299,69 @@ describe('TraceDetailPage', () => {
     expect(await screen.findByRole('heading', { name: 'Child span' })).toBeInTheDocument();
     expect(router.state.location.search).toContain('span=child');
 
-    await user.click(screen.getByRole('button', { name: 'Root span COMPLETED 1.0s' }));
+    await user.click(screen.getByRole('button', { name: 'Select step Root span' }));
     await waitFor(() => {
       expect(router.state.location.search).toContain('span=root');
       expect(router.state.location.search).toContain('debug=1');
     });
     expect(screen.getByRole('heading', { name: 'Root span' })).toBeInTheDocument();
+  });
+
+  it('keeps the back destination after a span is selected', async () => {
+    const user = userEvent.setup();
+    const rootSpan = createSpan({ span_id: 'root', name: 'Root span' });
+    const childSpan = createSpan({
+      span_id: 'child',
+      name: 'Child span',
+      parent_span_id: 'root',
+    });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: [rootSpan, childSpan] }),
+      })
+    );
+    const returnTo = `/sessions/${SESSION_ID}?project_id=p1`;
+
+    const { router } = renderTraceRoutes([
+      { pathname: `/traces/${TRACE_ONE.id}`, state: { returnTo } },
+    ]);
+
+    await user.click(await screen.findByRole('button', { name: 'Select step Child span' }));
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('span=child');
+    });
+    expect(screen.getByRole('link', { name: '← Session' })).toHaveAttribute('href', returnTo);
+  });
+
+  it("shows a state diff for the selected step's state_change events", async () => {
+    const user = userEvent.setup();
+    const span = createSpan({ span_id: 'planner', name: 'Planner' });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: [span] }),
+        timeline: () =>
+          jsonResponse({
+            events: [
+              createTimelineEvent({
+                span_id: 'planner',
+                span_name: 'Planner',
+                event_type: 'state_change',
+                payload: { key: 'status', old_value: 'draft', new_value: 'ready' },
+              }),
+            ],
+            trace_status: 'COMPLETED',
+            has_more: false,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}?span=planner`]);
+
+    await user.click(await screen.findByRole('button', { name: 'Details 1' }));
+    const stateSection = screen.getByRole('heading', { name: 'State' }).closest('section') as HTMLElement;
+    expect(within(stateSection).getByText('status')).toBeInTheDocument();
+    expect(within(stateSection).getByText('draft')).toBeInTheDocument();
+    expect(within(stateSection).getByText('ready')).toBeInTheDocument();
   });
 
   it('clears an invalid ?span= once spans load and does not treat it as selected', async () => {
@@ -295,7 +378,7 @@ describe('TraceDetailPage', () => {
 
     // span data renders...
     expect(
-      await screen.findByRole('button', { name: 'Real span COMPLETED 1.0s' })
+      await screen.findByRole('button', { name: 'Select step Real span' })
     ).toBeInTheDocument();
 
     // ...and the invalid param is stripped while unrelated params survive.
@@ -306,7 +389,7 @@ describe('TraceDetailPage', () => {
 
     // the phantom span is not selected: inspector shows the empty prompt
     expect(
-      screen.getByText('Select a span to inspect payloads.')
+      screen.getByText('Select a step to inspect its input, output, and details.')
     ).toBeInTheDocument();
   });
 
@@ -322,8 +405,8 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}?debug=1`]);
 
-    expect(await screen.findByRole('button', { name: 'Copy span COMPLETED 1.0s' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Copy span COMPLETED 1.0s' }));
+    expect(await screen.findByRole('button', { name: 'Select step Copy span' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Select step Copy span' }));
     await user.click(screen.getByRole('button', { name: 'Copy Trace URL' }));
 
     expect(writeText).toHaveBeenCalledWith(
@@ -363,6 +446,93 @@ describe('TraceDetailPage', () => {
     );
   });
 
+  it('shows an unavailable end and duration for a completed trace without an end time', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () => jsonResponse({ ...TRACE_DETAIL, status: 'COMPLETED', ended_at: undefined }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const heading = await screen.findByRole('heading', { name: 'Checkout Trace' });
+    expect(
+      within(heading.parentElement as HTMLElement).getByTitle(
+        'No end time recorded, so the duration is unavailable.'
+      )
+    ).toHaveTextContent('—');
+    const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+    expect(within(inspector).queryByText('Still running')).not.toBeInTheDocument();
+    expect(within(inspector).getByText('Ended').nextElementSibling).toHaveTextContent('—');
+  });
+
+  it('shows an unavailable metrics duration for a completed trace without an end time', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () => jsonResponse({ ...TRACE_DETAIL, status: 'COMPLETED', ended_at: undefined }),
+        spans: () => jsonResponse({ spans: [createSpan({ latency_ms: 1500 })] }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const sectionTabs = await screen.findByRole('navigation', { name: 'Trace detail sections' });
+    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Metrics/i }));
+    const durationCard = screen.getByText('Duration').closest('div')!.parentElement as HTMLElement;
+    expect(within(durationCard).queryByText('Trace still running')).not.toBeInTheDocument();
+    expect(within(durationCard).queryByText('1.5s')).not.toBeInTheDocument();
+    expect(within(durationCard).getByText('No end time recorded')).toBeInTheDocument();
+  });
+
+  it('derives metrics latency from span timestamps when latency_ms is not recorded', async () => {
+    const derivedSpan = (name: string, endedAt: string) => ({
+      ...createSpan({ name, started_at: '2026-03-14T10:00:00.000Z', ended_at: endedAt }),
+      latency_ms: undefined,
+    });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () =>
+          jsonResponse({
+            spans: [
+              derivedSpan('Plan', '2026-03-14T10:00:02.000Z'),
+              derivedSpan('Act', '2026-03-14T10:00:07.000Z'),
+            ],
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const sectionTabs = await screen.findByRole('navigation', { name: 'Trace detail sections' });
+    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Metrics/i }));
+    expect(await screen.findByText('9.0s span time')).toBeInTheDocument();
+    const signals = screen.getByText('Avg span latency').parentElement as HTMLElement;
+    expect(within(signals).getByText('4.5s')).toBeInTheDocument();
+  });
+
+  it('bounds the timeline of a completed trace without an end time by its last recorded activity', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () => jsonResponse({ ...TRACE_DETAIL, status: 'COMPLETED', ended_at: undefined }),
+        timeline: () =>
+          jsonResponse({
+            events: [createTimelineEvent({ timestamp: '2026-03-14T10:00:03.000Z' })],
+            trace_status: 'COMPLETED',
+            has_more: false,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const sectionTabs = await screen.findByRole('navigation', { name: 'Trace detail sections' });
+    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Events/i }));
+    expect(await screen.findByText('3.0s · last activity')).toHaveAttribute(
+      'title',
+      'No end time recorded. The range ends at the last recorded span or event.'
+    );
+  });
+
   it('renders engine projection, wait summary, tabs, and control actions', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(
@@ -373,7 +543,7 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    expect(await screen.findByText('checkout')).toBeInTheDocument();
+    expect((await screen.findAllByText('checkout')).length).toBeGreaterThan(0);
     await user.click(screen.getByRole('button', { name: 'Engine state' }));
 
     expect(screen.getByRole('button', { name: 'Overview 0' })).toHaveAttribute(
@@ -450,7 +620,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('button', { name: 'Engine state' }));
-    await user.click(screen.getByRole('button', { name: 'Engine history 0' }));
+    await user.click(await screen.findByRole('button', { name: 'Engine history 1' }));
 
     const eventType = await screen.findByText('workflow.version_marker');
     const historyRow = eventType.closest('.grid');
@@ -551,6 +721,32 @@ describe('TraceDetailPage', () => {
     expect(screen.queryAllByText('Closing')).toHaveLength(0);
   });
 
+  it('counts the retained engine history events on the Engine history tab', async () => {
+    const user = userEvent.setup();
+    const historyEvent = (sequence_no: number) => ({
+      id: sequence_no,
+      sequence_no,
+      event_type: 'activity.completed',
+      created_at: '2026-03-14T10:00:01.000Z',
+    });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () => jsonResponse(createEngineTraceDetail()),
+        engineHistory: () =>
+          jsonResponse({
+            events: [historyEvent(1), historyEvent(2), historyEvent(3)],
+            has_more: true,
+            next_after: 3,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    await user.click(await screen.findByRole('button', { name: 'Engine state' }));
+    expect(await screen.findByRole('button', { name: 'Engine history 3+' })).toBeInTheDocument();
+  });
+
   it('renders expired engine history in the Engine history tab', async () => {
     const user = userEvent.setup();
     const detail = createEngineTraceDetail();
@@ -566,7 +762,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('button', { name: 'Engine state' }));
-    await user.click(screen.getByRole('button', { name: 'Engine history 0' }));
+    await user.click(await screen.findByRole('button', { name: 'Engine history 0' }));
 
     expect(
       await screen.findByText(
@@ -688,41 +884,45 @@ describe('TraceDetailPage', () => {
     expect(screen.getByText('manual_override')).toBeInTheDocument();
   });
 
-  it('keeps the mobile execution tree available for search, expansion, and selection', async () => {
+  it('lists mobile steps by duration and opens a step inspector', async () => {
     const user = userEvent.setup();
     setMatchMediaMatches(false);
-    const rootSpan = createSpan({ span_id: 'root', name: 'Root span' });
+    const rootSpan = createSpan({ span_id: 'root', name: 'Root span', latency_ms: 2000 });
     const childSpan = createSpan({
       span_id: 'child',
       name: 'Needle child',
       parent_span_id: 'root',
-      input: { needle: true },
+      latency_ms: 500,
+    });
+    const fastSpan = createSpan({
+      span_id: 'fast',
+      name: 'Fast child',
+      parent_span_id: 'root',
+      latency_ms: 2,
     });
     fetchMock.mockImplementation(
       buildFetchHandler({
-        spans: () => jsonResponse({ spans: [rootSpan, childSpan] }),
+        spans: () => jsonResponse({ spans: [rootSpan, childSpan, fastSpan] }),
       })
     );
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    expect(await screen.findByRole('button', { name: 'Execution' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Execution' }));
-    await user.click(screen.getByRole('button', { name: 'Tree' }));
+    const stepButtons = await screen.findAllByRole('button', { name: /^Select step / });
+    expect(stepButtons.map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Select step Root span',
+      'Select step Needle child',
+    ]);
+    await user.click(screen.getByRole('button', { name: '1 step under 10 ms — show all' }));
+    expect(screen.getByRole('button', { name: 'Select step Fast child' })).toBeInTheDocument();
 
-    expect(screen.getByRole('heading', { name: 'Spans (2)' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Collapse all' }));
-    expect(screen.queryByRole('button', { name: 'Select span Needle child' })).not.toBeInTheDocument();
-
-    await user.type(screen.getByLabelText('Search spans'), 'Needle');
-    expect(await screen.findByRole('button', { name: 'Select span Needle child' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Select span Needle child' }));
-
-    await user.click(screen.getByRole('button', { name: 'Summary' }));
-    expect(screen.getAllByText('Needle child').length).toBeGreaterThan(0);
+    await user.click(screen.getByRole('button', { name: 'Select step Needle child' }));
+    expect(screen.getByRole('heading', { name: 'Needle child' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back to steps' }));
+    expect(screen.getByRole('button', { name: 'Select step Needle child' })).toBeInTheDocument();
   });
 
-  it('does not expose duplicate mobile timeline and state workspaces inside overview', async () => {
+  it('uses Steps, Events, and Metrics tabs at narrow width', async () => {
     setMatchMediaMatches(false);
     fetchMock.mockImplementation(
       buildFetchHandler({
@@ -742,16 +942,13 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    const mobileWorkspace = await screen.findByRole('navigation', {
-      name: 'Mobile trace workspace',
-    });
-    expect(within(mobileWorkspace).getByRole('button', { name: 'Summary' })).toBeInTheDocument();
-    expect(within(mobileWorkspace).getByRole('button', { name: 'Execution' })).toBeInTheDocument();
-    expect(within(mobileWorkspace).queryByRole('button', { name: 'Timeline' })).not.toBeInTheDocument();
-    expect(within(mobileWorkspace).queryByRole('button', { name: 'State' })).not.toBeInTheDocument();
+    const sectionTabs = await screen.findByRole('navigation', { name: 'Trace detail sections' });
+    expect(within(sectionTabs).getByRole('button', { name: 'Steps' })).toBeInTheDocument();
+    expect(within(sectionTabs).getByRole('button', { name: /Metrics/ })).toBeInTheDocument();
+    expect(within(sectionTabs).queryByRole('button', { name: 'Summary' })).not.toBeInTheDocument();
+    expect(within(sectionTabs).queryByRole('button', { name: 'Execution' })).not.toBeInTheDocument();
 
-    const sectionTabs = screen.getByRole('navigation', { name: 'Trace detail sections' });
-    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Timeline/i }));
+    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Events/i }));
     expect(screen.getByRole('heading', { name: 'Timeline' })).toBeInTheDocument();
   });
 
@@ -790,7 +987,7 @@ describe('TraceDetailPage', () => {
     expect(screen.getAllByText('Tool timeout').length).toBeGreaterThan(0);
   });
 
-  it('polls spans while a trace is live so new waterfall rows appear', async () => {
+  it('refreshes live spans when a timeline poll has new events, not on every poll', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const firstSpan = createSpan({
       span_id: 'first',
@@ -805,6 +1002,8 @@ describe('TraceDetailPage', () => {
       ended_at: undefined,
     });
     let spans = [firstSpan];
+    let pollEvents: TimelineEvent[] = [];
+    const countTimelinePolls = () => countRequests(/\/events$/, 'after');
     fetchMock.mockImplementation(
       buildFetchHandler({
         detail: () =>
@@ -814,9 +1013,9 @@ describe('TraceDetailPage', () => {
             ended_at: undefined,
           }),
         spans: () => jsonResponse({ spans }),
-        timeline: () =>
+        timeline: (url) =>
           jsonResponse({
-            events: [],
+            events: url.searchParams.has('after') ? pollEvents : [],
             trace_status: 'RUNNING',
             has_more: false,
             poll_cursor: 'cursor-running',
@@ -827,11 +1026,18 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     expect((await screen.findAllByRole('button', { name: /First live span/i })).length).toBeGreaterThan(0);
-    await waitFor(() => {
-      expect(countSpanRequests()).toBe(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TIMELINE_POLL_INTERVAL_MS * 4);
     });
+    await waitFor(() => {
+      expect(countTimelinePolls()).toBeGreaterThanOrEqual(3);
+    });
+    expect(countSpanRequests()).toBe(1);
 
     spans = [firstSpan, secondSpan];
+    pollEvents = [
+      createTimelineEvent({ span_id: 'second', event_type: 'span_started', source: 'synthetic' }),
+    ];
     await act(async () => {
       await vi.advanceTimersByTimeAsync(TIMELINE_POLL_INTERVAL_MS + 100);
     });
@@ -871,13 +1077,13 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    expect(await screen.findByRole('button', { name: 'Root span COMPLETED 1.0s' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Select step Root span' })).toBeInTheDocument();
     await waitFor(() => {
       expect(getTraceDetailRequests()).toHaveLength(1);
     });
 
-    await user.click(screen.getByRole('button', { name: 'Child span COMPLETED 1.0s' }));
-    await user.click(screen.getByRole('button', { name: 'Root span COMPLETED 1.0s' }));
+    await user.click(screen.getByRole('button', { name: 'Select step Child span' }));
+    await user.click(screen.getByRole('button', { name: 'Select step Root span' }));
 
     expect(getTraceDetailRequests()).toHaveLength(1);
   });

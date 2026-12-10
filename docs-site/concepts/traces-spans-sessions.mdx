@@ -54,7 +54,7 @@ with span("call_openai", kind="llm") as s:
     s.set_input({"prompt": "..."})
     s.set_model("gpt-4.1-mini", provider="openai")
     s.set_output({"answer": "..."})
-    s.set_tokens(tokens_in=120, tokens_out=48)
+    s.set_tokens(prompt=120, completion=48)
 ```
 
 ## Session

@@ -23,14 +23,20 @@ type RetryPolicy struct {
 type ActivityOptions struct {
 	RetryPolicy     *RetryPolicy
 	ExecutionTarget string
+	// StartToCloseTimeout bounds one attempt of a local activity. When it passes,
+	// the handler's context is cancelled and the attempt fails with code
+	// activity_timeout; the retry policy decides whether another attempt runs.
+	// Zero means no timeout. Remote activities do not support it yet.
+	StartToCloseTimeout time.Duration
 }
 
 type NormalizedActivityOptions struct {
-	MaxAttempts       int32
-	InitialBackoffMS  *int64
-	MaxBackoffMS      *int64
-	BackoffMultiplier *float64
-	ExecutionTarget   string
+	MaxAttempts           int32
+	InitialBackoffMS      *int64
+	MaxBackoffMS          *int64
+	BackoffMultiplier     *float64
+	ExecutionTarget       string
+	StartToCloseTimeoutMS *int64
 }
 
 type nonRetryableError struct {
@@ -72,6 +78,16 @@ func NormalizeActivityOptions(opts ActivityOptions) (NormalizedActivityOptions, 
 	normalized := NormalizedActivityOptions{
 		MaxAttempts:     1,
 		ExecutionTarget: executionTarget,
+	}
+	if opts.StartToCloseTimeout != 0 {
+		timeoutMS := opts.StartToCloseTimeout.Milliseconds()
+		if timeoutMS < 1 {
+			return NormalizedActivityOptions{}, errors.New("workflow: start_to_close_timeout must be at least 1ms")
+		}
+		if executionTarget == ActivityExecutionTargetRemote {
+			return NormalizedActivityOptions{}, errors.New("workflow: start_to_close_timeout applies only to local activities")
+		}
+		normalized.StartToCloseTimeoutMS = &timeoutMS
 	}
 	if opts.RetryPolicy == nil {
 		return normalized, nil
