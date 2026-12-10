@@ -333,6 +333,37 @@ describe('TraceDetailPage', () => {
     expect(screen.getByRole('link', { name: '← Session' })).toHaveAttribute('href', returnTo);
   });
 
+  it("shows a state diff for the selected step's state_change events", async () => {
+    const user = userEvent.setup();
+    const span = createSpan({ span_id: 'planner', name: 'Planner' });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: [span] }),
+        timeline: () =>
+          jsonResponse({
+            events: [
+              createTimelineEvent({
+                span_id: 'planner',
+                span_name: 'Planner',
+                event_type: 'state_change',
+                payload: { key: 'status', old_value: 'draft', new_value: 'ready' },
+              }),
+            ],
+            trace_status: 'COMPLETED',
+            has_more: false,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}?span=planner`]);
+
+    await user.click(await screen.findByRole('button', { name: 'Details 1' }));
+    const stateSection = screen.getByRole('heading', { name: 'State' }).closest('section') as HTMLElement;
+    expect(within(stateSection).getByText('status')).toBeInTheDocument();
+    expect(within(stateSection).getByText('draft')).toBeInTheDocument();
+    expect(within(stateSection).getByText('ready')).toBeInTheDocument();
+  });
+
   it('clears an invalid ?span= once spans load and does not treat it as selected', async () => {
     const span = createSpan({ span_id: 'real', name: 'Real span' });
     fetchMock.mockImplementation(
