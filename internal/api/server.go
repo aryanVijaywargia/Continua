@@ -51,10 +51,11 @@ func newConfiguredServer(
 	server := NewServer(s, ingestService)
 	server.engineControl = newEngineControlService(s)
 	server.engineSharedControl = shared
+	// Migrate the database the store talks to.
+	server.engineSchema = &engineSchema{migrate: func(ctx context.Context) error {
+		return store.MigrateEngine(ctx, s.Pool().Config().ConnString())
+	}}
 	if cfg != nil {
-		server.engineSchema = &engineSchema{migrate: func(ctx context.Context) error {
-			return store.MigrateEngine(ctx, cfg.Database.URL)
-		}}
 		server.enginePublicAPIEnabled = cfg.Engine.PublicAPIEnabled
 		server.otlpIngestEnabled = cfg.Ingest.OTLPEnabled
 		server.engineControl.completionGrace = cfg.Engine.LeaseCompletionGrace
