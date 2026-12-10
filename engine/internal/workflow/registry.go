@@ -1,7 +1,9 @@
 package workflow
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -71,6 +73,9 @@ func (r *Registry) Latest(name string) (publicworkflow.Definition, bool) {
 	return latest, found
 }
 
+// List returns the definitions sorted by name, then version. The catalog publish and
+// heartbeat lock one catalog row per definition in this order, so every runtime must lock
+// them in the same order, or two runtimes deadlock (#389).
 func (r *Registry) List() []publicworkflow.Definition {
 	if r == nil {
 		return nil
@@ -80,6 +85,9 @@ func (r *Registry) List() []publicworkflow.Definition {
 	for _, definition := range r.definitions {
 		definitions = append(definitions, definition)
 	}
+	slices.SortFunc(definitions, func(left, right publicworkflow.Definition) int {
+		return cmp.Or(strings.Compare(left.Name, right.Name), strings.Compare(left.Version, right.Version))
+	})
 
 	return definitions
 }

@@ -486,21 +486,20 @@ func (r *workflowRunner) execute(definition publicworkflow.Definition) (decision
 			return r.continuedAsNewDecision(continuedAsNew.Input), nil
 		}
 
+		// The code comes from the error the workflow wraps; the message stays the workflow's
+		// own, so the context it adds around that error is kept.
 		code := "workflow_failed"
-		message := runErr.Error()
 		var coded codedWorkflowError
 		if errors.As(runErr, &coded) {
 			code = coded.code
-			message = coded.message
 		}
 		var childErr *publicworkflow.ChildWorkflowError
 		if errors.As(runErr, &childErr) {
 			code = childErr.Code()
-			message = childErr.Message()
 		}
 		failure := enginehistory.WorkflowFailedPayload{
 			ErrorCode:    code,
-			ErrorMessage: message,
+			ErrorMessage: runErr.Error(),
 		}
 		if next, ok := r.peek(); ok {
 			recorded, ok := next.Payload.(*enginehistory.WorkflowFailedPayload)
@@ -953,6 +952,12 @@ func (r *workflowRunner) GetVersion(changeID string, minSupported, maxSupported 
 		r.cursor++
 		if recorded.Version < int32(minSupported) {
 			r.failControlled("version_unsupported", fmt.Sprintf("workflow version %d for change %q is below min_supported %d", recorded.Version, changeID, minSupported))
+		}
+		if recorded.Version > int32(maxSupported) {
+			// Newer code recorded the marker, as before a rollback. Quarantine like a replay
+			// mismatch, so the run resumes once code that knows the version is deployed again.
+			detail := fmt.Sprintf("workflow version %d for change %q is above max_supported %d", recorded.Version, changeID, maxSupported)
+			panic(replayMismatchPanic{payload: replayMismatchPayload("", "", next, detail), failureCode: "version_unsupported"})
 		}
 		return int(recorded.Version)
 	}
