@@ -18,7 +18,9 @@ import {
   createSpan,
   getRequests,
   jsonResponse,
+  readRequestUrl,
   renderTraceRoutes,
+  type RequestInput,
 } from './testUtils';
 
 vi.mock('../utils/downloadJson', () => ({
@@ -420,6 +422,32 @@ describe('SessionDetailPage', () => {
     expect(screen.queryByRole('link', { name: 'Alpha Narrative' })).not.toBeInTheDocument();
   });
 
+  it('does not refetch loaded turns when the thread remounts', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+    const firstTurn = await screen.findByRole('article', { name: 'Turn 1' });
+    expect(await within(firstTurn).findByText('hello')).toBeInTheDocument();
+    const turnRequestCount = () =>
+      fetchMock.mock.calls.filter(([input]) =>
+        /^\/api\/traces\/[^/]+(\/spans)?$/.test(
+          new URL(readRequestUrl(input as RequestInput), 'http://localhost').pathname
+        )
+      ).length;
+    const loadedCount = turnRequestCount();
+
+    await user.click(screen.getByRole('tab', { name: 'Timeline' }));
+    await user.click(screen.getByRole('tab', { name: 'Thread' }));
+    await user.click(screen.getByRole('button', { name: /^Failed/ }));
+    await user.click(screen.getByRole('button', { name: /^All/ }));
+
+    const remounted = await screen.findByRole('article', { name: 'Turn 1' });
+    expect(within(remounted).getByText('hello')).toBeInTheDocument();
+    expect(turnRequestCount()).toBe(loadedCount);
+  });
+
   it('dates the session from its trace times, not its ingest time', async () => {
     fetchMock.mockImplementation(
       buildFetchHandler({
@@ -490,6 +518,8 @@ describe('SessionDetailPage', () => {
     expect(
       screen.getByText('Showing the first 100 of 150 turns. The Timeline lists every trace.')
     ).toBeInTheDocument();
+    const stats = screen.getByText('Agent time').closest('div') as HTMLElement;
+    expect(within(stats).getByText('· first 100')).toBeInTheDocument();
     const panel = screen.getByRole('complementary', { name: 'Session summary' });
     expect(within(panel).getAllByRole('time')[1]).toHaveAttribute(
       'datetime',

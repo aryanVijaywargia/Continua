@@ -223,6 +223,7 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
     queryKey: ['session-traces', sessionId, buildCanonicalQueryString(latestTraceParams)],
     queryFn: () => fetchTraces(latestTraceParams),
     enabled: narrativeTruncated,
+    refetchInterval: (narrativeQuery.data?.summary.running_trace_count ?? 0) > 0 ? 30_000 : false,
   });
   const latestTrace = narrativeTruncated ? latestTraceQuery.data?.traces[0] : undefined;
 
@@ -504,11 +505,14 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
                 <span
                   title={
                     summary?.truncated
-                      ? `Summed over the first ${summary.returned_trace_count} turns.`
-                      : 'Summed run time of the turns.'
+                      ? `Summed over the first ${summary.returned_trace_count} of ${summary.total_trace_count} turns.`
+                      : 'Summed run time of the finished turns.'
                   }
                 >
                   {formatDerivedDuration(agentTimeMs)}
+                  {summary?.truncated ? (
+                    <span className="text-fg-3"> · first {summary.returned_trace_count}</span>
+                  ) : null}
                 </span>
               ),
             },
@@ -571,7 +575,10 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
             className="my-1.5 flex overflow-hidden rounded-[3px] border border-line-strong text-xs"
           >
             {STATUS_FILTERS.filter(
-              (option) => option.id !== 'running' || summary.running_trace_count > 0
+              (option) =>
+                option.id !== 'running' ||
+                summary.running_trace_count > 0 ||
+                filters.status === 'running'
             ).map((option) => {
               const active = filters.status === option.id;
               return (

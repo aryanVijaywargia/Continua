@@ -117,12 +117,15 @@ function TurnCard({
   const cardRef = useRef<HTMLElement>(null);
   const nearViewport = useNearViewport(cardRef);
   const projectQueryKey = projectId ?? null;
-  // The narrative poll moves latest_activity_at while a turn runs, which refetches it.
+  // The narrative poll moves latest_activity_at while a turn runs, which changes
+  // the key and refetches it. A key never goes stale, so a window focus or a
+  // remount (view tab, status filter) does not refetch every loaded turn.
   const detailQuery = useQuery({
     queryKey: ['session-turn', trace.id, projectQueryKey, trace.status, trace.latest_activity_at],
     queryFn: () => Promise.all([fetchTrace(trace.id, projectId), fetchSpans(trace.id, projectId)]),
     enabled: nearViewport,
     placeholderData: keepPreviousData,
+    staleTime: Infinity,
   });
 
   const traceHref = appendProjectToPath(`/traces/${trace.id}`, projectId);
