@@ -4,7 +4,6 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, FilterX, Plus, RefreshCw, Workflow, type LucideIcon } from 'lucide-react';
 import {
   ApiError,
-  fetchEngineHealth,
   fetchTraces,
   isAuthError,
   type Trace,
@@ -16,7 +15,7 @@ import { PaginationControls } from '../components/PaginationControls';
 import { EngineStatusPill } from '../components/ui/EngineStatusPill';
 import { PageHeader } from '../components/ui/PageHeader';
 import { TabPanel, Tabs } from '../components/ui/Tabs';
-import { describeEngineStatus } from '../components/ui/engineStatus';
+import { describeEngineStatus, engineHealthQueryOptions } from '../components/ui/engineStatus';
 import { useRuntimeAuth } from '../auth/runtime';
 import { DEFAULT_PAGE_SIZE } from '../utils/pagination';
 import { buildProjectPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
@@ -109,12 +108,10 @@ function StartRunButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-/** "● Engine healthy  2 workers · lag 0", linking to Engine health. The shell polls the same query. */
+/** "● Engine healthy  2 workers · lag 0", linking to Engine health. */
 function EngineHealthLink({ projectId }: { projectId?: string }) {
-  const healthQuery = useQuery({
-    queryKey: ['engine-health', projectId ?? null],
-    queryFn: fetchEngineHealth,
-  });
+  // The shell polls this cache entry; the header only reads it.
+  const healthQuery = useQuery({ ...engineHealthQueryOptions(projectId, 0), refetchInterval: false });
   const status = describeEngineStatus(healthQuery.data, healthQuery.error);
   const activeWorkers = healthQuery.data?.workers.filter((worker) => worker.status === 'active');
   const detail = [
