@@ -323,9 +323,19 @@ function SessionRow({
     <Tr
       className="cursor-pointer hover:bg-hover"
       onClick={(event) => {
-        if (!(event.target as Element).closest('a, button')) {
-          navigate(sessionPath, { state: { returnTo } });
+        // Links and buttons handle their own clicks; a modified click or a
+        // text selection (copying an ID) is not a request to open the row.
+        if (
+          (event.target as Element).closest('a, button') ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey ||
+          window.getSelection()?.toString()
+        ) {
+          return;
         }
+        navigate(sessionPath, { state: { returnTo } });
       }}
     >
       <Td className="h-[50px] pl-5">

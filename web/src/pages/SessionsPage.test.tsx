@@ -240,6 +240,11 @@ describe('SessionsPage', () => {
       expect(router.state.location.search).toBe('?user_id=user-456');
     });
 
+    await user.keyboard('{Meta>}');
+    await user.click(screen.getByTitle(SESSION_ONE.id));
+    await user.keyboard('{/Meta}');
+    expect(router.state.location.pathname).toBe('/sessions');
+
     await user.click(screen.getByTitle(SESSION_ONE.id));
     await waitFor(() => {
       expect(router.state.location.pathname).toBe(`/sessions/${SESSION_ONE.id}`);
