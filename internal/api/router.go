@@ -36,6 +36,7 @@ func NewRouter(server *Server, auth *middleware.Authenticator) http.Handler {
 	r.Group(func(r chi.Router) {
 		r.Use(engineRouteAvailabilityMiddleware(server))
 		r.Use(auth.Middleware())
+		r.Use(engineSchemaMiddleware(server.engineSchema))
 		r.Use(enginePreviewHeaderMiddleware())
 
 		// Mount OpenAPI handlers

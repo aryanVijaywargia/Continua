@@ -53,6 +53,25 @@ func TestEngineRouteAvailabilityMiddleware(t *testing.T) {
 	})
 }
 
+func TestEngineSchemaRetriesAFailedMigration(t *testing.T) {
+	t.Parallel()
+
+	calls := 0
+	schema := &engineSchema{migrate: func(context.Context) error {
+		calls++
+		if calls == 1 {
+			return errors.New("database unavailable")
+		}
+		return nil
+	}}
+
+	ctx := context.Background()
+	require.Error(t, schema.ensure(ctx))
+	require.NoError(t, schema.ensure(ctx))
+	require.NoError(t, schema.ensure(ctx))
+	assert.Equal(t, 2, calls, "a failed migration is retried, a successful one runs once")
+}
+
 func TestEnginePreviewHeaderMiddleware(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)

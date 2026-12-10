@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,13 +12,9 @@ import (
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
-	"github.com/golang-migrate/migrate/v4/database/postgres"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
-	pgmigrations "github.com/continua-ai/continua/db/platform/migrations/postgres"
 	"github.com/continua-ai/continua/internal/api"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/enginecontrol"
@@ -35,20 +30,29 @@ var (
 )
 
 func main() {
+	if err := newRootCmd().Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func newRootCmd() *cobra.Command {
+	serve := serveCmd()
 	rootCmd := &cobra.Command{
 		Use:   "continua",
 		Short: "Continua - AI Agent Observability Platform",
 		Long:  `Continua helps you debug AI agents by capturing and replaying their execution traces.`,
+		// continua with no subcommand starts the server.
+		RunE: serve.RunE,
+		// main prints the error once, and a failed start is not a usage mistake.
+		SilenceErrors: true,
+		SilenceUsage:  true,
 	}
 
-	rootCmd.AddCommand(serveCmd())
+	rootCmd.AddCommand(serve)
 	rootCmd.AddCommand(migrateCmd())
 	rootCmd.AddCommand(versionCmd())
-
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	return rootCmd
 }
 
 func serveCmd() *cobra.Command {
@@ -63,11 +67,14 @@ func serveCmd() *cobra.Command {
 
 func runServer() error {
 	app := newServerApp()
+	if err := app.Err(); err != nil {
+		return err
+	}
 	app.Run()
 	return nil
 }
 
-func newServerApp() *fx.App {
+func newServerApp(opts ...fx.Option) *fx.App {
 	return fx.New(
 		// Provide configuration
 		config.Module,
@@ -87,15 +94,37 @@ func newServerApp() *fx.App {
 		// Provide API handlers
 		api.Module,
 
+		// Fx runs every invoke before any OnStart hook, so the schema is
+		// current before River starts and the server listens.
+		fx.Invoke(migrateDatabase),
+
 		// Start HTTP server
 		fx.Invoke(startHTTPServer),
+
+		fx.Options(opts...),
 	)
+}
+
+// migrateDatabase applies the platform migrations. The engine schema waits for
+// the first /v1/engine request, unless engine retention is on: its River job
+// reads the engine tables from its first run.
+func migrateDatabase(cfg *config.Config) error {
+	ctx := context.Background()
+	if err := store.MigratePlatform(ctx, cfg.Database.URL); err != nil {
+		return err
+	}
+	if cfg.Engine.ProjectionRetentionAfter > 0 {
+		return store.MigrateEngine(ctx, cfg.Database.URL)
+	}
+	return nil
 }
 
 func migrateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "migrate",
 		Short: "Run database migrations",
+		// Maintenance only: serve applies the platform migrations itself.
+		Hidden: true,
 	}
 
 	cmd.AddCommand(&cobra.Command{
@@ -126,47 +155,14 @@ func migrateCmd() *cobra.Command {
 	return cmd
 }
 
-func newMigrator(databaseURL string) (*migrate.Migrate, error) {
-	db, err := sql.Open("pgx", databaseURL)
-	if err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
-	}
-
-	driver, err := postgres.WithInstance(db, &postgres.Config{})
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("create postgres migration driver: %w", err)
-	}
-
-	source, err := iofs.New(pgmigrations.Migrations, ".")
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("create migration source: %w", err)
-	}
-
-	m, err := migrate.NewWithInstance("iofs", source, "postgres", driver)
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("create migrator: %w", err)
-	}
-
-	return m, nil
-}
-
 func runMigrationsUp() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
 
-	m, err := newMigrator(cfg.Database.URL)
-	if err != nil {
+	if err := store.MigratePlatform(context.Background(), cfg.Database.URL); err != nil {
 		return err
-	}
-	defer closeMigrator(m)
-
-	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("apply migrations: %w", err)
 	}
 
 	fmt.Println("Migrations applied successfully")
@@ -179,7 +175,7 @@ func runMigrationsDown(steps int) error {
 		return err
 	}
 
-	m, err := newMigrator(cfg.Database.URL)
+	m, err := store.NewPlatformMigrator(cfg.Database.URL)
 	if err != nil {
 		return err
 	}

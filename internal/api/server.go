@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
@@ -21,6 +23,7 @@ type Server struct {
 	ingestService          *ingest.Service
 	engineControl          *engineControlService
 	engineSharedControl    *enginecontrol.Service
+	engineSchema           *engineSchema
 	enginePublicAPIEnabled bool
 	// otlpIngestEnabled gates the preview OTLP/HTTP trace ingestion surface the same way
 	// enginePublicAPIEnabled gates /v1/engine: the route 404s while the flag is off.
@@ -34,6 +37,8 @@ func NewServer(s *store.Store, ingestService *ingest.Service) *Server {
 	return &Server{
 		store:         s,
 		ingestService: ingestService,
+		// NewServer's callers apply every migration up front.
+		engineSchema: &engineSchema{ready: true},
 	}
 }
 
@@ -47,6 +52,9 @@ func newConfiguredServer(
 	server.engineControl = newEngineControlService(s)
 	server.engineSharedControl = shared
 	if cfg != nil {
+		server.engineSchema = &engineSchema{migrate: func(ctx context.Context) error {
+			return store.MigrateEngine(ctx, cfg.Database.URL)
+		}}
 		server.enginePublicAPIEnabled = cfg.Engine.PublicAPIEnabled
 		server.otlpIngestEnabled = cfg.Ingest.OTLPEnabled
 		server.engineControl.completionGrace = cfg.Engine.LeaseCompletionGrace

@@ -30,9 +30,9 @@ make demo
 
 1. Builds the Docker image from `deploy/docker/Dockerfile`.
 2. Starts `postgres` and `continua` from `deploy/docker-compose/docker-compose.yml`.
-3. Runs `continua migrate up` before the server starts.
-4. Starts `continua serve` with public demo mode enabled.
-5. Runs the `demo-seed` service, which resets a deterministic demo project and emits
+3. Starts `continua serve` with public demo mode enabled. The server applies the database
+   migrations before it listens.
+4. Runs the `demo-seed` service, which resets a deterministic demo project and emits
    sample traces through the ingest API.
 
 Open `http://localhost:8080` to see the seeded demo workspace.
@@ -82,9 +82,11 @@ a live database.
 make dev
 
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-make migrate
 make dev-server
 ```
+
+The server applies the platform migrations when it starts. It creates the engine schema
+on the first `/v1/engine/*` request.
 
 In another terminal:
 
@@ -195,7 +197,6 @@ Native server fails with `DATABASE_URL environment variable is required`:
 
 ```bash
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-make migrate
 make dev-server
 ```
 
