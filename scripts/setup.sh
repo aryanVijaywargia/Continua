@@ -42,7 +42,7 @@ install_go_tool() {
 echo ""
 echo "Installing Go developer tools..."
 install_go_tool air         github.com/air-verse/air@latest
-echo "  sqlc, oapi-codegen and golangci-lint need no install: make runs pinned versions with go run."
+echo "  sqlc, oapi-codegen and golangci-lint need no install: make runs the versions pinned in tools/*.mod with go tool."
 
 case ":$PATH:" in
     *":$GOBIN_DIR:"*) ;;

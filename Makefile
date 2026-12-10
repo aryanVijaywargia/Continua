@@ -3,20 +3,23 @@
 # ONE generation command: `make generate`
 # CI fails on drift after running generate
 
-# Developer tools are pinned here and run with `go run pkg@version`. They stay out of
-# go.mod, so `go mod download` for the app does not fetch them, and every machine runs
-# the same version. Go caches the built tool, so only the first run compiles it.
+# Developer tools are Go tool dependencies with one modfile each under tools/
+# (tools/<name>.mod). They stay out of the app's go.mod, so `go mod download` for the
+# app does not fetch them, and each tool builds with its own upstream dependency
+# versions. Go builds a tool on first use and caches it. To bump one:
+#   GOWORK=off go get -modfile=tools/<name>.mod -tool <package>@<version>
+# -modfile does not work in workspace mode, so `go tool` runs with GOWORK=off.
 # sqlc output is version-stamped: another sqlc version dirties db/gen and engine/db/gen.
 # CGO_ENABLED=0 makes sqlc use its WebAssembly Postgres parser: same output, no C
 # compiler, and no build failure against newer macOS SDKs.
 # The CI lint job pins the same golangci-lint version in .github/workflows/ci.yml, and
-# contracts/package.json pins oapi-codegen.
-SQLC_VERSION := v1.27.0
-GOLANGCI_LINT_VERSION := v2.12.2
-MIGRATE_VERSION := v4.18.1
-SQLC := CGO_ENABLED=0 go run github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)
-GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
-MIGRATE := go run github.com/golang-migrate/migrate/v4/cmd/migrate@$(MIGRATE_VERSION)
+# contracts/package.json runs oapi-codegen from tools/oapi-codegen.mod.
+GO_TOOL = GOWORK=off go tool -modfile=$(CURDIR)/tools/$(1).mod $(1)
+SQLC := CGO_ENABLED=0 $(call GO_TOOL,sqlc)
+MIGRATE := $(call GO_TOOL,migrate)
+# golangci-lint itself must run in workspace mode (the root module imports engine
+# through go.work), so build it with `go tool -n` and run the binary directly.
+GOLANGCI_LINT = $(shell GOWORK=off go tool -n -modfile=$(CURDIR)/tools/golangci-lint.mod golangci-lint)
 GO_BUILD_CACHE ?= /tmp/continua-go-build
 GOLANGCI_LINT_CACHE ?= /tmp/continua-golangci-cache
 LINT_ENV := GOCACHE=$(GO_BUILD_CACHE) GOLANGCI_LINT_CACHE=$(GOLANGCI_LINT_CACHE)
@@ -50,7 +53,7 @@ setup: ## Install all dependencies
 generate: ## Generate ALL code (contracts, sqlc, API types)
 	@echo "==> Generating contracts..."
 	pnpm --filter @continua/contracts generate
-	@echo "==> Generating platform database code (sqlc $(SQLC_VERSION))..."
+	@echo "==> Generating platform database code..."
 	cd db/platform && $(SQLC) generate
 	@echo "==> Generating engine database code..."
 	cd engine/db && $(SQLC) generate
