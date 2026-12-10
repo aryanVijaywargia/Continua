@@ -13,6 +13,34 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const cancelOpenActivityTask = `-- name: CancelOpenActivityTask :execrows
+UPDATE engine.activity_tasks
+SET status = 'cancelled',
+    completed_at = NOW(),
+    claimed_by = NULL,
+    claimed_at = NULL,
+    lease_expires_at = NULL,
+    updated_at = NOW()
+WHERE run_id = $1::uuid
+  AND activity_key = $2::text
+  AND status IN ('queued', 'claimed')
+`
+
+type CancelOpenActivityTaskParams struct {
+	RunID       uuid.UUID `json:"run_id"`
+	ActivityKey string    `json:"activity_key"`
+}
+
+// A cancel request ended the workflow's wait on this activity. The run goes on, and the
+// task must not run again or record retries in its history.
+func (q *Queries) CancelOpenActivityTask(ctx context.Context, arg CancelOpenActivityTaskParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelOpenActivityTask, arg.RunID, arg.ActivityKey)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const cancelOpenActivityTasksByRun = `-- name: CancelOpenActivityTasksByRun :many
 UPDATE engine.activity_tasks
 SET status = 'cancelled',

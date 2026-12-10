@@ -342,6 +342,9 @@ func (a *Activator) commitDecision(
 
 	switch decision.Kind {
 	case decisionWaiting:
+		if err := closeCancelledWait(ctx, tx, run.ID, decision.CancelledWait); err != nil {
+			return err
+		}
 		updatedRun, err := tx.TransitionRunToWaiting(ctx, enginedb.TransitionRunToWaitingParams{
 			ID:           run.ID,
 			ClaimedBy:    workerClaimedBy,
@@ -433,6 +436,29 @@ func (a *Activator) commitDecision(
 	default:
 		return fmt.Errorf("unsupported activation decision kind %q", decision.Kind)
 	}
+}
+
+// closeCancelledWait stops the work behind a wait that a cancel request ended while the
+// run goes on to wait for something else (#391). A run that ends closes all its open work
+// instead. The caller holds the run lock and has written the run's trace, so the task is
+// locked after both, as in closeFinishedRunOpenWork.
+func closeCancelledWait(ctx context.Context, tx *store.Tx, runID uuid.UUID, wait *enginehistory.WaitCancelledPayload) error {
+	if wait == nil {
+		return nil
+	}
+	switch wait.Kind {
+	case enginehistory.WaitKindActivity:
+		// A task that still runs would append retry events after the ended wait.
+		if _, err := tx.CancelOpenActivityTask(ctx, runID, wait.Key); err != nil {
+			return fmt.Errorf("cancel activity task %q of run %s: %w", wait.Key, runID, err)
+		}
+	case enginehistory.WaitKindTimer:
+		// A due timer that no wait takes would wake the run on every maintenance pass.
+		if _, err := tx.DiscardOpenTimerInboxItem(ctx, runID, wait.Key); err != nil {
+			return fmt.Errorf("discard timer %q of run %s: %w", wait.Key, runID, err)
+		}
+	}
+	return nil
 }
 
 // closeFinishedRunOpenWork cancels the open activity tasks and discards the open inbox

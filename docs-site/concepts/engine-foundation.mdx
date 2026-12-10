@@ -102,6 +102,12 @@ values are returned without re-running the side effect.
 already be deterministic. For example, prefer `ctx.Sleep("wait", 5*time.Minute)` over
 `ctx.SleepUntil("wait", time.Now().Add(5*time.Minute))`.
 
+A cancel request reaches a workflow that waits. The first activity, child workflow, timer,
+or signal wait that would block after the request returns `workflow.ErrCancelled`, unless
+the code already saw the request through `ctx.CancellationRequested()`. Return the error
+to end the run cancelled and cancel its child workflows. Later waits block as usual, so
+the code can clean up first.
+
 When a run continues as new, the signals that it did not receive go to the next run.
 
 ### CLI (real)

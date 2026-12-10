@@ -107,6 +107,21 @@ WHERE run_id = sqlc.arg(run_id)::uuid
   AND kind = 'signal'
   AND status = 'pending';
 
+-- name: DiscardOpenTimerInboxItem :execrows
+-- A cancel request ended the workflow's wait on this timer. The run goes on, and the
+-- timer must not wake it.
+UPDATE engine.inbox
+SET status = 'discarded',
+    resolved_at = NOW(),
+    claimed_by = NULL,
+    claimed_at = NULL,
+    lease_expires_at = NULL,
+    updated_at = NOW()
+WHERE run_id = sqlc.arg(run_id)::uuid
+  AND kind = 'timer'
+  AND payload->>'timer_key' = sqlc.arg(timer_key)::text
+  AND status IN ('pending', 'claimed');
+
 -- name: ClearInboxHistoryByRun :execrows
 UPDATE engine.inbox
 SET history_id = NULL,

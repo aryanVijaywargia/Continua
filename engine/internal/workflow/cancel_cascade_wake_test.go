@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
-	enginehistory "github.com/continua-ai/continua/engine/internal/history"
 	enginestore "github.com/continua-ai/continua/engine/internal/store"
 	enginetest "github.com/continua-ai/continua/engine/internal/testutil"
 	publicworkflow "github.com/continua-ai/continua/engine/pkg/workflow"
@@ -156,8 +155,8 @@ func TestActivatorCancelCascadeWakesWaitingChild(t *testing.T) {
 		name string
 		// setup returns the run to cancel and its active child, both waiting.
 		setup func(t *testing.T, ctx context.Context) (*enginestore.Store, *Activator, uuid.UUID, uuid.UUID)
-		// childWaitsOnGrandchild: a run that waits on its own child records the cancel
-		// and keeps waiting, as it does for a cancel through the API.
+		// childWaitsOnGrandchild: the cancel ends the child's wait on its own child, so
+		// the child ends cancelled and its cascade cancels the grandchild too (#391).
 		childWaitsOnGrandchild bool
 	}{
 		{
@@ -203,6 +202,11 @@ func TestActivatorCancelCascadeWakesWaitingChild(t *testing.T) {
 			defer cancel()
 			store, activator, runID, childRunID := testCase.setup(t, ctx)
 			assertRunWaiting(t, ctx, store, childRunID)
+			var grandchildRunID uuid.UUID
+			if testCase.childWaitsOnGrandchild {
+				grandchildRunID = activeChildRunID(t, ctx, store.Pool(), childRunID)
+				assertRunWaiting(t, ctx, store, grandchildRunID)
+			}
 
 			claimed := requestCancelAndClaim(t, ctx, store, runID)
 			if err := activator.Activate(ctx, &claimed); err != nil {
@@ -212,21 +216,9 @@ func TestActivatorCancelCascadeWakesWaitingChild(t *testing.T) {
 			assertRunQueuedAndProjected(t, ctx, store, childRunID)
 
 			runReadyRuns(t, ctx, store, activator)
-			if !testCase.childWaitsOnGrandchild {
-				assertRunCancelled(t, ctx, store, childRunID)
-				return
-			}
-			assertRunWaiting(t, ctx, store, childRunID)
-			var pendingCancels, recordedCancels int
-			if err := store.Pool().QueryRow(ctx, `
-				SELECT
-				    (SELECT count(*) FROM engine.inbox WHERE run_id = $1 AND kind = 'cancel' AND status = 'pending'),
-				    (SELECT count(*) FROM engine.history WHERE run_id = $1 AND event_type = $2)
-			`, childRunID, enginehistory.EventCancelRequested).Scan(&pendingCancels, &recordedCancels); err != nil {
-				t.Fatalf("read child cancel state: %v", err)
-			}
-			if pendingCancels != 0 || recordedCancels != 1 {
-				t.Fatalf("child has %d pending and %d recorded cancels, want 0 and 1", pendingCancels, recordedCancels)
+			assertRunCancelled(t, ctx, store, childRunID)
+			if testCase.childWaitsOnGrandchild {
+				assertRunCancelled(t, ctx, store, grandchildRunID)
 			}
 		})
 	}

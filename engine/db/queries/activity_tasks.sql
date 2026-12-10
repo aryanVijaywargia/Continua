@@ -302,6 +302,20 @@ WHERE run_id = $1
   AND status IN ('queued', 'claimed')
 RETURNING *;
 
+-- name: CancelOpenActivityTask :execrows
+-- A cancel request ended the workflow's wait on this activity. The run goes on, and the
+-- task must not run again or record retries in its history.
+UPDATE engine.activity_tasks
+SET status = 'cancelled',
+    completed_at = NOW(),
+    claimed_by = NULL,
+    claimed_at = NULL,
+    lease_expires_at = NULL,
+    updated_at = NOW()
+WHERE run_id = sqlc.arg(run_id)::uuid
+  AND activity_key = sqlc.arg(activity_key)::text
+  AND status IN ('queued', 'claimed');
+
 -- name: ClearActivityTaskHistoryByRun :execrows
 UPDATE engine.activity_tasks
 SET history_id = NULL,

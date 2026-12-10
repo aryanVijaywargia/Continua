@@ -34,6 +34,7 @@ const (
 	EventTimerFired                 = "timer.fired"
 	EventSignalReceived             = "signal.received"
 	EventCancelRequested            = "cancel.requested"
+	EventWaitCancelled              = "wait.cancelled"
 	EventCustomStatusUpdated        = "custom_status.updated"
 )
 
@@ -213,6 +214,14 @@ type SignalReceivedPayload struct {
 
 type CancelRequestedPayload struct{}
 
+// WaitCancelledPayload records that a cancel request ended a workflow wait that would
+// otherwise block. Kind is a WaitKind; Key is the activity, timer, or child key, or the
+// signal name.
+type WaitCancelledPayload struct {
+	Kind string `json:"kind"`
+	Key  string `json:"key"`
+}
+
 type CustomStatusUpdatedPayload struct {
 	Status json.RawMessage `json:"status"`
 }
@@ -354,6 +363,10 @@ func EventKey(eventType string, payload any) string {
 		return value.ChangeID
 	case *WorkflowVersionMarkerPayload:
 		return value.ChangeID
+	case WaitCancelledPayload:
+		return value.Key
+	case *WaitCancelledPayload:
+		return value.Key
 	default:
 		return ""
 	}
@@ -415,6 +428,8 @@ func payloadTarget(eventType string) (any, error) {
 		return &SignalReceivedPayload{}, nil
 	case EventCancelRequested:
 		return &CancelRequestedPayload{}, nil
+	case EventWaitCancelled:
+		return &WaitCancelledPayload{}, nil
 	case EventCustomStatusUpdated:
 		return &CustomStatusUpdatedPayload{}, nil
 	default:
