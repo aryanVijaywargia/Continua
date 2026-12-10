@@ -14,6 +14,7 @@ import { ThemeProvider } from './hooks/ThemeProvider';
 import { AppShell } from './components/AppShell';
 import { OverviewPage } from './pages/OverviewPage';
 import { LandingPage } from './pages/LandingPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { shouldRetryQuery } from './api/client';
 import {
   ConsoleRoute,
@@ -48,6 +49,7 @@ export function App() {
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="/tools/engine-projections" element={<EngineProjectionRepairPage />} />
                   <Route path="/tools/engine-health" element={<EngineHealthPage />} />
+                  <Route path="*" element={<NotFoundPage />} />
                 </Route>
               </Route>
             </Routes>
