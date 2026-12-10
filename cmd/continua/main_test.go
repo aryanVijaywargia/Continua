@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -66,9 +67,10 @@ func TestRunMigrationsDownRejectsTerminatedTracesWithIdentifiers(t *testing.T) {
 	}
 }
 
-// Rollup jobs still queued at upgrade have no worker after 000024, so that migration
-// recomputes the totals of every trace whose stored totals are stale (#441, #309).
-func TestMigration24RepairsTraceTotalsLeftToTheRollupWorker(t *testing.T) {
+// Rollup jobs still queued at upgrade have no worker after 000025, so that migration
+// recomputes the totals of every trace whose stored totals are stale (#441, #309). It
+// also clears token counts outside 0..1e12 (#503), so later rollups of the trace work.
+func TestMigrations24And25RepairTraceTotalsLeftToTheRollupWorker(t *testing.T) {
 	db := newIsolatedPlatformTestDatabase(t)
 	t.Setenv("DATABASE_URL", db.databaseURL)
 	ctx := context.Background()
@@ -90,6 +92,9 @@ func TestMigration24RepairsTraceTotalsLeftToTheRollupWorker(t *testing.T) {
 		{`INSERT INTO spans (trace_id, project_id, span_id, name, start_time, prompt_tokens, completion_tokens, total_cost)
 		  VALUES ($1, $2, 'a', 'llm', NOW(), 10, 5, 600000), ($1, $2, 'b', 'llm', NOW(), 20, 10, 600000)`,
 			[]any{traceID, defaultPlatformProjectID}},
+		{`INSERT INTO spans (trace_id, project_id, span_id, name, start_time, prompt_tokens, completion_tokens, total_tokens)
+		  VALUES ($1, $2, 'bad', 'llm', NOW(), 9223372036854775807, -5, 1000000000001)`,
+			[]any{traceID, defaultPlatformProjectID}},
 		{`INSERT INTO river_job (args, kind, max_attempts, queue)
 		  VALUES (jsonb_build_object('trace_id', $1::uuid), 'trace_rollup', 25, 'rollup')`,
 			[]any{traceID}},
@@ -101,16 +106,28 @@ func TestMigration24RepairsTraceTotalsLeftToTheRollupWorker(t *testing.T) {
 
 	require.NoError(t, runMigrationsUp())
 
-	var spans, errorCount int32
-	var tokensIn, tokensOut, durationMs int64
-	var cost string
-	require.NoError(t, db.pool.QueryRow(ctx, `
-		SELECT total_spans, error_count, total_tokens_in, total_tokens_out, total_cost::text, duration_ms
-		FROM traces WHERE id = $1
-	`, traceID).Scan(&spans, &errorCount, &tokensIn, &tokensOut, &cost, &durationMs))
-	assert.Equal(t, []any{int32(2), int32(1), int64(30), int64(15), "1200000.000000", int64(3000)},
-		[]any{spans, errorCount, tokensIn, tokensOut, cost, durationMs},
-		"a cost sum past NUMERIC(12,6) fits, and a failed trace counts an error")
+	readTotals := func() []any {
+		var spans, errorCount int32
+		var tokensIn, tokensOut, durationMs int64
+		var cost string
+		require.NoError(t, db.pool.QueryRow(ctx, `
+			SELECT total_spans, error_count, total_tokens_in, total_tokens_out, total_cost::text, duration_ms
+			FROM traces WHERE id = $1
+		`, traceID).Scan(&spans, &errorCount, &tokensIn, &tokensOut, &cost, &durationMs))
+		return []any{spans, errorCount, tokensIn, tokensOut, cost, durationMs}
+	}
+	want := []any{int32(3), int32(1), int64(30), int64(15), "1200000.000000", int64(3000)}
+	assert.Equal(t, want, readTotals(),
+		"a cost sum past NUMERIC(12,6) fits, a failed trace counts an error, and bad token counts add nothing")
+
+	var promptTokens, completionTokens, totalTokens *int64
+	require.NoError(t, db.pool.QueryRow(ctx,
+		"SELECT prompt_tokens, completion_tokens, total_tokens FROM spans WHERE trace_id = $1 AND span_id = 'bad'",
+		traceID).Scan(&promptTokens, &completionTokens, &totalTokens))
+	assert.Equal(t, []*int64{nil, nil, nil}, []*int64{promptTokens, completionTokens, totalTokens})
+
+	require.NoError(t, platform.New(db.pool).RollupTrace(ctx, traceID), "the next ingest can roll up the trace")
+	assert.Equal(t, want, readTotals())
 
 	var jobs int
 	require.NoError(t, db.pool.QueryRow(ctx, "SELECT COUNT(*) FROM river_job WHERE kind = 'trace_rollup'").Scan(&jobs))

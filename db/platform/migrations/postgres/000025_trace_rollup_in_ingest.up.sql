@@ -1,13 +1,20 @@
--- Ingest now computes trace totals in its own transaction (#441), so a sum that
--- overflowed would fail the ingest. One span's cost fits NUMERIC(12,6); the sum of a
--- trace's spans need not. Widening the precision rewrites no rows.
-ALTER TABLE traces ALTER COLUMN total_cost TYPE NUMERIC;
+-- Ingest now rejects token counts outside 0..1e12 (#503, ingest.MaxTokenCount). Clear
+-- the counts older ingests stored outside that range: one span near the bigint limit
+-- would make every later rollup of its trace fail with "bigint out of range", and a
+-- negative count would lower the trace total.
+UPDATE spans
+SET
+    prompt_tokens = CASE WHEN prompt_tokens BETWEEN 0 AND 1000000000000 THEN prompt_tokens END,
+    completion_tokens = CASE WHEN completion_tokens BETWEEN 0 AND 1000000000000 THEN completion_tokens END,
+    total_tokens = CASE WHEN total_tokens BETWEEN 0 AND 1000000000000 THEN total_tokens END
+WHERE prompt_tokens NOT BETWEEN 0 AND 1000000000000
+    OR completion_tokens NOT BETWEEN 0 AND 1000000000000
+    OR total_tokens NOT BETWEEN 0 AND 1000000000000;
 
 -- Rollup jobs River had not run yet have no worker any more. Recompute the totals of
 -- every ingested trace whose stored totals disagree with its spans: that covers the
 -- queued jobs and the traces a coalesced job left stale (#309). Engine run traces keep
--- the totals the engine projector writes. A trace whose token sum does not fit a
--- bigint (#503) keeps its stored totals.
+-- the totals the engine projector writes.
 UPDATE traces
 SET
     total_spans = totals.total_spans,
@@ -39,8 +46,6 @@ FROM (
     GROUP BY t.id
 ) AS totals
 WHERE traces.id = totals.id
-    AND totals.total_tokens_in <= 9223372036854775807
-    AND totals.total_tokens_out <= 9223372036854775807
     AND (
         traces.total_spans IS DISTINCT FROM totals.total_spans
         OR traces.total_tokens_in IS DISTINCT FROM totals.total_tokens_in
