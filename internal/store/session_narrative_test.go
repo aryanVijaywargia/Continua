@@ -377,16 +377,11 @@ func createNarrativeTrace(
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, q.UpdateTraceRollups(ctx, platform.UpdateTraceRollupsParams{
-		ID:             trace.ID,
-		TotalSpans:     testutil.Int32Ptr(0),
-		TotalTokensIn:  totalTokensIn,
-		TotalTokensOut: totalTokensOut,
-		TotalCost:      testutil.PgtypeNumericFromFloat64(totalCost),
-		ErrorCount:     testutil.Int32Ptr(errorCount),
-	}))
-
-	_, err = pool.Exec(ctx, "UPDATE traces SET server_received_at = $2 WHERE id = $1", trace.ID, startedAt)
+	_, err = pool.Exec(ctx, `
+		UPDATE traces
+		SET server_received_at = $2, total_tokens_in = $3, total_tokens_out = $4, total_cost = $5, error_count = $6
+		WHERE id = $1`,
+		trace.ID, startedAt, totalTokensIn, totalTokensOut, totalCost, errorCount)
 	require.NoError(t, err)
 
 	return trace

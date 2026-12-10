@@ -5,10 +5,6 @@ LEFT JOIN sessions s ON s.id = t.session_id AND s.project_id = t.project_id
 WHERE t.id = sqlc.arg(id)
   AND (sqlc.narg(project_filter_id)::uuid IS NULL OR t.project_id = sqlc.narg(project_filter_id)::uuid);
 
--- name: GetTraceVersion :one
--- Get trace version for optimistic concurrency checks (e.g., rollup re-enqueue).
-SELECT version FROM traces WHERE id = $1;
-
 -- name: GetTraceByExternalID :one
 SELECT * FROM traces WHERE project_id = $1 AND trace_id = $2;
 
@@ -235,19 +231,3 @@ UPDATE traces
 SET status = $2, end_time = $3, updated_at = NOW(), version = version + 1
 WHERE id = $1
 RETURNING *;
-
--- name: UpdateTraceRollups :exec
-UPDATE traces
-SET
-    total_spans = $2,
-    total_tokens_in = $3,
-    total_tokens_out = $4,
-    total_cost = $5,
-    error_count = $6,
-    duration_ms = CASE
-        WHEN end_time IS NOT NULL AND start_time IS NOT NULL
-        THEN EXTRACT(EPOCH FROM (end_time - start_time)) * 1000
-        ELSE duration_ms
-    END,
-    updated_at = NOW()
-WHERE id = $1;

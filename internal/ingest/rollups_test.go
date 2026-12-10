@@ -3,6 +3,7 @@ package ingest_test
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,254 +17,250 @@ import (
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-// =============================================================================
-// Trace Rollup Computation Tests
-// =============================================================================
-// Tests for enable-e2e-usability/specs/trace-rollups/spec.md
+// traceTotals is the rollup state of one trace row.
+type traceTotals struct {
+	Spans      int32
+	Errors     int32
+	TokensIn   int64
+	TokensOut  int64
+	Cost       float64
+	DurationMs int64
+}
 
-func TestRollups_TokenAggregation(t *testing.T) {
-	// Scenario: Token aggregation
-	// WHEN trace has spans with prompt_tokens/completion_tokens values
-	// THEN trace total_tokens_in/out equals sums of directional token values
+func readTraceTotals(t *testing.T, q *platform.Queries, projectID uuid.UUID, traceID string) traceTotals {
+	t.Helper()
 
+	trace, err := q.GetTraceByExternalID(context.Background(), platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
+	require.NoError(t, err)
+	require.NotNil(t, trace.TotalSpans)
+	require.NotNil(t, trace.ErrorCount)
+	cost, err := trace.TotalCost.Float64Value()
+	require.NoError(t, err)
+	var durationMs int64
+	if trace.DurationMs != nil {
+		durationMs = *trace.DurationMs
+	}
+	return traceTotals{
+		Spans:      *trace.TotalSpans,
+		Errors:     *trace.ErrorCount,
+		TokensIn:   trace.TotalTokensIn,
+		TokensOut:  trace.TotalTokensOut,
+		Cost:       cost.Float64,
+		DurationMs: durationMs,
+	}
+}
+
+// Trace totals used to come from a River job that ran after the ingest commit, so a
+// trace could show stale totals indefinitely (#309). Ingest now writes them in its own
+// transaction: they are current the moment Ingest returns, with no worker (#441).
+func TestIngest_TraceTotalsAreCurrentWhenIngestReturns(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	s := store.New(pool)
-	q := s.Queries()
+	svc := newTestService(s)
+	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
+	traceID := "trace-" + uuid.NewString()[:8]
+	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	traceID := "trace-" + uuid.New().String()[:8]
-
-	// Create trace
-	trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-		Name:      testutil.StrPtr("Token Test Trace"),
-	})
-	require.NoError(t, err)
-
-	// Create spans with split token values
-	type tokenPair struct{ in, out int64 }
-	tokenCounts := []tokenPair{{50, 50}, {100, 100}, {75, 75}}
-	for i, tp := range tokenCounts {
-		in, out := tp.in, tp.out
-		_, err := q.UpsertSpan(ctx, platform.UpsertSpanParams{
-			ProjectID:        projectID,
-			TraceID:          trace.ID,
-			SpanID:           "span-" + string(rune('A'+i)),
-			Name:             "LLM Call",
-			PromptTokens:     &in,
-			CompletionTokens: &out,
-		})
-		require.NoError(t, err)
+	span := func(spanID, status string, from, to time.Duration, in, out int64, cost float64) ingest.SpanInput {
+		span := ingest.SpanInput{TraceID: traceID, SpanID: spanID, Name: "llm", Status: &status, StartTime: start.Add(from)}
+		if status != "running" {
+			span.EndTime = testutil.Ptr(start.Add(to))
+			span.PromptTokens, span.CompletionTokens, span.TotalCost = &in, &out, &cost
+		}
+		return span
+	}
+	traceRecord := func(end time.Duration) []ingest.TraceInput {
+		return []ingest.TraceInput{{TraceID: traceID, StartTime: &start, EndTime: testutil.Ptr(start.Add(end))}}
 	}
 
-	// Compute rollups via store
-	err = s.ComputeAndUpdateTraceRollups(ctx, trace.ID)
-	require.NoError(t, err)
-
-	// Verify aggregation
-	updatedTrace, err := q.GetTrace(ctx, platform.GetTraceParams{ID: trace.ID, ProjectFilterID: testutil.PgtypeUUID(projectID)})
-	require.NoError(t, err)
-
-	assert.Equal(t, int64(225), updatedTrace.Trace.TotalTokensIn, "total_tokens_in should equal sum of prompt_tokens")
-	assert.Equal(t, int64(225), updatedTrace.Trace.TotalTokensOut, "total_tokens_out should equal sum of completion_tokens")
-}
-
-func TestRollups_CostAggregation(t *testing.T) {
-	// Scenario: Cost aggregation
-	// WHEN trace has spans with total_cost values
-	// THEN trace total_cost equals sum of span values
-
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	traceID := "trace-" + uuid.New().String()[:8]
-
-	trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-		Name:      testutil.StrPtr("Cost Test Trace"),
-	})
-	require.NoError(t, err)
-
-	// Create spans with cost values
-	costs := []float64{0.01, 0.02, 0.005}
-	for i, cost := range costs {
-		_, err := q.UpsertSpan(ctx, platform.UpsertSpanParams{
-			ProjectID: projectID,
-			TraceID:   trace.ID,
-			SpanID:    "span-" + string(rune('A'+i)),
-			Name:      "LLM Call",
-			TotalCost: testutil.PgtypeNumericFromFloat64(cost),
-		})
-		require.NoError(t, err)
+	steps := []struct {
+		name string
+		req  ingest.IngestRequest
+		want traceTotals
+	}{
+		{
+			name: "trace record with a running span",
+			req:  ingest.IngestRequest{Traces: traceRecord(2 * time.Second), Spans: []ingest.SpanInput{span("a", "running", time.Second, 0, 0, 0, 0)}},
+			want: traceTotals{Spans: 1, DurationMs: 2000},
+		},
+		{
+			name: "span a ends with tokens and cost",
+			req:  ingest.IngestRequest{Spans: []ingest.SpanInput{span("a", "completed", time.Second, 2*time.Second, 10, 5, 0.01)}},
+			want: traceTotals{Spans: 1, TokensIn: 10, TokensOut: 5, Cost: 0.01, DurationMs: 2000},
+		},
+		{
+			name: "late failed span that started first",
+			req:  ingest.IngestRequest{Spans: []ingest.SpanInput{span("b", "failed", 0, 4*time.Second, 20, 10, 0.02)}},
+			want: traceTotals{Spans: 2, Errors: 1, TokensIn: 30, TokensOut: 15, Cost: 0.03, DurationMs: 2000},
+		},
+		{
+			name: "late trace record extends the end",
+			req:  ingest.IngestRequest{Traces: traceRecord(5 * time.Second)},
+			want: traceTotals{Spans: 2, Errors: 1, TokensIn: 30, TokensOut: 15, Cost: 0.03, DurationMs: 5000},
+		},
+		{
+			name: "stale start record of span a",
+			req:  ingest.IngestRequest{Spans: []ingest.SpanInput{span("a", "running", time.Second, 0, 0, 0, 0)}},
+			want: traceTotals{Spans: 2, Errors: 1, TokensIn: 30, TokensOut: 15, Cost: 0.03, DurationMs: 5000},
+		},
+		{
+			name: "both spans resent under a new batch key",
+			req: ingest.IngestRequest{Spans: []ingest.SpanInput{
+				span("a", "completed", time.Second, 2*time.Second, 10, 5, 0.01),
+				span("b", "failed", 0, 4*time.Second, 20, 10, 0.02),
+			}},
+			want: traceTotals{Spans: 2, Errors: 1, TokensIn: 30, TokensOut: 15, Cost: 0.03, DurationMs: 5000},
+		},
 	}
 
-	err = s.ComputeAndUpdateTraceRollups(ctx, trace.ID)
-	require.NoError(t, err)
-
-	updatedTrace, err := q.GetTrace(ctx, platform.GetTraceParams{ID: trace.ID, ProjectFilterID: testutil.PgtypeUUID(projectID)})
-	require.NoError(t, err)
-
-	// Note: TotalCost is pgtype.Numeric, compare validity instead of exact value
-	assert.True(t, updatedTrace.Trace.TotalCost.Valid, "total_cost should be set")
-}
-
-func TestRollups_SpanCount(t *testing.T) {
-	// Scenario: Span count
-	// WHEN trace has N spans
-	// THEN trace total_spans equals N
-
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	traceID := "trace-" + uuid.New().String()[:8]
-
-	trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-		Name:      testutil.StrPtr("Span Count Test"),
-	})
-	require.NoError(t, err)
-
-	// Create 5 spans
-	for i := 0; i < 5; i++ {
-		_, err := q.UpsertSpan(ctx, platform.UpsertSpanParams{
-			ProjectID: projectID,
-			TraceID:   trace.ID,
-			SpanID:    "span-" + string(rune('A'+i)),
-			Name:      "Operation",
-		})
-		require.NoError(t, err)
+	for i, step := range steps {
+		req := step.req
+		req.BatchKey = fmt.Sprintf("%s-%d", traceID, i)
+		resp, err := svc.Ingest(ctx, projectID, &req)
+		require.NoError(t, err, step.name)
+		require.Equal(t, string(ingest.IngestStatusOK), resp.Status, step.name)
+		assert.Equal(t, step.want, readTraceTotals(t, s.Queries(), projectID, traceID), step.name)
 	}
 
-	err = s.ComputeAndUpdateTraceRollups(ctx, trace.ID)
+	resent := steps[2].req
+	resent.BatchKey = traceID + "-2"
+	resp, err := svc.Ingest(ctx, projectID, &resent)
 	require.NoError(t, err)
-
-	updatedTrace, err := q.GetTrace(ctx, platform.GetTraceParams{ID: trace.ID, ProjectFilterID: testutil.PgtypeUUID(projectID)})
-	require.NoError(t, err)
-
-	require.NotNil(t, updatedTrace.Trace.TotalSpans)
-	assert.Equal(t, int32(5), *updatedTrace.Trace.TotalSpans, "total_spans should be 5")
+	assert.Equal(t, string(ingest.IngestStatusDuplicate), resp.Status)
+	assert.Equal(t, steps[len(steps)-1].want, readTraceTotals(t, s.Queries(), projectID, traceID), "a resent batch key changes nothing")
 }
 
-func TestRollups_ErrorCounting(t *testing.T) {
-	// Scenario: Error counting
-	// WHEN trace has spans with status "failed" or "error"
-	// THEN trace error_count equals count of failed spans
-
+// One span's cost fits spans.total_cost, a NUMERIC(12,6), but the sum of a trace's spans
+// need not. The rollup runs in the ingest transaction, so an overflow there would fail
+// the whole batch.
+func TestIngest_TraceCostSumCanPassOneSpansLimit(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	s := store.New(pool)
-	q := s.Queries()
+	svc := newTestService(s)
+	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
+	traceID := "trace-" + uuid.NewString()[:8]
+	cost := 600000.0
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	traceID := "trace-" + uuid.New().String()[:8]
-
-	trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-		Name:      testutil.StrPtr("Error Count Test"),
+	_, err := svc.Ingest(ctx, projectID, &ingest.IngestRequest{
+		BatchKey: traceID,
+		Traces:   []ingest.TraceInput{{TraceID: traceID}},
+		Spans: []ingest.SpanInput{
+			{TraceID: traceID, SpanID: "a", Name: "llm", StartTime: time.Now().UTC(), TotalCost: &cost},
+			{TraceID: traceID, SpanID: "b", Name: "llm", StartTime: time.Now().UTC(), TotalCost: &cost},
+		},
 	})
 	require.NoError(t, err)
 
-	// Create spans - 2 completed, 3 failed
-	statuses := []string{"completed", "failed", "completed", "error", "failed"}
-	for i, status := range statuses {
-		_, err := q.UpsertSpan(ctx, platform.UpsertSpanParams{
-			ProjectID: projectID,
-			TraceID:   trace.ID,
-			SpanID:    "span-" + string(rune('A'+i)),
-			Name:      "Operation",
-			Status:    status,
-		})
-		require.NoError(t, err)
+	assert.Equal(t, 2*cost, readTraceTotals(t, s.Queries(), projectID, traceID).Cost)
+}
+
+// A failed trace counts at least one error even when none of its spans failed, so
+// error_count agrees with the trace status (#376).
+func TestIngest_FailedTraceCountsAnError(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	svc := newTestService(s)
+	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
+
+	tests := []struct {
+		name         string
+		traceStatus  string
+		spanStatuses []string
+		want         int32
+	}{
+		{"failed trace without a failed span", "failed", []string{"completed"}, 1},
+		{"failed trace without spans", "failed", nil, 1},
+		{"failed trace with two failed spans", "failed", []string{"failed", "failed"}, 2},
+		{"completed trace with an error span", "completed", []string{"completed", "failed"}, 1},
+		{"completed trace without a failed span", "completed", []string{"completed"}, 0},
 	}
 
-	err = s.ComputeAndUpdateTraceRollups(ctx, trace.ID)
-	require.NoError(t, err)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			traceID := "trace-" + uuid.NewString()[:8]
+			req := ingest.IngestRequest{
+				BatchKey: traceID,
+				Traces:   []ingest.TraceInput{{TraceID: traceID, Status: &tc.traceStatus}},
+			}
+			for i, status := range tc.spanStatuses {
+				req.Spans = append(req.Spans, ingest.SpanInput{
+					TraceID: traceID, SpanID: fmt.Sprintf("span-%d", i), Name: "op", Status: &status, StartTime: time.Now().UTC(),
+				})
+			}
+			_, err := svc.Ingest(ctx, projectID, &req)
+			require.NoError(t, err)
 
-	updatedTrace, err := q.GetTrace(ctx, platform.GetTraceParams{ID: trace.ID, ProjectFilterID: testutil.PgtypeUUID(projectID)})
-	require.NoError(t, err)
-
-	// 3 failed/error spans
-	require.NotNil(t, updatedTrace.Trace.ErrorCount)
-	assert.Equal(t, int32(3), *updatedTrace.Trace.ErrorCount, "error_count should be 3")
+			assert.Equal(t, tc.want, readTraceTotals(t, s.Queries(), projectID, traceID).Errors)
+		})
+	}
 }
 
-func TestRollups_DurationComputation(t *testing.T) {
-	// Scenario: Duration computation
-	// WHEN trace has start_time and end_time set
-	// THEN trace duration_ms is computed from timestamps
-
+// The #309 repro: quick ingests into one trace, back to back or at once, left the totals
+// at an early value until some later ingest touched the trace again.
+func TestIngest_QuickIngestsIntoOneTraceKeepEveryTotal(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	s := store.New(pool)
-	q := s.Queries()
+	svc := newTestService(s)
+	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
+	tokens := func(n int64) *int64 { return &n }
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	traceID := "trace-" + uuid.New().String()[:8]
+	t.Run("sequential", func(t *testing.T) {
+		traceID := "trace-" + uuid.NewString()[:8]
+		for i, status := range []string{"completed", "failed", "completed"} {
+			req := ingest.IngestRequest{
+				BatchKey: fmt.Sprintf("%s-%d", traceID, i),
+				Spans: []ingest.SpanInput{{
+					TraceID: traceID, SpanID: fmt.Sprintf("span-%d", i), Name: "llm", Status: &status,
+					StartTime: time.Now().UTC(), PromptTokens: tokens(10),
+				}},
+			}
+			if i == 0 {
+				req.Traces = []ingest.TraceInput{{TraceID: traceID}}
+			}
+			_, err := svc.Ingest(ctx, projectID, &req)
+			require.NoError(t, err)
+		}
 
-	startTime := time.Now().Add(-5 * time.Second)
-	endTime := time.Now()
-
-	trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-		Name:      testutil.StrPtr("Duration Test"),
-		StartTime: testutil.PgtypeTimestamptz(startTime),
-		EndTime:   testutil.PgtypeTimestamptz(endTime),
+		assert.Equal(t, traceTotals{Spans: 3, Errors: 1, TokensIn: 30}, readTraceTotals(t, s.Queries(), projectID, traceID))
 	})
-	require.NoError(t, err)
 
-	err = s.ComputeAndUpdateTraceRollups(ctx, trace.ID)
-	require.NoError(t, err)
+	t.Run("concurrent batches across shared traces", func(t *testing.T) {
+		const batches, traces = 40, 5
+		traceIDs := make([]string, traces)
+		seed := ingest.IngestRequest{BatchKey: "seed-" + uuid.NewString()}
+		for i := range traceIDs {
+			traceIDs[i] = "trace-" + uuid.NewString()[:8]
+			seed.Traces = append(seed.Traces, ingest.TraceInput{TraceID: traceIDs[i]})
+		}
+		_, err := svc.Ingest(ctx, projectID, &seed)
+		require.NoError(t, err)
 
-	updatedTrace, err := q.GetTrace(ctx, platform.GetTraceParams{ID: trace.ID, ProjectFilterID: testutil.PgtypeUUID(projectID)})
-	require.NoError(t, err)
+		var wg sync.WaitGroup
+		for b := range batches {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				req := ingest.IngestRequest{BatchKey: fmt.Sprintf("concurrent-%s-%d", traceIDs[0], b)}
+				for _, traceID := range traceIDs {
+					req.Spans = append(req.Spans, ingest.SpanInput{
+						TraceID: traceID, SpanID: fmt.Sprintf("span-%d", b), Name: "llm",
+						StartTime: time.Now().UTC(), PromptTokens: tokens(1), CompletionTokens: tokens(2),
+					})
+				}
+				_, err := svc.Ingest(ctx, projectID, &req)
+				assert.NoError(t, err)
+			}()
+		}
+		wg.Wait()
 
-	// Duration should be approximately 5000ms
-	require.NotNil(t, updatedTrace.Trace.DurationMs)
-	assert.InDelta(t, 5000, *updatedTrace.Trace.DurationMs, 100, "duration should be ~5000ms")
-}
-
-func TestRollups_FailureNonBlocking(t *testing.T) {
-	// Scenario: Rollup failure non-blocking
-	// WHEN rollup computation fails
-	// THEN warning is logged
-	// AND ingest transaction is NOT aborted
-	// AND trace data is still persisted
-
-	// This test verifies that rollup errors don't bubble up
-	// The trace should exist even if rollups fail
-
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	traceID := "trace-" + uuid.New().String()[:8]
-
-	// Create trace
-	trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-		Name:      testutil.StrPtr("Rollup Failure Test"),
+		for _, traceID := range traceIDs {
+			assert.Equal(t, traceTotals{Spans: batches, TokensIn: batches, TokensOut: 2 * batches}, readTraceTotals(t, s.Queries(), projectID, traceID), traceID)
+		}
 	})
-	require.NoError(t, err)
-
-	// Trace should exist regardless of rollup computation
-	fetchedTrace, err := q.GetTrace(ctx, platform.GetTraceParams{ID: trace.ID, ProjectFilterID: testutil.PgtypeUUID(projectID)})
-	require.NoError(t, err)
-	assert.Equal(t, traceID, fetchedTrace.Trace.TraceID)
 }
 
 // =============================================================================
@@ -453,54 +450,4 @@ func TestIngest_DuplicateEventIgnored(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Len(t, events, 2)
-}
-
-// A trace that failed counts at least one error even when none of its spans failed,
-// so error_count agrees with the trace status (#376).
-func TestRollups_FailedTraceCountsAnError(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	q := s.Queries()
-	projectID := testutil.CreateTestProject(t, ctx, q)
-
-	tests := []struct {
-		name         string
-		traceStatus  string
-		spanStatuses []string
-		want         int32
-	}{
-		{"failed trace without a failed span", "failed", []string{"completed"}, 1},
-		{"failed trace without spans", "failed", nil, 1},
-		{"failed trace with two failed spans", "failed", []string{"failed", "failed"}, 2},
-		{"completed trace without a failed span", "completed", []string{"completed"}, 0},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-				ProjectID: projectID,
-				TraceID:   "trace-" + uuid.NewString()[:8],
-				Status:    tc.traceStatus,
-			})
-			require.NoError(t, err)
-			for i, status := range tc.spanStatuses {
-				_, err := q.UpsertSpan(ctx, platform.UpsertSpanParams{
-					ProjectID: projectID,
-					TraceID:   trace.ID,
-					SpanID:    fmt.Sprintf("span-%d", i),
-					Name:      "op",
-					Status:    status,
-				})
-				require.NoError(t, err)
-			}
-
-			require.NoError(t, s.ComputeAndUpdateTraceRollups(ctx, trace.ID))
-
-			updated, err := q.GetTrace(ctx, platform.GetTraceParams{ID: trace.ID, ProjectFilterID: testutil.PgtypeUUID(projectID)})
-			require.NoError(t, err)
-			require.NotNil(t, updated.Trace.ErrorCount)
-			assert.Equal(t, tc.want, *updated.Trace.ErrorCount)
-		})
-	}
 }

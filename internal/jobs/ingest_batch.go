@@ -26,7 +26,6 @@ type IngestBatchWorker struct {
 	river.WorkerDefaults[IngestBatchArgs]
 	store     *store.Store
 	processor *ingest.Processor
-	client    *river.Client[pgx.Tx]
 }
 
 // Timeout bounds async batch processing.
@@ -60,10 +59,6 @@ func (w *IngestBatchWorker) Work(ctx context.Context, job *river.Job[IngestBatch
 	result, err := w.processor.ProcessBatch(ctx, tx, batch.ProjectID, req)
 	if err != nil {
 		return w.handleProcessingError(ctx, &batch, startedAt, err)
-	}
-
-	if err := enqueueRollupsInTx(ctx, w.client, tx.Tx(), result.TraceIDs); err != nil {
-		return w.retryBatch(ctx, &batch, startedAt, classifyRetryableError(err), err.Error(), err)
 	}
 
 	if err := tx.MarkBatchCompleted(ctx, platform.MarkBatchCompletedParams{
@@ -295,15 +290,6 @@ func (w *IngestBatchWorker) retryBatch(
 		"error_code", errorCode,
 	)
 	return err
-}
-
-func enqueueRollupsInTx(ctx context.Context, client *river.Client[pgx.Tx], tx pgx.Tx, traceIDs []uuid.UUID) error {
-	for _, traceID := range traceIDs {
-		if _, err := EnqueueRollupInTx(ctx, client, tx, traceID); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func classifyRetryableError(err error) string {

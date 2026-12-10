@@ -25,7 +25,6 @@ The server reads configuration from environment variables (see
 | `INGEST_DEPENDENCY_RETRY_WINDOW` | `15m` | Retry window for async ingest dependency resolution |
 | `INGEST_FAILED_PAYLOAD_RETENTION` | `7d` | How long to retain failed async ingest payloads |
 | `RIVER_QUEUE_INGEST_WORKERS` | `4` | Ingest batch queue concurrency |
-| `RIVER_QUEUE_ROLLUP_WORKERS` | `10` | Rollup job concurrency |
 | `RIVER_QUEUE_MAINTENANCE_WORKERS` | `1` | Cleanup / maintenance job concurrency |
 | `RIVER_QUEUE_DEFAULT_WORKERS` | `1` | Catch-all queue concurrency |
 | `RIVER_FETCH_COOLDOWN` | `2ms` | Minimum gap between job fetches per queue, from `1ms` to `1s`. A queue drains at most workers ÷ cooldown jobs/s |
@@ -99,14 +98,15 @@ River workers run **inside** the platform server process. There is no separate w
 binary to deploy today. The implemented queues are:
 
 - **ingest**: processes accepted async batches
-- **rollups**: recomputes trace-level aggregates (status, duration, cost, token counts)
 - **cleanup**: deletes processed async payload blobs after retention
+
+Trace totals (span and error counts, duration, cost, token counts) need no queue: ingest
+writes them in the same transaction as the spans.
 
 Each queue fetches at most its worker count of jobs per fetch, and fetches at most once
 per `RIVER_FETCH_COOLDOWN`. Its ceiling is therefore workers ÷ cooldown: with the defaults,
-2,000 ingest batches/s and 5,000 rollups/s. Below that ceiling, job cost and Postgres set the
-rate. On an Apple-silicon laptop the defaults drained 700 to 900 five-span async batches/s and
-4,000 to 4,600 rollups/s. Raising the cooldown lowers the ceiling; an idle queue fetches only on an
+2,000 ingest batches/s. Below that ceiling, job cost and Postgres set the rate. On an
+Apple-silicon laptop the defaults drained 700 to 900 five-span async batches/s. Raising the cooldown lowers the ceiling; an idle queue fetches only on an
 insert notification or its 1-second poll, whatever the cooldown.
 
 `RIVER_FETCH_COOLDOWN` accepts 1ms to 1s. River rejects a value below 1ms or above its

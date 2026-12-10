@@ -131,8 +131,8 @@ Two River workers cooperate on the async path:
 
 - **Ingest batch worker** (`internal/jobs`): reads accepted batches, validates, writes
   traces/spans/events through the shared write path in `internal/ingest/processor.go`.
-- **Trace rollup worker**: recomputes trace-level aggregate fields (status, duration,
-  cost, token counts) after spans land.
+  That write path also recomputes the trace totals (span and error counts, duration,
+  cost, token counts) in the same transaction, for sync and async ingest alike.
 - **Cleanup worker**: deletes processed `ingest_batch_payloads` blobs after retention.
 
 ## Choosing a mode

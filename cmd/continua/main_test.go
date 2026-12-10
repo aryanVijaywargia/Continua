@@ -66,6 +66,57 @@ func TestRunMigrationsDownRejectsTerminatedTracesWithIdentifiers(t *testing.T) {
 	}
 }
 
+// Rollup jobs still queued at upgrade have no worker after 000024, so that migration
+// recomputes the totals of every trace whose stored totals are stale (#441, #309).
+func TestMigration24RepairsTraceTotalsLeftToTheRollupWorker(t *testing.T) {
+	db := newIsolatedPlatformTestDatabase(t)
+	t.Setenv("DATABASE_URL", db.databaseURL)
+	ctx := context.Background()
+
+	var version int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT version FROM schema_migrations").Scan(&version))
+	require.NoError(t, runMigrationsDown(version-23))
+
+	traceID := uuid.New()
+	seed := []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO projects (id, name, api_key_hash) VALUES ($1, 'rollup repair', 'test-api-key-hash')`,
+			[]any{defaultPlatformProjectID}},
+		{`INSERT INTO traces (id, project_id, trace_id, status, start_time, end_time, total_spans)
+		  VALUES ($1, $2, 'stale', 'failed', '2026-01-01 00:00:00Z', '2026-01-01 00:00:03Z', 1)`,
+			[]any{traceID, defaultPlatformProjectID}},
+		{`INSERT INTO spans (trace_id, project_id, span_id, name, start_time, prompt_tokens, completion_tokens, total_cost)
+		  VALUES ($1, $2, 'a', 'llm', NOW(), 10, 5, 600000), ($1, $2, 'b', 'llm', NOW(), 20, 10, 600000)`,
+			[]any{traceID, defaultPlatformProjectID}},
+		{`INSERT INTO river_job (args, kind, max_attempts, queue)
+		  VALUES (jsonb_build_object('trace_id', $1::uuid), 'trace_rollup', 25, 'rollup')`,
+			[]any{traceID}},
+	}
+	for _, stmt := range seed {
+		_, err := db.pool.Exec(ctx, stmt.sql, stmt.args...)
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, runMigrationsUp())
+
+	var spans, errorCount int32
+	var tokensIn, tokensOut, durationMs int64
+	var cost string
+	require.NoError(t, db.pool.QueryRow(ctx, `
+		SELECT total_spans, error_count, total_tokens_in, total_tokens_out, total_cost::text, duration_ms
+		FROM traces WHERE id = $1
+	`, traceID).Scan(&spans, &errorCount, &tokensIn, &tokensOut, &cost, &durationMs))
+	assert.Equal(t, []any{int32(2), int32(1), int64(30), int64(15), "1200000.000000", int64(3000)},
+		[]any{spans, errorCount, tokensIn, tokensOut, cost, durationMs},
+		"a cost sum past NUMERIC(12,6) fits, and a failed trace counts an error")
+
+	var jobs int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT COUNT(*) FROM river_job WHERE kind = 'trace_rollup'").Scan(&jobs))
+	assert.Zero(t, jobs)
+}
+
 func TestNewServerApp_RejectsInvalidRetentionConfiguration(t *testing.T) {
 	testCases := []struct {
 		name    string
