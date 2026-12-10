@@ -98,6 +98,8 @@ bin/continua-engine migrate down 1
 # durable runtime with the built-in dark-launch demo definitions only
 bin/continua-engine serve                                   # run workflow + activity + maintenance + projector workers
 bin/continua-engine start  --instance-key <k> --definition <name> --version <v> --request-key <r> [--input <json>]
+
+# control and read any instance in ENGINE_PROJECT_ID (default: the demo project)
 bin/continua-engine signal --instance-key <k> --signal-name <s> [--payload <json>]
 bin/continua-engine cancel --instance-key <k>
 bin/continua-engine inspect --instance-key <k>              # dump instance state + history as JSON
@@ -108,8 +110,10 @@ Database config is env-only:
 - `ENGINE_DATABASE_URL` overrides `DATABASE_URL`
 - `DATABASE_URL` is the fallback when no engine-specific URL is set
 - `ENGINE_PROJECT_ID` scopes `serve` (and any worker that uses `runtime.OptionsFromEnv`) to an existing platform project; startup fails if
-  that project row is missing. The dark-launch `start` command bootstraps only its local
-  demo project row for CLI demo runs.
+  that project row is missing. `signal`, `cancel`, and `inspect` look up the instance key in
+  `ENGINE_PROJECT_ID`, or in the demo project `00000000-0000-0000-0000-000000000001` when it is
+  not set. The dark-launch `start` command always uses the demo project and bootstraps only its
+  local demo project row for CLI demo runs.
 
 ## Schema Overview
 
