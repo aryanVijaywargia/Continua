@@ -213,12 +213,14 @@ export function AppShell() {
       {
         pathname: location.pathname,
         search: `?${nextParams.toString()}`,
+        hash: location.hash,
       },
       { replace: true }
     );
   }, [
     currentProjectId,
     isPublicDemo,
+    location.hash,
     location.pathname,
     location.search,
     navigate,
