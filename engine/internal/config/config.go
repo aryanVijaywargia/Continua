@@ -37,6 +37,7 @@ const (
 
 const (
 	defaultProjectorBatchSize         = int32(1000)
+	defaultActivityConcurrency        = int32(5)
 	defaultMaxChildDepth              = int32(32)
 	defaultMaxContinuationFollowDepth = int32(32)
 )
@@ -81,6 +82,7 @@ type RuntimeConfig struct {
 	RetentionDedupeGrace       time.Duration
 	RetentionBatchSize         int32
 	ProjectorBatchSize         int32
+	ActivityConcurrency        int32
 	MaxChildDepth              int32
 	MaxContinuationFollowDepth int32
 	ProjectIDFilter            *uuid.UUID
@@ -114,6 +116,7 @@ func Defaults(databaseURL string) *Config {
 			RetentionDedupeGrace:       defaultRetentionDedupe,
 			RetentionBatchSize:         defaultRetentionBatch,
 			ProjectorBatchSize:         defaultProjectorBatchSize,
+			ActivityConcurrency:        defaultActivityConcurrency,
 			MaxChildDepth:              defaultMaxChildDepth,
 			MaxContinuationFollowDepth: defaultMaxContinuationFollowDepth,
 		},
@@ -312,6 +315,13 @@ func loadLimitConfig(rt *RuntimeConfig) error {
 	if projectorBatchSize < 1 {
 		return errors.New("ENGINE_PROJECTOR_BATCH_SIZE must be at least 1")
 	}
+	activityConcurrency, err := int32FromEnv("ENGINE_ACTIVITY_CONCURRENCY", rt.ActivityConcurrency)
+	if err != nil {
+		return err
+	}
+	if activityConcurrency < 1 {
+		return errors.New("ENGINE_ACTIVITY_CONCURRENCY must be at least 1")
+	}
 	maxChildDepth, err := int32FromEnv("ENGINE_MAX_CHILD_DEPTH", rt.MaxChildDepth)
 	if err != nil {
 		return err
@@ -331,6 +341,7 @@ func loadLimitConfig(rt *RuntimeConfig) error {
 	rt.RetentionDedupeGrace = retentionDedupeGrace
 	rt.RetentionBatchSize = retentionBatchSize
 	rt.ProjectorBatchSize = projectorBatchSize
+	rt.ActivityConcurrency = activityConcurrency
 	rt.MaxChildDepth = maxChildDepth
 	rt.MaxContinuationFollowDepth = maxContinuationFollowDepth
 	return nil

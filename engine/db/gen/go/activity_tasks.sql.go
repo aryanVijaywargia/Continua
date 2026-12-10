@@ -23,7 +23,7 @@ SET status = 'cancelled',
     updated_at = NOW()
 WHERE run_id = $1
   AND status IN ('queued', 'claimed')
-RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
 func (q *Queries) CancelOpenActivityTasksByRun(ctx context.Context, runID uuid.UUID) ([]EngineActivityTask, error) {
@@ -62,6 +62,7 @@ func (q *Queries) CancelOpenActivityTasksByRun(ctx context.Context, runID uuid.U
 			&i.BackoffMultiplier,
 			&i.ExecutionTarget,
 			&i.LeaseDurationMs,
+			&i.StartToCloseTimeoutMs,
 		); err != nil {
 			return nil, err
 		}
@@ -92,7 +93,7 @@ WHERE id = (
     LIMIT 1
     FOR UPDATE SKIP LOCKED
 )
-RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
 type ClaimNextActivityTaskParams struct {
@@ -130,6 +131,7 @@ func (q *Queries) ClaimNextActivityTask(ctx context.Context, arg ClaimNextActivi
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
@@ -154,7 +156,7 @@ WHERE id = (
     LIMIT 1
     FOR UPDATE SKIP LOCKED
 )
-RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
 type ClaimNextActivityTaskByProjectParams struct {
@@ -193,6 +195,7 @@ func (q *Queries) ClaimNextActivityTaskByProject(ctx context.Context, arg ClaimN
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
@@ -220,7 +223,7 @@ SET status = 'claimed',
     updated_at = NOW()
 FROM candidates
 WHERE task.id = candidates.id
-RETURNING task.id, task.project_id, task.instance_id, task.run_id, task.history_id, task.activity_key, task.activity_type, task.input, task.output, task.status, task.available_at, task.attempt_count, task.claimed_by, task.claimed_at, task.lease_expires_at, task.last_error_code, task.last_error_message, task.completed_at, task.created_at, task.updated_at, task.max_attempts, task.initial_backoff_ms, task.max_backoff_ms, task.backoff_multiplier, task.execution_target, task.lease_duration_ms
+RETURNING task.id, task.project_id, task.instance_id, task.run_id, task.history_id, task.activity_key, task.activity_type, task.input, task.output, task.status, task.available_at, task.attempt_count, task.claimed_by, task.claimed_at, task.lease_expires_at, task.last_error_code, task.last_error_message, task.completed_at, task.created_at, task.updated_at, task.max_attempts, task.initial_backoff_ms, task.max_backoff_ms, task.backoff_multiplier, task.execution_target, task.lease_duration_ms, task.start_to_close_timeout_ms
 `
 
 type ClaimRemoteActivityTasksParams struct {
@@ -273,6 +276,7 @@ func (q *Queries) ClaimRemoteActivityTasks(ctx context.Context, arg ClaimRemoteA
 			&i.BackoffMultiplier,
 			&i.ExecutionTarget,
 			&i.LeaseDurationMs,
+			&i.StartToCloseTimeoutMs,
 		); err != nil {
 			return nil, err
 		}
@@ -312,7 +316,7 @@ SET status = 'completed',
 WHERE id = $1
   AND status = 'claimed'
   AND claimed_by = $2
-RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
 type CompleteActivityTaskParams struct {
@@ -351,6 +355,7 @@ func (q *Queries) CompleteActivityTask(ctx context.Context, arg CompleteActivity
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
@@ -371,7 +376,7 @@ WHERE id = $2
   AND claimed_by = $4
   AND lease_expires_at IS NOT NULL
   AND lease_expires_at > NOW() - ($5::bigint * INTERVAL '1 millisecond')
-RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
 type CompleteRemoteActivityTaskParams struct {
@@ -419,6 +424,7 @@ func (q *Queries) CompleteRemoteActivityTask(ctx context.Context, arg CompleteRe
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
@@ -451,26 +457,28 @@ INSERT INTO engine.activity_tasks (
     max_attempts,
     initial_backoff_ms,
     max_backoff_ms,
-    backoff_multiplier
+    backoff_multiplier,
+    start_to_close_timeout_ms
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
 type CreateActivityTaskParams struct {
-	ProjectID         uuid.UUID `json:"project_id"`
-	InstanceID        uuid.UUID `json:"instance_id"`
-	RunID             uuid.UUID `json:"run_id"`
-	HistoryID         *int64    `json:"history_id"`
-	ActivityKey       string    `json:"activity_key"`
-	ActivityType      string    `json:"activity_type"`
-	Input             []byte    `json:"input"`
-	AvailableAt       time.Time `json:"available_at"`
-	ExecutionTarget   string    `json:"execution_target"`
-	MaxAttempts       int32     `json:"max_attempts"`
-	InitialBackoffMs  *int64    `json:"initial_backoff_ms"`
-	MaxBackoffMs      *int64    `json:"max_backoff_ms"`
-	BackoffMultiplier *float64  `json:"backoff_multiplier"`
+	ProjectID             uuid.UUID `json:"project_id"`
+	InstanceID            uuid.UUID `json:"instance_id"`
+	RunID                 uuid.UUID `json:"run_id"`
+	HistoryID             *int64    `json:"history_id"`
+	ActivityKey           string    `json:"activity_key"`
+	ActivityType          string    `json:"activity_type"`
+	Input                 []byte    `json:"input"`
+	AvailableAt           time.Time `json:"available_at"`
+	ExecutionTarget       string    `json:"execution_target"`
+	MaxAttempts           int32     `json:"max_attempts"`
+	InitialBackoffMs      *int64    `json:"initial_backoff_ms"`
+	MaxBackoffMs          *int64    `json:"max_backoff_ms"`
+	BackoffMultiplier     *float64  `json:"backoff_multiplier"`
+	StartToCloseTimeoutMs *int64    `json:"start_to_close_timeout_ms"`
 }
 
 func (q *Queries) CreateActivityTask(ctx context.Context, arg CreateActivityTaskParams) (EngineActivityTask, error) {
@@ -488,6 +496,7 @@ func (q *Queries) CreateActivityTask(ctx context.Context, arg CreateActivityTask
 		arg.InitialBackoffMs,
 		arg.MaxBackoffMs,
 		arg.BackoffMultiplier,
+		arg.StartToCloseTimeoutMs,
 	)
 	var i EngineActivityTask
 	err := row.Scan(
@@ -517,6 +526,7 @@ func (q *Queries) CreateActivityTask(ctx context.Context, arg CreateActivityTask
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
@@ -547,7 +557,7 @@ SET status = 'failed',
 WHERE id = $1
   AND status = 'claimed'
   AND claimed_by = $2
-RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
 type FailActivityTaskParams struct {
@@ -592,6 +602,7 @@ func (q *Queries) FailActivityTask(ctx context.Context, arg FailActivityTaskPara
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
@@ -613,7 +624,7 @@ WHERE id = $3
   AND claimed_by = $5
   AND lease_expires_at IS NOT NULL
   AND lease_expires_at > NOW() - ($6::bigint * INTERVAL '1 millisecond')
-RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
 type FailRemoteActivityTaskParams struct {
@@ -663,12 +674,13 @@ func (q *Queries) FailRemoteActivityTask(ctx context.Context, arg FailRemoteActi
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
 
 const getActivityTask = `-- name: GetActivityTask :one
-SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 FROM engine.activity_tasks
 WHERE id = $1
 `
@@ -703,12 +715,13 @@ func (q *Queries) GetActivityTask(ctx context.Context, id uuid.UUID) (EngineActi
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
 
 const getActivityTaskByProjectForUpdate = `-- name: GetActivityTaskByProjectForUpdate :one
-SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 FROM engine.activity_tasks
 WHERE id = $1
   AND project_id = $2
@@ -750,12 +763,13 @@ func (q *Queries) GetActivityTaskByProjectForUpdate(ctx context.Context, arg Get
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
 
 const getActivityTaskByRunAndKey = `-- name: GetActivityTaskByRunAndKey :one
-SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 FROM engine.activity_tasks
 WHERE run_id = $1
   AND activity_key = $2
@@ -796,6 +810,7 @@ func (q *Queries) GetActivityTaskByRunAndKey(ctx context.Context, arg GetActivit
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
@@ -869,7 +884,7 @@ WHERE id = $1
   AND lease_duration_ms > 0
   AND lease_expires_at IS NOT NULL
   AND lease_expires_at > NOW()
-RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
 type HeartbeatLocalActivityTaskParams struct {
@@ -907,6 +922,7 @@ func (q *Queries) HeartbeatLocalActivityTask(ctx context.Context, arg HeartbeatL
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
@@ -924,7 +940,7 @@ WHERE id = $1
   AND lease_duration_ms > 0
   AND lease_expires_at IS NOT NULL
   AND lease_expires_at > NOW()
-RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
 type HeartbeatRemoteActivityTaskParams struct {
@@ -963,12 +979,13 @@ func (q *Queries) HeartbeatRemoteActivityTask(ctx context.Context, arg Heartbeat
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
 
 const listActivityTasksByRun = `-- name: ListActivityTasksByRun :many
-SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 FROM engine.activity_tasks
 WHERE run_id = $1
 ORDER BY created_at ASC, id ASC
@@ -1010,6 +1027,7 @@ func (q *Queries) ListActivityTasksByRun(ctx context.Context, runID uuid.UUID) (
 			&i.BackoffMultiplier,
 			&i.ExecutionTarget,
 			&i.LeaseDurationMs,
+			&i.StartToCloseTimeoutMs,
 		); err != nil {
 			return nil, err
 		}
@@ -1022,7 +1040,7 @@ func (q *Queries) ListActivityTasksByRun(ctx context.Context, runID uuid.UUID) (
 }
 
 const listCancelledActivityTasksByRun = `-- name: ListCancelledActivityTasksByRun :many
-SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 FROM engine.activity_tasks
 WHERE run_id = $1
   AND status = 'cancelled'
@@ -1065,6 +1083,7 @@ func (q *Queries) ListCancelledActivityTasksByRun(ctx context.Context, runID uui
 			&i.BackoffMultiplier,
 			&i.ExecutionTarget,
 			&i.LeaseDurationMs,
+			&i.StartToCloseTimeoutMs,
 		); err != nil {
 			return nil, err
 		}
@@ -1077,7 +1096,7 @@ func (q *Queries) ListCancelledActivityTasksByRun(ctx context.Context, runID uui
 }
 
 const listEndedActivityTasksByRun = `-- name: ListEndedActivityTasksByRun :many
-SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 FROM engine.activity_tasks
 WHERE run_id = $1
   AND status IN ('completed', 'failed')
@@ -1120,6 +1139,7 @@ func (q *Queries) ListEndedActivityTasksByRun(ctx context.Context, runID uuid.UU
 			&i.BackoffMultiplier,
 			&i.ExecutionTarget,
 			&i.LeaseDurationMs,
+			&i.StartToCloseTimeoutMs,
 		); err != nil {
 			return nil, err
 		}
@@ -1132,7 +1152,7 @@ func (q *Queries) ListEndedActivityTasksByRun(ctx context.Context, runID uuid.UU
 }
 
 const listOpenActivityTasksByRun = `-- name: ListOpenActivityTasksByRun :many
-SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+SELECT id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 FROM engine.activity_tasks
 WHERE run_id = $1
   AND status IN ('queued', 'claimed')
@@ -1175,6 +1195,7 @@ func (q *Queries) ListOpenActivityTasksByRun(ctx context.Context, runID uuid.UUI
 			&i.BackoffMultiplier,
 			&i.ExecutionTarget,
 			&i.LeaseDurationMs,
+			&i.StartToCloseTimeoutMs,
 		); err != nil {
 			return nil, err
 		}
@@ -1189,15 +1210,18 @@ func (q *Queries) ListOpenActivityTasksByRun(ctx context.Context, runID uuid.UUI
 const releaseActivityTasksByClaimant = `-- name: ReleaseActivityTasksByClaimant :many
 UPDATE engine.activity_tasks
 SET status = 'queued',
+    attempt_count = GREATEST(attempt_count - 1, 0),
     claimed_by = NULL,
     claimed_at = NULL,
     lease_expires_at = NULL,
     updated_at = NOW()
 WHERE claimed_by = $1
   AND status = 'claimed'
-RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
+// A released claim hands its attempt back: the worker stopped the attempt, so it
+// did not fail and its lease did not expire.
 func (q *Queries) ReleaseActivityTasksByClaimant(ctx context.Context, claimedBy *string) ([]EngineActivityTask, error) {
 	rows, err := q.db.Query(ctx, releaseActivityTasksByClaimant, claimedBy)
 	if err != nil {
@@ -1234,6 +1258,7 @@ func (q *Queries) ReleaseActivityTasksByClaimant(ctx context.Context, claimedBy 
 			&i.BackoffMultiplier,
 			&i.ExecutionTarget,
 			&i.LeaseDurationMs,
+			&i.StartToCloseTimeoutMs,
 		); err != nil {
 			return nil, err
 		}
@@ -1256,7 +1281,7 @@ SET status = 'queued',
 WHERE id = $2
   AND status = 'claimed'
   AND claimed_by = $3
-RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
 type RetryActivityTaskParams struct {
@@ -1295,6 +1320,7 @@ func (q *Queries) RetryActivityTask(ctx context.Context, arg RetryActivityTaskPa
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
@@ -1316,7 +1342,7 @@ WHERE id = $4
   AND claimed_by = $6
   AND lease_expires_at IS NOT NULL
   AND lease_expires_at > NOW() - ($7::bigint * INTERVAL '1 millisecond')
-RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms
+RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
 type RetryRemoteActivityTaskParams struct {
@@ -1368,6 +1394,7 @@ func (q *Queries) RetryRemoteActivityTask(ctx context.Context, arg RetryRemoteAc
 		&i.BackoffMultiplier,
 		&i.ExecutionTarget,
 		&i.LeaseDurationMs,
+		&i.StartToCloseTimeoutMs,
 	)
 	return i, err
 }
