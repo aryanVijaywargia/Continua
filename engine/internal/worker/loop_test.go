@@ -3,15 +3,19 @@ package worker
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+var discardLogger = slog.New(slog.DiscardHandler)
 
 func TestRunLoopSuppressesIterationErrorAfterCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	iterationErr := errors.New("write failed after cancellation")
 
-	err := RunLoop(ctx, time.Hour, "test:fixed", func(context.Context, string) (bool, error) {
+	err := RunLoop(ctx, discardLogger, time.Hour, "test:fixed", func(context.Context, string) (bool, error) {
 		cancel()
 		return false, iterationErr
 	})
@@ -20,14 +24,69 @@ func TestRunLoopSuppressesIterationErrorAfterCancellation(t *testing.T) {
 	}
 }
 
-func TestRunLoopReturnsIterationErrorBeforeCancellation(t *testing.T) {
-	iterationErr := errors.New("poll failed")
+func TestLoopsKeepPollingAfterIterationError(t *testing.T) {
+	t.Parallel()
+	loops := map[string]func(context.Context, IterationFunc) error{
+		"RunLoop": func(ctx context.Context, fn IterationFunc) error {
+			return RunLoop(ctx, discardLogger, time.Millisecond, "error-test", fn)
+		},
+		"RunLoopWithWake": func(ctx context.Context, fn IterationFunc) error {
+			return RunLoopWithWake(ctx, discardLogger, time.Millisecond, time.Hour, func() bool { return true }, nil, "error-test", fn)
+		},
+	}
+	for name, runLoop := range loops {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var polls atomic.Int64
+			recovered := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				done <- runLoop(ctx, func(context.Context, string) (bool, error) {
+					switch polls.Add(1) {
+					case 1, 2:
+						return false, errors.New("database unavailable")
+					case 3:
+						close(recovered)
+					}
+					return false, nil
+				})
+			}()
 
-	err := RunLoop(context.Background(), time.Hour, "test:fixed", func(context.Context, string) (bool, error) {
-		return false, iterationErr
-	})
-	if !errors.Is(err, iterationErr) {
-		t.Fatalf("RunLoop() error = %v, want %v", err, iterationErr)
+			select {
+			case <-recovered:
+			case err := <-done:
+				t.Fatalf("loop stopped after a failed poll with error = %v, want it to keep polling", err)
+			case <-time.After(2 * time.Second):
+				t.Fatalf("loop polled %d times within 2s, want a third poll after two failures", polls.Load())
+			}
+			cancel()
+			assertLoopStopsNil(t, done)
+		})
+	}
+}
+
+func TestNextErrorBackoff(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		previous time.Duration
+		base     time.Duration
+		want     time.Duration
+	}{
+		{name: "first failure waits the base interval", previous: 0, base: time.Second, want: time.Second},
+		{name: "consecutive failures double the wait", previous: 4 * time.Second, base: time.Second, want: 8 * time.Second},
+		{name: "the wait is capped", previous: 20 * time.Second, base: time.Second, want: maxErrorBackoff},
+		{name: "a poll interval above the cap is kept", previous: time.Minute, base: time.Minute, want: time.Minute},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := nextErrorBackoff(tt.previous, tt.base); got != tt.want {
+				t.Fatalf("nextErrorBackoff(%s, %s) = %s, want %s", tt.previous, tt.base, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -36,7 +95,7 @@ func TestRunLoopUsesStableWorkerID(t *testing.T) {
 	const workerID = "test:fixed"
 	iterations := 0
 
-	err := RunLoop(ctx, time.Millisecond, workerID, func(_ context.Context, got string) (bool, error) {
+	err := RunLoop(ctx, discardLogger, time.Millisecond, workerID, func(_ context.Context, got string) (bool, error) {
 		iterations++
 		if got != workerID {
 			t.Fatalf("iteration worker ID = %q, want %q", got, workerID)
@@ -53,10 +112,10 @@ func TestRunLoopUsesStableWorkerID(t *testing.T) {
 
 var drainLoops = map[string]func(context.Context, IterationFunc) error{
 	"RunLoop": func(ctx context.Context, fn IterationFunc) error {
-		return RunLoop(ctx, time.Hour, "drain-test", fn)
+		return RunLoop(ctx, discardLogger, time.Hour, "drain-test", fn)
 	},
 	"RunLoopWithWake": func(ctx context.Context, fn IterationFunc) error {
-		return RunLoopWithWake(ctx, time.Hour, time.Hour, func() bool { return true }, nil, "drain-test", fn)
+		return RunLoopWithWake(ctx, discardLogger, time.Hour, time.Hour, func() bool { return true }, nil, "drain-test", fn)
 	},
 }
 

@@ -301,19 +301,20 @@ func (a *Activator) commitDecision(
 			return fmt.Errorf("activity schedule event missing history id")
 		}
 		if _, err := tx.CreateActivityTask(ctx, enginedb.CreateActivityTaskParams{
-			ProjectID:         run.ProjectID,
-			InstanceID:        run.InstanceID,
-			RunID:             run.ID,
-			HistoryID:         activityHistoryID,
-			ActivityKey:       decision.NewActivity.Scheduled.ActivityKey,
-			ActivityType:      decision.NewActivity.Scheduled.ActivityType,
-			Input:             decision.NewActivity.Scheduled.Input,
-			AvailableAt:       run.ReadyAt,
-			ExecutionTarget:   decision.NewActivity.Options.ExecutionTarget,
-			MaxAttempts:       decision.NewActivity.Options.MaxAttempts,
-			InitialBackoffMs:  decision.NewActivity.Options.InitialBackoffMS,
-			MaxBackoffMs:      decision.NewActivity.Options.MaxBackoffMS,
-			BackoffMultiplier: decision.NewActivity.Options.BackoffMultiplier,
+			ProjectID:             run.ProjectID,
+			InstanceID:            run.InstanceID,
+			RunID:                 run.ID,
+			HistoryID:             activityHistoryID,
+			ActivityKey:           decision.NewActivity.Scheduled.ActivityKey,
+			ActivityType:          decision.NewActivity.Scheduled.ActivityType,
+			Input:                 decision.NewActivity.Scheduled.Input,
+			AvailableAt:           run.ReadyAt,
+			ExecutionTarget:       decision.NewActivity.Options.ExecutionTarget,
+			MaxAttempts:           decision.NewActivity.Options.MaxAttempts,
+			InitialBackoffMs:      decision.NewActivity.Options.InitialBackoffMS,
+			MaxBackoffMs:          decision.NewActivity.Options.MaxBackoffMS,
+			BackoffMultiplier:     decision.NewActivity.Options.BackoffMultiplier,
+			StartToCloseTimeoutMs: decision.NewActivity.Options.StartToCloseTimeoutMS,
 		}); err != nil {
 			return err
 		}

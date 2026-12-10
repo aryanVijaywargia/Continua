@@ -306,6 +306,11 @@ You can also use the Docker image.
   worker reclaims its work after the lease expires (`ENGINE_RUN_LEASE_TTL`,
   `ENGINE_ACTIVITY_LEASE_TTL`). An activity can run more than once, so make activities
   idempotent.
+- **Slow activities.** A worker runs up to `ENGINE_ACTIVITY_CONCURRENCY` (default 5)
+  local activities at once. Set `StartToCloseTimeout` in `workflow.ActivityOptions` to
+  bound one attempt. When it passes, the handler's context is cancelled and the attempt
+  fails with `activity_timeout`. A handler that panics fails its attempt with
+  `activity_panic`; the worker keeps running.
 - **New workflow code.** Runs replay their history on the current code. A change that
   alters the history of running workflows needs `GetVersion` or a new definition
   version. Keep the old version registered until its runs finish. See

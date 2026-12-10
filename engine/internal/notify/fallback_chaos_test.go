@@ -58,6 +58,7 @@ func TestPollFallbackProgressesWhenNotificationsSuppressed(t *testing.T) {
 	go func() {
 		loopDone <- engineworker.RunLoopWithWake(
 			loopsCtx,
+			discardLogger(),
 			200*time.Millisecond,
 			300*time.Millisecond,
 			listener.Healthy,
@@ -69,6 +70,7 @@ func TestPollFallbackProgressesWhenNotificationsSuppressed(t *testing.T) {
 	go func() {
 		loopDone <- engineworker.RunLoopWithWake(
 			loopsCtx,
+			discardLogger(),
 			200*time.Millisecond,
 			300*time.Millisecond,
 			listener.Healthy,
@@ -135,7 +137,7 @@ func TestPollFallbackDrainsReadyBacklogBackToBack(t *testing.T) {
 		}
 	})
 	runLoop := func(ctx context.Context, workerID string, fn engineworker.IterationFunc) error {
-		return engineworker.RunLoopWithWake(ctx, time.Minute, time.Minute, func() bool { return true }, nil, workerID, fn)
+		return engineworker.RunLoopWithWake(ctx, discardLogger(), time.Minute, time.Minute, func() bool { return true }, nil, workerID, fn)
 	}
 	waitForQueues := func(runsReady, tasksPending int64) {
 		t.Helper()
