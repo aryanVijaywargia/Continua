@@ -11,9 +11,11 @@ import {
   SESSION_ONE,
   TRACE_ONE,
   TRACE_TWO,
+  TRUNCATED_SESSION_NARRATIVE,
   buildFetchHandler,
   createSessionNarrativeTrace,
   createDeferredResponse,
+  createSpan,
   getRequests,
   jsonResponse,
   renderTraceRoutes,
@@ -75,42 +77,107 @@ describe('SessionDetailPage', () => {
     ],
   };
 
-  it('renders the session header, summary strip, view toggle, journey cards, and details drawer', async () => {
+  it('renders the header, view tabs, one card for each turn, and the summary panel', async () => {
     fetchMock.mockImplementation(buildFetchHandler());
 
     renderTraceRoutes([`/sessions/${SESSION_ID}`]);
 
     expect(await screen.findByRole('heading', { name: 'Checkout Session' })).toBeInTheDocument();
-    expect(screen.getByText('Read-only')).toBeInTheDocument();
-    expect(screen.queryByText('name derived from its trace')).not.toBeInTheDocument();
+    expect(screen.getByText('Last turn failed')).toBeInTheDocument();
+    expect(screen.getByText('user-123', { selector: 'span.font-mono' })).toBeInTheDocument();
 
-    const strip = screen.getByRole('region', { name: 'Session summary' });
-    expect(within(strip).getByText('Traces')).toBeInTheDocument();
-    expect(within(strip).getByText('Duration')).toBeInTheDocument();
-    expect(within(strip).getByText('Errors')).toBeInTheDocument();
-    expect(within(strip).getByText('Usage')).toBeInTheDocument();
-    expect(within(strip).getByText('user-123')).toBeInTheDocument();
+    const stats = screen.getByText('Turns').closest('dl') as HTMLElement;
+    expect(within(stats).getByText('1 failed', { exact: false })).toBeInTheDocument();
+    expect(within(stats).getByText('Elapsed')).toBeInTheDocument();
+    expect(within(stats).getByText('1h 00m')).toBeInTheDocument();
+    expect(within(stats).getByText('Agent time')).toBeInTheDocument();
+    expect(within(stats).getByText('5.00s')).toBeInTheDocument();
+    expect(within(stats).getByText('Tokens')).toBeInTheDocument();
+    expect(within(stats).getByText('Cost')).toBeInTheDocument();
 
-    expect(screen.getByRole('button', { name: 'Journey' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Table' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('heading', { name: 'Session journey' })).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: 'Alpha Narrative' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Checkout Narrative' })).toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: /Open trace/ })).toHaveLength(2);
-    expect(screen.getByText('Pick alpha path')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Thread' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'false');
 
-    const drawer = screen.getByRole('complementary', { name: 'Session details' });
-    expect(within(drawer).getByText(SESSION_EXTERNAL_ID)).toBeInTheDocument();
-    expect(within(drawer).getByText('Checkout Session')).toBeInTheDocument();
+    const firstTurn = await screen.findByRole('article', { name: 'Turn 1' });
+    expect(within(firstTurn).getByRole('link', { name: 'Alpha Narrative' })).toBeInTheDocument();
+    expect(within(firstTurn).getByText('Pick alpha path')).toBeInTheDocument();
+    expect(await within(firstTurn).findByText('hello')).toBeInTheDocument();
+    expect(within(firstTurn).getByText('world')).toBeInTheDocument();
+    const secondTurn = screen.getByRole('article', { name: 'Turn 2' });
+    expect(within(secondTurn).getByRole('link', { name: 'Checkout Narrative' })).toBeInTheDocument();
+    expect(within(secondTurn).getByText('Inferred link to turn 1')).toBeInTheDocument();
+
+    const panel = screen.getByRole('complementary', { name: 'Session summary' });
+    expect(within(panel).getByText('Turns in time')).toBeInTheDocument();
+    expect(within(panel).getByText('Cost by turn')).toBeInTheDocument();
+    expect(within(panel).getByText(SESSION_EXTERNAL_ID)).toBeInTheDocument();
+    expect(within(panel).getByText('Checkout Session')).toBeInTheDocument();
     expect(
-      within(drawer).getByText(
-        'No feedback has been recorded for this session, so no feedback view is shown.'
-      )
+      within(panel).getByText('The longest wait was 59m 57s, between turn 1 and turn 2.')
     ).toBeInTheDocument();
 
     expect(screen.queryByRole('button', { name: /Ask/ })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Search')).not.toBeInTheDocument();
     await waitForSessionTraceFetch(`?limit=20&session_id=${SESSION_ID}`);
+  });
+
+  it('shows the steps of a turn and opens its failed step', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: (url) =>
+          url.pathname.includes(TRACE_ONE.id)
+            ? jsonResponse({
+                spans: [
+                  createSpan({ span_id: 'root', name: 'support_agent.run', kind: 'AGENT' }),
+                  createSpan({
+                    span_id: 'classify',
+                    parent_span_id: 'root',
+                    name: 'classify_intent',
+                    kind: 'LLM',
+                    latency_ms: 980,
+                    started_at: '2026-03-14T10:00:00.100Z',
+                  }),
+                  createSpan({
+                    span_id: 'refund-1',
+                    parent_span_id: 'root',
+                    name: 'refund.create',
+                    kind: 'TOOL',
+                    status: 'FAILED',
+                    error_message: 'StripeError: charge_already_refunded',
+                    started_at: '2026-03-14T10:00:01.000Z',
+                    ended_at: '2026-03-14T10:00:01.200Z',
+                  }),
+                  createSpan({
+                    span_id: 'refund-2',
+                    parent_span_id: 'root',
+                    name: 'refund.create',
+                    kind: 'TOOL',
+                    status: 'FAILED',
+                    error_message: 'StripeError: charge_already_refunded',
+                    started_at: '2026-03-14T10:00:01.500Z',
+                    ended_at: '2026-03-14T10:00:01.900Z',
+                  }),
+                ],
+              })
+            : jsonResponse({ spans: [] }),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+    const failedTurn = await screen.findByRole('article', { name: 'Turn 2' });
+    const classify = await within(failedTurn).findByRole('link', { name: /classify_intent/ });
+    expect(classify).toHaveAttribute('href', `/traces/${TRACE_ONE.id}?span=classify`);
+    expect(classify).toHaveTextContent('LLM');
+    expect(within(failedTurn).getByRole('link', { name: /refund\.create/ })).toHaveTextContent(
+      'failed ×2'
+    );
+    expect(within(failedTurn).queryByRole('link', { name: /support_agent\.run/ })).toBeNull();
+    expect(within(failedTurn).getByText('StripeError: charge_already_refunded')).toBeInTheDocument();
+    expect(within(failedTurn).getByRole('link', { name: 'Open the failed step' })).toHaveAttribute(
+      'href',
+      `/traces/${TRACE_ONE.id}?span=refund-1`
+    );
   });
 
   it('links Compare to the two most recent finished traces when nothing is selected', async () => {
@@ -129,7 +196,7 @@ describe('SessionDetailPage', () => {
     );
   });
 
-  it('derives the name from the trace and states why Compare is off for a one-trace session', async () => {
+  it('shows the external ID and states why Compare is off for a one-trace session', async () => {
     const singleTrace = createSessionNarrativeTrace({
       ...SESSION_NARRATIVE.traces[0],
       name: 'Catalog review workflow',
@@ -163,30 +230,25 @@ describe('SessionDetailPage', () => {
     renderTraceRoutes([`/sessions/${SESSION_ID}`]);
 
     expect(
-      await screen.findByRole('heading', { name: 'Catalog review workflow' })
+      await screen.findByRole('heading', { name: SESSION_EXTERNAL_ID })
     ).toBeInTheDocument();
-    expect(screen.getByText('name derived from its trace')).toBeInTheDocument();
+    expect(await screen.findByText('Last turn OK')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Compare' })).toBeDisabled();
     expect(screen.getByText('Needs two traces — this session has one')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Compare' })).not.toBeInTheDocument();
 
-    const strip = screen.getByRole('region', { name: 'Session summary' });
-    expect(within(strip).getByText('Not verified')).toBeInTheDocument();
-    expect(within(strip).getByText('Not recorded')).toBeInTheDocument();
-    expect(screen.getByText('only trace')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'No trace relationships to show — a single-trace session has nothing to link or infer.'
-      )
-    ).toBeInTheDocument();
+    const stats = screen.getByText('Turns').closest('dl') as HTMLElement;
+    expect(within(stats).getAllByTitle(/Token and cost fields read 0/)).toHaveLength(2);
 
-    const drawer = screen.getByRole('complementary', { name: 'Session details' });
-    expect(within(drawer).getByText('Usage telemetry')).toBeInTheDocument();
-    expect(within(drawer).getByText('User identity')).toBeInTheDocument();
-    expect(within(drawer).getByText('Empty')).toBeInTheDocument();
+    const panel = screen.getByRole('complementary', { name: 'Session summary' });
+    expect(within(panel).getByText('Not recorded')).toBeInTheDocument();
+    expect(
+      within(panel).getByText(/These turns recorded no token or cost usage/)
+    ).toBeInTheDocument();
+    expect(within(panel).queryByText('The longest wait', { exact: false })).toBeNull();
   });
 
-  it('keeps narrative loading and error states local to the redesigned journey area', async () => {
+  it('keeps narrative loading and error states local to the thread', async () => {
     const deferredNarrative = createDeferredResponse();
     fetchMock.mockImplementation(
       buildFetchHandler({
@@ -197,7 +259,7 @@ describe('SessionDetailPage', () => {
     renderTraceRoutes([`/sessions/${SESSION_ID}`]);
 
     expect(await screen.findByRole('heading', { name: 'Checkout Session' })).toBeInTheDocument();
-    expect(screen.getByText('Loading session journey...')).toBeInTheDocument();
+    expect(screen.getByText('Loading session thread...')).toBeInTheDocument();
 
     deferredNarrative.resolve(jsonResponse(SESSION_NARRATIVE));
     expect(await screen.findByRole('link', { name: 'Alpha Narrative' })).toBeInTheDocument();
@@ -224,7 +286,7 @@ describe('SessionDetailPage', () => {
     );
   });
 
-  it('renders the table view with URL-backed sort and pagination state', async () => {
+  it('renders the Timeline view with URL-backed sort and pagination state', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(
       buildFetchHandler({
@@ -241,8 +303,11 @@ describe('SessionDetailPage', () => {
     ]);
 
     await screen.findByRole('heading', { name: 'Checkout Session' });
-    await user.click(screen.getByRole('button', { name: 'Table' }));
+    await user.click(screen.getByRole('tab', { name: 'Timeline' }));
     expect(await screen.findByRole('link', { name: 'Latency Trace' })).toBeInTheDocument();
+    expect(router.state.location.search).toBe(
+      '?limit=50&offset=20&sort_by=started_at&sort_dir=asc&view=timeline'
+    );
     await waitForSessionTraceFetch(
       `?limit=50&offset=20&session_id=${SESSION_ID}&sort_by=started_at&sort_dir=asc`
     );
@@ -252,7 +317,9 @@ describe('SessionDetailPage', () => {
       `?limit=50&session_id=${SESSION_ID}&sort_by=started_at&sort_dir=desc`
     );
     await waitFor(() => {
-      expect(router.state.location.search).toBe('?limit=50&sort_by=started_at&sort_dir=desc');
+      expect(router.state.location.search).toBe(
+        '?limit=50&sort_by=started_at&sort_dir=desc&view=timeline'
+      );
     });
 
     await user.selectOptions(screen.getByRole('combobox', { name: 'Rows per page' }), '20');
@@ -261,7 +328,7 @@ describe('SessionDetailPage', () => {
     );
   });
 
-  it('tracks compare selections from the journey in the URL and opens comparison', async () => {
+  it('tracks compare selections from the thread in the URL and opens comparison', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(
       buildFetchHandler({
@@ -277,7 +344,7 @@ describe('SessionDetailPage', () => {
     const alphaCard = screen.getByRole('link', { name: 'Alpha Narrative' }).closest('article');
     const checkoutCard = screen.getByRole('link', { name: 'Checkout Narrative' }).closest('article');
     if (!alphaCard || !checkoutCard) {
-      throw new Error('Expected journey trace cards');
+      throw new Error('Expected turn cards');
     }
     await user.click(within(alphaCard as HTMLElement).getByRole('button', { name: 'Set baseline' }));
     await user.click(within(checkoutCard as HTMLElement).getByRole('button', { name: 'Set candidate' }));
@@ -310,21 +377,127 @@ describe('SessionDetailPage', () => {
     expect(screen.getAllByRole('button', { name: 'Set candidate' })[0]).toBeDisabled();
   });
 
-  it('filters the journey without mutating URL-backed table state', async () => {
+  it('keeps the status filter in the URL and applies it to both views', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(buildFetchHandler());
 
     const { router } = renderTraceRoutes([`/sessions/${SESSION_ID}?limit=50&offset=20`]);
 
     expect(await screen.findByRole('link', { name: 'Alpha Narrative' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Failed' }));
+    await user.click(screen.getByRole('button', { name: /^Failed/ }));
 
     expect(screen.queryByRole('link', { name: 'Alpha Narrative' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Checkout Narrative' })).toBeInTheDocument();
-    expect(router.state.location.search).toBe('?limit=50&offset=20');
+    expect(screen.getByRole('article', { name: 'Turn 2' })).toBeInTheDocument();
+    expect(router.state.location.search).toBe('?limit=50&status=failed');
+    expect(screen.getByRole('button', { name: /^Failed/ })).toHaveAttribute('aria-pressed', 'true');
+    await waitForSessionTraceFetch(`?limit=50&session_id=${SESSION_ID}&status=failed`);
+
+    await user.click(screen.getByRole('button', { name: /^All/ }));
+    expect(router.state.location.search).toBe('?limit=50');
+    expect(await screen.findByRole('link', { name: 'Alpha Narrative' })).toBeInTheDocument();
   });
 
-  it('preserves returnTo when navigating from the journey to trace detail', async () => {
+  it('restores the view and status filter from the URL', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    const { router } = renderTraceRoutes([`/sessions/${SESSION_ID}?status=failed&view=timeline`]);
+
+    expect(await screen.findByRole('tab', { name: 'Timeline' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    await waitForSessionTraceFetch(`?limit=20&session_id=${SESSION_ID}&status=failed`);
+    expect(await screen.findByRole('button', { name: /^Failed/ })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+
+    await user.click(screen.getByRole('tab', { name: 'Thread' }));
+    expect(router.state.location.search).toBe('?status=failed');
+    expect(await screen.findByRole('link', { name: 'Checkout Narrative' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Alpha Narrative' })).not.toBeInTheDocument();
+  });
+
+  it('dates the session from its trace times, not its ingest time', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionDetail: () => jsonResponse({ ...SESSION_ONE, created_at: '2026-12-11T08:00:00.000Z' }),
+        sessionNarrative: () =>
+          jsonResponse({
+            summary: {
+              ...SESSION_NARRATIVE.summary,
+              started_at: '2026-12-01T09:00:00.000Z',
+              last_activity_at: '2026-12-11T08:00:00.000Z',
+            },
+            traces: [
+              createSessionNarrativeTrace({
+                ...SESSION_NARRATIVE.traces[0],
+                started_at: '2026-12-01T09:00:00.000Z',
+                ended_at: '2026-12-01T09:00:03.000Z',
+              }),
+              createSessionNarrativeTrace({
+                ...SESSION_NARRATIVE.traces[1],
+                started_at: '2026-12-03T10:17:00.000Z',
+                ended_at: '2026-12-03T10:17:03.000Z',
+              }),
+            ],
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+    expect(await screen.findByRole('link', { name: 'Alpha Narrative' })).toBeInTheDocument();
+    const stats = screen.getByText('Turns').closest('dl') as HTMLElement;
+    expect(within(stats).getByText('2d 1h 17m')).toBeInTheDocument();
+
+    const panel = screen.getByRole('complementary', { name: 'Session summary' });
+    const times = within(panel)
+      .getAllByRole('time')
+      .map((element) => element.getAttribute('datetime'));
+    expect(times).toEqual([
+      '2026-12-01T09:00:00.000Z',
+      '2026-12-03T10:17:03.000Z',
+      '2026-12-11T08:00:00.000Z',
+    ]);
+  });
+
+  it('takes the last activity and last-turn status from the newest trace of a long session', async () => {
+    const newestTrace = {
+      ...TRACE_ONE,
+      id: 'trace-newest',
+      name: 'Newest Trace',
+      status: 'COMPLETED' as const,
+      started_at: '2026-03-15T12:00:00.000Z',
+      ended_at: '2026-03-15T12:00:04.000Z',
+    };
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionNarrative: () => jsonResponse(TRUNCATED_SESSION_NARRATIVE),
+        list: (url) =>
+          jsonResponse({
+            traces: url.searchParams.get('sort_dir') === 'desc' ? [newestTrace] : [TRACE_ONE],
+            total: 150,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+    expect(await screen.findByText('Last turn OK')).toBeInTheDocument();
+    expect(
+      screen.getByText('Showing the first 100 of 150 turns. The Timeline lists every trace.')
+    ).toBeInTheDocument();
+    const panel = screen.getByRole('complementary', { name: 'Session summary' });
+    expect(within(panel).getAllByRole('time')[1]).toHaveAttribute(
+      'datetime',
+      newestTrace.ended_at
+    );
+  });
+
+  it('preserves returnTo when navigating from the thread to trace detail', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(buildFetchHandler());
 
@@ -342,7 +515,7 @@ describe('SessionDetailPage', () => {
     );
   });
 
-  it('renders metadata and feedback in the details drawer', async () => {
+  it('renders metadata and feedback in the summary panel', async () => {
     fetchMock.mockImplementation(
       buildFetchHandler({
         sessionDetail: () =>
@@ -366,12 +539,12 @@ describe('SessionDetailPage', () => {
     renderTraceRoutes([`/sessions/${SESSION_ID}`]);
 
     expect(await screen.findByRole('heading', { name: 'Checkout Session' })).toBeInTheDocument();
-    const drawer = screen.getByRole('complementary', { name: 'Session details' });
-    expect(within(drawer).getByText('plan')).toBeInTheDocument();
-    expect(within(drawer).getByText('premium')).toBeInTheDocument();
-    expect(within(drawer).getByText('Checkout recovery worked after retry.')).toBeInTheDocument();
-    expect(within(drawer).getByText('Checkout Narrative')).toBeInTheDocument();
-    expect(within(drawer).getByText('positive')).toBeInTheDocument();
+    const panel = screen.getByRole('complementary', { name: 'Session summary' });
+    expect(within(panel).getByText('plan')).toBeInTheDocument();
+    expect(within(panel).getByText('premium')).toBeInTheDocument();
+    expect(within(panel).getByText('Checkout recovery worked after retry.')).toBeInTheDocument();
+    expect(within(panel).getByText('Checkout Narrative')).toBeInTheDocument();
+    expect(within(panel).getByText('positive')).toBeInTheDocument();
   });
 
   it('exports the current session, narrative, traces, and compare state as JSON', async () => {
@@ -439,7 +612,7 @@ describe('SessionDetailPage', () => {
     );
   });
 
-  it('supports compare selection from the trace table tab', async () => {
+  it('supports compare selection from the Timeline view', async () => {
     const user = userEvent.setup();
     const baselineTrace = {
       ...TRACE_ONE,
@@ -464,7 +637,7 @@ describe('SessionDetailPage', () => {
     const { router } = renderTraceRoutes([`/sessions/${SESSION_ID}`]);
 
     await screen.findByRole('heading', { name: 'Checkout Session' });
-    await user.click(screen.getByRole('button', { name: 'Table' }));
+    await user.click(screen.getByRole('tab', { name: 'Timeline' }));
     expect(await screen.findByRole('link', { name: 'Checkout Compare Trace' })).toBeInTheDocument();
 
     const table = screen.getByRole('table');
