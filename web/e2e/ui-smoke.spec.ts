@@ -955,7 +955,7 @@ test('captures overview, traces, sessions, and settings shells', async ({ page }
     page,
     testInfo,
     `/dashboard?project_id=${PRIMARY_PROJECT_ID}`,
-    () => expect(page.getByRole('heading', { name: 'Recent traces' })).toBeVisible(),
+    () => expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible(),
     `${prefix}-overview`
   );
 
@@ -1328,12 +1328,12 @@ test('preserves the chosen theme from landing into the console', async ({
   });
   await page.getByRole('link', { name: 'Open Demo' }).first().click();
   await expect(
-    page.getByRole('heading', { name: 'Recent traces' }),
+    page.getByRole('heading', { name: 'Overview' }),
   ).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.reload();
   await expect(
-    page.getByRole('heading', { name: 'Recent traces' }),
+    page.getByRole('heading', { name: 'Overview' }),
   ).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await testInfo.attach('graphite-console', {
