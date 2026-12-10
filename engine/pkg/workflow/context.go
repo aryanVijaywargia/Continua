@@ -14,6 +14,11 @@ var ErrEmptyKey = errors.New("workflow: stable key is required")
 // Returning it records a terminal workflow.cancelled event and transitions the
 // run to CANCELLED; returning nil after observing cancellation still produces
 // COMPLETED. Replay consults this sentinel through errors.Is.
+//
+// After a cancel request, the first Activity, ChildWorkflow, Sleep, SleepUntil,
+// or ReceiveSignal call that would block returns ErrCancelled, unless the code
+// already saw the request through CancellationRequested. Later waits block as
+// usual, so the code can clean up before it returns.
 var ErrCancelled = errors.New("workflow: cancelled")
 
 // ErrContinueAsNew is the explicit replay-aware continuation sentinel.

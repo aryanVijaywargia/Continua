@@ -3,7 +3,9 @@ package ingest_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/continua-ai/continua/internal/jobs"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
+	"github.com/continua-ai/continua/pkg/truncation"
 )
 
 func newTestService(s *store.Store) *ingest.Service {
@@ -77,7 +80,7 @@ func TestIngest_RejectsInvalidBatchBeforeDBAccess(t *testing.T) {
 
 	var vErr *ingest.ValidationError
 	require.ErrorAs(t, err, &vErr)
-	assert.Contains(t, vErr.Errors, "trace missing required field: trace_id")
+	assert.Contains(t, vErr.Errors, "trace[0] missing required field: trace_id")
 	assert.Contains(t, vErr.Errors, "span[0] missing required field: trace_id")
 	assert.Contains(t, vErr.Errors, "span[0] missing required field: span_id")
 	assert.Contains(t, vErr.Errors, "span[0] missing required field: name")
@@ -341,6 +344,105 @@ func TestIngest_RejectsInvalidEventLevel(t *testing.T) {
 	assert.Contains(t, vErr.Errors, "event[0] invalid level: verbose")
 }
 
+// Values the store cannot hold or the API cannot serve back are rejected before any
+// write, so they fail as a 400 instead of a 500 or an unreadable record.
+func TestIngest_RejectsUnstorableValues(t *testing.T) {
+	svc := newTestService(nil)
+	start := time.Now().UTC()
+	farFuture := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	beforeEpoch := time.Date(1969, 12, 31, 0, 0, 0, 0, time.UTC)
+	span := func(edit func(*ingest.SpanInput)) []ingest.SpanInput {
+		s := ingest.SpanInput{TraceID: "t", SpanID: "s", Name: "op", StartTime: start}
+		edit(&s)
+		return []ingest.SpanInput{s}
+	}
+
+	tests := []struct {
+		name    string
+		req     ingest.IngestRequest
+		wantErr string
+	}{
+		{
+			name:    "far-future trace start_time",
+			req:     ingest.IngestRequest{Traces: []ingest.TraceInput{{TraceID: "t", StartTime: &farFuture}}},
+			wantErr: "trace[0] start_time out of range",
+		},
+		{
+			name:    "far-future span end_time",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.EndTime = &farFuture })},
+			wantErr: "span[0] end_time out of range",
+		},
+		{
+			name:    "event_ts before the epoch",
+			req:     ingest.IngestRequest{Events: []ingest.EventInput{{TraceID: "t", SpanID: "s", EventTs: &beforeEpoch}}},
+			wantErr: "event[0] event_ts out of range",
+		},
+		{
+			name:    "unknown trace status",
+			req:     ingest.IngestRequest{Traces: []ingest.TraceInput{{TraceID: "t", Status: testutil.StrPtr("banana")}}},
+			wantErr: "trace[0] invalid status: banana",
+		},
+		{
+			name:    "unknown span status",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.Status = testutil.StrPtr("banana") })},
+			wantErr: "span[0] invalid status: banana",
+		},
+		{
+			name:    "unknown span type",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.Type = testutil.StrPtr("weird") })},
+			wantErr: "span[0] invalid type: weird",
+		},
+		{
+			name:    "unknown span level",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.Level = testutil.StrPtr("loud") })},
+			wantErr: "span[0] invalid level: loud",
+		},
+		{
+			name:    "whitespace-only trace_id",
+			req:     ingest.IngestRequest{Traces: []ingest.TraceInput{{TraceID: "   "}}},
+			wantErr: "trace[0] missing required field: trace_id",
+		},
+		{
+			name:    "NUL in a trace name",
+			req:     ingest.IngestRequest{Traces: []ingest.TraceInput{{TraceID: "t", Name: testutil.StrPtr("a\x00b")}}},
+			wantErr: "trace[0] contains a NUL character",
+		},
+		{
+			name: "NUL in a nested span payload",
+			req: ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) {
+				s.Output = map[string]any{"stdout": []any{"ok", "bin\x00ary"}}
+			})},
+			wantErr: "span[0] contains a NUL character",
+		},
+		{
+			name: "NUL in an event payload key",
+			req: ingest.IngestRequest{Events: []ingest.EventInput{{
+				TraceID: "t", SpanID: "s", Payload: map[string]any{"k\x00": 1},
+			}}},
+			wantErr: "event[0] contains a NUL character",
+		},
+		{
+			name:    "span total_cost past NUMERIC(12,6)",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.TotalCost = testutil.Ptr(1e6) })},
+			wantErr: "span[0] total_cost out of range",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := tc.req
+			req.BatchKey = "batch-1"
+			resp, err := svc.Ingest(context.Background(), uuid.New(), &req)
+			require.Nil(t, resp)
+
+			var vErr *ingest.ValidationError
+			require.ErrorAs(t, err, &vErr)
+			require.Len(t, vErr.Errors, 1, "errors: %v", vErr.Errors)
+			assert.Contains(t, vErr.Errors[0], tc.wantErr)
+		})
+	}
+}
+
 func TestIngest_AcceptsNonUUIDSessionKey(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
@@ -469,4 +571,161 @@ func TestAcceptAsync_DuplicateReturnsExistingBatchID(t *testing.T) {
 	decoded, err := ingest.DecompressPayload(payload.PayloadBytes)
 	require.NoError(t, err)
 	assert.Equal(t, rawPayload, decoded)
+}
+
+// A record that does not restate a span's settled fields must not revert them: a late
+// start record or a status-less patch keeps the status, kind, level, and input
+// truncation state, and failed stays sticky (#318).
+func TestIngest_LateSpanRecordKeepsSettledFields(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	svc := newTestService(s)
+	q := s.Queries()
+	projectID := testutil.CreateTestProject(t, ctx, q)
+
+	start := time.Now().UTC().Add(-time.Minute)
+	end := start.Add(time.Second)
+
+	tests := []struct {
+		name        string
+		firstStatus string
+		late        ingest.SpanInput
+		wantStatus  string
+	}{
+		{
+			name:        "late start record",
+			firstStatus: "completed",
+			late:        ingest.SpanInput{Status: testutil.StrPtr("running")},
+			wantStatus:  "completed",
+		},
+		{
+			name:        "status-less output patch",
+			firstStatus: "completed",
+			late:        ingest.SpanInput{Output: map[string]any{"late": true}},
+			wantStatus:  "completed",
+		},
+		{
+			name:        "completed record after failure",
+			firstStatus: "failed",
+			late:        ingest.SpanInput{Status: testutil.StrPtr("completed"), EndTime: &end},
+			wantStatus:  "failed",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			traceID := "trace-" + uuid.NewString()[:8]
+			_, err := svc.Ingest(ctx, projectID, &ingest.IngestRequest{
+				BatchKey: traceID + "-end",
+				Traces:   []ingest.TraceInput{{TraceID: traceID}},
+				Spans: []ingest.SpanInput{{
+					TraceID:   traceID,
+					SpanID:    "s",
+					Name:      "op",
+					Type:      testutil.StrPtr("llm"),
+					Level:     testutil.StrPtr("warning"),
+					Status:    &tc.firstStatus,
+					StartTime: start,
+					EndTime:   &end,
+					Input:     strings.Repeat("x", truncation.DefaultMaxBytes+1),
+				}},
+			})
+			require.NoError(t, err)
+
+			late := tc.late
+			late.TraceID, late.SpanID, late.Name, late.StartTime = traceID, "s", "op", start
+			_, err = svc.Ingest(ctx, projectID, &ingest.IngestRequest{
+				BatchKey: traceID + "-late",
+				Spans:    []ingest.SpanInput{late},
+			})
+			require.NoError(t, err)
+
+			trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
+			require.NoError(t, err)
+			span, err := q.GetSpanByExternalID(ctx, platform.GetSpanByExternalIDParams{TraceID: trace.ID, SpanID: "s"})
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.wantStatus, span.Status)
+			assert.Equal(t, "llm", span.Type)
+			assert.Equal(t, "warning", span.Level)
+			require.NotNil(t, span.InputTruncated)
+			assert.True(t, *span.InputTruncated)
+			assert.NotNil(t, span.InputOriginalSizeBytes)
+			assert.True(t, span.EndTime.Valid)
+		})
+	}
+}
+
+func TestIngest_SpanPayloadPatchReplacesTruncationState(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	svc := newTestService(s)
+	q := s.Queries()
+	projectID := testutil.CreateTestProject(t, ctx, q)
+
+	traceID := "trace-" + uuid.NewString()[:8]
+	start := time.Now().UTC()
+	for i, input := range []any{strings.Repeat("x", truncation.DefaultMaxBytes+1), "small"} {
+		req := &ingest.IngestRequest{
+			BatchKey: fmt.Sprintf("%s-%d", traceID, i),
+			Spans:    []ingest.SpanInput{{TraceID: traceID, SpanID: "s", Name: "op", StartTime: start, Input: input}},
+		}
+		if i == 0 {
+			req.Traces = []ingest.TraceInput{{TraceID: traceID}}
+		}
+		_, err := svc.Ingest(ctx, projectID, req)
+		require.NoError(t, err)
+	}
+
+	trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
+	require.NoError(t, err)
+	span, err := q.GetSpanByExternalID(ctx, platform.GetSpanByExternalIDParams{TraceID: trace.ID, SpanID: "s"})
+	require.NoError(t, err)
+
+	require.NotNil(t, span.InputTruncated)
+	assert.False(t, *span.InputTruncated)
+	assert.Nil(t, span.InputOriginalSizeBytes)
+	assert.Nil(t, span.InputTruncationReason)
+}
+
+// A trace that has settled is not reopened by a late start record, and failed stays
+// sticky; a supplied terminal status still applies (#371).
+func TestIngest_LateTraceRecordKeepsSettledStatus(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	svc := newTestService(s)
+	q := s.Queries()
+	projectID := testutil.CreateTestProject(t, ctx, q)
+
+	tests := []struct {
+		name        string
+		first, late *string
+		want        string
+	}{
+		{"late start record", testutil.StrPtr("completed"), testutil.StrPtr("running"), "completed"},
+		{"status-less record", testutil.StrPtr("completed"), nil, "completed"},
+		{"completed after failure", testutil.StrPtr("failed"), testutil.StrPtr("completed"), "failed"},
+		{"failure after completion", testutil.StrPtr("completed"), testutil.StrPtr("failed"), "failed"},
+		{"completion of a running trace", testutil.StrPtr("running"), testutil.StrPtr("completed"), "completed"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			traceID := "trace-" + uuid.NewString()[:8]
+			for i, status := range []*string{tc.first, tc.late} {
+				_, err := svc.Ingest(ctx, projectID, &ingest.IngestRequest{
+					BatchKey: fmt.Sprintf("%s-%d", traceID, i),
+					Traces:   []ingest.TraceInput{{TraceID: traceID, Status: status}},
+				})
+				require.NoError(t, err)
+			}
+
+			trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, trace.Status)
+		})
+	}
 }

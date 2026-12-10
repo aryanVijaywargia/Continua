@@ -96,6 +96,11 @@ after any queued signals. A workflow that returns `workflow.ErrCancelled` finish
 `workflowtest.StatusCancelled`; a workflow that observes cancellation and returns nil
 or sets a result can still complete.
 
+The kit follows the engine: after a cancel request, the first activity, child workflow,
+timer, or signal wait that would block returns `workflow.ErrCancelled`, unless the
+workflow already read `ctx.CancellationRequested()`. Later waits block as usual, so the
+workflow can clean up before it returns.
+
 ## Child workflows
 
 Register child definitions with `env.RegisterDefinition`. Children share the same

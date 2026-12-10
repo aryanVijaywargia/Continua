@@ -1160,19 +1160,12 @@ ON CONFLICT (project_id, trace_id) DO UPDATE SET
     END,
     input = COALESCE(EXCLUDED.input, traces.input),
     output = COALESCE(EXCLUDED.output, traces.output),
-    -- Status protection: never downgrade from failed/error, and never let an upsert
-    -- that carries no status at all reopen a settled trace. Every OTLP export is such
-    -- an upsert -- OTLP has no trace-completion concept -- so without this a straggler
-    -- export would permanently flip an already-completed trace back to running.
-    --
-    -- Whether the caller supplied a status travels as its own flag rather than being
-    -- inferred from the value: traces.status is NOT NULL and the processor defaults an
-    -- absent status to 'running', so by the time it reaches EXCLUDED an omitted status
-    -- and an explicit 'running' are the same string. Branching on the value would
-    -- therefore also swallow a legitimate native completed -> running update.
+    -- A settled trace is never reopened: not by a status-less upsert (every OTLP export,
+    -- since OTLP has no trace-completion concept) and not by a start record that lands
+    -- after the end record (the Python SDK sends them in separate, concurrent batches).
     status = CASE
         WHEN traces.status IN ('failed', 'error') THEN traces.status
-        WHEN NOT $17::boolean THEN traces.status
+        WHEN EXCLUDED.status = 'running' THEN traces.status
         ELSE EXCLUDED.status
     END,
     start_time = COALESCE(
@@ -1207,11 +1200,11 @@ type UpsertTraceParams struct {
 	EndTime        pgtype.Timestamptz `json:"end_time"`
 	KeepSession    bool               `json:"keep_session"`
 	NameIsFallback bool               `json:"name_is_fallback"`
-	StatusSupplied bool               `json:"status_supplied"`
 }
 
 // Upsert trace with patch semantics: NULL values don't overwrite existing.
-// Status is protected: 'failed'/'error' status can never be downgraded.
+// 'running', which is also the ingest default for an absent status, never replaces a
+// stored status, and 'failed'/'error' is never downgraded.
 func (q *Queries) UpsertTrace(ctx context.Context, arg UpsertTraceParams) (Trace, error) {
 	row := q.db.QueryRow(ctx, upsertTrace,
 		arg.ProjectID,
@@ -1230,7 +1223,6 @@ func (q *Queries) UpsertTrace(ctx context.Context, arg UpsertTraceParams) (Trace
 		arg.EndTime,
 		arg.KeepSession,
 		arg.NameIsFallback,
-		arg.StatusSupplied,
 	)
 	var i Trace
 	err := row.Scan(

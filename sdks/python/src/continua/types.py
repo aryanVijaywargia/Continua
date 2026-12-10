@@ -866,7 +866,10 @@ class IngestResponse(BaseModel):
     span_count: int | None = None
     event_count: int | None = None
     accepted_count: int | None = None
-    rejected_count: int | None = None
+    rejected_count: int | None = Field(
+        None,
+        description="Always 0. A batch is stored or rejected as a whole, and a rejected batch fails the request with `400`.",
+    )
     errors: list[str] | None = None
 
 

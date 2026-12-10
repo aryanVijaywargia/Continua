@@ -26,6 +26,13 @@ paths:
         Batch ingestion endpoint for traces, spans, and events.
         Supports idempotent processing via batch_key.
         Maximum request body size is 5MB.
+
+        A batch is stored or rejected as a whole. If any record is invalid, or a span or
+        event names a trace that neither the batch nor the project holds, the request
+        fails with `400`, nothing is stored, and the `batch_key` stays unclaimed, so the
+        corrected batch can be resent with the same key. In true async mode the reference
+        check runs in the worker: the batch waits for the missing trace, and fails as a
+        whole with `reference_timeout` if the trace never arrives.
       tags: [Ingest]
       security:
         - apiKey: []
@@ -64,7 +71,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/IngestResponse'
         '400':
-          description: Invalid request body or unsupported async version
+          description: |
+            Invalid request body, unsupported async version, or a batch with at least one
+            invalid record. The message names the first invalid record by index, for
+            example `span[2] invalid status: done`. Nothing from the batch is stored.
           content:
             application/json:
               schema:
@@ -1429,7 +1439,7 @@ paths:
             default: false
         - name: has_errors
           in: query
-          description: Filter traces with errors (error_count > 0)
+          description: Filter to traces with errors, meaning a failed status or at least one failed span (error_count > 0)
           schema:
             type: boolean
         - name: min_duration_ms
@@ -3606,6 +3616,7 @@ components:
         rejected_count:
           type: integer
           format: int32
+          description: Always 0. A batch is stored or rejected as a whole, and a rejected batch fails the request with `400`.
         errors:
           type: array
           items:

@@ -97,6 +97,31 @@ WHERE run_id = $1
   AND status IN ('pending', 'claimed')
 RETURNING *;
 
+-- name: MovePendingSignalsToRun :execrows
+-- Continue-as-new hands the signals that a run did not take to the next run of its
+-- instance. Their available_at and ordinal keep their order.
+UPDATE engine.inbox
+SET run_id = sqlc.arg(next_run_id)::uuid,
+    updated_at = NOW()
+WHERE run_id = sqlc.arg(run_id)::uuid
+  AND kind = 'signal'
+  AND status = 'pending';
+
+-- name: DiscardOpenTimerInboxItem :execrows
+-- A cancel request ended the workflow's wait on this timer. The run goes on, and the
+-- timer must not wake it.
+UPDATE engine.inbox
+SET status = 'discarded',
+    resolved_at = NOW(),
+    claimed_by = NULL,
+    claimed_at = NULL,
+    lease_expires_at = NULL,
+    updated_at = NOW()
+WHERE run_id = sqlc.arg(run_id)::uuid
+  AND kind = 'timer'
+  AND payload->>'timer_key' = sqlc.arg(timer_key)::text
+  AND status IN ('pending', 'claimed');
+
 -- name: ClearInboxHistoryByRun :execrows
 UPDATE engine.inbox
 SET history_id = NULL,

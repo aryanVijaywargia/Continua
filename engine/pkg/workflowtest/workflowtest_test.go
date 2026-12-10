@@ -311,6 +311,27 @@ func TestExecuteCancellation(t *testing.T) {
 			t.Fatalf("status = %q, want %q", result.Status, workflowtest.StatusCompleted)
 		}
 	})
+
+	t.Run("cancel ends a wait that would block", func(t *testing.T) {
+		env := workflowtest.NewEnvironment()
+		env.RequestCancellation()
+		def := workflow.Definition{
+			Name:    "blocked-cancel",
+			Version: "v1",
+			Run: func(ctx workflow.Context) error {
+				return ctx.ReceiveSignal("approval", nil)
+			},
+		}
+
+		result, err := env.Execute(def, nil)
+		if err != nil {
+			t.Fatalf("Execute returned error: %v", err)
+		}
+		if result.Status != workflowtest.StatusCancelled {
+			t.Fatalf("status = %q, want %q", result.Status, workflowtest.StatusCancelled)
+		}
+		assertContainsEvent(t, result.HistoryEventTypes(), history.EventWaitCancelled)
+	})
 }
 
 func TestExecuteChildWorkflowOutcomes(t *testing.T) {

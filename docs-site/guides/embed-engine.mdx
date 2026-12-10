@@ -89,6 +89,8 @@ period. Configure them with `ENGINE_DB_MAX_CONNS` / `runtime.Options.DBMaxConns`
 
 The projector processes up to 1000 rows per poll by default; use
 `ENGINE_PROJECTOR_BATCH_SIZE` / `runtime.Options.ProjectorBatchSize` to change it.
+The activity worker runs up to 5 local activity handlers at once; use
+`ENGINE_ACTIVITY_CONCURRENCY` / `runtime.Options.ActivityConcurrency` to change it.
 Child workflow nesting and continue-as-new following both default to 32 levels. Use
 `ENGINE_MAX_CHILD_DEPTH` / `runtime.Options.MaxChildDepth` and
 `ENGINE_MAX_CONTINUATION_FOLLOW_DEPTH` /

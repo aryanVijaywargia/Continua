@@ -307,6 +307,63 @@ describe('TraceDetailPage', () => {
     expect(screen.getByRole('heading', { name: 'Root span' })).toBeInTheDocument();
   });
 
+  it('keeps the back destination after a span is selected', async () => {
+    const user = userEvent.setup();
+    const rootSpan = createSpan({ span_id: 'root', name: 'Root span' });
+    const childSpan = createSpan({
+      span_id: 'child',
+      name: 'Child span',
+      parent_span_id: 'root',
+    });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: [rootSpan, childSpan] }),
+      })
+    );
+    const returnTo = `/sessions/${SESSION_ID}?project_id=p1`;
+
+    const { router } = renderTraceRoutes([
+      { pathname: `/traces/${TRACE_ONE.id}`, state: { returnTo } },
+    ]);
+
+    await user.click(await screen.findByRole('button', { name: 'Select step Child span' }));
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('span=child');
+    });
+    expect(screen.getByRole('link', { name: '← Session' })).toHaveAttribute('href', returnTo);
+  });
+
+  it("shows a state diff for the selected step's state_change events", async () => {
+    const user = userEvent.setup();
+    const span = createSpan({ span_id: 'planner', name: 'Planner' });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: [span] }),
+        timeline: () =>
+          jsonResponse({
+            events: [
+              createTimelineEvent({
+                span_id: 'planner',
+                span_name: 'Planner',
+                event_type: 'state_change',
+                payload: { key: 'status', old_value: 'draft', new_value: 'ready' },
+              }),
+            ],
+            trace_status: 'COMPLETED',
+            has_more: false,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}?span=planner`]);
+
+    await user.click(await screen.findByRole('button', { name: 'Details 1' }));
+    const stateSection = screen.getByRole('heading', { name: 'State' }).closest('section') as HTMLElement;
+    expect(within(stateSection).getByText('status')).toBeInTheDocument();
+    expect(within(stateSection).getByText('draft')).toBeInTheDocument();
+    expect(within(stateSection).getByText('ready')).toBeInTheDocument();
+  });
+
   it('clears an invalid ?span= once spans load and does not treat it as selected', async () => {
     const span = createSpan({ span_id: 'real', name: 'Real span' });
     fetchMock.mockImplementation(
@@ -427,6 +484,32 @@ describe('TraceDetailPage', () => {
     expect(within(durationCard).getByText('No end time recorded')).toBeInTheDocument();
   });
 
+  it('derives metrics latency from span timestamps when latency_ms is not recorded', async () => {
+    const derivedSpan = (name: string, endedAt: string) => ({
+      ...createSpan({ name, started_at: '2026-03-14T10:00:00.000Z', ended_at: endedAt }),
+      latency_ms: undefined,
+    });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () =>
+          jsonResponse({
+            spans: [
+              derivedSpan('Plan', '2026-03-14T10:00:02.000Z'),
+              derivedSpan('Act', '2026-03-14T10:00:07.000Z'),
+            ],
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const sectionTabs = await screen.findByRole('navigation', { name: 'Trace detail sections' });
+    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Metrics/i }));
+    expect(await screen.findByText('9.0s span time')).toBeInTheDocument();
+    const signals = screen.getByText('Avg span latency').parentElement as HTMLElement;
+    expect(within(signals).getByText('4.5s')).toBeInTheDocument();
+  });
+
   it('bounds the timeline of a completed trace without an end time by its last recorded activity', async () => {
     fetchMock.mockImplementation(
       buildFetchHandler({
@@ -537,7 +620,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('button', { name: 'Engine state' }));
-    await user.click(screen.getByRole('button', { name: 'Engine history 0' }));
+    await user.click(await screen.findByRole('button', { name: 'Engine history 1' }));
 
     const eventType = await screen.findByText('workflow.version_marker');
     const historyRow = eventType.closest('.grid');
@@ -638,6 +721,32 @@ describe('TraceDetailPage', () => {
     expect(screen.queryAllByText('Closing')).toHaveLength(0);
   });
 
+  it('counts the retained engine history events on the Engine history tab', async () => {
+    const user = userEvent.setup();
+    const historyEvent = (sequence_no: number) => ({
+      id: sequence_no,
+      sequence_no,
+      event_type: 'activity.completed',
+      created_at: '2026-03-14T10:00:01.000Z',
+    });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () => jsonResponse(createEngineTraceDetail()),
+        engineHistory: () =>
+          jsonResponse({
+            events: [historyEvent(1), historyEvent(2), historyEvent(3)],
+            has_more: true,
+            next_after: 3,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    await user.click(await screen.findByRole('button', { name: 'Engine state' }));
+    expect(await screen.findByRole('button', { name: 'Engine history 3+' })).toBeInTheDocument();
+  });
+
   it('renders expired engine history in the Engine history tab', async () => {
     const user = userEvent.setup();
     const detail = createEngineTraceDetail();
@@ -653,7 +762,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('button', { name: 'Engine state' }));
-    await user.click(screen.getByRole('button', { name: 'Engine history 0' }));
+    await user.click(await screen.findByRole('button', { name: 'Engine history 0' }));
 
     expect(
       await screen.findByText(

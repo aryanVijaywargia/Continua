@@ -923,12 +923,14 @@ type IngestResponse struct {
 
 	// BatchId Stable batch identifier returned for sync responses, true-async acceptance,
 	// and duplicates. It may be omitted for the legacy Stage A fake-async path.
-	BatchId       *openapi_types.UUID `json:"batch_id,omitempty"`
-	BatchKey      string              `json:"batch_key"`
-	Errors        *[]string           `json:"errors,omitempty"`
-	EventCount    *int32              `json:"event_count,omitempty"`
-	RejectedCount *int32              `json:"rejected_count,omitempty"`
-	SpanCount     *int32              `json:"span_count,omitempty"`
+	BatchId    *openapi_types.UUID `json:"batch_id,omitempty"`
+	BatchKey   string              `json:"batch_key"`
+	Errors     *[]string           `json:"errors,omitempty"`
+	EventCount *int32              `json:"event_count,omitempty"`
+
+	// RejectedCount Always 0. A batch is stored or rejected as a whole, and a rejected batch fails the request with `400`.
+	RejectedCount *int32 `json:"rejected_count,omitempty"`
+	SpanCount     *int32 `json:"span_count,omitempty"`
 
 	// Status Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
 	Status     IngestResponseStatus `json:"status"`
@@ -1479,7 +1481,7 @@ type ListTracesParams struct {
 	// EngineOnly When true, return only traces backed by an engine run.
 	EngineOnly *bool `form:"engine_only,omitempty" json:"engine_only,omitempty"`
 
-	// HasErrors Filter traces with errors (error_count > 0)
+	// HasErrors Filter to traces with errors, meaning a failed status or at least one failed span (error_count > 0)
 	HasErrors *bool `form:"has_errors,omitempty" json:"has_errors,omitempty"`
 
 	// MinDurationMs Filter traces with duration >= this value in milliseconds

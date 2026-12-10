@@ -202,6 +202,7 @@ export function TraceDetailWorkspaceProvider({
     traceStartedAt: trace.started_at,
     spans,
     events,
+    engineWait: trace.engine?.status === 'WAITING' ? trace.engine.wait_state : null,
     hasTimelineSnapshot,
   });
   const retrySafetyAnalysisRaw = useRetrySafetyAnalysis(spans, events);

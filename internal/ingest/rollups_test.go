@@ -2,6 +2,7 @@ package ingest_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
+	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 )
@@ -411,46 +413,94 @@ func TestIngest_DuplicateEventIgnored(t *testing.T) {
 	// GIVEN an event with idempotency_key already exists
 	// WHEN an ingest request contains the same idempotency_key
 	// THEN the duplicate is silently ignored (no error)
+	// AND the response does not count it as accepted (#380)
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	s := store.New(pool)
+	svc := newTestService(s)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
 	traceID := "trace-event-" + uuid.New().String()[:8]
-
-	// Create trace first
-	trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-		Name:      testutil.StrPtr("Event Test Trace"),
-	})
-	require.NoError(t, err)
-
 	idempotencyKey := "event-key-" + uuid.New().String()
+	event := func(key *string) ingest.EventInput {
+		return ingest.EventInput{TraceID: traceID, SpanID: "span-001", IdempotencyKey: key}
+	}
 
-	// Insert event first time
-	_, err = q.InsertSpanEvent(ctx, platform.InsertSpanEventParams{
-		ProjectID:      projectID,
-		TraceID:        trace.ID,
-		SpanID:         "span-001",
-		EventType:      "log",
-		Level:          "info",
-		Message:        testutil.StrPtr("First event"),
-		IdempotencyKey: &idempotencyKey,
+	first, err := svc.Ingest(ctx, projectID, &ingest.IngestRequest{
+		BatchKey: traceID + "-1",
+		Traces:   []ingest.TraceInput{{TraceID: traceID}},
+		Events:   []ingest.EventInput{event(&idempotencyKey), event(&idempotencyKey), event(nil)},
 	})
 	require.NoError(t, err)
+	assert.Equal(t, int32(2), first.EventCount)
+	assert.Equal(t, int32(3), first.AcceptedCount, "one trace and two stored events")
 
-	// Try to insert duplicate - should succeed (ON CONFLICT DO NOTHING)
-	_, err = q.InsertSpanEvent(ctx, platform.InsertSpanEventParams{
-		ProjectID:      projectID,
-		TraceID:        trace.ID,
-		SpanID:         "span-001",
-		EventType:      "log",
-		Level:          "info",
-		Message:        testutil.StrPtr("Duplicate event"),
-		IdempotencyKey: &idempotencyKey,
+	resent, err := svc.Ingest(ctx, projectID, &ingest.IngestRequest{
+		BatchKey: traceID + "-2",
+		Events:   []ingest.EventInput{event(&idempotencyKey)},
 	})
 	require.NoError(t, err)
+	assert.Equal(t, int32(0), resent.EventCount)
+	assert.Equal(t, int32(0), resent.AcceptedCount)
+
+	trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
+	require.NoError(t, err)
+	events, err := q.ListSpanEventsByTrace(ctx, platform.ListSpanEventsByTraceParams{
+		TraceID:         trace.ID,
+		ProjectFilterID: testutil.PgtypeUUID(projectID),
+	})
+	require.NoError(t, err)
+	assert.Len(t, events, 2)
+}
+
+// A trace that failed counts at least one error even when none of its spans failed,
+// so error_count agrees with the trace status (#376).
+func TestRollups_FailedTraceCountsAnError(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	q := s.Queries()
+	projectID := testutil.CreateTestProject(t, ctx, q)
+
+	tests := []struct {
+		name         string
+		traceStatus  string
+		spanStatuses []string
+		want         int32
+	}{
+		{"failed trace without a failed span", "failed", []string{"completed"}, 1},
+		{"failed trace without spans", "failed", nil, 1},
+		{"failed trace with two failed spans", "failed", []string{"failed", "failed"}, 2},
+		{"completed trace without a failed span", "completed", []string{"completed"}, 0},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
+				ProjectID: projectID,
+				TraceID:   "trace-" + uuid.NewString()[:8],
+				Status:    tc.traceStatus,
+			})
+			require.NoError(t, err)
+			for i, status := range tc.spanStatuses {
+				_, err := q.UpsertSpan(ctx, platform.UpsertSpanParams{
+					ProjectID: projectID,
+					TraceID:   trace.ID,
+					SpanID:    fmt.Sprintf("span-%d", i),
+					Name:      "op",
+					Status:    status,
+				})
+				require.NoError(t, err)
+			}
+
+			require.NoError(t, s.ComputeAndUpdateTraceRollups(ctx, trace.ID))
+
+			updated, err := q.GetTrace(ctx, platform.GetTraceParams{ID: trace.ID, ProjectFilterID: testutil.PgtypeUUID(projectID)})
+			require.NoError(t, err)
+			require.NotNil(t, updated.Trace.ErrorCount)
+			assert.Equal(t, tc.want, *updated.Trace.ErrorCount)
+		})
+	}
 }

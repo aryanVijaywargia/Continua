@@ -212,6 +212,33 @@ describe('useWaitStallAnalysis', () => {
     expect(result.current?.decisiveEventId).toBe('wait-1');
   });
 
+  it('recomputes when the engine starts waiting', () => {
+    const rootSpan = createSpan({
+      span_id: 'workflow-root',
+      kind: 'AGENT',
+      status: 'STARTED',
+      started_at: '2026-03-14T10:00:00.000Z',
+    });
+    const { result, rerender } = renderHook(
+      ({ engineWait }) =>
+        useWaitStallAnalysis({
+          traceStatus: 'RUNNING',
+          traceStartedAt: TRACE_STARTED_AT,
+          spans: [rootSpan],
+          events: [],
+          engineWait,
+          hasTimelineSnapshot: true,
+        }),
+      { initialProps: { engineWait: null as { kind: string } | null } }
+    );
+
+    expect(result.current?.classification).toBe('actively_executing');
+
+    rerender({ engineWait: { kind: 'signal' } });
+
+    expect(result.current?.classification).toBe('declared_wait');
+  });
+
   it('recomputes when a span status changes', () => {
     const toolSpan = createSpan({
       span_id: 'tool-1',

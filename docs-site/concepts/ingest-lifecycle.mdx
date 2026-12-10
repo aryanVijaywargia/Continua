@@ -55,6 +55,33 @@ This means:
 
 The Python SDK generates `batch_key` per flush automatically.
 
+## Validation: a batch is all or nothing
+
+The server validates every record before it writes anything. A batch with one invalid
+record fails as a whole: the request returns `400`, nothing from the batch is stored,
+and the `batch_key` stays unclaimed. Fix the batch and resend it with the same key. The
+`400` message names the first invalid record by index, for example
+`span[2] invalid status: done`.
+
+A record is invalid when:
+
+- a required field is missing or blank (`trace_id`, `span_id`, a span's `name` and `start_time`)
+- an enum field holds a value the [API reference](/api-reference) does not list
+  (`status`, a span's `type` and `level`, an event's `level`)
+- a timestamp is before 1970-01-01 or on or after 9999-01-01
+- a span's `end_time` is before its `start_time`
+- a string or payload holds a NUL character (`\u0000`), which Postgres cannot store
+- a span's `total_cost` is 1,000,000 or more
+
+A span or event must also name a trace that the batch or the project already holds. In
+`sync` mode an unknown trace fails the request with `400`. In `async_v2` mode the worker
+waits for the trace for `INGEST_DEPENDENCY_RETRY_WINDOW`, and fails the whole batch with
+`reference_timeout` if the trace never arrives. Send a trace before, or in the same batch
+as, its spans and events.
+
+For the same reason, `rejected_count` in the ingest response is always 0: a batch with a
+rejected record is not stored at all.
+
 ## Polling for completion
 
 True async is **not read-after-write**. If your code needs the batch to be fully processed

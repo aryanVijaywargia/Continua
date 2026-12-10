@@ -15,6 +15,7 @@ import {
   setLocalSingleUserMode,
   setPublicDemoMode,
   setSelectedProjectIdProvider,
+  shouldRetryQuery,
 } from './client';
 
 const PROJECT_ID = '11111111-1111-1111-1111-111111111111';
@@ -117,6 +118,21 @@ describe('client', () => {
       'http://localhost'
     );
     expect(requestUrl.pathname).toBe('/v1/engine/runs/run-1/pending-work');
+    expect(requestUrl.searchParams.get('project_id')).toBe(PROJECT_ID);
+  });
+
+  it("scopes requests to the page URL's project until the shell selects one", async () => {
+    fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+    setLocalSingleUserMode(true);
+    window.history.replaceState(null, '', `/tools/engine-health?project_id=${PROJECT_ID}`);
+
+    try {
+      await fetchAPI('/v1/engine/health');
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+
+    const requestUrl = new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost');
     expect(requestUrl.searchParams.get('project_id')).toBe(PROJECT_ID);
   });
 
@@ -367,5 +383,14 @@ describe('client', () => {
     expect(getKnownProjectApiKey('project-a')).toBeNull();
     expect(getFallbackProjectApiKey()).toBe('pk_project_b');
     expect(getFallbackProjectApiKey('pk_project_b')).toBeNull();
+  });
+
+  it('retries server and network failures but never a 4xx answer', () => {
+    expect(shouldRetryQuery(0, new ApiError(404, 'not_found', 'Resource not found'))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiError(400, 'invalid_request', 'Bad id'))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiError(401, 'missing_api_key', 'API key required'))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiError(503, 'error', 'Unavailable'))).toBe(true);
+    expect(shouldRetryQuery(0, new TypeError('Failed to fetch'))).toBe(true);
+    expect(shouldRetryQuery(3, new TypeError('Failed to fetch'))).toBe(false);
   });
 });

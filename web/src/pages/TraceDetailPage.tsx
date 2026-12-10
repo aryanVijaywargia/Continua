@@ -385,7 +385,7 @@ function TraceDetailBody({
             showEmptyChildren={Boolean(trace.engine?.parent_run_id)}
             trace={trace}
           />
-          <TraceMetricsSection />
+          <TraceMetricsSection durations={durations} />
           <ReasoningTab
             entries={reasoningEntries}
             onSelectSpan={(spanId) => {

@@ -11,6 +11,7 @@ import {
   buildSessionsQueryString,
   type FetchSessionsParams,
 } from '../utils/sessionsSearchParams';
+import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 
 const ENGINE_PREVIEW_HEADER = 'X-Continua-Engine-Preview';
 const ENGINE_PREVIEW_HEADER_VALUE = '1';
@@ -208,6 +209,17 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Default React Query retry policy. A 4xx answer is final (a missing trace
+ * stays missing), so only server and network failures are retried.
+ */
+export function shouldRetryQuery(failureCount: number, error: Error): boolean {
+  if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+    return false;
+  }
+  return failureCount < 3;
+}
+
 export function isAuthError(error: unknown): error is ApiError {
   return (
     error instanceof ApiError &&
@@ -357,7 +369,13 @@ function buildRequestUrl(path: string): URL {
   const baseOrigin =
     typeof window === 'undefined' ? DEFAULT_API_ORIGIN : window.location.origin;
   const url = new URL(path, baseOrigin);
-  const selectedProjectId = selectedProjectIdProvider?.();
+  // Until the shell has loaded the project list and selected a project, the
+  // page URL's project_id scopes the request, as it scopes the page's queries.
+  const selectedProjectId =
+    selectedProjectIdProvider?.() ??
+    (typeof window === 'undefined'
+      ? undefined
+      : getProjectIdFromSearchParams(new URLSearchParams(window.location.search)));
 
   if (
     selectedProjectId &&

@@ -272,6 +272,11 @@ func (s *engineControlService) StartRun(
 		}
 	}
 
+	fingerprint, err := startRequestFingerprint(req)
+	if err != nil {
+		return engineStartRunResult{}, err
+	}
+
 	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return engineStartRunResult{}, err
@@ -281,11 +286,12 @@ func (s *engineControlService) StartRun(
 	}()
 
 	engineTx := enginedb.New(tx.Tx())
-	claim, err := claimStartRequestDedupe(ctx, engineTx, claimStartRequestDedupeParams{
+	claim, err := claimStartRequestDedupe(ctx, engineTx, &claimStartRequestDedupeParams{
 		ProjectID:    projectID,
 		RequestScope: engineRequestScopeStart,
 		RequestKey:   req.RequestKey,
 		ExpiresAt:    time.Now().Add(time.Hour),
+		Fingerprint:  fingerprint,
 	})
 	if err != nil {
 		return engineStartRunResult{}, err
@@ -293,6 +299,14 @@ func (s *engineControlService) StartRun(
 
 	switch claim.State {
 	case startRequestDedupeClaimStateExistingFinalized:
+		// A row from before #401 has no fingerprint and replays as before.
+		if claim.Row.RequestFingerprint != nil && *claim.Row.RequestFingerprint != fingerprint {
+			return engineStartRunResult{}, &engineAPIError{
+				Code:       "request_key_conflict",
+				Message:    "request_key was already used for a start request with a different instance key, definition, or input",
+				HTTPStatus: 409,
+			}
+		}
 		return decodeStartRunReplay(&claim.Row)
 	case startRequestDedupeClaimStateExistingInProgress:
 		return engineStartRunResult{}, &engineAPIError{
