@@ -342,6 +342,9 @@ func (a *Activator) commitDecision(
 
 	switch decision.Kind {
 	case decisionWaiting:
+		if err := closeCancelledWait(ctx, tx, run.ID, decision.CancelledWait); err != nil {
+			return err
+		}
 		updatedRun, err := tx.TransitionRunToWaiting(ctx, enginedb.TransitionRunToWaitingParams{
 			ID:           run.ID,
 			ClaimedBy:    workerClaimedBy,
@@ -435,6 +438,29 @@ func (a *Activator) commitDecision(
 	}
 }
 
+// closeCancelledWait stops the work behind a wait that a cancel request ended while the
+// run goes on to wait for something else (#391). A run that ends closes all its open work
+// instead. The caller holds the run lock and has written the run's trace, so the task is
+// locked after both, as in closeFinishedRunOpenWork.
+func closeCancelledWait(ctx context.Context, tx *store.Tx, runID uuid.UUID, wait *enginehistory.WaitCancelledPayload) error {
+	if wait == nil {
+		return nil
+	}
+	switch wait.Kind {
+	case enginehistory.WaitKindActivity:
+		// A task that still runs would append retry events after the ended wait.
+		if _, err := tx.CancelOpenActivityTask(ctx, runID, wait.Key); err != nil {
+			return fmt.Errorf("cancel activity task %q of run %s: %w", wait.Key, runID, err)
+		}
+	case enginehistory.WaitKindTimer:
+		// A due timer that no wait takes would wake the run on every maintenance pass.
+		if _, err := tx.DiscardOpenTimerInboxItem(ctx, runID, wait.Key); err != nil {
+			return fmt.Errorf("discard timer %q of run %s: %w", wait.Key, runID, err)
+		}
+	}
+	return nil
+}
+
 // closeFinishedRunOpenWork cancels the open activity tasks and discards the open inbox
 // items (timers, signals, cancel requests) of a run that just completed or failed. A
 // finished run never activates again, so that work can never resolve. An open task would
@@ -472,9 +498,6 @@ func (a *Activator) commitContinuationDecision(
 	if _, err := tx.CancelOpenActivityTasksByRun(ctx, run.ID); err != nil {
 		return err
 	}
-	if _, err := tx.DiscardOpenInboxItemsByRun(ctx, run.ID); err != nil {
-		return err
-	}
 
 	startedAt := timeNowUTC()
 	var nextRun enginedb.EngineRun
@@ -502,6 +525,14 @@ func (a *Activator) commitContinuationDecision(
 		})
 	}
 	if err != nil {
+		return err
+	}
+	// The API accepted these signals for the instance's current run, so the next run takes
+	// the ones this run did not (#390). The run's other inbox items end with it.
+	if _, err := tx.MovePendingSignalsToRun(ctx, run.ID, nextRun.ID); err != nil {
+		return fmt.Errorf("move pending signals to the next run: %w", err)
+	}
+	if _, err := tx.DiscardOpenInboxItemsByRun(ctx, run.ID); err != nil {
 		return err
 	}
 

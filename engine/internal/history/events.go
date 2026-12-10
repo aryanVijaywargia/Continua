@@ -34,6 +34,7 @@ const (
 	EventTimerFired                 = publichistory.EventTimerFired
 	EventSignalReceived             = publichistory.EventSignalReceived
 	EventCancelRequested            = publichistory.EventCancelRequested
+	EventWaitCancelled              = publichistory.EventWaitCancelled
 	EventCustomStatusUpdated        = publichistory.EventCustomStatusUpdated
 )
 
@@ -75,6 +76,7 @@ type TimerScheduledPayload = publichistory.TimerScheduledPayload
 type TimerFiredPayload = publichistory.TimerFiredPayload
 type SignalReceivedPayload = publichistory.SignalReceivedPayload
 type CancelRequestedPayload = publichistory.CancelRequestedPayload
+type WaitCancelledPayload = publichistory.WaitCancelledPayload
 type CustomStatusUpdatedPayload = publichistory.CustomStatusUpdatedPayload
 type ActivityWait = publichistory.ActivityWait
 type TimerWait = publichistory.TimerWait

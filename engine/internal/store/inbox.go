@@ -85,3 +85,11 @@ func (o *storeOps) DiscardOpenInboxItemsByRun(
 ) ([]enginedb.EngineInbox, error) {
 	return o.q.DiscardOpenInboxItemsByRun(ctx, pgtype.UUID{Bytes: runID, Valid: true})
 }
+
+func (o *storeOps) MovePendingSignalsToRun(ctx context.Context, runID, nextRunID uuid.UUID) (int64, error) {
+	return o.q.MovePendingSignalsToRun(ctx, enginedb.MovePendingSignalsToRunParams{RunID: runID, NextRunID: nextRunID})
+}
+
+func (o *storeOps) DiscardOpenTimerInboxItem(ctx context.Context, runID uuid.UUID, timerKey string) (int64, error) {
+	return o.q.DiscardOpenTimerInboxItem(ctx, enginedb.DiscardOpenTimerInboxItemParams{RunID: runID, TimerKey: timerKey})
+}
