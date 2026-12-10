@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 import signal
 import threading
@@ -23,6 +24,7 @@ _DEFAULT_POLL_INTERVAL = 1.0
 _DEFAULT_CONCURRENCY_LIMIT = 5
 _DEFAULT_LEASE_DURATION = "60s"
 _DEFAULT_SHUTDOWN_TIMEOUT = 30.0
+_MAX_ERROR_BACKOFF = 30.0
 _MAX_ERROR_MESSAGE_LENGTH = 4096
 
 ActivityHandler = Callable[..., Any]
@@ -167,12 +169,31 @@ class ActivityWorker:
             self._client.close()
 
     def run(self) -> None:
-        """Run the blocking polling loop until stopped or signalled."""
+        """Run the blocking polling loop until stopped or signalled.
+
+        A failed request (a network error or a 5xx response) does not stop the
+        loop. The worker logs it and polls again after a backoff that starts at
+        ``poll_interval`` and doubles up to 30 seconds. Outcomes that could not
+        be reported stay in flight and are reported on a later poll.
+        """
         previous_handlers = self._install_signal_handlers()
         try:
+            backoff = 0.0
             while not self._stop_event.is_set():
-                self.poll_once()
-                time.sleep(self.poll_interval)
+                try:
+                    self.poll_once()
+                    backoff = 0.0
+                except NetworkError:
+                    backoff = min(
+                        backoff * 2 if backoff else self.poll_interval,
+                        max(_MAX_ERROR_BACKOFF, self.poll_interval),
+                    )
+                    self._logger.warning(
+                        "Remote activity worker request failed; retrying in %.2fs",
+                        backoff,
+                        exc_info=True,
+                    )
+                self._stop_event.wait(backoff or self.poll_interval)
             self.wait_for_idle(timeout=self.shutdown_timeout)
         finally:
             self._restore_signal_handlers(previous_handlers)
@@ -261,6 +282,9 @@ class ActivityWorker:
                 output = registration.handler(task.get("input"), context)
             else:
                 output = registration.handler(task.get("input"))
+            # Encode the output here, as the complete request will, so that a
+            # result that is not JSON fails this attempt instead of the worker.
+            json.dumps(output, allow_nan=False)
             return _TaskOutcome(output=output)
         except NonRetryableError as exc:
             return _TaskOutcome(
@@ -306,22 +330,19 @@ class ActivityWorker:
 
     def _drain_finished(self) -> None:
         with self._lock:
-            finished = [
-                (task_id, item)
-                for task_id, item in self._in_flight.items()
-                if item.future.done()
-            ]
-            for task_id, _ in finished:
-                self._in_flight.pop(task_id, None)
+            finished = [item for item in self._in_flight.values() if item.future.done()]
 
-        for _, item in finished:
-            if item.context.lost_lease:
-                continue
-            outcome = item.future.result()
-            if outcome.succeeded:
-                self._complete_task(item, outcome.output)
-            else:
-                self._fail_task(item, outcome)
+        for item in finished:
+            # A task leaves the in-flight set only after its outcome is reported,
+            # so a report that fails is sent again on the next poll.
+            if not item.context.lost_lease:
+                outcome = item.future.result()
+                if outcome.succeeded:
+                    self._complete_task(item, outcome.output)
+                else:
+                    self._fail_task(item, outcome)
+            with self._lock:
+                self._in_flight.pop(item.context.task_id, None)
 
     def _complete_task(self, item: _InFlightTask, output: Any) -> None:
         response = self._request(
