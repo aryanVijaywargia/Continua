@@ -3495,6 +3495,8 @@ components:
         session_id:
           type: string
           description: External session key. The server resolves/creates the internal session UUID from this value.
+        session:
+          $ref: '#/components/schemas/IngestSessionContext'
         name:
           type: string
         user_id:
@@ -3526,6 +3528,17 @@ components:
         end_time:
           type: string
           format: date-time
+    IngestSessionContext:
+      type: object
+      description: |
+        Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
+      properties:
+        name:
+          type: string
+        user_id:
+          type: string
+        metadata:
+          type: object
     IngestSpanInput:
       type: object
       required:

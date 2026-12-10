@@ -95,6 +95,34 @@ func TestIngestBatchWorker_WorkCompletesQueuedBatch(t *testing.T) {
 	assert.True(t, store.IsNotFound(err))
 }
 
+// The async worker decodes the stored request body, so the native "session" object (#378)
+// must survive that decode, not only the inline handler conversion.
+func TestIngestBatchWorker_StoresNativeSessionContext(t *testing.T) {
+	s, q, _, worker := newIngestBatchTestDeps(t)
+	ctx := context.Background()
+	projectID := testutil.CreateTestProject(t, ctx, q)
+	sessionID := "session-" + uuid.NewString()[:8]
+
+	var req ingest.IngestRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"batch_key":"worker-session-`+sessionID+`","traces":[{
+		"trace_id":"trace-`+sessionID+`","session_id":"`+sessionID+`",
+		"session":{"user_id":"user-1","metadata":{"tier":"gold"}}
+	}]}`), &req))
+	batchID := acceptAsyncBatchForWorker(t, s, worker, projectID, &req)
+	require.NoError(t, worker.Work(ctx, &river.Job[jobargs.IngestBatchArgs]{
+		Args: jobargs.IngestBatchArgs{BatchID: batchID},
+	}))
+
+	session, err := q.GetOrCreateSessionByExternalID(ctx, platform.GetOrCreateSessionByExternalIDParams{
+		ProjectID:  projectID,
+		ExternalID: sessionID,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, session.UserID)
+	assert.Equal(t, "user-1", *session.UserID)
+	assert.JSONEq(t, `{"tier":"gold"}`, string(session.Metadata))
+}
+
 func TestIngestBatchWorker_ReentryAfterCompletionIsNoOp(t *testing.T) {
 	s, q, _, worker := newIngestBatchTestDeps(t)
 	projectID := testutil.CreateTestProject(t, context.Background(), q)

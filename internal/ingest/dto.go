@@ -16,14 +16,14 @@ type IngestRequest struct {
 	Events   []EventInput `json:"events,omitempty"`
 }
 
-// SessionContextInput carries the session materialization fields an ingestion adapter
-// (today: OTLP) resolved from a producer's attributes. It is not part of the native
-// JSON ingest contract; native clients leave it zero and session rows keep the
-// identity-only behavior they have always had.
+// SessionContextInput carries the fields to materialize onto the trace's session. Native
+// clients send it as the trace's "session" object; the OTLP adapter resolves it from a
+// producer's attributes, and only OTLP sets UserName.
 type SessionContextInput struct {
-	Name     *string
-	UserID   *string
-	UserName *string
+	Name     *string        `json:"name,omitempty"`
+	UserID   *string        `json:"user_id,omitempty"`
+	UserName *string        `json:"-"`
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 // TraceInput represents a trace in the ingest request.
@@ -42,7 +42,7 @@ type TraceInput struct {
 	StartTime   *time.Time     `json:"start_time,omitempty"`
 	EndTime     *time.Time     `json:"end_time,omitempty"`
 
-	SessionContext SessionContextInput `json:"-"`
+	SessionContext SessionContextInput `json:"session,omitzero"`
 
 	// KeepSession makes SessionID file only a trace with no session yet, never move one.
 	// An adapter (today: OTLP) sets it because its producers' spans can disagree.

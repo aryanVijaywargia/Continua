@@ -1435,6 +1435,7 @@ export interface components {
             trace_id: string;
             /** @description External session key. The server resolves/creates the internal session UUID from this value. */
             session_id?: string;
+            session?: components["schemas"]["IngestSessionContext"];
             name?: string;
             user_id?: string;
             tags?: string[];
@@ -1454,6 +1455,13 @@ export interface components {
             start_time?: string;
             /** Format: date-time */
             end_time?: string;
+        };
+        /** @description Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
+         *      */
+        IngestSessionContext: {
+            name?: string;
+            user_id?: string;
+            metadata?: Record<string, never>;
         };
         IngestSpanInput: {
             /** @description External trace identifier */

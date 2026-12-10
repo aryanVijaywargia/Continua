@@ -158,6 +158,7 @@ func (p *Processor) upsertSessions(
 			Name:     trace.SessionContext.Name,
 			UserID:   trace.SessionContext.UserID,
 			UserName: trace.SessionContext.UserName,
+			Metadata: trace.SessionContext.Metadata,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("failed to upsert trace %s: resolve session: %w", trace.TraceID, err)
