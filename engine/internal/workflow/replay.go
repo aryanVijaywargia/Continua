@@ -954,6 +954,12 @@ func (r *workflowRunner) GetVersion(changeID string, minSupported, maxSupported 
 		if recorded.Version < int32(minSupported) {
 			r.failControlled("version_unsupported", fmt.Sprintf("workflow version %d for change %q is below min_supported %d", recorded.Version, changeID, minSupported))
 		}
+		if recorded.Version > int32(maxSupported) {
+			// Newer code recorded the marker, as before a rollback. Quarantine like a replay
+			// mismatch, so the run resumes once code that knows the version is deployed again.
+			detail := fmt.Sprintf("workflow version %d for change %q is above max_supported %d", recorded.Version, changeID, maxSupported)
+			panic(replayMismatchPanic{payload: replayMismatchPayload("", "", next, detail), failureCode: "version_unsupported"})
+		}
 		return int(recorded.Version)
 	}
 
