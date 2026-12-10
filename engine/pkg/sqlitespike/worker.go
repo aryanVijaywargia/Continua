@@ -86,8 +86,13 @@ type Loops struct {
 	ActivityConcurrency int
 }
 
-func (l *Loops) wait(ctx context.Context, wake <-chan struct{}) bool {
-	timer := time.NewTimer(l.Fallback)
+// wait sleeps until a wake, the earliest lease expiry, or the fallback poll.
+func (l *Loops) wait(ctx context.Context, wake <-chan struct{}, runs bool) bool {
+	sleep := l.Fallback
+	if at, ok, err := l.Engine.NextLeaseExpiry(ctx, runs); err == nil && ok {
+		sleep = max(time.Millisecond, min(sleep, time.Until(at)+time.Millisecond))
+	}
+	timer := time.NewTimer(sleep)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
@@ -137,7 +142,7 @@ func (l *Loops) workflowLoop(ctx context.Context) error {
 		default:
 			return err
 		}
-		if !l.wait(ctx, wake) {
+		if !l.wait(ctx, wake, true) {
 			return nil
 		}
 	}
@@ -162,7 +167,7 @@ func (l *Loops) activityLoop(ctx context.Context) error {
 		default:
 			return err
 		}
-		if !l.wait(ctx, wake) {
+		if !l.wait(ctx, wake, false) {
 			return nil
 		}
 	}

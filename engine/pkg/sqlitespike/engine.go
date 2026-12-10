@@ -540,6 +540,22 @@ func (e *Engine) NextTimerDue(ctx context.Context) (time.Time, bool, error) {
 	return fromUS(due.Int64), true, nil
 }
 
+// NextLeaseExpiry returns the earliest lease expiry of claimed runs (runs
+// true) or claimed activity tasks. An expired lease creates claimable work
+// without a commit, so no data_version change wakes the loops: they must
+// sleep until this time instead of the fallback poll.
+func (e *Engine) NextLeaseExpiry(ctx context.Context, runs bool) (time.Time, bool, error) {
+	q := `SELECT MIN(lease_expires_at) FROM engine_activity_tasks WHERE status = 'claimed'`
+	if runs {
+		q = `SELECT MIN(lease_expires_at) FROM engine_runs WHERE status = 'running'`
+	}
+	var at sql.NullInt64
+	if err := e.DB.R.QueryRowContext(ctx, q).Scan(&at); err != nil || !at.Valid {
+		return time.Time{}, false, e.DB.Note(err)
+	}
+	return fromUS(at.Int64), true, nil
+}
+
 // RunStatus returns a run's status, result and error code by instance key.
 func (e *Engine) RunStatus(ctx context.Context, instanceKey string) (enginedb.EngineRun, error) {
 	return scanRun(e.DB.R.QueryRowContext(ctx, `SELECT `+runCols+` FROM engine_runs WHERE instance_id =
