@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -222,58 +224,150 @@ func (p *Processor) lockTraces(
 
 func (p *Processor) validateBatch(req *IngestRequest) []string {
 	var errs []string
-
+	if strings.ContainsRune(req.BatchKey, 0) {
+		errs = append(errs, "batch_key contains a NUL character")
+	}
 	for i := range req.Traces {
-		trace := &req.Traces[i]
-		if trace.TraceID == "" {
-			errs = append(errs, "trace missing required field: trace_id")
-		}
+		errs = append(errs, validateTrace(fmt.Sprintf("trace[%d]", i), &req.Traces[i])...)
 	}
-
 	for i := range req.Spans {
-		span := &req.Spans[i]
-		if span.TraceID == "" {
-			errs = append(errs, fmt.Sprintf("span[%d] missing required field: trace_id", i))
-		}
-		if span.SpanID == "" {
-			errs = append(errs, fmt.Sprintf("span[%d] missing required field: span_id", i))
-		}
-		if span.Name == "" {
-			errs = append(errs, fmt.Sprintf("span[%d] missing required field: name", i))
-		}
-		if span.StartTime.IsZero() {
-			errs = append(errs, fmt.Sprintf("span[%d] missing required field: start_time", i))
-		}
-		if span.EndTime != nil && span.EndTime.Before(span.StartTime) {
-			errs = append(errs, fmt.Sprintf("span[%d] end_time is before start_time", i))
-		}
-		if span.TotalTokens != nil && span.PromptTokens == nil && span.CompletionTokens == nil {
-			errs = append(errs, fmt.Sprintf(
-				"span[%d] unsupported token format: total_tokens without prompt_tokens/completion_tokens",
-				i,
-			))
-		}
+		errs = append(errs, validateSpan(fmt.Sprintf("span[%d]", i), &req.Spans[i])...)
 	}
-
 	for i := range req.Events {
-		event := &req.Events[i]
-		if event.TraceID == "" {
-			errs = append(errs, fmt.Sprintf("event[%d] missing required field: trace_id", i))
-		}
-		if event.SpanID == "" {
-			errs = append(errs, fmt.Sprintf("event[%d] missing required field: span_id", i))
-		}
-		if event.EventType != nil && !isValidIngestEventType(*event.EventType) {
-			errs = append(errs, fmt.Sprintf("event[%d] invalid event_type: %s", i, *event.EventType))
-		}
-		if event.Level != nil && !isValidIngestEventLevel(*event.Level) {
-			errs = append(errs, fmt.Sprintf("event[%d] invalid level: %s", i, *event.Level))
-		}
-
-		warnForMissingSemanticPayloadFields(event)
+		errs = append(errs, validateEvent(fmt.Sprintf("event[%d]", i), &req.Events[i])...)
 	}
-
 	return errs
+}
+
+// The accepted values of the ingest enums in contracts/openapi/openapi.yaml.
+var (
+	ingestStatuses    = []string{"running", "completed", "failed"}
+	ingestSpanTypes   = []string{"default", "llm", "tool", "agent", "chain", "retrieval", "embedding", "generation", "evaluator", "guardrail"}
+	ingestSpanLevels  = []string{"debug", "default", "warning", "error"}
+	ingestEventLevels = []string{"debug", "info", "warning", "error"}
+)
+
+// An ingest timestamp must fall in this window. Earlier values come from an unset
+// client clock. Later ones can pass year 9999 once read back in the server's zone,
+// and time.Time cannot encode that as JSON, so every read of the record would fail.
+var (
+	minIngestTime = time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
+	maxIngestTime = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+)
+
+// maxSpanCost is the largest value spans.total_cost, a NUMERIC(12,6), can hold.
+const maxSpanCost = 999999.999999
+
+func validateTrace(label string, trace *TraceInput) []string {
+	var errs []string
+	if strings.TrimSpace(trace.TraceID) == "" {
+		errs = append(errs, label+" missing required field: trace_id")
+	}
+	errs = appendEnumError(errs, label, "status", trace.Status, ingestStatuses)
+	errs = appendTimeError(errs, label, "start_time", trace.StartTime)
+	errs = appendTimeError(errs, label, "end_time", trace.EndTime)
+	return appendNULError(errs, label, trace)
+}
+
+func validateSpan(label string, span *SpanInput) []string {
+	var errs []string
+	if strings.TrimSpace(span.TraceID) == "" {
+		errs = append(errs, label+" missing required field: trace_id")
+	}
+	if strings.TrimSpace(span.SpanID) == "" {
+		errs = append(errs, label+" missing required field: span_id")
+	}
+	if span.Name == "" {
+		errs = append(errs, label+" missing required field: name")
+	}
+	if span.StartTime.IsZero() {
+		errs = append(errs, label+" missing required field: start_time")
+	} else {
+		errs = appendTimeError(errs, label, "start_time", &span.StartTime)
+	}
+	errs = appendTimeError(errs, label, "end_time", span.EndTime)
+	if span.EndTime != nil && span.EndTime.Before(span.StartTime) {
+		errs = append(errs, label+" end_time is before start_time")
+	}
+	errs = appendEnumError(errs, label, "type", span.Type, ingestSpanTypes)
+	errs = appendEnumError(errs, label, "status", span.Status, ingestStatuses)
+	errs = appendEnumError(errs, label, "level", span.Level, ingestSpanLevels)
+	if span.TotalTokens != nil && span.PromptTokens == nil && span.CompletionTokens == nil {
+		errs = append(errs, label+" unsupported token format: total_tokens without prompt_tokens/completion_tokens")
+	}
+	if span.TotalCost != nil && math.Abs(*span.TotalCost) > maxSpanCost {
+		errs = append(errs, fmt.Sprintf("%s total_cost out of range: %v exceeds %v", label, *span.TotalCost, maxSpanCost))
+	}
+	return appendNULError(errs, label, span)
+}
+
+func validateEvent(label string, event *EventInput) []string {
+	var errs []string
+	if strings.TrimSpace(event.TraceID) == "" {
+		errs = append(errs, label+" missing required field: trace_id")
+	}
+	if strings.TrimSpace(event.SpanID) == "" {
+		errs = append(errs, label+" missing required field: span_id")
+	}
+	if event.EventType != nil && !isValidIngestEventType(*event.EventType) {
+		errs = append(errs, fmt.Sprintf("%s invalid event_type: %s", label, *event.EventType))
+	}
+	errs = appendEnumError(errs, label, "level", event.Level, ingestEventLevels)
+	errs = appendTimeError(errs, label, "event_ts", event.EventTs)
+	warnForMissingSemanticPayloadFields(event)
+	return appendNULError(errs, label, event)
+}
+
+func appendEnumError(errs []string, label, field string, value *string, allowed []string) []string {
+	if value != nil && !slices.Contains(allowed, *value) {
+		errs = append(errs, fmt.Sprintf("%s invalid %s: %s", label, field, *value))
+	}
+	return errs
+}
+
+func appendTimeError(errs []string, label, field string, value *time.Time) []string {
+	if value != nil && (value.Before(minIngestTime) || !value.Before(maxIngestTime)) {
+		errs = append(errs, fmt.Sprintf("%s %s out of range: %s is not between %s and %s", label, field,
+			value.Format(time.RFC3339), minIngestTime.Format(time.DateOnly), maxIngestTime.Format(time.DateOnly)))
+	}
+	return errs
+}
+
+// appendNULError rejects a record with a NUL character in any of its strings, payload
+// keys and values included: Postgres stores one in neither text nor jsonb.
+func appendNULError(errs []string, label string, record any) []string {
+	if containsNUL(reflect.ValueOf(record)) {
+		errs = append(errs, label+" contains a NUL character, which cannot be stored")
+	}
+	return errs
+}
+
+func containsNUL(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.String:
+		return strings.ContainsRune(v.String(), 0)
+	case reflect.Pointer, reflect.Interface:
+		return !v.IsNil() && containsNUL(v.Elem())
+	case reflect.Slice:
+		for i := range v.Len() {
+			if containsNUL(v.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Map:
+		for iter := v.MapRange(); iter.Next(); {
+			if containsNUL(iter.Key()) || containsNUL(iter.Value()) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() && containsNUL(v.Field(i)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isValidIngestEventType(eventType string) bool {
@@ -331,15 +425,6 @@ func hasSemanticStringField(payload map[string]any, field string) bool {
 
 	text, ok := value.(string)
 	return ok && text != ""
-}
-
-func isValidIngestEventLevel(level string) bool {
-	switch level {
-	case "debug", "info", "warning", "error":
-		return true
-	default:
-		return false
-	}
 }
 
 func (p *Processor) upsertTrace(

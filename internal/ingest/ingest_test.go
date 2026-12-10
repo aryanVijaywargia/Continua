@@ -80,7 +80,7 @@ func TestIngest_RejectsInvalidBatchBeforeDBAccess(t *testing.T) {
 
 	var vErr *ingest.ValidationError
 	require.ErrorAs(t, err, &vErr)
-	assert.Contains(t, vErr.Errors, "trace missing required field: trace_id")
+	assert.Contains(t, vErr.Errors, "trace[0] missing required field: trace_id")
 	assert.Contains(t, vErr.Errors, "span[0] missing required field: trace_id")
 	assert.Contains(t, vErr.Errors, "span[0] missing required field: span_id")
 	assert.Contains(t, vErr.Errors, "span[0] missing required field: name")
@@ -342,6 +342,105 @@ func TestIngest_RejectsInvalidEventLevel(t *testing.T) {
 	var vErr *ingest.ValidationError
 	require.ErrorAs(t, err, &vErr)
 	assert.Contains(t, vErr.Errors, "event[0] invalid level: verbose")
+}
+
+// Values the store cannot hold or the API cannot serve back are rejected before any
+// write, so they fail as a 400 instead of a 500 or an unreadable record.
+func TestIngest_RejectsUnstorableValues(t *testing.T) {
+	svc := newTestService(nil)
+	start := time.Now().UTC()
+	farFuture := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	beforeEpoch := time.Date(1969, 12, 31, 0, 0, 0, 0, time.UTC)
+	span := func(edit func(*ingest.SpanInput)) []ingest.SpanInput {
+		s := ingest.SpanInput{TraceID: "t", SpanID: "s", Name: "op", StartTime: start}
+		edit(&s)
+		return []ingest.SpanInput{s}
+	}
+
+	tests := []struct {
+		name    string
+		req     ingest.IngestRequest
+		wantErr string
+	}{
+		{
+			name:    "far-future trace start_time",
+			req:     ingest.IngestRequest{Traces: []ingest.TraceInput{{TraceID: "t", StartTime: &farFuture}}},
+			wantErr: "trace[0] start_time out of range",
+		},
+		{
+			name:    "far-future span end_time",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.EndTime = &farFuture })},
+			wantErr: "span[0] end_time out of range",
+		},
+		{
+			name:    "event_ts before the epoch",
+			req:     ingest.IngestRequest{Events: []ingest.EventInput{{TraceID: "t", SpanID: "s", EventTs: &beforeEpoch}}},
+			wantErr: "event[0] event_ts out of range",
+		},
+		{
+			name:    "unknown trace status",
+			req:     ingest.IngestRequest{Traces: []ingest.TraceInput{{TraceID: "t", Status: testutil.StrPtr("banana")}}},
+			wantErr: "trace[0] invalid status: banana",
+		},
+		{
+			name:    "unknown span status",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.Status = testutil.StrPtr("banana") })},
+			wantErr: "span[0] invalid status: banana",
+		},
+		{
+			name:    "unknown span type",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.Type = testutil.StrPtr("weird") })},
+			wantErr: "span[0] invalid type: weird",
+		},
+		{
+			name:    "unknown span level",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.Level = testutil.StrPtr("loud") })},
+			wantErr: "span[0] invalid level: loud",
+		},
+		{
+			name:    "whitespace-only trace_id",
+			req:     ingest.IngestRequest{Traces: []ingest.TraceInput{{TraceID: "   "}}},
+			wantErr: "trace[0] missing required field: trace_id",
+		},
+		{
+			name:    "NUL in a trace name",
+			req:     ingest.IngestRequest{Traces: []ingest.TraceInput{{TraceID: "t", Name: testutil.StrPtr("a\x00b")}}},
+			wantErr: "trace[0] contains a NUL character",
+		},
+		{
+			name: "NUL in a nested span payload",
+			req: ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) {
+				s.Output = map[string]any{"stdout": []any{"ok", "bin\x00ary"}}
+			})},
+			wantErr: "span[0] contains a NUL character",
+		},
+		{
+			name: "NUL in an event payload key",
+			req: ingest.IngestRequest{Events: []ingest.EventInput{{
+				TraceID: "t", SpanID: "s", Payload: map[string]any{"k\x00": 1},
+			}}},
+			wantErr: "event[0] contains a NUL character",
+		},
+		{
+			name:    "span total_cost past NUMERIC(12,6)",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.TotalCost = testutil.Ptr(1e6) })},
+			wantErr: "span[0] total_cost out of range",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := tc.req
+			req.BatchKey = "batch-1"
+			resp, err := svc.Ingest(context.Background(), uuid.New(), &req)
+			require.Nil(t, resp)
+
+			var vErr *ingest.ValidationError
+			require.ErrorAs(t, err, &vErr)
+			require.Len(t, vErr.Errors, 1, "errors: %v", vErr.Errors)
+			assert.Contains(t, vErr.Errors[0], tc.wantErr)
+		})
+	}
 }
 
 func TestIngest_AcceptsNonUUIDSessionKey(t *testing.T) {
