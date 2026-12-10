@@ -1481,7 +1481,7 @@ type ListTracesParams struct {
 	// EngineOnly When true, return only traces backed by an engine run.
 	EngineOnly *bool `form:"engine_only,omitempty" json:"engine_only,omitempty"`
 
-	// HasErrors Filter traces with errors (error_count > 0)
+	// HasErrors Filter to traces with errors, meaning a failed status or at least one failed span (error_count > 0)
 	HasErrors *bool `form:"has_errors,omitempty" json:"has_errors,omitempty"`
 
 	// MinDurationMs Filter traces with duration >= this value in milliseconds

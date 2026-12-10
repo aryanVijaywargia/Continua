@@ -3203,7 +3203,7 @@ export interface operations {
                 engine_projection_state?: components["schemas"]["EngineProjectionState"];
                 /** @description When true, return only traces backed by an engine run. */
                 engine_only?: boolean;
-                /** @description Filter traces with errors (error_count > 0) */
+                /** @description Filter to traces with errors, meaning a failed status or at least one failed span (error_count > 0) */
                 has_errors?: boolean;
                 /** @description Filter traces with duration >= this value in milliseconds */
                 min_duration_ms?: number;

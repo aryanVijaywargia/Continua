@@ -1452,7 +1452,7 @@ paths:
             default: false
         - name: has_errors
           in: query
-          description: Filter traces with errors (error_count > 0)
+          description: Filter to traces with errors, meaning a failed status or at least one failed span (error_count > 0)
           schema:
             type: boolean
         - name: min_duration_ms

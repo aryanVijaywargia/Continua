@@ -417,7 +417,7 @@ func TestSearch_FilterByTimeRangeWithNullStartTime(t *testing.T) {
 func TestSearch_FilterByHasErrors(t *testing.T) {
 	// Scenario: Filter by has_errors
 	// WHEN has_errors=true is passed
-	// THEN only traces with error_count > 0 are returned
+	// THEN only traces with error_count > 0 or a failed status are returned
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
@@ -442,6 +442,15 @@ func TestSearch_FilterByHasErrors(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// A trace that failed with no failed span, before or without a rollup (#376)
+	failedTrace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
+		ProjectID: projectID,
+		TraceID:   "trace-failed",
+		Name:      testutil.StrPtr("failed trace"),
+		Status:    "failed",
+	})
+	require.NoError(t, err)
+
 	// Create trace without errors
 	_, err = q.UpsertTrace(ctx, platform.UpsertTraceParams{
 		ProjectID: projectID,
@@ -458,8 +467,41 @@ func TestSearch_FilterByHasErrors(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.Len(t, results.Traces, 1)
-	assert.Equal(t, traceWithErrors.ID, results.Traces[0].ID)
+	assert.ElementsMatch(t, []uuid.UUID{traceWithErrors.ID, failedTrace.ID}, traceReadIDs(results.Traces))
+}
+
+// LIKE wildcards in the query match only themselves (#381).
+func TestSearch_QueryWildcardsMatchLiterally(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	q := s.Queries()
+
+	projectID := testutil.CreateTestProject(t, ctx, q)
+	literal, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
+		ProjectID: projectID,
+		TraceID:   "trace-literal",
+		UserID:    testutil.StrPtr(`user_1 50% a\b`),
+	})
+	require.NoError(t, err)
+	_, err = q.UpsertTrace(ctx, platform.UpsertTraceParams{
+		ProjectID: projectID,
+		TraceID:   "trace-other",
+		UserID:    testutil.StrPtr("userx1 500 ab"),
+	})
+	require.NoError(t, err)
+
+	for _, query := range []string{"_", "%", "user_1", "50%", `a\b`} {
+		t.Run(query, func(t *testing.T) {
+			results, err := s.ListTracesFiltered(ctx, store.TraceFilter{
+				Scope: store.BoundScope(projectID),
+				Query: query,
+				Limit: 10,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, []uuid.UUID{literal.ID}, traceReadIDs(results.Traces))
+		})
+	}
 }
 
 // TestSearch_FilterByMinDuration tests minimum duration filtering.

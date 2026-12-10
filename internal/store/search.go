@@ -29,7 +29,7 @@ type TraceFilter struct {
 	EngineChildDepth        *int32     // Filter by engine_child_depth
 	EngineProjectionState   string     // Filter by engine_projection_state
 	EngineOnly              bool       // Filter to engine-backed traces
-	HasErrors               *bool      // Filter by error_count > 0
+	HasErrors               *bool      // Filter to traces that failed or have failed spans
 	MinDurationMs           *int64     // Filter by duration in milliseconds
 	SortDir                 SortDirection
 	Limit                   int32
@@ -88,23 +88,23 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter TraceFilter) (Tra
 		// Use EXISTS for efficient span search with proper project scoping
 		whereClauses = append(whereClauses, fmt.Sprintf(`(
 			t.search_vector @@ q.search_query
-			OR t.trace_id ILIKE '%%' || $%[1]d || '%%'
-			OR COALESCE(t.name, '') ILIKE '%%' || $%[1]d || '%%'
-			OR COALESCE(t.user_id, '') ILIKE '%%' || $%[1]d || '%%'
-			OR COALESCE(sess.external_id, '') ILIKE '%%' || $%[1]d || '%%'
+			OR t.trace_id ILIKE $%[1]d
+			OR COALESCE(t.name, '') ILIKE $%[1]d
+			OR COALESCE(t.user_id, '') ILIKE $%[1]d
+			OR COALESCE(sess.external_id, '') ILIKE $%[1]d
 			OR EXISTS (
 				SELECT 1 FROM spans s
 				WHERE s.trace_id = t.id
 				AND s.project_id = t.project_id
 				AND (
 					s.search_vector @@ q.search_query
-					OR COALESCE(s.name, '') ILIKE '%%' || $%[1]d || '%%'
-					OR s.span_id ILIKE '%%' || $%[1]d || '%%'
+					OR COALESCE(s.name, '') ILIKE $%[1]d
+					OR s.span_id ILIKE $%[1]d
 				)
 			)
-		)`, searchArgNum))
-		args = append(args, searchQuery)
-		argNum++
+		)`, searchArgNum+1))
+		args = append(args, searchQuery, "%"+escapeLike(searchQuery)+"%")
+		argNum += 2
 	}
 
 	// Status filter (case-insensitive mapping)
@@ -217,9 +217,9 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter TraceFilter) (Tra
 		argNum++
 	}
 
-	// Has errors filter
+	// A trace that failed has errors even before its rollup counts them.
 	if filter.HasErrors != nil && *filter.HasErrors {
-		whereClauses = append(whereClauses, "t.error_count > 0")
+		whereClauses = append(whereClauses, "(t.error_count > 0 OR t.status IN ('failed', 'error', 'cancelled'))")
 	}
 
 	// Duration filter
@@ -357,4 +357,12 @@ func validateTraceFilter(filter *TraceFilter) error {
 	}
 
 	return nil
+}
+
+// likeEscaper makes a search string match only itself inside a LIKE pattern, where
+// '%' and '_' are wildcards and '\' is the default escape character.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func escapeLike(s string) string {
+	return likeEscaper.Replace(s)
 }
