@@ -46,6 +46,10 @@ Each claim counts as an attempt. A lost lease allows two claims beyond the task'
 
 A worker runs up to `ENGINE_ACTIVITY_CONCURRENCY` (default 5) local handlers at once. A handler that panics or returns output that is not valid JSON fails its attempt with `activity_panic` or `activity_invalid_output`; the worker keeps running. `ActivityOptions.StartToCloseTimeout` bounds one local attempt: when it passes, the handler's context is cancelled and the attempt fails with `activity_timeout`. The retry policy decides whether each of these failures gets another attempt.
 
+## Timers
+
+The maintenance loop wakes a waiting run when its timer is due. It polls every `ENGINE_MAINTENANCE_POLL_INTERVAL`, when the next pending timer is due, and after each workflow activation, which can schedule a new timer. So a timer fires close to its due time, not at the next poll interval.
+
 ## Storage Model
 
 `engine/` is an isolated Go module, but not a mandate for a separate physical database.

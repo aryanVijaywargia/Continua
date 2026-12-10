@@ -368,12 +368,11 @@ func (t *traceContext) traceInput() (ingest.TraceInput, error) {
 
 	earliest := slices.MinFunc(t.spans, func(a, b ingest.SpanInput) int { return a.StartTime.Compare(b.StartTime) })
 	input := ingest.TraceInput{
-		TraceID:     t.traceID,
-		Name:        nonEmptyPtr(t.workflow),
-		SessionID:   nonEmptyPtr(sessionID),
-		KeepSession: true,
-		UserID:      nonEmptyPtr(userID),
-		StartTime:   &earliest.StartTime,
+		TraceID:   t.traceID,
+		Name:      nonEmptyPtr(t.workflow),
+		SessionID: nonEmptyPtr(sessionID),
+		UserID:    nonEmptyPtr(userID),
+		StartTime: &earliest.StartTime,
 		SessionContext: ingest.SessionContextInput{
 			Name:     nonEmptyPtr(t.native.sessionName),
 			UserID:   nonEmptyPtr(userID),
