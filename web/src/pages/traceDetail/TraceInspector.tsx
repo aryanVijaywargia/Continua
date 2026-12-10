@@ -10,6 +10,7 @@ import { PayloadInspector } from '../../components/PayloadInspector';
 import { SpanDetail } from '../../components/SpanDetail';
 import { StateDiffViewer } from '../../components/StateDiffViewer';
 import { TruncationBanner } from '../../components/TruncationBanner';
+import { TabPanel, Tabs, type TabItem } from '../../components/ui/Tabs';
 import { ReadablePayloadView } from '../../components/trace/ReadablePayloadView';
 import { formatPreciseTime } from '../../components/trace/traceSteps';
 import type { StepDuration } from '../../components/trace/traceSteps';
@@ -189,6 +190,7 @@ function TraceSummaryInspector() {
 }
 
 type StepTab = 'input' | 'output' | 'details';
+const STEP_TABS_ID = 'step-inspector';
 type PayloadLoadState = 'loading' | 'error' | 'ready';
 
 function StepInspector({
@@ -240,7 +242,7 @@ function StepInspector({
   const stateChanges = extractStateChanges(spanEvents);
   const totalTokens = (span.tokens_in ?? 0) + (span.tokens_out ?? 0);
   const hasCost = (span.cost_usd ?? 0) > 0;
-  const tabs: Array<{ id: StepTab; label: string; count?: number }> = [
+  const tabs: Array<TabItem<StepTab>> = [
     { id: 'input', label: 'Input' },
     { id: 'output', label: 'Output' },
     { id: 'details', label: 'Details', count: spanEvents.length || undefined },
@@ -295,25 +297,15 @@ function StepInspector({
         ) : null}
       </div>
 
-      <div className="flex items-center border-b border-[var(--c-border)] px-3">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            aria-pressed={activeTab === tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`-mb-px border-b-2 px-3 py-2 text-xs font-medium ${
-              activeTab === tab.id
-                ? 'border-[var(--c-accent)] text-[var(--c-text-primary)]'
-                : 'border-transparent text-[var(--c-text-secondary)] hover:text-[var(--c-text-primary)]'
-            }`}
-          >
-            {tab.label}
-            {tab.count != null ? (
-              <span className="ml-1 font-mono text-[10.5px] text-[var(--c-text-muted)]">{tab.count}</span>
-            ) : null}
-          </button>
-        ))}
+      <div className="flex items-center border-b border-line px-3">
+        <Tabs
+          idPrefix={STEP_TABS_ID}
+          label="Step inspector"
+          size="sm"
+          tabs={tabs}
+          value={activeTab}
+          onChange={setActiveTab}
+        />
         {activeTab !== 'details' && payload !== undefined ? (
           <button
             type="button"
@@ -331,7 +323,11 @@ function StepInspector({
         ) : null}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <TabPanel
+        className="min-h-0 flex-1 overflow-y-auto p-4"
+        id={activeTab}
+        idPrefix={STEP_TABS_ID}
+      >
         {activeTab === 'input' ? (
           <PayloadPane
             emptyLabel="No input payload was recorded for this step."
@@ -417,7 +413,7 @@ function StepInspector({
             </section>
           </div>
         ) : null}
-      </div>
+      </TabPanel>
     </>
   );
 }

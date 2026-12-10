@@ -11,7 +11,8 @@ import {
   type EngineRunStatus,
 } from '../api/client';
 import { AuthErrorBanner } from '../components/AuthErrorBanner';
-import { Btn, Chip, DataTable, PageHeader, Td, Th, Tr } from '../components/DebuggerKit';
+import { Btn, Chip, DataTable, Td, Th, Tr } from '../components/DebuggerKit';
+import { PageHeader } from '../components/ui/PageHeader';
 import { formatProjectionStateLabel } from '../components/engineProjectionState';
 import {
   buildProjectPath,

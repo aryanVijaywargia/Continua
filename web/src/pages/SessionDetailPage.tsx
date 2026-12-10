@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Download, GitCompare, Zap } from 'lucide-react';
+import { ArrowRight, Download, GitCompare, Zap } from 'lucide-react';
 import { AuthErrorBanner } from '../components/AuthErrorBanner';
 import { PaginationControls } from '../components/PaginationControls';
 import {
@@ -14,12 +14,12 @@ import {
   Btn,
   Chip,
   DataTable,
-  PageHeader,
   StatusDot,
   Td,
   Th,
   Tr,
 } from '../components/DebuggerKit';
+import { PageHeader } from '../components/ui/PageHeader';
 import {
   ApiError,
   fetchSession,
@@ -735,15 +735,10 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
-        eyebrow={
-          <Link
-            to={returnTo}
-            className="inline-flex items-center gap-1 hover:text-[var(--c-text-primary)]"
-          >
-            <ArrowLeft className="h-3 w-3" />
-            Sessions
-          </Link>
-        }
+        breadcrumbs={[
+          { label: 'Sessions', to: returnTo },
+          { label: session.external_id, mono: true },
+        ]}
         title={displayName.name}
         description={
           <span className="flex flex-wrap items-center gap-2 text-[12px]">

@@ -200,8 +200,9 @@ describe('TraceDetailPage', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Select step Child span' }));
     expect(screen.getByRole('heading', { name: 'Child span' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Output' })).toHaveAttribute('aria-pressed', 'false');
-    await userEvent.click(screen.getByRole('button', { name: 'Output' }));
+    expect(screen.getByRole('tab', { name: 'Output' })).toHaveAttribute('aria-selected', 'false');
+    await userEvent.click(screen.getByRole('tab', { name: 'Output' }));
+    expect(screen.getByRole('tab', { name: 'Output' })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByText('ok')).toBeInTheDocument();
     expect(getSpanPayloadRequests().map((url) => url.pathname)).toEqual([
       `/api/traces/${TRACE_ONE.id}/spans/${childSpan.id}/payload`,
@@ -209,11 +210,11 @@ describe('TraceDetailPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Raw JSON' }));
     expect(screen.getByRole('button', { name: 'Raw JSON' })).toHaveAttribute('aria-pressed', 'true');
 
-    const sectionTabs = screen.getByRole('navigation', { name: 'Trace detail sections' });
-    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Events/i }));
+    const sectionTabs = screen.getByRole('tablist', { name: 'Trace detail sections' });
+    await userEvent.click(within(sectionTabs).getByRole('tab', { name: /Events/i }));
     expect(screen.getAllByRole('heading', { name: 'Timeline' }).length).toBeGreaterThan(0);
-    expect(within(sectionTabs).getByRole('button', { name: /Events/i })).toHaveAttribute(
-      'aria-pressed',
+    expect(within(sectionTabs).getByRole('tab', { name: /Events/i })).toHaveAttribute(
+      'aria-selected',
       'true'
     );
 
@@ -221,14 +222,14 @@ describe('TraceDetailPage', () => {
     expect(screen.getByText(/Explicit logs, errors, exceptions/i)).toBeInTheDocument();
     expect(screen.getByText('Called checkout tool')).toBeInTheDocument();
 
-    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Metrics/i }));
+    await userEvent.click(within(sectionTabs).getByRole('tab', { name: /Metrics/i }));
     expect(screen.getByRole('heading', { name: 'Metrics' })).toBeInTheDocument();
     expect(screen.getByText('Latency by span')).toBeInTheDocument();
     expect(screen.getByText('Span signals')).toBeInTheDocument();
 
-    expect(within(sectionTabs).queryByRole('button', { name: 'Replay' })).not.toBeInTheDocument();
+    expect(within(sectionTabs).queryByRole('tab', { name: 'Replay' })).not.toBeInTheDocument();
 
-    await userEvent.click(within(sectionTabs).getByRole('button', { name: 'Execution' }));
+    await userEvent.click(within(sectionTabs).getByRole('tab', { name: 'Execution' }));
     expect(screen.getByRole('region', { name: 'Execution steps' })).toBeInTheDocument();
   });
 
@@ -258,7 +259,7 @@ describe('TraceDetailPage', () => {
     expect(await screen.findByRole('heading', { name: 'Truncated payload span' })).toBeInTheDocument();
     expect(await screen.findByText('Input payload was truncated before storage.')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Output' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Output' }));
 
     expect(screen.getByText('Output payload was truncated before storage.')).toBeInTheDocument();
   });
@@ -270,10 +271,10 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     expect(await screen.findByRole('heading', { name: 'Checkout Trace' })).toBeInTheDocument();
-    const sectionTabs = screen.getByRole('navigation', { name: 'Trace detail sections' });
-    expect(within(sectionTabs).getByRole('button', { name: 'Replay' })).toBeInTheDocument();
+    const sectionTabs = screen.getByRole('tablist', { name: 'Trace detail sections' });
+    expect(within(sectionTabs).getByRole('tab', { name: 'Replay' })).toBeInTheDocument();
 
-    await userEvent.click(within(sectionTabs).getByRole('button', { name: 'Replay' }));
+    await userEvent.click(within(sectionTabs).getByRole('tab', { name: 'Replay' }));
     expect(screen.getByText('Replay is coming soon')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Run replay' })).toBeDisabled();
     expect(screen.getByText('Replay source')).toBeInTheDocument();
@@ -357,7 +358,7 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}?span=planner`]);
 
-    await user.click(await screen.findByRole('button', { name: 'Details 1' }));
+    await user.click(await screen.findByRole('tab', { name: 'Details 1' }));
     const stateSection = screen.getByRole('heading', { name: 'State' }).closest('section') as HTMLElement;
     expect(within(stateSection).getByText('status')).toBeInTheDocument();
     expect(within(stateSection).getByText('draft')).toBeInTheDocument();
@@ -476,11 +477,11 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    const sectionTabs = await screen.findByRole('navigation', { name: 'Trace detail sections' });
-    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Metrics/i }));
+    const sectionTabs = await screen.findByRole('tablist', { name: 'Trace detail sections' });
+    await userEvent.click(within(sectionTabs).getByRole('tab', { name: /Metrics/i }));
     const durationCard = screen.getByText('Duration').closest('div')!.parentElement as HTMLElement;
     expect(within(durationCard).queryByText('Trace still running')).not.toBeInTheDocument();
-    expect(within(durationCard).queryByText('1.5s')).not.toBeInTheDocument();
+    expect(within(durationCard).queryByText('1.50s')).not.toBeInTheDocument();
     expect(within(durationCard).getByText('No end time recorded')).toBeInTheDocument();
   });
 
@@ -503,11 +504,11 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    const sectionTabs = await screen.findByRole('navigation', { name: 'Trace detail sections' });
-    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Metrics/i }));
-    expect(await screen.findByText('9.0s span time')).toBeInTheDocument();
+    const sectionTabs = await screen.findByRole('tablist', { name: 'Trace detail sections' });
+    await userEvent.click(within(sectionTabs).getByRole('tab', { name: /Metrics/i }));
+    expect(await screen.findByText('9.00s span time')).toBeInTheDocument();
     const signals = screen.getByText('Avg span latency').parentElement as HTMLElement;
-    expect(within(signals).getByText('4.5s')).toBeInTheDocument();
+    expect(within(signals).getByText('4.50s')).toBeInTheDocument();
   });
 
   it('bounds the timeline of a completed trace without an end time by its last recorded activity', async () => {
@@ -525,9 +526,9 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    const sectionTabs = await screen.findByRole('navigation', { name: 'Trace detail sections' });
-    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Events/i }));
-    expect(await screen.findByText('3.0s · last activity')).toHaveAttribute(
+    const sectionTabs = await screen.findByRole('tablist', { name: 'Trace detail sections' });
+    await userEvent.click(within(sectionTabs).getByRole('tab', { name: /Events/i }));
+    expect(await screen.findByText('3.00s · last activity')).toHaveAttribute(
       'title',
       'No end time recorded. The range ends at the last recorded span or event.'
     );
@@ -544,7 +545,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     expect((await screen.findAllByText('checkout')).length).toBeGreaterThan(0);
-    await user.click(screen.getByRole('button', { name: 'Engine state' }));
+    await user.click(screen.getByRole('tab', { name: 'Engine state' }));
 
     expect(screen.getByRole('button', { name: 'Overview 0' })).toHaveAttribute(
       'aria-pressed',
@@ -583,7 +584,7 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('button', { name: 'Engine state' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
     const runHeader = screen
       .getAllByText('Version')
       .map((label) => label.closest('.rounded-lg'))
@@ -619,7 +620,7 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('button', { name: 'Engine state' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
     await user.click(await screen.findByRole('button', { name: 'Engine history 1' }));
 
     const eventType = await screen.findByText('workflow.version_marker');
@@ -676,7 +677,7 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('button', { name: 'Engine state' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
 
     const bannerHeading = screen.getByRole('heading', { name: 'Run quarantined' });
     const quarantineBanner = bannerHeading.closest('section, [role="alert"]');
@@ -715,7 +716,7 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('button', { name: 'Engine state' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
     expect(screen.getByRole('button', { name: 'Result 1' })).toBeInTheDocument();
     expect(screen.getAllByText('Closed').length).toBeGreaterThan(0);
     expect(screen.queryAllByText('Closing')).toHaveLength(0);
@@ -743,7 +744,7 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('button', { name: 'Engine state' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
     expect(await screen.findByRole('button', { name: 'Engine history 3+' })).toBeInTheDocument();
   });
 
@@ -761,7 +762,7 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('button', { name: 'Engine state' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
     await user.click(await screen.findByRole('button', { name: 'Engine history 0' }));
 
     expect(
@@ -800,7 +801,7 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('button', { name: 'Engine state' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
     await user.click(screen.getByRole('button', { name: 'Result 1' }));
 
     expect(await screen.findByText('Completed result')).toBeInTheDocument();
@@ -835,7 +836,7 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('button', { name: 'Engine state' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
     await user.click(screen.getByRole('button', { name: 'Result 1' }));
 
     expect(await screen.findByText('FAILED result shell')).toBeInTheDocument();
@@ -854,7 +855,7 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('button', { name: 'Engine state' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
     await user.click(screen.getByRole('button', { name: 'Result 0' }));
 
     expect(
@@ -942,13 +943,13 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    const sectionTabs = await screen.findByRole('navigation', { name: 'Trace detail sections' });
-    expect(within(sectionTabs).getByRole('button', { name: 'Steps' })).toBeInTheDocument();
-    expect(within(sectionTabs).getByRole('button', { name: /Metrics/ })).toBeInTheDocument();
-    expect(within(sectionTabs).queryByRole('button', { name: 'Summary' })).not.toBeInTheDocument();
-    expect(within(sectionTabs).queryByRole('button', { name: 'Execution' })).not.toBeInTheDocument();
+    const sectionTabs = await screen.findByRole('tablist', { name: 'Trace detail sections' });
+    expect(within(sectionTabs).getByRole('tab', { name: 'Steps' })).toBeInTheDocument();
+    expect(within(sectionTabs).getByRole('tab', { name: /Metrics/ })).toBeInTheDocument();
+    expect(within(sectionTabs).queryByRole('tab', { name: 'Summary' })).not.toBeInTheDocument();
+    expect(within(sectionTabs).queryByRole('tab', { name: 'Execution' })).not.toBeInTheDocument();
 
-    await userEvent.click(within(sectionTabs).getByRole('button', { name: /Events/i }));
+    await userEvent.click(within(sectionTabs).getByRole('tab', { name: /Events/i }));
     expect(screen.getByRole('heading', { name: 'Timeline' })).toBeInTheDocument();
   });
 

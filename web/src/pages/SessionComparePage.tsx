@@ -6,7 +6,8 @@ import { AuthErrorBanner } from '../components/AuthErrorBanner';
 import { EngineBadge } from '../components/EngineBadge';
 import { formatProjectionStateLabel } from '../components/engineProjectionState';
 import { HonestyNote, ReadOnlyBadge, UnverifiedPill } from '../components/DataState';
-import { Btn, PageHeader, StatusDot } from '../components/DebuggerKit';
+import { Btn, StatusDot } from '../components/DebuggerKit';
+import { PageHeader } from '../components/ui/PageHeader';
 import {
   ApiError,
   type CompareTraceHeader,
@@ -152,7 +153,10 @@ function SessionCompareContent({ sessionId }: { sessionId: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <PageHeader
-        eyebrow={<BackToSessionLink returnTo={returnTo} />}
+        breadcrumbs={[
+          { label: 'Session', to: returnTo },
+          { label: 'Compare' },
+        ]}
         title={comparison.session.name ?? comparison.session.external_id}
         description={
           <span className="flex flex-wrap items-center gap-2 text-[12px]">

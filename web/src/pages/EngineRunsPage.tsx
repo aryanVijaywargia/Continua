@@ -30,17 +30,18 @@ import {
   Chip,
   DataTable,
   FilterBar,
-  PageHeader,
   StatusDot,
   Td,
   Th,
   Tr,
 } from '../components/DebuggerKit';
+import { PageHeader } from '../components/ui/PageHeader';
 import { formatProjectionStateLabel } from '../components/engineProjectionState';
 import { PaginationControls } from '../components/PaginationControls';
 import { describeEngineWaitState } from './engineWaitState';
 import { DEFAULT_PAGE_SIZE } from '../utils/pagination';
 import { formatExactTime, formatTimestamp } from '../utils/format';
+import { DateTime } from '../components/ui/DateTime';
 import {
   buildProjectPath,
   getProjectIdFromSearchParams,
@@ -778,7 +779,7 @@ function StartEngineRunDialog({
                   className="text-xs text-[var(--c-text-muted)]"
                 >
                   {definition.definition_name} · {definition.definition_version} — last published{' '}
-                  {formatTimestamp(definition.runtime_published_at)}
+                  <DateTime value={definition.runtime_published_at} />
                 </p>
               ))}
             </div>

@@ -1,39 +1,28 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import {
-  Activity,
-  ChevronDown,
-  ChevronRight,
-  FolderKanban,
-  HeartPulse,
-  LayoutDashboard,
-  Menu,
-  Moon,
-  MoreHorizontal,
-  Settings2,
-  Sun,
-  Waypoints,
-  Workflow,
-  X,
-  type LucideIcon,
-} from 'lucide-react';
+import { ChevronDown, Menu, Moon, Sun, X } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   clearApiKey,
+  fetchEngineHealth,
   fetchProjects,
   getFallbackProjectApiKey,
   getApiKey,
   getKnownProjectApiKey,
   isAuthError,
+  isEngineApiDisabled,
   LOCAL_API_KEY_CHANGED_EVENT,
   rememberProjectApiKey,
   setApiKey,
   setSelectedProjectIdProvider,
 } from '../api/client';
 import { useOperatorAuth, useRuntimeAuth } from '../auth/runtime';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTheme } from '../hooks/useTheme';
 import { BrandMark } from './BrandMark';
-import { CommandPalette } from './CommandPalette';
+import { CommandPalette, type CommandPaletteCommand } from './CommandPalette';
+import { describeEngineStatus, type EngineStatus } from './ui/engineStatus';
+import { EngineStatusPill } from './ui/EngineStatusPill';
 import {
   buildProjectPath,
   getProjectIdFromSearchParams,
@@ -42,37 +31,47 @@ import {
 interface NavItem {
   path: string;
   label: string;
-  icon: LucideIcon;
-  group: 'main' | 'observability' | 'engine' | 'workspace';
-  badge?: string;
-  child?: boolean;
+  icon: ReactNode;
 }
 
 const RUN_LOCALLY_DOCS_URL =
   'https://www.continua.in/docs/guides/installation';
+const WIDE_MEDIA_QUERY = '(min-width: 768px)';
+const ENGINE_STATUS_POLL_MS = 30_000;
 
-const NAV_ITEMS: NavItem[] = [
-  { path: '/dashboard', label: 'Overview', icon: LayoutDashboard, group: 'main' },
-  { path: '/traces', label: 'Traces', icon: Activity, group: 'observability' },
-  { path: '/sessions', label: 'Sessions', icon: Waypoints, group: 'observability' },
-  { path: '/engine/runs', label: 'Runs', icon: Workflow, group: 'engine', badge: 'Preview' },
-  { path: '/tools/engine-health', label: 'Health', icon: HeartPulse, group: 'engine', child: true },
-  { path: '/projects', label: 'Projects', icon: FolderKanban, group: 'workspace' },
-  { path: '/settings', label: 'Settings', icon: Settings2, group: 'workspace' },
+const OVERVIEW_NAV: NavItem = {
+  path: '/dashboard',
+  label: 'Overview',
+  icon: <path d="M2.5 2.5H7V7H2.5zM9 2.5h4.5V7H9zM2.5 9H7v4.5H2.5zM9 9h4.5v4.5H9z" />,
+};
+const OBSERVABILITY_NAV: NavItem[] = [
+  { path: '/traces', label: 'Traces', icon: <path d="M2.5 4h8M5 8h8.5M5 12h6" /> },
+  { path: '/sessions', label: 'Sessions', icon: <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" /> },
 ];
-
-const NAV_GROUPS: Array<{ id: NavItem['group']; label?: string }> = [
-  { id: 'main' },
-  { id: 'observability', label: 'Observability' },
-  { id: 'engine', label: 'Engine' },
-];
+const ENGINE_RUNS_NAV: NavItem = {
+  path: '/engine/runs',
+  label: 'Runs',
+  icon: <path d="M4.5 3v10l8-5z" />,
+};
+const SETTINGS_NAV: NavItem = {
+  path: '/settings',
+  label: 'Settings',
+  icon: (
+    <>
+      <path d="M2.5 5h6M12.5 5h1M2.5 11h1M7.5 11h6" />
+      <circle cx="10.5" cy="5" r="1.6" />
+      <circle cx="5.5" cy="11" r="1.6" />
+    </>
+  ),
+};
 
 export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const runtimeAuth = useRuntimeAuth();
-  const { isAuthenticated, user } = useOperatorAuth();
-  const { resolvedTheme, toggleTheme } = useTheme();
+  const { isAuthenticated } = useOperatorAuth();
+  const { resolvedTheme, setMode, toggleTheme } = useTheme();
+  const isWide = useMediaQuery(WIDE_MEDIA_QUERY);
   const isPublicDemo = runtimeAuth.public_demo_enabled === true;
   const publicDemoLabel = runtimeAuth.public_demo_label ?? 'Sample data';
   const isProjectsRoute = location.pathname === '/projects';
@@ -245,52 +244,37 @@ export function AppShell() {
     projectsQuery.isSuccess,
   ]);
 
-  const visibleNavItems = useMemo(
-    () => NAV_ITEMS.filter((item) => !(isPublicDemo && item.path === '/settings')),
-    [isPublicDemo]
-  );
-  const commands = useMemo(() => {
-    const baseCommands = [
-      {
-        id: 'go-overview',
-        title: 'Go to Overview',
-        keywords: ['home', 'overview', 'dashboard'],
-        action: () => navigate(buildProjectPath('/dashboard', selectedProjectId)),
-      },
-      {
-        id: 'go-traces',
-        title: 'Go to Traces',
-        keywords: ['navigate', 'traces'],
-        action: () => navigate(buildProjectPath('/traces', selectedProjectId)),
-      },
-      {
-        id: 'go-sessions',
-        title: 'Go to Sessions',
-        keywords: ['navigate', 'sessions'],
-        action: () => navigate(buildProjectPath('/sessions', selectedProjectId)),
-      },
-      {
-        id: 'go-projects',
-        title: 'Go to Projects',
-        keywords: ['navigate', 'projects', 'keys'],
-        action: () => navigate(buildProjectPath('/projects', selectedProjectId)),
-      },
-    ];
-
-    if (isPublicDemo) {
-      return baseCommands;
-    }
+  const commands = useMemo<CommandPaletteCommand[]>(() => {
+    const go = (id: string, title: string, path: string, keywords: string[]) => ({
+      id,
+      title,
+      keywords,
+      action: () => navigate(buildProjectPath(path, selectedProjectId)),
+    });
 
     return [
-      ...baseCommands,
-      {
-        id: 'go-settings',
-        title: 'Go to Settings',
-        keywords: ['navigate', 'settings', 'theme', 'auth'],
-        action: () => navigate(buildProjectPath('/settings', selectedProjectId)),
-      },
+      go('go-overview', 'Go to Overview', '/dashboard', ['home', 'overview', 'dashboard']),
+      go('go-traces', 'Go to Traces', '/traces', ['navigate', 'traces']),
+      go('go-sessions', 'Go to Sessions', '/sessions', ['navigate', 'sessions']),
+      go('go-engine-runs', 'Go to Engine runs', '/engine/runs', ['navigate', 'engine', 'runs']),
+      go('go-engine-health', 'Go to Engine health', '/tools/engine-health', [
+        'navigate',
+        'engine',
+        'health',
+        'projector',
+      ]),
+      go('go-projects', 'Go to Projects', '/projects', ['navigate', 'projects', 'keys']),
+      ...(isPublicDemo
+        ? []
+        : [go('go-settings', 'Go to Settings', '/settings', ['navigate', 'settings', 'theme', 'auth'])]),
+      ...(['light', 'dark', 'system'] as const).map((mode) => ({
+        id: `theme-${mode}`,
+        title: `Theme: ${mode[0].toUpperCase()}${mode.slice(1)}`,
+        keywords: ['theme', 'appearance', mode],
+        action: () => setMode(mode),
+      })),
     ];
-  }, [isPublicDemo, navigate, selectedProjectId]);
+  }, [isPublicDemo, navigate, selectedProjectId, setMode]);
   const projectsReady = isPublicDemo
     ? true
     : projectsQuery.isSuccess &&
@@ -299,6 +283,18 @@ export function AppShell() {
     projectsQuery.error instanceof Error
       ? projectsQuery.error.message
       : 'Failed to load projects.';
+
+  const engineHealthQuery = useQuery({
+    // Same key as EngineHealthPage, so both read one cache entry.
+    queryKey: ['engine-health', currentProjectId ?? null],
+    queryFn: fetchEngineHealth,
+    enabled: isPublicDemo || (projectsReady && selectedProjectId !== undefined),
+    refetchInterval: (query) =>
+      isEngineApiDisabled(query.state.error) || isAuthError(query.state.error)
+        ? false
+        : ENGINE_STATUS_POLL_MS,
+  });
+  const engineStatus = describeEngineStatus(engineHealthQuery.data, engineHealthQuery.error);
 
   const handleProjectChange = (projectId: string) => {
     const nextParams = new URLSearchParams(location.search);
@@ -358,30 +354,71 @@ export function AppShell() {
     <Outlet />
   );
 
-  return (
-    <div className="console-theme app-shell-enter min-h-screen bg-[var(--c-app-bg)] text-[var(--c-text-primary)]">
-      <ConsoleSidebar
-        email={user?.email}
-        isPublicDemo={isPublicDemo}
-        navItems={visibleNavItems}
-        projectId={selectedProjectId}
+  const showProjectSwitcher = !isPublicDemo && projects.length > 1;
+  const projectSwitcher = (label: string) =>
+    showProjectSwitcher ? (
+      <ProjectSelect
+        label={label}
         projects={projects}
-        projectsReady={projectsReady}
-        projectsQueryPending={projectsQuery.isPending}
         selectedProjectId={selectedProject?.id}
-        selectedProjectName={selectedProject?.name}
         onProjectChange={handleProjectChange}
       />
+    ) : null;
+  const themeToggle = (
+    <button
+      type="button"
+      title="Toggle theme"
+      aria-label="Toggle theme"
+      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] text-fg-3 hover:bg-hover hover:text-fg"
+      onClick={toggleTheme}
+    >
+      {resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+    </button>
+  );
+  const railNav = (label: string) => (
+    <RailNav
+      engineStatus={engineStatus}
+      isPublicDemo={isPublicDemo}
+      label={label}
+      projectId={selectedProjectId}
+    />
+  );
 
-      <div className="min-h-screen md:ml-56">
-        <ConsoleTopBar
-          breadcrumbs={buildBreadcrumbs(location.pathname)}
-          commands={commands}
-          resolvedTheme={resolvedTheme}
-          toggleTheme={toggleTheme}
-          onMobileOpen={() => setMobileOpen(true)}
-        />
-        <main className="flex min-h-[calc(100vh-44px)] flex-col">
+  return (
+    <div className="console-theme app-shell-enter min-h-screen bg-ground text-fg">
+      {isWide ? (
+        <aside className="fixed inset-y-0 left-0 z-50 flex w-52 flex-col gap-3.5 border-r border-line-strong bg-rail px-2.5 pb-3 pt-3.5">
+          <div className="flex items-center gap-2">
+            <BrandLink />
+            <span className="flex-1" />
+            {themeToggle}
+          </div>
+          {projectSwitcher('Active project')}
+          <CommandPalette commands={commands} />
+          {railNav('Primary')}
+        </aside>
+      ) : (
+        <header className="sticky top-0 z-40 flex h-11 items-center gap-2 border-b border-line-strong bg-rail px-3">
+          <button
+            type="button"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] border border-line-strong text-fg-2"
+            aria-label="Open navigation"
+            onClick={() => setMobileOpen(true)}
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+          <BrandLink />
+          <div className="ml-auto flex min-w-0 items-center gap-1">
+            <div className="w-36 min-w-0">
+              <CommandPalette commands={commands} />
+            </div>
+            {themeToggle}
+          </div>
+        </header>
+      )}
+
+      <div className={`min-h-screen ${isWide ? 'ml-52' : ''}`}>
+        <main className={`flex flex-col ${isWide ? 'min-h-screen' : 'min-h-[calc(100vh-44px)]'}`}>
           {isPublicDemo ? (
             <PublicDemoBanner label={publicDemoLabel} docsHref={RUN_LOCALLY_DOCS_URL} />
           ) : null}
@@ -389,46 +426,29 @@ export function AppShell() {
         </main>
       </div>
 
-      {mobileOpen ? (
-        <div className="app-overlay-enter fixed inset-0 z-[70] md:hidden">
+      {!isWide && mobileOpen ? (
+        <div className="app-overlay-enter fixed inset-0 z-[70]">
           <button
             type="button"
             aria-label="Close navigation"
-            className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm"
+            className="absolute inset-0 bg-black/40"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="console-sidebar app-drawer-enter relative flex h-full w-[19rem] max-w-[88vw] flex-col border-r border-[var(--c-border)]">
-            <div className="flex items-center justify-between border-b border-[var(--c-border)] p-4">
-              <BrandBlock />
+          <aside className="app-drawer-enter relative flex h-full w-64 max-w-[88vw] flex-col gap-3.5 border-r border-line-strong bg-rail px-2.5 pb-3 pt-3.5">
+            <div className="flex items-center gap-2">
+              <BrandLink />
+              <span className="flex-1" />
               <button
                 type="button"
                 aria-label="Close navigation"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text-secondary)]"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[3px] border border-line-strong text-fg-2"
                 onClick={() => setMobileOpen(false)}
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <SidebarProjectSwitcher
-              isPublicDemo={isPublicDemo}
-              label="Project"
-              projects={projects}
-              projectsReady={projectsReady}
-              projectsQueryPending={projectsQuery.isPending}
-              selectedProjectId={selectedProject?.id}
-              selectedProjectName={selectedProject?.name}
-              onProjectChange={handleProjectChange}
-            />
-            <div className="border-b border-[var(--c-border)] px-3 py-3">
-              <CommandPalette commands={commands} />
-            </div>
-            <SidebarNav
-              label="Mobile primary"
-              isPublicDemo={isPublicDemo}
-              items={visibleNavItems}
-              projectId={selectedProjectId}
-            />
-            <SidebarFooter email={user?.email} />
+            {projectSwitcher('Project')}
+            {railNav('Mobile primary')}
           </aside>
         </div>
       ) : null}
@@ -436,297 +456,113 @@ export function AppShell() {
   );
 }
 
-function ConsoleSidebar({
-  email,
-  isPublicDemo,
-  navItems,
-  onProjectChange,
-  projectId,
-  projects,
-  projectsQueryPending,
-  projectsReady,
-  selectedProjectId,
-  selectedProjectName,
-}: {
-  email?: string;
-  isPublicDemo: boolean;
-  navItems: NavItem[];
-  onProjectChange: (projectId: string) => void;
-  projectId?: string;
-  projects: Array<{ id: string; name: string }>;
-  projectsQueryPending: boolean;
-  projectsReady: boolean;
-  selectedProjectId?: string;
-  selectedProjectName?: string;
-}) {
-  return (
-    <aside className="console-sidebar fixed inset-y-0 left-0 z-50 hidden w-56 flex-col border-r border-[var(--c-border)] md:flex">
-      <div className="border-b border-[var(--c-border)] px-4 py-3.5">
-        <BrandBlock />
-      </div>
-      <SidebarProjectSwitcher
-        isPublicDemo={isPublicDemo}
-        label="Active project"
-        projects={projects}
-        projectsReady={projectsReady}
-        projectsQueryPending={projectsQueryPending}
-        selectedProjectId={selectedProjectId}
-        selectedProjectName={selectedProjectName}
-        onProjectChange={onProjectChange}
-      />
-      <SidebarNav
-        label="Primary"
-        isPublicDemo={isPublicDemo}
-        items={navItems}
-        projectId={projectId}
-      />
-      <SidebarFooter email={email} />
-    </aside>
-  );
-}
-
-function BrandBlock() {
+function BrandLink() {
   return (
     <Link
       to="/"
       aria-label="Go to landing page"
-      className="flex min-w-0 items-center gap-2.5 rounded-md outline-none transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-[var(--c-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--c-sidebar-bg)]"
+      className="flex min-w-0 items-center gap-2 px-1.5 text-fg hover:opacity-80"
     >
       <BrandMark />
-      <div className="min-w-0 leading-none">
-        <div className="truncate text-[13px] font-bold text-[var(--c-text-primary)]">
-          Continua
-        </div>
-        <div className="mt-1 font-mono text-[10.5px] text-[var(--c-text-muted)]">
-          local · alpha
-        </div>
-      </div>
+      <span className="font-condensed text-lg font-semibold tracking-[-0.01em]">Continua</span>
     </Link>
   );
 }
 
-function SidebarProjectSwitcher({
-  isPublicDemo,
-  label = 'Active project',
+function ProjectSelect({
+  label,
   onProjectChange,
   projects,
-  projectsQueryPending,
-  projectsReady,
   selectedProjectId,
-  selectedProjectName,
 }: {
-  isPublicDemo: boolean;
-  label?: string;
+  label: string;
   onProjectChange: (projectId: string) => void;
   projects: Array<{ id: string; name: string }>;
-  projectsQueryPending: boolean;
-  projectsReady: boolean;
   selectedProjectId?: string;
-  selectedProjectName?: string;
 }) {
-  if (isPublicDemo) {
-    return (
-      <div className="m-3 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-2 text-[13px] font-medium text-[var(--c-text-primary)]">
-        Sample data
-      </div>
-    );
-  }
-
   return (
-    <label className="relative m-3 block">
+    <label className="relative block">
       <span className="sr-only">{label}</span>
       <select
         value={selectedProjectId ?? ''}
         onChange={(event) => onProjectChange(event.target.value)}
-        disabled={!projectsReady || projects.length === 0}
-        className="h-8 w-full appearance-none truncate rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-9 pr-8 text-[13px] font-medium text-[var(--c-text-primary)] outline-none"
+        className="h-8 w-full appearance-none truncate rounded-[3px] border border-line-strong bg-panel pl-2 pr-7 text-[13px] font-medium text-fg outline-none"
       >
-        {projects.length === 0 ? (
-          <option value="">
-            {projectsQueryPending ? 'Loading projects...' : 'No projects'}
-          </option>
-        ) : null}
         {projects.map((project) => (
           <option key={project.id} value={project.id}>
             {project.name}
           </option>
         ))}
       </select>
-      <span className="absolute left-2 top-2 h-4 w-4 rounded-[3px] border border-[var(--c-accent-border)] bg-[var(--c-accent)]" />
-      <ChevronDown className="pointer-events-none absolute right-2 top-2 h-4 w-4 text-[var(--c-text-muted)]" />
-      {!selectedProjectName && projectsQueryPending ? null : null}
+      <ChevronDown className="pointer-events-none absolute right-2 top-2 h-4 w-4 text-fg-3" />
     </label>
   );
 }
 
-function SidebarNav({
-  isPublicDemo,
-  items,
-  label,
-  projectId,
-}: {
-  isPublicDemo: boolean;
-  items: NavItem[];
-  label: string;
-  projectId?: string;
-}) {
-  const workspaceItems = items.filter((item) => item.group === 'workspace');
+const RAIL_LINK_CLASS =
+  'flex items-center gap-[9px] rounded-[3px] px-2 py-[7px] text-fg-2 hover:bg-hover aria-[current=page]:bg-sel aria-[current=page]:font-semibold aria-[current=page]:text-fg aria-[current=page]:shadow-[inset_3px_0_0_var(--mark)]';
 
-  return (
-    <nav
-      aria-label={label}
-      className="flex flex-1 flex-col gap-3 overflow-y-auto px-2 pb-4"
-    >
-      {NAV_GROUPS.map((group) => {
-        const groupItems = items.filter((item) => item.group === group.id);
-        if (groupItems.length === 0) {
-          return null;
-        }
-        return (
-          <div key={group.id}>
-            {group.label ? <SidebarGroupLabel>{group.label}</SidebarGroupLabel> : null}
-            {groupItems.map((item) => (
-              <SidebarNavLink key={item.path} item={item} projectId={projectId} />
-            ))}
-          </div>
-        );
-      })}
-
-      {!isPublicDemo && workspaceItems.length > 0 ? (
-        <div className="mt-auto">
-          <SidebarGroupLabel>Workspace</SidebarGroupLabel>
-          {workspaceItems.map((item) => (
-            <SidebarNavLink key={item.path} item={item} projectId={projectId} />
-          ))}
-        </div>
-      ) : null}
-    </nav>
-  );
-}
-
-function SidebarGroupLabel({ children }: { children: ReactNode }) {
-  return (
-    <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--c-text-muted)]">
-      {children}
-    </div>
-  );
-}
-
-function SidebarNavLink({
-  item,
-  projectId,
-}: {
-  item: NavItem;
-  projectId?: string;
-}) {
-  const Icon = item.icon;
-
+function RailLink({ item, projectId }: { item: NavItem; projectId?: string }) {
   return (
     <NavLink
       to={buildProjectPath(item.path, projectId)}
       end={item.path === '/dashboard'}
-      className={({ isActive }) =>
-        `console-nav-link mb-0.5 flex items-center gap-2.5 rounded-[5px] py-1.5 pr-2.5 font-medium transition ${
-          item.child ? 'pl-9 text-[12.5px]' : 'pl-2.5 text-[13px]'
-        } ${
-          isActive
-            ? 'bg-[var(--c-nav-active-bg)] font-semibold text-[var(--c-text-primary)]'
-            : 'text-[var(--c-text-secondary)] hover:bg-[var(--c-nav-hover-bg)] hover:text-[var(--c-text-primary)]'
-        }`
-      }
+      className={RAIL_LINK_CLASS}
     >
-      {item.child ? null : <Icon className="h-4 w-4 text-[var(--c-text-muted)]" />}
+      <svg
+        viewBox="0 0 16 16"
+        aria-hidden="true"
+        className="h-4 w-4 shrink-0 fill-none stroke-current"
+        strokeWidth={1.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        {item.icon}
+      </svg>
       {item.label}
-      {item.badge ? (
-        <span className="ml-auto inline-flex h-4 items-center rounded-[3px] border border-[var(--c-amber-border)] bg-[var(--c-amber-faint)] px-1.5 text-[9.5px] font-bold uppercase tracking-[0.06em] text-[var(--c-amber-text)]">
-          {item.badge}
-        </span>
-      ) : null}
     </NavLink>
   );
 }
 
-function SidebarFooter({ email }: { email?: string }) {
-  const initials = (email ?? 'AV')
-    .split('@')[0]
-    .split(/[._-]/)
-    .map((part) => part[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-
-  return (
-    <div className="flex items-center justify-between gap-2 border-t border-[var(--c-border)] p-3">
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] bg-[var(--c-surface-elevated)] text-[10px] font-bold text-[var(--c-text-secondary)]">
-          {initials || 'AV'}
-        </div>
-        <div className="truncate text-xs text-[var(--c-text-secondary)]">
-          {email ?? 'aryan@continua.dev'}
-        </div>
-      </div>
-      <MoreHorizontal className="h-4 w-4 shrink-0 text-[var(--c-text-muted)]" />
-    </div>
-  );
-}
-
-function ConsoleTopBar({
-  breadcrumbs,
-  commands,
-  onMobileOpen,
-  resolvedTheme,
-  toggleTheme,
+function RailNav({
+  engineStatus,
+  isPublicDemo,
+  label,
+  projectId,
 }: {
-  breadcrumbs: string[];
-  commands: Array<{ id: string; title: string; keywords: string[]; action: () => void }>;
-  onMobileOpen: () => void;
-  resolvedTheme: 'light' | 'dark';
-  toggleTheme: () => void;
+  engineStatus: EngineStatus;
+  isPublicDemo: boolean;
+  label: string;
+  projectId?: string;
 }) {
   return (
-    <header className="console-topbar sticky top-0 z-40 flex h-11 items-center justify-between border-b border-[var(--c-border)] px-3 md:px-4">
-      <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-[var(--c-text-secondary)]">
-        <button
-          type="button"
-          className="mr-1 inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] md:hidden"
-          aria-label="Open navigation"
-          onClick={onMobileOpen}
-        >
-          <Menu className="h-4 w-4" />
-        </button>
-        {breadcrumbs.map((breadcrumb, index) => (
-          <span key={`${breadcrumb}-${index}`} className="contents">
-            {index > 0 ? (
-              <ChevronRight className="h-3.5 w-3.5 text-[var(--c-text-muted)]" />
-            ) : null}
-            <span
-              className={`truncate ${
-                index === breadcrumbs.length - 1
-                  ? 'font-semibold text-[var(--c-text-primary)]'
-                  : 'font-medium text-[var(--c-text-secondary)]'
-              }`}
-            >
-              {breadcrumb}
-            </span>
-          </span>
+    <nav aria-label={label} className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto">
+      <div className="flex flex-col gap-px">
+        <RailLink item={OVERVIEW_NAV} projectId={projectId} />
+        {OBSERVABILITY_NAV.map((item) => (
+          <RailLink key={item.path} item={item} projectId={projectId} />
         ))}
       </div>
-
-      <div className="flex items-center gap-1.5">
-        <div className="hidden sm:block">
-          <CommandPalette commands={commands} />
+      <div className="flex flex-col gap-px">
+        <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] uppercase tracking-[0.06em] text-fg-3">
+          Engine
+          <span className="rounded-sm border border-line-strong px-1 normal-case tracking-normal">
+            preview
+          </span>
         </div>
-        <button
-          type="button"
-          title="Toggle theme"
-          aria-label="Toggle theme"
-          className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text-secondary)]"
-          onClick={toggleTheme}
-        >
-          {resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-        </button>
+        <RailLink item={ENGINE_RUNS_NAV} projectId={projectId} />
       </div>
-    </header>
+      <div className="mt-auto flex flex-col gap-px">
+        <NavLink
+          to={buildProjectPath('/tools/engine-health', projectId)}
+          title="Open engine health"
+          className={RAIL_LINK_CLASS}
+        >
+          <EngineStatusPill status={engineStatus} />
+        </NavLink>
+        {isPublicDemo ? null : <RailLink item={SETTINGS_NAV} projectId={projectId} />}
+      </div>
+    </nav>
   );
 }
 
@@ -782,36 +618,4 @@ function ShellStateCard({
       {actions ? <div className="mt-5 flex flex-wrap gap-2">{actions}</div> : null}
     </section>
   );
-}
-
-function buildBreadcrumbs(pathname: string): string[] {
-  const segments = pathname.split('/').filter(Boolean);
-  if (segments.length === 0 || segments[0] === 'dashboard') {
-    return ['Overview'];
-  }
-  if (segments[0] === 'traces') {
-    return segments[1] ? ['Traces', segments[1]] : ['Traces'];
-  }
-  if (segments[0] === 'engine') {
-    return ['Engine', 'Runs'];
-  }
-  if (segments[0] === 'tools' && segments[1] === 'engine-projections') {
-    return ['Settings', 'Engine projection repair'];
-  }
-  if (segments[0] === 'tools' && segments[1] === 'engine-health') {
-    return ['Engine', 'Health'];
-  }
-  if (segments[0] === 'sessions') {
-    if (segments[2] === 'compare') {
-      return ['Sessions', segments[1] ?? 'Session', 'Compare'];
-    }
-    return segments[1] ? ['Sessions', segments[1]] : ['Sessions'];
-  }
-  if (segments[0] === 'settings') {
-    return ['Settings'];
-  }
-  if (segments[0] === 'projects') {
-    return ['Projects'];
-  }
-  return [segments[0] ?? 'Overview'];
 }

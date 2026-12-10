@@ -1,3 +1,4 @@
+import { Search } from 'lucide-react';
 import {
   useEffect,
   useId,
@@ -137,12 +138,13 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
     <>
       <button
         type="button"
-        aria-label="Command Palette"
+        aria-keyshortcuts="Meta+K Control+K"
         onClick={() => setIsOpen(true)}
-        className="inline-flex h-7 items-center gap-2 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 text-[12.5px] font-medium text-[var(--c-text-muted)] transition hover:border-[var(--c-border-strong)] hover:text-[var(--c-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--c-accent-faint)]"
+        className="flex w-full min-w-0 items-center gap-2 border-b border-line-strong px-2 py-[7px] text-left text-fg-3 hover:bg-hover hover:text-fg"
       >
-        <span>Search</span>
-        <kbd className="rounded-[3px] border border-[var(--c-border)] bg-[var(--c-kbd-bg)] px-1.5 py-px font-mono text-[10.5px] font-semibold text-[var(--c-text-muted)]">
+        <Search aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+        <span className="min-w-0 flex-1 truncate">Search or jump to</span>
+        <kbd aria-hidden="true" className="font-mono text-[11px]">
           {shortcutHint}
         </kbd>
       </button>
@@ -150,14 +152,14 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
       {isOpen ? (
         <div
           data-testid="command-palette-backdrop"
-          className="fixed inset-0 z-50 flex items-start justify-center bg-[#111318]/50 px-4 py-20 backdrop-blur-sm"
+          className="fixed inset-0 z-[80] flex items-start justify-center bg-black/40 px-4 py-20"
           onClick={() => setIsOpen(false)}
         >
           <div
-            className="w-full max-w-2xl overflow-hidden rounded-lg border border-[var(--c-border-strong)] bg-[var(--c-surface-elevated)] shadow-2xl"
+            className="w-full max-w-2xl overflow-hidden rounded border border-line-strong bg-panel shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="border-b border-[var(--c-border)] px-4 py-4">
+            <div className="border-b border-line px-4 py-4">
               <label className="sr-only" htmlFor="command-palette-search">
                 Search commands
               </label>
@@ -183,7 +185,7 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
 
             <div className="max-h-[24rem] overflow-y-auto p-2">
               {filteredCommands.length === 0 ? (
-                <div className="px-4 py-12 text-center text-sm text-[var(--continua-text-muted)]">
+                <div className="px-4 py-12 text-center text-sm text-fg-3">
                   No commands match your search.
                 </div>
               ) : (
@@ -198,24 +200,14 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
                           type="button"
                           role="option"
                           aria-selected={isActive}
-                          className={`flex w-full items-center justify-between rounded-[0.75rem] px-4 py-3 text-left text-sm transition ${
-                            isActive
-                              ? 'bg-[var(--c-accent-faint)] text-[var(--c-accent-text)]'
-                              : 'text-[var(--c-text-secondary)] hover:bg-[var(--c-surface-muted)]'
+                          className={`flex w-full items-center justify-between rounded-[3px] px-4 py-2.5 text-left text-sm ${
+                            isActive ? 'bg-sel text-fg' : 'text-fg-2 hover:bg-hover'
                           }`}
                           onMouseEnter={() => setActiveIndex(index)}
                           onClick={() => executeCommand(command)}
                         >
                           <span className="font-medium">{command.title}</span>
-                          <span
-                            className={`text-xs ${
-                              isActive
-                                ? 'opacity-70'
-                                : 'text-[var(--c-text-muted)]'
-                            }`}
-                          >
-                            Enter
-                          </span>
+                          <span className="font-mono text-[11px] text-fg-3">Enter</span>
                         </button>
                       </li>
                     );

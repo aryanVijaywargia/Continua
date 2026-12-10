@@ -1,5 +1,6 @@
+import type { ReactNode } from 'react';
 import type { FailureSummary as FailureSummaryData } from '../utils/failureAnalysis';
-import { formatTimestamp } from '../utils/format';
+import { DateTime } from './ui/DateTime';
 import {
   getAccessibleSummary,
   getReasonExplanation,
@@ -81,7 +82,7 @@ export function FailureSummary({
               />
               <SummaryStat
                 label="Failure timestamp"
-                value={formatTimestamp(summary.failureTimestamp)}
+                value={<DateTime value={summary.failureTimestamp} />}
               />
             </div>
 
@@ -135,7 +136,7 @@ export function FailureSummary({
   );
 }
 
-function SummaryStat({ label, value }: { label: string; value: string }) {
+function SummaryStat({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="rounded-lg border border-[var(--continua-border-soft)] bg-[var(--continua-surface-muted)] p-3">
       <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--continua-text-muted)]">

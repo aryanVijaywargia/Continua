@@ -19,7 +19,7 @@ import {
   isTerminalEngineStatus,
   type StateMachineStep,
 } from '../../utils/engineStateMachine';
-import { formatTimestamp } from '../../utils/format';
+import { DateTime } from '../../components/ui/DateTime';
 import type { OpenWait, WaitStallAssessment } from '../../utils/waitStallAnalysis';
 import { EngineControlBar } from '../EngineControlBar';
 import { EnginePendingWorkPanel } from '../EnginePendingWorkPanel';
@@ -111,13 +111,6 @@ export function TraceEngineSection() {
 
   const stateMachine = buildEngineStateMachine(engine.status);
 
-  const formatRelative = (iso?: string) => {
-    if (!iso) return '—';
-    const ts = new Date(iso).getTime();
-    if (Number.isNaN(ts)) return '—';
-    return formatTimestamp(iso);
-  };
-
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-5 py-4">
@@ -142,9 +135,9 @@ export function TraceEngineSection() {
               label="Parent run"
               value={engine.parent_run_id ?? '—'}
             />
-            <EngineKvSmall label="Created" value={formatRelative(engine.created_at)} />
-            <EngineKvSmall label="Updated" value={formatRelative(engine.updated_at)} />
-            <EngineKvSmall label="Closed" value={formatRelative(engine.completed_at)} />
+            <EngineKvSmall label="Created" value={<DateTime value={engine.created_at} />} />
+            <EngineKvSmall label="Updated" value={<DateTime value={engine.updated_at} />} />
+            <EngineKvSmall label="Closed" value={<DateTime value={engine.completed_at} />} />
           </div>
         </div>
 
@@ -252,7 +245,7 @@ export function TraceEngineSection() {
                 {selectedEvent.event_type}
               </div>
               <div className="mt-1 font-mono text-[11px] text-[var(--c-text-muted)]">
-                seq={selectedEvent.sequence ?? '—'} · {formatTimestamp(selectedEvent.timestamp)}
+                seq={selectedEvent.sequence ?? '—'} · <DateTime value={selectedEvent.timestamp} />
               </div>
             </>
           ) : (
@@ -335,7 +328,7 @@ function StateMachine({ steps }: { steps: StateMachineStep[] }) {
   );
 }
 
-function EngineKvSmall({ label, value }: { label: string; value: string }) {
+function EngineKvSmall({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex flex-col gap-px">
       <span className="text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--c-text-muted)]">
@@ -421,7 +414,7 @@ function EngineOverviewPane({
         <EngineKvSmall label="Instance" value={engine.instance_key ?? '—'} />
         <EngineKvSmall label="Definition" value={engine.definition_name ?? '—'} />
         <EngineKvSmall label="Version" value={engine.definition_version ?? '—'} />
-        <EngineKvSmall label="Updated" value={formatTimestamp(engine.updated_at)} />
+        <EngineKvSmall label="Updated" value={<DateTime value={engine.updated_at} />} />
       </div>
 
       <div className="grid gap-3 sm:grid-cols-5">
@@ -502,9 +495,7 @@ function ProjectedJournalSummary({
             <span className="tabular-nums text-[var(--c-text-muted)]">
               {event.sequence ?? index + 1}
             </span>
-            <span className="text-[var(--c-text-muted)]">
-              {formatTimestamp(event.timestamp)}
-            </span>
+            <DateTime className="text-[var(--c-text-muted)]" value={event.timestamp} />
             <span
               className="truncate font-semibold"
               style={{
@@ -571,9 +562,10 @@ function EngineHistoryPane({ runId }: { runId: string }) {
             <span className="font-mono text-xs text-[var(--c-text-muted)]">
               {event.sequence_no}
             </span>
-            <span className="font-mono text-xs text-[var(--c-text-secondary)]">
-              {formatTimestamp(event.created_at)}
-            </span>
+            <DateTime
+              className="font-mono text-xs text-[var(--c-text-secondary)]"
+              value={event.created_at}
+            />
             <div className="min-w-0">
               <div className="font-mono text-xs font-semibold text-[var(--c-text-primary)]">
                 {event.event_type}

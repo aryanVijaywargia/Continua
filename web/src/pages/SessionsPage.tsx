@@ -9,12 +9,12 @@ import {
   Chip,
   DataTable,
   FilterBar,
-  PageHeader,
   SearchInput,
   Td,
   Th,
   Tr,
 } from '../components/DebuggerKit';
+import { PageHeader } from '../components/ui/PageHeader';
 import { PaginationControls } from '../components/PaginationControls';
 import { useSessionsSearchParams } from '../hooks/useSessionsSearchParams';
 import { DEFAULT_PAGE_SIZE, getLastValidOffset } from '../utils/pagination';
