@@ -72,6 +72,8 @@ A record is invalid when:
 - a span's `end_time` is before its `start_time`
 - a string or payload holds a NUL character (`\u0000`), which Postgres cannot store
 - a span's `total_cost` is 1,000,000 or more
+- an id or key is longer than 512 bytes (`batch_key`, `trace_id`, `session_id`,
+  `session.user_id`, `span_id`, `parent_span_id`, an event's `idempotency_key`)
 
 A span or event must also name a trace that the batch or the project already holds. In
 `sync` mode an unknown trace fails the request with `400`. In `async_v2` mode the worker
@@ -87,9 +89,11 @@ rejected record is not stored at all.
 A trace that is sent again patches the stored trace, but its session never changes once
 set. If a later record names a different `session_id` for the same `trace_id`, the trace
 stays in its first session, the rest of the record is still applied, and the server logs a
-`trace_session_kept` warning with the project, the trace id, and both session ids. A
-trace stored without a session takes the first session a later record names. OTLP ingest
-follows the same rule.
+`trace_session_kept` warning with the project, the trace id, and both session ids. The
+rejected session is not created, and the record's session fields (`session.name`,
+`session.user_id`, `session.metadata`) are dropped. A trace stored without a session takes
+the first session a later record names, and inside one batch the first record that names
+a session wins. OTLP ingest follows the same rule.
 
 ## Polling for completion
 
