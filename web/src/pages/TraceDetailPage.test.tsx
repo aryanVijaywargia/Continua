@@ -307,6 +307,32 @@ describe('TraceDetailPage', () => {
     expect(screen.getByRole('heading', { name: 'Root span' })).toBeInTheDocument();
   });
 
+  it('keeps the back destination after a span is selected', async () => {
+    const user = userEvent.setup();
+    const rootSpan = createSpan({ span_id: 'root', name: 'Root span' });
+    const childSpan = createSpan({
+      span_id: 'child',
+      name: 'Child span',
+      parent_span_id: 'root',
+    });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: [rootSpan, childSpan] }),
+      })
+    );
+    const returnTo = `/sessions/${SESSION_ID}?project_id=p1`;
+
+    const { router } = renderTraceRoutes([
+      { pathname: `/traces/${TRACE_ONE.id}`, state: { returnTo } },
+    ]);
+
+    await user.click(await screen.findByRole('button', { name: 'Select step Child span' }));
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('span=child');
+    });
+    expect(screen.getByRole('link', { name: '← Session' })).toHaveAttribute('href', returnTo);
+  });
+
   it('clears an invalid ?span= once spans load and does not treat it as selected', async () => {
     const span = createSpan({ span_id: 'real', name: 'Real span' });
     fetchMock.mockImplementation(
