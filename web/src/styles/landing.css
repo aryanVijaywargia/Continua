@@ -664,6 +664,20 @@ html.dark .continua-landing {
   gap: 6px 22px;
 }
 
+@media (max-width: 860px) {
+  .cl-header {
+    column-gap: 16px;
+  }
+  .cl-nav {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .cl-theme-toggle {
+    margin-right: -4px;
+    margin-left: auto;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cl-tape-pen {
     animation: none;
