@@ -190,6 +190,8 @@ export function EngineProjectionRepair({ projectId }: { projectId?: string }) {
   ) => {
     setForm((current) => ({ ...current, [field]: event.target.value }));
     setRequestError(null);
+    // A changed filter voids the dry run, so an open confirmation must not repair with it.
+    setConfirmOpen(false);
     if (result || hasDryRun) {
       setResult(null);
       setStale(true);
@@ -248,7 +250,7 @@ export function EngineProjectionRepair({ projectId }: { projectId?: string }) {
 
       <form className="flex flex-col gap-3.5" onSubmit={handleDryRun}>
         <fieldset
-          disabled={isApplying}
+          disabled={requestMode !== 'idle'}
           className="m-0 grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(150px,100%),1fr))] gap-3 p-0"
         >
           <RepairField label="Projection state">
@@ -499,7 +501,7 @@ function RepairConfirmation({
           </button>
         </div>
         <div className="flex justify-end gap-2 px-5 py-3.5">
-          <Btn kind="secondary" type="button" disabled={isApplying} onClick={onCancel}>
+          <Btn autoFocus kind="secondary" type="button" disabled={isApplying} onClick={onCancel}>
             Cancel
           </Btn>
           <button

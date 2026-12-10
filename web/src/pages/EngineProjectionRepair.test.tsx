@@ -211,7 +211,7 @@ describe('EngineProjectionRepair', () => {
     expect(screen.getByText('Run a fresh dry run to repair.')).toBeInTheDocument();
   });
 
-  it('prevents double submission and locks the form during apply', async () => {
+  it('prevents double submission and locks the form during the dry run and the repair', async () => {
     const user = userEvent.setup();
     const dryRunDeferred = createDeferredResponse();
     const applyDeferred = createDeferredResponse();
@@ -226,6 +226,7 @@ describe('EngineProjectionRepair', () => {
 
     expect(backfillCalls()).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Running…' })).toBeDisabled();
+    expect(screen.getByLabelText(/^Instance key/)).toBeDisabled();
 
     await act(async () => {
       dryRunDeferred.resolve(jsonResponse(backfillResponse()));
@@ -365,11 +366,28 @@ describe('EngineProjectionRepair', () => {
 
     await user.click(screen.getByRole('button', { name: 'Run dry run' }));
     await user.click(await screen.findByRole('button', { name: 'Repair 2 projections' }));
-    expect(screen.getByRole('dialog', { name: 'Repair projections' })).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: 'Repair projections' });
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
 
     await user.keyboard('{Escape}');
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(backfillCalls()).toHaveLength(1);
+  });
+
+  it('closes the confirmation when a filter changes behind it', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValueOnce(jsonResponse(backfillResponse()));
+    renderRepair();
+
+    await user.click(screen.getByRole('button', { name: 'Run dry run' }));
+    await user.click(await screen.findByRole('button', { name: 'Repair 2 projections' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/^Instance key/), { target: { value: 'other' } });
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Repair projections' })).toBeDisabled();
     expect(backfillCalls()).toHaveLength(1);
   });
 });
