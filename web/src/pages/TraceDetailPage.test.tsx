@@ -620,7 +620,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('button', { name: 'Engine state' }));
-    await user.click(screen.getByRole('button', { name: 'Engine history 0' }));
+    await user.click(await screen.findByRole('button', { name: 'Engine history 1' }));
 
     const eventType = await screen.findByText('workflow.version_marker');
     const historyRow = eventType.closest('.grid');
@@ -721,6 +721,32 @@ describe('TraceDetailPage', () => {
     expect(screen.queryAllByText('Closing')).toHaveLength(0);
   });
 
+  it('counts the retained engine history events on the Engine history tab', async () => {
+    const user = userEvent.setup();
+    const historyEvent = (sequence_no: number) => ({
+      id: sequence_no,
+      sequence_no,
+      event_type: 'activity.completed',
+      created_at: '2026-03-14T10:00:01.000Z',
+    });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () => jsonResponse(createEngineTraceDetail()),
+        engineHistory: () =>
+          jsonResponse({
+            events: [historyEvent(1), historyEvent(2), historyEvent(3)],
+            has_more: true,
+            next_after: 3,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    await user.click(await screen.findByRole('button', { name: 'Engine state' }));
+    expect(await screen.findByRole('button', { name: 'Engine history 3+' })).toBeInTheDocument();
+  });
+
   it('renders expired engine history in the Engine history tab', async () => {
     const user = userEvent.setup();
     const detail = createEngineTraceDetail();
@@ -736,7 +762,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('button', { name: 'Engine state' }));
-    await user.click(screen.getByRole('button', { name: 'Engine history 0' }));
+    await user.click(await screen.findByRole('button', { name: 'Engine history 0' }));
 
     expect(
       await screen.findByText(

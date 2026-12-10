@@ -32,6 +32,16 @@ import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
 type EngineStatePane = 'overview' | 'pending' | 'history' | 'result';
 
+const ENGINE_HISTORY_PAGE_SIZE = 50;
+
+/** One history page; the first page is shared by the tab count and the pane. */
+function engineHistoryPageQuery(runId: string, after?: number) {
+  return {
+    queryKey: ['engineRunHistory', runId, after ?? null],
+    queryFn: () => fetchEngineRunHistory(runId, { after, limit: ENGINE_HISTORY_PAGE_SIZE }),
+  };
+}
+
 const ENGINE_PANES: Array<{ id: EngineStatePane; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'pending', label: 'Pending' },
@@ -54,6 +64,10 @@ export function TraceEngineSection() {
   const engine = trace.engine;
   const [pane, setPane] = useState<EngineStatePane>('overview');
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+  const historyFirstPage = useQuery({
+    ...engineHistoryPageQuery(engine?.run_id ?? ''),
+    enabled: Boolean(engine),
+  });
 
   if (!engine) {
     return <InspectorEmptyState>This trace is not backed by an engine run.</InspectorEmptyState>;
@@ -83,10 +97,11 @@ export function TraceEngineSection() {
   const waitState = pendingWork.data?.current_wait ?? engine.wait_state ?? null;
   const hasWait = Boolean(waitState && Object.keys(waitState).length > 0);
 
-  const paneCounts: Record<EngineStatePane, number> = {
+  const historyPage = historyFirstPage.data;
+  const paneCounts: Record<EngineStatePane, number | string | null> = {
     overview: journalEvents.length,
     pending: pendingCount,
-    history: 0,
+    history: historyPage ? `${historyPage.events.length}${historyPage.has_more ? '+' : ''}` : null,
     result: isTerminalEngineStatus(engine.status) || hasFailure ? 1 : 0,
   };
 
@@ -165,9 +180,11 @@ export function TraceEngineSection() {
                 }`}
               >
                 {tab.label}
-                <span className="font-mono text-[10.5px] text-[var(--c-text-muted)]">
-                  {paneCounts[tab.id]}
-                </span>
+                {paneCounts[tab.id] === null ? null : (
+                  <span className="font-mono text-[10.5px] text-[var(--c-text-muted)]">
+                    {paneCounts[tab.id]}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -514,10 +531,8 @@ function EngineHistoryPane({ runId }: { runId: string }) {
   const [after, setAfter] = useState<number | undefined>();
   const [events, setEvents] = useState<EngineHistoryEvent[]>([]);
   const loadedPageKeys = useRef(new Set<string>());
-  const historyQuery = useQuery({
-    queryKey: ['engineRunHistory', runId, after ?? null],
-    queryFn: () => fetchEngineRunHistory(runId, { after, limit: 50 }),
-  });
+  // The section already fetched the first page for the tab count; reuse it.
+  const historyQuery = useQuery({ ...engineHistoryPageQuery(runId, after), refetchOnMount: false });
 
   useEffect(() => {
     if (!historyQuery.data) {
