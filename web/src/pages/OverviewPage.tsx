@@ -1,5 +1,11 @@
-import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import {
+  focusManager,
+  keepPreviousData,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { RefreshCw } from 'lucide-react';
 import { fetchSpans, fetchTraces, isAuthError, type FetchTracesParams } from '../api/client';
@@ -65,15 +71,26 @@ export function OverviewPage() {
   const currentProjectId = getProjectIdFromSearchParams(searchParams);
   const projectKey = currentProjectId ?? null;
   const range = parseOverviewRange(searchParams.get('range'));
-  // The range ends at this instant. Refresh and range changes move it, which
-  // changes the query keys and loads fresh data.
+  // The range ends at this instant. Refresh, range changes, and returning to
+  // the tab move it, which changes the query keys and loads fresh data. A
+  // refetch under the old key would stretch the range past the prior period.
   const [anchor, setAnchor] = useState(() => Date.now());
   const { from, prior } = useMemo(() => overviewWindow(range, anchor), [range, anchor]);
+  useEffect(
+    () =>
+      focusManager.subscribe((focused) => {
+        if (focused) {
+          setAnchor(Date.now());
+        }
+      }),
+    []
+  );
 
   const listQuery = (name: string, params: FetchTracesParams, enabled = true) => ({
     queryKey: ['overview', name, projectKey, anchor, params],
     queryFn: () => fetchTraces({ project_id: currentProjectId, ...params }),
     placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
     enabled,
   });
   const rangeQuery = useQuery(listQuery('range', { limit: SAMPLE_LIMIT, start_time_from: from }));
@@ -106,14 +123,19 @@ export function OverviewPage() {
   const stepSample = sample.slice(0, STEP_SAMPLE_LIMIT);
   const attentionTraces = attentionQuery.data?.traces ?? [];
   const runningTraces = (runningQuery.data?.traces ?? []).slice(0, RUNNING_ROW_LIMIT);
+  const runningIds = new Set(runningTraces.map((trace) => trace.id));
   const spanTraceIds = [
     ...new Set([...stepSample, ...attentionTraces, ...runningTraces].map((trace) => trace.id)),
   ];
+  // Only running traces poll, to keep their step counts current; Refresh
+  // reloads the steps of the others.
   const spanQueries = useQueries({
     queries: spanTraceIds.map((id) => ({
       queryKey: ['spans', id, projectKey],
       queryFn: () => fetchSpans(id, currentProjectId),
       staleTime: SPANS_STALE_MS,
+      refetchOnWindowFocus: false,
+      refetchInterval: runningIds.has(id) ? RUNNING_POLL_MS : false,
     })),
   });
   const spansById = new Map(spanTraceIds.map((id, index) => [id, spanQueries[index]]));

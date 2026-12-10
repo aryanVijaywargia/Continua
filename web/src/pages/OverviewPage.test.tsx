@@ -1,4 +1,5 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { focusManager } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearApiKey, setApiKey } from '../api/client';
@@ -243,6 +244,34 @@ describe('OverviewPage', () => {
     ).toBeInTheDocument();
     const traces = await findCard(screen.getByRole('region', { name: 'Key figures' }), 'Traces');
     expect(within(traces).getByText('250')).toBeInTheDocument();
+  });
+
+  it('moves the range end to now when the tab regains focus', async () => {
+    fetchMock.mockImplementation(buildFetchHandler({ list: listByFilter(), spans: spansByTrace }));
+    const rangeStarts = () =>
+      getRequests(fetchMock, '/api/traces')
+        .filter((url) => url.searchParams.get('limit') === '100' && !url.searchParams.has('start_time_to'))
+        .map((url) => url.searchParams.get('start_time_from') ?? '');
+    const spanRequests = () =>
+      fetchMock.mock.calls.length - getRequests(fetchMock, '/api/traces').length;
+
+    renderTraceRoutes(['/dashboard?range=24h']);
+    const coverage = await screen.findByRole('region', { name: 'Data coverage' });
+    await within(coverage).findByText('LLM steps with token counts');
+    const [firstStart] = rangeStarts();
+    const spanRequestsBefore = spanRequests();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+
+    await waitFor(() => expect(new Set(rangeStarts()).size).toBe(2));
+    expect(rangeStarts().every((start) => start >= firstStart)).toBe(true);
+    // Steps already loaded are not reloaded on focus.
+    expect(spanRequests()).toBe(spanRequestsBefore);
+    act(() => focusManager.setFocused(undefined));
   });
 
   it('marks an engine run that waits instead of running', async () => {
