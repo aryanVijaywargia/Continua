@@ -23,34 +23,54 @@ export function formatModelUsage(models: readonly ModelUsage[]): string {
   return models.map(({ model, count }) => (count > 1 ? `${model} ×${count}` : model)).join(' · ');
 }
 
-/**
- * The 1-based position of a step when the steps are ordered by start time,
- * e.g. "step 11 of 13". Steps with the same start keep their list order.
- */
-export function getStepPosition(
-  spans: readonly Span[],
-  spanId: string
-): { step: number; total: number } | null {
-  const ordered = spans
+/** Steps ordered by start time; steps with the same start keep their list order. */
+function orderByStart(spans: readonly Span[]): Span[] {
+  return spans
     .map((span, index) => ({ span, index, startMs: Date.parse(span.started_at) }))
     .sort(
       (left, right) =>
         (Number.isNaN(left.startMs) ? Infinity : left.startMs) -
           (Number.isNaN(right.startMs) ? Infinity : right.startMs) || left.index - right.index
-    );
-  const position = ordered.findIndex(({ span }) => span.span_id === spanId);
+    )
+    .map(({ span }) => span);
+}
+
+/** The 1-based position of a step by start time, e.g. "step 11 of 13". */
+export function getStepPosition(
+  spans: readonly Span[],
+  spanId: string
+): { step: number; total: number } | null {
+  const position = orderByStart(spans).findIndex((span) => span.span_id === spanId);
   return position === -1 ? null : { step: position + 1, total: spans.length };
 }
 
 /**
- * How many times a step ran: the step plus its siblings (same parent) that
- * have the same name. SDKs and the engine record each retry as its own span.
+ * How many attempts ran in the retry run that holds a step. Spans carry no
+ * attempt number, so a run is back-to-back siblings (same parent, by start
+ * time) with the same name where every step but the last failed. A same-name
+ * step after a success or after a different step is a new step, not a retry.
  */
 export function countAttempts(spans: readonly Span[], span: Span): number {
-  return spans.filter(
-    (candidate) =>
-      candidate.name === span.name && candidate.parent_span_id === span.parent_span_id
-  ).length;
+  const parentId = span.parent_span_id ?? null;
+  const siblings = orderByStart(
+    spans.filter((candidate) => (candidate.parent_span_id ?? null) === parentId)
+  );
+  const index = siblings.findIndex((candidate) => candidate.span_id === span.span_id);
+  if (index === -1) {
+    return 1;
+  }
+  const retries = (earlier: Span | undefined, later: Span | undefined) =>
+    earlier?.status === 'FAILED' && earlier.name === span.name && later?.name === span.name;
+
+  let first = index;
+  while (retries(siblings[first - 1], siblings[first])) {
+    first -= 1;
+  }
+  let last = index;
+  while (retries(siblings[last], siblings[last + 1])) {
+    last += 1;
+  }
+  return last - first + 1;
 }
 
 /** The step's start relative to the trace start, e.g. "+284ms". */

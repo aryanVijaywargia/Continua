@@ -460,8 +460,8 @@ function StepErrorPane({
       </div>
       {attempts > 1 ? (
         <p className="text-xs text-fg-2">
-          This step ran {attempts} times: steps with the same name under the same parent count as
-          attempts.
+          This step ran {attempts} times: back-to-back steps with the same name under the same
+          parent count as attempts when the earlier ones failed.
         </p>
       ) : null}
       {retrySafety ? (

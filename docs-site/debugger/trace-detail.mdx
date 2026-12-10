@@ -16,7 +16,7 @@ The page is composed of these surfaces, all wired to the same selected span:
 | Header | `TraceDetailHeader` | Trace name, status, start time, and a stats strip: duration, steps (with the failed count), tokens, cost, models, session, and user. The breadcrumb shows the external `trace_id` with a copy-link button |
 | Failure banner | `TraceFailureBanner` | When the trace failed: "Failed at step N of M", the failing span, its error, the attempt count, the retry-safety verdict, and a **Jump to failure** button |
 | Failure summary | `FailureSummary` | In the inspector with no step selected: the failing span, failure counts, trace retry safety, and the failure path |
-| Execution | `TraceExecutionView` | **Waterfall** and **Tree** views of the spans, with an **Errors only** toggle, a slow-step focus, and span-kind filters |
+| Execution | `TraceExecutionView` | **Waterfall** and **Tree** views of the spans, with an **Errors only** toggle, a slow-step focus, and span-kind filters. |
 | Execution waterfall | `ExecutionWaterfall` | One row per span: kind, indented name, a bar on the trace time axis, duration, tokens, and cost |
 | Inspector | `TraceInspector` | Right-hand pane for the selected step: Payload / Attributes / Events / State diff / Error tabs |
 | Events | `TraceTimelineSection` | Merged explicit events + synthetic span lifecycle markers across the whole trace |
@@ -48,8 +48,10 @@ Click any span to populate the inspector. Tabs include:
 - **State diff**: the span's `state_change` events (old value against new value,
   grouped by namespace).
 - **Error**: shown for failed spans. The error message, the attempt count, and the
-  retry-safety verdict with the reason behind it. Attempts are counted from steps with
-  the same name under the same parent, because spans carry no attempt number.
+  retry-safety verdict with the reason behind it. Spans carry no attempt number, so
+  attempts are back-to-back steps with the same name under the same parent where each
+  earlier step failed. A same-name step after a success or after another step is not
+  counted as a retry.
 
 With no step selected, the inspector summarises the trace: the failure summary, the
 trace request and result, and trace details. Close a step with the **×** button to

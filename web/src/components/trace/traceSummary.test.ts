@@ -39,15 +39,38 @@ describe('traceSummary', () => {
     expect(getStepPosition(spans, 'missing')).toBeNull();
   });
 
-  it('counts attempts as same-name siblings', () => {
-    const first = createSpan({ name: 'refund.create', parent_span_id: 'root' });
+  it('counts back-to-back same-name siblings after a failure as attempts', () => {
+    const at = (second: number) => `2026-03-14T10:00:0${second}.000Z`;
+    const first = createSpan({ name: 'refund.create', parent_span_id: 'root', status: 'FAILED', started_at: at(1) });
+    const second = createSpan({ name: 'refund.create', parent_span_id: 'root', status: 'FAILED', started_at: at(2) });
     const spans = [
+      createSpan({ name: 'lookup', parent_span_id: 'root', started_at: at(0) }),
+      second,
       first,
-      createSpan({ name: 'refund.create', parent_span_id: 'root' }),
-      createSpan({ name: 'refund.create', parent_span_id: 'other' }),
-      createSpan({ name: 'lookup', parent_span_id: 'root' }),
+      createSpan({ name: 'refund.create', parent_span_id: 'root', status: 'COMPLETED', started_at: at(3) }),
+      createSpan({ name: 'refund.create', parent_span_id: 'other', status: 'FAILED', started_at: at(1) }),
+      createSpan({ name: 'notify', parent_span_id: 'root', started_at: at(4) }),
     ];
-    expect(countAttempts(spans, first)).toBe(2);
+    expect(countAttempts(spans, first)).toBe(3);
+    expect(countAttempts(spans, second)).toBe(3);
+  });
+
+  it('does not count distinct same-name steps as attempts', () => {
+    const at = (second: number) => `2026-03-14T10:00:0${second}.000Z`;
+    const failedTurn = createSpan({ name: 'llm.call', parent_span_id: 'root', status: 'FAILED', started_at: at(5) });
+    const afterOtherStep = createSpan({ name: 'send', parent_span_id: 'root', status: 'FAILED', started_at: at(8) });
+    const spans = [
+      createSpan({ name: 'llm.call', parent_span_id: 'root', started_at: at(1) }),
+      createSpan({ name: 'tool.search', parent_span_id: 'root', started_at: at(2) }),
+      createSpan({ name: 'llm.call', parent_span_id: 'root', started_at: at(3) }),
+      createSpan({ name: 'llm.call', parent_span_id: 'root', started_at: at(4) }),
+      failedTurn,
+      createSpan({ name: 'send', parent_span_id: 'root', status: 'FAILED', started_at: at(6) }),
+      createSpan({ name: 'lookup', parent_span_id: 'root', started_at: at(7) }),
+      afterOtherStep,
+    ];
+    expect(countAttempts(spans, failedTurn)).toBe(1);
+    expect(countAttempts(spans, afterOtherStep)).toBe(1);
   });
 
   it('formats a step start relative to the trace start', () => {

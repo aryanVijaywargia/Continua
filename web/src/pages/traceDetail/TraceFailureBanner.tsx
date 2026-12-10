@@ -31,7 +31,10 @@ export function TraceFailureBanner({ onJumpToSpan }: { onJumpToSpan: (spanId: st
             {primaryFailedSpan.name}
             {errorPreview ? ` → ${errorPreview}` : null}
             {attempts > 1 ? (
-              <span title="Counted from sibling steps with the same name."> · {attempts} attempts</span>
+              <span title="Counted from back-to-back sibling steps with the same name after a failure.">
+                {' · '}
+                {attempts} attempts
+              </span>
             ) : null}
             {retrySafety ? (
               <span title={getReasonExplanation(retrySafety.reason)}>
