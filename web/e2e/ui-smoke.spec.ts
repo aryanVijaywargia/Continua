@@ -1305,7 +1305,11 @@ test('preserves the chosen theme from landing into the console', async ({
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.evaluate(() => document.fonts.ready);
   expect(
-    await page.evaluate(() => document.fonts.check('600 16px Manrope')),
+    await page.evaluate(
+      () =>
+        document.fonts.check('16px "IBM Plex Sans"') &&
+        document.fonts.check('600 16px "IBM Plex Sans Condensed"'),
+    ),
   ).toBe(true);
   expect(
     await page.evaluate(
