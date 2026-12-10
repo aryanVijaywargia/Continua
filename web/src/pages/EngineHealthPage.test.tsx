@@ -2,14 +2,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import {
   ApiError,
   fetchEngineHealth,
   type EngineHealthResponse,
 } from '../api/client';
+import { RuntimeAuthStateProvider, type RuntimeAuthState } from '../auth/runtime';
 import { ThemeProvider } from '../hooks/ThemeProvider';
-import { EngineHealthPage } from './EngineHealthPage';
+import { EngineHealthPage, EngineProjectionRepairRedirect } from './EngineHealthPage';
 
 vi.mock('../api/client', async () => {
   const actual = await vi.importActual<typeof import('../api/client')>('../api/client');
@@ -54,7 +55,7 @@ const HEALTH_RESPONSE: EngineHealthResponse = {
   },
 };
 
-function renderEngineHealthPage(initialEntry = '/') {
+function renderEngineHealthPage(initialEntry = '/', auth: Partial<RuntimeAuthState> = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -67,14 +68,21 @@ function renderEngineHealthPage(initialEntry = '/') {
   const rendered = render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <MemoryRouter initialEntries={[initialEntry]}>
-          <EngineHealthPage />
-        </MemoryRouter>
+        <RuntimeAuthStateProvider auth={{ status: 'ready', ...auth }}>
+          <MemoryRouter initialEntries={[initialEntry]}>
+            <EngineHealthPage />
+          </MemoryRouter>
+        </RuntimeAuthStateProvider>
       </ThemeProvider>
     </QueryClientProvider>
   );
 
   return { ...rendered, queryClient };
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  return <output aria-label="location">{`${location.pathname}${location.search}${location.hash}`}</output>;
 }
 
 function healthResponse(overrides: Partial<EngineHealthResponse> = {}): EngineHealthResponse {
@@ -100,21 +108,102 @@ afterEach(() => {
 });
 
 describe('EngineHealthPage', () => {
-  it('renders projector, queue, and worker metrics', async () => {
+  it('renders projector, queue, worker, and retention metrics', async () => {
     renderEngineHealthPage();
 
-    expect(await screen.findByText('Projector lag')).toBeInTheDocument();
-    expect(screen.getByText('7')).toBeInTheDocument();
-    expect(screen.getByText('Runs catching up')).toBeInTheDocument();
-    expect(screen.getByText('2')).toBeInTheDocument();
-    expect(screen.getByText('Runs ready')).toBeInTheDocument();
-    expect(screen.getByText('3')).toBeInTheDocument();
-    expect(screen.getByText('Activity tasks pending')).toBeInTheDocument();
-    expect(screen.getByText('4')).toBeInTheDocument();
-    expect(screen.getByText('Inbox pending')).toBeInTheDocument();
-    expect(screen.getByText('5')).toBeInTheDocument();
-    expect(screen.getByText('worker-a')).toBeInTheDocument();
-    expect(screen.getByText('worker-b')).toBeInTheDocument();
+    const queues = await screen.findByRole('region', { name: 'Projector and queues' });
+    expect(queues).toHaveTextContent(
+      'Projector lag7 rowsRuns catching up2Runs ready3Activity tasks pending4Inbox pending5'
+    );
+
+    const workers = within(screen.getByRole('region', { name: 'Workers' }));
+    const rows = workers.getAllByRole('row');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'WorkerStatusLeasesLast claim',
+      expect.stringMatching(/^worker-aActive2/),
+      expect.stringMatching(/^worker-bStale0 · 1 expired/),
+    ]);
+
+    expect(screen.getByRole('region', { name: 'Retention' })).toHaveTextContent(
+      'Summary-only runs6Journal-expired runs8'
+    );
+  });
+
+  it('shows the health pill and the time of the last read in the header', async () => {
+    const generatedAt = new Date(Date.now() - 3 * 60_000).toISOString();
+    mockedFetchEngineHealth.mockResolvedValue(
+      healthResponse({
+        generated_at: generatedAt,
+        workers: [HEALTH_RESPONSE.workers[0]],
+        projector: { lag_rows: 0, runs_catching_up: 0 },
+      })
+    );
+    renderEngineHealthPage();
+
+    const header = within(screen.getByRole('banner'));
+    expect(await header.findByText('Healthy')).toHaveAttribute('data-tone', 'ok');
+    expect(header.getByText('Preview. Projection repair is now part of this page.')).toBeInTheDocument();
+    expect(header.getByText('3m ago')).toHaveAttribute('title', generatedAt);
+  });
+
+  it('names a degraded engine in the header pill', async () => {
+    renderEngineHealthPage();
+
+    const pill = await within(screen.getByRole('banner')).findByText('Degraded');
+    expect(pill).toHaveAttribute('data-tone', 'warn');
+  });
+
+  it('marks summary-only runs as needing repair', async () => {
+    renderEngineHealthPage();
+
+    expect(await screen.findByText('Summary-only runs')).toBeInTheDocument();
+    expect(closestStateElement('Summary-only runs')).toHaveAttribute('data-state', 'warn');
+    expect(closestStateElement('Journal-expired runs')).toHaveAttribute('data-state', 'ok');
+  });
+
+  it('shows projection repair as a section of the page', async () => {
+    renderEngineHealthPage();
+
+    const section = await screen.findByRole('region', { name: 'Projection repair' });
+    expect(within(section).getByRole('button', { name: 'Run dry run' })).toBeInTheDocument();
+    expect(within(section).getByLabelText(/^Projection state/)).toHaveValue('summary_only');
+  });
+
+  it('redirects the old projection repair URL to the section and keeps its query', async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={[`/tools/engine-projections?project_id=${projectId}`]}>
+            <Routes>
+              <Route path="/tools/engine-projections" element={<EngineProjectionRepairRedirect />} />
+              <Route
+                path="/tools/engine-health"
+                element={
+                  <>
+                    <EngineHealthPage />
+                    <LocationProbe />
+                  </>
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByRole('status', { name: 'location' })).toHaveTextContent(
+      `/tools/engine-health?project_id=${projectId}#projection-repair`
+    );
+    const section = await screen.findByRole('region', { name: 'Projection repair' });
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    expect(scrollIntoView.mock.contexts[0]).toBe(section);
   });
 
   it('scopes cached health data to the URL project', async () => {
@@ -227,7 +316,7 @@ describe('EngineHealthPage', () => {
     expect(alert).toHaveTextContent('GET /v1/engine/health · 500 · projector query failed');
     expect(screen.getByText('Projector lag')).toBeInTheDocument();
     expect(screen.getByText('7')).toBeInTheDocument();
-    expect(screen.getAllByText(/stale · less than a minute old/)).toHaveLength(7);
+    expect(screen.getAllByText(/stale · less than a minute old/)).toHaveLength(3);
   });
 
   it('shows the disabled capability as a configuration state without retrying', async () => {
@@ -253,7 +342,30 @@ describe('EngineHealthPage', () => {
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByText('Could not load engine health')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Projection repair' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('banner')).getByText('Off')).toBeInTheDocument();
     expect(mockedFetchEngineHealth).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides projection repair when the engine API rejects the credentials', async () => {
+    mockedFetchEngineHealth.mockRejectedValue(
+      new ApiError(401, 'missing_credentials', 'Authentication required')
+    );
+    renderEngineHealthPage();
+
+    expect(await within(screen.getByRole('banner')).findByText('No access')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Projection repair' })).not.toBeInTheDocument();
+  });
+
+  it('keeps projection repair in the public demo, which allows dry runs but not engine health', async () => {
+    mockedFetchEngineHealth.mockRejectedValue(
+      new ApiError(401, 'missing_credentials', 'Authentication required')
+    );
+    renderEngineHealthPage('/tools/engine-health', { public_demo_enabled: true });
+
+    expect(await within(screen.getByRole('banner')).findByText('No access')).toBeInTheDocument();
+    const section = screen.getByRole('region', { name: 'Projection repair' });
+    expect(within(section).getByRole('button', { name: 'Run dry run' })).toBeEnabled();
   });
 
   it('stops polling once the engine API reports disabled', async () => {
