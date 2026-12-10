@@ -115,8 +115,16 @@ func (p *Processor) ProcessBatch(
 	// The totals commit with the spans, so a batch that is acknowledged is counted. The
 	// batch already holds every trace lock, so no rollup waits on another writer, and a
 	// later writer to the trace waits for this commit and then counts these spans too.
-	for externalID, traceID := range traceMap {
-		if err := tx.RollupTrace(ctx, traceID); err != nil {
+	// Events change no total, so a trace that got only events keeps its row as it is.
+	rollups := make(map[string]struct{}, len(req.Traces)+len(req.Spans))
+	for i := range req.Traces {
+		rollups[req.Traces[i].TraceID] = struct{}{}
+	}
+	for i := range req.Spans {
+		rollups[req.Spans[i].TraceID] = struct{}{}
+	}
+	for externalID := range rollups {
+		if err := tx.RollupTrace(ctx, traceMap[externalID]); err != nil {
 			return nil, fmt.Errorf("failed to roll up trace %s: %w", externalID, err)
 		}
 	}

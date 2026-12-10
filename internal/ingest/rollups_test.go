@@ -156,6 +156,41 @@ func TestIngest_TraceCostSumCanPassOneSpansLimit(t *testing.T) {
 	assert.Equal(t, 2*cost, readTraceTotals(t, s.Queries(), projectID, traceID).Cost)
 }
 
+// An event changes no trace total, so a batch of only events does not rewrite the
+// trace row: the batch keeps its row lock on the trace and nothing more.
+func TestIngest_EventOnlyBatchDoesNotRewriteTheTrace(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	svc := newTestService(s)
+	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
+	traceID := "trace-" + uuid.NewString()[:8]
+	in, out := int64(10), int64(5)
+
+	_, err := svc.Ingest(ctx, projectID, &ingest.IngestRequest{
+		BatchKey: traceID + "-span",
+		Traces:   []ingest.TraceInput{{TraceID: traceID}},
+		Spans:    []ingest.SpanInput{{TraceID: traceID, SpanID: "a", Name: "llm", StartTime: time.Now().UTC(), PromptTokens: &in, CompletionTokens: &out}},
+	})
+	require.NoError(t, err)
+	readRowVersion := func() string {
+		var xmin string
+		require.NoError(t, pool.QueryRow(ctx,
+			"SELECT xmin::text FROM traces WHERE project_id = $1 AND trace_id = $2", projectID, traceID).Scan(&xmin))
+		return xmin
+	}
+	before := readRowVersion()
+
+	_, err = svc.Ingest(ctx, projectID, &ingest.IngestRequest{
+		BatchKey: traceID + "-events",
+		Events:   []ingest.EventInput{{TraceID: traceID, SpanID: "a", Message: testutil.Ptr("tool call")}},
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, before, readRowVersion())
+	assert.Equal(t, traceTotals{Spans: 1, TokensIn: 10, TokensOut: 5}, readTraceTotals(t, s.Queries(), projectID, traceID))
+}
+
 // A failed trace counts at least one error even when none of its spans failed, so
 // error_count agrees with the trace status (#376).
 func TestIngest_FailedTraceCountsAnError(t *testing.T) {
