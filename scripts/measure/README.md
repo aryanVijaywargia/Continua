@@ -25,4 +25,12 @@ It needs a running Postgres server. Set `MEASURE_POSTGRES_URL` to a database on 
 | Ingest 5,000 spans (250 batches, 4 clients, sync) | 0.37 s, 13,650 spans/s | 10,273 to 13,650 spans/s |
 | Peak RSS (whole run, includes ingest) | 37.1 MB | 35.0 to 37.1 MB |
 
-The idle SQL load is River: it polls each of its 4 queues once a second, plus leader election.
+The idle SQL load is River: it polls each of its 4 queues once a second, plus leader election. In 3 later runs, one showed 10.5 per second: the first pass of River's maintenance work can fall inside the window. Run it again when this number looks high.
+
+## Differences from issue #437
+
+- No SQLite mode yet. The SQLite store does not exist; add the switch (no `DATABASE_URL`) with #453.
+- The idle window is 30 s, not 60 s, so a run takes about 45 s. River polls at a steady rate, and 30 s gives the same 4.4 per second as the 60 s manual measurement behind the plan.
+- It counts transactions, not statements. `pg_stat_database` counts transactions for each database; a statement count needs the `pg_stat_statements` extension, which a default Postgres does not load.
+- Peak RSS is the high-water mark of the server process over the whole run, not a sample taken after the ingest. The ingest sets the peak (idle RSS is about 27 MB), and the OS value is exact.
+- It does not need `psql`: it talks to Postgres through pgx.

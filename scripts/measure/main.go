@@ -1,3 +1,5 @@
+//go:build unix
+
 // Command measure records the local cost of running the Continua server:
 // startup time, idle memory, CPU and SQL load, and a 5,000-span ingest. Run it
 // with `make measure`. It builds the server into a temp dir, and it creates and
@@ -16,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -43,8 +46,15 @@ const (
 	apiKey        = "pk_measure"
 )
 
+var client = &http.Client{Timeout: 10 * time.Second}
+
 func main() {
-	if err := run(context.Background()); err != nil {
+	// Ctrl-C or SIGTERM cancels the run; the deferred cleanup in run still
+	// stops the server and drops the database.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx)
+	stop()
+	if err != nil {
 		slog.Error("measure failed", "err", err)
 		os.Exit(1)
 	}
@@ -71,7 +81,7 @@ func run(ctx context.Context) error {
 	}
 	defer os.RemoveAll(tmp)
 	bin := filepath.Join(tmp, "continua")
-	if out, err := exec.Command("go", "build", "-o", bin, "./cmd/continua").CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/continua").CombinedOutput(); err != nil {
 		return fmt.Errorf("build server: %w\n%s", err, out)
 	}
 
@@ -80,7 +90,7 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("create database: %w", err)
 	}
 	defer func() {
-		if _, err := admin.Exec(ctx, "DROP DATABASE "+pgx.Identifier{dbName}.Sanitize()+" WITH (FORCE)"); err != nil {
+		if _, err := admin.Exec(context.WithoutCancel(ctx), "DROP DATABASE "+pgx.Identifier{dbName}.Sanitize()+" WITH (FORCE)"); err != nil {
 			slog.Warn("drop measure database", "database", dbName, "err", err)
 		}
 	}()
@@ -91,7 +101,7 @@ func run(ctx context.Context) error {
 	dbURL.Path = "/" + dbName
 	env := append(os.Environ(), "DATABASE_URL="+dbURL.String(), "HOST=127.0.0.1")
 
-	migrate := exec.Command(bin, "migrate", "up")
+	migrate := exec.CommandContext(ctx, bin, "migrate", "up")
 	migrate.Env = env
 	if out, err := migrate.CombinedOutput(); err != nil {
 		return fmt.Errorf("migrate: %w\n%s", err, out)
@@ -102,7 +112,7 @@ func run(ctx context.Context) error {
 
 	startups := make([]time.Duration, 0, startupRuns)
 	for range startupRuns {
-		srv, err := startServer(bin, env)
+		srv, err := startServer(ctx, bin, env)
 		if err != nil {
 			return err
 		}
@@ -113,12 +123,14 @@ func run(ctx context.Context) error {
 	}
 	slices.Sort(startups)
 
-	srv, err := startServer(bin, env)
+	srv, err := startServer(ctx, bin, env)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = srv.cmd.Process.Kill() }() // stops the server on an early return
-	time.Sleep(idleSettle)
+	if err := pause(ctx, idleSettle); err != nil {
+		return err
+	}
 	_, cpuBefore, err := usage(srv.cmd.Process.Pid)
 	if err != nil {
 		return err
@@ -127,7 +139,9 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	time.Sleep(idleWindow)
+	if err := pause(ctx, idleWindow); err != nil {
+		return err
+	}
 	idleRSS, cpuAfter, err := usage(srv.cmd.Process.Pid)
 	if err != nil {
 		return err
@@ -137,7 +151,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	ingestTime, err := ingest(srv.baseURL)
+	ingestTime, err := ingest(ctx, srv.baseURL)
 	if err != nil {
 		return err
 	}
@@ -146,9 +160,12 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	commit, _ := exec.Command("git", "rev-parse", "--short", "HEAD").Output()
+	commit := "unknown" // outside a git checkout
+	if out, err := exec.Command("git", "rev-parse", "--short", "HEAD").Output(); err == nil {
+		commit = strings.TrimSpace(string(out))
+	}
 	spans := ingestBatches * spansPerBatch
-	fmt.Printf("Commit %s, %s/%s, %s, PostgreSQL %s\n\n", strings.TrimSpace(string(commit)), runtime.GOOS, runtime.GOARCH, runtime.Version(), pgVersion)
+	fmt.Printf("Commit %s, %s/%s, %s, PostgreSQL %s\n\n", commit, runtime.GOOS, runtime.GOARCH, runtime.Version(), pgVersion)
 	fmt.Println("| Metric | Value |")
 	fmt.Println("|---|---|")
 	fmt.Printf("| Startup to healthy (median of %d) | %d ms |\n", startupRuns, startups[len(startups)/2].Milliseconds())
@@ -180,7 +197,7 @@ type server struct {
 }
 
 // startServer runs `continua serve` on a free port and waits for /api/health.
-func startServer(bin string, env []string) (*server, error) {
+func startServer(ctx context.Context, bin string, env []string) (*server, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -199,8 +216,8 @@ func startServer(bin string, env []string) (*server, error) {
 		return nil, fmt.Errorf("start server: %w", err)
 	}
 	srv := &server{cmd: cmd, output: output, baseURL: "http://127.0.0.1:" + port}
-	for deadline := start.Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		resp, err := http.Get(srv.baseURL + "/api/health")
+	for deadline := start.Add(30 * time.Second); time.Now().Before(deadline) && ctx.Err() == nil; time.Sleep(5 * time.Millisecond) {
+		resp, err := client.Get(srv.baseURL + "/api/health")
 		if err != nil {
 			continue
 		}
@@ -212,6 +229,9 @@ func startServer(bin string, env []string) (*server, error) {
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return nil, fmt.Errorf("server not healthy after 30 s:\n%s", output)
 }
 
@@ -226,6 +246,16 @@ func (s *server) stop() (*os.ProcessState, error) {
 	return s.cmd.ProcessState, nil
 }
 
+// pause waits for d, or returns early when the run is cancelled.
+func pause(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+
 func transactions(ctx context.Context, admin *pgxpool.Pool, dbName string) (int64, error) {
 	var n int64
 	err := admin.QueryRow(ctx, "SELECT xact_commit + xact_rollback FROM pg_stat_database WHERE datname = $1", dbName).Scan(&n)
@@ -236,7 +266,7 @@ func transactions(ctx context.Context, admin *pgxpool.Pool, dbName string) (int6
 }
 
 // ingest posts ingestBatches synchronous batches from ingestClients clients.
-func ingest(baseURL string) (time.Duration, error) {
+func ingest(ctx context.Context, baseURL string) (time.Duration, error) {
 	bodies := make(chan []byte, ingestBatches)
 	for i := range ingestBatches {
 		body, err := json.Marshal(batch(i))
@@ -255,7 +285,7 @@ func ingest(baseURL string) (time.Duration, error) {
 		go func() {
 			defer wg.Done()
 			for body := range bodies {
-				if err := post(baseURL, body); err != nil {
+				if err := post(ctx, baseURL, body); err != nil {
 					errs <- err
 					return
 				}
@@ -268,14 +298,14 @@ func ingest(baseURL string) (time.Duration, error) {
 	return elapsed, <-errs
 }
 
-func post(baseURL string, body []byte) error {
-	req, err := http.NewRequest(http.MethodPost, baseURL+"/v1/ingest?sync=true", bytes.NewReader(body))
+func post(ctx context.Context, baseURL string, body []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/ingest?sync=true", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-API-Key", apiKey)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("ingest: %w", err)
 	}
