@@ -59,7 +59,7 @@ func (s *Store) SampleRuntimeMetrics(ctx context.Context) (RuntimeMetricsSnapsho
 		           FROM engine.inbox AS inbox
 		           WHERE ($1::uuid IS NULL OR inbox.project_id = $1)
 		             AND inbox.status = 'pending'
-		             AND inbox.available_at <= NOW()
+		             AND (inbox.kind <> 'timer' OR inbox.available_at <= NOW())
 		       ) AS inbox_pending,
 		       COALESCE((SELECT SUM(lag_rows) FROM trace_lag), 0) AS projector_lag_rows
 	`, projectFilter).Scan(
