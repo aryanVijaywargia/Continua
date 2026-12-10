@@ -1,4 +1,6 @@
-import { useMemo, type ReactNode } from 'react';
+import { useCallback, useMemo, type ReactNode } from 'react';
+import type { Span } from '../../api/client';
+import type { StepDurations } from '../../components/trace/useStepDurations';
 import { formatCost, formatDuration, formatTokens, getTraceTiming } from '../../utils/format';
 import {
   bucketLatencies,
@@ -32,15 +34,35 @@ const METRIC_TONE_TEXT: Record<MetricTone, string> = {
   green: 'var(--c-green-text)',
 };
 
-/** Aggregate latency, token, cost, and state-change signals for the trace. */
-export function TraceMetricsSection() {
+/**
+ * Aggregate latency, token, cost, and state-change signals for the trace.
+ * Span latency uses the waterfall's step durations: recorded `latency_ms`,
+ * else end minus start. Spans with no measurable duration are left out.
+ */
+export function TraceMetricsSection({ durations }: { durations: StepDurations }) {
   const { events, spans, trace, traceCostSeries } = useTraceDetailWorkspace();
 
   const totalSpans = spans.length;
   const failedSpans = spans.filter((span) => span.status === 'FAILED').length;
   const runningSpans = spans.filter((span) => span.status === 'STARTED').length;
   const completedSpans = spans.filter((span) => span.status === 'COMPLETED').length;
-  const totalLatencyMs = spans.reduce((sum, span) => sum + (span.latency_ms ?? 0), 0);
+  const latencyOf = useCallback(
+    (span: Span) => durations.byId.get(span.span_id)?.ms ?? null,
+    [durations]
+  );
+  const measuredSpans = useMemo(
+    () =>
+      spans.flatMap((span) => {
+        const ms = latencyOf(span);
+        return ms === null ? [] : [{ span, ms }];
+      }),
+    [latencyOf, spans]
+  );
+  const sortedLatencies = useMemo(
+    () => measuredSpans.map(({ ms }) => ms).sort((a, b) => a - b),
+    [measuredSpans]
+  );
+  const totalLatencyMs = sortedLatencies.reduce((sum, ms) => sum + ms, 0);
   const explicitEventCount = events.filter((event) => event.source === 'explicit').length;
   const errorEventCount = events.filter(
     (event) => event.event_type === 'error' || event.event_type === 'exception',
@@ -55,8 +77,8 @@ export function TraceMetricsSection() {
 
   const orderedSpans = useMemo(() => orderSpansByStart(spans), [spans]);
   const series = useMemo(
-    () => buildSpanMetricSeries(orderedSpans, traceCostSeries),
-    [orderedSpans, traceCostSeries]
+    () => buildSpanMetricSeries(orderedSpans, traceCostSeries, latencyOf),
+    [latencyOf, orderedSpans, traceCostSeries]
   );
 
   const cards: MetricCardSpec[] = [
@@ -107,11 +129,10 @@ export function TraceMetricsSection() {
 
   const latencyByRow = useMemo(() => {
     const totals = totalLatencyMs <= 0 ? 1 : totalLatencyMs;
-    return [...spans]
-      .sort((a, b) => (b.latency_ms ?? 0) - (a.latency_ms ?? 0))
+    return [...measuredSpans]
+      .sort((a, b) => b.ms - a.ms)
       .slice(0, 6)
-      .map((span) => {
-        const ms = span.latency_ms ?? 0;
+      .map(({ span, ms }) => {
         const pct = (ms / totals) * 100;
         return {
           id: span.id,
@@ -121,12 +142,9 @@ export function TraceMetricsSection() {
           status: span.status,
         };
       });
-  }, [spans, totalLatencyMs]);
+  }, [measuredSpans, totalLatencyMs]);
 
-  const distributionBuckets = useMemo(
-    () => bucketLatencies(spans.map((span) => span.latency_ms ?? 0)),
-    [spans],
-  );
+  const distributionBuckets = useMemo(() => bucketLatencies(sortedLatencies), [sortedLatencies]);
   const distributionMax = Math.max(...distributionBuckets.map((bucket) => bucket.n), 1);
 
   const tokenSegments = useMemo(() => {
@@ -159,7 +177,10 @@ export function TraceMetricsSection() {
     ['Running', String(runningSpans)],
     ['Failed', String(failedSpans)],
     ['Span latency', formatDuration(totalLatencyMs)],
-    ['Avg span latency', totalSpans > 0 ? formatDuration(totalLatencyMs / totalSpans) : '—'],
+    [
+      'Avg span latency',
+      sortedLatencies.length > 0 ? formatDuration(totalLatencyMs / sortedLatencies.length) : '—',
+    ],
     ['Span kinds', spanKindCounts.length > 0 ? spanKindCounts.join(', ') : '—'],
     ['Explicit events', `${explicitEventCount} · ${errorEventCount} error`],
   ];
@@ -266,25 +287,19 @@ export function TraceMetricsSection() {
                 <span>
                   min{' '}
                   <span className="text-[var(--c-text-secondary)]">
-                    {formatDuration(Math.min(...spans.map((s) => s.latency_ms ?? 0)))}
+                    {formatDuration(sortedLatencies[0])}
                   </span>
                 </span>
                 <span>
                   median{' '}
                   <span className="text-[var(--c-text-secondary)]">
-                    {totalSpans > 0
-                      ? formatDuration(
-                          [...spans]
-                            .map((s) => s.latency_ms ?? 0)
-                            .sort((a, b) => a - b)[Math.floor(totalSpans / 2)],
-                        )
-                      : '—'}
+                    {formatDuration(sortedLatencies[Math.floor(sortedLatencies.length / 2)])}
                   </span>
                 </span>
                 <span>
                   max{' '}
                   <span className="text-[var(--c-text-secondary)]">
-                    {formatDuration(Math.max(...spans.map((s) => s.latency_ms ?? 0)))}
+                    {formatDuration(sortedLatencies[sortedLatencies.length - 1])}
                   </span>
                 </span>
               </div>

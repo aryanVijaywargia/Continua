@@ -67,6 +67,9 @@ type Options struct {
 	DBHealthCheckPeriod time.Duration
 	// ProjectorBatchSize bounds rows projected per poll; non-positive values use the engine default.
 	ProjectorBatchSize int32
+	// ActivityConcurrency bounds how many local activity handlers run at once;
+	// non-positive values use the engine default (5).
+	ActivityConcurrency int32
 	// MaxChildDepth and MaxContinuationFollowDepth bound child workflow traversal;
 	// non-positive values use the engine defaults.
 	MaxChildDepth              int32
@@ -260,7 +263,10 @@ func (r *Runtime) Run(ctx context.Context) error {
 	}()
 
 	workflowIteration := withIterationContext(workCtx, trackIterations(tracker, "workflow", observeIterations(recorder, "workflow", workflowWorker.PollOnce)))
-	activityIteration := withIterationContext(workCtx, trackIterations(tracker, "activity", observeIterations(recorder, "activity", activityWorker.PollOnce)))
+	// The pool stops claiming when the loop context ends at shutdown, and runs
+	// handlers under workCtx, so in-flight tasks still get the shutdown grace.
+	activityPool := activity.NewPool(workCtx, activityWorker, cfg.Runtime.ActivityConcurrency)
+	activityIteration := trackIterations(tracker, "activity", observeIterations(recorder, "activity", activityPool.PollOnce))
 	if cfg.Runtime.NotifyEnabled {
 		listener := enginenotify.NewListener(pool, logger)
 		// A local activity outcome wakes the workflow loop directly, so a lost
@@ -297,6 +303,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		group.Go(func() error {
 			return engineworker.RunLoopWithWake(
 				groupCtx,
+				logger,
 				cfg.Runtime.WorkflowPollInterval,
 				cfg.Runtime.NotifyFallbackInterval,
 				listener.Healthy,
@@ -308,6 +315,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		group.Go(func() error {
 			return engineworker.RunLoopWithWake(
 				groupCtx,
+				logger,
 				cfg.Runtime.ActivityPollInterval,
 				cfg.Runtime.NotifyFallbackInterval,
 				listener.Healthy,
@@ -320,6 +328,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		group.Go(func() error {
 			return engineworker.RunLoop(
 				groupCtx,
+				logger,
 				cfg.Runtime.WorkflowPollInterval,
 				workflowWorkerID,
 				workflowIteration,
@@ -328,6 +337,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		group.Go(func() error {
 			return engineworker.RunLoop(
 				groupCtx,
+				logger,
 				cfg.Runtime.ActivityPollInterval,
 				activityWorkerID,
 				activityIteration,
@@ -338,6 +348,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		group.Go(func() error {
 			return engineworker.RunLoop(
 				groupCtx,
+				logger,
 				cfg.Runtime.MetricsSampleInterval,
 				"metrics:"+runtimeID,
 				trackIterations(tracker, "metrics", observeIterations(recorder, "metrics", engineworker.Idle(maintenanceWorker.PollMetricsOnce))),
@@ -348,6 +359,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		group.Go(func() error {
 			return engineworker.RunLoop(
 				groupCtx,
+				logger,
 				cfg.Runtime.MaintenancePollInterval,
 				"retention:"+runtimeID,
 				observeIterations(recorder, "retention", engineworker.Idle(retentionWorker.PollOnce)),
@@ -357,6 +369,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 	group.Go(func() error {
 		return engineworker.RunLoop(
 			groupCtx,
+			logger,
 			cfg.Runtime.MaintenancePollInterval,
 			"maintenance:"+runtimeID,
 			trackIterations(tracker, "maintenance", observeIterations(recorder, "maintenance", engineworker.Idle(maintenanceWorker.PollOnce))),
@@ -365,6 +378,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 	group.Go(func() error {
 		return engineworker.RunLoop(
 			groupCtx,
+			logger,
 			cfg.Runtime.MaintenancePollInterval,
 			"catalog-heartbeat:"+runtimeID,
 			trackIterations(tracker, "catalog-heartbeat", observeIterations(recorder, "catalog-heartbeat", engineworker.Idle(func(ctx context.Context, _ string) error {
@@ -375,6 +389,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 	group.Go(func() error {
 		return engineworker.RunLoop(
 			groupCtx,
+			logger,
 			cfg.Runtime.WorkflowPollInterval,
 			"projector:"+runtimeID,
 			trackIterations(tracker, "projector", observeIterations(recorder, "projector", engineworker.Idle(projectorWorker.PollOnce))),
@@ -441,6 +456,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		}
 	}
 
+	activityPool.Wait()
 	releaseWorkerClaims(ctx, store, logger, activityWorkerID, workflowWorkerID)
 	shutdownRuntimeServer(ctx, metricsServer)
 	shutdownRuntimeServer(ctx, httpServer)
@@ -629,6 +645,9 @@ func applyRuntimeOverrides(cfg *config.Config, opts *Options) {
 	}
 	if opts.ProjectorBatchSize > 0 {
 		cfg.Runtime.ProjectorBatchSize = opts.ProjectorBatchSize
+	}
+	if opts.ActivityConcurrency > 0 {
+		cfg.Runtime.ActivityConcurrency = opts.ActivityConcurrency
 	}
 	if opts.MaxChildDepth > 0 {
 		cfg.Runtime.MaxChildDepth = opts.MaxChildDepth

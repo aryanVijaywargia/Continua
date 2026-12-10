@@ -109,6 +109,9 @@ func TestLoadPoolAndLimitDefaults(t *testing.T) {
 	if cfg.Runtime.ProjectorBatchSize != 1000 {
 		t.Errorf("Runtime.ProjectorBatchSize = %d, want 1000", cfg.Runtime.ProjectorBatchSize)
 	}
+	if cfg.Runtime.ActivityConcurrency != 5 {
+		t.Errorf("Runtime.ActivityConcurrency = %d, want 5", cfg.Runtime.ActivityConcurrency)
+	}
 	if cfg.Runtime.MaxChildDepth != 32 {
 		t.Errorf("Runtime.MaxChildDepth = %d, want 32", cfg.Runtime.MaxChildDepth)
 	}
@@ -126,6 +129,7 @@ func TestLoadPoolAndLimitOverrides(t *testing.T) {
 		"ENGINE_DB_MAX_CONN_IDLE_TIME":         "45m",
 		"ENGINE_DB_HEALTHCHECK_PERIOD":         "90s",
 		"ENGINE_PROJECTOR_BATCH_SIZE":          "250",
+		"ENGINE_ACTIVITY_CONCURRENCY":          "12",
 		"ENGINE_MAX_CHILD_DEPTH":               "8",
 		"ENGINE_MAX_CONTINUATION_FOLLOW_DEPTH": "4",
 	})
@@ -153,6 +157,9 @@ func TestLoadPoolAndLimitOverrides(t *testing.T) {
 	if cfg.Runtime.ProjectorBatchSize != 250 {
 		t.Errorf("Runtime.ProjectorBatchSize = %d, want 250", cfg.Runtime.ProjectorBatchSize)
 	}
+	if cfg.Runtime.ActivityConcurrency != 12 {
+		t.Errorf("Runtime.ActivityConcurrency = %d, want 12", cfg.Runtime.ActivityConcurrency)
+	}
 	if cfg.Runtime.MaxChildDepth != 8 {
 		t.Errorf("Runtime.MaxChildDepth = %d, want 8", cfg.Runtime.MaxChildDepth)
 	}
@@ -177,6 +184,7 @@ func TestLoadRejectsInvalidPoolAndLimitValues(t *testing.T) {
 		{name: "healthcheck period is zero", values: map[string]string{"ENGINE_DB_HEALTHCHECK_PERIOD": "0s"}, wantEnv: "ENGINE_DB_HEALTHCHECK_PERIOD"},
 		{name: "projector batch size is zero", values: map[string]string{"ENGINE_PROJECTOR_BATCH_SIZE": "0"}, wantEnv: "ENGINE_PROJECTOR_BATCH_SIZE"},
 		{name: "projector batch size is not an integer", values: map[string]string{"ENGINE_PROJECTOR_BATCH_SIZE": "x"}, wantEnv: "ENGINE_PROJECTOR_BATCH_SIZE"},
+		{name: "activity concurrency is zero", values: map[string]string{"ENGINE_ACTIVITY_CONCURRENCY": "0"}, wantEnv: "ENGINE_ACTIVITY_CONCURRENCY"},
 		{name: "max child depth is zero", values: map[string]string{"ENGINE_MAX_CHILD_DEPTH": "0"}, wantEnv: "ENGINE_MAX_CHILD_DEPTH"},
 		{name: "max continuation follow depth is negative", values: map[string]string{"ENGINE_MAX_CONTINUATION_FOLLOW_DEPTH": "-3"}, wantEnv: "ENGINE_MAX_CONTINUATION_FOLLOW_DEPTH"},
 	}
@@ -206,6 +214,7 @@ func setPoolAndLimitEnv(t *testing.T, values map[string]string) {
 		"ENGINE_DB_MAX_CONN_IDLE_TIME",
 		"ENGINE_DB_HEALTHCHECK_PERIOD",
 		"ENGINE_PROJECTOR_BATCH_SIZE",
+		"ENGINE_ACTIVITY_CONCURRENCY",
 		"ENGINE_MAX_CHILD_DEPTH",
 		"ENGINE_MAX_CONTINUATION_FOLLOW_DEPTH",
 	} {

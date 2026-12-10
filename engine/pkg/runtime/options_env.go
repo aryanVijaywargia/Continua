@@ -27,6 +27,7 @@ func OptionsFromEnv(logOutput io.Writer) (Options, error) {
 		Logger:                     config.NewLogger(cfg.Logging, logOutput),
 		ProjectID:                  cfg.Runtime.ProjectIDFilter,
 		ProjectorBatchSize:         cfg.Runtime.ProjectorBatchSize,
+		ActivityConcurrency:        cfg.Runtime.ActivityConcurrency,
 		MaxChildDepth:              cfg.Runtime.MaxChildDepth,
 		MaxContinuationFollowDepth: cfg.Runtime.MaxContinuationFollowDepth,
 		WorkflowPollInterval:       cfg.Runtime.WorkflowPollInterval,

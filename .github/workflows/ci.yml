@@ -232,13 +232,8 @@ jobs:
       - name: Build contracts
         run: pnpm --filter @continua/contracts build
 
-      - name: Build web
-        run: pnpm --filter web build
-
-      - name: Build server
-        run: |
-          mkdir -p bin
-          go build -o bin/continua ./cmd/continua
+      - name: Build web UI and server
+        run: make build
 
       - name: Build engine
         run: |

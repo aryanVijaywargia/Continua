@@ -8,6 +8,7 @@ import { DerivedTag } from '../../components/DataState';
 import { Chip, StatusDot } from '../../components/DebuggerKit';
 import { PayloadInspector } from '../../components/PayloadInspector';
 import { SpanDetail } from '../../components/SpanDetail';
+import { StateDiffViewer } from '../../components/StateDiffViewer';
 import { TruncationBanner } from '../../components/TruncationBanner';
 import { ReadablePayloadView } from '../../components/trace/ReadablePayloadView';
 import { formatPreciseTime } from '../../components/trace/traceSteps';
@@ -15,6 +16,7 @@ import type { StepDuration } from '../../components/trace/traceSteps';
 import type { StepDurations } from '../../components/trace/useStepDurations';
 import { formatCost, formatDerivedDuration, formatTokens, getTraceTiming } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
+import { extractStateChanges } from '../../utils/stateChanges';
 import { CompactPayloadInspector, InspectorEmptyState } from './CompactPayloadInspector';
 import { TraceStatePanels } from './TraceStatePanels';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
@@ -235,6 +237,7 @@ function StepInspector({
   const spanEvents = events.filter(
     (event) => event.span_id === span.span_id && event.source === 'explicit'
   );
+  const stateChanges = extractStateChanges(spanEvents);
   const totalTokens = (span.tokens_in ?? 0) + (span.tokens_out ?? 0);
   const hasCost = (span.cost_usd ?? 0) > 0;
   const tabs: Array<{ id: StepTab; label: string; count?: number }> = [
@@ -384,6 +387,7 @@ function StepInspector({
                   : null
               }
             />
+            {stateChanges.length > 0 ? <StateDiffViewer changes={stateChanges} /> : null}
             <section>
               <SectionLabel>Step events</SectionLabel>
               {spanEvents.length > 0 ? (

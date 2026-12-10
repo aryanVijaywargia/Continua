@@ -12,9 +12,10 @@ INSERT INTO engine.activity_tasks (
     max_attempts,
     initial_backoff_ms,
     max_backoff_ms,
-    backoff_multiplier
+    backoff_multiplier,
+    start_to_close_timeout_ms
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 RETURNING *;
 
 -- name: GetActivityTask :one
@@ -105,8 +106,11 @@ WHERE id = (
 RETURNING *;
 
 -- name: ReleaseActivityTasksByClaimant :many
+-- A released claim hands its attempt back: the worker stopped the attempt, so it
+-- did not fail and its lease did not expire.
 UPDATE engine.activity_tasks
 SET status = 'queued',
+    attempt_count = GREATEST(attempt_count - 1, 0),
     claimed_by = NULL,
     claimed_at = NULL,
     lease_expires_at = NULL,
@@ -301,6 +305,20 @@ SET status = 'cancelled',
 WHERE run_id = $1
   AND status IN ('queued', 'claimed')
 RETURNING *;
+
+-- name: CancelOpenActivityTask :execrows
+-- A cancel request ended the workflow's wait on this activity. The run goes on, and the
+-- task must not run again or record retries in its history.
+UPDATE engine.activity_tasks
+SET status = 'cancelled',
+    completed_at = NOW(),
+    claimed_by = NULL,
+    claimed_at = NULL,
+    lease_expires_at = NULL,
+    updated_at = NOW()
+WHERE run_id = sqlc.arg(run_id)::uuid
+  AND activity_key = sqlc.arg(activity_key)::text
+  AND status IN ('queued', 'claimed');
 
 -- name: ClearActivityTaskHistoryByRun :execrows
 UPDATE engine.activity_tasks

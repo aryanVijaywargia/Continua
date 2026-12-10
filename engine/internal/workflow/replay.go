@@ -60,6 +60,7 @@ type activationDecision struct {
 	ContinuationInput json.RawMessage
 	ConsumedInboxIDs  []uuid.UUID
 	ChildWaitFailures []childWaitFailure
+	CancelledWait     *enginehistory.WaitCancelledPayload // the wait a cancel request ended, if any
 	FailureCode       string
 	FailureMessage    string
 }
@@ -171,6 +172,7 @@ type workflowRunner struct {
 	customStatus               json.RawMessage
 	result                     json.RawMessage
 	cancelRequested            bool
+	cancelDelivered            bool // code saw the request: CancellationRequested or a cancelled wait
 	pendingActivities          map[string]activityOutcome
 	pendingChildren            map[string]childWorkflowOutcome
 	pendingSignals             map[string][]pendingSignal
@@ -184,6 +186,7 @@ type workflowRunner struct {
 	newChildWorkflow  *newChildWorkflow
 	consumedInboxIDs  []uuid.UUID
 	childWaitFailures []childWaitFailure
+	cancelledWait     *enginehistory.WaitCancelledPayload
 }
 
 //nolint:unparam // Test helper wrapper keeps the optional pending activity input explicit.
@@ -572,6 +575,9 @@ func (r *workflowRunner) ActivityWithOptions(
 		return err
 	}
 
+	if r.replayWaitCancelled(enginehistory.WaitKindActivity, key) {
+		return publicworkflow.ErrCancelled
+	}
 	if next, ok := r.peek(); ok {
 		scheduled, ok := next.Payload.(*enginehistory.ActivityScheduledPayload)
 		if !ok {
@@ -587,6 +593,7 @@ func (r *workflowRunner) ActivityWithOptions(
 		r.cursor++
 		r.advanceState()
 		r.skipRecordedActivityRetryEvents(key)
+		r.advanceState()
 
 		if outcomeEvent, ok := r.peek(); ok {
 			switch payload := outcomeEvent.Payload.(type) {
@@ -604,6 +611,9 @@ func (r *workflowRunner) ActivityWithOptions(
 					}
 				}
 			}
+		}
+		if r.replayWaitCancelled(enginehistory.WaitKindActivity, key) {
+			return publicworkflow.ErrCancelled
 		}
 
 		if outcome, ok := r.pendingActivities[key]; ok {
@@ -623,6 +633,9 @@ func (r *workflowRunner) ActivityWithOptions(
 		if nextAfter, ok := r.peek(); ok {
 			r.replayMismatch(enginehistory.EventActivityCompleted, key, nextAfter, "activity history is missing a terminal outcome")
 		}
+		if r.cancelWait(enginehistory.WaitKindActivity, key) {
+			return publicworkflow.ErrCancelled
+		}
 
 		r.blockOnWait(enginehistory.ActivityWait{
 			Kind:         enginehistory.WaitKindActivity,
@@ -633,6 +646,9 @@ func (r *workflowRunner) ActivityWithOptions(
 	}
 
 	r.advanceState()
+	if r.cancelWait(enginehistory.WaitKindActivity, key) {
+		return publicworkflow.ErrCancelled
+	}
 	scheduled := enginehistory.ActivityScheduledPayload{
 		ActivityKey:  key,
 		ActivityType: activityType,
@@ -690,6 +706,9 @@ func (r *workflowRunner) ChildWorkflowWithOptions(
 		instanceKey = defaultChildInstanceKey(r.projectID, r.runID, childKey)
 	}
 
+	if r.replayWaitCancelled(enginehistory.WaitKindChildWorkflow, childKey) {
+		return publicworkflow.ErrCancelled
+	}
 	if next, ok := r.peek(); ok {
 		scheduled, ok := next.Payload.(*enginehistory.ChildWorkflowScheduledPayload)
 		if !ok {
@@ -727,6 +746,9 @@ func (r *workflowRunner) ChildWorkflowWithOptions(
 				return nil
 			}
 		}
+		if r.replayWaitCancelled(enginehistory.WaitKindChildWorkflow, childKey) {
+			return publicworkflow.ErrCancelled
+		}
 
 		if outcome, ok := r.pendingChildren[childKey]; ok {
 			if outcome.requestedDefinitionName != definitionName || outcome.requestedDefinitionVersion != definitionVersion {
@@ -750,6 +772,9 @@ func (r *workflowRunner) ChildWorkflowWithOptions(
 		if nextAfter, ok := r.peek(); ok {
 			r.replayMismatch(enginehistory.EventChildWorkflowCompleted, childKey, nextAfter, "child workflow history is missing a terminal outcome")
 		}
+		if r.cancelWait(enginehistory.WaitKindChildWorkflow, childKey) {
+			return publicworkflow.ErrCancelled
+		}
 
 		r.blockOnWait(enginehistory.ChildWorkflowWait{
 			Kind:     enginehistory.WaitKindChildWorkflow,
@@ -759,6 +784,9 @@ func (r *workflowRunner) ChildWorkflowWithOptions(
 	}
 
 	r.advanceState()
+	if r.cancelWait(enginehistory.WaitKindChildWorkflow, childKey) {
+		return publicworkflow.ErrCancelled
+	}
 	if r.childDepth >= r.maxChildDepth {
 		return codedWorkflowError{
 			code:    "max_child_depth_exceeded",
@@ -838,6 +866,9 @@ func (r *workflowRunner) SleepUntil(key string, at time.Time) error {
 	}
 	r.advanceState()
 
+	if r.replayWaitCancelled(enginehistory.WaitKindTimer, key) {
+		return publicworkflow.ErrCancelled
+	}
 	if next, ok := r.peek(); ok {
 		scheduled, ok := next.Payload.(*enginehistory.TimerScheduledPayload)
 		if !ok || scheduled.TimerKey != key || !scheduled.DueAt.Equal(at) {
@@ -853,6 +884,9 @@ func (r *workflowRunner) SleepUntil(key string, at time.Time) error {
 				return nil
 			}
 		}
+		if r.replayWaitCancelled(enginehistory.WaitKindTimer, key) {
+			return publicworkflow.ErrCancelled
+		}
 
 		if pending, ok := r.pendingTimers[key]; ok && pending.payload.DueAt.Equal(at) {
 			r.removePendingFrontier(pending.inboxID)
@@ -865,6 +899,9 @@ func (r *workflowRunner) SleepUntil(key string, at time.Time) error {
 		if nextAfter, ok := r.peek(); ok {
 			r.replayMismatch(enginehistory.EventTimerFired, key, nextAfter, "timer history is missing a fired event")
 		}
+		if r.cancelWait(enginehistory.WaitKindTimer, key) {
+			return publicworkflow.ErrCancelled
+		}
 
 		r.blockOnWait(enginehistory.TimerWait{
 			Kind:     enginehistory.WaitKindTimer,
@@ -875,6 +912,9 @@ func (r *workflowRunner) SleepUntil(key string, at time.Time) error {
 	}
 
 	r.advanceState()
+	if r.cancelWait(enginehistory.WaitKindTimer, key) {
+		return publicworkflow.ErrCancelled
+	}
 	scheduled := enginehistory.TimerScheduledPayload{
 		TimerKey: key,
 		DueAt:    at,
@@ -972,6 +1012,9 @@ func (r *workflowRunner) GetVersion(changeID string, minSupported, maxSupported 
 
 func (r *workflowRunner) ReceiveSignal(name string, out any) error {
 	r.advanceState()
+	if r.replayWaitCancelled(enginehistory.WaitKindSignal, name) {
+		return publicworkflow.ErrCancelled
+	}
 	if next, ok := r.peek(); ok {
 		recorded, ok := next.Payload.(*enginehistory.SignalReceivedPayload)
 		if !ok || recorded.SignalName != name {
@@ -989,6 +1032,9 @@ func (r *workflowRunner) ReceiveSignal(name string, out any) error {
 		r.consumedInboxIDs = append(r.consumedInboxIDs, nextSignal.inboxID)
 		return unmarshalOptional(nextSignal.payload.Payload, out)
 	}
+	if r.cancelWait(enginehistory.WaitKindSignal, name) {
+		return publicworkflow.ErrCancelled
+	}
 
 	r.blockOnWait(enginehistory.SignalWait{
 		Kind:       enginehistory.WaitKindSignal,
@@ -999,6 +1045,9 @@ func (r *workflowRunner) ReceiveSignal(name string, out any) error {
 
 func (r *workflowRunner) CancellationRequested() bool {
 	r.advanceState()
+	if r.cancelRequested {
+		r.cancelDelivered = true
+	}
 	return r.cancelRequested
 }
 
@@ -1066,12 +1115,57 @@ func (r *workflowRunner) consumeFrontierCancels() {
 	}
 
 	for len(r.pendingFrontier) > 0 && r.pendingFrontier[0].kind == "cancel" {
-		nextCancel := r.pendingFrontier[0]
-		r.pendingFrontier = r.pendingFrontier[1:]
-		r.cancelRequested = true
-		r.queueEvent(enginehistory.EventCancelRequested, enginehistory.CancelRequestedPayload{})
-		r.consumedInboxIDs = append(r.consumedInboxIDs, nextCancel.inboxID)
+		r.takeFrontierCancel(0)
 	}
+}
+
+func (r *workflowRunner) takeFrontierCancel(idx int) {
+	cancelItem := r.pendingFrontier[idx]
+	r.pendingFrontier = append(r.pendingFrontier[:idx], r.pendingFrontier[idx+1:]...)
+	r.cancelRequested = true
+	r.queueEvent(enginehistory.EventCancelRequested, enginehistory.CancelRequestedPayload{})
+	r.consumedInboxIDs = append(r.consumedInboxIDs, cancelItem.inboxID)
+}
+
+// cancelWait ends a wait that would block when workflow code has not seen a cancel
+// request yet, so the code can clean up and return ErrCancelled (#391). A blocked wait
+// cannot take the signals queued ahead of a cancel request, so it takes every pending
+// cancel request. History records the ended wait, and replay ends the same wait. Call it
+// only at the end of recorded history, where the wait would block.
+func (r *workflowRunner) cancelWait(kind, key string) bool {
+	for idx := 0; idx < len(r.pendingFrontier); {
+		if r.pendingFrontier[idx].kind == "cancel" {
+			r.takeFrontierCancel(idx)
+			continue
+		}
+		idx++
+	}
+	if !r.cancelRequested || r.cancelDelivered {
+		return false
+	}
+	r.cancelDelivered = true
+	r.cancelledWait = &enginehistory.WaitCancelledPayload{Kind: kind, Key: key}
+	r.queueEvent(enginehistory.EventWaitCancelled, *r.cancelledWait)
+	return true
+}
+
+// replayWaitCancelled reports whether history records that a cancel request ended this
+// wait.
+func (r *workflowRunner) replayWaitCancelled(kind, key string) bool {
+	next, ok := r.peek()
+	if !ok {
+		return false
+	}
+	recorded, ok := next.Payload.(*enginehistory.WaitCancelledPayload)
+	if !ok {
+		return false
+	}
+	if recorded.Kind != kind || recorded.Key != key {
+		r.replayMismatch(enginehistory.EventWaitCancelled, key, next, "cancelled wait did not match recorded history")
+	}
+	r.cursor++
+	r.cancelDelivered = true
+	return true
 }
 
 func (r *workflowRunner) peek() (decodedEvent, bool) {
@@ -1178,6 +1272,7 @@ func (r *workflowRunner) waitingDecision() activationDecision {
 		NewChildWorkflow:  r.newChildWorkflow,
 		ConsumedInboxIDs:  append([]uuid.UUID(nil), r.consumedInboxIDs...),
 		ChildWaitFailures: append([]childWaitFailure(nil), r.childWaitFailures...),
+		CancelledWait:     r.cancelledWait,
 	}
 }
 

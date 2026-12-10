@@ -17,32 +17,47 @@ describe('classifyTimelineRow', () => {
   it('classifies span lifecycle events as span rows', () => {
     for (const eventType of ['span_started', 'span_completed', 'span_failed'] as const) {
       expect(
-        classifyTimelineRow(createTimelineEvent({ event_type: eventType }), undefined)
+        classifyTimelineRow(createTimelineEvent({ event_type: eventType }), undefined, true)
       ).toBe('span');
     }
   });
 
-  it('classifies engine journal events as engine rows', () => {
-    for (const eventType of ['snapshot_marker', 'state_change', 'decision'] as const) {
+  it('classifies the journal events an engine run records as engine rows', () => {
+    for (const eventType of ['decision', 'effect', 'wait'] as const) {
       expect(
-        classifyTimelineRow(createTimelineEvent({ event_type: eventType }), undefined)
+        classifyTimelineRow(createTimelineEvent({ event_type: eventType }), undefined, true)
       ).toBe('engine');
     }
   });
 
-  it('classifies synthetic root-span events as engine rows', () => {
+  it('never classifies events on a non-engine trace as engine rows', () => {
+    for (const eventType of [
+      'snapshot_marker',
+      'state_change',
+      'decision',
+      'effect',
+      'wait',
+    ] as const) {
+      expect(
+        classifyTimelineRow(createTimelineEvent({ event_type: eventType }), undefined, false)
+      ).toBe('log');
+    }
+  });
+
+  it('classifies synthetic root-span events of an engine trace as engine rows', () => {
     const event = createTimelineEvent({
       event_type: 'message',
       source: 'synthetic',
       span_id: 'root-uuid',
     });
-    expect(classifyTimelineRow(event, 'root-uuid')).toBe('engine');
-    expect(classifyTimelineRow(event, 'other-root')).toBe('log');
+    expect(classifyTimelineRow(event, 'root-uuid', true)).toBe('engine');
+    expect(classifyTimelineRow(event, 'other-root', true)).toBe('log');
+    expect(classifyTimelineRow(event, 'root-uuid', false)).toBe('log');
   });
 
   it('classifies everything else as log rows', () => {
     expect(
-      classifyTimelineRow(createTimelineEvent({ event_type: 'log' }), undefined)
+      classifyTimelineRow(createTimelineEvent({ event_type: 'log' }), undefined, true)
     ).toBe('log');
   });
 });
@@ -84,6 +99,12 @@ describe('timelineRowMessage', () => {
         createTimelineEvent({ event_type: 'span_failed', span_name: 'Charge card' })
       )
     ).toBe('Span failed · Charge card');
+  });
+
+  it('names a snapshot marker as a milestone, not a checkpoint', () => {
+    expect(timelineRowMessage(createTimelineEvent({ event_type: 'snapshot_marker' }))).toBe(
+      'Snapshot marker'
+    );
   });
 
   it('humanizes unknown event types', () => {
@@ -144,7 +165,8 @@ describe('buildTimelineRows', () => {
         }),
       ],
       undefined,
-      TRACE_START_MS
+      TRACE_START_MS,
+      false
     );
 
     expect(rows.map((row) => row.id)).toEqual(['early', 'late']);

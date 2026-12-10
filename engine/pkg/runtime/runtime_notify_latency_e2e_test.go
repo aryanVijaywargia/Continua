@@ -345,6 +345,17 @@ func stopNotifyRuntime(t *testing.T, cancel context.CancelFunc, done <-chan erro
 
 func waitForNotifyRun(t *testing.T, store *enginestore.Store, runID uuid.UUID, timeout time.Duration) enginedb.EngineRun {
 	t.Helper()
+	return waitForRunStatus(t, store, runID, enginedb.EngineRunLifecycleStatusCompleted, timeout)
+}
+
+func waitForRunStatus(
+	t *testing.T,
+	store *enginestore.Store,
+	runID uuid.UUID,
+	want enginedb.EngineRunLifecycleStatus,
+	timeout time.Duration,
+) enginedb.EngineRun {
+	t.Helper()
 
 	ctx := context.Background()
 	deadline := time.Now().Add(timeout)
@@ -355,11 +366,11 @@ func waitForNotifyRun(t *testing.T, store *enginestore.Store, runID uuid.UUID, t
 			t.Fatalf("GetRun() error = %v", err)
 		}
 		lastStatus = run.Status
-		if run.Status == enginedb.EngineRunLifecycleStatusCompleted {
+		if run.Status == want {
 			return run
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("run did not complete within %s; last observed status = %s", timeout, lastStatus)
+	t.Fatalf("run did not reach status %s within %s; last observed status = %s", want, timeout, lastStatus)
 	return enginedb.EngineRun{}
 }

@@ -278,6 +278,10 @@ func (o *storeOps) CancelOpenActivityTasksByRun(
 	return o.q.CancelOpenActivityTasksByRun(ctx, runID)
 }
 
+func (o *storeOps) CancelOpenActivityTask(ctx context.Context, runID uuid.UUID, activityKey string) (int64, error) {
+	return o.q.CancelOpenActivityTask(ctx, enginedb.CancelOpenActivityTaskParams{RunID: runID, ActivityKey: activityKey})
+}
+
 func (o *storeOps) classifyActivityTaskCASMiss(ctx context.Context, id uuid.UUID, err error) error {
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return normalizeError(err)
