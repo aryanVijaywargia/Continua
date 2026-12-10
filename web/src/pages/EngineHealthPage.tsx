@@ -18,6 +18,7 @@ import {
   isEngineApiDisabled,
   type EngineHealthResponse,
 } from '../api/client';
+import { useRuntimeAuth } from '../auth/runtime';
 import { AuthErrorBanner } from '../components/AuthErrorBanner';
 import { StaleNotice } from '../components/DataState';
 import { Btn } from '../components/DebuggerKit';
@@ -300,7 +301,9 @@ export function EngineHealthPage() {
   const health = healthQuery.data;
   const error = healthQuery.error;
   const engineDisabled = isEngineApiDisabled(error);
-  const showRepair = !engineDisabled && !isAuthError(error);
+  // The public demo serves projection dry runs but not engine health, so its 401 here says nothing about repair.
+  const isPublicDemo = useRuntimeAuth().public_demo_enabled === true;
+  const showRepair = !engineDisabled && (isPublicDemo || !isAuthError(error));
   const scrollToRepair = showRepair && location.hash === `#${PROJECTION_REPAIR_ID}`;
   const healthSettled = !healthQuery.isPending;
 
