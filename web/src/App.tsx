@@ -14,13 +14,16 @@ import { ThemeProvider } from './hooks/ThemeProvider';
 import { AppShell } from './components/AppShell';
 import { OverviewPage } from './pages/OverviewPage';
 import { LandingPage } from './pages/LandingPage';
+import { shouldRetryQuery } from './api/client';
 import {
   ConsoleRoute,
   RuntimeAuthProvider,
   useRuntimeAuthState,
 } from './auth/runtime';
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: shouldRetryQuery } },
+});
 
 export function App() {
   const auth = useRuntimeAuthState();

@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowUpRight, CircleAlert, PowerOff, RefreshCw } from 'lucide-react';
@@ -37,25 +37,10 @@ const SECONDARY_LINK_CLASS =
 /**
  * Every /v1/engine/* route returns 404 when the server runs with
  * ENGINE_PUBLIC_API_ENABLED off. That is a configuration fact, so the page
- * neither retries nor polls it.
+ * does not poll it (the default retry policy already skips 4xx answers).
  */
 function isEngineApiDisabled(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 404;
-}
-
-/** Keeps the client's retry policy for real failures and skips retries that cannot help. */
-function shouldRetry(queryClient: QueryClient, failureCount: number, error: Error): boolean {
-  if (isEngineApiDisabled(error) || isAuthError(error)) {
-    return false;
-  }
-  const retry = queryClient.getDefaultOptions().queries?.retry ?? 3;
-  if (typeof retry === 'function') {
-    return retry(failureCount, error);
-  }
-  if (typeof retry === 'boolean') {
-    return retry;
-  }
-  return failureCount < retry;
 }
 
 function errorMessage(error: unknown): string {
@@ -251,7 +236,6 @@ function HealthMetrics({
 export function EngineHealthPage() {
   const location = useLocation();
   const projectId = getProjectIdFromSearchParams(new URLSearchParams(location.search));
-  const queryClient = useQueryClient();
   const healthQuery = useQuery({
     queryKey: ['engine-health', projectId ?? null],
     queryFn: fetchEngineHealth,
@@ -259,7 +243,6 @@ export function EngineHealthPage() {
       isEngineApiDisabled(query.state.error) || isAuthError(query.state.error)
         ? false
         : POLL_INTERVAL_MS,
-    retry: (failureCount, error) => shouldRetry(queryClient, failureCount, error),
   });
   const health = healthQuery.data;
   const error = healthQuery.error;
