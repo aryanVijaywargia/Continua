@@ -15,12 +15,10 @@ The page is composed of these surfaces, all wired to the same selected span:
 | --- | --- | --- |
 | Header | None | Trace name, status badge, duration, cost, token totals, copy-link button |
 | Failure summary | `FailureSummary` | When the trace failed, a breadcrumb to the failing span + the error message |
-| Execution waterfall | `ExecutionWaterfall` | Time-axis bars for every span; nesting shown by indentation; bar colour by status |
-| Span tree | `SpanTree` | Collapsible hierarchical view; useful when there are many short spans |
-| Span detail | `SpanDetail` | Right-hand pane for the currently selected span |
-| Inspector tabs | `InspectorTabs` | Inside `SpanDetail`: input / output / metadata / events / state diff / reasoning |
-| Timeline | `Timeline` | Merged explicit events + synthetic span lifecycle markers across the whole trace |
-| Payload inspector | `PayloadInspector` | Interactive JSON tree with search, copy, expand-all |
+| Execution waterfall | `ExecutionWaterfall` | One Step / Timing / Duration row per span; nesting shown by indentation with expand toggles; bar colour by status |
+| Inspector | `TraceInspector` | Right-hand pane for the selected step: Input / Output / Details tabs |
+| Events | `TraceTimelineSection` | Merged explicit events + synthetic span lifecycle markers across the whole trace |
+| Payload inspector | `PayloadInspector` | The inspector's Raw JSON view: interactive JSON tree with search, copy, expand-all |
 
 ## How the timeline works
 
@@ -39,12 +37,13 @@ fills in live as new events arrive. There is no WebSocket today; see [Roadmap](/
 Click any span to populate the inspector. Tabs include:
 
 - **Input / Output**: the JSON payload set via `set_input` / `set_output` on the SDK.
-- **Metadata**: key/value pairs set via `set_metadata`.
-- **Events**: chronological list of explicit events on this span.
-- **State diff**: consecutive `state_change` events produce a visual diff between
-  before and after states.
-- **Reasoning**: spans with reasoning tokens (Claude-style `set_tokens` with a reasoning
-  bucket) surface them in a focused tab.
+  Toggle **Raw JSON** for the interactive `PayloadInspector`.
+- **Details**: span metadata, a **State** diff of the span's `state_change` events
+  (old value against new value, grouped by namespace), and the chronological list of
+  explicit events on this span.
+
+Reasoning tokens (Claude-style `set_tokens` with a reasoning bucket) appear in the
+**Reasoning** panel of the Metrics section.
 
 Payloads larger than the configured truncation threshold are stored with a marker; the
 inspector shows a [`TruncationBanner`](https://github.com/aryanVijaywargia/Continua/blob/main/web/src/components/TruncationBanner.tsx)
