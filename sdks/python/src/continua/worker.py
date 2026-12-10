@@ -83,6 +83,8 @@ class _InFlightTask:
     future: Future[_TaskOutcome]
     heartbeat_interval: float
     next_heartbeat_at: float
+    # Monotonic time after which the server no longer holds the claim for us.
+    lease_expires_at: float
 
 
 class ActivityWorker:
@@ -174,7 +176,8 @@ class ActivityWorker:
         A failed request (a network error or a 5xx response) does not stop the
         loop. The worker logs it and polls again after a backoff that starts at
         ``poll_interval`` and doubles up to 30 seconds. Outcomes that could not
-        be reported stay in flight and are reported on a later poll.
+        be reported stay in flight and are reported on a later poll, until the
+        task's lease passes; then the worker logs an error and drops them.
         """
         previous_handlers = self._install_signal_handlers()
         try:
@@ -255,13 +258,15 @@ class ActivityWorker:
         )
         heartbeat_interval = self._heartbeat_interval_for_task(task)
         future = self._executor.submit(self._execute_task, task, context)
+        now = time.monotonic()
         with self._lock:
             self._in_flight[task_id] = _InFlightTask(
                 task=task,
                 context=context,
                 future=future,
                 heartbeat_interval=heartbeat_interval,
-                next_heartbeat_at=time.monotonic() + heartbeat_interval,
+                next_heartbeat_at=now + heartbeat_interval,
+                lease_expires_at=now + _lease_seconds(task.get("effective_lease_duration_ms")),
             )
 
     def _execute_task(
@@ -285,18 +290,21 @@ class ActivityWorker:
             # Encode the output here, as the complete request will, so that a
             # result that is not JSON fails this attempt instead of the worker.
             json.dumps(output, allow_nan=False)
+            # The engine stores output as jsonb, which cannot hold a NUL.
+            if _contains_nul(output):
+                raise ValueError("activity output contains a NUL character")
             return _TaskOutcome(output=output)
         except NonRetryableError as exc:
             return _TaskOutcome(
                 error_code="non_retryable_error",
-                error_message=_truncate(str(exc), _MAX_ERROR_MESSAGE_LENGTH),
+                error_message=_clean_error_message(str(exc)),
                 non_retryable=True,
             )
         except Exception as exc:  # noqa: BLE001 - handler exceptions are reported to the engine.
             self._logger.exception("Remote activity handler failed")
             return _TaskOutcome(
                 error_code="activity_error",
-                error_message=_truncate(f"{type(exc).__name__}: {exc}", _MAX_ERROR_MESSAGE_LENGTH),
+                error_message=_clean_error_message(f"{type(exc).__name__}: {exc}"),
                 non_retryable=False,
             )
 
@@ -323,10 +331,11 @@ class ActivityWorker:
                 continue
             self._raise_for_response(response)
             payload = response.json()
-            item.heartbeat_interval = self._heartbeat_interval_from_ms(
-                payload.get("effective_lease_duration_ms")
-            )
-            item.next_heartbeat_at = time.monotonic() + item.heartbeat_interval
+            effective_lease_duration_ms = payload.get("effective_lease_duration_ms")
+            now = time.monotonic()
+            item.heartbeat_interval = self._heartbeat_interval_from_ms(effective_lease_duration_ms)
+            item.next_heartbeat_at = now + item.heartbeat_interval
+            item.lease_expires_at = now + _lease_seconds(effective_lease_duration_ms)
 
     def _drain_finished(self) -> None:
         with self._lock:
@@ -334,15 +343,30 @@ class ActivityWorker:
 
         for item in finished:
             # A task leaves the in-flight set only after its outcome is reported,
-            # so a report that fails is sent again on the next poll.
+            # so a report that fails is sent again on the next poll. Once the
+            # lease has passed, the engine gives the task out again, so drop
+            # the report and free the slot.
             if not item.context.lost_lease:
-                outcome = item.future.result()
-                if outcome.succeeded:
-                    self._complete_task(item, outcome.output)
-                else:
-                    self._fail_task(item, outcome)
+                try:
+                    self._report_outcome(item)
+                except NetworkError:
+                    if time.monotonic() < item.lease_expires_at:
+                        raise
+                    self._logger.error(
+                        "Dropping the outcome of remote activity task %s: "
+                        "its lease passed before the report succeeded",
+                        item.context.task_id,
+                        exc_info=True,
+                    )
             with self._lock:
                 self._in_flight.pop(item.context.task_id, None)
+
+    def _report_outcome(self, item: _InFlightTask) -> None:
+        outcome = item.future.result()
+        if outcome.succeeded:
+            self._complete_task(item, outcome.output)
+        else:
+            self._fail_task(item, outcome)
 
     def _complete_task(self, item: _InFlightTask, output: Any) -> None:
         response = self._request(
@@ -483,7 +507,22 @@ def _handler_accepts_context(handler_fn: ActivityHandler) -> bool:
     return len(positional) >= 2
 
 
-def _truncate(value: str, max_length: int) -> str:
-    if len(value) <= max_length:
-        return value
-    return value[:max_length]
+def _lease_seconds(effective_lease_duration_ms: object) -> float:
+    if not isinstance(effective_lease_duration_ms, int) or effective_lease_duration_ms <= 0:
+        return 2 * _DEFAULT_POLL_INTERVAL
+    return effective_lease_duration_ms / 1000.0
+
+
+def _contains_nul(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_contains_nul(key) or _contains_nul(item) for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_nul(item) for item in value)
+    return False
+
+
+def _clean_error_message(value: str) -> str:
+    # The engine stores the message as text, which cannot hold a NUL.
+    return value.replace("\x00", "")[:_MAX_ERROR_MESSAGE_LENGTH]

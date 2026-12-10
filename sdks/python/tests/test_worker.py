@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from typing import Any
@@ -304,6 +305,8 @@ def test_error_mapping_for_non_retryable_and_unhandled_exceptions() -> None:
     [
         ({"s": {1, 2}}, "TypeError: Object of type set is not JSON serializable"),
         ({"x": float("nan")}, "ValueError: Out of range float values are not JSON compliant"),
+        ({"a": ["\x00"]}, "ValueError: activity output contains a NUL character"),
+        ({"\x00": 1}, "ValueError: activity output contains a NUL character"),
     ],
 )
 def test_output_that_is_not_json_fails_the_attempt(output: Any, message: str) -> None:
@@ -321,6 +324,23 @@ def test_output_that_is_not_json_fails_the_attempt(output: Any, message: str) ->
         (payload["error_code"], payload["error_message"], payload["non_retryable"])
         for payload in client.payloads_for("/fail")
     ] == [("activity_error", message, False)]
+
+
+def test_nul_is_removed_from_error_messages() -> None:
+    client = RecordingClient(claims=[[task("task-1", "bad")]])
+    worker = ActivityWorker(api_key="test-key", worker_id="worker-1", client=client)
+
+    def bad(_payload: dict[str, Any]) -> None:
+        raise NonRetryableError("bad\x00input")
+
+    worker.register("bad", bad)
+    try:
+        assert worker.poll_once() == 1
+        assert worker.wait_for_idle(timeout=1.0)
+    finally:
+        worker.close()
+
+    assert [payload["error_message"] for payload in client.payloads_for("/fail")] == ["badinput"]
 
 
 def test_run_keeps_polling_after_network_errors_and_server_errors() -> None:
@@ -371,6 +391,27 @@ def test_outcome_is_reported_again_after_a_failed_report() -> None:
         {"worker_id": "worker-1", "output": {"value": "task-1"}},
         {"worker_id": "worker-1", "output": {"value": "task-1"}},
     ]
+
+
+def test_outcome_is_dropped_once_the_lease_has_passed(caplog: pytest.LogCaptureFixture) -> None:
+    client = RecordingClient(
+        claims=[[task("task-1", "echo", effective_lease_duration_ms=500)]],
+        failures={"/complete": [503] * 10},
+    )
+    worker = ActivityWorker(api_key="test-key", worker_id="worker-1", client=client)
+    worker.register("echo", lambda payload: payload)
+    try:
+        assert worker.poll_once() == 1
+        with pytest.raises(NetworkError):
+            worker.wait_for_idle(timeout=1.0)
+        time.sleep(0.6)
+        with caplog.at_level(logging.ERROR):
+            assert worker.wait_for_idle(timeout=1.0)
+    finally:
+        worker.close()
+
+    assert len(client.payloads_for("/complete")) == 2
+    assert any("task-1" in record.getMessage() for record in caplog.records)
 
 
 def test_graceful_shutdown_waits_or_marks_unfinished_tasks_lost() -> None:

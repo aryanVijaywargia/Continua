@@ -105,12 +105,14 @@ def build_worker(*, api_key: str, endpoint: str) -> ActivityWorker:
     return worker
 ```
 
-A handler must return a value that encodes as JSON. Any other value, such as a `set`
-or `float("nan")`, fails the attempt with `activity_error`, and the workflow's retry
-policy applies. `worker.run()` keeps running after a network error or a `5xx`
-response. It logs the error and polls again after a backoff that doubles up to 30
-seconds. An outcome that it could not report stays in flight, and the worker reports
-it on a later poll.
+A handler must return a value that encodes as JSON. Any other value, such as a `set`,
+`float("nan")`, or a string that contains a NUL character, fails the attempt with
+`activity_error`, and the workflow's retry policy applies. The worker removes NUL
+characters from error messages. `worker.run()` keeps running after a network error or
+a `5xx` response. It logs the error and polls again after a backoff that doubles up to
+30 seconds. An outcome that it could not report stays in flight, and the worker reports
+it on a later poll. If the task's lease passes first, the worker logs an error and
+drops the outcome, and the engine runs the task again.
 
 ## 4. Start a run
 
