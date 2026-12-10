@@ -16,7 +16,7 @@ The page is composed of these surfaces, all wired to the same selected span:
 | Header | `TraceDetailHeader` | Trace name, status, start time, and a stats strip: duration, steps (with the failed count), tokens, cost, models, session, and user. The breadcrumb shows the external `trace_id` with a copy-link button |
 | Failure banner | `TraceFailureBanner` | When the trace failed: "Failed at step N of M", the failing span, its error, the attempt count, the retry-safety verdict, and a **Jump to failure** button |
 | Failure summary | `FailureSummary` | In the inspector with no step selected: the failing span, failure counts, trace retry safety, and the failure path |
-| Execution | `TraceExecutionView` | **Waterfall** and **Tree** views of the spans, with an **Errors only** toggle, a slow-step focus, and span-kind filters. |
+| Execution | `TraceExecutionView` | **Waterfall** and **Tree** views of the spans, with an **Errors only** toggle, a slow-step focus, and span-kind filters. The URL keeps the view and the filters (`view=tree`, `errors=1`, `slow=1`, `kinds=LLM,TOOL`) next to the selected span (`span=`) |
 | Execution waterfall | `ExecutionWaterfall` | One row per span: kind, indented name, a bar on the trace time axis, duration, tokens, and cost |
 | Inspector | `TraceInspector` | Right-hand pane for the selected step: Payload / Attributes / Events / State diff / Error tabs |
 | Events | `TraceTimelineSection` | Merged explicit events + synthetic span lifecycle markers across the whole trace |
