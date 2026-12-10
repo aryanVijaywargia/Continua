@@ -23,7 +23,7 @@ INSERT INTO engine.request_dedupe (
     expires_at
 )
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at
+RETURNING id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at, request_fingerprint
 `
 
 type CreateRequestDedupeParams struct {
@@ -60,6 +60,7 @@ func (q *Queries) CreateRequestDedupe(ctx context.Context, arg CreateRequestDedu
 		&i.FinalizedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequestFingerprint,
 	)
 	return i, err
 }
@@ -69,18 +70,20 @@ INSERT INTO engine.request_dedupe (
     project_id,
     request_scope,
     request_key,
-    expires_at
+    expires_at,
+    request_fingerprint
 )
-VALUES ($1, $2, $3, $4)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (project_id, request_scope, request_key) DO NOTHING
-RETURNING id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at
+RETURNING id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at, request_fingerprint
 `
 
 type CreateStartRequestDedupeClaimParams struct {
-	ProjectID    uuid.UUID `json:"project_id"`
-	RequestScope string    `json:"request_scope"`
-	RequestKey   string    `json:"request_key"`
-	ExpiresAt    time.Time `json:"expires_at"`
+	ProjectID          uuid.UUID `json:"project_id"`
+	RequestScope       string    `json:"request_scope"`
+	RequestKey         string    `json:"request_key"`
+	ExpiresAt          time.Time `json:"expires_at"`
+	RequestFingerprint *string   `json:"request_fingerprint"`
 }
 
 func (q *Queries) CreateStartRequestDedupeClaim(ctx context.Context, arg CreateStartRequestDedupeClaimParams) (EngineRequestDedupe, error) {
@@ -89,6 +92,7 @@ func (q *Queries) CreateStartRequestDedupeClaim(ctx context.Context, arg CreateS
 		arg.RequestScope,
 		arg.RequestKey,
 		arg.ExpiresAt,
+		arg.RequestFingerprint,
 	)
 	var i EngineRequestDedupe
 	err := row.Scan(
@@ -106,6 +110,7 @@ func (q *Queries) CreateStartRequestDedupeClaim(ctx context.Context, arg CreateS
 		&i.FinalizedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequestFingerprint,
 	)
 	return i, err
 }
@@ -135,7 +140,7 @@ SET status = 'failed',
     finalized_at = NOW(),
     updated_at = NOW()
 WHERE id = $1
-RETURNING id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at
+RETURNING id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at, request_fingerprint
 `
 
 type FinalizeRequestDedupeWithErrorParams struct {
@@ -162,6 +167,7 @@ func (q *Queries) FinalizeRequestDedupeWithError(ctx context.Context, arg Finali
 		&i.FinalizedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequestFingerprint,
 	)
 	return i, err
 }
@@ -175,7 +181,7 @@ SET status = 'completed',
     finalized_at = NOW(),
     updated_at = NOW()
 WHERE id = $1
-RETURNING id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at
+RETURNING id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at, request_fingerprint
 `
 
 type FinalizeRequestDedupeWithResponseParams struct {
@@ -201,12 +207,13 @@ func (q *Queries) FinalizeRequestDedupeWithResponse(ctx context.Context, arg Fin
 		&i.FinalizedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequestFingerprint,
 	)
 	return i, err
 }
 
 const getRequestDedupeByScopeAndKey = `-- name: GetRequestDedupeByScopeAndKey :one
-SELECT id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at
+SELECT id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at, request_fingerprint
 FROM engine.request_dedupe
 WHERE project_id = $1
   AND request_scope = $2
@@ -237,12 +244,13 @@ func (q *Queries) GetRequestDedupeByScopeAndKey(ctx context.Context, arg GetRequ
 		&i.FinalizedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequestFingerprint,
 	)
 	return i, err
 }
 
 const getRequestDedupeByScopeAndKeyForUpdate = `-- name: GetRequestDedupeByScopeAndKeyForUpdate :one
-SELECT id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at
+SELECT id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at, request_fingerprint
 FROM engine.request_dedupe
 WHERE project_id = $1
   AND request_scope = $2
@@ -274,6 +282,7 @@ func (q *Queries) GetRequestDedupeByScopeAndKeyForUpdate(ctx context.Context, ar
 		&i.FinalizedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequestFingerprint,
 	)
 	return i, err
 }
@@ -313,19 +322,21 @@ SET status = 'in_progress',
     error_code = NULL,
     error_message = NULL,
     expires_at = $2,
+    request_fingerprint = $3,
     finalized_at = NULL,
     updated_at = NOW()
 WHERE id = $1
-RETURNING id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at
+RETURNING id, project_id, request_scope, request_key, instance_id, run_id, status, response_payload, error_code, error_message, expires_at, finalized_at, created_at, updated_at, request_fingerprint
 `
 
 type RenewRequestDedupeClaimParams struct {
-	ID        uuid.UUID `json:"id"`
-	ExpiresAt time.Time `json:"expires_at"`
+	ID                 uuid.UUID `json:"id"`
+	ExpiresAt          time.Time `json:"expires_at"`
+	RequestFingerprint *string   `json:"request_fingerprint"`
 }
 
 func (q *Queries) RenewRequestDedupeClaim(ctx context.Context, arg RenewRequestDedupeClaimParams) (EngineRequestDedupe, error) {
-	row := q.db.QueryRow(ctx, renewRequestDedupeClaim, arg.ID, arg.ExpiresAt)
+	row := q.db.QueryRow(ctx, renewRequestDedupeClaim, arg.ID, arg.ExpiresAt, arg.RequestFingerprint)
 	var i EngineRequestDedupe
 	err := row.Scan(
 		&i.ID,
@@ -342,6 +353,7 @@ func (q *Queries) RenewRequestDedupeClaim(ctx context.Context, arg RenewRequestD
 		&i.FinalizedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequestFingerprint,
 	)
 	return i, err
 }

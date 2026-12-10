@@ -248,7 +248,8 @@ curl -s -X POST http://localhost:8080/v1/engine/runs \
 
 - `instance_key` names the durable workflow instance. `request_key` makes the start
   request idempotent: a retry with the same key returns the same run. Use new values
-  for each new run.
+  for each new run. A request that reuses a key with a different `instance_key`,
+  definition, or `input` gets a `409` with `request_key_conflict`.
 - `X-Continua-Engine-Preview: 1` is deprecated and optional. Without it, the server
   logs a deprecation warning for each `POST`.
 - A `400` response with `definition_not_registered` means that no running worker
