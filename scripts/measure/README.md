@@ -47,6 +47,8 @@ River is gone since #443. The idle server now sends 0.0 SQL transactions per sec
 
 Ingest is slower than on Postgres. Most of a batch's time is statement preparation: the sqlc code passes the SQL text on each call, and modernc.org/sqlite prepares it again each time. Preparing `UpsertSpan` (with its span triggers) takes about 180 µs and `UpsertTrace` about 120 µs, so the 20 spans of a batch cost about 3.5 ms of its 4.9 ms. Prepared statements would remove most of that.
 
+These runs used `synchronous=NORMAL`. With `synchronous=FULL`, which the store uses since QA of #453, one run gave the same numbers: 12 ms, 26.4 MB idle, 0 bytes, 3,986 spans/s, 44.1 MB peak. On macOS a plain fsync does not flush the drive's cache, so FULL costs little there.
+
 ## Differences from issue #437
 
 - The idle window is 30 s, not 60 s, so a run takes about 45 s. River polls at a steady rate, and 30 s gives the same 4.4 per second as the 60 s manual measurement behind the plan.
