@@ -57,19 +57,18 @@ make build-server build-engine
 
 This writes `bin/continua` and `bin/continua-engine`.
 
-## 2. Apply the migrations
+## 2. Apply the engine migrations
 
-The platform and the engine each have their own schema. Apply both to the same
-database. In terminal 1:
+The platform and the engine each have their own schema in the same database. The server
+applies the platform migrations when it starts. Your worker connects to the database
+directly, so apply the engine migrations before it starts. In terminal 1:
 
 ```bash
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-"$CONTINUA_DIR/bin/continua" migrate up
 "$CONTINUA_DIR/bin/continua-engine" migrate up
 ```
 
-Expected output ends with `Migrations applied successfully` and
-`Engine migrations applied successfully`.
+Expected output ends with `Engine migrations applied successfully`.
 
 ## 3. Start the platform server with the engine API
 

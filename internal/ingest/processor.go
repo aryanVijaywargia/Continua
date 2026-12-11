@@ -1,13 +1,11 @@
 package ingest
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"log/slog"
-	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -33,7 +31,6 @@ type Processor struct {
 
 // ProcessedBatch is the shared processing result for sync and async ingestion.
 type ProcessedBatch struct {
-	TraceIDs      []uuid.UUID
 	TraceCount    int32
 	SpanCount     int32
 	EventCount    int32
@@ -81,10 +78,11 @@ func (p *Processor) ProcessBatch(
 	req *IngestRequest,
 ) (*ProcessedBatch, error) {
 	// Every row lock this batch takes is on a session or a trace, or is reached through
-	// a trace it already holds: the span trigger bumps the parent trace's version, and
-	// span, event, and rollup inserts all key on the trace. Locking sessions, then every
-	// referenced trace, each sorted by external id, before any span or event write gives
-	// all concurrent batches one global lock order, so they queue instead of deadlocking.
+	// a trace it already holds: the span trigger bumps the parent trace's version, span
+	// and event inserts key on the trace, and the rollup updates it. Locking sessions,
+	// then every referenced trace, each sorted by external id, before any span or event
+	// write gives all concurrent batches one global lock order, so they queue instead of
+	// deadlocking.
 	sessionIDs, err := p.upsertSessions(ctx, tx, projectID, req.Traces)
 	if err != nil {
 		return nil, err
@@ -114,18 +112,28 @@ func (p *Processor) ProcessBatch(
 		}
 	}
 
-	// Go randomizes map iteration, and callers enqueue a rollup per id inside this same
-	// transaction, so an unsorted slice means two concurrent batches touching the same
-	// traces can take the rollup insert locks in opposite orders and deadlock.
-	traceIDs := slices.Collect(maps.Values(traceMap))
-	slices.SortFunc(traceIDs, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	// The totals commit with the spans, so a batch that is acknowledged is counted. The
+	// batch already holds every trace lock, so no rollup waits on another writer, and a
+	// later writer to the trace waits for this commit and then counts these spans too.
+	// Events change no total, so a trace that got only events keeps its row as it is.
+	rollups := make(map[string]struct{}, len(req.Traces)+len(req.Spans))
+	for i := range req.Traces {
+		rollups[req.Traces[i].TraceID] = struct{}{}
+	}
+	for i := range req.Spans {
+		rollups[req.Spans[i].TraceID] = struct{}{}
+	}
+	for externalID := range rollups {
+		if err := tx.RollupTrace(ctx, traceMap[externalID]); err != nil {
+			return nil, fmt.Errorf("failed to roll up trace %s: %w", externalID, err)
+		}
+	}
 
 	traceCount := int32(len(req.Traces))
 	spanCount := int32(len(req.Spans))
 	acceptedCount := traceCount + spanCount + actualEventInserts
 
 	return &ProcessedBatch{
-		TraceIDs:      traceIDs,
 		TraceCount:    traceCount,
 		SpanCount:     spanCount,
 		EventCount:    actualEventInserts,
@@ -287,6 +295,10 @@ var (
 // maxSpanCost is the largest value spans.total_cost, a NUMERIC(12,6), can hold.
 const maxSpanCost = 999999.999999
 
+// MaxTokenCount caps one span's token count. The trace rollup sums its spans' counts
+// into a bigint, and two counts near MaxInt64 overflowed it (#503).
+const MaxTokenCount = 1_000_000_000_000
+
 // MaxIdentityBytes bounds every id and key that lands in a btree-indexed column. A
 // Postgres btree tuple caps out at 2704 bytes, and past that the write failed the
 // whole batch with "index row size ... exceeds btree version 4 maximum".
@@ -334,6 +346,18 @@ func validateSpan(label string, span *SpanInput) []string {
 	errs = appendEnumError(errs, label, "level", span.Level, ingestSpanLevels)
 	if span.TotalTokens != nil && span.PromptTokens == nil && span.CompletionTokens == nil {
 		errs = append(errs, label+" unsupported token format: total_tokens without prompt_tokens/completion_tokens")
+	}
+	for _, count := range []struct {
+		field string
+		value *int64
+	}{
+		{"prompt_tokens", span.PromptTokens},
+		{"completion_tokens", span.CompletionTokens},
+		{"total_tokens", span.TotalTokens},
+	} {
+		if count.value != nil && (*count.value < 0 || *count.value > MaxTokenCount) {
+			errs = append(errs, fmt.Sprintf("%s %s out of range: %d is not between 0 and %d", label, count.field, *count.value, MaxTokenCount))
+		}
 	}
 	if span.TotalCost != nil && math.Abs(*span.TotalCost) > maxSpanCost {
 		errs = append(errs, fmt.Sprintf("%s total_cost out of range: %v exceeds %v", label, *span.TotalCost, maxSpanCost))

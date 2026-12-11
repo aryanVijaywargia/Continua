@@ -43,12 +43,6 @@ jobs:
         with:
           version: "latest"
 
-      - name: Install sqlc
-        run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.27.0
-
-      - name: Install oapi-codegen
-        run: go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.5.1
-
       - name: Install dependencies
         run: pnpm install
 
@@ -240,6 +234,14 @@ jobs:
 
       - name: Build web UI and server
         run: make build
+
+      - name: Check the build left the tree clean
+        run: |
+          if [[ -n $(git status --porcelain) ]]; then
+            echo "❌ The build changed or created files that git does not ignore:"
+            git status --porcelain
+            exit 1
+          fi
 
       - name: Build engine
         run: |

@@ -150,6 +150,7 @@ func TestEngineReadPolicy_ActivityRoutesRejectOperator(t *testing.T) {
 		"/v1/engine/activities/claim",
 		bytes.NewBufferString(`{"worker_id":"operator","activity_types":["email.send"]}`),
 	)
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer operator.header.signature")
 	req.Header.Set(enginePreviewHeader, "1")
 	rec := httptest.NewRecorder()

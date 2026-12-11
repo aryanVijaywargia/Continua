@@ -33,6 +33,21 @@ The debugger can also run without a key in two opt-in modes:
 On a loopback connection, `GET /api/projects` and `POST /api/projects` also work without
 a key while public demo mode is off. This lets a fresh install create its first project.
 
+## Host, Origin, and Content-Type
+
+Before auth, the server checks every request except `GET` and `HEAD /api/health`:
+
+- `Host` and `Origin` must name `localhost`, a loopback address, the `HOST` bind value
+  (not `0.0.0.0` or `::`), or a host in `CONTINUA_ALLOWED_HOSTS`. Any port matches.
+  Otherwise the server returns `403` with code `host_not_allowed` or
+  `origin_not_allowed`. A request without `Origin` passes.
+- A `POST`, `PUT`, `PATCH`, or `DELETE` to `/api/*` or `/v1/engine/*` must send its body
+  as `application/json`. Otherwise the server returns `415` with code
+  `unsupported_media_type`. A request without a body can omit `Content-Type`.
+
+The server sends no CORS headers. See
+[Host and Origin checks](/guides/self-hosting#host-and-origin-checks) for the settings.
+
 ## Health checks
 
 `GET /api/health` and `GET /api/auth/config` are public: no auth required. Everything
@@ -91,8 +106,11 @@ An export maps onto Continua like this:
   arrives, the trace takes the name of its earliest span. This holds across exports: a
   root span exported later does not replace a workflow name an earlier export set.
 - `session.id`, a string or an integer on the span or its resource, files the trace under
-  a session. A span attribute beats a resource attribute, and the first session a trace
-  is filed under keeps it.
+  a session. `continua.session.id` beats it, and `gen_ai.conversation.id` is used only when
+  neither is sent. A `session.id` or `continua.session.id` over 512 bytes rejects the
+  trace, but a `gen_ai.conversation.id` over 512 bytes only leaves the trace without a
+  session. A span attribute beats a resource attribute, and the first session a trace is
+  filed under keeps it.
 - Span events become timeline events. An `exception` event, which `record_exception`
   writes, becomes an error-level `exception` event that keeps `exception.stacktrace` in its
   payload. Span kind and links are kept in the span's `metadata.otel`.
@@ -110,6 +128,59 @@ Like the trace handler's errors, the Status uses the request's encoding: JSON fo
 `application/json` request, protobuf otherwise. An exporter reports this as a permanent
 error.
 
+### GenAI and OpenInference attributes
+
+Continua reads the OpenTelemetry GenAI semantic conventions as
+[semantic-conventions-genai v0.1.0](https://github.com/open-telemetry/semantic-conventions-genai/tree/v0.1.0)
+defines them, and the
+[OpenInference semantic conventions](https://github.com/Arize-ai/openinference/blob/main/spec/attributes/semantic-conventions.md).
+The GenAI conventions are still in Development status, so their names can change. When a
+span carries both, the GenAI attribute wins. In each cell, the first attribute the span
+sends wins. Token counts come from one family: the GenAI counts when the span sends
+either of them, else the OpenInference counts.
+
+| Span field | GenAI | OpenInference |
+| --- | --- | --- |
+| Type | `gen_ai.operation.name` (see below) | `openinference.span.kind` |
+| Model | `gen_ai.response.model`, `gen_ai.request.model` | `llm.model_name` |
+| Provider | `gen_ai.provider.name`, `gen_ai.system` (deprecated) | `llm.provider` |
+| Input tokens | `gen_ai.usage.input_tokens`, `gen_ai.usage.prompt_tokens` (deprecated) | `llm.token_count.prompt` |
+| Output tokens | `gen_ai.usage.output_tokens`, `gen_ai.usage.completion_tokens` (deprecated) | `llm.token_count.completion` |
+| Input | `gen_ai.input.messages`, `gen_ai.tool.call.arguments`, the `gen_ai.prompt` attribute of a `gen_ai.content.prompt` event | `input.value` |
+| Output | `gen_ai.output.messages`, `gen_ai.tool.call.result`, the `gen_ai.completion` attribute of a `gen_ai.content.completion` event | `output.value` |
+| `metadata.agent_name` | `gen_ai.agent.name` | |
+| `metadata.tool_name` | `gen_ai.tool.name` | `tool.name` |
+| `metadata.tool_call_id` | `gen_ai.tool.call.id` | |
+
+- `gen_ai.operation.name` sets the type: `chat`, `generate_content`, `text_completion` and
+  `realtime_inference` are `llm`, `embeddings` is `embedding`, `retrieval` is `retrieval`,
+  `create_agent` and `invoke_agent` are `agent`, `invoke_workflow` is `chain` and
+  `execute_tool` is `tool`. Any other operation falls back to `openinference.span.kind`.
+- The response model wins over the request model, because it names the model that served
+  the request, such as a dated snapshot of the requested alias.
+- With OpenInference counts, the total token count is `llm.token_count.total`. Otherwise
+  it is the input plus the output count. The input and output counts add to the trace
+  totals like the tokens of a native span.
+- A token count must be an integer from 0 to 1,000,000,000,000. Any other value is not
+  used as a count, but it stays in `metadata.otel.attributes`.
+- A payload sent as JSON text is stored as JSON when it is a JSON object or an array. An
+  OpenInference value is decoded only when its `input.mime_type` or `output.mime_type` is
+  `application/json`. Payloads go through the same truncation as native payloads.
+- The attribute that becomes the input or output moves there, so a long conversation is
+  not stored twice. When a span sends more than one input attribute, or more than one
+  output attribute, the attributes that lose are removed too. Every other attribute stays
+  in `metadata.otel.attributes`, mapped or not.
+- A `gen_ai.content.prompt` or `gen_ai.content.completion` event is not changed: it stays
+  a timeline event with its `gen_ai.prompt` or `gen_ai.completion` attribute, and the span
+  input or output is a copy of that attribute.
+- Content in other attributes is not mapped. For example, `gen_ai.system_instructions`
+  stays in `metadata.otel.attributes`. Google ADK's legacy telemetry schema
+  (`ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN=1`) puts tool arguments and results in
+  `gcp.vertex.agent.tool_call_args` and `gcp.vertex.agent.tool_response`, which also stay
+  there.
+- The agent name, tool name and tool call ID have no span column, so they are stored in
+  the span's metadata.
+
 ## Response codes
 
 Continua follows standard REST semantics:
@@ -121,10 +192,11 @@ Continua follows standard REST semantics:
 | `204` | Success without response body |
 | `400` | Validation failure. Body includes a structured error |
 | `401` | Missing or invalid auth |
-| `403` | Authenticated but not authorised for the resource (e.g. `project_id` does not match the API key's project) |
+| `403` | Authenticated but not authorised for the resource (e.g. `project_id` does not match the API key's project), or a `Host` or `Origin` that the server does not answer |
 | `404` | Resource doesn't exist or isn't visible to this caller |
 | `409` | Idempotency / conflict (e.g. `batch_key` mismatch) |
 | `413` | Payload too large (5MB limit on `POST /v1/ingest`) |
+| `415` | A write to `/api/*` or `/v1/engine/*` with a body that is not `application/json` |
 | `429` | Rate-limited |
 | `503` | An inline `POST /v1/ingest` (or OTLP export) lost a lock conflict with concurrent writes on every attempt. Nothing was stored. Retry the same batch |
 | `5xx` | Server error. Retry with backoff |

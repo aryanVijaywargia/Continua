@@ -13,7 +13,7 @@ SELECT
     ) AS failed_trace_count,
     COALESCE(SUM(t.total_tokens_in)::bigint, 0::bigint) AS total_tokens_in,
     COALESCE(SUM(t.total_tokens_out)::bigint, 0::bigint) AS total_tokens_out,
-    COALESCE(SUM(t.total_cost), 0::numeric(12, 6))::numeric(12, 6) AS total_cost_usd,
+    COALESCE(SUM(t.total_cost), 0)::numeric AS total_cost_usd,
     COALESCE(
         MIN(COALESCE(t.start_time, t.server_received_at))::timestamptz,
         '0001-01-01 00:00:00+00'::timestamptz

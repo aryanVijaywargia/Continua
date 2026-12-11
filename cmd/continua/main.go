@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,14 +12,11 @@ import (
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
-	"github.com/golang-migrate/migrate/v4/database/postgres"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/spf13/cobra"
+	"go.uber.org/dig"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxevent"
 
-	pgmigrations "github.com/continua-ai/continua/db/platform/migrations/postgres"
 	"github.com/continua-ai/continua/internal/api"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/enginecontrol"
@@ -36,20 +32,29 @@ var (
 )
 
 func main() {
+	if err := newRootCmd().Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func newRootCmd() *cobra.Command {
+	serve := serveCmd()
 	rootCmd := &cobra.Command{
 		Use:   "continua",
 		Short: "Continua - AI Agent Observability Platform",
 		Long:  `Continua helps you debug AI agents by capturing and replaying their execution traces.`,
+		// continua with no subcommand starts the server.
+		RunE: serve.RunE,
+		// main prints the error once, and a failed start is not a usage mistake.
+		SilenceErrors: true,
+		SilenceUsage:  true,
 	}
 
-	rootCmd.AddCommand(serveCmd())
+	rootCmd.AddCommand(serve)
 	rootCmd.AddCommand(migrateCmd())
 	rootCmd.AddCommand(versionCmd())
-
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	return rootCmd
 }
 
 func serveCmd() *cobra.Command {
@@ -69,18 +74,23 @@ func runServer() error {
 	}
 	slog.SetLogLoggerLevel(level)
 	app := newServerApp()
+	if err := app.Err(); err != nil {
+		// Drop Fx's chain of constructor names: the cause is what to fix.
+		return dig.RootCause(err)
+	}
 	app.Run()
 	return nil
 }
 
-func newServerApp() *fx.App {
+func newServerApp(opts ...fx.Option) *fx.App {
 	return fx.New(
 		// Fx lifecycle events log at Debug, so they show only with LOG_LEVEL=debug;
-		// Fx errors always log at Error.
+		// Fx errors always log at Error. constructionErrorFilter drops the
+		// duplicate construction error that runServer returns itself.
 		fx.WithLogger(func() fxevent.Logger {
 			logger := &fxevent.SlogLogger{Logger: slog.Default()}
 			logger.UseLogLevel(slog.LevelDebug)
-			return logger
+			return constructionErrorFilter{logger}
 		}),
 
 		// Provide configuration
@@ -103,13 +113,35 @@ func newServerApp() *fx.App {
 
 		// Start HTTP server
 		fx.Invoke(startHTTPServer),
+
+		fx.Options(opts...),
 	)
+}
+
+// constructionErrorFilter drops Fx's reports of a failed constructor or
+// invoke. fx.New returns that error, and main prints it once.
+type constructionErrorFilter struct{ fxevent.Logger }
+
+func (l constructionErrorFilter) LogEvent(event fxevent.Event) {
+	switch e := event.(type) {
+	case *fxevent.Run:
+		if e.Err != nil {
+			return
+		}
+	case *fxevent.Invoked:
+		if e.Err != nil {
+			return
+		}
+	}
+	l.Logger.LogEvent(event)
 }
 
 func migrateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "migrate",
 		Short: "Run database migrations",
+		// Maintenance only: serve applies the platform migrations itself.
+		Hidden: true,
 	}
 
 	cmd.AddCommand(&cobra.Command{
@@ -137,34 +169,26 @@ func migrateCmd() *cobra.Command {
 		},
 	})
 
+	cmd.AddCommand(&cobra.Command{
+		Use:   "force <version>",
+		Short: "Set the migration version and clear the dirty flag",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			version, err := strconv.Atoi(args[0])
+			if err != nil {
+				return fmt.Errorf("invalid version %q: must be an integer", args[0])
+			}
+			return withPlatformMigrator(func(m *migrate.Migrate) error {
+				if err := m.Force(version); err != nil {
+					return fmt.Errorf("force migration version: %w", err)
+				}
+				fmt.Printf("Set migration version to %d\n", version)
+				return nil
+			})
+		},
+	})
+
 	return cmd
-}
-
-func newMigrator(databaseURL string) (*migrate.Migrate, error) {
-	db, err := sql.Open("pgx", databaseURL)
-	if err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
-	}
-
-	driver, err := postgres.WithInstance(db, &postgres.Config{})
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("create postgres migration driver: %w", err)
-	}
-
-	source, err := iofs.New(pgmigrations.Migrations, ".")
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("create migration source: %w", err)
-	}
-
-	m, err := migrate.NewWithInstance("iofs", source, "postgres", driver)
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("create migrator: %w", err)
-	}
-
-	return m, nil
 }
 
 func runMigrationsUp() error {
@@ -173,14 +197,8 @@ func runMigrationsUp() error {
 		return err
 	}
 
-	m, err := newMigrator(cfg.Database.URL)
-	if err != nil {
+	if err := store.MigratePlatform(context.Background(), cfg.Database.URL); err != nil {
 		return err
-	}
-	defer closeMigrator(m)
-
-	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("apply migrations: %w", err)
 	}
 
 	fmt.Println("Migrations applied successfully")
@@ -188,23 +206,27 @@ func runMigrationsUp() error {
 }
 
 func runMigrationsDown(steps int) error {
+	return withPlatformMigrator(func(m *migrate.Migrate) error {
+		if err := m.Steps(-steps); err != nil {
+			return fmt.Errorf("rollback migrations: %w", err)
+		}
+		fmt.Printf("Rolled back %d migration step(s)\n", steps)
+		return nil
+	})
+}
+
+func withPlatformMigrator(fn func(*migrate.Migrate) error) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
 
-	m, err := newMigrator(cfg.Database.URL)
+	m, err := store.NewPlatformMigrator(cfg.Database.URL)
 	if err != nil {
 		return err
 	}
 	defer closeMigrator(m)
-
-	if err := m.Steps(-steps); err != nil {
-		return fmt.Errorf("rollback migrations: %w", err)
-	}
-
-	fmt.Printf("Rolled back %d migration step(s)\n", steps)
-	return nil
+	return fn(m)
 }
 
 func closeMigrator(m *migrate.Migrate) {

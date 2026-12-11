@@ -22,7 +22,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Continua is a Go/React monorepo with two runtimes:
 
-1. **Observability platform** (production-shaped): authenticated REST ingest → Postgres storage → River workers (async ingest, rollups, cleanup) → REST read APIs → embedded React debugger UI for traces, sessions, span trees, payload inspection, and merged timelines.
+1. **Observability platform** (production-shaped): authenticated REST ingest → Postgres storage → River workers (async ingest, cleanup) → REST read APIs → embedded React debugger UI for traces, sessions, span trees, payload inspection, and merged timelines.
 2. **Durable execution engine** (preview): the `continua-engine` worker runtime executes Go-defined workflows end-to-end — activities, timers, signals, child workflows, cancellation, continue-as-new — with event-sourced history and crash-recovery replay. It projects run state into the platform's tables for the engine-runs console.
 
 Engine caveats (keep these accurate): workflow authoring is Go-only; the supported way to run user workflows is a Go program that embeds `engine/pkg/runtime` and loads config with `runtime.OptionsFromEnv` (template `engine/examples/worker-template`, guide `docs-site/guides/run-your-own-workflows.mdx`); there is no dynamic definition loading; `continua-engine serve` and `start` use only the built-in dark-launch demo definitions (`start` on a fixed demo project); and the public `/v1/engine/*` REST control plane is preview-gated (#336). Engine crash-recovery workflow replay is implemented in `engine/internal/workflow/replay.go`. Not implemented anywhere in this tree: platform trace-replay execution (re-running recorded traces against new code or model versions), a live WebSocket runtime, and proxy capture. The TypeScript SDK is a stub.
@@ -39,7 +39,7 @@ Use the checked-in code, contracts, and migrations as the authoritative current-
 ## What Exists Today
 
 ### Active platform areas
-- `cmd/continua`: Cobra commands for `serve`, `migrate`, `version`
+- `cmd/continua`: Cobra commands for `serve` (the default; applies platform migrations at start, engine schema on the first `/v1/engine/*` request), hidden `migrate`, `version`
 - `internal/api`: auth middleware, handlers, mappers, timeline pagination
 - `internal/ingest`: sync/async ingest orchestration and shared write path
 - `internal/jobs`: River workers
@@ -78,10 +78,9 @@ There are no placeholder platform packages. Former scaffolds (`internal/proxy`, 
   - embedded SPA fallback
 - `internal/api/middleware/auth.go` resolves `project_id` from the API key and injects it into request context.
 - `internal/ingest/service.go` owns sync vs true-async acceptance.
-- `internal/ingest/processor.go` owns shared validation and DB writes.
+- `internal/ingest/processor.go` owns shared validation and DB writes, trace totals included.
 - `internal/jobs` owns the River workers:
   - ingest batch worker
-  - trace rollup worker
   - payload cleanup worker
 - `internal/store` is thin over sqlc, except `search.go`, which builds dynamic SQL for trace filters.
 
@@ -145,7 +144,7 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 
 - Live config is env-only through `internal/config/config.go`.
 - Required: `DATABASE_URL`
-- Common optional vars: `HOST`, `PORT`, `INGEST_TRUE_ASYNC_DEFAULT`, `INGEST_DEPENDENCY_RETRY_WINDOW`, `INGEST_FAILED_PAYLOAD_RETENTION`, `RIVER_QUEUE_*`
+- Common optional vars: `HOST`, `PORT`, `CONTINUA_ALLOWED_HOSTS`, `INGEST_TRUE_ASYNC_DEFAULT`, `INGEST_DEPENDENCY_RETRY_WINDOW`, `INGEST_FAILED_PAYLOAD_RETENTION`, `RIVER_QUEUE_*`
 - `config.example.yaml` is not the runtime source of truth and contains future-state drift.
 
 ## Database Rules

@@ -3,30 +3,20 @@ package testutil
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/golang-migrate/migrate/v4"
-	"github.com/golang-migrate/migrate/v4/database/postgres"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
-
-	_ "github.com/jackc/pgx/v5/stdlib" // Register the pgx database/sql driver for migrate.
+	"github.com/continua-ai/continua/internal/store"
 )
 
 // DefaultTestDBURL is the default database URL for integration tests.
@@ -229,139 +219,11 @@ func PgtypeNumericFromFloat64(f float64) pgtype.Numeric {
 	return n
 }
 
-const (
-	// testMigrationLockKey is the advisory lock that serializes
-	// applyRepoMigrations across parallel test package processes.
-	testMigrationLockKey int64 = 7_246_301_301
-	// testMigrationLockTimeout bounds the wait for the outer lock at
-	// golang-migrate's DefaultLockTimeout, which that lock would otherwise bypass.
-	testMigrationLockTimeout = 15 * time.Second
-	// testMigrationLockRetry is the pause between pg_try_advisory_lock attempts.
-	testMigrationLockRetry = 50 * time.Millisecond
-)
-
-// applyRepoMigrations applies the platform and engine migrations. ctx bounds
-// only the wait for the migration lock, because golang-migrate takes no context.
+// applyRepoMigrations applies the platform and engine migrations the way the
+// server does. ctx bounds only the wait for the migration lock.
 func applyRepoMigrations(ctx context.Context, databaseURL string) error {
-	repoRoot, err := findRepoRoot()
-	if err != nil {
+	if err := store.MigratePlatform(ctx, databaseURL); err != nil {
 		return err
 	}
-
-	lockCtx, cancel := context.WithTimeout(ctx, testMigrationLockTimeout)
-	defer cancel()
-	lockConn, err := lockTestMigrations(lockCtx, databaseURL)
-	if err != nil {
-		return err
-	}
-	// Closing the session releases its advisory lock.
-	defer func() { _ = lockConn.Close(context.Background()) }()
-
-	platformDir := filepath.Join(repoRoot, "db", "platform", "migrations", "postgres")
-	if err := applyMigrationsWithTable(databaseURL, os.DirFS(platformDir), ""); err != nil {
-		return err
-	}
-
-	engineDir := filepath.Join(repoRoot, "engine", "db", "migrations", "postgres")
-	return applyMigrationsWithTable(databaseURL, os.DirFS(engineDir), "engine_schema_migrations")
-}
-
-// lockTestMigrations holds testMigrationLockKey on a dedicated session.
-// golang-migrate waits for its own lock with a blocking pg_advisory_lock, and
-// that waiting statement holds a snapshot. The engine's CREATE INDEX
-// CONCURRENTLY migrations wait for every older snapshot, so the lock holder and
-// the waiter deadlock. Polling pg_try_advisory_lock holds no snapshot between
-// attempts, so the holder's migrations can finish. It gives up when ctx ends
-// and closes the session on every error path.
-func lockTestMigrations(ctx context.Context, databaseURL string) (_ *pgx.Conn, err error) {
-	conn, err := pgx.Connect(ctx, databaseURL)
-	if err != nil {
-		return nil, fmt.Errorf("connect for migration lock: %w", err)
-	}
-	defer func() {
-		if err != nil {
-			_ = conn.Close(context.Background())
-		}
-	}()
-
-	retry := time.NewTicker(testMigrationLockRetry)
-	defer retry.Stop()
-	for {
-		var locked bool
-		if err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", testMigrationLockKey).Scan(&locked); err != nil {
-			return nil, fmt.Errorf("try migration lock: %w", err)
-		}
-		if locked {
-			return conn, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("wait for migration lock: %w", ctx.Err())
-		case <-retry.C:
-		}
-	}
-}
-
-func applyMigrationsWithTable(databaseURL string, fsys fs.FS, migrationsTable string) error {
-	db, err := sql.Open("pgx", databaseURL)
-	if err != nil {
-		return err
-	}
-
-	driverConfig := &postgres.Config{}
-	if migrationsTable != "" {
-		driverConfig.MigrationsTable = migrationsTable
-	}
-
-	driver, err := postgres.WithInstance(db, driverConfig)
-	if err != nil {
-		_ = db.Close()
-		return err
-	}
-
-	source, err := iofs.New(fsys, ".")
-	if err != nil {
-		_ = db.Close()
-		return err
-	}
-
-	migrator, err := migrate.NewWithInstance("iofs", source, "postgres", driver)
-	if err != nil {
-		_ = db.Close()
-		return err
-	}
-	defer func() {
-		sourceErr, dbErr := migrator.Close()
-		_ = errors.Join(sourceErr, dbErr)
-	}()
-
-	if err := migrator.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return err
-	}
-	return nil
-}
-
-func findRepoRoot() (string, error) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", errors.New("runtime.Caller failed")
-	}
-
-	dir := filepath.Dir(file)
-	for {
-		if exists(filepath.Join(dir, "go.work")) || exists(filepath.Join(dir, "Makefile")) {
-			return dir, nil
-		}
-
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", errors.New("repo root not found")
-		}
-		dir = parent
-	}
-}
-
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
+	return store.MigrateEngine(ctx, databaseURL)
 }

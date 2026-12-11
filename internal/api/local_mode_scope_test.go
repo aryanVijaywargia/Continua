@@ -147,7 +147,7 @@ func newLocalModeScopeFixture(t *testing.T) localModeScopeFixture {
 	require.NoError(t, err)
 
 	return localModeScopeFixture{
-		router:   NewRouter(server, authenticator),
+		router:   newTestRouter(server, authenticator),
 		projectA: projectA,
 		projectB: projectB,
 		traceA:   traceA,

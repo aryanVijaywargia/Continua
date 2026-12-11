@@ -434,12 +434,7 @@ func TestSearch_FilterByHasErrors(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Update error_count directly
-	err = q.UpdateTraceRollups(ctx, platform.UpdateTraceRollupsParams{
-		ID:         traceWithErrors.ID,
-		TotalSpans: testutil.Int32Ptr(5),
-		ErrorCount: testutil.Int32Ptr(2),
-	})
+	_, err = pool.Exec(ctx, "UPDATE traces SET total_spans = 5, error_count = 2 WHERE id = $1", traceWithErrors.ID)
 	require.NoError(t, err)
 
 	// A trace that failed with no failed span, before or without a rollup (#376)

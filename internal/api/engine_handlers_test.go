@@ -53,6 +53,51 @@ func TestEngineRouteAvailabilityMiddleware(t *testing.T) {
 	})
 }
 
+func TestEngineSchemaRetriesAFailedMigration(t *testing.T) {
+	t.Parallel()
+
+	calls := 0
+	schema := newEngineSchema(func(context.Context) error {
+		calls++
+		if calls == 1 {
+			return errors.New("database unavailable")
+		}
+		return nil
+	})
+
+	ctx := context.Background()
+	require.Error(t, schema.ensure(ctx))
+	require.NoError(t, schema.ensure(ctx))
+	require.NoError(t, schema.ensure(ctx))
+	assert.Equal(t, 2, calls, "a failed migration is retried, a successful one runs once")
+}
+
+// A request that waits for another request's engine migration stops waiting
+// when its own context ends.
+func TestEngineSchemaWaiterStopsWithItsContext(t *testing.T) {
+	t.Parallel()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	schema := newEngineSchema(func(context.Context) error {
+		close(started)
+		<-release
+		return nil
+	})
+
+	first := make(chan error, 1)
+	go func() { first <- schema.ensure(context.Background()) }()
+	<-started
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.ErrorIs(t, schema.ensure(cancelled), context.Canceled)
+
+	close(release)
+	require.NoError(t, <-first)
+	require.NoError(t, schema.ensure(cancelled), "a ready schema needs no wait")
+}
+
 func TestEnginePreviewHeaderMiddleware(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)

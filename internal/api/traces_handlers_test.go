@@ -774,7 +774,7 @@ func TestGetSpanPayload_PublicDemoRouterServesOnlyDemoProject(t *testing.T) {
 		PublicDemo: config.PublicDemoConfig{Enabled: true, ProjectID: demoProjectID},
 	})
 	require.NoError(t, err)
-	router := NewRouter(NewServer(s, nil), authenticator)
+	router := newTestRouter(NewServer(s, nil), authenticator)
 
 	tests := []struct {
 		name       string

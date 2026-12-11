@@ -9,14 +9,36 @@ import (
 	"github.com/continua-ai/continua/internal/config"
 )
 
-// Module provides database access for the application.
+// Module provides database access for the application. It applies the
+// migrations before it opens the pool, so nothing that uses the database is
+// built before the schema is current.
 var Module = fx.Module("store",
+	fx.Provide(migrateSchema),
 	fx.Provide(newPool),
 	fx.Provide(New),
 )
 
+// migratedSchema marks that migrateSchema has run. newPool takes it.
+type migratedSchema struct{}
+
+// migrateSchema applies the platform migrations. The engine schema waits for
+// the first /v1/engine request, unless engine retention is on: its River job
+// reads the engine tables from its first run.
+func migrateSchema(cfg *config.Config) (migratedSchema, error) {
+	ctx := context.Background()
+	if err := MigratePlatform(ctx, cfg.Database.URL); err != nil {
+		return migratedSchema{}, err
+	}
+	if cfg.Engine.RetentionEnabled() {
+		if err := MigrateEngine(ctx, cfg.Database.URL); err != nil {
+			return migratedSchema{}, err
+		}
+	}
+	return migratedSchema{}, nil
+}
+
 // newPool creates a connection pool with lifecycle management.
-func newPool(lc fx.Lifecycle, cfg *config.Config) (*pgxpool.Pool, error) {
+func newPool(lc fx.Lifecycle, cfg *config.Config, _ migratedSchema) (*pgxpool.Pool, error) {
 	pool, err := NewPool(context.Background(), cfg)
 	if err != nil {
 		return nil, err

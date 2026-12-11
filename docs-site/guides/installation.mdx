@@ -30,9 +30,9 @@ make demo
 
 1. Builds the Docker image from `deploy/docker/Dockerfile`.
 2. Starts `postgres` and `continua` from `deploy/docker-compose/docker-compose.yml`.
-3. Runs `continua migrate up` before the server starts.
-4. Starts `continua serve` with public demo mode enabled.
-5. Runs the `demo-seed` service, which resets a deterministic demo project and emits
+3. Starts `continua serve` with public demo mode enabled. The server applies the database
+   migrations before it listens.
+4. Runs the `demo-seed` service, which resets a deterministic demo project and emits
    sample traces through the ingest API.
 
 Open `http://localhost:8080` to see the seeded demo workspace.
@@ -82,9 +82,11 @@ a live database.
 make dev
 
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-make migrate
 make dev-server
 ```
+
+The server applies the platform migrations when it starts. It creates the engine schema
+on the first `/v1/engine/*` request.
 
 In another terminal:
 
@@ -130,17 +132,20 @@ Common optional variables:
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Server bind host |
 | `PORT` | `8080` | Server bind port |
+| `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |
 | `INGEST_TRUE_ASYNC_DEFAULT` | `false` | Server default async ingest behavior |
 | `INGEST_DEPENDENCY_RETRY_WINDOW` | `15m` | Retry window for async batches waiting on dependencies |
 | `INGEST_FAILED_PAYLOAD_RETENTION` | `7d` | Retention window for failed async ingest payloads |
 | `RIVER_QUEUE_INGEST_WORKERS` | `4` | Ingest batch queue concurrency |
-| `RIVER_QUEUE_ROLLUP_WORKERS` | `10` | Rollup job concurrency |
 | `RIVER_QUEUE_MAINTENANCE_WORKERS` | `1` | Cleanup / maintenance job concurrency |
 | `RIVER_QUEUE_DEFAULT_WORKERS` | `1` | Catch-all queue concurrency |
 | `RIVER_FETCH_COOLDOWN` | `2ms` | Minimum gap between job fetches per queue, from `1ms` to `1s`. A queue drains at most workers ÷ cooldown jobs/s |
 
-Set `HOST=0.0.0.0` explicitly to listen on all network interfaces.
+Set `HOST=0.0.0.0` explicitly to listen on all network interfaces. The server rejects a
+request whose `Host` or `Origin` names a host other than loopback, `HOST`, or a host in
+`CONTINUA_ALLOWED_HOSTS`. Add the host names that other machines use. See
+[Host and Origin checks](/guides/self-hosting#host-and-origin-checks).
 
 Engine surface (preview: see [Roadmap](/roadmap) for status):
 
@@ -196,7 +201,6 @@ Native server fails with `DATABASE_URL environment variable is required`:
 
 ```bash
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-make migrate
 make dev-server
 ```
 

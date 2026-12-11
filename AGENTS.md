@@ -45,10 +45,10 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - Shared agent reference: `.codex/references/decisions.md`.
 
 ## Project Structure
-- `cmd/continua`: Cobra entrypoint for `serve`, `migrate`, and `version`.
+- `cmd/continua`: Cobra entrypoint for `serve` (also the default with no subcommand; applies the platform migrations at start), the hidden maintenance command `migrate`, and `version`.
 - `internal/api`: OpenAPI-backed handlers, auth middleware, mappers, router, timeline helpers.
 - `internal/ingest`: ingest request DTOs, validation, sync/async orchestration, shared write path.
-- `internal/jobs`: River workers for async ingest, rollups, and payload cleanup.
+- `internal/jobs`: River workers for async ingest and payload cleanup.
 - `internal/store`: sqlc-backed store wrappers plus custom trace search SQL.
 - `db/platform`: Postgres migrations, SQLite bootstrap migration, SQLC query inputs.
 - `contracts`: OpenAPI, WebSocket schemas, and generated client/server types.
@@ -99,7 +99,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 ## Config Reality
 - The live server config is env-only via `internal/config/config.go`.
 - Required env var: `DATABASE_URL`.
-- Important optional env vars include `HOST`, `PORT`, `INGEST_TRUE_ASYNC_DEFAULT`, `INGEST_DEPENDENCY_RETRY_WINDOW`, `INGEST_FAILED_PAYLOAD_RETENTION`, and the `RIVER_QUEUE_*` worker counts.
+- Important optional env vars include `HOST`, `PORT`, `CONTINUA_ALLOWED_HOSTS`, `INGEST_TRUE_ASYNC_DEFAULT`, `INGEST_DEPENDENCY_RETRY_WINDOW`, `INGEST_FAILED_PAYLOAD_RETENTION`, and the `RIVER_QUEUE_*` worker counts.
 - `config.example.yaml` is not the runtime config source and currently describes capabilities the server does not fully implement. Do not use it as the implementation contract.
 
 ## Frontend Reality

@@ -21,17 +21,56 @@ The server reads configuration from environment variables (see
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Server bind host |
 | `PORT` | `8080` | Server bind port |
+| `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST`. See [Host and Origin checks](#host-and-origin-checks) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |
 | `INGEST_TRUE_ASYNC_DEFAULT` | `false` | Server default async ingest behavior |
 | `INGEST_DEPENDENCY_RETRY_WINDOW` | `15m` | Retry window for async ingest dependency resolution |
 | `INGEST_FAILED_PAYLOAD_RETENTION` | `7d` | How long to retain failed async ingest payloads |
 | `RIVER_QUEUE_INGEST_WORKERS` | `4` | Ingest batch queue concurrency |
-| `RIVER_QUEUE_ROLLUP_WORKERS` | `10` | Rollup job concurrency |
 | `RIVER_QUEUE_MAINTENANCE_WORKERS` | `1` | Cleanup / maintenance job concurrency |
 | `RIVER_QUEUE_DEFAULT_WORKERS` | `1` | Catch-all queue concurrency |
 | `RIVER_FETCH_COOLDOWN` | `2ms` | Minimum gap between job fetches per queue, from `1ms` to `1s`. A queue drains at most workers ÷ cooldown jobs/s |
 
 Set `HOST=0.0.0.0` explicitly when you intend to expose the server on all network interfaces. If a reverse proxy forwards to `127.0.0.1:8080`, every request appears to come from a loopback peer, which exposes anonymous project bootstrap through the proxy.
+
+### Host and Origin checks
+
+The server rejects requests that a web page on another site can send. This stops DNS
+rebinding and cross-site requests against the loopback server. Every route except
+`GET` and `HEAD /api/health` applies these rules. Health probes that address the server
+by IP therefore keep working.
+
+- The `Host` header must name `localhost`, a loopback address such as `127.0.0.1` or
+  `[::1]`, the `HOST` value, or a host in `CONTINUA_ALLOWED_HOSTS`. Any port matches.
+  `HOST=0.0.0.0` and `HOST=::` name no host, so they add nothing to this list.
+  Other hosts get `403 host_not_allowed`.
+- An `Origin` header must name a host from the same list. Other origins, and the opaque
+  origin `null`, get `403 origin_not_allowed`. A request without `Origin` passes, so
+  curl, the SDKs, OTLP exporters, and engine workers are not affected.
+- A `POST`, `PUT`, `PATCH`, or `DELETE` to `/api/*` or `/v1/engine/*` must send its body
+  as `Content-Type: application/json`. Other content types get
+  `415 unsupported_media_type`. A request without a body can omit the header.
+  `POST /v1/traces` keeps its OTLP content types.
+
+The server sends no CORS headers, so a browser page on another origin cannot read its
+responses.
+
+The web UI that the server serves passes these checks, because its `Origin` is the host
+that you opened. The Vite dev server (`make dev-web`) sets `Host` to `127.0.0.1:8080` and
+keeps the browser's `Origin`, such as `http://localhost:3000`, so its requests also pass.
+
+Set `CONTINUA_ALLOWED_HOSTS` to each host name that clients or browsers use to reach the
+server, if that name is not loopback and not the `HOST` value:
+
+| Deployment | Example |
+| --- | --- |
+| Public host or reverse proxy | `CONTINUA_ALLOWED_HOSTS=continua.example.com`. Browsers send this name in `Origin`, also when the proxy rewrites `Host` |
+| Docker or Kubernetes network | The service name, for example `continua`. The bundled `deploy/docker-compose/docker-compose.yml` sets it, so that the seed job can reach the server |
+| `HOST=0.0.0.0` on a LAN | The address or name that other machines use, for example `192.168.1.20` |
+| Agent in a container, server on the host | `host.docker.internal`, the name that Docker gives the host machine |
+
+An entry is a host name or an IP address. A port in an entry is ignored. The server does
+not start if an entry is a URL, such as `https://continua.example.com`.
 
 ### Demo mode
 
@@ -82,10 +121,42 @@ OTLP/HTTP trace ingestion ships behind its own preview flag. While it is off,
 
 ## Migrations
 
-Apply migrations on the same binary you ship:
+`continua` (or `continua serve`) applies the pending platform migrations before it
+listens. A migration that fails stops the start with an error and a non-zero exit code.
+Servers that start together on one database take a Postgres advisory lock, so each
+migration runs once. A restart on a current database applies nothing.
 
-```bash
-DATABASE_URL=... continua migrate up
+The engine schema is not created at start. The server creates it on the first
+`/v1/engine/*` request, or at start when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
+`continua-engine migrate up` still applies it, for a worker that starts before the server
+gets an engine request.
+
+A server waits at most 15 seconds for the migration lock. After that, the start stops with
+`another process holds the migration lock`. Let the other process finish, then start again.
+
+### Recover a dirty migration version
+
+A migration that fails part of the way through marks its version dirty. Each later start
+stops with `Dirty database version N. Fix and force version.` Continua cannot know which
+changes of migration `N` the database has, so you fix it by hand:
+
+1. Read migration `N` in `db/platform/migrations/postgres/`. Find which of its changes are
+   in the database.
+2. Apply the missing changes, or undo the applied ones.
+3. Record the version that the schema now matches: `N` if migration `N` is complete, or
+   the version before `N` if you undid it.
+
+   ```bash
+   continua migrate force <version>
+   ```
+
+4. Start the server. It applies the migrations after that version.
+
+A dirty engine version (`apply engine migrations: Dirty database version N`) has the same
+fix. Its migrations are in `engine/db/migrations/postgres/`, and step 3 is this SQL:
+
+```sql
+UPDATE engine_schema_migrations SET version = <version>, dirty = false;
 ```
 
 Migrations are immutable once committed. Create new ones with:
@@ -100,14 +171,15 @@ River workers run **inside** the platform server process. There is no separate w
 binary to deploy today. The implemented queues are:
 
 - **ingest**: processes accepted async batches
-- **rollups**: recomputes trace-level aggregates (status, duration, cost, token counts)
 - **cleanup**: deletes processed async payload blobs after retention
+
+Trace totals (span and error counts, duration, cost, token counts) need no queue: ingest
+writes them in the same transaction as the spans.
 
 Each queue fetches at most its worker count of jobs per fetch, and fetches at most once
 per `RIVER_FETCH_COOLDOWN`. Its ceiling is therefore workers ÷ cooldown: with the defaults,
-2,000 ingest batches/s and 5,000 rollups/s. Below that ceiling, job cost and Postgres set the
-rate. On an Apple-silicon laptop the defaults drained 700 to 900 five-span async batches/s and
-4,000 to 4,600 rollups/s. Raising the cooldown lowers the ceiling; an idle queue fetches only on an
+2,000 ingest batches/s. Below that ceiling, job cost and Postgres set the rate. On an
+Apple-silicon laptop the defaults drained 700 to 900 five-span async batches/s. Raising the cooldown lowers the ceiling; an idle queue fetches only on an
 insert notification or its 1-second poll, whatever the cooldown.
 
 `RIVER_FETCH_COOLDOWN` accepts 1ms to 1s. River rejects a value below 1ms or above its
@@ -157,9 +229,18 @@ docker compose -f deploy/docker-compose/docker-compose.yml --profile seed run --
 
 ```bash
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-make migrate
 make dev-server
 ```
+
+### Requests fail with `403 host_not_allowed` or `403 origin_not_allowed`
+
+The request names a host that the server does not answer. Add that host name to
+`CONTINUA_ALLOWED_HOSTS` and restart the server. See
+[Host and Origin checks](#host-and-origin-checks).
+
+An agent or SDK in a Docker container often reaches a server on the host machine as
+`http://host.docker.internal:8080`. Set `CONTINUA_ALLOWED_HOSTS=host.docker.internal`
+for that case.
 
 ### Native UI can't load data
 
