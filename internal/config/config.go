@@ -4,27 +4,21 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 // Config holds the application configuration.
 // For Phase 2, configuration is loaded from environment variables only.
 type Config struct {
-	Server     ServerConfig
-	Database   DatabaseConfig
-	Ingest     IngestConfig
-	Engine     EngineConfig
-	Jobs       JobsConfig
-	PublicDemo PublicDemoConfig
-
-	// LocalSingleUserMode opts the deployment into API-key-free, loopback-only
-	// debugger access. Sourced from LOCAL_SINGLE_USER_MODE; defaults to false.
-	LocalSingleUserMode bool
+	Server   ServerConfig
+	Database DatabaseConfig
+	Ingest   IngestConfig
+	Engine   EngineConfig
+	Jobs     JobsConfig
 }
 
 // ServerConfig holds HTTP server configuration.
@@ -35,6 +29,10 @@ type ServerConfig struct {
 	// address in their Host or Origin header. Sourced from CONTINUA_ALLOWED_HOSTS,
 	// a comma-separated list.
 	AllowedHosts []string
+	// AuthToken is the bearer token every request must send, from
+	// CONTINUA_AUTH_TOKEN. Empty means no request needs a credential, which Load
+	// allows only on a loopback bind.
+	AuthToken string
 }
 
 // DatabaseConfig holds database connection configuration.
@@ -84,13 +82,6 @@ func (c EngineConfig) RetentionEnabled() bool {
 	return c.ProjectionRetentionAfter > 0 || c.HistoryRetentionAfter > 0
 }
 
-// PublicDemoConfig controls the hosted public portfolio demo mode.
-type PublicDemoConfig struct {
-	Enabled   bool
-	ProjectID uuid.UUID
-	Label     string
-}
-
 // Address returns the server address in host:port format.
 func (s ServerConfig) Address() string {
 	return s.Host + ":" + s.Port
@@ -112,7 +103,8 @@ func LogLevel() (slog.Level, error) {
 
 // Load loads configuration from environment variables.
 // Required: DATABASE_URL
-// Optional: HOST (default: 127.0.0.1), PORT (default: 8080), CONTINUA_ALLOWED_HOSTS
+// Optional: HOST (default: 127.0.0.1), PORT (default: 8080), CONTINUA_ALLOWED_HOSTS,
+// CONTINUA_AUTH_TOKEN (required when HOST is not a loopback address)
 func Load() (*Config, error) {
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
@@ -132,6 +124,14 @@ func Load() (*Config, error) {
 	allowedHosts, err := loadAllowedHosts()
 	if err != nil {
 		return nil, err
+	}
+
+	// A server reachable from other machines must not be open: either bind
+	// loopback or make every request carry the token.
+	authToken := strings.TrimSpace(os.Getenv("CONTINUA_AUTH_TOKEN"))
+	if authToken == "" && !isLoopbackHost(host) {
+		return nil, fmt.Errorf("HOST=%s is not a loopback address: set CONTINUA_AUTH_TOKEN to require "+
+			"`Authorization: Bearer <token>` on every request, or bind HOST=127.0.0.1", host)
 	}
 
 	trueAsyncDefault, err := loadBool("INGEST_TRUE_ASYNC_DEFAULT")
@@ -158,25 +158,13 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	publicDemoConfig, err := loadPublicDemoConfig()
-	if err != nil {
-		return nil, err
-	}
-	localSingleUserMode, err := loadBool("LOCAL_SINGLE_USER_MODE")
-	if err != nil {
-		return nil, err
-	}
-	// Fail closed: an unauthenticated loopback bypass must never coexist with a
-	// multi-identity auth posture. Refuse to boot rather than silently picking one.
-	if localSingleUserMode && publicDemoConfig.Enabled {
-		return nil, errors.New("LOCAL_SINGLE_USER_MODE cannot be enabled together with PUBLIC_DEMO_ENABLED")
-	}
 
 	return &Config{
 		Server: ServerConfig{
 			Host:         host,
 			Port:         port,
 			AllowedHosts: allowedHosts,
+			AuthToken:    authToken,
 		},
 		Database: DatabaseConfig{
 			URL: dbURL,
@@ -187,11 +175,20 @@ func Load() (*Config, error) {
 			FailedPayloadRetention: failedPayloadRetention,
 			OTLPEnabled:            otlpEnabled,
 		},
-		Engine:              engineConfig,
-		Jobs:                jobsConfig,
-		PublicDemo:          publicDemoConfig,
-		LocalSingleUserMode: localSingleUserMode,
+		Engine: engineConfig,
+		Jobs:   jobsConfig,
 	}, nil
+}
+
+// isLoopbackHost reports whether a HOST value binds only the loopback
+// interface. A wildcard address or any other host name is not loopback.
+func isLoopbackHost(host string) bool {
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // loadAllowedHosts reads CONTINUA_ALLOWED_HOSTS. An entry is a host name, with
@@ -274,38 +271,6 @@ func loadJobsConfig() (JobsConfig, error) {
 		MaintenanceWorkers: maintenanceWorkers,
 		DefaultWorkers:     defaultWorkers,
 		FetchCooldown:      fetchCooldown,
-	}, nil
-}
-
-func loadPublicDemoConfig() (PublicDemoConfig, error) {
-	enabled, err := loadBool("PUBLIC_DEMO_ENABLED")
-	if err != nil {
-		return PublicDemoConfig{}, err
-	}
-
-	if !enabled {
-		return PublicDemoConfig{}, nil
-	}
-
-	rawProjectID := strings.TrimSpace(os.Getenv("PUBLIC_DEMO_PROJECT_ID"))
-	if rawProjectID == "" {
-		return PublicDemoConfig{}, errors.New("PUBLIC_DEMO_PROJECT_ID is required when PUBLIC_DEMO_ENABLED is true")
-	}
-
-	projectID, err := uuid.Parse(rawProjectID)
-	if err != nil {
-		return PublicDemoConfig{}, fmt.Errorf("PUBLIC_DEMO_PROJECT_ID must be a valid UUID: %w", err)
-	}
-
-	label := strings.TrimSpace(os.Getenv("PUBLIC_DEMO_LABEL"))
-	if label == "" {
-		label = "Sample data"
-	}
-
-	return PublicDemoConfig{
-		Enabled:   true,
-		ProjectID: projectID,
-		Label:     label,
 	}, nil
 }
 

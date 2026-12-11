@@ -100,14 +100,7 @@ func TestGetEngineRunPendingWorkExposesExecutionTargetAndClaimedBy(t *testing.T)
 	require.Len(t, claimed, 1)
 	assert.Equal(t, "remote-task", claimed[0].ActivityKey)
 
-	rec := invokeEngineBoundaryReadAsOperator(
-		t,
-		server,
-		engineBoundaryPendingWork,
-		start.RunId,
-		"",
-		&projectID,
-	)
+	rec := invokeGetEngineRunPendingWork(t, server, projectID, start.RunId)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	resp := decodeJSONBody[EnginePendingWorkResponse](t, rec)
 	require.Len(t, resp.Activities, 2)

@@ -16,14 +16,11 @@ import (
 	enginetest "github.com/continua-ai/continua/engine/internal/testutil"
 	publicworkflow "github.com/continua-ai/continua/engine/pkg/workflow"
 	"github.com/continua-ai/continua/internal/api"
-	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
 	platformstore "github.com/continua-ai/continua/internal/store"
 )
-
-const terminateTestAPIKey = "terminate-subtree-discovery-key"
 
 // TerminateRun terminates a run and its active subtree. A grandchild's activation holds
 // its parent run and its own run, and adds a run under that parent: a new child, or the
@@ -60,7 +57,7 @@ func TestTerminateRunTerminatesRunsAddedWhileItWaits(t *testing.T) {
 			fixture := newParentWakeFixture(t, ctx, billing)
 			pool := fixture.db.Pool
 			rootRunID := fixture.parentRun.ID
-			handler := newEngineControlAPI(t, ctx, pool)
+			handler := newEngineControlAPI(t, pool)
 
 			// The grandchild pauses inside its activation, after the activation locked its
 			// parent's run and its own, and before it commits the run it adds.
@@ -110,15 +107,9 @@ func TestTerminateRunTerminatesRunsAddedWhileItWaits(t *testing.T) {
 }
 
 // newEngineControlAPI serves the platform API router, whose engine control plane owns
-// TerminateRun, over the engine test database, with an API key for the default project.
-//
-//nolint:revive // Keep testing.T first in test helper signatures.
-func newEngineControlAPI(t *testing.T, ctx context.Context, pool *pgxpool.Pool) http.Handler {
+// TerminateRun, over the engine test database.
+func newEngineControlAPI(t *testing.T, pool *pgxpool.Pool) http.Handler {
 	t.Helper()
-	if _, err := pool.Exec(ctx, `UPDATE public.projects SET api_key_hash = $2 WHERE id = $1`,
-		enginetest.DefaultPlatformProjectID, middleware.HashAPIKey(terminateTestAPIKey)); err != nil {
-		t.Fatalf("set project API key: %v", err)
-	}
 	platform := platformstore.New(pool)
 	var handler http.Handler
 	app := fx.New(
@@ -135,8 +126,9 @@ func newEngineControlAPI(t *testing.T, ctx context.Context, pool *pgxpool.Pool) 
 }
 
 func terminateRunOverAPI(ctx context.Context, handler http.Handler, runID uuid.UUID) error {
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1/v1/engine/runs/"+runID.String()+"/terminate", nil)
-	req.Header.Set("X-API-Key", terminateTestAPIKey)
+	target := "http://127.0.0.1/v1/engine/runs/" + runID.String() + "/terminate?project_id=" +
+		enginetest.DefaultPlatformProjectID.String()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, target, nil)
 	req.Header.Set("X-Continua-Engine-Preview", "1")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)

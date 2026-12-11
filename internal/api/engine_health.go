@@ -8,7 +8,7 @@ import (
 )
 
 func (s *Server) GetEngineHealth(w http.ResponseWriter, r *http.Request) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	scope, ok := scopeFromRequest(w, r)
 	if !ok {
 		return
 	}

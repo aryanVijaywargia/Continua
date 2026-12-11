@@ -7,24 +7,13 @@ import (
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
-	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/store"
 )
 
-const (
-	visibleProjectsPageSize int32 = 500
-	maxProjectNameLength    int   = 100
-)
+const visibleProjectsPageSize int32 = 500
 
 // ListProjects returns every project in the deployment.
-// Project management is an operator-equivalent concern: in local-first mode the
-// API-key holder IS the operator.
 func (s *Server) ListProjects(w http.ResponseWriter, r *http.Request) {
-	var authenticatedProjectID *openapi_types.UUID
-	if projectID, ok := middleware.GetProjectID(r.Context()); ok {
-		authenticatedProjectID = &projectID
-	}
 	apiProjects := make([]Project, 0, visibleProjectsPageSize)
 	for offset := int32(0); ; offset += visibleProjectsPageSize {
 		projects, err := s.store.ListProjects(r.Context(), visibleProjectsPageSize, offset)
@@ -40,13 +29,10 @@ func (s *Server) ListProjects(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, http.StatusOK, ProjectList{
-		AuthenticatedProjectId: authenticatedProjectID,
-		Projects:               apiProjects,
-	})
+	writeJSON(w, http.StatusOK, ProjectList{Projects: apiProjects})
 }
 
-// CreateProject generates a fresh API key and returns it once.
+// CreateProject creates a project with the requested name.
 func (s *Server) CreateProject(w http.ResponseWriter, r *http.Request) {
 	var req CreateProjectRequest
 	if !decodeJSONRequest(w, r, &req) {
@@ -58,19 +44,13 @@ func (s *Server) CreateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	plaintextKey, err := middleware.GenerateAPIKey()
+	project, err := s.store.CreateProject(r.Context(), name)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to generate API key")
+		writeProjectMutationError(w, err, "Failed to create project")
 		return
 	}
 
-	project, err := s.store.CreateProject(r.Context(), name, middleware.HashAPIKey(plaintextKey))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to create project")
-		return
-	}
-
-	writeJSON(w, http.StatusCreated, projectWithKeyResponse(&project, plaintextKey))
+	writeJSON(w, http.StatusCreated, projectToAPI(&project))
 }
 
 // UpdateProject renames an existing project.
@@ -94,23 +74,6 @@ func (s *Server) UpdateProject(w http.ResponseWriter, r *http.Request, id openap
 	writeJSON(w, http.StatusOK, projectToAPI(&project))
 }
 
-// RotateProjectAPIKey replaces the project's API key and returns the new plaintext key once.
-func (s *Server) RotateProjectAPIKey(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
-	plaintextKey, err := middleware.GenerateAPIKey()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to generate API key")
-		return
-	}
-
-	project, err := s.store.RotateProjectAPIKey(r.Context(), id, middleware.HashAPIKey(plaintextKey))
-	if err != nil {
-		writeProjectMutationError(w, err, "Failed to rotate API key")
-		return
-	}
-
-	writeJSON(w, http.StatusOK, projectWithKeyResponse(&project, plaintextKey))
-}
-
 // DeleteProject removes a project and cascades its data via FK.
 func (s *Server) DeleteProject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
 	if err := s.store.DeleteProject(r.Context(), id); err != nil {
@@ -126,7 +89,7 @@ func validateProjectName(w http.ResponseWriter, name string) bool {
 		writeError(w, http.StatusBadRequest, "invalid_name", "Project name is required")
 		return false
 	}
-	if len(name) > maxProjectNameLength {
+	if len(name) > store.MaxProjectNameLength {
 		writeError(w, http.StatusBadRequest, "invalid_name", "Project name must be 100 characters or fewer")
 		return false
 	}
@@ -134,19 +97,12 @@ func validateProjectName(w http.ResponseWriter, name string) bool {
 }
 
 func writeProjectMutationError(w http.ResponseWriter, err error, fallbackMessage string) {
-	if errors.Is(err, store.ErrNotFound) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "Project not found")
-		return
-	}
-	writeError(w, http.StatusInternalServerError, "internal_error", fallbackMessage)
-}
-
-func projectWithKeyResponse(project *platform.Project, apiKey string) ProjectWithKey {
-	return ProjectWithKey{
-		Id:        project.ID,
-		Name:      project.Name,
-		CreatedAt: project.CreatedAt,
-		UpdatedAt: project.UpdatedAt,
-		ApiKey:    apiKey,
+	case isUniqueViolation(err):
+		writeError(w, http.StatusConflict, "project_name_taken", "Another project already has this name")
+	default:
+		writeError(w, http.StatusInternalServerError, "internal_error", fallbackMessage)
 	}
 }

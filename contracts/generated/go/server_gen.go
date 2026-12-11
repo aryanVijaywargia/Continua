@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	ApiKeyScopes = "apiKey.Scopes"
+	BearerAuthScopes = "bearerAuth.Scopes"
 )
 
 // Defines values for BatchStatusResponseStatus.
@@ -322,18 +322,6 @@ const (
 	ListTracesParamsEngineRunStatusTerminated     ListTracesParamsEngineRunStatus = "terminated"
 	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
 )
-
-// AuthConfig defines model for AuthConfig.
-type AuthConfig struct {
-	// LocalModeEnabled Whether API-key-free single-user local mode is active for this connection. True only when the server has local single-user mode enabled and the requesting connection originates from loopback.
-	LocalModeEnabled *bool `json:"local_mode_enabled,omitempty"`
-
-	// PublicDemoEnabled Whether the deployment exposes a public read-only demo console.
-	PublicDemoEnabled *bool `json:"public_demo_enabled,omitempty"`
-
-	// PublicDemoLabel Display label for the public demo banner shown in the debugger shell.
-	PublicDemoLabel *string `json:"public_demo_label,omitempty"`
-}
 
 // BatchStatusResponse defines model for BatchStatusResponse.
 type BatchStatusResponse struct {
@@ -1035,19 +1023,7 @@ type Project struct {
 
 // ProjectList defines model for ProjectList.
 type ProjectList struct {
-	// AuthenticatedProjectId Project bound to the current API key when the request is API-key authenticated. Omitted for local single-user or unauthenticated bootstrap requests.
-	AuthenticatedProjectId *openapi_types.UUID `json:"authenticated_project_id,omitempty"`
-	Projects               []Project           `json:"projects"`
-}
-
-// ProjectWithKey Project metadata including the plaintext API key. Returned only on create or rotate; never retrievable again.
-type ProjectWithKey struct {
-	// ApiKey Plaintext API key. Display once and store securely; the server only retains a hash.
-	ApiKey    string             `json:"api_key"`
-	CreatedAt time.Time          `json:"created_at"`
-	Id        openapi_types.UUID `json:"id"`
-	Name      string             `json:"name"`
-	UpdatedAt time.Time          `json:"updated_at"`
+	Projects []Project `json:"projects"`
 }
 
 // SemanticDiffGroup defines model for SemanticDiffGroup.
@@ -1375,7 +1351,7 @@ type SelectedProjectId = openapi_types.UUID
 
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 	Limit     *int               `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset    *int               `form:"offset,omitempty" json:"offset,omitempty"`
@@ -1401,13 +1377,13 @@ type ListSessionsParamsSortDir string
 
 // GetSessionParams defines parameters for GetSession.
 type GetSessionParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
 // GetSessionCompareParams defines parameters for GetSessionCompare.
 type GetSessionCompareParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId        *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 	BaselineTraceId  openapi_types.UUID `form:"baseline_trace_id" json:"baseline_trace_id"`
 	CandidateTraceId openapi_types.UUID `form:"candidate_trace_id" json:"candidate_trace_id"`
@@ -1415,13 +1391,13 @@ type GetSessionCompareParams struct {
 
 // GetSessionNarrativeParams defines parameters for GetSessionNarrative.
 type GetSessionNarrativeParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
 // ListTracesParams defines parameters for ListTraces.
 type ListTracesParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId  `form:"project_id,omitempty" json:"project_id,omitempty"`
 	Limit     *int                `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset    *int                `form:"offset,omitempty" json:"offset,omitempty"`
@@ -1502,13 +1478,13 @@ type ListTracesParamsEngineRunStatus string
 
 // GetTraceParams defines parameters for GetTrace.
 type GetTraceParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
 // GetTraceEventsParams defines parameters for GetTraceEvents.
 type GetTraceEventsParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 
 	// After Opaque cursor returned by a previous timeline response
@@ -1520,13 +1496,13 @@ type GetTraceEventsParams struct {
 
 // ListSpansByTraceParams defines parameters for ListSpansByTrace.
 type ListSpansByTraceParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
 // GetSpanPayloadParams defines parameters for GetSpanPayload.
 type GetSpanPayloadParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
@@ -1824,13 +1800,10 @@ func (a EngineWaitState) MarshalJSON() ([]byte, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-	// Get the debugger's runtime access configuration
-	// (GET /api/auth/config)
-	GetAuthConfig(w http.ResponseWriter, r *http.Request)
 	// List all projects in the deployment
 	// (GET /api/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
-	// Create a new project and return its API key
+	// Create a new project
 	// (POST /api/projects)
 	CreateProject(w http.ResponseWriter, r *http.Request)
 	// Delete a project and all its data
@@ -1839,9 +1812,6 @@ type ServerInterface interface {
 	// Rename an existing project
 	// (PATCH /api/projects/{id})
 	UpdateProject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
-	// Rotate the API key for a project
-	// (POST /api/projects/{id}/rotate)
-	RotateProjectAPIKey(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// List sessions
 	// (GET /api/sessions)
 	ListSessions(w http.ResponseWriter, r *http.Request, params ListSessionsParams)
@@ -1944,19 +1914,13 @@ type ServerInterface interface {
 
 type Unimplemented struct{}
 
-// Get the debugger's runtime access configuration
-// (GET /api/auth/config)
-func (_ Unimplemented) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
 // List all projects in the deployment
 // (GET /api/projects)
 func (_ Unimplemented) ListProjects(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Create a new project and return its API key
+// Create a new project
 // (POST /api/projects)
 func (_ Unimplemented) CreateProject(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -1971,12 +1935,6 @@ func (_ Unimplemented) DeleteProject(w http.ResponseWriter, r *http.Request, id 
 // Rename an existing project
 // (PATCH /api/projects/{id})
 func (_ Unimplemented) UpdateProject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// Rotate the API key for a project
-// (POST /api/projects/{id}/rotate)
-func (_ Unimplemented) RotateProjectAPIKey(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2181,26 +2139,12 @@ type ServerInterfaceWrapper struct {
 
 type MiddlewareFunc func(http.Handler) http.Handler
 
-// GetAuthConfig operation middleware
-func (siw *ServerInterfaceWrapper) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetAuthConfig(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // ListProjects operation middleware
 func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2220,7 +2164,7 @@ func (siw *ServerInterfaceWrapper) CreateProject(w http.ResponseWriter, r *http.
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2251,7 +2195,7 @@ func (siw *ServerInterfaceWrapper) DeleteProject(w http.ResponseWriter, r *http.
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2282,43 +2226,12 @@ func (siw *ServerInterfaceWrapper) UpdateProject(w http.ResponseWriter, r *http.
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateProject(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// RotateProjectAPIKey operation middleware
-func (siw *ServerInterfaceWrapper) RotateProjectAPIKey(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RotateProjectAPIKey(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2335,7 +2248,7 @@ func (siw *ServerInterfaceWrapper) ListSessions(w http.ResponseWriter, r *http.R
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2425,7 +2338,7 @@ func (siw *ServerInterfaceWrapper) GetSession(w http.ResponseWriter, r *http.Req
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2467,7 +2380,7 @@ func (siw *ServerInterfaceWrapper) GetSessionCompare(w http.ResponseWriter, r *h
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2539,7 +2452,7 @@ func (siw *ServerInterfaceWrapper) GetSessionNarrative(w http.ResponseWriter, r 
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2572,7 +2485,7 @@ func (siw *ServerInterfaceWrapper) ListTraces(w http.ResponseWriter, r *http.Req
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2798,7 +2711,7 @@ func (siw *ServerInterfaceWrapper) GetTrace(w http.ResponseWriter, r *http.Reque
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2840,7 +2753,7 @@ func (siw *ServerInterfaceWrapper) GetTraceEvents(w http.ResponseWriter, r *http
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2898,7 +2811,7 @@ func (siw *ServerInterfaceWrapper) ListSpansByTrace(w http.ResponseWriter, r *ht
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2949,7 +2862,7 @@ func (siw *ServerInterfaceWrapper) GetSpanPayload(w http.ResponseWriter, r *http
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2982,7 +2895,7 @@ func (siw *ServerInterfaceWrapper) ClaimRemoteActivityTasks(w http.ResponseWrite
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3037,7 +2950,7 @@ func (siw *ServerInterfaceWrapper) CompleteRemoteActivityTask(w http.ResponseWri
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3092,7 +3005,7 @@ func (siw *ServerInterfaceWrapper) FailRemoteActivityTask(w http.ResponseWriter,
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3147,7 +3060,7 @@ func (siw *ServerInterfaceWrapper) HeartbeatRemoteActivityTask(w http.ResponseWr
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3191,7 +3104,7 @@ func (siw *ServerInterfaceWrapper) ListEngineDefinitions(w http.ResponseWriter, 
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3211,7 +3124,7 @@ func (siw *ServerInterfaceWrapper) GetEngineHealth(w http.ResponseWriter, r *htt
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3242,7 +3155,7 @@ func (siw *ServerInterfaceWrapper) GetEngineInstance(w http.ResponseWriter, r *h
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3264,7 +3177,7 @@ func (siw *ServerInterfaceWrapper) BackfillEngineProjections(w http.ResponseWrit
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3310,7 +3223,7 @@ func (siw *ServerInterfaceWrapper) StartEngineRun(w http.ResponseWriter, r *http
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3365,7 +3278,7 @@ func (siw *ServerInterfaceWrapper) GetEngineRun(w http.ResponseWriter, r *http.R
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3396,7 +3309,7 @@ func (siw *ServerInterfaceWrapper) CancelEngineRun(w http.ResponseWriter, r *htt
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3451,7 +3364,7 @@ func (siw *ServerInterfaceWrapper) GetEngineRunHistory(w http.ResponseWriter, r 
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3501,7 +3414,7 @@ func (siw *ServerInterfaceWrapper) GetEngineRunPendingWork(w http.ResponseWriter
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3532,7 +3445,7 @@ func (siw *ServerInterfaceWrapper) PurgeEngineRun(w http.ResponseWriter, r *http
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3587,7 +3500,7 @@ func (siw *ServerInterfaceWrapper) RepairEngineRun(w http.ResponseWriter, r *htt
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3642,7 +3555,7 @@ func (siw *ServerInterfaceWrapper) GetEngineRunResult(w http.ResponseWriter, r *
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3673,7 +3586,7 @@ func (siw *ServerInterfaceWrapper) ResumeEngineRun(w http.ResponseWriter, r *htt
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3728,7 +3641,7 @@ func (siw *ServerInterfaceWrapper) SignalEngineRun(w http.ResponseWriter, r *htt
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3783,7 +3696,7 @@ func (siw *ServerInterfaceWrapper) SuspendEngineRun(w http.ResponseWriter, r *ht
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3838,7 +3751,7 @@ func (siw *ServerInterfaceWrapper) TerminateEngineRun(w http.ResponseWriter, r *
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3884,7 +3797,7 @@ func (siw *ServerInterfaceWrapper) Ingest(w http.ResponseWriter, r *http.Request
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3947,7 +3860,7 @@ func (siw *ServerInterfaceWrapper) GetBatchStatus(w http.ResponseWriter, r *http
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3967,7 +3880,7 @@ func (siw *ServerInterfaceWrapper) OTLPTraces(w http.ResponseWriter, r *http.Req
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -4096,9 +4009,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	}
 
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/auth/config", wrapper.GetAuthConfig)
-	})
-	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/projects", wrapper.ListProjects)
 	})
 	r.Group(func(r chi.Router) {
@@ -4109,9 +4019,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/api/projects/{id}", wrapper.UpdateProject)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/projects/{id}/rotate", wrapper.RotateProjectAPIKey)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/sessions", wrapper.ListSessions)

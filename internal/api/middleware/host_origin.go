@@ -24,8 +24,8 @@ import (
 //     sends no CORS headers.
 //
 // GET and HEAD /api/health are exempt, so that probes which address the
-// server by IP keep working. The guard is independent of auth and must run ahead of it,
-// because auth trusts any request from a loopback peer.
+// server by IP keep working. The guard is independent of auth and must run ahead of it:
+// on a loopback bind no request needs a credential.
 func HostOriginGuard(allowedHosts []string) func(http.Handler) http.Handler {
 	allowed := map[string]bool{"localhost": true}
 	for _, entry := range allowedHosts {
@@ -44,24 +44,24 @@ func HostOriginGuard(allowedHosts []string) func(http.Handler) http.Handler {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/api/health" {
+			if isHealthProbe(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
 			if !isAllowed(r.Host) {
-				writeAuthError(w, http.StatusForbidden, "host_not_allowed", "Host is not served by this server")
+				writeError(w, http.StatusForbidden, "host_not_allowed", "Host is not served by this server")
 				return
 			}
 			if origin := r.Header.Get("Origin"); origin != "" {
 				// An opaque origin such as "null" parses to an empty host.
 				u, err := url.Parse(origin)
 				if err != nil || !isAllowed(u.Host) {
-					writeAuthError(w, http.StatusForbidden, "origin_not_allowed", "Cross-origin requests are not allowed")
+					writeError(w, http.StatusForbidden, "origin_not_allowed", "Cross-origin requests are not allowed")
 					return
 				}
 			}
 			if isJSONWrite(r) && !declaresJSONBody(r) {
-				writeAuthError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Request body must be application/json")
+				writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Request body must be application/json")
 				return
 			}
 			next.ServeHTTP(w, r)

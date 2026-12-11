@@ -16,7 +16,7 @@ const (
 
 // SessionFilter defines filter and sorting options for session listing.
 type SessionFilter struct {
-	Scope   Scope // Resolved read scope: Bound(projectID) or Unbounded
+	Scope   Scope // Resolved read scope: the one project the request reads
 	Query   string
 	UserID  string
 	SortBy  SessionSortBy
@@ -48,10 +48,9 @@ func normalizeSessionSortBy(sortBy SessionSortBy) SessionSortBy {
 }
 
 func buildSessionQueryPlan(filter *SessionFilter) sessionQueryPlan {
-	// $1 enforces the resolved read scope in SQL: bound scopes see exactly one
-	// project, unbounded (operator/admin) scopes see all projects.
-	projectIDArg := []any{filter.Scope.nullableProjectFilter()}
-	whereClauses := []string{"($1::uuid IS NULL OR s.project_id = $1::uuid)"}
+	// $1 enforces the resolved read scope in SQL: a scope sees exactly one project.
+	projectIDArg := []any{filter.Scope.ProjectID()}
+	whereClauses := []string{"s.project_id = $1::uuid"}
 	nextArgNum := 2
 
 	trimmedQuery := strings.TrimSpace(filter.Query)

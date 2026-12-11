@@ -212,71 +212,44 @@ func TestLoad_LeaseCompletionGrace(t *testing.T) {
 	})
 }
 
-func TestLocalSingleUserModeDefaultsDisabled(t *testing.T) {
-	t.Run("unset environment leaves local single-user mode off", func(t *testing.T) {
-		t.Setenv("DATABASE_URL", "postgres://example")
-		t.Setenv("LOCAL_SINGLE_USER_MODE", "")
+// A loopback bind is open. Any other bind must set CONTINUA_AUTH_TOKEN, and the
+// token then applies on every bind (#282).
+func TestLoad_AuthToken(t *testing.T) {
+	tests := []struct {
+		name      string
+		host      string
+		token     string
+		wantToken string
+		wantErr   bool
+	}{
+		{name: "default loopback bind needs no token", host: ""},
+		{name: "localhost", host: "localhost"},
+		{name: "ipv6 loopback", host: "::1"},
+		{name: "any 127/8 address", host: "127.0.0.2"},
+		{name: "loopback bind with a token", host: "127.0.0.1", token: "s3cret", wantToken: "s3cret"},
+		{name: "wildcard bind with a token", host: "0.0.0.0", token: "  s3cret  ", wantToken: "s3cret"},
+		{name: "wildcard bind without a token", host: "0.0.0.0", wantErr: true},
+		{name: "ipv6 wildcard bind without a token", host: "::", wantErr: true},
+		{name: "LAN address without a token", host: "192.168.1.5", wantErr: true},
+		{name: "host name without a token", host: "continua.example", wantErr: true},
+		{name: "blank token counts as unset", host: "0.0.0.0", token: "   ", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("HOST", tt.host)
+			t.Setenv("CONTINUA_AUTH_TOKEN", tt.token)
 
-		cfg, err := config.Load()
-		require.NoError(t, err)
-		require.NotNil(t, cfg)
-		assert.False(t, cfg.LocalSingleUserMode)
-	})
-
-	t.Run("explicit opt-in enables local single-user mode", func(t *testing.T) {
-		t.Setenv("DATABASE_URL", "postgres://example")
-		t.Setenv("LOCAL_SINGLE_USER_MODE", "true")
-
-		cfg, err := config.Load()
-		require.NoError(t, err)
-		require.NotNil(t, cfg)
-		assert.True(t, cfg.LocalSingleUserMode)
-	})
-}
-
-func TestLocalSingleUserModeRejectedWithPublicDemo(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("LOCAL_SINGLE_USER_MODE", "true")
-	t.Setenv("PUBLIC_DEMO_ENABLED", "true")
-	t.Setenv("PUBLIC_DEMO_PROJECT_ID", "11111111-1111-1111-1111-111111111111")
-
-	cfg, err := config.Load()
-	require.Error(t, err)
-	assert.Nil(t, cfg)
-	assert.Contains(t, err.Error(), "LOCAL_SINGLE_USER_MODE")
-	assert.Contains(t, err.Error(), "PUBLIC_DEMO_ENABLED")
-}
-
-func TestLoad_RejectsPublicDemoWithoutProjectID(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_DEMO_ENABLED", "true")
-
-	cfg, err := config.Load()
-	require.Error(t, err)
-	assert.Nil(t, cfg)
-	assert.Contains(t, err.Error(), "PUBLIC_DEMO_PROJECT_ID")
-}
-
-func TestLoad_RejectsInvalidPublicDemoProjectID(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_DEMO_ENABLED", "true")
-	t.Setenv("PUBLIC_DEMO_PROJECT_ID", "not-a-uuid")
-
-	cfg, err := config.Load()
-	require.Error(t, err)
-	assert.Nil(t, cfg)
-	assert.Contains(t, err.Error(), "PUBLIC_DEMO_PROJECT_ID")
-}
-
-func TestLoad_DefaultsPublicDemoLabel(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_DEMO_ENABLED", "true")
-	t.Setenv("PUBLIC_DEMO_PROJECT_ID", "11111111-1111-1111-1111-111111111111")
-
-	cfg, err := config.Load()
-	require.NoError(t, err)
-	require.NotNil(t, cfg)
-	assert.True(t, cfg.PublicDemo.Enabled)
-	assert.Equal(t, "11111111-1111-1111-1111-111111111111", cfg.PublicDemo.ProjectID.String())
-	assert.Equal(t, "Sample data", cfg.PublicDemo.Label)
+			cfg, err := config.Load()
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Nil(t, cfg)
+				assert.Contains(t, err.Error(), "HOST="+tt.host+" is not a loopback address")
+				assert.Contains(t, err.Error(), "CONTINUA_AUTH_TOKEN")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantToken, cfg.Server.AuthToken)
+		})
+	}
 }

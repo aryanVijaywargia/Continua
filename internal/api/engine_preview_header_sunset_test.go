@@ -18,19 +18,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	platformdb "github.com/continua-ai/continua/db/gen/go/platform"
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
+	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func TestEngineMutations_AcceptRequestsWithoutPreviewHeader(t *testing.T) {
-	router, apiKey := setupEnginePreviewSunsetRouter(t)
+	router, projectName := setupEnginePreviewSunsetRouter(t)
 
 	startRec := postEngineStartRunThroughRouter(
 		t,
 		router,
-		apiKey,
+		projectName,
 		"sunset-headerless-instance-"+uuid.NewString(),
 		"sunset-headerless-request-"+uuid.NewString(),
 		false,
@@ -44,7 +44,7 @@ func TestEngineMutations_AcceptRequestsWithoutPreviewHeader(t *testing.T) {
 		"/v1/engine/runs/"+started.RunId.String()+"/cancel",
 		nil,
 	)
-	cancelReq.Header.Set("X-API-Key", apiKey)
+	cancelReq.Header.Set(middleware.ProjectHeader, projectName)
 	cancelRec := httptest.NewRecorder()
 	router.ServeHTTP(cancelRec, cancelReq)
 
@@ -55,12 +55,12 @@ func TestEngineMutations_AcceptRequestsWithoutPreviewHeader(t *testing.T) {
 }
 
 func TestEngineMutations_PreviewHeaderStillAcceptedDuringSunset(t *testing.T) {
-	router, apiKey := setupEnginePreviewSunsetRouter(t)
+	router, projectName := setupEnginePreviewSunsetRouter(t)
 
 	startRec := postEngineStartRunThroughRouter(
 		t,
 		router,
-		apiKey,
+		projectName,
 		"sunset-present-instance-"+uuid.NewString(),
 		"sunset-present-request-"+uuid.NewString(),
 		true,
@@ -78,13 +78,13 @@ func TestEngineMutations_HeaderlessPostLogsDeprecationWarning(t *testing.T) {
 		slog.SetDefault(previousLogger)
 	})
 
-	router, apiKey := setupEnginePreviewSunsetRouter(t)
+	router, projectName := setupEnginePreviewSunsetRouter(t)
 	capture.clear()
 
 	postEngineStartRunThroughRouter(
 		t,
 		router,
-		apiKey,
+		projectName,
 		"sunset-warning-instance-"+uuid.NewString(),
 		"sunset-warning-request-"+uuid.NewString(),
 		false,
@@ -101,7 +101,7 @@ func TestEngineMutations_HeaderlessPostLogsDeprecationWarning(t *testing.T) {
 	withHeaderRec := postEngineStartRunThroughRouter(
 		t,
 		router,
-		apiKey,
+		projectName,
 		"sunset-no-warning-instance-"+uuid.NewString(),
 		"sunset-no-warning-request-"+uuid.NewString(),
 		true,
@@ -118,18 +118,15 @@ func TestEngineMutations_HeaderlessPostLogsDeprecationWarning(t *testing.T) {
 func TestEngineRoutes_AvailabilityFlagStillGates(t *testing.T) {
 	ctx := context.Background()
 	platformStore := store.New(testutil.TestDB(t))
-	apiKey := "engine-sunset-disabled-" + uuid.NewString()
-	_, err := platformStore.Queries().CreateProject(ctx, platformdb.CreateProjectParams{
-		Name:       "engine-sunset-disabled-" + uuid.NewString()[:8],
-		ApiKeyHash: hashTestAPIKey(apiKey),
-	})
+	projectName := "engine-sunset-disabled-" + uuid.NewString()[:8]
+	_, err := platformStore.CreateProject(ctx, projectName)
 	require.NoError(t, err)
 
 	server := NewServer(platformStore, nil)
-	router := newAuthenticatedRouter(t, server, platformStore)
+	router := newProjectRouter(server, platformStore)
 
 	getReq := httptest.NewRequest(http.MethodGet, "/v1/engine/runs/"+uuid.NewString(), nil)
-	getReq.Header.Set("X-API-Key", apiKey)
+	getReq.Header.Set(middleware.ProjectHeader, projectName)
 	getRec := httptest.NewRecorder()
 	router.ServeHTTP(getRec, getReq)
 	require.Equal(t, http.StatusNotFound, getRec.Code)
@@ -137,7 +134,7 @@ func TestEngineRoutes_AvailabilityFlagStillGates(t *testing.T) {
 	postRec := postEngineStartRunThroughRouter(
 		t,
 		router,
-		apiKey,
+		projectName,
 		"sunset-disabled-instance-"+uuid.NewString(),
 		"sunset-disabled-request-"+uuid.NewString(),
 		false,
@@ -200,11 +197,8 @@ func setupEnginePreviewSunsetRouter(t *testing.T) (http.Handler, string) {
 	platformStore := store.New(pool)
 	engineQueries := enginedb.New(pool)
 
-	apiKey := "engine-sunset-" + uuid.NewString()
-	_, err := platformStore.Queries().CreateProject(ctx, platformdb.CreateProjectParams{
-		Name:       "engine-sunset-" + uuid.NewString()[:8],
-		ApiKeyHash: hashTestAPIKey(apiKey),
-	})
+	projectName := "engine-sunset-" + uuid.NewString()[:8]
+	_, err := platformStore.CreateProject(ctx, projectName)
 	require.NoError(t, err)
 	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
 
@@ -212,13 +206,13 @@ func setupEnginePreviewSunsetRouter(t *testing.T) (http.Handler, string) {
 	server.engineControl = newEngineControlService(platformStore)
 	server.enginePublicAPIEnabled = true
 
-	return newAuthenticatedRouter(t, server, platformStore), apiKey
+	return newProjectRouter(server, platformStore), projectName
 }
 
 func postEngineStartRunThroughRouter(
 	t *testing.T,
 	router http.Handler,
-	apiKey, instanceKey, requestKey string,
+	projectName, instanceKey, requestKey string,
 	withPreviewHeader bool,
 ) *httptest.ResponseRecorder {
 	t.Helper()
@@ -233,7 +227,7 @@ func postEngineStartRunThroughRouter(
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-API-Key", apiKey)
+	req.Header.Set(middleware.ProjectHeader, projectName)
 	if withPreviewHeader {
 		req.Header.Set(enginePreviewHeader, "1")
 	}

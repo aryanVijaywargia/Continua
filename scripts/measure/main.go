@@ -30,8 +30,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/continua-ai/continua/internal/api/middleware"
 )
 
 const (
@@ -43,7 +41,6 @@ const (
 	ingestBatches = 250
 	spansPerBatch = 20
 	ingestClients = 4
-	apiKey        = "pk_measure"
 )
 
 var client = &http.Client{Timeout: 10 * time.Second}
@@ -105,9 +102,6 @@ func run(ctx context.Context) error {
 	migrate.Env = env
 	if out, err := migrate.CombinedOutput(); err != nil {
 		return fmt.Errorf("migrate: %w\n%s", err, out)
-	}
-	if err := createProject(ctx, dbURL.String()); err != nil {
-		return err
 	}
 
 	startups := make([]time.Duration, 0, startupRuns)
@@ -174,18 +168,6 @@ func run(ctx context.Context) error {
 	fmt.Printf("| Idle SQL transactions | %.1f per second |\n", float64(txAfter-txBefore)/idleWindow.Seconds())
 	fmt.Printf("| Ingest %d spans (%d batches, %d clients, sync) | %.2f s, %.0f spans/s |\n", spans, ingestBatches, ingestClients, ingestTime.Seconds(), float64(spans)/ingestTime.Seconds())
 	fmt.Printf("| Peak RSS (whole run, includes ingest) | %.1f MB |\n", megabytes(peakRSS(state)))
-	return nil
-}
-
-func createProject(ctx context.Context, dbURL string) error {
-	conn, err := pgx.Connect(ctx, dbURL)
-	if err != nil {
-		return fmt.Errorf("connect to measure database: %w", err)
-	}
-	defer conn.Close(ctx)
-	if _, err := conn.Exec(ctx, "INSERT INTO projects (name, api_key_hash) VALUES ('measure', $1)", middleware.HashAPIKey(apiKey)); err != nil {
-		return fmt.Errorf("create project: %w", err)
-	}
 	return nil
 }
 
@@ -304,7 +286,6 @@ func post(ctx context.Context, baseURL string, body []byte) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-API-Key", apiKey)
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("ingest: %w", err)

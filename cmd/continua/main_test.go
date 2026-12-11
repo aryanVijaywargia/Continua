@@ -30,9 +30,9 @@ func TestRunMigrationsDownRejectsTerminatedTracesWithIdentifiers(t *testing.T) {
 	t.Setenv("DATABASE_URL", db.databaseURL)
 
 	_, err := db.pool.Exec(context.Background(), `
-		INSERT INTO projects (id, name, api_key_hash)
-		VALUES ($1, $2, $3)
-	`, defaultPlatformProjectID, "rollback guard test", "test-api-key-hash")
+		INSERT INTO projects (id, name)
+		VALUES ($1, $2)
+	`, defaultPlatformProjectID, "rollback guard test")
 	if err != nil {
 		t.Fatalf("insert project: %v", err)
 	}
@@ -140,6 +140,67 @@ func TestMigrations24And25RepairTraceTotalsLeftToTheRollupWorker(t *testing.T) {
 	assert.Zero(t, jobs)
 }
 
+// 000026 drops the API key column and makes project names unique. Duplicate names
+// from before stay: the oldest project keeps the name and each later one gets its
+// id as a suffix (#438).
+func TestMigration26DropsAPIKeysAndMakesProjectNamesUnique(t *testing.T) {
+	db := newIsolatedPlatformTestDatabase(t)
+	t.Setenv("DATABASE_URL", db.databaseURL)
+	ctx := context.Background()
+	require.NoError(t, runMigrationsDown(1))
+
+	oldest, newer, other := uuid.New(), uuid.New(), uuid.New()
+	_, err := db.pool.Exec(ctx, `
+		INSERT INTO projects (id, name, api_key_hash, created_at) VALUES
+		    ($1, 'agent', 'hash-1', '2026-01-01Z'),
+		    ($2, 'agent', 'hash-2', '2026-01-02Z'),
+		    ($3, 'other', 'hash-3', '2026-01-03Z')
+	`, oldest, newer, other)
+	require.NoError(t, err)
+	_, err = db.pool.Exec(ctx, `INSERT INTO traces (project_id, trace_id, status) VALUES ($1, 'kept', 'ok')`, newer)
+	require.NoError(t, err)
+
+	require.NoError(t, runMigrationsUp())
+
+	names := make(map[uuid.UUID]string)
+	rows, err := db.pool.Query(ctx, "SELECT id, name FROM projects")
+	require.NoError(t, err)
+	for rows.Next() {
+		var id uuid.UUID
+		var name string
+		require.NoError(t, rows.Scan(&id, &name))
+		names[id] = name
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, map[uuid.UUID]string{oldest: "agent", newer: "agent (" + newer.String() + ")", other: "other"}, names)
+	var traces int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT COUNT(*) FROM traces WHERE project_id = $1", newer).Scan(&traces))
+	assert.Equal(t, 1, traces, "the renamed project keeps its data")
+	assert.False(t, projectsColumnExists(t, db.pool, "api_key_hash"))
+	_, err = db.pool.Exec(ctx, "INSERT INTO projects (name) VALUES ('other')")
+	require.ErrorContains(t, err, "idx_projects_name")
+
+	require.NoError(t, runMigrationsDown(1))
+	assert.True(t, projectsColumnExists(t, db.pool, "api_key_hash"))
+	var missingHashes int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT COUNT(*) FROM projects WHERE api_key_hash IS NULL").Scan(&missingHashes))
+	assert.Zero(t, missingHashes)
+	_, err = db.pool.Exec(ctx, "INSERT INTO projects (name, api_key_hash) VALUES ('other', 'hash-4')")
+	require.NoError(t, err, "the down migration drops the unique name index")
+}
+
+func projectsColumnExists(t *testing.T, pool *pgxpool.Pool, column string) bool {
+	t.Helper()
+	var exists bool
+	require.NoError(t, pool.QueryRow(context.Background(), `
+		SELECT EXISTS (
+		    SELECT 1 FROM information_schema.columns
+		    WHERE table_schema = current_schema() AND table_name = 'projects' AND column_name = $1
+		)
+	`, column).Scan(&exists))
+	return exists
+}
+
 func TestNewServerApp_RejectsInvalidRetentionConfiguration(t *testing.T) {
 	testCases := []struct {
 		name    string
@@ -167,6 +228,11 @@ func TestNewServerApp_RejectsInvalidRetentionConfiguration(t *testing.T) {
 				"ENGINE_PROJECTION_RETENTION_AFTER": "not-a-duration",
 			},
 			wantErr: "ENGINE_PROJECTION_RETENTION_AFTER must be a valid duration",
+		},
+		{
+			name:    "non-loopback bind without a token",
+			env:     map[string]string{"HOST": "0.0.0.0"},
+			wantErr: "HOST=0.0.0.0 is not a loopback address: set CONTINUA_AUTH_TOKEN",
 		},
 	}
 
@@ -203,18 +269,40 @@ func TestServeMigratesAnEmptyDatabase(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 
-	// Local single-user mode reads one selected project.
-	projectQuery := "?project_id=" + defaultPlatformProjectID.String()
-	assert.Equal(t, http.StatusOK, serveLoopbackRequest(handler, "/api/traces"+projectQuery).Code)
+	var defaultProjects int
+	require.NoError(t, pool.QueryRow(ctx, "SELECT COUNT(*) FROM projects WHERE name = 'default'").Scan(&defaultProjects))
+	assert.Equal(t, 1, defaultProjects, "the first start must create the default project")
+
+	assert.Equal(t, http.StatusOK, serveLoopbackRequest(handler, "/api/traces", "").Code)
 	assert.False(t, engineSchemaExists(t, pool), "serve must not create the engine schema before the engine is used")
 
-	assert.Equal(t, http.StatusOK, serveLoopbackRequest(handler, "/v1/engine/health"+projectQuery).Code)
+	assert.Equal(t, http.StatusOK, serveLoopbackRequest(handler, "/v1/engine/health", "").Code)
 	assert.True(t, engineSchemaExists(t, pool), "the first /v1/engine request must create the engine schema")
 
 	restart := newServerApp()
 	require.NoError(t, restart.Err(), "a restart on a current database must start")
 	require.NoError(t, restart.Start(ctx))
 	require.NoError(t, restart.Stop(ctx))
+	require.NoError(t, pool.QueryRow(ctx, "SELECT COUNT(*) FROM projects WHERE name = 'default'").Scan(&defaultProjects))
+	assert.Equal(t, 1, defaultProjects, "a restart must keep the one default project")
+}
+
+// With CONTINUA_AUTH_TOKEN set, serve may bind a non-loopback address, and every
+// request but the health probe needs the token (#282).
+func TestServeWithTokenRequiresBearer(t *testing.T) {
+	db := newIsolatedPlatformTestDatabase(t)
+	setServeTestEnv(t, db.databaseURL)
+	t.Setenv("HOST", "0.0.0.0")
+	t.Setenv("CONTINUA_AUTH_TOKEN", "serve-token")
+
+	var handler http.Handler
+	app := newServerApp(fx.Populate(&handler))
+	require.NoError(t, app.Err())
+
+	assert.Equal(t, http.StatusOK, serveLoopbackRequest(handler, "/api/health", "").Code)
+	assert.Equal(t, http.StatusUnauthorized, serveLoopbackRequest(handler, "/api/traces", "").Code)
+	assert.Equal(t, http.StatusUnauthorized, serveLoopbackRequest(handler, "/api/traces", "wrong-token").Code)
+	assert.Equal(t, http.StatusOK, serveLoopbackRequest(handler, "/api/traces", "serve-token").Code)
 }
 
 // Two servers that start together on one empty database must leave one clean
@@ -330,20 +418,24 @@ func captureStderr(t *testing.T, fn func()) string {
 }
 
 // setServeTestEnv points serve at databaseURL on a free loopback port, with the
-// engine API on and credential-free loopback access.
+// engine API on.
 func setServeTestEnv(t *testing.T, databaseURL string) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", databaseURL)
 	t.Setenv("HOST", "127.0.0.1")
 	t.Setenv("PORT", "0")
-	t.Setenv("LOCAL_SINGLE_USER_MODE", "true")
+	t.Setenv("CONTINUA_AUTH_TOKEN", "")
 	t.Setenv("ENGINE_PUBLIC_API_ENABLED", "true")
 }
 
-func serveLoopbackRequest(handler http.Handler, target string) *httptest.ResponseRecorder {
+// serveLoopbackRequest sends a GET to target with Host 127.0.0.1, and with the
+// bearer token when token is not empty.
+func serveLoopbackRequest(handler http.Handler, target, token string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, target, http.NoBody)
-	req.RemoteAddr = "127.0.0.1:54321"
 	req.Host = "127.0.0.1"
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	return rec

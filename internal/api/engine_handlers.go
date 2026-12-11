@@ -5,12 +5,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
-	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/enginecontrol"
-	"github.com/continua-ai/continua/internal/store"
 )
 
 const (
@@ -18,30 +15,8 @@ const (
 	maxEngineProjectionBackfillLimit     = 100
 )
 
-func (s *Server) engineRunProjectIDForControl(
-	w http.ResponseWriter,
-	r *http.Request,
-	scope store.Scope,
-	runID openapi_types.UUID,
-) (openapi_types.UUID, bool) {
-	if projectID, bound := scope.ProjectID(); bound {
-		return projectID, true
-	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
-		return uuid.Nil, false
-	}
-
-	run, err := s.engineControl.getRunForScope(r.Context(), scope, runID)
-	if err != nil {
-		writeEngineError(w, err, "Failed to resolve engine run")
-		return uuid.Nil, false
-	}
-	return run.ProjectID, true
-}
-
 func (s *Server) GetEngineInstance(w http.ResponseWriter, r *http.Request, instanceKey string) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	scope, ok := scopeFromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -60,7 +35,7 @@ func (s *Server) GetEngineInstance(w http.ResponseWriter, r *http.Request, insta
 }
 
 func (s *Server) ListEngineDefinitions(w http.ResponseWriter, r *http.Request) {
-	if _, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded); !ok {
+	if _, ok := scopeFromRequest(w, r); !ok {
 		return
 	}
 	if s.engineControl == nil {
@@ -112,7 +87,7 @@ func (s *Server) StartEngineRun(w http.ResponseWriter, r *http.Request, _ StartE
 }
 
 func (s *Server) GetEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	scope, ok := scopeFromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -131,16 +106,12 @@ func (s *Server) GetEngineRun(w http.ResponseWriter, r *http.Request, runID open
 }
 
 func (s *Server) CancelEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ CancelEngineRunParams) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	projectID, ok := projectIDOrUnauthorized(w, r)
 	if !ok {
 		return
 	}
 	if s.engineControl == nil {
 		http.NotFound(w, r)
-		return
-	}
-	projectID, ok := s.engineRunProjectIDForControl(w, r, scope, runID)
-	if !ok {
 		return
 	}
 
@@ -154,16 +125,12 @@ func (s *Server) CancelEngineRun(w http.ResponseWriter, r *http.Request, runID o
 }
 
 func (s *Server) TerminateEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ TerminateEngineRunParams) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	projectID, ok := projectIDOrUnauthorized(w, r)
 	if !ok {
 		return
 	}
 	if s.engineControl == nil {
 		http.NotFound(w, r)
-		return
-	}
-	projectID, ok := s.engineRunProjectIDForControl(w, r, scope, runID)
-	if !ok {
 		return
 	}
 
@@ -177,16 +144,12 @@ func (s *Server) TerminateEngineRun(w http.ResponseWriter, r *http.Request, runI
 }
 
 func (s *Server) SuspendEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ SuspendEngineRunParams) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	projectID, ok := projectIDOrUnauthorized(w, r)
 	if !ok {
 		return
 	}
 	if s.engineControl == nil {
 		http.NotFound(w, r)
-		return
-	}
-	projectID, ok := s.engineRunProjectIDForControl(w, r, scope, runID)
-	if !ok {
 		return
 	}
 
@@ -200,16 +163,12 @@ func (s *Server) SuspendEngineRun(w http.ResponseWriter, r *http.Request, runID 
 }
 
 func (s *Server) ResumeEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ ResumeEngineRunParams) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	projectID, ok := projectIDOrUnauthorized(w, r)
 	if !ok {
 		return
 	}
 	if s.engineControl == nil {
 		http.NotFound(w, r)
-		return
-	}
-	projectID, ok := s.engineRunProjectIDForControl(w, r, scope, runID)
-	if !ok {
 		return
 	}
 
@@ -223,7 +182,7 @@ func (s *Server) ResumeEngineRun(w http.ResponseWriter, r *http.Request, runID o
 }
 
 func (s *Server) GetEngineRunHistory(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, params GetEngineRunHistoryParams) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	scope, ok := scopeFromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -251,7 +210,7 @@ func (s *Server) GetEngineRunHistory(w http.ResponseWriter, r *http.Request, run
 }
 
 func (s *Server) GetEngineRunResult(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	scope, ok := scopeFromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -270,16 +229,12 @@ func (s *Server) GetEngineRunResult(w http.ResponseWriter, r *http.Request, runI
 }
 
 func (s *Server) PurgeEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ PurgeEngineRunParams) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	projectID, ok := projectIDOrUnauthorized(w, r)
 	if !ok {
 		return
 	}
 	if s.engineSharedControl == nil {
 		http.NotFound(w, r)
-		return
-	}
-	projectID, ok := s.engineRunProjectIDForControl(w, r, scope, runID)
-	if !ok {
 		return
 	}
 
@@ -298,16 +253,12 @@ func (s *Server) PurgeEngineRun(w http.ResponseWriter, r *http.Request, runID op
 }
 
 func (s *Server) RepairEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ RepairEngineRunParams) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	projectID, ok := projectIDOrUnauthorized(w, r)
 	if !ok {
 		return
 	}
 	if s.engineSharedControl == nil {
 		http.NotFound(w, r)
-		return
-	}
-	projectID, ok := s.engineRunProjectIDForControl(w, r, scope, runID)
-	if !ok {
 		return
 	}
 
@@ -340,10 +291,6 @@ func (s *Server) BackfillEngineProjections(w http.ResponseWriter, r *http.Reques
 		writeEngineError(w, err, "Invalid engine projection backfill request")
 		return
 	}
-	if mode, ok := middleware.GetAuthMode(r.Context()); ok && mode == middleware.AuthModePublicDemo && !backfillReq.DryRun {
-		writeError(w, http.StatusForbidden, "public_demo_read_only", "Public demo projection repair only allows dry runs")
-		return
-	}
 
 	result, err := s.engineSharedControl.BackfillProjections(r.Context(), projectID, &backfillReq)
 	if err != nil {
@@ -355,7 +302,7 @@ func (s *Server) BackfillEngineProjections(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) GetEngineRunPendingWork(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	scope, ok := scopeFromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -374,16 +321,12 @@ func (s *Server) GetEngineRunPendingWork(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) SignalEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ SignalEngineRunParams) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	projectID, ok := projectIDOrUnauthorized(w, r)
 	if !ok {
 		return
 	}
 	if s.engineControl == nil {
 		http.NotFound(w, r)
-		return
-	}
-	projectID, ok := s.engineRunProjectIDForControl(w, r, scope, runID)
-	if !ok {
 		return
 	}
 

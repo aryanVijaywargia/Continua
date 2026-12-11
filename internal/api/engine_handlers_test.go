@@ -3,8 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -124,71 +122,41 @@ func TestEnginePreviewHeaderMiddleware(t *testing.T) {
 	})
 }
 
-func TestNewRouter_DisabledEngineRoutesReturn404BeforeAuth(t *testing.T) {
-	ctx := context.Background()
+// A disabled engine API answers 404 before the project is resolved, so no
+// project selection reaches a handler or creates a project.
+func TestNewRouter_DisabledEngineRoutesReturn404BeforeProjectResolution(t *testing.T) {
 	platformStore := store.New(testutil.TestDB(t))
 	server := NewServer(platformStore, nil)
-
-	apiKey := "engine-router-" + uuid.NewString()
-	project, err := platformStore.Queries().CreateProject(ctx, platformdb.CreateProjectParams{
-		Name:       "router-test-" + uuid.NewString()[:8],
-		ApiKeyHash: hashTestAPIKey(apiKey),
-	})
-	require.NoError(t, err)
-	require.NotEqual(t, uuid.Nil, project.ID)
-
-	handler := newAuthenticatedRouter(t, server, platformStore)
+	handler := newProjectRouter(server, platformStore)
 	runID := uuid.NewString()
+	newName := "disabled-engine-" + uuid.NewString()[:8]
 
 	testCases := []struct {
-		name    string
-		header  string
-		value   string
-		want    int
-		message string
+		name   string
+		query  string
+		header string
 	}{
-		{name: "missing api key", want: http.StatusNotFound},
-		{name: "invalid api key", header: "X-API-Key", value: "invalid-key", want: http.StatusNotFound},
-		{name: "valid api key", header: "X-API-Key", value: apiKey, want: http.StatusNotFound},
+		{name: "default project"},
+		{name: "unknown project_id", query: "?project_id=" + uuid.NewString()},
+		{name: "malformed project_id", query: "?project_id=not-a-uuid"},
+		{name: "new project name", header: newName},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/v1/engine/runs/"+runID, nil)
+			req := httptest.NewRequest(http.MethodGet, "/v1/engine/runs/"+runID+tc.query, nil)
 			if tc.header != "" {
-				req.Header.Set(tc.header, tc.value)
+				req.Header.Set(middleware.ProjectHeader, tc.header)
 			}
 			rec := httptest.NewRecorder()
 
 			handler.ServeHTTP(rec, req)
 
-			require.Equal(t, tc.want, rec.Code)
+			require.Equal(t, http.StatusNotFound, rec.Code)
 		})
 	}
-}
-
-func TestNewRouter_EnabledEngineRoutesStillAuthenticate(t *testing.T) {
-	ctx := context.Background()
-	platformStore := store.New(testutil.TestDB(t))
-	server := NewServer(platformStore, nil)
-	server.enginePublicAPIEnabled = true
-
-	apiKey := "engine-router-enabled-" + uuid.NewString()
-	_, err := platformStore.Queries().CreateProject(ctx, platformdb.CreateProjectParams{
-		Name:       "router-enabled-" + uuid.NewString()[:8],
-		ApiKeyHash: hashTestAPIKey(apiKey),
-	})
-	require.NoError(t, err)
-
-	handler := newAuthenticatedRouter(t, server, platformStore)
-	req := httptest.NewRequest(http.MethodGet, "/v1/engine/runs/"+uuid.NewString(), nil)
-	req.Header.Set("X-API-Key", "invalid-key")
-	rec := httptest.NewRecorder()
-
-	handler.ServeHTTP(rec, req)
-
-	require.Equal(t, http.StatusUnauthorized, rec.Code)
-	assert.Equal(t, "invalid_api_key", decodeJSONBody[map[string]string](t, rec)["code"])
+	_, err := platformStore.Queries().GetProjectByName(context.Background(), newName)
+	require.ErrorIs(t, err, pgx.ErrNoRows, "a disabled route must not create the named project")
 }
 
 func TestStartEngineRun_CreatesProjectedShellAndReplaysDedupe(t *testing.T) {
@@ -571,37 +539,6 @@ func TestStartEngineRun_ProjectScopedDedupeDoesNotLeakAcrossProjects(t *testing.
 	assert.NotEqual(t, instanceA.ID, instanceB.ID)
 }
 
-func TestGetEngineInstance_OperatorProjectIDSelectsAmbiguousKey(t *testing.T) {
-	ctx, platformStore, engineQueries, server, projectAID := setupEngineHandlerTest(t)
-	projectBID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
-	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
-
-	req := EngineStartRunRequest{
-		DefinitionName:    "checkout",
-		DefinitionVersion: "v1",
-		InstanceKey:       "shared-operator-instance",
-		RequestKey:        "shared-operator-request",
-	}
-
-	_ = decodeJSONBody[EngineStartRunResponse](t, invokeStartEngineRun(t, server, projectAID, req))
-	startB := decodeJSONBody[EngineStartRunResponse](t, invokeStartEngineRun(t, server, projectBID, req))
-
-	ambiguousRec := invokeGetEngineInstanceAsOperator(t, server, req.InstanceKey, nil)
-	require.Equal(t, http.StatusBadRequest, ambiguousRec.Code)
-	assert.Equal(t, "ambiguous_instance_key", decodeJSONBody[Error](t, ambiguousRec).Code)
-
-	selectedRec := invokeGetEngineInstanceAsOperator(t, server, req.InstanceKey, &projectBID)
-	require.Equal(t, http.StatusOK, selectedRec.Code)
-	selectedResp := decodeJSONBody[EngineInstanceResponse](t, selectedRec)
-	assert.Equal(t, startB.RunId, selectedResp.CurrentRun.RunId)
-
-	_, err := engineQueries.GetInstanceByProjectAndKey(ctx, enginedb.GetInstanceByProjectAndKeyParams{
-		ProjectID:   projectBID,
-		InstanceKey: req.InstanceKey,
-	})
-	require.NoError(t, err)
-}
-
 func TestEngineHandlers_ReadSignalCancelAndTraceSurfaces(t *testing.T) {
 	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
 	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
@@ -735,25 +672,6 @@ func TestEngineHandlers_ReadSignalCancelAndTraceSurfaces(t *testing.T) {
 	terminalSignalRec := invokeSignalEngineRun(t, server, projectID, runID, EngineSignalRunRequest{SignalName: "ignored"})
 	require.Equal(t, http.StatusConflict, terminalSignalRec.Code)
 	assert.Equal(t, "run_terminal", decodeJSONBody[Error](t, terminalSignalRec).Code)
-}
-
-func TestGetEngineRun_OperatorDoesNotRequireProjectID(t *testing.T) {
-	ctx, _, engineQueries, server, projectID := setupEngineHandlerTest(t)
-	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
-
-	start := decodeJSONBody[EngineStartRunResponse](t, invokeStartEngineRun(t, server, projectID, EngineStartRunRequest{
-		DefinitionName:    "checkout",
-		DefinitionVersion: "v1",
-		InstanceKey:       "instance-operator-run",
-		RequestKey:        "req-operator-run",
-	}))
-
-	rec := invokeGetEngineRunAsOperator(t, server, start.RunId)
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	resp := decodeJSONBody[EngineRunResponse](t, rec)
-	assert.Equal(t, start.RunId, resp.RunId)
-	assert.Equal(t, "instance-operator-run", resp.InstanceKey)
 }
 
 func TestEngineHandlers_ExposeContinuationChainAcrossReadSurfaces(t *testing.T) {
@@ -1378,11 +1296,8 @@ func TestTerminateEngineRun_RouterAcceptsHeaderlessAndEnforcesAvailability(t *te
 	platformStore := store.New(testutil.TestDB(t))
 	engineQueries := enginedb.New(platformStore.Pool())
 
-	apiKey := "engine-terminate-" + uuid.NewString()
-	project, err := platformStore.Queries().CreateProject(ctx, platformdb.CreateProjectParams{
-		Name:       "terminate-router-" + uuid.NewString()[:8],
-		ApiKeyHash: hashTestAPIKey(apiKey),
-	})
+	projectName := "engine-terminate-" + uuid.NewString()[:8]
+	project, err := platformStore.CreateProject(ctx, projectName)
 	require.NoError(t, err)
 	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
 
@@ -1397,9 +1312,9 @@ func TestTerminateEngineRun_RouterAcceptsHeaderlessAndEnforcesAvailability(t *te
 		RequestKey:        "terminate-router-request",
 	}))
 
-	router := newAuthenticatedRouter(t, server, platformStore)
+	router := newProjectRouter(server, platformStore)
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs/"+start.RunId.String()+"/terminate", nil)
-	req.Header.Set("X-API-Key", apiKey)
+	req.Header.Set(middleware.ProjectHeader, projectName)
 	rec := httptest.NewRecorder()
 
 	router.ServeHTTP(rec, req)
@@ -1407,10 +1322,10 @@ func TestTerminateEngineRun_RouterAcceptsHeaderlessAndEnforcesAvailability(t *te
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	server.enginePublicAPIEnabled = false
-	router = newAuthenticatedRouter(t, server, platformStore)
+	router = newProjectRouter(server, platformStore)
 
 	req = httptest.NewRequest(http.MethodPost, "/v1/engine/runs/"+start.RunId.String()+"/terminate", nil)
-	req.Header.Set("X-API-Key", apiKey)
+	req.Header.Set(middleware.ProjectHeader, projectName)
 	req.Header.Set(enginePreviewHeader, "1")
 	rec = httptest.NewRecorder()
 
@@ -1728,11 +1643,8 @@ func TestSuspendResumeEngineRun_RouterAcceptsHeaderlessAndEnforcesAvailability(t
 	platformStore := store.New(testutil.TestDB(t))
 	engineQueries := enginedb.New(platformStore.Pool())
 
-	apiKey := "engine-suspend-" + uuid.NewString()
-	project, err := platformStore.Queries().CreateProject(ctx, platformdb.CreateProjectParams{
-		Name:       "suspend-router-" + uuid.NewString()[:8],
-		ApiKeyHash: hashTestAPIKey(apiKey),
-	})
+	projectName := "engine-suspend-" + uuid.NewString()[:8]
+	project, err := platformStore.CreateProject(ctx, projectName)
 	require.NoError(t, err)
 	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
 
@@ -1747,17 +1659,17 @@ func TestSuspendResumeEngineRun_RouterAcceptsHeaderlessAndEnforcesAvailability(t
 		RequestKey:        "suspend-router-request",
 	}))
 
-	router := newAuthenticatedRouter(t, server, platformStore)
+	router := newProjectRouter(server, platformStore)
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs/"+start.RunId.String()+"/suspend", nil)
-	req.Header.Set("X-API-Key", apiKey)
+	req.Header.Set(middleware.ProjectHeader, projectName)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	server.enginePublicAPIEnabled = false
-	router = newAuthenticatedRouter(t, server, platformStore)
+	router = newProjectRouter(server, platformStore)
 	req = httptest.NewRequest(http.MethodPost, "/v1/engine/runs/"+start.RunId.String()+"/resume", nil)
-	req.Header.Set("X-API-Key", apiKey)
+	req.Header.Set(middleware.ProjectHeader, projectName)
 	req.Header.Set(enginePreviewHeader, "1")
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -2598,62 +2510,6 @@ func TestBackfillEngineProjections_DryRunReturnsWouldRepairWithoutMutation(t *te
 	assert.Equal(t, "summary_only", projectionState)
 }
 
-func TestBackfillEngineProjections_PublicDemoAllowsOnlyDryRun(t *testing.T) {
-	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
-	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
-
-	start := decodeJSONBody[EngineStartRunResponse](t, invokeStartEngineRun(t, server, projectID, EngineStartRunRequest{
-		DefinitionName:    "checkout",
-		DefinitionVersion: "v1",
-		InstanceKey:       "instance-backfill-public-demo",
-		RequestKey:        "req-backfill-public-demo",
-	}))
-
-	trace, err := platformStore.Queries().GetTraceByExternalID(ctx, platformdb.GetTraceByExternalIDParams{
-		ProjectID: projectID,
-		TraceID:   start.TraceId,
-	})
-	require.NoError(t, err)
-
-	latestHistoryID, err := engineQueries.GetLatestHistoryIDByRun(ctx, start.RunId)
-	require.NoError(t, err)
-	setEngineProjectionCheckpoint(t, ctx, platformStore, trace.ID, "summary_only", latestHistoryID, latestHistoryID-1)
-
-	dryRun := true
-	dryRunResp := decodeJSONBody[EngineProjectionBackfillResponse](t, invokeBackfillEngineProjectionsWithAuthMode(
-		t,
-		server,
-		projectID,
-		middleware.AuthModePublicDemo,
-		&EngineProjectionBackfillRequest{DryRun: &dryRun},
-	))
-	assert.True(t, dryRunResp.DryRun)
-	assert.Equal(t, 1, dryRunResp.EligibleCount)
-	require.Len(t, dryRunResp.Results, 1)
-	assert.Equal(t, EngineProjectionBackfillActionWouldRepair, dryRunResp.Results[0].Action)
-
-	apply := false
-	applyRec := invokeBackfillEngineProjectionsWithAuthMode(
-		t,
-		server,
-		projectID,
-		middleware.AuthModePublicDemo,
-		&EngineProjectionBackfillRequest{DryRun: &apply},
-	)
-	require.Equal(t, http.StatusForbidden, applyRec.Code)
-	applyResp := decodeJSONBody[Error](t, applyRec)
-	assert.Equal(t, "public_demo_read_only", applyResp.Code)
-
-	var projectionState string
-	err = platformStore.Pool().QueryRow(ctx, `
-		SELECT engine_projection_state
-		FROM traces
-		WHERE id = $1
-	`, trace.ID).Scan(&projectionState)
-	require.NoError(t, err)
-	assert.Equal(t, "summary_only", projectionState)
-}
-
 func TestBackfillEngineProjections_ApplyRequestsRepairAndFlipsState(t *testing.T) {
 	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
 	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
@@ -3110,11 +2966,8 @@ func TestGetEngineRunPendingWork_ReturnsPureSignalWaitWithoutPreviewHeader(t *te
 	assert.EqualValues(t, 0, resp.PendingActivityTasks)
 	assert.EqualValues(t, 0, resp.PendingInboxItems)
 
-	apiKey := "engine-pending-work-" + uuid.NewString()
-	project, err := platformStore.Queries().CreateProject(ctx, platformdb.CreateProjectParams{
-		Name:       "pending-router-" + uuid.NewString()[:8],
-		ApiKeyHash: hashTestAPIKey(apiKey),
-	})
+	projectName := "engine-pending-work-" + uuid.NewString()[:8]
+	project, err := platformStore.CreateProject(ctx, projectName)
 	require.NoError(t, err)
 	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
 
@@ -3128,9 +2981,9 @@ func TestGetEngineRunPendingWork_ReturnsPureSignalWaitWithoutPreviewHeader(t *te
 		RequestKey:        "pending-router-request",
 	}))
 
-	router := newAuthenticatedRouter(t, routerServer, platformStore)
+	router := newProjectRouter(routerServer, platformStore)
 	req := httptest.NewRequest(http.MethodGet, "/v1/engine/runs/"+routerStart.RunId.String()+"/pending-work", nil)
-	req.Header.Set("X-API-Key", apiKey)
+	req.Header.Set(middleware.ProjectHeader, projectName)
 	recorder := httptest.NewRecorder()
 
 	router.ServeHTTP(recorder, req)
@@ -3629,28 +3482,6 @@ func invokeGetEngineInstance(t *testing.T, server *Server, projectID uuid.UUID, 
 	return rec
 }
 
-func invokeGetEngineInstanceAsOperator(
-	t *testing.T,
-	server *Server,
-	instanceKey string,
-	projectID *uuid.UUID,
-) *httptest.ResponseRecorder {
-	t.Helper()
-
-	target := "/v1/engine/instances/" + instanceKey
-	if projectID != nil {
-		target += "?project_id=" + projectID.String()
-	}
-	req := httptest.NewRequest(http.MethodGet, target, nil)
-	reqCtx := context.WithValue(req.Context(), middleware.AuthModeKey, middleware.AuthModeOperator)
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorEmailKey, "operator@example.com")
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorSubjectKey, "google-oauth2|operator")
-	rec := httptest.NewRecorder()
-
-	server.GetEngineInstance(rec, req.WithContext(reqCtx), instanceKey)
-	return rec
-}
-
 func invokeGetEngineRun(t *testing.T, server *Server, projectID, runID uuid.UUID) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -3659,19 +3490,6 @@ func invokeGetEngineRun(t *testing.T, server *Server, projectID, runID uuid.UUID
 	rec := httptest.NewRecorder()
 
 	server.GetEngineRun(rec, req, runID)
-	return rec
-}
-
-func invokeGetEngineRunAsOperator(t *testing.T, server *Server, runID uuid.UUID) *httptest.ResponseRecorder {
-	t.Helper()
-
-	req := httptest.NewRequest(http.MethodGet, "/v1/engine/runs/"+runID.String(), nil)
-	reqCtx := context.WithValue(req.Context(), middleware.AuthModeKey, middleware.AuthModeOperator)
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorEmailKey, "operator@example.com")
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorSubjectKey, "google-oauth2|operator")
-	rec := httptest.NewRecorder()
-
-	server.GetEngineRun(rec, req.WithContext(reqCtx), runID)
 	return rec
 }
 
@@ -3742,18 +3560,6 @@ func invokeBackfillEngineProjections(
 ) *httptest.ResponseRecorder {
 	t.Helper()
 
-	return invokeBackfillEngineProjectionsWithAuthMode(t, server, projectID, "", reqBody)
-}
-
-func invokeBackfillEngineProjectionsWithAuthMode(
-	t *testing.T,
-	server *Server,
-	projectID uuid.UUID,
-	authMode middleware.AuthMode,
-	reqBody *EngineProjectionBackfillRequest,
-) *httptest.ResponseRecorder {
-	t.Helper()
-
 	var body *bytes.Reader
 	if reqBody != nil {
 		payload, err := json.Marshal(reqBody)
@@ -3766,9 +3572,6 @@ func invokeBackfillEngineProjectionsWithAuthMode(
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/projections/backfill", body)
 	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
-	if authMode != "" {
-		req = req.WithContext(context.WithValue(req.Context(), middleware.AuthModeKey, authMode))
-	}
 	rec := httptest.NewRecorder()
 
 	server.BackfillEngineProjections(rec, req, BackfillEngineProjectionsParams{})
@@ -4694,9 +4497,4 @@ func apiTestRepoRoot(t *testing.T) string {
 		}
 		dir = parent
 	}
-}
-
-func hashTestAPIKey(apiKey string) string {
-	hash := sha256.Sum256([]byte(apiKey))
-	return hex.EncodeToString(hash[:])
 }

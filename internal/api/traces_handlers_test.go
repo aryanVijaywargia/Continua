@@ -14,7 +14,6 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 )
@@ -738,72 +737,6 @@ func TestSpanPayloads_ListOmitsThemAndPayloadEndpointReturnsThem(t *testing.T) {
 	}
 }
 
-// Issue #317: the public demo reads span payloads without credentials, but only from the demo project.
-func TestGetSpanPayload_PublicDemoRouterServesOnlyDemoProject(t *testing.T) {
-	ctx := context.Background()
-	s := store.New(testutil.TestDB(t))
-	q := s.Queries()
-
-	demoProjectID := testutil.CreateTestProject(t, ctx, q)
-	otherProjectID := testutil.CreateTestProject(t, ctx, q)
-	payloadPath := func(projectID uuid.UUID) string {
-		trace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
-			ProjectID: projectID,
-			TraceID:   "demo-payload-" + uuid.NewString(),
-			Status:    "completed",
-			StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 16, 0, 0, 0, time.UTC)),
-		})
-		span := upsertSpanRecord(ctx, t, q, platform.UpsertSpanParams{
-			ProjectID: projectID,
-			TraceID:   trace.ID,
-			SpanID:    "demo-span",
-			Name:      "Demo span",
-			Type:      "llm",
-			Status:    "completed",
-			Level:     "default",
-			StartTime: time.Date(2026, 3, 7, 16, 0, 1, 0, time.UTC),
-			Input:     []byte(`{"prompt":"secret"}`),
-			TotalCost: testutil.PgtypeNumericFromFloat64(0),
-		})
-		return "/api/traces/" + trace.ID.String() + "/spans/" + span.ID.String() + "/payload"
-	}
-	demoPath := payloadPath(demoProjectID)
-	otherPath := payloadPath(otherProjectID)
-
-	authenticator, err := middleware.NewAuthenticator(s, &config.Config{
-		PublicDemo: config.PublicDemoConfig{Enabled: true, ProjectID: demoProjectID},
-	})
-	require.NoError(t, err)
-	router := newTestRouter(NewServer(s, nil), authenticator)
-
-	tests := []struct {
-		name       string
-		target     string
-		wantStatus int
-	}{
-		{name: "span in the demo project", target: demoPath, wantStatus: http.StatusOK},
-		{name: "span in another project", target: otherPath, wantStatus: http.StatusNotFound},
-		{
-			name:       "project_id query cannot leave the demo project",
-			target:     otherPath + "?project_id=" + otherProjectID.String(),
-			wantStatus: http.StatusNotFound,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.target, nil))
-
-			require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
-			if tt.wantStatus == http.StatusOK {
-				assert.JSONEq(t, `{"input":{"prompt":"secret"}}`, rec.Body.String())
-			} else {
-				assert.NotContains(t, rec.Body.String(), "secret")
-			}
-		})
-	}
-}
-
 func TestListTraces_OmitsDetailFields(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
@@ -1115,11 +1048,11 @@ func TestGetTrace_ProjectScopingReturns404(t *testing.T) {
 	assert.Equal(t, "not_found", resp.Code)
 }
 
-func TestListTraces_OperatorSelectedProjectReturnsOnlyThatProject(t *testing.T) {
+func TestListTraces_SelectedProjectReturnsOnlyThatProject(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	s := store.New(pool)
-	server := NewServer(s, nil)
+	router := newProjectRouter(NewServer(s, nil), s)
 	q := s.Queries()
 
 	projectAID := testutil.CreateTestProject(t, ctx, q)
@@ -1127,26 +1060,21 @@ func TestListTraces_OperatorSelectedProjectReturnsOnlyThatProject(t *testing.T) 
 
 	traceA := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
 		ProjectID: projectAID,
-		TraceID:   "operator-project-a-trace",
-		Name:      testutil.StrPtr("Operator Project A Trace"),
+		TraceID:   "selected-project-a-trace",
+		Name:      testutil.StrPtr("Selected Project A Trace"),
 		Status:    "completed",
 		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 17, 0, 0, 0, time.UTC)),
 	})
 	_ = upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
 		ProjectID: projectBID,
-		TraceID:   "operator-project-b-trace",
-		Name:      testutil.StrPtr("Operator Project B Trace"),
+		TraceID:   "selected-project-b-trace",
+		Name:      testutil.StrPtr("Selected Project B Trace"),
 		Status:    "completed",
 		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 18, 0, 0, 0, time.UTC)),
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/traces?project_id="+projectAID.String(), nil)
-	reqCtx := context.WithValue(req.Context(), middleware.AuthModeKey, middleware.AuthModeOperator)
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorEmailKey, "operator@example.com")
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorSubjectKey, "google-oauth2|operator")
 	rec := httptest.NewRecorder()
-
-	server.ListTraces(rec, req.WithContext(reqCtx), ListTracesParams{})
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/traces?project_id="+projectAID.String(), nil))
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	resp := decodeJSONBody[TraceList](t, rec)
@@ -1155,164 +1083,11 @@ func TestListTraces_OperatorSelectedProjectReturnsOnlyThatProject(t *testing.T) 
 	assert.Equal(t, traceA.ID, resp.Traces[0].Id)
 }
 
-func TestListTraces_OperatorUnboundedListsAcrossProjects(t *testing.T) {
+func TestGetTrace_ProjectIDQueryParamSelectsDetailProject(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	s := store.New(pool)
-	server := NewServer(s, nil)
-	q := s.Queries()
-
-	projectAID := testutil.CreateTestProject(t, ctx, q)
-	projectBID := testutil.CreateTestProject(t, ctx, q)
-
-	traceA := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
-		ProjectID: projectAID,
-		TraceID:   testutil.UniqueID("operator-unbounded-a"),
-		Name:      testutil.StrPtr("Operator Unbounded Trace A"),
-		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)),
-	})
-	traceB := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
-		ProjectID: projectBID,
-		TraceID:   testutil.UniqueID("operator-unbounded-b"),
-		Name:      testutil.StrPtr("Operator Unbounded Trace B"),
-		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)),
-	})
-
-	// Shared test databases accumulate older rows that sort ahead of this
-	// run's rows, so page through the whole operator listing instead of
-	// assuming the seeded traces land on the first page.
-	var listedIDs []uuid.UUID
-	var total int
-	walkLimit := operatorListWalkPage
-	for offset := 0; ; offset += operatorListWalkPage {
-		req := httptest.NewRequest(http.MethodGet, "/api/traces", nil)
-		reqCtx := context.WithValue(req.Context(), middleware.AuthModeKey, middleware.AuthModeOperator)
-		reqCtx = context.WithValue(reqCtx, middleware.OperatorEmailKey, "operator@example.com")
-		reqCtx = context.WithValue(reqCtx, middleware.OperatorSubjectKey, "google-oauth2|operator")
-		rec := httptest.NewRecorder()
-
-		pageOffset := offset
-		server.ListTraces(rec, req.WithContext(reqCtx), ListTracesParams{Limit: &walkLimit, Offset: &pageOffset})
-		require.Equal(t, http.StatusOK, rec.Code)
-
-		resp := decodeJSONBody[TraceList](t, rec)
-		total = resp.Total
-		listedIDs = append(listedIDs, apiTraceIDs(resp.Traces)...)
-		if len(resp.Traces) < operatorListWalkPage {
-			break
-		}
-	}
-
-	assert.GreaterOrEqual(t, total, 2)
-	assert.Contains(t, listedIDs, traceA.ID)
-	assert.Contains(t, listedIDs, traceB.ID)
-}
-
-func TestListTraces_PublicDemoIgnoresProjectIDQueryParam(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	server := NewServer(s, nil)
-	q := s.Queries()
-
-	demoProjectID := testutil.CreateTestProject(t, ctx, q)
-	otherProjectID := testutil.CreateTestProject(t, ctx, q)
-
-	traceA := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
-		ProjectID: demoProjectID,
-		TraceID:   "demo-project-trace",
-		Name:      testutil.StrPtr("Demo Project Trace"),
-		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 17, 0, 0, 0, time.UTC)),
-	})
-	_ = upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
-		ProjectID: otherProjectID,
-		TraceID:   "other-project-trace",
-		Name:      testutil.StrPtr("Other Project Trace"),
-		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 18, 0, 0, 0, time.UTC)),
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/api/traces?project_id="+otherProjectID.String(), nil)
-	reqCtx := context.WithValue(req.Context(), middleware.ProjectIDKey, demoProjectID)
-	reqCtx = context.WithValue(reqCtx, middleware.AuthModeKey, middleware.AuthModePublicDemo)
-	rec := httptest.NewRecorder()
-
-	server.ListTraces(rec, req.WithContext(reqCtx), ListTracesParams{})
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	resp := decodeJSONBody[TraceList](t, rec)
-	assert.Equal(t, 1, resp.Total)
-	require.Len(t, resp.Traces, 1)
-	assert.Equal(t, traceA.ID, resp.Traces[0].Id)
-}
-
-func TestGetTrace_PublicDemoRejectsTraceOutsideDemoProject(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	server := NewServer(s, nil)
-	q := s.Queries()
-
-	demoProjectID := testutil.CreateTestProject(t, ctx, q)
-	otherProjectID := testutil.CreateTestProject(t, ctx, q)
-
-	trace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
-		ProjectID: otherProjectID,
-		TraceID:   "other-project-trace-detail",
-		Name:      testutil.StrPtr("Other Project Trace"),
-		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 18, 0, 0, 0, time.UTC)),
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/api/traces/"+trace.ID.String(), nil)
-	reqCtx := context.WithValue(req.Context(), middleware.ProjectIDKey, demoProjectID)
-	reqCtx = context.WithValue(reqCtx, middleware.AuthModeKey, middleware.AuthModePublicDemo)
-	rec := httptest.NewRecorder()
-
-	server.GetTrace(rec, req.WithContext(reqCtx), trace.ID, GetTraceParams{})
-	require.Equal(t, http.StatusNotFound, rec.Code)
-
-	resp := decodeJSONBody[Error](t, rec)
-	assert.Equal(t, "not_found", resp.Code)
-}
-
-func TestGetTrace_OperatorDoesNotRequireSelectedProjectID(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	server := NewServer(s, nil)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	trace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   "operator-unbounded-trace",
-		Name:      testutil.StrPtr("Operator Unbounded Trace"),
-		Status:    "running",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 18, 30, 0, 0, time.UTC)),
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/api/traces/"+trace.ID.String(), nil)
-	reqCtx := context.WithValue(req.Context(), middleware.AuthModeKey, middleware.AuthModeOperator)
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorEmailKey, "operator@example.com")
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorSubjectKey, "google-oauth2|operator")
-	rec := httptest.NewRecorder()
-
-	server.GetTrace(rec, req.WithContext(reqCtx), trace.ID, GetTraceParams{})
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	resp := decodeJSONBody[TraceDetail](t, rec)
-	assert.Equal(t, trace.ID, resp.Id)
-}
-
-func TestGetTrace_OperatorProjectIDQueryParamFiltersDetail(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	server := NewServer(s, nil)
+	router := newProjectRouter(NewServer(s, nil), s)
 	q := s.Queries()
 
 	projectAID := testutil.CreateTestProject(t, ctx, q)
@@ -1320,36 +1095,20 @@ func TestGetTrace_OperatorProjectIDQueryParamFiltersDetail(t *testing.T) {
 
 	trace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
 		ProjectID: projectBID,
-		TraceID:   "operator-scoped-trace-123",
-		Name:      testutil.StrPtr("Operator Scoped Trace"),
+		TraceID:   "selected-detail-trace-123",
+		Name:      testutil.StrPtr("Selected Detail Trace"),
 		Status:    "running",
 		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 18, 30, 0, 0, time.UTC)),
 	})
 
-	mismatchedReq := httptest.NewRequest(
-		http.MethodGet,
-		"/api/traces/"+trace.ID.String()+"?project_id="+projectAID.String(),
-		nil,
-	)
-	mismatchedReqCtx := context.WithValue(mismatchedReq.Context(), middleware.AuthModeKey, middleware.AuthModeOperator)
-	mismatchedReqCtx = context.WithValue(mismatchedReqCtx, middleware.OperatorEmailKey, "operator@example.com")
-	mismatchedReqCtx = context.WithValue(mismatchedReqCtx, middleware.OperatorSubjectKey, "google-oauth2|operator")
 	mismatchedRec := httptest.NewRecorder()
-
-	server.GetTrace(mismatchedRec, mismatchedReq.WithContext(mismatchedReqCtx), trace.ID, GetTraceParams{})
+	router.ServeHTTP(mismatchedRec, httptest.NewRequest(http.MethodGet,
+		"/api/traces/"+trace.ID.String()+"?project_id="+projectAID.String(), nil))
 	require.Equal(t, http.StatusNotFound, mismatchedRec.Code)
 
-	selectedReq := httptest.NewRequest(
-		http.MethodGet,
-		"/api/traces/"+trace.ID.String()+"?project_id="+projectBID.String(),
-		nil,
-	)
-	selectedReqCtx := context.WithValue(selectedReq.Context(), middleware.AuthModeKey, middleware.AuthModeOperator)
-	selectedReqCtx = context.WithValue(selectedReqCtx, middleware.OperatorEmailKey, "operator@example.com")
-	selectedReqCtx = context.WithValue(selectedReqCtx, middleware.OperatorSubjectKey, "google-oauth2|operator")
 	selectedRec := httptest.NewRecorder()
-
-	server.GetTrace(selectedRec, selectedReq.WithContext(selectedReqCtx), trace.ID, GetTraceParams{})
+	router.ServeHTTP(selectedRec, httptest.NewRequest(http.MethodGet,
+		"/api/traces/"+trace.ID.String()+"?project_id="+projectBID.String(), nil))
 	require.Equal(t, http.StatusOK, selectedRec.Code)
 
 	resp := decodeJSONBody[TraceDetail](t, selectedRec)
@@ -1441,11 +1200,6 @@ func findTraceByID(t *testing.T, traces []Trace, traceID uuid.UUID) Trace {
 	t.Fatalf("trace %s not found in response", traceID)
 	return Trace{}
 }
-
-// operatorListWalkPage is the page size used to walk the full operator trace
-// listing when asserting membership by identity. It equals maxPageLimit
-// because the handler clamps larger limits.
-const operatorListWalkPage = int(maxPageLimit)
 
 func apiTraceIDs(traces []Trace) []uuid.UUID {
 	ids := make([]uuid.UUID, len(traces))

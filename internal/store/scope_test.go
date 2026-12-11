@@ -17,8 +17,9 @@ func TestScopeNullableProjectFilter(t *testing.T) {
 		t.Fatalf("expected project filter %s, got %s", projectID, bound.Bytes)
 	}
 
-	unbounded := UnboundedScope().nullableProjectFilter()
-	if unbounded.Valid {
-		t.Fatal("expected unbounded scope to yield an invalid project filter")
+	// The zero Scope reads no project rather than every project.
+	zero := Scope{}.nullableProjectFilter()
+	if !zero.Valid || zero.Bytes != uuid.Nil {
+		t.Fatalf("expected the zero scope to filter on the nil project, got %+v", zero)
 	}
 }

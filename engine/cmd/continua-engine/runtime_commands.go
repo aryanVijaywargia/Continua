@@ -310,10 +310,10 @@ server. See ` + runYourOwnWorkflowsDoc + `.`,
 
 func ensureDarkLaunchProject(ctx context.Context, tx *enginestore.Tx) error {
 	if _, err := tx.Tx().Exec(ctx, `
-		INSERT INTO public.projects (id, name, api_key_hash)
-		VALUES ($1, $2, $3)
+		INSERT INTO public.projects (id, name)
+		VALUES ($1, $2)
 		ON CONFLICT (id) DO NOTHING
-	`, darkLaunchProjectID, "Engine Dark Launch", "engine-dark-launch"); err != nil {
+	`, darkLaunchProjectID, "Engine Dark Launch"); err != nil {
 		return err
 	}
 	return nil

@@ -37,11 +37,8 @@ func TestOTLPTraces_RouteIsPreviewGated(t *testing.T) {
 	ctx := context.Background()
 	s := store.New(testutil.TestDB(t))
 
-	apiKey := "otlp-preview-gate-" + uuid.NewString()
-	_, err := s.Queries().CreateProject(ctx, platform.CreateProjectParams{
-		Name:       "otlp-preview-gate-" + uuid.NewString()[:8],
-		ApiKeyHash: hashTestAPIKey(apiKey),
-	})
+	projectName := "otlp-preview-gate-" + uuid.NewString()[:8]
+	_, err := s.CreateProject(ctx, projectName)
 	require.NoError(t, err)
 
 	body := encodeOTLPExport(t, otlpExportFixture{
@@ -53,10 +50,10 @@ func TestOTLPTraces_RouteIsPreviewGated(t *testing.T) {
 	})
 
 	call := func(server *Server) int {
-		router := newAuthenticatedRouter(t, server, s)
+		router := newProjectRouter(server, s)
 		req := httptest.NewRequest(http.MethodPost, OTLPTracesPath, bytes.NewReader(body))
 		req.Header.Set("Content-Type", OTLPTracesContentType)
-		req.Header.Set("X-API-Key", apiKey)
+		req.Header.Set(middleware.ProjectHeader, projectName)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		return rec.Code
@@ -89,7 +86,7 @@ func TestOTLPUnsupportedSignalsAreRejected(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		server := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
 		server.otlpIngestEnabled = enabled
-		router := newAuthenticatedRouter(t, server, s)
+		router := newProjectRouter(server, s)
 
 		for _, path := range []string{"/v1/metrics", "/v1/logs"} {
 			for _, encoding := range encodings {

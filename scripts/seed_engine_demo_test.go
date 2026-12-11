@@ -61,9 +61,9 @@ func TestSeedEngineDemoSQLCleansStaleEngineRowsWithoutRegisteringDefinitions(t *
 	_, err := pool.Exec(ctx, `DELETE FROM projects WHERE id = $1`, projectID)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `
-		INSERT INTO projects (id, name, api_key_hash)
-		VALUES ($1, 'engine demo fixture smoke', 'engine-demo-fixture-smoke-key')
-	`, projectID)
+		INSERT INTO projects (id, name)
+		VALUES ($1, $2)
+	`, projectID, "engine demo fixture smoke "+projectID.String())
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `
 		INSERT INTO traces (project_id, trace_id, name, status)
