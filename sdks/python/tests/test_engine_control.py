@@ -153,7 +153,7 @@ def test_get_run_decodes_typed_response():
         from continua import EngineControlClient
         from continua.types import EngineRunStatus
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.get_run(RUN_ID)
 
         assert response.instance_key == "instance-1"
@@ -163,11 +163,10 @@ def test_get_run_decodes_typed_response():
             f"/v1/engine/runs/{RUN_ID}",
             json=None,
             params=None,
-            headers=None,
         )
 
 
-def test_start_sends_preview_header_and_decodes_response():
+def test_start_decodes_response():
     with patch("continua.engine_control.httpx.Client") as mock_client_class:
         mock_client = MagicMock()
         mock_client.request.return_value = MagicMock(
@@ -192,7 +191,7 @@ def test_start_sends_preview_header_and_decodes_response():
 
         from continua import EngineControlClient
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.start(
             {
                 "definition_name": "checkout",
@@ -213,7 +212,6 @@ def test_start_sends_preview_header_and_decodes_response():
                 "request_key": "request-1",
             },
             params=None,
-            headers={"X-Continua-Engine-Preview": "1"},
         )
 
 
@@ -223,7 +221,6 @@ def test_start_sends_preview_header_and_decodes_response():
         "args",
         "path",
         "response_body",
-        "expected_headers",
         "expected_json",
         "expected_params",
     ),
@@ -233,7 +230,6 @@ def test_start_sends_preview_header_and_decodes_response():
             (RUN_ID, {"signal_name": "approval", "payload": {"ok": True}}),
             f"/v1/engine/runs/{RUN_ID}/signal",
             _control_response(True),
-            {"X-Continua-Engine-Preview": "1"},
             {"signal_name": "approval", "payload": {"ok": True}},
             None,
         ),
@@ -242,7 +238,6 @@ def test_start_sends_preview_header_and_decodes_response():
             (RUN_ID,),
             f"/v1/engine/runs/{RUN_ID}/cancel",
             _control_response(False),
-            {"X-Continua-Engine-Preview": "1"},
             None,
             None,
         ),
@@ -251,7 +246,6 @@ def test_start_sends_preview_header_and_decodes_response():
             (RUN_ID,),
             f"/v1/engine/runs/{RUN_ID}/suspend",
             _run_response("SUSPENDED"),
-            {"X-Continua-Engine-Preview": "1"},
             None,
             None,
         ),
@@ -260,7 +254,6 @@ def test_start_sends_preview_header_and_decodes_response():
             (RUN_ID,),
             f"/v1/engine/runs/{RUN_ID}/resume",
             _run_response("QUEUED"),
-            {"X-Continua-Engine-Preview": "1"},
             None,
             None,
         ),
@@ -269,7 +262,6 @@ def test_start_sends_preview_header_and_decodes_response():
             (RUN_ID,),
             f"/v1/engine/runs/{RUN_ID}/terminate",
             _result_response("TERMINATED"),
-            {"X-Continua-Engine-Preview": "1"},
             None,
             None,
         ),
@@ -288,7 +280,6 @@ def test_start_sends_preview_header_and_decodes_response():
             },
             None,
             None,
-            None,
         ),
         (
             "get_pending_work",
@@ -305,16 +296,14 @@ def test_start_sends_preview_header_and_decodes_response():
             },
             None,
             None,
-            None,
         ),
     ],
 )
-def test_control_methods_use_expected_paths_and_headers(
+def test_control_methods_use_expected_paths(
     method_name: str,
     args: tuple[object, ...],
     path: str,
     response_body: dict[str, object],
-    expected_headers: dict[str, str] | None,
     expected_json: dict[str, object] | None,
     expected_params: dict[str, object] | None,
 ):
@@ -328,7 +317,7 @@ def test_control_methods_use_expected_paths_and_headers(
 
         from continua import EngineControlClient
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         method = getattr(client, method_name)
         method(*args)
 
@@ -337,11 +326,10 @@ def test_control_methods_use_expected_paths_and_headers(
             path,
             json=expected_json,
             params=expected_params,
-            headers=expected_headers,
         )
 
 
-def test_purge_sends_preview_header_and_body():
+def test_purge_sends_body():
     with patch("continua.engine_control.httpx.Client") as mock_client_class:
         mock_client = MagicMock()
         mock_client.request.return_value = MagicMock(
@@ -359,7 +347,7 @@ def test_purge_sends_preview_header_and_body():
 
         from continua import EngineControlClient
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.purge(
             RUN_ID,
             mode="projection_only",
@@ -371,7 +359,6 @@ def test_purge_sends_preview_header_and_body():
             "/v1/engine/runs/8fb17dc9-6565-4f3e-b671-8fd437416534/purge",
             json={"mode": "projection_only"},
             params=None,
-            headers={"X-Continua-Engine-Preview": "1"},
         )
 
 
@@ -394,7 +381,7 @@ def test_purge_decodes_idempotent_response():
         from continua import EngineControlClient
         from continua.types import EngineProjectionState
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.purge(
             "8fb17dc9-6565-4f3e-b671-8fd437416534",
             mode="projection_only",
@@ -421,7 +408,7 @@ def test_get_history_decodes_expired_marker_and_params():
 
         from continua import EngineControlClient
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.get_history(
             "8fb17dc9-6565-4f3e-b671-8fd437416534",
             after=10,
@@ -434,7 +421,6 @@ def test_get_history_decodes_expired_marker_and_params():
             "/v1/engine/runs/8fb17dc9-6565-4f3e-b671-8fd437416534/history",
             json=None,
             params={"after": 10, "limit": 50},
-            headers=None,
         )
 
 
@@ -457,7 +443,7 @@ def test_repair_decodes_reason_and_projection_state():
         from continua import EngineControlClient
         from continua.types import EngineProjectionState, EngineRepairReason
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.repair("8fb17dc9-6565-4f3e-b671-8fd437416534")
 
         assert response.reason == EngineRepairReason.repair_requested
@@ -497,7 +483,7 @@ def test_repair_decodes_all_supported_reasons(
         from continua import EngineControlClient
         from continua.types import EngineProjectionState, EngineRepairReason
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.repair("8fb17dc9-6565-4f3e-b671-8fd437416534")
 
         assert response.reason == EngineRepairReason(reason)
@@ -505,7 +491,7 @@ def test_repair_decodes_all_supported_reasons(
         assert response.projection_state == EngineProjectionState(projection_state)
 
 
-def test_backfill_projections_decodes_typed_response_and_sends_preview_header():
+def test_backfill_projections_decodes_typed_response():
     with patch("continua.engine_control.httpx.Client") as mock_client_class:
         mock_client = MagicMock()
         mock_client.request.return_value = MagicMock(
@@ -525,7 +511,7 @@ def test_backfill_projections_decodes_typed_response_and_sends_preview_header():
         from continua import EngineControlClient
         from continua.types import EngineProjectionBackfillAction
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.backfill_projections(dry_run=True, limit=10)
 
         assert response.dry_run is True
@@ -536,7 +522,6 @@ def test_backfill_projections_decodes_typed_response_and_sends_preview_header():
             "/v1/engine/projections/backfill",
             json={"dry_run": True, "limit": 10},
             params=None,
-            headers={"X-Continua-Engine-Preview": "1"},
         )
 
 
@@ -547,7 +532,7 @@ def test_backfill_projections_all_rejects_dry_run_paging():
 
         from continua import EngineControlClient
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
 
         with pytest.raises(ValueError, match="cannot page dry-run previews"):
             client.backfill_projections_all(dry_run=True, max_total=100, limit=50)
@@ -590,7 +575,7 @@ def test_backfill_projections_all_stops_at_max_total():
 
         from continua import EngineControlClient
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.backfill_projections_all(max_total=100, limit=50)
 
         assert response.eligible_count == 100
@@ -620,7 +605,7 @@ def test_backfill_projections_all_stops_when_eligible_runs_are_exhausted():
 
         from continua import EngineControlClient
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.backfill_projections_all(max_total=1000, limit=50)
 
         assert response.eligible_count == 30
@@ -677,7 +662,7 @@ def test_backfill_projections_all_returns_aggregated_results():
 
         from continua import EngineControlClient
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.backfill_projections_all(max_total=5, limit=2)
 
         assert response.eligible_count == 5
@@ -706,7 +691,7 @@ def test_purge_maps_run_not_terminal_to_typed_error():
         from continua import EngineControlClient
         from continua.exceptions import EngineRunNotTerminalError
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
 
         with pytest.raises(EngineRunNotTerminalError, match="not terminal"):
             client.purge("8fb17dc9-6565-4f3e-b671-8fd437416534", mode="full")
@@ -725,7 +710,7 @@ def test_get_result_maps_run_not_terminal_to_typed_error():
         from continua import EngineControlClient
         from continua.exceptions import EngineRunNotTerminalError
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
 
         with pytest.raises(EngineRunNotTerminalError, match="not yet"):
             client.get_result(RUN_ID)
@@ -744,7 +729,7 @@ def test_get_run_maps_not_found_to_typed_error():
         from continua import EngineControlClient
         from continua.exceptions import EngineRunNotFoundError
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
 
         with pytest.raises(EngineRunNotFoundError, match="missing"):
             client.get_run(RUN_ID)
@@ -770,7 +755,7 @@ def test_wait_for_terminal_returns_terminal_result():
             from continua import EngineControlClient
             from continua.types import EngineRunStatus
 
-            client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+            client = EngineControlClient(endpoint="http://localhost:8080")
             response = client.wait_for_terminal(
                 RUN_ID,
                 timeout=5.0,
@@ -800,7 +785,7 @@ def test_wait_for_terminal_times_out():
                 from continua import EngineControlClient
                 from continua.exceptions import EngineRunWaitTimeoutError
 
-                client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+                client = EngineControlClient(endpoint="http://localhost:8080")
 
                 with pytest.raises(EngineRunWaitTimeoutError, match="Timed out waiting"):
                     client.wait_for_terminal(
@@ -825,7 +810,7 @@ def test_wait_for_terminal_zero_timeout_raises_immediately():
                 from continua import EngineControlClient
                 from continua.exceptions import EngineRunWaitTimeoutError
 
-                client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+                client = EngineControlClient(endpoint="http://localhost:8080")
 
                 with pytest.raises(EngineRunWaitTimeoutError):
                     client.wait_for_terminal(
@@ -850,7 +835,7 @@ def test_wait_for_terminal_returns_each_terminal_status(status: str):
         from continua import EngineControlClient
         from continua.types import EngineRunStatus
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.wait_for_terminal(RUN_ID)
 
         assert response.status == EngineRunStatus(status)
@@ -874,7 +859,7 @@ def test_wait_for_terminal_default_does_not_follow_continuations():
         from continua import EngineControlClient
         from continua.types import EngineRunStatus
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.wait_for_terminal(RUN_ID)
 
         assert response.status == EngineRunStatus.CONTINUED_AS_NEW
@@ -912,7 +897,7 @@ def test_wait_for_terminal_follows_single_continuation():
             from continua import EngineControlClient
             from continua.types import EngineRunStatus
 
-            client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+            client = EngineControlClient(endpoint="http://localhost:8080")
             response = client.wait_for_terminal(
                 RUN_ID,
                 timeout=5.0,
@@ -971,7 +956,7 @@ def test_wait_for_terminal_follows_multiple_continuations():
         from continua import EngineControlClient
         from continua.types import EngineRunStatus
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
         response = client.wait_for_terminal(RUN_ID, follow_continuations=True)
 
         assert response.status == EngineRunStatus.COMPLETED
@@ -1010,7 +995,7 @@ def test_wait_for_terminal_raises_when_continuation_depth_is_exceeded():
         from continua import EngineControlClient
         from continua.exceptions import EngineRunContinuationDepthError
 
-        client = EngineControlClient(api_key="test-key", endpoint="http://localhost:8080")
+        client = EngineControlClient(endpoint="http://localhost:8080")
 
         with pytest.raises(
             EngineRunContinuationDepthError,

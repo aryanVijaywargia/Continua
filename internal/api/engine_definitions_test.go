@@ -13,9 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	platformdb "github.com/continua-ai/continua/db/gen/go/platform"
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/api/middleware"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -75,17 +75,13 @@ func TestStartEngineRun_AcceptsFreshEnabledDefinition(t *testing.T) {
 
 func TestListEngineDefinitions_ReportsLiveness(t *testing.T) {
 	ctx := context.Background()
-	platformStore := store.New(testutil.TestDB(t))
+	platformStore := pg.New(testutil.TestDB(t))
 	engineQueries := enginedb.New(platformStore.Pool())
 	server := NewServer(platformStore, nil)
 	server.engineControl = newEngineControlService(platformStore)
-	server.enginePublicAPIEnabled = true
 
-	apiKey := "engine-definitions-" + uuid.NewString()
-	_, err := platformStore.Queries().CreateProject(ctx, platformdb.CreateProjectParams{
-		Name:       "engine-definitions-" + uuid.NewString()[:8],
-		ApiKeyHash: hashTestAPIKey(apiKey),
-	})
+	projectName := "engine-definitions-" + uuid.NewString()[:8]
+	_, err := platformStore.CreateProject(ctx, projectName)
 	require.NoError(t, err)
 
 	suffix := uuid.NewString()[:8]
@@ -109,9 +105,9 @@ func TestListEngineDefinitions_ReportsLiveness(t *testing.T) {
 	backdateDefinitionCatalogEntry(ctx, t, engineQueries, staleName, "v1")
 	disableDefinitionCatalogEntry(ctx, t, engineQueries, disabledName, "v2")
 
-	handler := newAuthenticatedRouter(t, server, platformStore)
+	handler := newProjectRouter(server, platformStore)
 	req := httptest.NewRequest(http.MethodGet, "/v1/engine/definitions", nil)
-	req.Header.Set("X-API-Key", apiKey)
+	req.Header.Set(middleware.ProjectHeader, projectName)
 	rec := httptest.NewRecorder()
 
 	handler.ServeHTTP(rec, req)
@@ -138,9 +134,9 @@ func TestListEngineDefinitions_ReportsLiveness(t *testing.T) {
 	assert.False(t, disabled.Live)
 
 	disabledServer := NewServer(platformStore, nil)
-	disabledHandler := newAuthenticatedRouter(t, disabledServer, platformStore)
+	disabledHandler := newProjectRouter(disabledServer, platformStore)
 	disabledReq := httptest.NewRequest(http.MethodGet, "/v1/engine/definitions", nil)
-	disabledReq.Header.Set("X-API-Key", apiKey)
+	disabledReq.Header.Set(middleware.ProjectHeader, projectName)
 	disabledRec := httptest.NewRecorder()
 
 	disabledHandler.ServeHTTP(disabledRec, disabledReq)

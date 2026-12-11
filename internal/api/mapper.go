@@ -4,10 +4,6 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
-	openapi_types "github.com/oapi-codegen/runtime/types"
-
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
 )
 
@@ -16,31 +12,14 @@ const originalEventTypePayloadKey = "__continua_original_event_type"
 // traceToAPI converts a database trace to an API trace.
 func traceToAPI(t *store.TraceRead) Trace {
 	trace := Trace{
-		Id:     t.ID,
-		Name:   deref(t.Name),
-		Status: TraceStatus(mapTraceStatus(t.Status)),
-		Engine: engineTraceInfoFromTrace(t),
-	}
-
-	// Session ID
-	if t.SessionID.Valid {
-		id := openapi_types.UUID(t.SessionID.Bytes)
-		trace.SessionId = &id
-	}
-	if t.SessionExternalID != nil {
-		trace.SessionExternalId = t.SessionExternalID
-	}
-
-	// Start time
-	if t.StartTime.Valid {
-		trace.StartedAt = t.StartTime.Time
-	} else {
-		trace.StartedAt = t.ServerReceivedAt
-	}
-
-	// End time
-	if t.EndTime.Valid {
-		trace.EndedAt = &t.EndTime.Time
+		Id:                t.ID,
+		Name:              deref(t.Name),
+		Status:            TraceStatus(mapTraceStatus(t.Status)),
+		Engine:            engineTraceInfoFromTrace(t),
+		SessionId:         t.SessionID,
+		SessionExternalId: t.SessionExternalID,
+		StartedAt:         traceStartedAt(t),
+		EndedAt:           t.EndTime,
 	}
 
 	// Token counts — mapped directly from DB split columns
@@ -49,11 +28,9 @@ func traceToAPI(t *store.TraceRead) Trace {
 	tokOut := int(t.TotalTokensOut)
 	trace.TotalTokensOut = &tokOut
 
-	// Cost - pgtype.Numeric needs to be converted via string
-	if t.TotalCost.Valid {
-		if f, err := numericToFloat32(t.TotalCost); err == nil {
-			trace.TotalCostUsd = &f
-		}
+	if t.TotalCost != nil {
+		cost := float32(*t.TotalCost)
+		trace.TotalCostUsd = &cost
 	}
 
 	// Metadata (returned as-is)
@@ -74,7 +51,7 @@ func traceToAPI(t *store.TraceRead) Trace {
 	return trace
 }
 
-func projectToAPI(project *platform.Project) Project {
+func projectToAPI(project *store.Project) Project {
 	return Project{
 		Id:        project.ID,
 		Name:      project.Name,
@@ -139,8 +116,8 @@ func traceDetailToAPIWithEngine(t *store.TraceRead, engine *EngineRunSummary) Tr
 	return trace
 }
 
-// spanToAPI converts a database span summary row to an API span.
-func spanToAPI(sp *platform.ListSpanSummariesByTraceRow) Span {
+// spanToAPI converts a span summary to an API span.
+func spanToAPI(sp *store.SpanSummary) Span {
 	span := Span{
 		Id:        sp.ID,
 		TraceId:   sp.TraceID,
@@ -149,6 +126,7 @@ func spanToAPI(sp *platform.ListSpanSummariesByTraceRow) Span {
 		Kind:      SpanKind(mapSpanKind(sp.Type)),
 		Status:    SpanStatus(mapSpanStatus(sp.Status)),
 		StartedAt: sp.StartTime,
+		EndedAt:   sp.EndTime,
 		HasInput:  sp.HasInput,
 		HasOutput: sp.HasOutput,
 	}
@@ -156,11 +134,6 @@ func spanToAPI(sp *platform.ListSpanSummariesByTraceRow) Span {
 	// Parent span ID - direct string copy from DB
 	if sp.ParentSpanID != nil {
 		span.ParentSpanId = sp.ParentSpanID
-	}
-
-	// End time
-	if sp.EndTime.Valid {
-		span.EndedAt = &sp.EndTime.Time
 	}
 
 	// Token counts
@@ -173,11 +146,9 @@ func spanToAPI(sp *platform.ListSpanSummariesByTraceRow) Span {
 		span.TokensOut = &to
 	}
 
-	// Cost - pgtype.Numeric needs to be converted via string
-	if sp.TotalCost.Valid {
-		if f, err := numericToFloat32(sp.TotalCost); err == nil {
-			span.CostUsd = &f
-		}
+	if sp.TotalCost != nil {
+		cost := float32(*sp.TotalCost)
+		span.CostUsd = &cost
 	}
 
 	// Latency
@@ -220,7 +191,7 @@ func spanToAPI(sp *platform.ListSpanSummariesByTraceRow) Span {
 }
 
 // spanPayloadToAPI converts one span's stored payload columns to the API payload.
-func spanPayloadToAPI(p *platform.GetSpanPayloadRow) SpanPayload {
+func spanPayloadToAPI(p *store.SpanPayload) SpanPayload {
 	var payload SpanPayload
 	if input, ok := parseJSONValue(p.Input); ok {
 		payload.Input = input
@@ -237,15 +208,18 @@ func spanPayloadToAPI(p *platform.GetSpanPayloadRow) SpanPayload {
 	return payload
 }
 
-// explicitTimelineEventToAPI converts an explicit span event row to a timeline event.
-func explicitTimelineEventToAPI(ev *platform.SpanEvent, spanName *string) TimelineEvent {
+// explicitTimelineEventToAPI converts an explicit span event to a timeline event.
+func explicitTimelineEventToAPI(ev *store.SpanEvent, spanName *string) TimelineEvent {
 	eventType, recognized := mapExplicitTimelineEventType(ev.EventType)
 	event := TimelineEvent{
 		EventType: eventType,
 		Id:        ev.ID.String(),
 		Source:    Explicit,
-		Timestamp: timelineEventDisplayTimestamp(ev.EventTs, ev.ServerIngestedAt),
+		Timestamp: ev.ServerIngestedAt,
 		TraceId:   ev.TraceID,
+	}
+	if ev.EventTs != nil {
+		event.Timestamp = *ev.EventTs
 	}
 
 	spanID := ev.SpanID
@@ -277,7 +251,7 @@ func explicitTimelineEventToAPI(ev *platform.SpanEvent, spanName *string) Timeli
 }
 
 // syntheticTimelineEventToAPI converts a span lifecycle marker to a timeline event.
-func syntheticTimelineEventToAPI(sp *platform.ListSpanSummariesByTraceRow, eventType TimelineEventType, timestamp time.Time) TimelineEvent {
+func syntheticTimelineEventToAPI(sp *store.SpanSummary, eventType TimelineEventType, timestamp time.Time) TimelineEvent {
 	spanID := sp.SpanID
 	spanName := sp.Name
 
@@ -292,8 +266,8 @@ func syntheticTimelineEventToAPI(sp *platform.ListSpanSummariesByTraceRow, event
 	}
 }
 
-// sessionToAPI converts a database session to an API session.
-func sessionToAPI(s *platform.Session) Session {
+// sessionToAPI converts a stored session to an API session.
+func sessionToAPI(s *store.Session) Session {
 	session := Session{
 		Id:         s.ID,
 		ExternalId: s.ExternalID,
@@ -319,7 +293,7 @@ func sessionToAPI(s *platform.Session) Session {
 }
 
 // sessionWithCountToAPI converts a session with trace count to an API session.
-func sessionWithCountToAPI(s *platform.Session, traceCount int64) Session {
+func sessionWithCountToAPI(s *store.Session, traceCount int64) Session {
 	session := sessionToAPI(s)
 	tc := int(traceCount)
 	session.TraceCount = &tc
@@ -597,8 +571,8 @@ func sessionNarrativeSummaryToAPI(summary *store.SessionNarrativeSummary) sessio
 	// Keep this mapper aligned with the summary query's status normalization semantics.
 	// Summary last_activity_at is intentionally trace-level approximate; per-trace
 	// latest_activity_at remains the authoritative activity timestamp.
-	if totalCostUsd, err := numericToFloat32(summary.TotalCostUsd); err == nil {
-		apiSummary.TotalCostUsd = totalCostUsd
+	if summary.TotalCostUsd != nil {
+		apiSummary.TotalCostUsd = float32(*summary.TotalCostUsd)
 	}
 
 	return apiSummary
@@ -632,9 +606,12 @@ func sessionNarrativeTraceToAPI(trace *store.SessionNarrativeTrace) SessionNarra
 	if trace.DurationMs != nil {
 		apiTrace.DurationMs = trace.DurationMs
 	}
-	if totalCostUsd, err := numericToFloat32(trace.TotalCostUsd); err == nil {
-		apiTrace.TotalCostUsd = &totalCostUsd
+	// A trace without a cost reports 0, not an absent field.
+	var totalCostUsd float32
+	if trace.TotalCostUsd != nil {
+		totalCostUsd = float32(*trace.TotalCostUsd)
 	}
+	apiTrace.TotalCostUsd = &totalCostUsd
 
 	return apiTrace
 }
@@ -747,13 +724,6 @@ func mapTimelineEventLevel(level string) *TimelineEventLevel {
 	return &mapped
 }
 
-func timelineEventDisplayTimestamp(eventTs pgtype.Timestamptz, fallback time.Time) time.Time {
-	if eventTs.Valid {
-		return eventTs.Time
-	}
-	return fallback
-}
-
 func parseJSONObject(data []byte) map[string]interface{} {
 	if len(data) == 0 {
 		return nil
@@ -798,17 +768,4 @@ type jsonNull struct{}
 
 func (jsonNull) MarshalJSON() ([]byte, error) {
 	return []byte("null"), nil
-}
-
-// numericToFloat32 converts a pgtype.Numeric to float32.
-func numericToFloat32(n pgtype.Numeric) (float32, error) {
-	// Get the numeric as a float64 first
-	f64, err := n.Float64Value()
-	if err != nil {
-		return 0, err
-	}
-	if !f64.Valid {
-		return 0, nil
-	}
-	return float32(f64.Float64), nil
 }

@@ -1,60 +1,21 @@
 package ingest_test
 
 import (
-	"bytes"
 	"context"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
-
-// ProcessBatch used to build its affected-trace slice straight out of a map, whose
-// iteration Go deliberately randomizes. Callers enqueue one rollup per id inside the
-// same open transaction, so two concurrent batches touching an overlapping set of
-// traces could take those insert locks in opposite orders and deadlock.
-func TestProcessBatch_ReturnsTraceIDsInADeterministicOrder(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-
-	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
-	processor := ingest.NewProcessor(s, nil)
-
-	req := &ingest.IngestRequest{BatchKey: "lock-order-" + uuid.NewString()[:8]}
-	for range 24 {
-		traceID := "trace-" + uuid.NewString()
-		req.Traces = append(req.Traces, ingest.TraceInput{TraceID: traceID})
-		req.Spans = append(req.Spans, ingest.SpanInput{
-			TraceID:   traceID,
-			SpanID:    "span-" + uuid.NewString()[:8],
-			Name:      "span",
-			StartTime: time.Now().UTC(),
-		})
-	}
-
-	tx, err := s.BeginTx(ctx, pgx.TxOptions{})
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	result, err := processor.ProcessBatch(ctx, tx, projectID, req)
-	require.NoError(t, err)
-	require.Len(t, result.TraceIDs, len(req.Traces))
-
-	assert.True(t,
-		slices.IsSortedFunc(result.TraceIDs, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) }),
-		"affected trace ids must be returned in a stable order so concurrent batches lock rows the same way")
-}
 
 // Two batches that reach the same rows in opposite request orders must not deadlock.
 // The schedule is forced, not raced: a blocker transaction holds row "m", the first
@@ -64,8 +25,8 @@ func TestProcessBatch_ReturnsTraceIDsInADeterministicOrder(t *testing.T) {
 func TestProcessBatch_OppositeOrderBatchesDoNotDeadlock(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
-	processor := ingest.NewProcessor(s, nil)
+	s := pg.New(pool)
+	processor := ingest.NewProcessor(s)
 
 	span := func(traceID string) ingest.SpanInput {
 		return ingest.SpanInput{TraceID: traceID, SpanID: "span-" + uuid.NewString()[:8], Name: "op", StartTime: time.Now().UTC()}
@@ -194,8 +155,8 @@ func TestProcessBatch_ManyConcurrentBatchesDoNotDeadlock(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	// Each waiting batch holds a connection, more than the default pool size allows.
-	s := store.New(newTestPool(t, pool, batches+1))
-	processor := ingest.NewProcessor(s, nil)
+	s := pg.New(newTestPool(t, pool, batches+1))
+	processor := ingest.NewProcessor(s)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
 	p := "many-" + uuid.NewString()[:8] + "-"
 
@@ -253,8 +214,8 @@ func TestProcessBatch_ManyConcurrentBatchesDoNotDeadlock(t *testing.T) {
 func TestServiceIngest_RetriesAfterLosingADeadlock(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
-	service := ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil)
+	s := pg.New(pool)
+	service := ingest.NewService(s, ingest.NewProcessor(s))
 
 	for _, sqlState := range []string{"40P01", "40001"} {
 		t.Run(sqlState, func(t *testing.T) {
@@ -281,9 +242,9 @@ func TestServiceIngest_CommitsOnceWhicheverSideLosesADeadlock(t *testing.T) {
 	defer cancel()
 	// One connection, so the backend pid read below is the one Ingest runs on.
 	ingestPool := newTestPool(t, pool, 1)
-	s := store.New(ingestPool)
-	processor := ingest.NewProcessor(s, nil)
-	service := ingest.NewService(s, nil, processor, nil)
+	s := pg.New(ingestPool)
+	processor := ingest.NewProcessor(s)
+	service := ingest.NewService(s, processor)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
 	p := "victim-" + uuid.NewString()[:8] + "-"
 
@@ -343,21 +304,19 @@ func twoTraceBatch(p string) *ingest.IngestRequest {
 	return req
 }
 
-// assertIngestedOnce checks that twoTraceBatch(p) committed exactly once: one completed
-// claim, and one copy of each of its two traces and two spans.
+// assertIngestedOnce checks that twoTraceBatch(p) committed exactly once: one claim,
+// and one copy of each of its two traces and two spans.
 func assertIngestedOnce(t *testing.T, pool *pgxpool.Pool, projectID uuid.UUID, p string) {
 	t.Helper()
-	var batches, completed, traceRows, spanRows int
+	var batches, traceRows, spanRows int
 	require.NoError(t, pool.QueryRow(context.Background(), `
 		SELECT
 			(SELECT count(*) FROM ingest_batches WHERE project_id = $1 AND batch_key = $2),
-			(SELECT count(*) FROM ingest_batches WHERE project_id = $1 AND batch_key = $2 AND status = 'completed'),
 			(SELECT count(*) FROM traces WHERE project_id = $1 AND trace_id LIKE $3),
 			(SELECT count(*) FROM spans WHERE project_id = $1)`,
 		projectID, p+"batch", p+"%",
-	).Scan(&batches, &completed, &traceRows, &spanRows))
+	).Scan(&batches, &traceRows, &spanRows))
 	assert.Equal(t, 1, batches, "batch claims")
-	assert.Equal(t, 1, completed, "completed batch claims")
 	assert.Equal(t, 2, traceRows, "traces")
 	assert.Equal(t, 2, spanRows, "spans")
 }
@@ -377,7 +336,7 @@ func newTestPool(t *testing.T, pool *pgxpool.Pool, maxConns int32) *pgxpool.Pool
 // transaction's backend pid is known, so the caller can watch that backend for a lock wait.
 func startBatch(
 	ctx context.Context,
-	s *store.Store,
+	s *pg.Store,
 	processor *ingest.Processor,
 	projectID uuid.UUID,
 	req *ingest.IngestRequest,
@@ -398,13 +357,13 @@ func startBatch(
 // the backend pid before any batch write runs.
 func runBatch(
 	ctx context.Context,
-	s *store.Store,
+	s *pg.Store,
 	processor *ingest.Processor,
 	projectID uuid.UUID,
 	req *ingest.IngestRequest,
 	pids chan<- int32,
 ) (int32, error) {
-	tx, err := s.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -444,9 +403,9 @@ func waitForLockWait(t *testing.T, pool *pgxpool.Pool, pid int32) {
 func TestProcessBatch_LaterCommitSortsAfterPolledRows(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
-	processor := ingest.NewProcessor(s, nil)
+	processor := ingest.NewProcessor(s)
 	traceID := "trace-" + uuid.NewString()[:8]
 	batch := func(spanID string) *ingest.IngestRequest {
 		return &ingest.IngestRequest{
@@ -457,13 +416,13 @@ func TestProcessBatch_LaterCommitSortsAfterPolledRows(t *testing.T) {
 		}
 	}
 
-	txA, err := s.BeginTx(ctx, pgx.TxOptions{})
+	txA, err := s.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = txA.Rollback(ctx) }()
 	_, err = txA.Tx().Exec(ctx, "SELECT 1")
 	require.NoError(t, err)
 
-	_, err = ingest.NewService(s, nil, processor, nil).Ingest(ctx, projectID, batch("span-b"))
+	_, err = ingest.NewService(s, processor).Ingest(ctx, projectID, batch("span-b"))
 	require.NoError(t, err)
 
 	_, err = processor.ProcessBatch(ctx, txA, projectID, batch("span-a"))

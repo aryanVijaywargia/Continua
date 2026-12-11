@@ -1,13 +1,12 @@
 package ingest
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
-	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -15,25 +14,18 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
-	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
 
-const defaultDependencyRetryWindow = 15 * time.Minute
-
-// Processor owns the shared trace/span/event write path used by both sync and async ingest.
+// Processor validates batches and owns the trace/span/event write path.
 type Processor struct {
-	store                 *store.Store
-	dependencyRetryWindow time.Duration
+	store store.Store
 }
 
-// ProcessedBatch is the shared processing result for sync and async ingestion.
+// ProcessedBatch counts the records a batch wrote.
 type ProcessedBatch struct {
-	TraceIDs      []uuid.UUID
 	TraceCount    int32
 	SpanCount     int32
 	EventCount    int32
@@ -41,25 +33,12 @@ type ProcessedBatch struct {
 	RejectedCount int32
 }
 
-// NewProcessor creates a shared ingest processor from configuration.
-func NewProcessor(s *store.Store, cfg *config.Config) *Processor {
-	window := defaultDependencyRetryWindow
-	if cfg != nil && cfg.Ingest.DependencyRetryWindow > 0 {
-		window = cfg.Ingest.DependencyRetryWindow
-	}
-
-	return &Processor{
-		store:                 s,
-		dependencyRetryWindow: window,
-	}
+// NewProcessor creates an ingest processor.
+func NewProcessor(s store.Store) *Processor {
+	return &Processor{store: s}
 }
 
-// DependencyRetryWindow returns the configured retry window for dependency-not-ready batches.
-func (p *Processor) DependencyRetryWindow() time.Duration {
-	return p.dependencyRetryWindow
-}
-
-// Validate performs request-shape validation that should fail fast at acceptance time.
+// Validate checks the shape of every record before the batch touches the database.
 func (p *Processor) Validate(req *IngestRequest) error {
 	if req.BatchKey == "" {
 		return &ValidationError{Errors: []string{"batch_key is required"}}
@@ -76,15 +55,16 @@ func (p *Processor) Validate(req *IngestRequest) error {
 // ProcessBatch executes the shared trace/span/event write path inside the caller's transaction.
 func (p *Processor) ProcessBatch(
 	ctx context.Context,
-	tx *store.Tx,
+	tx store.Tx,
 	projectID uuid.UUID,
 	req *IngestRequest,
 ) (*ProcessedBatch, error) {
 	// Every row lock this batch takes is on a session or a trace, or is reached through
-	// a trace it already holds: the span trigger bumps the parent trace's version, and
-	// span, event, and rollup inserts all key on the trace. Locking sessions, then every
-	// referenced trace, each sorted by external id, before any span or event write gives
-	// all concurrent batches one global lock order, so they queue instead of deadlocking.
+	// a trace it already holds: the span trigger bumps the parent trace's version, span
+	// and event inserts key on the trace, and the rollup updates it. Locking sessions,
+	// then every referenced trace, each sorted by external id, before any span or event
+	// write gives all concurrent batches one global lock order, so they queue instead of
+	// deadlocking.
 	sessionIDs, err := p.upsertSessions(ctx, tx, projectID, req.Traces)
 	if err != nil {
 		return nil, err
@@ -114,18 +94,28 @@ func (p *Processor) ProcessBatch(
 		}
 	}
 
-	// Go randomizes map iteration, and callers enqueue a rollup per id inside this same
-	// transaction, so an unsorted slice means two concurrent batches touching the same
-	// traces can take the rollup insert locks in opposite orders and deadlock.
-	traceIDs := slices.Collect(maps.Values(traceMap))
-	slices.SortFunc(traceIDs, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	// The totals commit with the spans, so a batch that is acknowledged is counted. The
+	// batch already holds every trace lock, so no rollup waits on another writer, and a
+	// later writer to the trace waits for this commit and then counts these spans too.
+	// Events change no total, so a trace that got only events keeps its row as it is.
+	rollups := make(map[string]struct{}, len(req.Traces)+len(req.Spans))
+	for i := range req.Traces {
+		rollups[req.Traces[i].TraceID] = struct{}{}
+	}
+	for i := range req.Spans {
+		rollups[req.Spans[i].TraceID] = struct{}{}
+	}
+	for externalID := range rollups {
+		if err := tx.RollupTrace(ctx, traceMap[externalID]); err != nil {
+			return nil, fmt.Errorf("failed to roll up trace %s: %w", externalID, err)
+		}
+	}
 
 	traceCount := int32(len(req.Traces))
 	spanCount := int32(len(req.Spans))
 	acceptedCount := traceCount + spanCount + actualEventInserts
 
 	return &ProcessedBatch{
-		TraceIDs:      traceIDs,
 		TraceCount:    traceCount,
 		SpanCount:     spanCount,
 		EventCount:    actualEventInserts,
@@ -146,10 +136,10 @@ func (p *Processor) ProcessBatch(
 // and upsertTrace still keeps the first session.
 func (p *Processor) upsertSessions(
 	ctx context.Context,
-	tx *store.Tx,
+	tx store.Tx,
 	projectID uuid.UUID,
 	traces []TraceInput,
-) ([]pgtype.UUID, error) {
+) ([]*uuid.UUID, error) {
 	order := make([]int, 0, len(traces))
 	for i := range traces {
 		if traces[i].SessionID != nil && *traces[i].SessionID != "" {
@@ -181,7 +171,7 @@ func (p *Processor) upsertSessions(
 		return strings.Compare(*traces[a].SessionID, *traces[b].SessionID)
 	})
 
-	sessionIDs := make([]pgtype.UUID, len(traces))
+	sessionIDs := make([]*uuid.UUID, len(traces))
 	for _, i := range order {
 		trace := &traces[i]
 		session, err := tx.UpsertSessionContext(ctx, projectID, *trace.SessionID, store.SessionContextParams{
@@ -193,7 +183,7 @@ func (p *Processor) upsertSessions(
 		if err != nil {
 			return nil, fmt.Errorf("failed to upsert trace %s: resolve session: %w", trace.TraceID, err)
 		}
-		sessionIDs[i] = pgtype.UUID{Bytes: session.ID, Valid: true}
+		sessionIDs[i] = &session.ID
 	}
 	return sessionIDs, nil
 }
@@ -203,10 +193,10 @@ func (p *Processor) upsertSessions(
 // spans or events must already exist; otherwise the batch is not ready yet.
 func (p *Processor) lockTraces(
 	ctx context.Context,
-	tx *store.Tx,
+	tx store.Tx,
 	projectID uuid.UUID,
 	req *IngestRequest,
-	sessionIDs []pgtype.UUID,
+	sessionIDs []*uuid.UUID,
 ) (map[string]uuid.UUID, error) {
 	inputs := make(map[string][]int, len(req.Traces))
 	externalIDs := make([]string, 0, len(req.Traces)+len(req.Spans)+len(req.Events))
@@ -238,10 +228,8 @@ func (p *Processor) lockTraces(
 
 		internalID, err := tx.LockTraceUUID(ctx, projectID, traceID)
 		if err != nil {
-			if store.IsNotFound(err) {
-				return nil, &DependencyNotReadyError{
-					Message: fmt.Sprintf("unknown trace reference: %s", traceID),
-				}
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, &ValidationError{Errors: []string{fmt.Sprintf("unknown trace reference: %s", traceID)}}
 			}
 			return nil, fmt.Errorf("failed to lookup trace %s: %w", traceID, err)
 		}
@@ -286,6 +274,10 @@ var (
 
 // maxSpanCost is the largest value spans.total_cost, a NUMERIC(12,6), can hold.
 const maxSpanCost = 999999.999999
+
+// MaxTokenCount caps one span's token count. The trace rollup sums its spans' counts
+// into a bigint, and two counts near MaxInt64 overflowed it (#503).
+const MaxTokenCount = 1_000_000_000_000
 
 // MaxIdentityBytes bounds every id and key that lands in a btree-indexed column. A
 // Postgres btree tuple caps out at 2704 bytes, and past that the write failed the
@@ -334,6 +326,18 @@ func validateSpan(label string, span *SpanInput) []string {
 	errs = appendEnumError(errs, label, "level", span.Level, ingestSpanLevels)
 	if span.TotalTokens != nil && span.PromptTokens == nil && span.CompletionTokens == nil {
 		errs = append(errs, label+" unsupported token format: total_tokens without prompt_tokens/completion_tokens")
+	}
+	for _, count := range []struct {
+		field string
+		value *int64
+	}{
+		{"prompt_tokens", span.PromptTokens},
+		{"completion_tokens", span.CompletionTokens},
+		{"total_tokens", span.TotalTokens},
+	} {
+		if count.value != nil && (*count.value < 0 || *count.value > MaxTokenCount) {
+			errs = append(errs, fmt.Sprintf("%s %s out of range: %d is not between 0 and %d", label, count.field, *count.value, MaxTokenCount))
+		}
 	}
 	if span.TotalCost != nil && math.Abs(*span.TotalCost) > maxSpanCost {
 		errs = append(errs, fmt.Sprintf("%s total_cost out of range: %v exceeds %v", label, *span.TotalCost, maxSpanCost))
@@ -482,10 +486,10 @@ func hasSemanticStringField(payload map[string]any, field string) bool {
 
 func (p *Processor) upsertTrace(
 	ctx context.Context,
-	tx *store.Tx,
+	tx store.Tx,
 	projectID uuid.UUID,
 	input *TraceInput,
-	sessionID pgtype.UUID,
+	sessionID *uuid.UUID,
 ) (uuid.UUID, error) {
 	var metadata []byte
 	if input.Metadata != nil {
@@ -495,15 +499,7 @@ func (p *Processor) upsertTrace(
 	inputData, _, _, _ := processPayload(input.Input, truncation.DefaultMaxBytes)
 	outputData, _, _, _ := processPayload(input.Output, truncation.DefaultMaxBytes)
 
-	var startTime, endTime pgtype.Timestamptz
-	if input.StartTime != nil {
-		startTime = pgtype.Timestamptz{Time: *input.StartTime, Valid: true}
-	}
-	if input.EndTime != nil {
-		endTime = pgtype.Timestamptz{Time: *input.EndTime, Valid: true}
-	}
-
-	trace, err := tx.UpsertTrace(ctx, &platform.UpsertTraceParams{
+	trace, err := tx.UpsertTrace(ctx, &store.UpsertTraceParams{
 		ProjectID:   projectID,
 		SessionID:   sessionID,
 		TraceID:     input.TraceID,
@@ -517,16 +513,17 @@ func (p *Processor) upsertTrace(
 		Input:       inputData,
 		Output:      outputData,
 		Status:      defaultString(input.Status, "running"),
-		StartTime:   startTime,
-		EndTime:     endTime,
+		StartTime:   input.StartTime,
+		EndTime:     input.EndTime,
 	})
 	if err != nil {
 		return uuid.Nil, err
 	}
 
-	// Reached only when another batch filed the trace after upsertSessions read it.
-	if sessionID.Valid && trace.SessionID != sessionID {
-		kept, err := tx.GetSession(ctx, trace.SessionID.Bytes)
+	// Reached only when another batch filed the trace after upsertSessions read it. The
+	// upsert keeps a stored session, so a trace upserted with one always has one.
+	if sessionID != nil && *trace.SessionID != *sessionID {
+		kept, err := tx.GetSession(ctx, *trace.SessionID)
 		if err != nil {
 			return uuid.Nil, fmt.Errorf("resolve kept session: %w", err)
 		}
@@ -545,7 +542,7 @@ func warnSessionKept(ctx context.Context, projectID uuid.UUID, traceID, kept, re
 	)
 }
 
-func (p *Processor) upsertSpan(ctx context.Context, tx *store.Tx, projectID, traceUUID uuid.UUID, input *SpanInput) error {
+func (p *Processor) upsertSpan(ctx context.Context, tx store.Tx, projectID, traceUUID uuid.UUID, input *SpanInput) error {
 	// Metadata goes through the same bounded path as input/output. It used to be
 	// marshaled raw with the error discarded, so an unmarshalable value (an OTLP NaN
 	// attribute) silently nulled the whole column and an adapter that copies a shared
@@ -558,17 +555,6 @@ func (p *Processor) upsertSpan(ctx context.Context, tx *store.Tx, projectID, tra
 	inputData, inputTruncated, inputOrigSize, inputTruncReason := processPayload(input.Input, truncation.DefaultMaxBytes)
 	outputData, outputTruncated, outputOrigSize, outputTruncReason := processPayload(input.Output, truncation.DefaultMaxBytes)
 
-	var endTime pgtype.Timestamptz
-	if input.EndTime != nil {
-		endTime = pgtype.Timestamptz{Time: *input.EndTime, Valid: true}
-	}
-
-	var totalCost pgtype.Numeric
-	if input.TotalCost != nil {
-		totalCost.Valid = true
-		_ = totalCost.Scan(fmt.Sprintf("%f", *input.TotalCost))
-	}
-
 	spanType := defaultString(input.Type, "default")
 	status := defaultString(input.Status, "running")
 	level := defaultString(input.Level, "default")
@@ -577,7 +563,7 @@ func (p *Processor) upsertSpan(ctx context.Context, tx *store.Tx, projectID, tra
 		startTime = time.Now()
 	}
 
-	_, err := tx.UpsertSpan(ctx, &platform.UpsertSpanParams{
+	return tx.UpsertSpan(ctx, &store.UpsertSpanParams{
 		ProjectID:               projectID,
 		TraceID:                 traceUUID,
 		SpanID:                  input.SpanID,
@@ -588,7 +574,7 @@ func (p *Processor) upsertSpan(ctx context.Context, tx *store.Tx, projectID, tra
 		StatusMessage:           input.StatusMessage,
 		Level:                   level,
 		StartTime:               startTime,
-		EndTime:                 endTime,
+		EndTime:                 input.EndTime,
 		Input:                   inputData,
 		InputTruncated:          &inputTruncated,
 		InputOriginalSizeBytes:  inputOrigSize,
@@ -602,32 +588,25 @@ func (p *Processor) upsertSpan(ctx context.Context, tx *store.Tx, projectID, tra
 		PromptTokens:            input.PromptTokens,
 		CompletionTokens:        input.CompletionTokens,
 		TotalTokens:             input.TotalTokens,
-		TotalCost:               totalCost,
+		TotalCost:               input.TotalCost,
 		Metadata:                metadata,
 		Sequence:                input.Sequence,
 		Depth:                   input.Depth,
 	})
-
-	return err
 }
 
-func (p *Processor) insertEvent(ctx context.Context, tx *store.Tx, projectID, traceUUID uuid.UUID, input *EventInput) (bool, error) {
-	var eventTs pgtype.Timestamptz
-	if input.EventTs != nil {
-		eventTs = pgtype.Timestamptz{Time: *input.EventTs, Valid: true}
-	}
-
+func (p *Processor) insertEvent(ctx context.Context, tx store.Tx, projectID, traceUUID uuid.UUID, input *EventInput) (bool, error) {
 	eventType := defaultString(input.EventType, "log")
 	level := defaultString(input.Level, "info")
 	payloadData, truncated, origSize, truncReason := processEventPayload(eventType, input, truncation.DefaultMaxBytes)
 
-	id, err := tx.InsertSpanEvent(ctx, &platform.InsertSpanEventParams{
+	id, err := tx.InsertSpanEvent(ctx, &store.InsertSpanEventParams{
 		ProjectID:         projectID,
 		TraceID:           traceUUID,
 		SpanID:            input.SpanID,
 		EventType:         eventType,
 		Level:             level,
-		EventTs:           eventTs,
+		EventTs:           input.EventTs,
 		Sequence:          input.Sequence,
 		Message:           input.Message,
 		Payload:           payloadData,

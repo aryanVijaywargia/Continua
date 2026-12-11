@@ -12,9 +12,8 @@ store, control endpoints, and runs console UI around it are real too.
 This page draws the line between what runs today and what's still preview-limited.
 
 <Warning>
-  The engine is preview. `X-Continua-Engine-Preview: 1` is optional and deprecated for
-  mutating (POST) endpoints during the sunset window. All `/v1/engine/*` endpoints still
-  require `ENGINE_PUBLIC_API_ENABLED=true` on the server. To run your own workflows, see
+  The engine is preview. The `/v1/engine/*` endpoints are always on: they need no server
+  setting and no preview header. To run your own workflows, see
   [Run your own workflows](/guides/run-your-own-workflows). See [Roadmap](/roadmap) for what is still preview.
 </Warning>
 
@@ -89,6 +88,11 @@ history replay. The end-to-end behaviour is covered by the runtime suite in
 [`engine/cmd/continua-engine/`](https://github.com/aryanVijaywargia/Continua/tree/main/engine/cmd/continua-engine),
 including timer/signal persistence and mid-activity restart recovery.
 
+An activation that returns an error, for example on history that does not decode, keeps
+its claim, and a worker tries the run again when the lease expires. After 5 failed
+activations in a row, the run is quarantined with failure code `activation_failed`. Fix
+the cause, then resume the run.
+
 ### Deterministic workflow authoring
 
 Workflow code is replayed from history after crashes, so wall-clock time, randomness, and
@@ -96,7 +100,10 @@ other non-deterministic values must be captured through workflow APIs instead of
 process-local sources directly. Use `ctx.Now()` to read a replay-stable timestamp,
 `ctx.Sleep(key, duration)` for relative timers, and `ctx.SideEffect(key, fn, out)` to run
 non-deterministic code once and store its JSON value in history. On replay, recorded
-values are returned without re-running the side effect.
+values are returned without re-running the side effect. If the function returns an error,
+or its value does not marshal to JSON, nothing is recorded and the run fails with error
+code `side_effect_failed`; the error does not return to the workflow code. To retry or
+handle a failure, put the call in an activity instead.
 
 `ctx.SleepUntil(key, at)` remains available for absolute deadlines, but the deadline must
 already be deterministic. For example, prefer `ctx.Sleep("wait", 5*time.Minute)` over
@@ -116,7 +123,8 @@ that run: its code saw the request and chose to continue as new.
 
 A separate binary `continua-engine` with `version`, `migrate up` / `migrate down`, and the
 runtime commands `serve`, `start`, `signal`, `cancel`, and `inspect`. Migrations are
-independent from platform migrations. `serve` runs only the built-in dark-launch demo
+independent from platform migrations. The platform server applies them on the first
+`/v1/engine/*` request. `serve` runs only the built-in dark-launch demo
 definitions, and `start` starts only those definitions on a fixed demo project. `signal`,
 `cancel`, and `inspect` work on any instance in the project that `ENGINE_PROJECT_ID` names,
 or in the demo project when it is not set. Your own workflows run in a worker program; see
@@ -140,25 +148,8 @@ the control bar. Polling-based.
 - **Explicit project provisioning.** Scoped workers must point at an existing platform
   project with `ENGINE_PROJECT_ID` or `runtime.Options.ProjectID`; missing projects fail
   startup. See [Engine project provisioning](/guides/engine-project-provisioning).
-- **Preview REST control plane.** `X-Continua-Engine-Preview: 1` is optional and
-  deprecated for mutating (POST) endpoints during the sunset window. All
-  `/v1/engine/*` endpoints still require `ENGINE_PUBLIC_API_ENABLED=true`.
-
-## Path to GA for `/v1/engine/*`
-
-The control plane graduates when these gates are complete:
-
-1. **Prerequisites.** The run/timer/signal correctness spine (#152–#155), library
-   entrypoint (#161), Prometheus metrics (#168), and retention/GC (#172) are all merged.
-2. **Contract freeze.** The `/v1/engine/*` shapes and error-code taxonomy in
-   `contracts/openapi/openapi.yaml` are frozen. Further changes must be additive and pass
-   explicit contract review.
-3. **Header sunset.** This release accepts mutating requests without
-   `X-Continua-Engine-Preview` and logs a deprecation warning. A following release removes
-   the header parameter from the contract, and SDKs stop sending it.
-4. **Deployment opt-in.** `ENGINE_PUBLIC_API_ENABLED` remains default-off through the
-   sunset window. After the header is removed, the default flips to enabled and
-   `ENGINE_PUBLIC_API_ENABLED=false` remains the documented off-switch.
+- **Unfrozen REST contract.** The `/v1/engine/*` endpoints are always on, but their
+  shapes can still change while the engine is preview.
 
 ## When to use the engine today
 

@@ -1,31 +1,22 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, Menu, Moon, Sun, X } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import {
-  clearApiKey,
-  fetchEngineHealth,
-  fetchProjects,
-  getFallbackProjectApiKey,
-  getApiKey,
-  getKnownProjectApiKey,
-  isAuthError,
-  isEngineApiDisabled,
-  LOCAL_API_KEY_CHANGED_EVENT,
-  rememberProjectApiKey,
-  setApiKey,
-  setSelectedProjectIdProvider,
-} from '../api/client';
-import { useOperatorAuth, useRuntimeAuth } from '../auth/runtime';
+import { fetchProjects, type Project } from '../api/client';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTheme } from '../hooks/useTheme';
 import { BrandMark } from './BrandMark';
 import { CommandPalette, type CommandPaletteCommand } from './CommandPalette';
-import { describeEngineStatus, type EngineStatus } from './ui/engineStatus';
+import {
+  describeEngineStatus,
+  engineHealthQueryOptions,
+  type EngineStatus,
+} from './ui/engineStatus';
 import { EngineStatusPill } from './ui/EngineStatusPill';
 import {
   buildProjectPath,
   getProjectIdFromSearchParams,
+  mergeProjectIntoSearch,
 } from '../utils/projectSearchParams';
 
 interface NavItem {
@@ -34,10 +25,9 @@ interface NavItem {
   icon: ReactNode;
 }
 
-const RUN_LOCALLY_DOCS_URL =
-  'https://www.continua.in/docs/guides/installation';
 const WIDE_MEDIA_QUERY = '(min-width: 768px)';
 const ENGINE_STATUS_POLL_MS = 30_000;
+const EMPTY_PROJECTS: Project[] = [];
 
 const OVERVIEW_NAV: NavItem = {
   path: '/dashboard',
@@ -65,92 +55,69 @@ const SETTINGS_NAV: NavItem = {
   ),
 };
 
+const LIST_PAGE_PATTERN = /^\/(traces|sessions|engine\/runs)$/;
+/**
+ * List URL keys that name a record of one project (a session, an engine run,
+ * the selected trace), or a page of one project's list.
+ */
+const PROJECT_BOUND_LIST_PARAMS = [
+  'session_id',
+  'engine_run_id',
+  'engine_parent_run_id',
+  'engine_root_run_id',
+  'trace',
+  'offset',
+];
+
+/**
+ * The page a project switch opens. A trace or session of the old project does
+ * not exist in the new one, so a detail page gives way to its list (#410). A
+ * list keeps its filters but drops what only the old project has.
+ */
+function projectSwitchPath(pathname: string, search: string, projectId: string): string {
+  const detail = /^\/(traces|sessions)\//.exec(pathname);
+  if (detail) {
+    return buildProjectPath(`/${detail[1]}`, projectId);
+  }
+  if (!LIST_PAGE_PATTERN.test(pathname)) {
+    return buildProjectPath(pathname, projectId);
+  }
+  const params = new URLSearchParams(search);
+  PROJECT_BOUND_LIST_PARAMS.forEach((key) => params.delete(key));
+  return `${pathname}${mergeProjectIntoSearch(params, projectId)}`;
+}
+
+/**
+ * The console frame: rail, project dropdown, and command palette. The page
+ * URL's project_id picks the project. The pages render only once the URL names
+ * a listed project, so no page request goes out before the project is known
+ * (#414).
+ */
 export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
-  const runtimeAuth = useRuntimeAuth();
-  const { isAuthenticated } = useOperatorAuth();
   const { resolvedTheme, setMode, toggleTheme } = useTheme();
   const isWide = useMediaQuery(WIDE_MEDIA_QUERY);
-  const isPublicDemo = runtimeAuth.public_demo_enabled === true;
-  const publicDemoLabel = runtimeAuth.public_demo_label ?? 'Sample data';
-  const isProjectsRoute = location.pathname === '/projects';
-  const canAttemptProjectBootstrap =
-    runtimeAuth.status === 'ready' &&
-    !isAuthenticated &&
-    isProjectsRoute;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [lastProjectId, setLastProjectId] = useState<string | undefined>();
-  const [localAuthVersion, setLocalAuthVersion] = useState(0);
   const currentProjectId = getProjectIdFromSearchParams(
     new URLSearchParams(location.search)
   );
   const projectsQuery = useQuery({
-    queryKey: ['projects', localAuthVersion],
+    queryKey: ['projects'],
     queryFn: fetchProjects,
-    enabled: !isPublicDemo && (isAuthenticated || canAttemptProjectBootstrap),
-    retry: false,
   });
-  const projects = useMemo(
-    () => projectsQuery.data?.projects ?? [],
-    [projectsQuery.data?.projects]
-  );
-  const effectiveProjectId = currentProjectId ?? lastProjectId;
-  const selectedProject =
-    projects.find((project) => project.id === effectiveProjectId) ??
-    projects[0] ??
-    null;
-  const selectedProjectId = selectedProject?.id;
+  const projects = projectsQuery.data?.projects ?? EMPTY_PROJECTS;
+  const preferredProjectId = currentProjectId ?? lastProjectId;
+  const selectedProjectId = (
+    projects.find((project) => project.id === preferredProjectId) ?? projects[0]
+  )?.id;
+  const projectReady =
+    selectedProjectId !== undefined && currentProjectId === selectedProjectId;
 
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname, location.search]);
-
-  const queryClient = useQueryClient();
-  useEffect(() => {
-    const handleLocalAuthChange = () => {
-      setLastProjectId(undefined);
-      setLocalAuthVersion((version) => version + 1);
-      // Cascade the auth change to every cache entry that scopes data by the
-      // current API key so page-level queries (e.g. ProjectsPage's separate
-      // ['projects'] query) refetch under the new auth instead of staying
-      // stuck on a stale 401.
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-    };
-
-    window.addEventListener(LOCAL_API_KEY_CHANGED_EVENT, handleLocalAuthChange);
-    return () => {
-      window.removeEventListener(LOCAL_API_KEY_CHANGED_EVENT, handleLocalAuthChange);
-    };
-  }, [queryClient]);
-
-  const staleKeyClearedFor = useRef<number | null>(null);
-  useEffect(() => {
-    if (isPublicDemo || !projectsQuery.error) {
-      return;
-    }
-    if (!isAuthError(projectsQuery.error)) {
-      return;
-    }
-    if (staleKeyClearedFor.current === localAuthVersion) {
-      return;
-    }
-    if (!getApiKey()) {
-      return;
-    }
-    staleKeyClearedFor.current = localAuthVersion;
-    const currentLocalKey = getApiKey();
-    const fallbackKey = getFallbackProjectApiKey(currentLocalKey);
-    if (fallbackKey) {
-      setApiKey(fallbackKey);
-      return;
-    }
-    clearApiKey();
-  }, [
-    isPublicDemo,
-    localAuthVersion,
-    projectsQuery.error,
-  ]);
 
   useEffect(() => {
     if (selectedProjectId) {
@@ -159,89 +126,25 @@ export function AppShell() {
   }, [selectedProjectId]);
 
   useEffect(() => {
-    if (isPublicDemo || !projectsQuery.isSuccess) {
+    if (!selectedProjectId || currentProjectId === selectedProjectId) {
       return;
     }
 
-    const currentLocalKey = getApiKey();
-    if (!currentLocalKey) {
-      return;
-    }
-
-    const authenticatedProjectId =
-      projectsQuery.data.authenticated_project_id ??
-      (projects.length === 1 ? projects[0]?.id : undefined);
-    if (
-      !authenticatedProjectId ||
-      getKnownProjectApiKey(authenticatedProjectId) === currentLocalKey
-    ) {
-      return;
-    }
-
-    // The API identifies the project that owns the active local key. The
-    // single-project fallback covers older servers that do not expose that
-    // metadata yet.
-    rememberProjectApiKey(authenticatedProjectId, currentLocalKey);
-  }, [isPublicDemo, projects, projectsQuery.data, projectsQuery.isSuccess]);
-
-  useEffect(() => {
-    if (isPublicDemo) {
-      setSelectedProjectIdProvider(null);
-      return () => setSelectedProjectIdProvider(null);
-    }
-
-    setSelectedProjectIdProvider(() => selectedProjectId ?? null);
-    return () => setSelectedProjectIdProvider(null);
-  }, [isPublicDemo, selectedProjectId]);
-
-  useEffect(() => {
-    if (
-      isPublicDemo ||
-      !projectsQuery.isSuccess ||
-      !selectedProjectId ||
-      projects.length === 0 ||
-      currentProjectId === selectedProjectId
-    ) {
-      return;
-    }
-
-    const nextParams = new URLSearchParams(location.search);
-    nextParams.set('project_id', selectedProjectId);
     navigate(
       {
         pathname: location.pathname,
-        search: `?${nextParams.toString()}`,
+        search: mergeProjectIntoSearch(location.search, selectedProjectId),
+        hash: location.hash,
       },
       { replace: true }
     );
   }, [
     currentProjectId,
-    isPublicDemo,
+    location.hash,
     location.pathname,
     location.search,
     navigate,
-    projects.length,
-    projectsQuery.isSuccess,
     selectedProjectId,
-  ]);
-
-  useEffect(() => {
-    if (
-      isPublicDemo ||
-      !projectsQuery.isSuccess ||
-      projects.length !== 0 ||
-      isProjectsRoute
-    ) {
-      return;
-    }
-
-    navigate('/projects', { replace: true });
-  }, [
-    isProjectsRoute,
-    isPublicDemo,
-    navigate,
-    projects.length,
-    projectsQuery.isSuccess,
   ]);
 
   const commands = useMemo<CommandPaletteCommand[]>(() => {
@@ -263,10 +166,7 @@ export function AppShell() {
         'health',
         'projector',
       ]),
-      go('go-projects', 'Go to Projects', '/projects', ['navigate', 'projects', 'keys']),
-      ...(isPublicDemo
-        ? []
-        : [go('go-settings', 'Go to Settings', '/settings', ['navigate', 'settings', 'theme', 'auth'])]),
+      go('go-settings', 'Go to Settings', '/settings', ['navigate', 'settings', 'theme', 'token']),
       ...(['light', 'dark', 'system'] as const).map((mode) => ({
         id: `theme-${mode}`,
         title: `Theme: ${mode[0].toUpperCase()}${mode.slice(1)}`,
@@ -274,94 +174,51 @@ export function AppShell() {
         action: () => setMode(mode),
       })),
     ];
-  }, [isPublicDemo, navigate, selectedProjectId, setMode]);
-  const projectsReady = isPublicDemo
-    ? true
-    : projectsQuery.isSuccess &&
-      (projects.length === 0 || selectedProject !== null);
-  const projectsErrorMessage =
-    projectsQuery.error instanceof Error
-      ? projectsQuery.error.message
-      : 'Failed to load projects.';
+  }, [navigate, selectedProjectId, setMode]);
 
   const engineHealthQuery = useQuery({
-    // Same key as EngineHealthPage, so both read one cache entry.
-    queryKey: ['engine-health', currentProjectId ?? null],
-    queryFn: fetchEngineHealth,
-    // The public demo allowlist has no /v1/engine/health, so it would 401.
-    enabled: !isPublicDemo && projectsReady && selectedProjectId !== undefined,
-    refetchInterval: (query) =>
-      isEngineApiDisabled(query.state.error) || isAuthError(query.state.error)
-        ? false
-        : ENGINE_STATUS_POLL_MS,
+    ...engineHealthQueryOptions(currentProjectId, ENGINE_STATUS_POLL_MS),
+    enabled: projectReady,
   });
   const engineStatus = describeEngineStatus(engineHealthQuery.data, engineHealthQuery.error);
 
   const handleProjectChange = (projectId: string) => {
-    const nextParams = new URLSearchParams(location.search);
-    nextParams.set('project_id', projectId);
-    navigate(
-      {
-        pathname: location.pathname,
-        search: `?${nextParams.toString()}`,
-      },
-      { replace: false }
-    );
+    navigate(projectSwitchPath(location.pathname, location.search, projectId));
   };
 
-  const content = isPublicDemo ? (
-    <Outlet />
-  ) : canAttemptProjectBootstrap ? (
-    <Outlet />
-  ) : !isAuthenticated ? (
-    <ShellStateCard
-      title="Local API key required"
-      message="Enter a project API key to load the local debugger workspace."
-    />
-  ) : projectsQuery.isError ? (
+  const content = projectsQuery.isError ? (
     <ShellStateCard
       title="Project loading failed"
-      message={projectsErrorMessage}
+      message={projectsQuery.error.message}
       actions={
-        <>
-          <button
-            type="button"
-            className="app-button-primary"
-            onClick={() => {
-              void projectsQuery.refetch();
-            }}
-          >
-            Retry
-          </button>
-          <Link to="/settings" className="app-button-secondary">
-            Open settings
-          </Link>
-        </>
+        <button
+          type="button"
+          className="app-button-primary"
+          onClick={() => {
+            void projectsQuery.refetch();
+          }}
+        >
+          Retry
+        </button>
       }
     />
-  ) : projectsQuery.isPending || !projectsReady ? (
+  ) : projectsQuery.isSuccess && projects.length === 0 ? (
     <ShellStateCard
-      title="Loading projects"
-      message="Resolving the project list for this operator session."
+      title="No projects"
+      message="The server creates the default project when it starts, and a client creates a project when it first names one in X-Continua-Project."
     />
-  ) : projects.length === 0 && isProjectsRoute ? (
+  ) : projectReady ? (
     <Outlet />
-  ) : projects.length === 0 ? (
-    <ShellStateCard
-      title="No projects available"
-      message="Create a project to get an API key and start loading the debugger workspace."
-    />
   ) : (
-    <Outlet />
+    <ShellStateCard title="Loading projects" message="Loading the project list." />
   );
 
-  const showProjectSwitcher = !isPublicDemo && projects.length > 1;
   const projectSwitcher = (label: string) =>
-    showProjectSwitcher ? (
+    projects.length > 0 ? (
       <ProjectSelect
         label={label}
         projects={projects}
-        selectedProjectId={selectedProject?.id}
+        selectedProjectId={selectedProjectId}
         onProjectChange={handleProjectChange}
       />
     ) : null;
@@ -377,12 +234,7 @@ export function AppShell() {
     </button>
   );
   const railNav = (label: string) => (
-    <RailNav
-      engineStatus={engineStatus}
-      isPublicDemo={isPublicDemo}
-      label={label}
-      projectId={selectedProjectId}
-    />
+    <RailNav engineStatus={engineStatus} label={label} projectId={selectedProjectId} />
   );
 
   return (
@@ -390,7 +242,7 @@ export function AppShell() {
       {isWide ? (
         <aside className="fixed inset-y-0 left-0 z-50 flex w-52 flex-col gap-3.5 border-r border-line-strong bg-rail px-2.5 pb-3 pt-3.5">
           <div className="flex items-center gap-2">
-            <BrandLink />
+            <BrandLink projectId={selectedProjectId} />
             <span className="flex-1" />
             {themeToggle}
           </div>
@@ -408,7 +260,7 @@ export function AppShell() {
           >
             <Menu className="h-4 w-4" />
           </button>
-          <BrandLink />
+          <BrandLink projectId={selectedProjectId} />
           <div className="ml-auto flex min-w-0 items-center gap-1">
             <div className="w-36 min-w-0">
               <CommandPalette commands={commands} />
@@ -420,9 +272,6 @@ export function AppShell() {
 
       <div className={`min-h-screen ${isWide ? 'ml-52' : ''}`}>
         <main className={`flex flex-col ${isWide ? 'min-h-screen' : 'min-h-[calc(100vh-44px)]'}`}>
-          {isPublicDemo ? (
-            <PublicDemoBanner label={publicDemoLabel} docsHref={RUN_LOCALLY_DOCS_URL} />
-          ) : null}
           {content}
         </main>
       </div>
@@ -437,7 +286,7 @@ export function AppShell() {
           />
           <aside className="app-drawer-enter relative flex h-full w-64 max-w-[88vw] flex-col gap-3.5 border-r border-line-strong bg-rail px-2.5 pb-3 pt-3.5">
             <div className="flex items-center gap-2">
-              <BrandLink />
+              <BrandLink projectId={selectedProjectId} />
               <span className="flex-1" />
               <button
                 type="button"
@@ -457,11 +306,11 @@ export function AppShell() {
   );
 }
 
-function BrandLink() {
+function BrandLink({ projectId }: { projectId?: string }) {
   return (
     <Link
-      to="/"
-      aria-label="Go to landing page"
+      to={buildProjectPath('/traces', projectId)}
+      aria-label="Go to traces"
       className="flex min-w-0 items-center gap-2 px-1.5 text-fg hover:opacity-80"
     >
       <BrandMark />
@@ -527,12 +376,10 @@ function RailLink({ item, projectId }: { item: NavItem; projectId?: string }) {
 
 function RailNav({
   engineStatus,
-  isPublicDemo,
   label,
   projectId,
 }: {
   engineStatus: EngineStatus;
-  isPublicDemo: boolean;
   label: string;
   projectId?: string;
 }) {
@@ -553,48 +400,17 @@ function RailNav({
         </div>
         <RailLink item={ENGINE_RUNS_NAV} projectId={projectId} />
       </div>
-      {isPublicDemo ? null : (
-        <div className="mt-auto flex flex-col gap-px">
-          <NavLink
-            to={buildProjectPath('/tools/engine-health', projectId)}
-            title="Open engine health"
-            className={RAIL_LINK_CLASS}
-          >
-            <EngineStatusPill status={engineStatus} />
-          </NavLink>
-          <RailLink item={SETTINGS_NAV} projectId={projectId} />
-        </div>
-      )}
-    </nav>
-  );
-}
-
-function PublicDemoBanner({
-  docsHref,
-  label,
-}: {
-  docsHref: string;
-  label: string;
-}) {
-  return (
-    <section className="flex flex-col gap-3 border-b border-[var(--c-border)] bg-[var(--c-accent-faint)] px-6 py-3 sm:flex-row sm:items-center sm:justify-between">
-      <div>
-        <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--c-accent-text)]">
-          {label}
-        </div>
-        <p className="mt-1 text-[13px] leading-5 text-[var(--c-text-secondary)]">
-          Read-only demo: sample traces are hosted here for exploration. Run Continua locally to inspect your own traces.
-        </p>
+      <div className="mt-auto flex flex-col gap-px">
+        <NavLink
+          to={buildProjectPath('/tools/engine-health', projectId)}
+          title="Open engine health"
+          className={RAIL_LINK_CLASS}
+        >
+          <EngineStatusPill status={engineStatus} />
+        </NavLink>
+        <RailLink item={SETTINGS_NAV} projectId={projectId} />
       </div>
-      <a
-        href={docsHref}
-        target="_blank"
-        rel="noreferrer"
-        className="app-button-secondary whitespace-nowrap"
-      >
-        Run locally
-      </a>
-    </section>
+    </nav>
   );
 }
 

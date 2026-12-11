@@ -1,4 +1,11 @@
-import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Page,
+  type Request,
+  type Route,
+  type TestInfo,
+} from '@playwright/test';
 import {
   OTHER_SESSION_ID,
   SESSION_COMPARE,
@@ -13,12 +20,8 @@ import {
   RUNNING_SESSION_NARRATIVE,
 } from '../src/test/traceFixtures';
 
-const E2E_OPERATOR_TOKEN = 'e2e-operator-token';
 const PRIMARY_PROJECT_ID = '11111111-1111-1111-1111-111111111111';
 const SECONDARY_PROJECT_ID = '22222222-2222-2222-2222-222222222222';
-const PRIMARY_PROJECT_API_KEY = 'pk_primary';
-const SECONDARY_PROJECT_API_KEY = 'pk_secondary';
-const RUN_LOCALLY_DOCS_URL = 'https://www.continua.in/docs/guides/installation';
 const ENGINE_RUN_ID = '123e4567-e89b-12d3-a456-426614174100';
 const ENGINE_TRACE_ID = 'engine-trace-1';
 const QUARANTINED_ENGINE_RUN_ID = '123e4567-e89b-12d3-a456-426614174101';
@@ -69,39 +72,6 @@ const ENGINE_TRACE = {
     completed_at: '2026-03-14T10:00:03.000Z',
   },
 };
-
-const PUBLIC_DEMO_ENGINE_TRACES = [
-  {
-    ...ENGINE_TRACE,
-    id: '7b1e7c28-8f55-4f8f-a9b1-d37d0e3aa202',
-    name: 'darklaunch.sleep-demo',
-    status: 'RUNNING',
-    ended_at: undefined,
-    engine: {
-      ...ENGINE_TRACE.engine,
-      run_id: '6c4e79af-4bc4-47b1-a6cf-2d3c44b2a202',
-      definition_name: 'darklaunch.sleep-demo',
-      instance_key: 'demo-approval-gate',
-      status: 'WAITING',
-      completed_at: undefined,
-      wait_state: {
-        kind: 'signal',
-        signal_name: 'approval',
-      },
-    },
-  },
-  {
-    ...ENGINE_TRACE,
-    id: '7b1e7c28-8f55-4f8f-a9b1-d37d0e3aa201',
-    name: 'darklaunch.demo',
-    engine: {
-      ...ENGINE_TRACE.engine,
-      run_id: '6c4e79af-4bc4-47b1-a6cf-2d3c44b2a201',
-      definition_name: 'darklaunch.demo',
-      instance_key: 'demo-greeting-completed',
-    },
-  },
-];
 
 const ENGINE_TRACE_DETAIL = {
   ...TRACE_DETAIL,
@@ -226,53 +196,45 @@ const TRACE_TIMELINE = {
   has_more: false,
 };
 
-async function bootstrapOperatorSession(page: Page) {
-  await page.addInitScript((operatorToken) => {
-    window.localStorage.setItem('continua_api_key', operatorToken);
-    window.localStorage.setItem('continua_theme_mode', 'light');
-  }, E2E_OPERATOR_TOKEN);
-}
+const ACCESS_TOKEN = 'server-access-token';
 
-async function bootstrapLocalApiKeySession(page: Page) {
-  await page.addInitScript(
-    ({ primaryProjectId, primaryKey, secondaryProjectId, secondaryKey }) => {
-      window.localStorage.setItem('continua_api_key', primaryKey);
-      window.localStorage.setItem(
-        'continua_project_api_keys',
-        JSON.stringify({
-          [primaryProjectId]: primaryKey,
-          [secondaryProjectId]: secondaryKey,
-        })
-      );
-      window.localStorage.setItem('continua_theme_mode', 'light');
-    },
-    {
-      primaryProjectId: PRIMARY_PROJECT_ID,
-      primaryKey: PRIMARY_PROJECT_API_KEY,
-      secondaryProjectId: SECONDARY_PROJECT_ID,
-      secondaryKey: SECONDARY_PROJECT_API_KEY,
-    }
-  );
-}
-
-// Local single-user mode owns no credential at all: nothing is written to
-// localStorage, so a second browser profile sees exactly the same console.
-async function bootstrapLocalSingleUserSession(page: Page) {
+// The console keeps only the theme in localStorage; it stores no credential.
+async function bootstrapConsole(page: Page) {
   await page.addInitScript(() => {
     window.localStorage.setItem('continua_theme_mode', 'light');
   });
 }
 
-async function mockLocalSingleUserRoutes(page: Page) {
+// A server that binds a non-loopback address: every API route answers 401
+// unless the request carries the access token (#536). Pages stay open.
+async function requireAccessToken(page: Page) {
+  const guard = async (route: Route) => {
+    if (route.request().headers().authorization !== `Bearer ${ACCESS_TOKEN}`) {
+      return fulfillJson(
+        route,
+        { code: 'unauthorized', message: 'A valid bearer token is required' },
+        401
+      );
+    }
+    return route.fallback();
+  };
+  // Playwright runs the newest matching handler first, so the guard answers
+  // before the data mocks that the test registered earlier.
+  await page.route('**/api/**', guard);
+  await page.route('**/v1/**', guard);
+}
+
+function isApiRequest(request: Request) {
+  const { pathname } = new URL(request.url());
+  return pathname.startsWith('/api/') || pathname.startsWith('/v1/');
+}
+
+async function mockLoopbackRoutes(page: Page) {
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
 
-    if (url.pathname === '/api/auth/config') {
-      return fulfillJson(route, { local_mode_enabled: true });
-    }
-
-    // The whole point of the mode: no credential ever leaves the browser.
-    expect(route.request().headers().authorization).toBeUndefined();
+    // A loopback server needs no credential, so none leaves the browser.
+    expectNoCredential(route);
 
     if (url.pathname === '/api/projects') {
       return fulfillJson(route, {
@@ -323,9 +285,11 @@ async function fulfillJson(route: Route, data: unknown, status = 200) {
   });
 }
 
-function expectOperatorAuthHeader(route: Route) {
+// Without a stored token the console sends no credential; with one it sends
+// exactly that token.
+function expectNoCredential(route: Route, token?: string) {
   expect(route.request().headers().authorization).toBe(
-    `Bearer ${E2E_OPERATOR_TOKEN}`
+    token ? `Bearer ${token}` : undefined
   );
 }
 
@@ -414,30 +378,12 @@ function filterSessions(url: URL) {
   };
 }
 
-async function mockApiRoutes(page: Page, mode: 'operator' | 'public-demo' = 'operator') {
+async function mockApiRoutes(page: Page, token?: string) {
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
-
-    if (url.pathname === '/api/auth/config') {
-      if (mode === 'public-demo') {
-        return fulfillJson(route, {
-          public_demo_enabled: true,
-          public_demo_label: 'Sample data',
-        });
-      }
-
-      return fulfillJson(route, {});
-    }
-
-    if (mode === 'operator') {
-      expectOperatorAuthHeader(route);
-    }
+    expectNoCredential(route, token);
 
     if (url.pathname === '/api/projects') {
-      if (mode === 'public-demo') {
-        return fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404);
-      }
-
       return fulfillJson(route, {
         projects: [
           {
@@ -465,10 +411,7 @@ async function mockApiRoutes(page: Page, mode: 'operator' | 'public-demo' = 'ope
           });
         }
         const status = url.searchParams.get('engine_run_status');
-        const engineTraces =
-          mode === 'public-demo'
-            ? PUBLIC_DEMO_ENGINE_TRACES
-            : [ENGINE_TRACE, QUARANTINED_ENGINE_TRACE];
+        const engineTraces = [ENGINE_TRACE, QUARANTINED_ENGINE_TRACE];
         const traces = engineTraces.filter(
           (trace) => !status || trace.engine.status.toLowerCase() === status
         );
@@ -524,58 +467,11 @@ async function mockApiRoutes(page: Page, mode: 'operator' | 'public-demo' = 'ope
   });
 }
 
-async function mockLocalProjectRoutes(page: Page) {
-  await page.route('**/api/**', async (route) => {
-    const url = new URL(route.request().url());
-
-    if (url.pathname === '/api/auth/config') {
-      return fulfillJson(route, {});
-    }
-
-    if (url.pathname === '/api/projects') {
-      expect(route.request().headers().authorization).toBe(
-        `Bearer ${PRIMARY_PROJECT_API_KEY}`
-      );
-      return fulfillJson(route, {
-        authenticated_project_id: PRIMARY_PROJECT_ID,
-        projects: [
-          {
-            id: PRIMARY_PROJECT_ID,
-            name: 'Primary Project',
-            created_at: '2026-03-14T10:00:00.000Z',
-            updated_at: '2026-03-14T10:00:00.000Z',
-          },
-          {
-            id: SECONDARY_PROJECT_ID,
-            name: 'Secondary Project',
-            created_at: '2026-03-15T10:00:00.000Z',
-            updated_at: '2026-03-15T10:00:00.000Z',
-          },
-        ],
-      });
-    }
-
-    if (url.pathname === '/api/traces') {
-      const projectId = url.searchParams.get('project_id');
-      const isSecondary = projectId === SECONDARY_PROJECT_ID;
-      expect(route.request().headers().authorization).toBe(
-        `Bearer ${isSecondary ? SECONDARY_PROJECT_API_KEY : PRIMARY_PROJECT_API_KEY}`
-      );
-      const trace = isSecondary
-        ? { ...TRACE_TWO, name: 'Secondary project trace' }
-        : { ...TRACE_ONE, name: 'Primary project trace' };
-      return fulfillJson(route, { traces: [trace], total: 1 });
-    }
-
-    return fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404);
-  });
-}
-
-async function mockEngineRoutes(page: Page) {
+async function mockEngineRoutes(page: Page, token?: string) {
   await page.route('**/v1/engine/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    expectOperatorAuthHeader(route);
+    expectNoCredential(route, token);
 
     if (url.pathname === '/v1/engine/definitions' && request.method() === 'GET') {
       return fulfillJson(route, {
@@ -609,7 +505,6 @@ async function mockEngineRoutes(page: Page) {
     }
 
     if (url.pathname === '/v1/engine/runs' && request.method() === 'POST') {
-      expect(request.headers()['x-continua-engine-preview']).toBe('1');
       expect(request.postDataJSON()).toMatchObject({
         instance_key: 'checkout-42',
         definition_name: 'checkout',
@@ -685,7 +580,6 @@ async function mockEngineRoutes(page: Page) {
       url.pathname === '/v1/engine/projections/backfill' &&
       request.method() === 'POST'
     ) {
-      expect(request.headers()['x-continua-engine-preview']).toBe('1');
       expect(request.postDataJSON()).toEqual({
         dry_run: true,
         limit: 50,
@@ -734,17 +628,36 @@ async function gotoAndCapture(
   });
 }
 
-test('opens a protected route and switches the selected project', async ({ page }, testInfo) => {
+function expectTraceDetail(page: Page, isMobile: boolean) {
+  return isMobile
+    ? expect(
+        page
+          .getByRole('tablist', { name: 'Trace detail sections' })
+          .getByRole('tab', { name: 'Steps', exact: true })
+      ).toHaveAttribute('aria-selected', 'true')
+    : expect(page.getByRole('region', { name: 'Execution steps' })).toBeVisible();
+}
+
+async function pickProject(page: Page, isMobile: boolean, projectId: string) {
+  if (isMobile) {
+    await page.getByRole('button', { name: 'Open navigation' }).click();
+    await page.getByRole('combobox', { name: 'Project' }).selectOption(projectId);
+    return;
+  }
+  await page.getByLabel('Active project').selectOption(projectId);
+}
+
+test('opens the traces list at / and switches the selected project', async ({ page }, testInfo) => {
   const isMobile = testInfo.project.name === 'mobile-chromium';
   if (!isMobile) {
     await page.setViewportSize({ width: 1024, height: 900 });
   }
-  await bootstrapOperatorSession(page);
-  await mockApiRoutes(page, 'operator');
-  await page.goto('/traces');
+  await bootstrapConsole(page);
+  await mockApiRoutes(page);
+  await page.goto('/');
 
   await expect(page.getByRole('heading', { name: 'Traces' })).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`project_id=${PRIMARY_PROJECT_ID}`));
+  await expect(page).toHaveURL(`/traces?project_id=${PRIMARY_PROJECT_ID}`);
 
   if (isMobile) {
     await page.getByRole('button', { name: 'Open navigation' }).click();
@@ -768,65 +681,44 @@ test('opens a protected route and switches the selected project', async ({ page 
   await expect(projectSwitcher).toHaveValue(SECONDARY_PROJECT_ID);
 });
 
-test('switches displayed traces with the selected project API key in local mode', async ({
+test('switching project on a detail page opens that list in the new project', async ({
   page,
 }, testInfo) => {
-  await bootstrapLocalApiKeySession(page);
-  await mockLocalProjectRoutes(page);
-  await page.goto('/traces');
+  const isMobile = testInfo.project.name === 'mobile-chromium';
+  await bootstrapConsole(page);
+  await mockApiRoutes(page);
 
-  await expect(
-    page.getByRole('row').filter({ hasText: 'Primary project trace' })
-  ).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`project_id=${PRIMARY_PROJECT_ID}`));
+  await page.goto(`/traces/${TRACE_ONE.id}?project_id=${PRIMARY_PROJECT_ID}`);
+  await expectTraceDetail(page, isMobile);
+  await pickProject(page, isMobile, SECONDARY_PROJECT_ID);
+  await expect(page).toHaveURL(`/traces?project_id=${SECONDARY_PROJECT_ID}`);
+  await expect(page.getByRole('heading', { name: 'Traces' })).toBeVisible();
 
-  if (testInfo.project.name === 'mobile-chromium') {
-    await page.getByRole('button', { name: 'Open navigation' }).click();
-    await page.getByRole('combobox', { name: 'Project' }).selectOption(
-      SECONDARY_PROJECT_ID
-    );
-  } else {
-    await page.getByLabel('Active project').selectOption(SECONDARY_PROJECT_ID);
-  }
-
-  await expect(page).toHaveURL(new RegExp(`project_id=${SECONDARY_PROJECT_ID}`));
-  await expect(
-    page.getByRole('row').filter({ hasText: 'Secondary project trace' })
-  ).toBeVisible();
-  await expect(
-    page.getByRole('row').filter({ hasText: 'Primary project trace' })
-  ).toHaveCount(0);
-  await testInfo.attach(`${testInfo.project.name}-local-project-switch`, {
-    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
-    contentType: 'image/png',
-  });
+  await page.goto(`/sessions/${SESSION_ID}?project_id=${PRIMARY_PROJECT_ID}`);
+  await expect(page.getByRole('heading', { level: 1, name: SESSION_ONE.name })).toBeVisible();
+  await pickProject(page, isMobile, SECONDARY_PROJECT_ID);
+  await expect(page).toHaveURL(`/sessions?project_id=${SECONDARY_PROJECT_ID}`);
+  await expect(page.getByRole('heading', { name: 'Sessions' })).toBeVisible();
 });
 
-test('opens the console with no API key and switches projects in local single-user mode', async ({
+test('opens the console with no credential on a loopback server and switches projects', async ({
   page,
 }, testInfo) => {
-  await bootstrapLocalSingleUserSession(page);
-  await mockLocalSingleUserRoutes(page);
+  await bootstrapConsole(page);
+  await mockLoopbackRoutes(page);
   await page.goto('/traces');
 
-  // No API key prompt: the server already trusts this loopback console.
-  await expect(page.getByText('Enter a local project API key.')).toHaveCount(0);
+  // No token prompt: the server trusts this loopback console.
+  await expect(page.getByRole('heading', { name: 'Enter access token' })).toHaveCount(0);
   await expect(
     page.getByRole('row').filter({ hasText: 'Primary project trace' })
   ).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`project_id=${PRIMARY_PROJECT_ID}`));
   expect(
-    await page.evaluate(() => window.localStorage.getItem('continua_api_key'))
+    await page.evaluate(() => window.sessionStorage.getItem('continua_access_token'))
   ).toBeNull();
 
-  if (testInfo.project.name === 'mobile-chromium') {
-    await page.getByRole('button', { name: 'Open navigation' }).click();
-    await page.getByRole('combobox', { name: 'Project' }).selectOption(
-      SECONDARY_PROJECT_ID
-    );
-  } else {
-    await page.getByLabel('Active project').selectOption(SECONDARY_PROJECT_ID);
-  }
+  await pickProject(page, testInfo.project.name === 'mobile-chromium', SECONDARY_PROJECT_ID);
 
   await expect(page).toHaveURL(new RegExp(`project_id=${SECONDARY_PROJECT_ID}`));
   await expect(
@@ -835,127 +727,138 @@ test('opens the console with no API key and switches projects in local single-us
   await expect(
     page.getByRole('row').filter({ hasText: 'Primary project trace' })
   ).toHaveCount(0);
-  await testInfo.attach(`${testInfo.project.name}-local-single-user-switch`, {
+  await testInfo.attach(`${testInfo.project.name}-loopback-switch`, {
     body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
     contentType: 'image/png',
   });
 });
 
-// No project API key in the browser: the rotate failure has to name the missing
-// project API key instead of pointing at a sign-in flow the console does not have.
-test('explains a failed rotate as a missing project API key in local mode', async ({
+test('asks for the access token and makes no further API calls without it', async ({
   page,
 }, testInfo) => {
-  const mutationRequests: string[] = [];
-  await bootstrapLocalSingleUserSession(page);
-  await page.route('**/api/**', async (route) => {
-    const url = new URL(route.request().url());
-    const method = route.request().method();
-    if (method !== 'GET') {
-      mutationRequests.push(`${method} ${url.pathname}`);
+  await page.clock.install();
+  await bootstrapConsole(page);
+  await mockApiRoutes(page, ACCESS_TOKEN);
+  await mockEngineRoutes(page, ACCESS_TOKEN);
+  await requireAccessToken(page);
+  const apiRequests: string[] = [];
+  page.on('request', (request) => {
+    if (isApiRequest(request)) {
+      apiRequests.push(new URL(request.url()).pathname);
     }
-
-    if (url.pathname === '/api/auth/config') {
-      return fulfillJson(route, {});
-    }
-
-    if (method === 'GET' && url.pathname === '/api/projects') {
-      return fulfillJson(route, {
-        projects: [
-          {
-            id: PRIMARY_PROJECT_ID,
-            name: 'Primary Project',
-            created_at: '2026-03-14T10:00:00.000Z',
-            updated_at: '2026-03-14T10:00:00.000Z',
-          },
-        ],
-      });
-    }
-
-    return fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404);
   });
 
-  await page.goto('/projects');
+  await page.goto('/traces');
 
-  await page
-    .getByTestId(`project-row-${PRIMARY_PROJECT_ID}`)
-    .getByRole('button', { name: 'Rotate key' })
-    .click();
-  const rotateDialog = page.getByRole('dialog', { name: /Rotate key for/ });
-  await rotateDialog.getByRole('button', { name: 'Rotate key', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Enter access token' })).toBeVisible();
+  await expect(page.getByLabel('Access token')).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  expect(apiRequests).toEqual(['/api/projects']);
 
-  await expect(rotateDialog.getByRole('alert')).toContainText(
-    /project api key required/i
-  );
-  await expect(page.getByText(/sign in required/i)).toHaveCount(0);
-  // The wording change must not loosen the guard: no rotate ever left the browser.
-  expect(mutationRequests).toEqual([]);
-
-  await testInfo.attach(`${testInfo.project.name}-local-rotate-missing-key`, {
+  // The trace list and engine status poll every few seconds once a page is up.
+  await page.clock.runFor(60_000);
+  expect(apiRequests).toEqual(['/api/projects']);
+  await testInfo.attach(`${testInfo.project.name}-access-token`, {
     body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
     contentType: 'image/png',
   });
 });
 
-// Regression guard for the wording change: with a project API key present the
-// rotate still reaches the server and reveals the new key.
-test('rotates a project key in local mode when an API key is present', async ({
+test('uses every page with the right access token and asks again after a wrong one', async ({
   page,
-}) => {
-  await bootstrapLocalApiKeySession(page);
-  await page.route('**/api/**', async (route) => {
-    const url = new URL(route.request().url());
-
-    if (url.pathname === '/api/auth/config') {
-      return fulfillJson(route, {});
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile-chromium';
+  await bootstrapConsole(page);
+  await mockApiRoutes(page, ACCESS_TOKEN);
+  await mockEngineRoutes(page, ACCESS_TOKEN);
+  await requireAccessToken(page);
+  const credentials = new Set<string | undefined>();
+  let deniedRequests = 0;
+  page.on('request', (request) => {
+    if (isApiRequest(request)) {
+      credentials.add(request.headers().authorization);
     }
-
-    const project = {
-      id: PRIMARY_PROJECT_ID,
-      name: 'Primary Project',
-      created_at: '2026-03-14T10:00:00.000Z',
-      updated_at: '2026-03-14T10:00:00.000Z',
-    };
-
-    if (url.pathname === `/api/projects/${PRIMARY_PROJECT_ID}/rotate`) {
-      expect(route.request().headers().authorization).toBe(
-        `Bearer ${PRIMARY_PROJECT_API_KEY}`
-      );
-      return fulfillJson(route, { ...project, api_key: 'pk_rotated' });
+  });
+  page.on('response', (response) => {
+    if (isApiRequest(response.request()) && response.status() === 401) {
+      deniedRequests += 1;
     }
-
-    if (url.pathname === '/api/projects') {
-      return fulfillJson(route, {
-        authenticated_project_id: PRIMARY_PROJECT_ID,
-        projects: [project],
-      });
-    }
-
-    return fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404);
   });
 
-  await page.goto('/projects');
+  await page.goto(`/dashboard?project_id=${PRIMARY_PROJECT_ID}`);
+  await page.getByLabel('Access token').fill('wrong-token');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('alert')).toHaveText('The server did not accept that token.');
+  await page.getByLabel('Access token').fill(ACCESS_TOKEN);
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+  const deniedBeforePages = deniedRequests;
+  credentials.clear();
 
-  await page
-    .getByTestId(`project-row-${PRIMARY_PROJECT_ID}`)
-    .getByRole('button', { name: 'Rotate key' })
-    .click();
-  const rotateDialog = page.getByRole('dialog', { name: /Rotate key for/ });
-  await rotateDialog.getByRole('button', { name: 'Rotate key', exact: true }).click();
+  const pages: Array<[string, () => Promise<unknown>]> = [
+    [
+      `/traces?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expect(page.getByRole('heading', { name: 'Traces' })).toBeVisible(),
+    ],
+    [
+      `/traces/${TRACE_ONE.id}?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expectTraceDetail(page, isMobile),
+    ],
+    [
+      `/sessions?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expect(page.getByRole('heading', { name: 'Sessions' })).toBeVisible(),
+    ],
+    [
+      `/sessions/${SESSION_ID}?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expect(page.getByRole('heading', { level: 1, name: SESSION_ONE.name })).toBeVisible(),
+    ],
+    [
+      `/sessions/${SESSION_ID}/compare?project_id=${PRIMARY_PROJECT_ID}&baseline_trace_id=${SESSION_COMPARE.baseline.id}&candidate_trace_id=${SESSION_COMPARE.candidate.id}`,
+      () => expect(page.getByRole('heading', { name: 'Step comparison' })).toBeVisible(),
+    ],
+    [
+      `/engine/runs?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expect(page.getByRole('row').filter({ hasText: 'checkout-42' })).toBeVisible(),
+    ],
+    [
+      `/tools/engine-health?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expect(page.getByRole('heading', { name: 'Engine health', exact: true })).toBeVisible(),
+    ],
+    [
+      `/settings?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expect(page.getByRole('button', { name: 'Forget token' })).toBeVisible(),
+    ],
+  ];
+  // A full page load keeps the token: the tab's sessionStorage holds it.
+  for (const [path, pageIsReady] of pages) {
+    await page.goto(path);
+    await pageIsReady();
+    await expect(page.getByRole('heading', { name: 'Enter access token' })).toHaveCount(0);
+  }
+  expect(deniedRequests).toBe(deniedBeforePages);
+  expect([...credentials]).toEqual([`Bearer ${ACCESS_TOKEN}`]);
 
-  await expect(page.getByTestId('revealed-api-key')).toHaveText('pk_rotated');
+  await page.getByRole('button', { name: 'Forget token' }).click();
+  await expect(page.getByRole('heading', { name: 'Enter access token' })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  if (!isMobile) {
+    await testInfo.attach('desktop-forget-token', {
+      body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+      contentType: 'image/png',
+    });
+  }
 });
 
 test('captures overview, traces, sessions, and settings shells', async ({ page }, testInfo) => {
   const prefix = testInfo.project.name;
-  await bootstrapOperatorSession(page);
-  await mockApiRoutes(page, 'operator');
+  await bootstrapConsole(page);
+  await mockApiRoutes(page);
 
   await gotoAndCapture(
     page,
     testInfo,
     `/dashboard?project_id=${PRIMARY_PROJECT_ID}`,
-    () => expect(page.getByRole('heading', { name: 'Recent traces' })).toBeVisible(),
+    () => expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible(),
     `${prefix}-overview`
   );
 
@@ -987,21 +890,14 @@ test('captures overview, traces, sessions, and settings shells', async ({ page }
 test('captures trace, session, and compare workspaces', async ({ page }, testInfo) => {
   const prefix = testInfo.project.name;
   const isMobile = testInfo.project.name === 'mobile-chromium';
-  await bootstrapOperatorSession(page);
-  await mockApiRoutes(page, 'operator');
+  await bootstrapConsole(page);
+  await mockApiRoutes(page);
 
   await gotoAndCapture(
     page,
     testInfo,
     `/traces/${TRACE_ONE.id}?project_id=${PRIMARY_PROJECT_ID}`,
-    () =>
-      isMobile
-        ? expect(
-            page
-              .getByRole('navigation', { name: 'Trace detail sections' })
-              .getByRole('button', { name: 'Steps' })
-          ).toBeVisible()
-        : expect(page.getByRole('region', { name: 'Execution steps' })).toBeVisible(),
+    () => expectTraceDetail(page, isMobile),
     `${prefix}-trace-detail`
   );
 
@@ -1009,7 +905,10 @@ test('captures trace, session, and compare workspaces', async ({ page }, testInf
     page,
     testInfo,
     `/sessions/${SESSION_ID}?project_id=${PRIMARY_PROJECT_ID}`,
-    () => expect(page.getByRole('heading', { name: 'Session journey' })).toBeVisible(),
+    async () => {
+      await expect(page.getByRole('heading', { level: 1, name: SESSION_ONE.name })).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Conversation thread' })).toBeVisible();
+    },
     `${prefix}-session-detail`
   );
 
@@ -1024,8 +923,8 @@ test('captures trace, session, and compare workspaces', async ({ page }, testInf
 
 test('covers the engine runs console smoke flows', async ({ page }, testInfo) => {
   const isMobile = testInfo.project.name === 'mobile-chromium';
-  await bootstrapOperatorSession(page);
-  await mockApiRoutes(page, 'operator');
+  await bootstrapConsole(page);
+  await mockApiRoutes(page);
   await mockEngineRoutes(page);
   await page.goto(`/traces?project_id=${PRIMARY_PROJECT_ID}`);
 
@@ -1036,19 +935,34 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
     name: isMobile ? 'Mobile primary' : 'Primary',
     exact: true,
   });
-  expect((await navigation.getByRole('link').allTextContents()).map((text) => text.trim()))
-    .toEqual(['Overview', 'Traces', 'Sessions', 'RunsPreview', 'Health', 'Projects', 'Settings']);
+  // The engine link shows the shell's engine status once the health read lands.
+  await expect(navigation.getByRole('link')).toHaveText([
+    'Overview',
+    'Traces',
+    'Sessions',
+    'Runs',
+    /^Engine lagging\s*lag 7$/,
+    'Settings',
+  ]);
 
-  const engineRunsRequest = page.waitForRequest((request) => {
+  const isEngineRunsListRequest = (request: Request, status?: string) => {
     const url = new URL(request.url());
-    return url.pathname === '/api/traces' && url.searchParams.get('engine_only') === 'true';
-  });
-  await navigation.getByRole('link', { name: 'Runs Preview', exact: true }).click();
+    return (
+      url.pathname === '/api/traces' &&
+      url.searchParams.get('engine_only') === 'true' &&
+      // Each status tab count is a limit=1 read; the list asks for a full page.
+      url.searchParams.get('limit') !== '1' &&
+      (status === undefined || url.searchParams.get('engine_run_status') === status)
+    );
+  };
+  const engineRunsRequest = page.waitForRequest((request) => isEngineRunsListRequest(request));
+  await navigation.getByRole('link', { name: 'Runs', exact: true }).click();
   expect(new URL((await engineRunsRequest).url()).searchParams.get('engine_only')).toBe('true');
   await expect(page).toHaveURL(
     `/engine/runs?project_id=${PRIMARY_PROJECT_ID}`
   );
-  const engineRunRow = page.getByRole('row').filter({ hasText: 'checkout · v1' });
+  const engineRunRow = page.getByRole('row').filter({ hasText: 'checkout-42' });
+  await expect(engineRunRow.getByRole('rowheader')).toContainText('checkout v1');
   await expect(engineRunRow.getByText('Completed', { exact: true })).toBeVisible();
   const quarantinedRow = page
     .getByRole('row')
@@ -1056,24 +970,28 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
   await expect(quarantinedRow.getByText('Quarantined', { exact: true })).toBeVisible();
   await expect(quarantinedRow.getByText(/Replay mismatch/)).toBeVisible();
 
-  const statusFilter = page.getByRole('combobox', { name: 'Engine run status' });
-  const quarantinedRequest = page.waitForRequest((request) => {
-    const url = new URL(request.url());
-    return (
-      url.pathname === '/api/traces' &&
-      url.searchParams.get('engine_run_status') === 'quarantined'
-    );
-  });
-  await statusFilter.selectOption('quarantined');
+  const statusTabs = page.getByRole('tablist', { name: 'Run status' });
+  const quarantinedTab = statusTabs.getByRole('tab', { name: /^Quarantined/ });
+  const quarantinedRequest = page.waitForRequest((request) =>
+    isEngineRunsListRequest(request, 'quarantined')
+  );
+  await quarantinedTab.click();
   expect(
     new URL((await quarantinedRequest).url()).searchParams.get('engine_run_status')
   ).toBe('quarantined');
   await expect(page).toHaveURL(/engine_run_status=quarantined/);
+  await expect(quarantinedTab).toHaveAttribute('aria-selected', 'true');
+  await expect(engineRunRow).toHaveCount(0);
 
-  await quarantinedRow
-    .getByRole('link', { name: `Open ${QUARANTINED_ENGINE_TRACE_ID}` })
-    .click();
-  await page.getByRole('button', { name: 'Engine state', exact: true }).click();
+  await quarantinedRow.getByRole('link', { name: /checkout-quarantined/ }).click();
+  await expect(page).toHaveURL(new RegExp(`trace=${QUARANTINED_ENGINE_TRACE_ID}`));
+  const runPanel = page.getByRole('complementary', { name: 'Selected run' });
+  await expect(runPanel.getByText('Quarantined', { exact: true })).toBeVisible();
+  await runPanel.getByRole('link', { name: 'Open trace', exact: true }).click();
+  await expect(page).toHaveURL(
+    new RegExp(String.raw`/traces/${QUARANTINED_ENGINE_TRACE_ID}\?project_id=${PRIMARY_PROJECT_ID}`)
+  );
+  await page.getByRole('tab', { name: 'Engine', exact: true }).click();
   const quarantineBanner = page
     .getByRole('heading', { name: 'Run quarantined' })
     .locator('xpath=ancestor::section[1]');
@@ -1097,7 +1015,7 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
   });
 
   await page.goto(`/engine/runs?project_id=${PRIMARY_PROJECT_ID}`);
-  await expect(page.getByRole('heading', { name: 'Engine Runs' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Engine runs' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Start run', exact: true }).click();
   const startForm = page
@@ -1118,13 +1036,13 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
     new RegExp(String.raw`/traces/${STARTED_ENGINE_TRACE_ID}\?project_id=${PRIMARY_PROJECT_ID}`)
   );
 
-  await page.getByRole('button', { name: 'Engine state', exact: true }).click();
-  await expect(page.getByRole('button', { name: /^Overview \d+$/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Pending \d+$/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Engine history \d+$/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Result \d+$/ })).toBeVisible();
+  await page.getByRole('tab', { name: 'Engine', exact: true }).click();
+  await expect(page.getByRole('tab', { name: /^Overview \d+$/ })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^Pending \d+$/ })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^Engine history \d+$/ })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^Result \d+$/ })).toBeVisible();
 
-  await page.getByRole('button', { name: /^Pending \d+$/ }).click();
+  await page.getByRole('tab', { name: /^Pending \d+$/ }).click();
   const pendingActivity = page
     .getByText('payments.charge · charge-card')
     .locator('xpath=ancestor::article[1]');
@@ -1135,7 +1053,7 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
     contentType: 'image/png',
   });
 
-  await page.getByRole('button', { name: /^Engine history \d+$/ }).click();
+  await page.getByRole('tab', { name: /^Engine history \d+$/ }).click();
   const versionMarkerRow = page
     .getByText('Version marker: new-pricing → v2')
     .locator('xpath=ancestor::div[contains(@class, "grid")][1]');
@@ -1155,17 +1073,16 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
     .getByRole('link', { name: /^Engine projection repair/ })
     .click();
   await expect(page).toHaveURL(
-    `/tools/engine-projections?project_id=${PRIMARY_PROJECT_ID}`
+    `/tools/engine-health?project_id=${PRIMARY_PROJECT_ID}#projection-repair`
   );
+  const repairSection = page.getByRole('region', { name: 'Projection repair' });
+  await expect(repairSection).toBeVisible();
+  await expect(repairSection.getByRole('button', { name: /^Repair/ })).toHaveCount(0);
+  await repairSection.getByRole('button', { name: 'Run dry run', exact: true }).click();
+  await expect(repairSection.getByText(ENGINE_RUN_ID, { exact: true })).toBeVisible();
   await expect(
-    page.getByRole('heading', { name: 'Engine projection repair', exact: true })
+    repairSection.getByText('The dry run completed successfully. It found 1 repair target.')
   ).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: 'Apply repair', exact: true })
-  ).toHaveCount(0);
-  await page.getByRole('button', { name: 'Run dry run', exact: true }).click();
-  await expect(page.getByText(ENGINE_RUN_ID, { exact: true })).toBeVisible();
-  await expect(page.getByText('Dry run', { exact: true })).toBeVisible();
 
   const screenshot = await page.screenshot({ fullPage: true, animations: 'disabled' });
   await testInfo.attach(`${testInfo.project.name}-engine-projection-dry-run`, {
@@ -1191,8 +1108,8 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
 });
 
 test('starts an engine run from the live definition picker', async ({ page }, testInfo) => {
-  await bootstrapOperatorSession(page);
-  await mockApiRoutes(page, 'operator');
+  await bootstrapConsole(page);
+  await mockApiRoutes(page);
   await mockEngineRoutes(page);
   await page.goto(`/engine/runs?project_id=${PRIMARY_PROJECT_ID}`);
 
@@ -1231,126 +1148,36 @@ test('starts an engine run from the live definition picker', async ({ page }, te
   );
 });
 
-test('walks the public demo flow from landing through debugger reads', async ({ page }, testInfo) => {
-  const isMobile = testInfo.project.name === 'mobile-chromium';
-  if (!isMobile) {
-    await page.setViewportSize({ width: 1024, height: 900 });
-  }
-  await page.addInitScript(() => {
-    window.localStorage.setItem('continua_theme_mode', 'dark');
-  });
-
-  await mockApiRoutes(page, 'public-demo');
-
-  await page.goto('/');
-  await expect(page.getByRole('link', { name: 'Open Demo' }).first()).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Run Locally' }).first()).toHaveAttribute(
-    'href',
-    RUN_LOCALLY_DOCS_URL
-  );
-
-  await page.getByRole('link', { name: 'Open Demo' }).first().click();
-  await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByText(/read-only demo/i)).toBeVisible();
-  await expect(page.getByText(/sample traces/i)).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Run locally' })).toBeVisible();
-
-  await page.goto('/traces');
-  await expect(page.getByRole('heading', { name: 'Traces' })).toBeVisible();
-  await expect(page.getByLabel('Active project')).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0);
-  await page.goto('/engine/runs');
-  await expect(page.getByRole('heading', { name: 'Engine Runs' })).toBeVisible();
-  await expect(page.getByText('darklaunch.demo · v1')).toBeVisible();
-  await expect(page.getByText('darklaunch.sleep-demo · v1')).toBeVisible();
-  await expect(page.getByText(/read-only captured runs/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Start run' })).toHaveCount(0);
-
-  await page.goto(`/traces/${TRACE_ONE.id}`);
-  await expect(
-    isMobile
-      ? page
-          .getByRole('navigation', { name: 'Trace detail sections' })
-          .getByRole('button', { name: 'Steps' })
-      : page.getByRole('region', { name: 'Execution steps' })
-  ).toBeVisible();
-  if (!isMobile) {
-    const executionSteps = page.getByRole('region', { name: 'Execution steps' });
-    await expect(executionSteps).toBeVisible();
-    await expect(executionSteps).not.toHaveCSS(
-      'background-color',
-      'rgb(255, 255, 255)'
-    );
-  }
-
-  await page.goto(`/sessions/${SESSION_ID}`);
-  await expect(page.getByRole('heading', { name: 'Session journey' })).toBeVisible();
-
-  await page.goto(
-    `/sessions/${SESSION_ID}/compare?baseline_trace_id=${SESSION_COMPARE.baseline.id}&candidate_trace_id=${SESSION_COMPARE.candidate.id}`
-  );
-  await expect(page.getByRole('heading', { name: 'Step comparison' })).toBeVisible();
-});
-
-
-test('preserves the chosen theme from landing into the console', async ({
-  page,
-}, testInfo) => {
+test('keeps the chosen theme across console reloads', async ({ page }, testInfo) => {
   await page.emulateMedia({ colorScheme: 'light' });
-  await mockApiRoutes(page, 'public-demo');
+  await mockApiRoutes(page);
   await page.goto('/');
-  await expect(
-    page.getByRole('link', { name: 'Open Demo' }).first(),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Traces', exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.evaluate(() => document.fonts.ready);
   expect(
-    await page.evaluate(() => document.fonts.check('600 16px Manrope')),
-  ).toBe(true);
-  expect(
     await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
+      () =>
+        document.fonts.check('16px "IBM Plex Sans"') &&
+        document.fonts.check('600 16px "IBM Plex Sans Condensed"'),
     ),
   ).toBe(true);
-  await testInfo.attach('paper-landing', {
-    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
-    contentType: 'image/png',
-  });
-
-  await page.getByRole('button', { name: 'Toggle theme', exact: true }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await testInfo.attach('graphite-landing', {
-    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
-    contentType: 'image/png',
-  });
-  await page.getByRole('link', { name: 'Open Demo' }).first().click();
-  await expect(
-    page.getByRole('heading', { name: 'Recent traces' }),
-  ).toBeVisible();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await page.reload();
-  await expect(
-    page.getByRole('heading', { name: 'Recent traces' }),
-  ).toBeVisible();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await testInfo.attach('graphite-console', {
-    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
-    contentType: 'image/png',
-  });
-
-  await page.getByRole('button', { name: 'Toggle theme', exact: true }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await page.goto('/traces');
-  await expect(
-    page.getByRole('heading', { name: 'Traces', exact: true }),
-  ).toBeVisible();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
   await testInfo.attach('paper-traces', {
+    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+    contentType: 'image/png',
+  });
+
+  await page.getByRole('button', { name: 'Toggle theme', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Traces', exact: true })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await testInfo.attach('graphite-traces', {
     body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
     contentType: 'image/png',
   });

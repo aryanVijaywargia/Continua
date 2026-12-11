@@ -1,21 +1,23 @@
 ---
 title: "Installation"
-description: "Run Continua locally: Docker for a quick demo, or native dev for live frontend iteration."
+description: "Run Continua locally: the built binary for a quick start, or native dev for live frontend iteration."
 ---
 
 Continua ships as a single Go binary plus a Postgres database. There are two supported
-local setups: the **Docker demo** (one command) and the **native dev console** (live Vite
-reload).
+local setups: the **built binary** (one server process with the UI embedded) and the
+**native dev console** (live Vite reload).
 
-## Docker demo
+## Built binary
 
-Use this path for first contact, demos, and when you don't want to install Go, Node, or
-Python locally.
+Use this path for first contact and to ingest your own traces.
 
 ### Prerequisites
 
 - Git
-- Docker with Docker Compose v2
+- Go 1.25+
+- Node.js 20+ and pnpm 9+ (to build the UI)
+- A Postgres 16 database. The `DATABASE_URL` below assumes a `continua` user with
+  password `continua` and a `continua` database
 - A free local port `8080`
 
 ### Run
@@ -23,43 +25,35 @@ Python locally.
 ```bash
 git clone https://github.com/aryanVijaywargia/Continua.git
 cd Continua
-make demo
+pnpm install --frozen-lockfile
+make build   # builds the web UI, then bin/continua with the UI embedded
+
+export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
+./bin/continua demo   # loads sample traces into the "demo" project
+./bin/continua
 ```
 
-`make demo` invokes `scripts/demo.sh`, which:
+`continua demo` applies the migrations, loads three sample agent traces into the `demo`
+project, and prints the link to them. It writes to the database directly, so the server
+does not need to run. A second run adds nothing.
 
-1. Builds the Docker image from `deploy/docker/Dockerfile`.
-2. Starts `postgres` and `continua` from `deploy/docker-compose/docker-compose.yml`.
-3. Runs `continua migrate up` before the server starts.
-4. Starts `continua serve` with public demo mode enabled.
-5. Runs the `demo-seed` service, which resets a deterministic demo project and emits
-   sample traces through the ingest API.
-
-Open `http://localhost:8080` to see the seeded demo workspace.
+`continua` with no subcommand runs `continua serve`. The server applies the database
+migrations, creates the `default` project, and listens on `http://127.0.0.1:8080`. On
+this loopback bind, the UI and the API need no credential.
 
 Health check:
 
 ```bash
-curl http://localhost:8080/api/health
+curl http://127.0.0.1:8080/api/health
 ```
 
-### Demo defaults
+### Send sample traces
 
-| Setting | Value |
-| --- | --- |
-| Project ID | `11111111-1111-4111-8111-111111111111` |
-| Demo API key (for seeding) | `continua-demo-local` |
-| App URL | `http://localhost:8080` |
-| Postgres URL (inside Docker) | `postgres://continua:continua@postgres:5432/continua?sslmode=disable` |
-
-The public demo UI is **read-only**. It's safe to explore without entering an API key.
-
-### Useful commands
+This needs Python 3.10+ and [`uv`](https://github.com/astral-sh/uv). The traces land in
+the `default` project:
 
 ```bash
-make docker-logs      # follow service logs
-make docker-down      # stop the demo stack
-make reset-demo       # wipe Docker data volume, rebuild, migrate, reseed
+make e2e
 ```
 
 ## Native dev console
@@ -72,19 +66,20 @@ a live database.
 - Go 1.25+
 - Node.js 20+
 - pnpm 9+
-- Docker (for Postgres)
+- A Postgres 16 database
 - Python 3.10+ and [`uv`](https://github.com/astral-sh/uv) (for the SDK)
 
 ### Run
 
 ```bash
 ./scripts/setup.sh
-make dev
 
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-make migrate
 make dev-server
 ```
+
+The server applies the platform migrations when it starts. It creates the engine schema
+on the first `/v1/engine/*` request.
 
 In another terminal:
 
@@ -92,16 +87,13 @@ In another terminal:
 make dev-web
 ```
 
-Open `http://localhost:3000/projects`. For a fresh local database, create your first
-project in the UI. Continua shows the generated project API key once; use that key
-for SDK ingest and future local console access.
+Open `http://localhost:3000`. The console needs no key. Data sent without an
+`X-Continua-Project` header lands in the `default` project.
 
 ### Emit private traces
 
 ```bash
 cd sdks/python
-CONTINUA_API_URL="http://localhost:8080" \
-CONTINUA_API_KEY="<project-api-key>" \
 uv run python examples/e2e_demo.py
 ```
 
@@ -109,7 +101,7 @@ uv run python examples/e2e_demo.py
 
 | Port | Used by | Path |
 | --- | --- | --- |
-| `8080` | Go server + embedded UI (Docker demo) | `make demo` |
+| `8080` | Go server + embedded UI | `./bin/continua` or `make dev-server` |
 | `5432` | Postgres | Both setups |
 | `3000` | Vite dev server | Native `make dev-web` |
 
@@ -129,45 +121,28 @@ Common optional variables:
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Server bind host |
+| `CONTINUA_AUTH_TOKEN` | unset | Bearer token every API request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. The debugger console asks for it |
 | `PORT` | `8080` | Server bind port |
-| `INGEST_TRUE_ASYNC_DEFAULT` | `false` | Server default async ingest behavior |
-| `INGEST_DEPENDENCY_RETRY_WINDOW` | `15m` | Retry window for async batches waiting on dependencies |
-| `INGEST_FAILED_PAYLOAD_RETENTION` | `7d` | Retention window for failed async ingest payloads |
-| `RIVER_QUEUE_INGEST_WORKERS` | `4` | Ingest batch queue concurrency |
-| `RIVER_QUEUE_ROLLUP_WORKERS` | `10` | Rollup job concurrency |
-| `RIVER_QUEUE_MAINTENANCE_WORKERS` | `1` | Cleanup / maintenance job concurrency |
-| `RIVER_QUEUE_DEFAULT_WORKERS` | `1` | Catch-all queue concurrency |
-| `RIVER_FETCH_COOLDOWN` | `2ms` | Minimum gap between job fetches per queue, from `1ms` to `1s`. A queue drains at most workers ÷ cooldown jobs/s |
+| `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST` |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |
 
-Set `HOST=0.0.0.0` explicitly to listen on all network interfaces.
+Set `HOST=0.0.0.0` explicitly to listen on all network interfaces. A non-loopback `HOST`
+also needs `CONTINUA_AUTH_TOKEN`: without it the server refuses to start. The server rejects a
+request whose `Host` or `Origin` names a host other than loopback, `HOST`, or a host in
+`CONTINUA_ALLOWED_HOSTS`. Add the host names that other machines use. See
+[Host and Origin checks](/guides/self-hosting#host-and-origin-checks).
 
 Engine surface (preview: see [Roadmap](/roadmap) for status):
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ENGINE_PUBLIC_API_ENABLED` | `false` | Expose `/v1/engine/*` endpoints. `X-Continua-Engine-Preview: 1` is optional and deprecated for mutating (POST) requests during the sunset window |
 | `ENGINE_DATABASE_URL` | falls back to `DATABASE_URL` | Optional separate Postgres for the engine schema |
 | `ENGINE_LEASE_COMPLETION_GRACE` | `0` | Optional clock-skew grace for remote activity complete, fail, and retry fences only |
 | `ENGINE_PROJECTION_RETENTION_AFTER` | unset | How long to retain projection state after a run reaches terminal state |
 | `ENGINE_HISTORY_RETENTION_AFTER` | unset | Retention window for run history. Must be greater than `ENGINE_PROJECTION_RETENTION_AFTER` |
 
-OTLP trace ingestion (preview):
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `INGEST_OTLP_ENABLED` | `false` | Expose `POST /v1/traces` for OTLP/HTTP trace exports. While off, the route returns `404` |
-
-Demo / local single-user access (optional):
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `PUBLIC_DEMO_ENABLED` | `false` | Enables read-only seeded demo mode |
-| `PUBLIC_DEMO_PROJECT_ID` | unset | UUID of the project shown in public demo mode (required when demo enabled) |
-| `PUBLIC_DEMO_LABEL` | unset | Demo workspace label in the UI |
-| `LOCAL_SINGLE_USER_MODE` | `false` | Lets loopback callers open the debugger without an API key. Cannot be combined with `PUBLIC_DEMO_ENABLED` |
-
-`config.example.yaml` is a reference template only. The server does not read YAML
-configuration at runtime.
+`/v1/engine/*` and OTLP trace ingestion (`POST /v1/traces`) need no setting: they are
+always on.
 
 ## Troubleshooting
 
@@ -175,27 +150,18 @@ Port `8080` is already in use:
 
 ```bash
 lsof -nP -iTCP:8080
-make docker-down
-```
-
-Docker data looks stale:
-
-```bash
-make reset-demo
 ```
 
 The app is up but no traces appear:
 
-```bash
-make docker-logs
-docker compose -f deploy/docker-compose/docker-compose.yml --profile seed run --rm demo-seed
-```
+- Run `continua demo` and open the link it prints, or send sample traces with the
+  command in [Send sample traces](#send-sample-traces).
+- SDK traces land in the `default` project. Check that the UI shows that project.
 
 Native server fails with `DATABASE_URL environment variable is required`:
 
 ```bash
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-make migrate
 make dev-server
 ```
 
@@ -203,8 +169,7 @@ Native UI cannot load data:
 
 - Confirm the backend is running on `http://localhost:8080`.
 - Confirm Vite is running on `http://localhost:3000`.
-- Confirm the UI has a project API key in `/settings`, or create the first project
-  from `/projects` if the database is empty.
+- Confirm the UI shows the project you sent data to.
 
 ## Current product boundary
 
@@ -212,12 +177,11 @@ The implemented setup path is:
 
 ```text
 Python SDK / custom client
-  -> authenticated REST ingest
+  -> REST ingest
   -> Postgres persistence
-  -> River background jobs
   -> REST read APIs
   -> embedded React debugger operator console
 ```
 
-The TypeScript SDK, live WebSocket runtime, proxy capture, replay runtime, and durable
-engine execution are not the main local setup path today.
+Durable engine execution (preview) is not the main local setup path today. There is no
+TypeScript SDK, live WebSocket runtime, proxy capture, or platform trace-replay runtime. (Engine crash-recovery workflow replay is implemented.)

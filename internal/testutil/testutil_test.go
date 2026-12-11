@@ -10,6 +10,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 // Parallel test packages each migrate the shared test database on startup. On a
@@ -48,7 +50,7 @@ func TestApplyRepoMigrationsStopsWaitingForAHeldLock(t *testing.T) {
 	holder, err := pgx.Connect(context.Background(), freshURL)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, holder.Close(context.Background())) })
-	_, err = holder.Exec(context.Background(), "SELECT pg_advisory_lock($1)", testMigrationLockKey)
+	_, err = holder.Exec(context.Background(), "SELECT pg_advisory_lock($1)", pg.MigrationLockKey)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -59,6 +61,7 @@ func TestApplyRepoMigrationsStopsWaitingForAHeldLock(t *testing.T) {
 	select {
 	case err := <-result:
 		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, "another process holds the migration lock")
 	case <-time.After(5 * time.Second):
 		t.Fatal("applyRepoMigrations kept waiting for the held lock after its context expired")
 	}

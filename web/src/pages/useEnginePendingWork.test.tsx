@@ -5,7 +5,6 @@ import {
   QueryClientProvider,
 } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearApiKey, setApiKey } from '../api/client';
 import { shouldPollEnginePendingWork, useEnginePendingWork } from './useEnginePendingWork';
 import { TIMELINE_POLL_INTERVAL_MS } from './useTraceTimeline';
 
@@ -51,11 +50,9 @@ beforeEach(() => {
     )
   );
   vi.stubGlobal('fetch', fetchMock);
-  setApiKey('test-key');
 });
 
 afterEach(() => {
-  clearApiKey();
   localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -79,7 +76,7 @@ describe('useEnginePendingWork', () => {
     }
   );
 
-  it('uses the enginePendingWork query key, polls active statuses, and omits the preview header', async () => {
+  it('uses the enginePendingWork query key and polls active statuses', async () => {
     const queryClient = createQueryClient();
     const wrapper = createWrapper(queryClient);
 
@@ -101,14 +98,7 @@ describe('useEnginePendingWork', () => {
       (fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.headers
     ).toMatchObject({
       'Content-Type': 'application/json',
-      Authorization: 'Bearer test-key',
     });
-    expect(
-      ((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.headers as Record<
-        string,
-        string
-      > | undefined)?.['X-Continua-Engine-Preview']
-    ).toBeUndefined();
 
     const initialCallCount = fetchMock.mock.calls.length;
 
@@ -140,5 +130,69 @@ describe('useEnginePendingWork', () => {
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [404, 'not_found', 'the run is not found'],
+    [403, 'origin_not_allowed', 'the server refuses this console'],
+  ])('stops polling after a %i (%s)', async (status, code) => {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ code, message: 'no' }), {
+          status,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+    );
+    const queryClient = createQueryClient();
+    const wrapper = createWrapper(queryClient);
+
+    const { result } = renderHook(() => useEnginePendingWork('run-1', 'WAITING'), { wrapper });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, TIMELINE_POLL_INTERVAL_MS * 3));
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('polls a newly selected run after the previous run answered 404', async () => {
+    fetchMock.mockImplementation((input: string) =>
+      Promise.resolve(
+        input.includes('/runs/run-1/')
+          ? new Response(JSON.stringify({ code: 'not_found', message: 'run not found' }), {
+              status: 404,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          : new Response(
+              JSON.stringify({
+                run_id: 'run-2',
+                current_wait: null,
+                activities: [],
+                timers: [],
+                signals: [],
+                pending_activity_tasks: 0,
+                pending_inbox_items: 0,
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            )
+      )
+    );
+    const queryClient = createQueryClient();
+    const wrapper = createWrapper(queryClient);
+    const callsFor = (runId: string) =>
+      fetchMock.mock.calls.filter(([input]) => String(input).includes(`/runs/${runId}/`)).length;
+
+    const { result, rerender } = renderHook(
+      ({ runId }: { runId: string }) => useEnginePendingWork(runId, 'WAITING'),
+      { wrapper, initialProps: { runId: 'run-1' } }
+    );
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    rerender({ runId: 'run-2' });
+
+    await waitFor(() => expect(callsFor('run-2')).toBeGreaterThanOrEqual(2));
+    expect(callsFor('run-1')).toBe(1);
   });
 });

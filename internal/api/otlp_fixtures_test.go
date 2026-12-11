@@ -22,7 +22,7 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -87,13 +87,12 @@ type otlpExportFixture struct {
 	Spans             []otlpSpanFixture
 }
 
-func newOTLPServer(t *testing.T) (*Server, *store.Store, *platform.Queries, uuid.UUID) {
+func newOTLPServer(t *testing.T) (*Server, *pg.Store, *platform.Queries, uuid.UUID) {
 	t.Helper()
 
 	pool := testutil.TestDB(t)
-	s := store.New(pool)
-	server := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
-	server.otlpIngestEnabled = true
+	s := pg.New(pool)
+	server := NewServer(s, ingest.NewService(s, ingest.NewProcessor(s)))
 	projectID := testutil.CreateTestProject(t, context.Background(), s.Queries())
 
 	return server, s, s.Queries(), projectID

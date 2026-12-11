@@ -17,12 +17,11 @@ echo "Checking prerequisite tools..."
 check_command go
 check_command node
 check_command pnpm
-check_command docker
 check_command uv
 
 echo ""
 echo "This script verifies the required toolchain and installs repository dependencies."
-echo "It does not install Go, Node.js, Docker, Python, pnpm, or uv for you."
+echo "It does not install Go, Node.js, Python, pnpm, uv, or Postgres for you."
 
 GOBIN_DIR="$(go env GOPATH)/bin"
 mkdir -p "$GOBIN_DIR"
@@ -39,23 +38,10 @@ install_go_tool() {
     echo "✓ $bin_name installed to $GOBIN_DIR"
 }
 
-install_golangci_lint() {
-    if command -v golangci-lint &> /dev/null; then
-        echo "✓ golangci-lint found"
-        return
-    fi
-    echo "→ Installing golangci-lint via official installer"
-    curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh \
-        | sh -s -- -b "$GOBIN_DIR"
-    echo "✓ golangci-lint installed to $GOBIN_DIR"
-}
-
 echo ""
 echo "Installing Go developer tools..."
 install_go_tool air         github.com/air-verse/air@latest
-install_go_tool sqlc        github.com/sqlc-dev/sqlc/cmd/sqlc@latest
-install_go_tool oapi-codegen github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@latest
-install_golangci_lint
+echo "  sqlc, oapi-codegen and golangci-lint need no install: make runs the versions pinned in tools/*.mod with go tool."
 
 case ":$PATH:" in
     *":$GOBIN_DIR:"*) ;;
@@ -73,7 +59,6 @@ make setup
 echo ""
 echo "✅ Setup complete!"
 echo ""
-echo "Next steps:"
-echo "  make dev          - Start database"
+echo "Next steps (with DATABASE_URL set to a Postgres 16 database):"
 echo "  make dev-server   - Start Go backend"
 echo "  make dev-web      - Start web UI"

@@ -11,6 +11,7 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -38,7 +39,7 @@ func TestSessionDetail_ReturnsSession(t *testing.T) {
 
 	pool := testDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := createTestProject(t, ctx, q)
@@ -72,14 +73,15 @@ func TestSessionDetail_Returns404ForUnknownSession(t *testing.T) {
 
 	pool := testDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 
+	projectID := createTestProject(t, ctx, s.Queries())
 	unknownID := uuid.New()
-	_, err := s.GetSessionWithTraceCount(ctx, store.UnboundedScope(), unknownID)
+	_, err := s.GetSessionWithTraceCount(ctx, store.BoundScope(projectID), unknownID)
 
 	// Should return not found
 	assert.Error(t, err)
-	assert.True(t, store.IsNotFound(err))
+	assert.ErrorIs(t, err, store.ErrNotFound)
 }
 
 func TestSessionList_IncludesTraceCounts(t *testing.T) {
@@ -89,7 +91,7 @@ func TestSessionList_IncludesTraceCounts(t *testing.T) {
 
 	pool := testDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := createTestProject(t, ctx, q)
@@ -131,7 +133,7 @@ func TestSessionTraceCount_ComputedCorrectly(t *testing.T) {
 
 	pool := testDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := createTestProject(t, ctx, q)
@@ -196,7 +198,7 @@ func TestSessionWithZeroTraces_AppearsInList(t *testing.T) {
 
 	pool := testDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := createTestProject(t, ctx, q)
@@ -224,7 +226,7 @@ func TestSessionList_Pagination(t *testing.T) {
 
 	pool := testDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := createTestProject(t, ctx, q)

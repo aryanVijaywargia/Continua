@@ -1,23 +1,21 @@
 ---
 title: "Architecture overview"
-description: "How the Go server, Postgres, River workers, and embedded debugger fit together."
+description: "How the Go server, Postgres, the engine retention timer, and embedded debugger fit together."
 ---
 
-Continua has two runtimes: a **platform server** (REST ingest, reads, background jobs, and
+Continua has two runtimes: a **platform server** (REST ingest, reads, engine retention, and
 the embedded React debugger) and a **durable engine worker runtime** (`continua-engine`)
 that executes workflows. They share one Postgres. The platform's active request path is:
 
 ```mermaid
 flowchart LR
   client["Python SDK or custom client"]
-  ingest["Authenticated REST ingest"]
+  ingest["REST ingest"]
   postgres[("Postgres")]
-  jobs["River background jobs"]
   readapi["REST read APIs"]
   ui["Embedded React debugger"]
 
   client --> ingest --> postgres
-  postgres --> jobs --> postgres
   postgres --> readapi --> ui
 ```
 
@@ -27,10 +25,10 @@ flowchart LR
 
 The Go server in `cmd/continua` is wired with Fx in `cmd/continua/main.go` and provides:
 
-- Authenticated REST APIs defined in `contracts/openapi/openapi.yaml`
+- REST APIs defined in `contracts/openapi/openapi.yaml`
 - Ingest handling in `internal/api` and `internal/ingest`
-- River worker startup in `internal/jobs`
-- Postgres-backed store/query access in `internal/store`
+- The engine retention timer in `internal/maintenance`
+- The store interface in `internal/store`, with its Postgres implementation in `internal/store/pg`
 - The embedded web UI from `internal/web`
 
 The HTTP router is Chi-based (`internal/api/router.go`).
@@ -48,15 +46,16 @@ into the Go binary. Implemented surfaces include:
 - Payload inspection, truncation banners, reasoning/state surfaces, merged polling-based
   timeline
 - Sessions list, session detail, session compare workspaces
-- Settings, auth recovery, command palette, theming
+- Settings, command palette, theming
 
-### Background jobs
+### Background work
 
-River workers run inside the platform server process and currently handle:
+The platform server has no job queue. Its only background work is engine retention: one
+goroutine in `internal/maintenance` that runs once at start and then every 24 hours, only
+when `ENGINE_PROJECTION_RETENTION_AFTER` is set. Ingest writes each batch synchronously.
 
-- Async ingest batch processing
-- Trace rollup computation (status, duration, cost, token counts)
-- Failed payload cleanup
+Trace totals (span and error counts, duration, cost, token counts) are written in the
+ingest transaction, not by a worker.
 
 ### Engine worker runtime (preview)
 
@@ -64,7 +63,7 @@ A separate `continua-engine` process runs the durable execution runtime: a workf
 (claims runs, replays event-sourced history, drives them to a terminal result), an activity
 worker (retries with backoff), a maintenance worker (timers, leases), and a projector that
 mirrors run state into `public.traces`. It executes Go-defined workflows end-to-end with
-crash-recovery across restarts. Preview: Go-only authoring, preview-gated REST. See
+crash-recovery across restarts. Preview: Go-only authoring. See
 [Engine foundation](/concepts/engine-foundation).
 
 ### SDKs
@@ -72,7 +71,6 @@ crash-recovery across restarts. Preview: Go-only authoring, preview-gated REST. 
 | SDK | State |
 | --- | --- |
 | Python (`sdks/python/`) | **Implemented** and usable in production |
-| TypeScript (`sdks/typescript/`) | Stub package only |
 
 ## Read path
 
@@ -93,13 +91,12 @@ GET /api/sessions/{id}
 GET /api/sessions/{id}/narrative
 GET /api/sessions/{id}/compare
 GET /api/projects             (list all projects)
-POST /api/projects            (create + receive plaintext key once)
-PATCH /api/projects/{id}      (update metadata)
-DELETE /api/projects/{id}     (soft delete)
-POST /api/projects/{id}/rotate (rotate API key)
+POST /api/projects            (create)
+PATCH /api/projects/{id}      (rename)
+DELETE /api/projects/{id}     (delete the project and its data)
 ```
 
-The full `/v1/engine/*` control surface is also implemented behind a preview flag: see
+The full `/v1/engine/*` control surface is also implemented and always on: see
 [Engine foundation](/concepts/engine-foundation).
 
 The trace detail UI does not use a live WebSocket runtime today. It polls the timeline API
@@ -111,18 +108,17 @@ derived from spans.
 Source-of-truth files:
 
 - REST: `contracts/openapi/openapi.yaml`
-- WebSocket schemas: `contracts/websocket/events.ts`
-- SQLC inputs: `db/platform/queries/*.sql`
+- SQLC inputs: `db/platform/queries/*.sql` (Postgres) and `db/platform/queries/sqlite/*.sql` (SQLite)
 
 Run `make generate` after changing any of the above.
 
 ## What is not implemented yet
 
-These surfaces are planned, not implemented. See [Roadmap & status](/roadmap) for the full
+These surfaces are not implemented. See [Roadmap & status](/roadmap) for the full
 breakdown.
 
 - **Live WebSocket runtime**: trace detail is polling-based today.
 - **Proxy capture runtime**.
+- **TypeScript SDK**.
 - **Trace-replay execution**: re-running recorded traces against new code or model versions.
   This is distinct from engine crash-recovery workflow replay, which is implemented.
-- **Feature-complete TypeScript SDK**: the package has build scaffolding and a placeholder client class whose only member is a `baseUrl` getter.

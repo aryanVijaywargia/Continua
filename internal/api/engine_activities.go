@@ -18,7 +18,7 @@ import (
 	publichistory "github.com/continua-ai/continua/engine/pkg/history"
 	publicnotify "github.com/continua-ai/continua/engine/pkg/notify"
 	publicworkflow "github.com/continua-ai/continua/engine/pkg/workflow"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 const (
@@ -58,9 +58,8 @@ type remoteActivityFailRequest struct {
 func (s *Server) ClaimRemoteActivityTasks(
 	w http.ResponseWriter,
 	r *http.Request,
-	_ ClaimRemoteActivityTasksParams,
 ) {
-	projectID, ok := projectIDOrUnauthorized(w, r)
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
 	}
@@ -101,9 +100,8 @@ func (s *Server) HeartbeatRemoteActivityTask(
 	w http.ResponseWriter,
 	r *http.Request,
 	id openapi_types.UUID,
-	_ HeartbeatRemoteActivityTaskParams,
 ) {
-	projectID, ok := projectIDOrUnauthorized(w, r)
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
 	}
@@ -137,9 +135,8 @@ func (s *Server) CompleteRemoteActivityTask(
 	w http.ResponseWriter,
 	r *http.Request,
 	id openapi_types.UUID,
-	_ CompleteRemoteActivityTaskParams,
 ) {
-	projectID, ok := projectIDOrUnauthorized(w, r)
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
 	}
@@ -174,9 +171,8 @@ func (s *Server) FailRemoteActivityTask(
 	w http.ResponseWriter,
 	r *http.Request,
 	id openapi_types.UUID,
-	_ FailRemoteActivityTaskParams,
 ) {
-	projectID, ok := projectIDOrUnauthorized(w, r)
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
 	}
@@ -274,7 +270,7 @@ func (s *engineControlService) CompleteRemoteActivityTask(
 	attempt int32,
 	output []byte,
 ) error {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -308,7 +304,7 @@ func (s *engineControlService) FailRemoteActivityTask(
 	taskID uuid.UUID,
 	req remoteActivityFailRequest,
 ) error {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -640,7 +636,7 @@ func lockRemoteActivityRun(
 
 func wakeAndSyncRemoteActivityRun(
 	ctx context.Context,
-	tx *store.Tx,
+	tx *pg.Tx,
 	engineTx *enginedb.Queries,
 	runID uuid.UUID,
 ) error {

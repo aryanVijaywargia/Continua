@@ -3,18 +3,10 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"math"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
-
-	"github.com/continua-ai/continua/db/gen/go/platform"
 )
 
 // SessionNarrative is the store read model for the session narrative endpoint.
@@ -33,7 +25,7 @@ type SessionNarrativeSummary struct {
 	FailedTraceCount    int64
 	TotalTokensIn       int64
 	TotalTokensOut      int64
-	TotalCostUsd        pgtype.Numeric
+	TotalCostUsd        *float64
 	StartedAt           *time.Time
 	LastActivityAt      *time.Time
 	ExplicitLinkCount   int64
@@ -52,7 +44,7 @@ type SessionNarrativeTrace struct {
 	EndedAt          *time.Time
 	DurationMs       *int64
 	ErrorCount       int32
-	TotalCostUsd     pgtype.Numeric
+	TotalCostUsd     *float64
 	TotalTokensIn    int64
 	TotalTokensOut   int64
 	LatestActivityAt time.Time
@@ -63,7 +55,7 @@ type SessionNarrativeTrace struct {
 
 // SessionNarrativeSemanticEvent is an explicit semantic timeline event with optional span name context.
 type SessionNarrativeSemanticEvent struct {
-	platform.SpanEvent
+	SpanEvent
 	SpanName *string
 }
 
@@ -90,125 +82,53 @@ type sessionNarrativeExplicitLink struct {
 	LinkKind      *string
 }
 
-// BuildSessionNarrative returns the session narrative read model for a scoped session.
-func (s *Store) BuildSessionNarrative(ctx context.Context, projectID, sessionID uuid.UUID, limit int32) (SessionNarrative, error) {
-	summaryRow, err := s.q.GetSessionNarrativeSummary(ctx, platform.GetSessionNarrativeSummaryParams{
-		ID:        sessionID,
-		ProjectID: projectID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return SessionNarrative{}, ErrNotFound
-	}
-	if err != nil {
-		return SessionNarrative{}, fmt.Errorf("get session narrative summary: %w", err)
-	}
-
-	summary, err := sessionNarrativeSummaryFromRow(&summaryRow)
+// BuildSessionNarrative returns the narrative of a session in the project: at most limit
+// of its traces, oldest first, with their decision, effect and wait events and the
+// lineage between them. It fails with ErrNotFound when the project has no such session.
+func BuildSessionNarrative(ctx context.Context, s Store, projectID, sessionID uuid.UUID, limit int32) (SessionNarrative, error) {
+	summary, err := s.GetSessionNarrativeSummary(ctx, projectID, sessionID)
 	if err != nil {
 		return SessionNarrative{}, err
 	}
 
-	traceRows, err := s.q.ListSessionNarrativeTraces(ctx, platform.ListSessionNarrativeTracesParams{
-		SessionID: pgtype.UUID{Bytes: sessionID, Valid: true},
-		ProjectID: projectID,
-		Limit:     limit,
-	})
+	traces, err := s.ListSessionNarrativeTraces(ctx, projectID, sessionID, limit)
 	if err != nil {
-		return SessionNarrative{}, fmt.Errorf("list session narrative traces: %w", err)
+		return SessionNarrative{}, err
 	}
 
 	narrative := SessionNarrative{
 		Summary: summary,
-		Traces:  make([]SessionNarrativeTrace, len(traceRows)),
+		Traces:  traces,
 	}
-	narrative.Summary.ReturnedTraceCount = int64(len(traceRows))
+	narrative.Summary.ReturnedTraceCount = int64(len(traces))
 	narrative.Summary.Truncated = narrative.Summary.TotalTraceCount > narrative.Summary.ReturnedTraceCount
 
-	traceIDs := make([]uuid.UUID, 0, len(traceRows))
-	tracesByID := make(map[uuid.UUID]*SessionNarrativeTrace, len(traceRows))
+	traceIDs := make([]uuid.UUID, 0, len(traces))
+	tracesByID := make(map[uuid.UUID]*SessionNarrativeTrace, len(traces))
 
-	for i := range traceRows {
-		narrativeTrace := sessionNarrativeTraceFromRow(&traceRows[i])
-		narrative.Traces[i] = narrativeTrace
-		traceIDs = append(traceIDs, narrativeTrace.ID)
-		tracesByID[narrativeTrace.ID] = &narrative.Traces[i]
+	for i := range narrative.Traces {
+		narrative.Traces[i].Lineage = SessionNarrativeLineage{Type: SessionNarrativeLineageTypeUnlinked}
+		traceIDs = append(traceIDs, narrative.Traces[i].ID)
+		tracesByID[narrative.Traces[i].ID] = &narrative.Traces[i]
 	}
 
 	if len(traceIDs) > 0 {
-		eventRows, err := s.q.ListSessionNarrativeSemanticEvents(ctx, traceIDs)
+		events, err := s.ListSessionNarrativeSemanticEvents(ctx, traceIDs)
 		if err != nil {
-			return SessionNarrative{}, fmt.Errorf("list session narrative semantic events: %w", err)
+			return SessionNarrative{}, err
 		}
 
-		for i := range eventRows {
-			trace := tracesByID[eventRows[i].SpanEvent.TraceID]
+		for i := range events {
+			trace := tracesByID[events[i].TraceID]
 			if trace == nil {
 				continue
 			}
-			trace.SemanticEvents = append(trace.SemanticEvents, SessionNarrativeSemanticEvent{
-				SpanEvent: eventRows[i].SpanEvent,
-				SpanName:  eventRows[i].SpanName,
-			})
+			trace.SemanticEvents = append(trace.SemanticEvents, events[i])
 		}
 	}
 
 	resolveSessionNarrativeLineage(&narrative)
 	return narrative, nil
-}
-
-func sessionNarrativeSummaryFromRow(row *platform.GetSessionNarrativeSummaryRow) (SessionNarrativeSummary, error) {
-	totalTokensIn, err := int64FromAny(row.TotalTokensIn)
-	if err != nil {
-		return SessionNarrativeSummary{}, fmt.Errorf("decode narrative total_tokens_in: %w", err)
-	}
-
-	totalTokensOut, err := int64FromAny(row.TotalTokensOut)
-	if err != nil {
-		return SessionNarrativeSummary{}, fmt.Errorf("decode narrative total_tokens_out: %w", err)
-	}
-
-	return SessionNarrativeSummary{
-		TotalTraceCount:     row.TotalTraceCount,
-		RunningTraceCount:   row.RunningTraceCount,
-		CompletedTraceCount: row.CompletedTraceCount,
-		FailedTraceCount:    row.FailedTraceCount,
-		TotalTokensIn:       totalTokensIn,
-		TotalTokensOut:      totalTokensOut,
-		TotalCostUsd:        row.TotalCostUsd,
-		StartedAt:           nullableNarrativeTimeFromAny(row.StartedAt),
-		LastActivityAt:      nullableNarrativeTimeFromAny(row.LastActivityAt),
-	}, nil
-}
-
-func sessionNarrativeTraceFromRow(row *platform.ListSessionNarrativeTracesRow) SessionNarrativeTrace {
-	trace := SessionNarrativeTrace{
-		ID:               row.ID,
-		TraceID:          row.TraceID,
-		Name:             row.Name,
-		Status:           row.Status,
-		UserID:           row.UserID,
-		StartedAt:        row.StartedAt,
-		ErrorCount:       derefInt32(row.ErrorCount),
-		TotalCostUsd:     row.TotalCostUsd,
-		TotalTokensIn:    row.TotalTokensIn,
-		TotalTokensOut:   row.TotalTokensOut,
-		LatestActivityAt: row.LatestActivityAt,
-		Metadata:         append(json.RawMessage(nil), row.Metadata...),
-		Lineage: SessionNarrativeLineage{
-			Type: SessionNarrativeLineageTypeUnlinked,
-		},
-	}
-
-	if row.EndedAt.Valid {
-		endedAt := row.EndedAt.Time
-		trace.EndedAt = &endedAt
-	}
-	if row.DurationMs >= 0 {
-		durationMs := row.DurationMs
-		trace.DurationMs = &durationMs
-	}
-
-	return trace
 }
 
 func resolveSessionNarrativeLineage(narrative *SessionNarrative) {
@@ -349,76 +269,4 @@ func optionalTrimmedString(value any) *string {
 		return nil
 	}
 	return &trimmed
-}
-
-func nullableNarrativeTime(ts time.Time) *time.Time {
-	if ts.IsZero() {
-		return nil
-	}
-	value := ts
-	return &value
-}
-
-func nullableNarrativeTimeFromAny(value any) *time.Time {
-	switch v := value.(type) {
-	case nil:
-		return nil
-	case time.Time:
-		return nullableNarrativeTime(v)
-	case *time.Time:
-		if v == nil {
-			return nil
-		}
-		return nullableNarrativeTime(*v)
-	case pgtype.Timestamptz:
-		if !v.Valid {
-			return nil
-		}
-		return nullableNarrativeTime(v.Time)
-	case *pgtype.Timestamptz:
-		if v == nil || !v.Valid {
-			return nil
-		}
-		return nullableNarrativeTime(v.Time)
-	default:
-		return nil
-	}
-}
-
-func derefInt32(value *int32) int32 {
-	if value == nil {
-		return 0
-	}
-	return *value
-}
-
-func int64FromAny(value any) (int64, error) {
-	switch v := value.(type) {
-	case nil:
-		return 0, nil
-	case int64:
-		return v, nil
-	case int32:
-		return int64(v), nil
-	case int:
-		return int64(v), nil
-	case uint64:
-		if v > math.MaxInt64 {
-			return 0, fmt.Errorf("uint64 %d exceeds int64", v)
-		}
-		return int64(v), nil
-	case float64:
-		return int64(v), nil
-	case string:
-		return strconv.ParseInt(v, 10, 64)
-	case []byte:
-		return strconv.ParseInt(string(v), 10, 64)
-	case pgtype.Int8:
-		if !v.Valid {
-			return 0, nil
-		}
-		return v.Int64, nil
-	default:
-		return 0, fmt.Errorf("unsupported int64 source type %T", value)
-	}
 }

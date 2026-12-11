@@ -1,73 +1,40 @@
-import { useState } from 'react';
-import { Link, Navigate, useLocation } from 'react-router-dom';
-import { clearApiKey, getApiKey, setApiKey } from '../api/client';
+import { useId, type ReactNode } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { forgetAccessToken, getAccessToken } from '../api/client';
+import { Btn } from '../components/DebuggerKit';
 import { useTheme } from '../hooks/useTheme';
-import { useRuntimeAuth } from '../auth/runtime';
 import { PageHeader } from '../components/ui/PageHeader';
 import {
-  buildProjectPath,
+  buildProjectOnlySearch,
   getProjectIdFromSearchParams,
 } from '../utils/projectSearchParams';
+import { PROJECTION_REPAIR_ID } from './EngineProjectionRepair';
 
 const THEME_OPTIONS = [
-  { id: 'system', label: 'System' },
   { id: 'light', label: 'Light' },
   { id: 'dark', label: 'Dark' },
+  { id: 'system', label: 'System' },
 ] as const;
 
 export function SettingsPage() {
   const location = useLocation();
-  const runtimeAuth = useRuntimeAuth();
   const { mode, resolvedTheme, setMode } = useTheme();
-  const [localApiKeyDraft, setLocalApiKeyDraft] = useState(() => getApiKey() ?? '');
-  const [localApiKeySaved, setLocalApiKeySaved] = useState(() => Boolean(getApiKey()));
   const projectId = getProjectIdFromSearchParams(new URLSearchParams(location.search));
-
-  if (runtimeAuth.public_demo_enabled) {
-    return <Navigate to="/dashboard" replace />;
-  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader
-        description="Local self-host access uses a project API key. Theme controls stay here."
-        title="Settings"
-      />
+      <PageHeader description="Console preferences and operator tools." title="Settings" />
 
-      <div className="grid max-w-5xl gap-8 p-6 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
-        <section>
-          <LocalApiKeySettings
-            draft={localApiKeyDraft}
-            saved={localApiKeySaved}
-            onDraftChange={setLocalApiKeyDraft}
-            onSave={() => {
-              const normalizedKey = localApiKeyDraft.trim();
-              if (!normalizedKey) {
-                return;
-              }
-              setApiKey(normalizedKey);
-              setLocalApiKeyDraft(normalizedKey);
-              setLocalApiKeySaved(true);
-            }}
-            onClear={() => {
-              clearApiKey();
-              setLocalApiKeyDraft('');
-              setLocalApiKeySaved(false);
-            }}
-          />
-        </section>
-
-        <section>
-          <div className="mb-4">
-            <h2 className="text-sm font-semibold text-[var(--c-text-primary)]">
-              Appearance
-            </h2>
-            <p className="mt-1 text-sm text-[var(--c-text-secondary)]">
-              Choose how the debugger resolves its theme on this device.
-            </p>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-3">
+      <div className="flex max-w-[980px] flex-col px-5 pb-8 pt-2">
+        <SettingsSection
+          title="Appearance"
+          description="The theme applies to the whole console."
+        >
+          <div
+            role="group"
+            aria-label="Theme"
+            className="inline-flex overflow-hidden rounded-[3px] border border-line-strong"
+          >
             {THEME_OPTIONS.map((option) => {
               const active = mode === option.id;
 
@@ -75,127 +42,81 @@ export function SettingsPage() {
                 <button
                   key={option.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setMode(option.id)}
-                  className={`rounded-md border px-4 py-4 text-left transition ${
-                    active
-                      ? 'border-[var(--c-accent-border)] bg-[var(--c-accent-faint)] text-[var(--c-text-primary)]'
-                      : 'border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text-secondary)] hover:text-[var(--c-text-primary)]'
+                  className={`border-l border-line-strong px-3.5 py-1.5 first:border-l-0 ${
+                    active ? 'bg-sel font-semibold text-fg' : 'text-fg-2 hover:bg-hover hover:text-fg'
                   }`}
                 >
-                  <div className="text-sm font-bold">{option.label}</div>
-                  <div className="mt-2 text-xs uppercase tracking-[0.08em] text-[var(--c-text-muted)]">
-                    {active ? 'Active' : 'Available'}
-                  </div>
+                  {option.label}
                 </button>
               );
             })}
           </div>
+          {mode === 'system' ? (
+            <p className="mt-2 text-xs text-fg-3">
+              Follows this device. The {resolvedTheme} theme is in use now.
+            </p>
+          ) : null}
+        </SettingsSection>
 
-          <div className="app-surface-muted mt-5 p-4">
-            <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--c-text-muted)]">
-              Resolved theme
-            </div>
-            <div className="mt-2 text-sm text-[var(--c-text-primary)]">
-              {resolvedTheme}
-            </div>
-          </div>
+        {getAccessToken() ? (
+          <SettingsSection
+            title="Access token"
+            description="This browser tab sends the server's access token with each request."
+          >
+            <Btn kind="secondary" size="sm" onClick={forgetAccessToken}>
+              Forget token
+            </Btn>
+          </SettingsSection>
+        ) : null}
 
-          <section className="mt-8">
-            <div className="mb-4">
-              <h2 className="text-sm font-semibold text-[var(--c-text-primary)]">
-                Operations
-              </h2>
-              <p className="mt-1 text-sm text-[var(--c-text-secondary)]">
-                Operator tools for maintaining engine projections.
-              </p>
-            </div>
-            <Link
-              className="block rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-3 transition hover:border-[var(--c-border-strong)]"
-              to={buildProjectPath('/tools/engine-projections', projectId)}
-            >
-              <span className="block text-sm font-semibold text-[var(--c-text-primary)]">
-                Engine projection repair
-              </span>
-              <span className="mt-1 block text-sm text-[var(--c-text-secondary)]">
-                Re-run engine projections for stale or expired runs.
-              </span>
-            </Link>
-          </section>
-        </section>
+        <SettingsSection
+          title="Operations"
+          description="Operator tools for maintaining engine projections."
+        >
+          <Link
+            className="block rounded-[3px] border border-line-strong bg-panel px-3.5 py-2.5 hover:bg-hover"
+            to={{
+              pathname: '/tools/engine-health',
+              search: buildProjectOnlySearch(projectId),
+              hash: PROJECTION_REPAIR_ID,
+            }}
+          >
+            <span className="block font-medium text-fg">Engine projection repair</span>
+            <span className="mt-0.5 block text-xs text-fg-2">
+              Re-run engine projections for stale or expired runs.
+            </span>
+          </Link>
+        </SettingsSection>
       </div>
     </div>
   );
 }
 
-function LocalApiKeySettings({
-  draft,
-  saved,
-  onDraftChange,
-  onSave,
-  onClear,
+function SettingsSection({
+  title,
+  description,
+  children,
 }: {
-  draft: string;
-  saved: boolean;
-  onDraftChange: (value: string) => void;
-  onSave: () => void;
-  onClear: () => void;
+  title: string;
+  description: string;
+  children: ReactNode;
 }) {
+  const headingId = useId();
+
   return (
-    <>
-      <div className="mb-4">
-        <h2 className="text-xl font-black tight-headline text-[var(--continua-text-primary)]">
-          Local API key
+    <section
+      aria-labelledby={headingId}
+      className="flex flex-wrap gap-x-10 gap-y-3 border-t border-line-strong py-[22px] first:border-t-0"
+    >
+      <div className="flex min-w-0 flex-[1_1_220px] flex-col gap-1.5">
+        <h2 id={headingId} className="m-0 text-[15px] font-semibold text-fg">
+          {title}
         </h2>
-        <p className="mt-1 text-sm text-[var(--continua-text-secondary)]">
-          Store a project API key in this browser for local self-hosted debugging.
-        </p>
+        <p className="m-0 max-w-[34ch] text-xs text-fg-2">{description}</p>
       </div>
-
-      <div className="app-surface-muted p-4">
-        <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--continua-text-muted)]">
-          Current key
-        </div>
-        <div className="mt-2 text-sm text-[var(--continua-text-primary)]">
-          {saved ? 'Saved in this browser' : 'No key saved'}
-        </div>
-      </div>
-
-      <div className="mt-5">
-        <label
-          htmlFor="settings-local-api-key"
-          className="mb-2 block text-sm font-semibold text-[var(--continua-text-primary)]"
-        >
-          Project API key
-        </label>
-        <input
-          id="settings-local-api-key"
-          className="app-input w-full"
-          type="password"
-          autoComplete="off"
-          value={draft}
-          onChange={(event) => onDraftChange(event.target.value)}
-          placeholder="pk_..."
-        />
-      </div>
-
-      <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-        <button
-          type="button"
-          className="app-button-primary"
-          onClick={onSave}
-          disabled={draft.trim() === ''}
-        >
-          Save local key
-        </button>
-        <button
-          type="button"
-          className="app-button-secondary"
-          onClick={onClear}
-          disabled={!saved}
-        >
-          Clear local key
-        </button>
-      </div>
-    </>
+      <div className="min-w-0 flex-[3_1_480px]">{children}</div>
+    </section>
   );
 }

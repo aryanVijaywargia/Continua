@@ -270,26 +270,23 @@ func projectedEngineRunSummaryFromTrace(trace *store.TraceRead) *EngineRunSummar
 	summary := &EngineRunSummary{
 		ChildDepth:        int32AsIntPtr(trace.EngineChildDepth),
 		ChildKey:          cloneStringPtr(trace.EngineChildKey),
+		CompletedAt:       trace.EndTime,
 		CreatedAt:         traceStartedAt(trace),
 		CustomStatus:      parseOptionalJSONObjectRaw(cloneTraceJSON(trace.EngineCustomStatus)),
 		DefinitionName:    info.DefinitionName,
 		DefinitionVersion: info.DefinitionVersion,
 		InstanceKey:       projectedEngineInstanceKey(trace),
-		ParentRunId:       openapiUUIDPtr(pgUUIDPtr(trace.EngineParentRunID)),
+		ParentRunId:       openapiUUIDPtr(trace.EngineParentRunID),
 		PendingWork: EnginePendingWork{
 			PendingActivityTasks: derefInt64(trace.EnginePendingActivityTasks),
 			PendingInboxItems:    derefInt64(trace.EnginePendingInboxItems),
 		},
 		ProjectionState: info.ProjectionState,
-		RootRunId:       openapiUUIDPtr(pgUUIDPtr(trace.EngineRootRunID)),
+		RootRunId:       openapiUUIDPtr(trace.EngineRootRunID),
 		RunId:           info.RunId,
 		Status:          projectedEngineRunStatusFromTrace(trace),
 		UpdatedAt:       trace.UpdatedAt,
 		WaitState:       parseOptionalWaitState(cloneTraceJSON(trace.EngineWaitState)),
-	}
-
-	if trace.EndTime.Valid {
-		summary.CompletedAt = &trace.EndTime.Time
 	}
 
 	switch summary.Status {
@@ -318,7 +315,7 @@ func boolPtr(value bool) *bool {
 }
 
 func shouldReadLiveEngineSummary(trace *store.TraceRead) bool {
-	if trace == nil || !trace.EngineRunID.Valid {
+	if trace == nil || trace.EngineRunID == nil {
 		return false
 	}
 
@@ -371,12 +368,12 @@ func projectedEngineRunStatusFromTrace(trace *store.TraceRead) EngineRunStatus {
 
 func engineTraceInfoFromTrace(trace *store.TraceRead) *EngineTraceInfo {
 	info := engineTraceInfoFromParts(
-		pgUUIDPtr(trace.EngineRunID),
+		trace.EngineRunID,
 		trace.EngineDefinitionName,
 		trace.EngineDefinitionVersion,
 		trace.EngineProjectionState,
-		pgUUIDPtr(trace.EngineParentRunID),
-		pgUUIDPtr(trace.EngineRootRunID),
+		trace.EngineParentRunID,
+		trace.EngineRootRunID,
 		trace.EngineChildKey,
 		trace.EngineChildDepth,
 	)
@@ -590,8 +587,8 @@ func normalizeProjectedEngineStatus(status string) string {
 }
 
 func traceStartedAt(trace *store.TraceRead) time.Time {
-	if trace.StartTime.Valid {
-		return trace.StartTime.Time
+	if trace.StartTime != nil {
+		return *trace.StartTime
 	}
 	return trace.ServerReceivedAt
 }

@@ -1,0 +1,217 @@
+{
+  "batch_key": "continua-demo/research-agent",
+  "traces": [
+    {
+      "trace_id": "demo-research-agent",
+      "session_id": "demo-research",
+      "session": {
+        "name": "Research assistant",
+        "user_id": "demo-user",
+        "metadata": {"source": "continua demo"}
+      },
+      "name": "research_agent",
+      "user_id": "demo-user",
+      "tags": ["demo", "research"],
+      "environment": "demo",
+      "metadata": {"agent": "research", "source": "continua demo"},
+      "input": {"query": "What are the benefits of AI observability?"},
+      "output": {
+        "status": "completed",
+        "query": "What are the benefits of AI observability?",
+        "retrieved_sources": 3
+      },
+      "status": "completed",
+      "start_time": "2026-01-01T09:00:00.000Z",
+      "end_time": "2026-01-01T09:00:07.420Z"
+    }
+  ],
+  "spans": [
+    {
+      "trace_id": "demo-research-agent",
+      "span_id": "demo-research-plan",
+      "name": "plan_research",
+      "type": "llm",
+      "status": "completed",
+      "start_time": "2026-01-01T09:00:00.040Z",
+      "end_time": "2026-01-01T09:00:02.310Z",
+      "model": "gpt-4.1-mini",
+      "provider": "openai",
+      "prompt_tokens": 58,
+      "completion_tokens": 164,
+      "total_cost": 0.0002856,
+      "input": [
+        {
+          "role": "system",
+          "content": "You are a concise research agent. Return a JSON object with keys plan, chosen_focus, and alternatives."
+        },
+        {
+          "role": "user",
+          "content": "Create a research plan for: What are the benefits of AI observability?"
+        }
+      ],
+      "output": {
+        "plan": [
+          "Define what observability means for an LLM agent",
+          "Find how a trace shows failures, cost, and decisions",
+          "Summarize the benefits with concrete examples"
+        ],
+        "chosen_focus": "failure debugging",
+        "alternatives": ["cost tracking", "prompt evaluation", "failure debugging"]
+      }
+    },
+    {
+      "trace_id": "demo-research-agent",
+      "span_id": "demo-research-search",
+      "name": "docs_search",
+      "type": "tool",
+      "status": "completed",
+      "start_time": "2026-01-01T09:00:02.330Z",
+      "end_time": "2026-01-01T09:00:02.410Z",
+      "input": {
+        "query": "What are the benefits of AI observability?",
+        "root": "docs-site/concepts",
+        "limit": 4
+      },
+      "output": {
+        "matches": [
+          {
+            "path": "docs-site/concepts/overview.mdx",
+            "score": 14,
+            "snippet": "Continua stores each agent run as a trace of spans, with model calls, tool calls, and events you inspect in the debugger."
+          },
+          {
+            "path": "docs-site/concepts/events.mdx",
+            "score": 9,
+            "snippet": "Typed events record decisions, state changes, waits, and errors inside a span."
+          },
+          {
+            "path": "docs-site/concepts/cost-and-tokens.mdx",
+            "score": 6,
+            "snippet": "Spans carry prompt and completion tokens and a cost, and each trace sums them."
+          }
+        ]
+      }
+    },
+    {
+      "trace_id": "demo-research-agent",
+      "span_id": "demo-research-synthesize",
+      "name": "synthesize_results",
+      "type": "llm",
+      "status": "completed",
+      "start_time": "2026-01-01T09:00:02.430Z",
+      "end_time": "2026-01-01T09:00:07.390Z",
+      "model": "gpt-4.1-mini",
+      "provider": "openai",
+      "prompt_tokens": 1186,
+      "completion_tokens": 231,
+      "total_cost": 0.000844,
+      "input": [
+        {
+          "role": "system",
+          "content": "You synthesize retrieved project docs. Return concise JSON with keys synthesis, risks, and confidence."
+        },
+        {
+          "role": "user",
+          "content": "{\"query\": \"What are the benefits of AI observability?\", \"focus\": \"failure debugging\", \"retrieved_docs\": [\"docs-site/concepts/overview.mdx\", \"docs-site/concepts/events.mdx\", \"docs-site/concepts/cost-and-tokens.mdx\"]}"
+        }
+      ],
+      "output": {
+        "synthesis": "AI observability turns an agent run into a record you can inspect: every model call, tool call, and decision, with its inputs, outputs, timing, and cost. The main benefits are faster failure debugging, visible token cost, and a comparison of attempts in one session.",
+        "risks": [
+          "Payloads can hold sensitive data, so keep the store local or redact data before you send it.",
+          "A trace shows what happened, not whether the answer was correct. Use evaluations for that."
+        ],
+        "confidence": 0.82
+      }
+    }
+  ],
+  "events": [
+    {
+      "trace_id": "demo-research-agent",
+      "span_id": "demo-research-plan",
+      "event_type": "log",
+      "level": "info",
+      "event_ts": "2026-01-01T09:00:00.045Z",
+      "sequence": 1,
+      "message": "Planning research steps",
+      "payload": {"query": "What are the benefits of AI observability?"}
+    },
+    {
+      "trace_id": "demo-research-agent",
+      "span_id": "demo-research-plan",
+      "event_type": "effect",
+      "level": "info",
+      "event_ts": "2026-01-01T09:00:02.300Z",
+      "sequence": 2,
+      "message": "Model call: gpt-4.1-mini",
+      "payload": {"effect_kind": "model_call", "has_external_side_effect": false}
+    },
+    {
+      "trace_id": "demo-research-agent",
+      "span_id": "demo-research-plan",
+      "event_type": "decision",
+      "level": "info",
+      "event_ts": "2026-01-01T09:00:02.305Z",
+      "sequence": 3,
+      "message": "Selected research focus",
+      "payload": {
+        "question": "Which research focus should the agent pursue?",
+        "chosen": "failure debugging",
+        "alternatives": ["cost tracking", "prompt evaluation", "failure debugging"],
+        "reasoning": "Failure debugging shows the most value: one trace answers what failed first, which tool call caused it, and what the model saw."
+      }
+    },
+    {
+      "trace_id": "demo-research-agent",
+      "span_id": "demo-research-search",
+      "event_type": "effect",
+      "level": "info",
+      "event_ts": "2026-01-01T09:00:02.400Z",
+      "sequence": 1,
+      "message": "Tool call: docs_search",
+      "payload": {"effect_kind": "tool_call", "has_external_side_effect": false}
+    },
+    {
+      "trace_id": "demo-research-agent",
+      "span_id": "demo-research-search",
+      "event_type": "metric",
+      "level": "info",
+      "event_ts": "2026-01-01T09:00:02.405Z",
+      "sequence": 2,
+      "payload": {"stage": "retrieval", "metric_name": "match_count", "metric_value": 3}
+    },
+    {
+      "trace_id": "demo-research-agent",
+      "span_id": "demo-research-synthesize",
+      "event_type": "effect",
+      "level": "info",
+      "event_ts": "2026-01-01T09:00:07.380Z",
+      "sequence": 1,
+      "message": "Model call: gpt-4.1-mini",
+      "payload": {"effect_kind": "model_call", "has_external_side_effect": false}
+    },
+    {
+      "trace_id": "demo-research-agent",
+      "span_id": "demo-research-synthesize",
+      "event_type": "metric",
+      "level": "info",
+      "event_ts": "2026-01-01T09:00:07.383Z",
+      "sequence": 2,
+      "payload": {"stage": "synthesis", "metric_name": "confidence_score", "metric_value": 0.82}
+    },
+    {
+      "trace_id": "demo-research-agent",
+      "span_id": "demo-research-synthesize",
+      "event_type": "snapshot_marker",
+      "level": "info",
+      "event_ts": "2026-01-01T09:00:07.385Z",
+      "sequence": 3,
+      "message": "Research synthesis complete",
+      "payload": {
+        "source_count": 3,
+        "marker_kind": "agent_step",
+        "label": "Research synthesis complete"
+      }
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -18,29 +19,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
-	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/jobs"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
 
-func newTestService(s *store.Store) *ingest.Service {
-	return ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil)
-}
-
-func newAsyncTestService(t *testing.T, s *store.Store) *ingest.Service {
-	t.Helper()
-
-	client, err := jobs.NewClient(testutil.TestDB(t), s, ingest.NewProcessor(s, nil), enginecontrol.NewService(s), nil)
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		_ = client.Stop(context.Background())
-	})
-
-	return ingest.NewService(s, client, ingest.NewProcessor(s, nil), nil)
+func newTestService(s *pg.Store) *ingest.Service {
+	return ingest.NewService(s, ingest.NewProcessor(s))
 }
 
 func TestIngest_RejectsMissingBatchKey(t *testing.T) {
@@ -171,7 +157,7 @@ func TestIngest_RejectsSyntheticTimelineEventTypes(t *testing.T) {
 func TestIngest_AcceptsSemanticEventTypes(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 
@@ -246,7 +232,7 @@ func TestIngest_AcceptsSemanticEventTypes(t *testing.T) {
 func TestIngest_WarnsForMissingSemanticEventFieldsButStillAccepts(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 
@@ -431,6 +417,25 @@ func TestIngest_RejectsUnstorableValues(t *testing.T) {
 			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.TotalCost = testutil.Ptr(1e6) })},
 			wantErr: "span[0] total_cost out of range",
 		},
+		// A negative count lowered the trace totals, and two counts near MaxInt64
+		// overflowed the bigint rollup sum (#503).
+		{
+			name:    "negative prompt_tokens",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.PromptTokens = testutil.Int64Ptr(-1) })},
+			wantErr: "span[0] prompt_tokens out of range: -1",
+		},
+		{
+			name:    "completion_tokens near MaxInt64",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.CompletionTokens = testutil.Int64Ptr(math.MaxInt64) })},
+			wantErr: "span[0] completion_tokens out of range",
+		},
+		{
+			name: "total_tokens past MaxTokenCount",
+			req: ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) {
+				s.PromptTokens, s.TotalTokens = testutil.Int64Ptr(1), testutil.Int64Ptr(ingest.MaxTokenCount+1)
+			})},
+			wantErr: "span[0] total_tokens out of range",
+		},
 		// Each id below lands in a btree-indexed column, and a Postgres btree tuple caps
 		// out at 2704 bytes: past that the write failed the whole batch with a 500.
 		{
@@ -500,7 +505,7 @@ func TestIngest_RejectsUnstorableValues(t *testing.T) {
 func TestIngest_AcceptsNonUUIDSessionKey(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 
@@ -536,7 +541,7 @@ func TestIngest_AcceptsNonUUIDSessionKey(t *testing.T) {
 func TestIngest_UUIDLookingSessionKeyIsTreatedAsExternalID(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 
@@ -574,7 +579,7 @@ func TestIngest_UUIDLookingSessionKeyIsTreatedAsExternalID(t *testing.T) {
 func TestIngest_TraceKeepsItsFirstSession(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -637,7 +642,7 @@ func TestIngest_TraceKeepsItsFirstSession(t *testing.T) {
 func TestIngest_FirstSessionInOneBatchWins(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 	projectID := testutil.CreateTestProject(t, ctx, q)
 
@@ -688,71 +693,13 @@ func countSessions(t *testing.T, pool *pgxpool.Pool, projectID uuid.UUID, extern
 	return n
 }
 
-func TestAcceptAsync_StoresPayloadAndReturnsAccepted(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	svc := newAsyncTestService(t, s)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	rawPayload := []byte(`{"batch_key":"batch-async","traces":[]}`)
-
-	resp, err := svc.AcceptAsync(ctx, projectID, &ingest.IngestRequest{
-		BatchKey: "batch-async",
-	}, rawPayload)
-	require.NoError(t, err)
-	require.NotNil(t, resp)
-	assert.Equal(t, "accepted", resp.Status)
-	assert.NotEqual(t, uuid.Nil, resp.BatchID)
-
-	batch, err := s.GetBatch(ctx, resp.BatchID)
-	require.NoError(t, err)
-	assert.Equal(t, "queued", batch.Status)
-
-	payload, err := s.GetBatchPayload(ctx, resp.BatchID)
-	require.NoError(t, err)
-	assert.Equal(t, int32(len(rawPayload)), payload.ByteSize)
-
-	decoded, err := ingest.DecompressPayload(payload.PayloadBytes)
-	require.NoError(t, err)
-	assert.Equal(t, rawPayload, decoded)
-}
-
-func TestAcceptAsync_DuplicateReturnsExistingBatchID(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	svc := newAsyncTestService(t, s)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	req := &ingest.IngestRequest{BatchKey: "batch-dup-async"}
-	rawPayload := []byte(`{"batch_key":"batch-dup-async"}`)
-
-	first, err := svc.AcceptAsync(ctx, projectID, req, rawPayload)
-	require.NoError(t, err)
-
-	second, err := svc.AcceptAsync(ctx, projectID, req, rawPayload)
-	require.NoError(t, err)
-
-	assert.Equal(t, "duplicate", second.Status)
-	assert.Equal(t, first.BatchID, second.BatchID)
-
-	payload, err := s.GetBatchPayload(ctx, first.BatchID)
-	require.NoError(t, err)
-	decoded, err := ingest.DecompressPayload(payload.PayloadBytes)
-	require.NoError(t, err)
-	assert.Equal(t, rawPayload, decoded)
-}
-
 // A record that does not restate a span's settled fields must not revert them: a late
 // start record or a status-less patch keeps the status, kind, level, and input
 // truncation state, and failed stays sticky (#318).
 func TestIngest_LateSpanRecordKeepsSettledFields(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -833,7 +780,7 @@ func TestIngest_LateSpanRecordKeepsSettledFields(t *testing.T) {
 func TestIngest_SpanPayloadPatchReplacesTruncationState(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -868,7 +815,7 @@ func TestIngest_SpanPayloadPatchReplacesTruncationState(t *testing.T) {
 func TestIngest_LateTraceRecordKeepsSettledStatus(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 	projectID := testutil.CreateTestProject(t, ctx, q)

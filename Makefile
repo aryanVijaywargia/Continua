@@ -3,26 +3,34 @@
 # ONE generation command: `make generate`
 # CI fails on drift after running generate
 
-GO_BIN_DIR := $(shell go env GOPATH)/bin
-PATH := $(GO_BIN_DIR):$(PATH)
-export PATH
-GOLANGCI_LINT := $(GO_BIN_DIR)/golangci-lint
-
-# sqlc is pinned: generated output is version-stamped, so a mismatched sqlc dirties
-# db/gen and engine/db/gen. $(GO_BIN_DIR) is prepended to PATH above and may hold a
-# different sqlc that would shadow the pinned one, so select the pinned binary explicitly.
-SQLC_VERSION := v1.27.0
-SQLC := $(shell for c in '$(GO_BIN_DIR)/sqlc' /opt/homebrew/bin/sqlc /usr/local/bin/sqlc "$$(command -v sqlc 2>/dev/null)"; do \
-	  [ -x "$$c" ] && [ "$$($$c version 2>/dev/null)" = "$(SQLC_VERSION)" ] && { echo "$$c"; break; }; \
-	done)
+# Developer tools are Go tool dependencies with one modfile each under tools/
+# (tools/<name>.mod). They stay out of the app's go.mod, so `go mod download` for the
+# app does not fetch them, and each tool builds with its own upstream dependency
+# versions. Go builds a tool on first use and caches it. To bump one:
+#   GOWORK=off go get -modfile=tools/<name>.mod -tool <package>@<version>
+# -modfile does not work in workspace mode, so `go tool` runs with GOWORK=off.
+# sqlc output is version-stamped: another sqlc version dirties db/gen and engine/db/gen.
+# SQLC_CGO=0 (the default) makes sqlc use its WebAssembly Postgres parser: same output,
+# no C compiler, and no build failure against newer macOS SDKs. CI sets SQLC_CGO=1 for
+# the native parser, because the WebAssembly one crashes now and then (#542).
+# The CI lint job pins the same golangci-lint version in .github/workflows/ci.yml, and
+# contracts/package.json runs oapi-codegen from tools/oapi-codegen.mod.
+GO_TOOL = GOWORK=off go tool -modfile=$(CURDIR)/tools/$(1).mod $(1)
+SQLC_CGO ?= 0
+SQLC := CGO_ENABLED=$(SQLC_CGO) $(call GO_TOOL,sqlc)
+MIGRATE := $(call GO_TOOL,migrate)
+# golangci-lint itself must run in workspace mode (the root module imports engine
+# through go.work), so build it with `go tool -n` and run the binary directly.
+GOLANGCI_LINT = $(shell GOWORK=off go tool -n -modfile=$(CURDIR)/tools/golangci-lint.mod golangci-lint)
 GO_BUILD_CACHE ?= /tmp/continua-go-build
-GOLANGCI_LINT_CACHE ?= /tmp/continua-golangci-cache
+# One golangci-lint cache per checkout: a cache shared by several worktrees reports
+# issues with paths from the other worktrees.
+GOLANGCI_LINT_CACHE ?= $(CURDIR)/.cache/golangci-lint
 LINT_ENV := GOCACHE=$(GO_BUILD_CACHE) GOLANGCI_LINT_CACHE=$(GOLANGCI_LINT_CACHE)
 
 .PHONY: all setup generate build build-engine test test-go test-js lint lint-go lint-js \
-        dev dev-server dev-web clean help migrate migrate-down docker docker-build \
-        docker-up docker-down docker-logs demo reset-demo e2e seed-demo \
-        docs docs-dev docs-check
+        dev-server dev-web clean help migrate migrate-down e2e \
+        docs docs-dev docs-check measure
 
 # Default target
 all: generate build
@@ -48,13 +56,7 @@ setup: ## Install all dependencies
 generate: ## Generate ALL code (contracts, sqlc, API types)
 	@echo "==> Generating contracts..."
 	pnpm --filter @continua/contracts generate
-	@if [ -z "$(SQLC)" ]; then \
-		echo "❌ sqlc $(SQLC_VERSION) not found; this repo pins $(SQLC_VERSION)."; \
-		echo "   Note: \$$GOPATH/bin is prepended to PATH and may shadow a pinned Homebrew sqlc."; \
-		echo "   Install sqlc $(SQLC_VERSION) (e.g. 'brew install sqlc' or the pinned release)."; \
-		exit 1; \
-	fi
-	@echo "==> Generating platform database code (using $(SQLC), $(SQLC_VERSION))..."
+	@echo "==> Generating platform database code..."
 	cd db/platform && $(SQLC) generate
 	@echo "==> Generating engine database code..."
 	cd engine/db && $(SQLC) generate
@@ -103,16 +105,6 @@ build-web: ## Build web UI
 	@touch internal/web/static/.gitkeep
 	@echo "✅ Web UI built"
 
-build-sdk: ## Build TypeScript SDK
-	@echo "==> Building TypeScript SDK..."
-	pnpm --filter @continua/sdk build
-	@echo "✅ SDK built"
-
-build-contracts: ## Build contracts package
-	@echo "==> Building contracts..."
-	pnpm --filter @continua/contracts build
-	@echo "✅ Contracts built"
-
 # ============================================================================
 # Testing
 # ============================================================================
@@ -138,9 +130,8 @@ e2e: ## Run E2E tests (requires running server and database)
 	@echo "==> Running E2E tests..."
 	cd sdks/python && uv run python examples/e2e_demo.py
 
-seed-demo: ## Reset and repopulate the public demo dataset through ingest
-	@echo "==> Seeding public demo data..."
-	./scripts/seed-demo.sh
+measure: ## Measure startup, idle cost and a 5,000-span ingest (needs Postgres, see scripts/measure)
+	go run ./scripts/measure
 
 # ============================================================================
 # Linting
@@ -171,11 +162,6 @@ type-check: ## Run TypeScript type checking
 # Development
 # ============================================================================
 
-dev: ## Start development database
-	@echo "==> Starting development database..."
-	docker compose -f deploy/docker-compose/docker-compose.dev.yml up -d
-	@echo "✅ Database running on localhost:5432"
-
 dev-server: ## Start Go server with hot reload
 	@echo "==> Starting Go server with air..."
 	$(HOME)/go/bin/air
@@ -184,23 +170,11 @@ dev-web: ## Start web UI development server
 	@echo "==> Starting web UI dev server..."
 	pnpm dev:web
 
-dev-stop: ## Stop development services
-	@echo "==> Stopping development services..."
-	docker compose -f deploy/docker-compose/docker-compose.dev.yml down
-
-demo: ## Start the Docker demo, run migrations, and seed sample traces
-	@./scripts/demo.sh
-
-reset-demo: ## Reset Docker demo data and reseed sample traces
-	@echo "==> Resetting Docker demo volumes..."
-	docker compose -f deploy/docker-compose/docker-compose.yml down -v
-	@./scripts/demo.sh
-
 # ============================================================================
 # Database Migrations
 # ============================================================================
 
-migrate: ## Run database migrations
+migrate: ## Apply platform migrations (serve also applies them at start)
 	@echo "==> Running migrations..."
 	go run ./cmd/continua migrate up
 
@@ -210,28 +184,7 @@ migrate-down: ## Rollback last migration
 
 migrate-create: ## Create a new migration (usage: make migrate-create name=add_users)
 	@echo "==> Creating migration..."
-	migrate create -ext sql -dir db/platform/migrations/postgres -seq $(name)
-
-# ============================================================================
-# Docker
-# ============================================================================
-
-docker: docker-build docker-up ## Build and start Docker containers
-
-docker-build: ## Build Docker image
-	@echo "==> Building Docker image..."
-	docker build -f deploy/docker/Dockerfile -t continua:latest .
-
-docker-up: ## Start Docker containers
-	@echo "==> Starting Docker containers..."
-	docker compose -f deploy/docker-compose/docker-compose.yml up -d
-
-docker-down: ## Stop Docker containers
-	@echo "==> Stopping Docker containers..."
-	docker compose -f deploy/docker-compose/docker-compose.yml down
-
-docker-logs: ## View Docker logs
-	docker compose -f deploy/docker-compose/docker-compose.yml logs -f
+	$(MIGRATE) create -ext sql -dir db/platform/migrations/postgres -seq $(name)
 
 # ============================================================================
 # Cleanup
@@ -250,7 +203,6 @@ clean-all: clean ## Clean everything including dependencies
 	rm -rf node_modules/
 	rm -rf contracts/node_modules/
 	rm -rf web/node_modules/
-	rm -rf sdks/typescript/node_modules/
 	rm -rf sdks/python/.venv/
 
 # ============================================================================

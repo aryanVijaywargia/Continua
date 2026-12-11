@@ -16,12 +16,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	platformdb "github.com/continua-ai/continua/db/gen/go/platform"
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
 	publichistory "github.com/continua-ai/continua/engine/pkg/history"
 	publicworkflow "github.com/continua-ai/continua/engine/pkg/workflow"
 	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -358,43 +357,32 @@ func TestRemoteActivityClaimFailsTaskPastLostLeaseLimit(t *testing.T) {
 	assert.Equal(t, enginedb.EngineRunLifecycleStatusQueued, run.Status)
 }
 
-func TestRemoteActivityRoutesRequireAuthAndPreview(t *testing.T) {
+func TestRemoteActivityRoutesRequireAuth(t *testing.T) {
 	ctx, platformStore, _, server, _ := setupEngineHandlerTest(t)
-	apiKey := "remote-activity-router-" + uuid.NewString()
-	_, err := platformStore.Queries().CreateProject(ctx, platformdb.CreateProjectParams{
-		Name:       "remote-activity-router-" + uuid.NewString()[:8],
-		ApiKeyHash: hashTestAPIKey(apiKey),
-	})
+	projectName := "remote-activity-router-" + uuid.NewString()[:8]
+	_, err := platformStore.CreateProject(ctx, projectName)
 	require.NoError(t, err)
-	handler := newAuthenticatedRouter(t, server, platformStore)
+	const token = "remote-worker-token"
+	server.authToken = token
+	handler := newProjectRouter(server, platformStore)
 	body := []byte(`{"worker_id":"worker-a","activity_types":["email.send"]}`)
 
-	t.Run("missing api key is rejected before handler", func(t *testing.T) {
+	t.Run("missing bearer token is rejected before handler", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
-		req.Header.Set(enginePreviewHeader, "1")
+		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 
 		handler.ServeHTTP(rec, req)
 
 		require.Equal(t, http.StatusUnauthorized, rec.Code)
-		assert.Equal(t, "missing_api_key", decodeJSONBody[map[string]string](t, rec)["code"])
+		assert.Equal(t, "unauthorized", decodeJSONBody[map[string]string](t, rec)["code"])
 	})
 
-	t.Run("authenticated request without preview header reaches claim handler", func(t *testing.T) {
+	t.Run("authenticated request reaches claim handler", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
-		req.Header.Set("X-API-Key", apiKey)
-		rec := httptest.NewRecorder()
-
-		handler.ServeHTTP(rec, req)
-
-		require.Equal(t, http.StatusOK, rec.Code)
-		assert.Empty(t, decodeJSONBody[EngineRemoteActivityClaimResponse](t, rec).Tasks)
-	})
-
-	t.Run("authenticated preview request reaches claim handler", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
-		req.Header.Set("X-API-Key", apiKey)
-		req.Header.Set(enginePreviewHeader, "1")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(middleware.ProjectHeader, projectName)
 		rec := httptest.NewRecorder()
 
 		handler.ServeHTTP(rec, req)
@@ -669,7 +657,7 @@ func TestRemoteActivityFailRetryAndNonRetryable(t *testing.T) {
 func createRemoteActivityTestTask(
 	t *testing.T,
 	ctx context.Context,
-	platformStore *store.Store,
+	platformStore *pg.Store,
 	engineQueries *enginedb.Queries,
 	params createRemoteActivityTestTaskParams,
 ) remoteActivityTestTask {
@@ -761,11 +749,10 @@ func invokeClaimRemoteActivityTasks(
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.ClaimRemoteActivityTasks(rec, req, ClaimRemoteActivityTasksParams{})
+	server.ClaimRemoteActivityTasks(rec, req)
 	return rec
 }
 
@@ -782,11 +769,10 @@ func invokeHeartbeatRemoteActivityTask(
 	body, err := json.Marshal(EngineRemoteActivityHeartbeatRequest{WorkerId: workerID, Attempt: attempt})
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/"+taskID.String()+"/heartbeat", bytes.NewReader(body))
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.HeartbeatRemoteActivityTask(rec, req, taskID, HeartbeatRemoteActivityTaskParams{})
+	server.HeartbeatRemoteActivityTask(rec, req, taskID)
 	return rec
 }
 
@@ -802,11 +788,10 @@ func invokeCompleteRemoteActivityTask(
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/"+taskID.String()+"/complete", bytes.NewReader(body))
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.CompleteRemoteActivityTask(rec, req, taskID, CompleteRemoteActivityTaskParams{})
+	server.CompleteRemoteActivityTask(rec, req, taskID)
 	return rec
 }
 
@@ -822,10 +807,9 @@ func invokeFailRemoteActivityTask(
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/"+taskID.String()+"/fail", bytes.NewReader(body))
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.FailRemoteActivityTask(rec, req, taskID, FailRemoteActivityTaskParams{})
+	server.FailRemoteActivityTask(rec, req, taskID)
 	return rec
 }

@@ -2,7 +2,13 @@ openapi: 3.1.0
 info:
   title: Continua API
   version: 0.1.0
-  description: AI Agent Observability Platform API
+  description: |
+    AI Agent Observability Platform API.
+
+    Every request reads and writes one project. The `project_id` query parameter selects
+    a project by id. Without it, the `X-Continua-Project` header names the project, and a
+    name that no project has yet creates that project. Without either, the request uses
+    the project `default`, which the server creates at start.
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
@@ -12,7 +18,7 @@ servers:
     description: Relative path (works with any host)
 
 security:
-  - apiKey: []
+  - bearerAuth: []
 
 paths:
   # Note: /api/health is routed directly in Chi router (public, no auth)
@@ -27,30 +33,12 @@ paths:
         Supports idempotent processing via batch_key.
         Maximum request body size is 5MB.
 
-        A batch is stored or rejected as a whole. If any record is invalid, or a span or
-        event names a trace that neither the batch nor the project holds, the request
-        fails with `400`, nothing is stored, and the `batch_key` stays unclaimed, so the
-        corrected batch can be resent with the same key. In true async mode the reference
-        check runs in the worker: the batch waits for the missing trace, and fails as a
-        whole with `reference_timeout` if the trace never arrives.
+        The server answers after the batch is committed, so every record in a `200`
+        response can be read at once. A batch is stored or rejected as a whole. If any
+        record is invalid, or a span or event names a trace that neither the batch nor
+        the project holds, the request fails with `400`, nothing is stored, and the
+        `batch_key` stays unclaimed, so the corrected batch can be resent with the same key.
       tags: [Ingest]
-      security:
-        - apiKey: []
-      parameters:
-        - name: sync
-          in: query
-          description: If true, wait for processing to complete before returning
-          schema:
-            type: boolean
-            default: false
-        - name: X-Continua-Async-Version
-          in: header
-          description: |
-            Optional staged-rollout header for true async ingest.
-            `2` enables durable async acceptance and background processing.
-            Any other value is rejected with `400 unsupported_async_version`.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -59,28 +47,22 @@ paths:
               $ref: '#/components/schemas/IngestRequest'
       responses:
         '200':
-          description: Batch processed successfully
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/IngestResponse'
-        '202':
-          description: Batch accepted for asynchronous processing
+          description: The batch is committed, or a batch with the same `batch_key` already was
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/IngestResponse'
         '400':
           description: |
-            Invalid request body, unsupported async version, or a batch with at least one
-            invalid record. The message names the first invalid record by index, for
-            example `span[2] invalid status: done`. Nothing from the batch is stored.
+            Invalid request body, or a batch with at least one invalid record. The message
+            names the first invalid record by index, for example
+            `span[2] invalid status: done`. Nothing from the batch is stored.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
@@ -92,7 +74,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/SizeError'
         '503':
-          description: The inline batch lost a lock conflict with concurrent writes on every attempt and nothing was stored; retry the same batch
+          description: The batch lost a lock conflict with concurrent writes on every attempt and nothing was stored; retry the same batch
           content:
             application/json:
               schema:
@@ -101,7 +83,7 @@ paths:
   /v1/traces:
     post:
       operationId: OTLPTraces
-      summary: Ingest OTLP/HTTP trace exports (preview)
+      summary: Ingest OTLP/HTTP trace exports
       description: |
         Standard OTLP/HTTP trace ingestion endpoint. Accepts an
         `ExportTraceServiceRequest` as protobuf (`application/x-protobuf`) or
@@ -109,19 +91,14 @@ paths:
         into Continua's canonical session -> trace -> span model through the shared
         ingest write path.
 
-        Preview: the route 404s unless the server runs with `INGEST_OTLP_ENABLED=true`.
-
         Per the OTLP specification, the responses this handler writes use the request's
         encoding: protobuf for a protobuf request and OTLP/JSON for an `application/json`
         request. Success is an `ExportTraceServiceResponse` and its errors are a
         `google.rpc.Status`. OTLP/JSON trace and span IDs are hex strings, not base64.
-        `401` and the preview-gate `404` never reach the handler -- shared auth and
-        route-gate middleware answer them with the platform's standard shapes (a JSON
-        `Error` body, and the router's plain-text not found). Maximum body size is 5MB,
-        before and after decompression.
+        A `401` never reaches the handler -- the shared auth middleware answers it with
+        the platform's JSON `Error` body. Maximum body size is 5MB, before and after
+        decompression.
       tags: [Ingest]
-      security:
-        - apiKey: []
       requestBody:
         required: true
         content:
@@ -157,13 +134,11 @@ paths:
                 type: string
                 format: binary
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: OTLP ingestion is not enabled on this server
         '413':
           description: Export exceeds the 5MB limit; body is a google.rpc.Status in the request's encoding
           content:
@@ -198,41 +173,6 @@ paths:
                 type: string
                 format: binary
 
-  /v1/ingest/batches/{id}:
-    get:
-      operationId: getBatchStatus
-      summary: Get ingest batch status
-      description: Poll the processing status of an ingest batch.
-      tags: [Ingest]
-      security:
-        - apiKey: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Batch status
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BatchStatusResponse'
-        '401':
-          description: Unauthorized - missing or invalid API key
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Batch not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
   /v1/engine/health:
     get:
       operationId: getEngineHealth
@@ -247,12 +187,6 @@ paths:
                 $ref: '#/components/schemas/EngineHealthResponse'
         '401':
           description: Unauthorized - missing or invalid credentials
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Engine API disabled
           content:
             application/json:
               schema:
@@ -276,26 +210,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Engine API disabled
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
 
   /v1/engine/runs:
     post:
       operationId: startEngineRun
       summary: Start an engine workflow run
       tags: [Engine]
-      parameters:
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -321,12 +241,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Engine API disabled
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '409':
           description: Duplicate, in-progress, or conflicting request
           content:
@@ -339,16 +253,6 @@ paths:
       operationId: claimRemoteActivityTasks
       summary: Claim remote engine activity tasks
       tags: [Engine]
-      security:
-        - apiKey: []
-      parameters:
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -369,7 +273,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
@@ -380,8 +284,6 @@ paths:
       operationId: heartbeatRemoteActivityTask
       summary: Renew a remote activity task lease
       tags: [Engine]
-      security:
-        - apiKey: []
       parameters:
         - name: id
           in: path
@@ -389,13 +291,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -416,7 +311,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
@@ -439,8 +334,6 @@ paths:
       operationId: completeRemoteActivityTask
       summary: Complete a remote activity task
       tags: [Engine]
-      security:
-        - apiKey: []
       parameters:
         - name: id
           in: path
@@ -448,13 +341,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -471,7 +357,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
@@ -494,8 +380,6 @@ paths:
       operationId: failRemoteActivityTask
       summary: Fail or retry a remote activity task
       tags: [Engine]
-      security:
-        - apiKey: []
       parameters:
         - name: id
           in: path
@@ -503,13 +387,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -526,7 +403,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
@@ -569,7 +446,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Instance not found or engine API disabled
+          description: Instance not found
           content:
             application/json:
               schema:
@@ -595,13 +472,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/EngineRunResponse'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -633,13 +510,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/EngineRunResultResponse'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -671,13 +548,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/EnginePendingWorkResponse'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -718,13 +595,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/EngineRunHistoryResponse'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -742,13 +619,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -769,13 +639,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -803,13 +673,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       responses:
         '200':
           description: Repair accepted or current state reported
@@ -824,13 +687,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -848,14 +711,6 @@ paths:
         `journal_expired` filters return zero eligible rows because those states
         are not valid backfill targets.
       tags: [Engine]
-      parameters:
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: false
         content:
@@ -881,12 +736,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Engine API disabled
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
 
   /v1/engine/runs/{run_id}/signal:
     post:
@@ -900,13 +749,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -927,13 +769,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -957,13 +799,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       responses:
         '200':
           description: Run suspended or current state returned for an idempotent no-op
@@ -978,13 +813,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -1008,13 +843,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       responses:
         '200':
           description: Run resumed or current state returned for an idempotent no-op
@@ -1029,13 +857,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -1063,13 +891,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       responses:
         '200':
           description: Cancel accepted
@@ -1084,13 +905,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -1114,13 +935,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       responses:
         '200':
           description: Run terminated or already terminal
@@ -1135,34 +949,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized - missing or invalid API key
+          description: Unauthorized - missing or invalid bearer token
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-
-  /api/auth/config:
-    get:
-      operationId: getAuthConfig
-      summary: Get the debugger's runtime access configuration
-      description: |
-        Reports which credential-free access modes the debugger may use for this
-        connection: the public read-only demo, and loopback-only local single-user mode.
-      tags: [Auth]
-      security: []
-      responses:
-        '200':
-          description: Runtime access configuration
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AuthConfig'
 
   /api/projects:
     get:
@@ -1187,11 +984,10 @@ paths:
                 $ref: '#/components/schemas/Error'
     post:
       operationId: createProject
-      summary: Create a new project and return its API key
+      summary: Create a new project
       description: |
-        Generates a fresh API key, stores its SHA-256 hash, and returns the plaintext key
-        exactly once in the response. The key cannot be retrieved later; use rotate to
-        replace it.
+        Creates a project with the given name. A request can also create a project by
+        naming it in the `X-Continua-Project` header.
       tags: [Projects]
       requestBody:
         required: true
@@ -1201,11 +997,11 @@ paths:
               $ref: '#/components/schemas/CreateProjectRequest'
       responses:
         '201':
-          description: Project created. The plaintext api_key is included in this response only.
+          description: Project created
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ProjectWithKey'
+                $ref: '#/components/schemas/Project'
         '400':
           description: Invalid request body (missing or empty name)
           content:
@@ -1214,6 +1010,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Another project already has this name
           content:
             application/json:
               schema:
@@ -1256,12 +1058,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: Another project already has this name
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       operationId: deleteProject
       summary: Delete a project and all its data
       description: |
         Permanently deletes the project row. Associated traces, sessions, spans, and
-        payloads cascade via foreign keys. The seeded default project cannot be deleted.
+        payloads cascade via foreign keys. Deleting the project `default` removes its data;
+        the next request that names no project creates it again.
       tags: [Projects]
       parameters:
         - name: id
@@ -1273,41 +1082,6 @@ paths:
       responses:
         '204':
           description: Project deleted
-        '404':
-          description: Project not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '409':
-          description: Project cannot be deleted (e.g. the default project)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
-  /api/projects/{id}/rotate:
-    post:
-      operationId: rotateProjectAPIKey
-      summary: Rotate the API key for a project
-      description: |
-        Generates a new API key, replaces the stored hash, and returns the plaintext
-        key exactly once. The previous key stops working immediately.
-      tags: [Projects]
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Rotated key. The plaintext api_key is included only in this response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProjectWithKey'
         '404':
           description: Project not found
           content:
@@ -1461,12 +1235,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '403':
-          description: Project selection does not match the authenticated API key
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
 
   /api/traces/{id}:
     get:
@@ -1490,12 +1258,6 @@ paths:
                 $ref: '#/components/schemas/TraceDetail'
         '401':
           description: Unauthorized - missing or invalid credentials
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Project selection does not match the authenticated API key
           content:
             application/json:
               schema:
@@ -1536,12 +1298,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '403':
-          description: Project selection does not match the authenticated API key
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '404':
           description: Trace not found
           content:
@@ -1578,12 +1334,6 @@ paths:
                 $ref: '#/components/schemas/SpanPayload'
         '401':
           description: Unauthorized - missing or invalid credentials
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Project selection does not match the authenticated API key
           content:
             application/json:
               schema:
@@ -1636,12 +1386,6 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Project selection does not match the authenticated API key
           content:
             application/json:
               schema:
@@ -1705,12 +1449,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '403':
-          description: Project selection does not match the authenticated API key
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
 
   /api/sessions/{id}:
     get:
@@ -1734,12 +1472,6 @@ paths:
                 $ref: '#/components/schemas/Session'
         '401':
           description: Unauthorized - missing or invalid credentials
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Project selection does not match the authenticated API key
           content:
             application/json:
               schema:
@@ -1773,12 +1505,6 @@ paths:
                 $ref: '#/components/schemas/SessionNarrativeResponse'
         '401':
           description: Unauthorized - missing or invalid credentials
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Project selection does not match the authenticated API key
           content:
             application/json:
               schema:
@@ -1834,12 +1560,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '403':
-          description: Project selection does not match the authenticated API key
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '404':
           description: Session or trace not found
           content:
@@ -1858,34 +1578,22 @@ components:
     SelectedProjectId:
       name: project_id
       in: query
-      description: Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+      description: >-
+        Selects the project to read by id. It takes precedence over the
+        X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
       schema:
         type: string
         format: uuid
   securitySchemes:
-    apiKey:
-      type: apiKey
-      in: header
-      name: X-API-Key
-      description: 'Project API key. The server also accepts it as `Authorization: Bearer <key>`.'
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: >-
+        The value of CONTINUA_AUTH_TOKEN. The server checks it only when
+        CONTINUA_AUTH_TOKEN is set, which a non-loopback bind requires; on a loopback
+        bind without it, requests need no credential.
 
   schemas:
-    AuthConfig:
-      type: object
-      properties:
-        public_demo_enabled:
-          type: boolean
-          description: Whether the deployment exposes a public read-only demo console.
-        public_demo_label:
-          type: string
-          description: Display label for the public demo banner shown in the debugger shell.
-        local_mode_enabled:
-          type: boolean
-          description: >-
-            Whether API-key-free single-user local mode is active for this
-            connection. True only when the server has local single-user mode
-            enabled and the requesting connection originates from loopback.
-
     Error:
       type: object
       required: [code, message]
@@ -1915,34 +1623,10 @@ components:
       type: object
       required: [projects]
       properties:
-        authenticated_project_id:
-          type: string
-          format: uuid
-          description: Project bound to the current API key when the request is API-key authenticated. Omitted for local single-user or unauthenticated bootstrap requests.
         projects:
           type: array
           items:
             $ref: '#/components/schemas/Project'
-
-    ProjectWithKey:
-      type: object
-      required: [id, name, created_at, updated_at, api_key]
-      description: Project metadata including the plaintext API key. Returned only on create or rotate; never retrievable again.
-      properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        created_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
-        api_key:
-          type: string
-          description: Plaintext API key. Display once and store securely; the server only retains a hash.
 
     CreateProjectRequest:
       type: object
@@ -3453,12 +3137,18 @@ components:
         prompt_tokens:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 1000000000000
         completion_tokens:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 1000000000000
         total_tokens:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 1000000000000
           deprecated: true
           description: Deprecated compatibility field. total_tokens-only payloads are rejected; provide prompt_tokens and/or completion_tokens for supported rollups.
         total_cost:
@@ -3616,16 +3306,16 @@ components:
       properties:
         status:
           type: string
-          enum: [ok, accepted, duplicate, failed]
-          description: Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
+          enum: [ok, duplicate]
+          description: |
+            `ok` when this request stored the batch. `duplicate` when a batch with the same
+            `batch_key` is already stored; this request stored nothing.
         batch_key:
           type: string
         batch_id:
           type: string
           format: uuid
-          description: |
-            Stable batch identifier returned for sync responses, true-async acceptance,
-            and duplicates. It may be omitted for the legacy Stage A fake-async path.
+          description: The stored batch. A duplicate returns the batch that first used the key.
         trace_count:
           type: integer
           format: int32
@@ -3646,47 +3336,3 @@ components:
           type: array
           items:
             type: string
-
-    BatchStatusResponse:
-      type: object
-      required: [batch_id, batch_key, status, attempt_count, server_received_at]
-      properties:
-        batch_id:
-          type: string
-          format: uuid
-        batch_key:
-          type: string
-        status:
-          type: string
-          enum: [accepted, processing, completed, failed]
-        attempt_count:
-          type: integer
-          format: int32
-        server_received_at:
-          type: string
-          format: date-time
-        processing_started_at:
-          type: string
-          format: date-time
-        processing_completed_at:
-          type: string
-          format: date-time
-        trace_count:
-          type: integer
-          format: int32
-        span_count:
-          type: integer
-          format: int32
-        event_count:
-          type: integer
-          format: int32
-        accepted_count:
-          type: integer
-          format: int32
-        rejected_count:
-          type: integer
-          format: int32
-        last_error_code:
-          type: string
-        last_error_message:
-          type: string

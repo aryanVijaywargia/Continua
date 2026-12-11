@@ -6,11 +6,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
 	publicprojection "github.com/continua-ai/continua/engine/pkg/projection"
 	"github.com/continua-ai/continua/internal/store"
@@ -28,9 +26,9 @@ func TestTraceDetailToAPI_MapsSummaryAndDetailFields(t *testing.T) {
 	release := "v1.2.3"
 	errorCount := int32(2)
 
-	trace := platform.Trace{
+	trace := store.Trace{
 		ID:               uuid.New(),
-		SessionID:        pgtype.UUID{Bytes: sessionID, Valid: true},
+		SessionID:        &sessionID,
 		TraceID:          "trace-ext-123",
 		Name:             &name,
 		UserID:           &userID,
@@ -38,8 +36,8 @@ func TestTraceDetailToAPI_MapsSummaryAndDetailFields(t *testing.T) {
 		Release:          &release,
 		Metadata:         []byte(`{"source":"sdk"}`),
 		Status:           "completed",
-		StartTime:        testutil.PgtypeTimestamptz(start),
-		EndTime:          testutil.PgtypeTimestamptz(end),
+		StartTime:        &start,
+		EndTime:          &end,
 		ErrorCount:       &errorCount,
 		TotalTokensIn:    12,
 		TotalTokensOut:   34,
@@ -85,18 +83,18 @@ func TestTraceToAPI_MapsEngineMetadata(t *testing.T) {
 	rootRunID := uuid.New()
 	childKey := "charge-card"
 	childDepth := int32(2)
-	trace := platform.Trace{
+	trace := store.Trace{
 		ID:                      uuid.New(),
 		TraceID:                 "engine:" + runID.String(),
 		Name:                    testutil.StrPtr("Engine Trace"),
 		Status:                  "running",
-		StartTime:               testutil.PgtypeTimestamptz(time.Now().UTC()),
-		EngineRunID:             pgtype.UUID{Bytes: runID, Valid: true},
+		StartTime:               testutil.Ptr(time.Now().UTC()),
+		EngineRunID:             &runID,
 		EngineDefinitionName:    testutil.StrPtr("checkout"),
 		EngineDefinitionVersion: testutil.StrPtr("v1"),
 		EngineProjectionState:   testutil.StrPtr(publicprojection.StateUpToDate.String()),
-		EngineParentRunID:       pgtype.UUID{Bytes: parentRunID, Valid: true},
-		EngineRootRunID:         pgtype.UUID{Bytes: rootRunID, Valid: true},
+		EngineParentRunID:       &parentRunID,
+		EngineRootRunID:         &rootRunID,
 		EngineChildKey:          &childKey,
 		EngineChildDepth:        &childDepth,
 	}
@@ -124,13 +122,13 @@ func TestTraceDetailToAPIWithProjectedEngineSummary_UsesProjectedInstanceKey(t *
 	rootRunID := uuid.New()
 	childKey := "charge-card"
 	childDepth := int32(1)
-	trace := platform.Trace{
+	trace := store.Trace{
 		ID:                         uuid.New(),
 		TraceID:                    "engine:" + runID.String(),
 		Name:                       testutil.StrPtr("Engine Trace"),
 		Status:                     "running",
-		StartTime:                  testutil.PgtypeTimestamptz(time.Now().UTC()),
-		EngineRunID:                pgtype.UUID{Bytes: runID, Valid: true},
+		StartTime:                  testutil.Ptr(time.Now().UTC()),
+		EngineRunID:                &runID,
 		EngineInstanceKey:          testutil.StrPtr("instance-1"),
 		EngineRunStatus:            testutil.StrPtr(string(enginedb.EngineRunLifecycleStatusWaiting)),
 		EngineCustomStatus:         []byte(`{"step":"approval"}`),
@@ -140,8 +138,8 @@ func TestTraceDetailToAPIWithProjectedEngineSummary_UsesProjectedInstanceKey(t *
 		EngineDefinitionName:       testutil.StrPtr("checkout"),
 		EngineDefinitionVersion:    testutil.StrPtr("v1"),
 		EngineProjectionState:      testutil.StrPtr(publicprojection.StateUpToDate.String()),
-		EngineParentRunID:          pgtype.UUID{Bytes: parentRunID, Valid: true},
-		EngineRootRunID:            pgtype.UUID{Bytes: rootRunID, Valid: true},
+		EngineParentRunID:          &parentRunID,
+		EngineRootRunID:            &rootRunID,
 		EngineChildKey:             &childKey,
 		EngineChildDepth:           &childDepth,
 	}
@@ -182,13 +180,13 @@ func TestTraceDetailToAPIWithEngine_PrefersLiveEngineSummary(t *testing.T) {
 	childDepth := int32(3)
 	previousTraceID := "engine:" + previousRunID.String()
 	nextTraceID := "engine:" + nextRunID.String()
-	trace := platform.Trace{
+	trace := store.Trace{
 		ID:                      uuid.New(),
 		TraceID:                 "engine:" + runID.String(),
 		Name:                    testutil.StrPtr("Engine Trace"),
 		Status:                  "running",
-		StartTime:               testutil.PgtypeTimestamptz(time.Now().UTC()),
-		EngineRunID:             pgtype.UUID{Bytes: runID, Valid: true},
+		StartTime:               testutil.Ptr(time.Now().UTC()),
+		EngineRunID:             &runID,
 		EngineInstanceKey:       testutil.StrPtr("instance-1"),
 		EngineDefinitionName:    testutil.StrPtr("checkout"),
 		EngineDefinitionVersion: testutil.StrPtr("v1"),
@@ -243,12 +241,12 @@ func TestTraceDetailToAPIWithEngine_PrefersLiveEngineSummary(t *testing.T) {
 
 func TestTraceDetailToAPI_TagsMapping(t *testing.T) {
 	t.Run("omits empty tags", func(t *testing.T) {
-		trace := platform.Trace{
+		trace := store.Trace{
 			ID:        uuid.New(),
 			TraceID:   "trace-ext-empty-tags",
 			Name:      testutil.StrPtr("Trace"),
 			Status:    "running",
-			StartTime: testutil.PgtypeTimestamptz(time.Now().UTC()),
+			StartTime: testutil.Ptr(time.Now().UTC()),
 			Tags:      []string{},
 		}
 
@@ -257,12 +255,12 @@ func TestTraceDetailToAPI_TagsMapping(t *testing.T) {
 	})
 
 	t.Run("maps non-empty tags", func(t *testing.T) {
-		trace := platform.Trace{
+		trace := store.Trace{
 			ID:        uuid.New(),
 			TraceID:   "trace-ext-tags",
 			Name:      testutil.StrPtr("Trace"),
 			Status:    "running",
-			StartTime: testutil.PgtypeTimestamptz(time.Now().UTC()),
+			StartTime: testutil.Ptr(time.Now().UTC()),
 			Tags:      []string{"prod", "v2"},
 		}
 
@@ -287,12 +285,12 @@ func TestTraceDetailToAPI_PreservesArbitraryJSON(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			trace := platform.Trace{
+			trace := store.Trace{
 				ID:        uuid.New(),
 				TraceID:   "trace-ext-json",
 				Name:      testutil.StrPtr("Trace"),
 				Status:    "completed",
-				StartTime: testutil.PgtypeTimestamptz(time.Now().UTC()),
+				StartTime: testutil.Ptr(time.Now().UTC()),
 				Input:     []byte(tc.json),
 				Output:    []byte(tc.json),
 			}
@@ -327,7 +325,7 @@ func TestSpanToAPI_MapsLLMContextAndTruncationFields(t *testing.T) {
 		inputSize := int64(524288)
 		outputSize := int64(1048576)
 
-		span := platform.ListSpanSummariesByTraceRow{
+		span := store.SpanSummary{
 			ID:                      uuid.New(),
 			TraceID:                 uuid.New(),
 			SpanID:                  "span-1",
@@ -369,7 +367,7 @@ func TestSpanToAPI_MapsLLMContextAndTruncationFields(t *testing.T) {
 		inputTruncated := false
 		outputTruncated := false
 
-		span := platform.ListSpanSummariesByTraceRow{
+		span := store.SpanSummary{
 			ID:              uuid.New(),
 			TraceID:         uuid.New(),
 			SpanID:          "span-2",

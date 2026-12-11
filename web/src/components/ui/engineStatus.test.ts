@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type EngineHealthResponse } from '../../api/client';
-import { describeEngineStatus } from './engineStatus';
+import { describeEngineStatus, engineHealthQueryOptions } from './engineStatus';
 
 function health(overrides: Partial<EngineHealthResponse> = {}): EngineHealthResponse {
   return {
@@ -18,6 +19,7 @@ describe('describeEngineStatus', () => {
     expect(describeEngineStatus(health(), null)).toEqual({
       tone: 'ok',
       label: 'Engine healthy',
+      short: 'Healthy',
       detail: 'lag 0',
     });
   });
@@ -25,7 +27,7 @@ describe('describeEngineStatus', () => {
   it('warns when the projector lags or a worker is stale', () => {
     expect(
       describeEngineStatus(health({ projector: { lag_rows: 7, runs_catching_up: 1 } }), null)
-    ).toMatchObject({ tone: 'warn', label: 'Engine lagging', detail: 'lag 7' });
+    ).toMatchObject({ tone: 'warn', label: 'Engine lagging', short: 'Lagging', detail: 'lag 7' });
     expect(
       describeEngineStatus(
         health({
@@ -44,18 +46,51 @@ describe('describeEngineStatus', () => {
     ).toMatchObject({ tone: 'warn', label: 'Engine degraded' });
   });
 
-  it('separates a disabled engine API from an unreachable one', () => {
-    expect(describeEngineStatus(undefined, new ApiError(404, 'not_found', 'Not found'))).toEqual({
-      tone: 'off',
-      label: 'Engine off',
-    });
+  it('separates an unreachable engine from an unknown status', () => {
     expect(describeEngineStatus(undefined, new ApiError(500, 'internal', 'boom'))).toEqual({
       tone: 'err',
       label: 'Engine unreachable',
+      short: 'Unreachable',
     });
-    expect(
-      describeEngineStatus(health(), new ApiError(401, 'missing_credentials', 'Authentication required'))
-    ).toEqual({ tone: 'off', label: 'Engine: no access' });
-    expect(describeEngineStatus(undefined, null)).toEqual({ tone: 'off', label: 'Engine status' });
+    expect(describeEngineStatus(undefined, null)).toEqual({
+      tone: 'off',
+      label: 'Engine status',
+      short: 'Unknown',
+    });
+  });
+});
+
+describe('engineHealthQueryOptions', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  async function pollsAfter(status: number): Promise<number> {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      status === 200
+        ? new Response(JSON.stringify(health()), { status })
+        : new Response(JSON.stringify({ code: 'error', message: 'no' }), { status })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const observer = new QueryObserver(
+      new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+      engineHealthQueryOptions('project-1', 1_000)
+    );
+    const unsubscribe = observer.subscribe(() => {});
+
+    await vi.advanceTimersByTimeAsync(5_500);
+    unsubscribe();
+    return fetchMock.mock.calls.length;
+  }
+
+  it('keeps polling through a success or a server failure', async () => {
+    expect(await pollsAfter(200)).toBe(6);
+    expect(await pollsAfter(503)).toBe(6);
+  });
+
+  it('stops polling once the server refuses this console (403)', async () => {
+    expect(await pollsAfter(403)).toBe(1);
   });
 });

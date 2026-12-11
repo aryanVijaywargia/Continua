@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/continua-ai/continua/internal/store"
@@ -15,7 +14,7 @@ import (
 //
 //nolint:gocritic // Signature is generated from the OpenAPI contract.
 func (s *Server) ListTraces(w http.ResponseWriter, r *http.Request, params ListTracesParams) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	scope, ok := scopeFromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -84,7 +83,7 @@ func (s *Server) ListTraces(w http.ResponseWriter, r *http.Request, params ListT
 
 // GetTrace returns a trace by ID.
 func (s *Server) GetTrace(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, _ GetTraceParams) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	scope, ok := scopeFromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -106,7 +105,7 @@ func (s *Server) GetTrace(w http.ResponseWriter, r *http.Request, id openapi_typ
 			summary, err := s.engineControl.ReadRunSummary(
 				r.Context(),
 				store.BoundScope(trace.ProjectID),
-				uuid.UUID(trace.EngineRunID.Bytes),
+				*trace.EngineRunID,
 			)
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, "internal_error", "Failed to read engine summary")
@@ -124,7 +123,7 @@ func (s *Server) GetTrace(w http.ResponseWriter, r *http.Request, id openapi_typ
 
 // ListSpansByTrace returns spans for a trace.
 func (s *Server) ListSpansByTrace(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, _ ListSpansByTraceParams) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	scope, ok := scopeFromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -152,7 +151,7 @@ func (s *Server) ListSpansByTrace(w http.ResponseWriter, r *http.Request, id ope
 
 // GetSpanPayload returns the input, output, and metadata payloads of one span.
 func (s *Server) GetSpanPayload(w http.ResponseWriter, r *http.Request, id, spanUUID openapi_types.UUID, _ GetSpanPayloadParams) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	scope, ok := scopeFromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -162,7 +161,7 @@ func (s *Server) GetSpanPayload(w http.ResponseWriter, r *http.Request, id, span
 	}
 
 	payload, err := s.store.GetSpanPayload(r.Context(), scope, id, spanUUID)
-	if store.IsNotFound(err) {
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "Span not found")
 		return
 	}
@@ -176,7 +175,7 @@ func (s *Server) GetSpanPayload(w http.ResponseWriter, r *http.Request, id, span
 
 // GetTraceEvents returns merged explicit and synthetic timeline events for a trace.
 func (s *Server) GetTraceEvents(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetTraceEventsParams) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyAllowUnbounded)
+	scope, ok := scopeFromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -246,7 +245,7 @@ func (s *Server) normalizeTraceProjectionStates(ctx context.Context, traces []st
 }
 
 func (s *Server) normalizeTraceProjectionState(ctx context.Context, trace *store.TraceRead) error {
-	if s.engineControl == nil || trace == nil || !trace.EngineRunID.Valid {
+	if s.engineControl == nil || trace == nil || trace.EngineRunID == nil {
 		return nil
 	}
 

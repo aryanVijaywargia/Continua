@@ -1,235 +1,249 @@
-import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
-import { Clock3, RefreshCw } from 'lucide-react';
 import {
-  fetchEngineHealth,
-  fetchProjects,
-  fetchSessions,
-  fetchSpans,
-  fetchTrace,
-  fetchTraces,
-  isAuthError,
-} from '../api/client';
-import { AuthErrorBanner } from '../components/AuthErrorBanner';
-import { Btn } from '../components/DebuggerKit';
-import { ReadOnlyBadge } from '../components/DataState';
+  focusManager,
+  keepPreviousData,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { RefreshCw } from 'lucide-react';
+import { fetchSpans, fetchTraces, type FetchTracesParams } from '../api/client';
+import { formatCost, formatDuration, formatTokens } from '../utils/format';
 import {
   appendProjectToPath,
   getProjectIdFromSearchParams,
 } from '../utils/projectSearchParams';
 import {
-  AttentionSection,
-  CoverageCard,
-  DurationByTrace,
-  RecentTracesTable,
-  SectionHeading,
-  ViewAllLink,
-  type AttentionItem,
-  type RecentTraceRowData,
+  CostByModel,
+  DataCoverage,
+  DurationByName,
+  KpiCard,
+  NeedsAttention,
+  RangePicker,
+  RunningNow,
+  type AttentionState,
 } from './overview/OverviewSections';
 import {
   buildTracesLink,
-  deriveCoverage,
-  OVERVIEW_RANGES,
-  overviewRangeLabel,
-  overviewRangeStart,
+  costByModel,
+  describeCountChange,
+  describeDurationChange,
+  describeRateChange,
+  describeSample,
+  durationsByName,
+  durationStats,
+  formatShare,
+  groupFailures,
+  overviewWindow,
   parseOverviewRange,
-  recordedDurations,
-  summarizeEngineProjections,
-  summarizeRequest,
+  stepCoverage,
+  summarizeUsage,
   type OverviewRange,
 } from './overview/overviewData';
 
-/** Traces loaded for the duration chart and coverage checks. */
-const OVERVIEW_TRACE_LIMIT = 12;
-/** Rows in the recent table; each row loads its detail and spans. */
-const RECENT_ROW_LIMIT = 5;
-const ATTENTION_LIMIT = 5;
-const SAMPLE_STALE_MS = 30_000;
+/** Traces loaded per period for the duration and cost figures (the list API maximum). */
+const SAMPLE_LIMIT = 100;
+/** Smallest page the list API serves; used where mostly the total matters. */
+const COUNT_LIMIT = 20;
+/** Most recent traces whose steps feed cost by model and data coverage. */
+const STEP_SAMPLE_LIMIT = 20;
+const RUNNING_ROW_LIMIT = 5;
+const RUNNING_POLL_MS = 15_000;
+const SPANS_STALE_MS = 30_000;
+const DURATION_ROW_LIMIT = 8;
+const ATTENTION_ROW_LIMIT = 6;
 
-export function OverviewPage() {
-  return <OverviewContent />;
+function plural(count: number, noun: string): string {
+  return `${count.toLocaleString('en-US')} ${count === 1 ? noun : `${noun}s`}`;
 }
 
-function OverviewContent() {
+function missingStepsNote(missing: number): string | null {
+  return missing > 0 ? `Steps did not load for ${plural(missing, 'trace')}.` : null;
+}
+
+export function OverviewPage() {
   const location = useLocation();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const returnTo = `${location.pathname}${location.search}`;
   const currentProjectId = getProjectIdFromSearchParams(searchParams);
-  const projectQueryKey = currentProjectId ?? null;
+  const projectKey = currentProjectId ?? null;
   const range = parseOverviewRange(searchParams.get('range'));
-  // Fix the range start per selection so the query key stays stable across renders.
-  const rangeStart = useMemo(() => overviewRangeStart(range, Date.now()), [range]);
-  const rangeKey = rangeStart ?? 'all';
+  // The range ends at this instant. Refresh, range changes, and returning to
+  // the tab move it, which changes the query keys and loads fresh data. A
+  // refetch under the old key would stretch the range past the prior period.
+  const [anchor, setAnchor] = useState(() => Date.now());
+  const { from, prior } = useMemo(() => overviewWindow(range, anchor), [range, anchor]);
+  useEffect(
+    () =>
+      focusManager.subscribe((focused) => {
+        if (focused) {
+          setAnchor(Date.now());
+        }
+      }),
+    []
+  );
 
-  const recentTracesQuery = useQuery({
-    queryKey: ['overview', 'recent-traces', projectQueryKey, rangeKey],
-    queryFn: () =>
-      fetchTraces({
-        project_id: currentProjectId,
-        limit: OVERVIEW_TRACE_LIMIT,
-        start_time_from: rangeStart,
-      }),
+  const listQuery = (name: string, params: FetchTracesParams, enabled = true) => ({
+    queryKey: ['overview', name, projectKey, anchor, params],
+    queryFn: () => fetchTraces({ project_id: currentProjectId, ...params }),
     placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
+    enabled,
   });
-  const failedTracesQuery = useQuery({
-    queryKey: ['overview', 'failed-traces', projectQueryKey, rangeKey],
-    queryFn: () =>
-      fetchTraces({
-        project_id: currentProjectId,
-        limit: ATTENTION_LIMIT,
-        status: 'failed',
-        start_time_from: rangeStart,
-      }),
-    placeholderData: keepPreviousData,
+  const rangeQuery = useQuery(listQuery('range', { limit: SAMPLE_LIMIT, start_time_from: from }));
+  const failedQuery = useQuery(
+    listQuery('failed', { limit: COUNT_LIMIT, status: 'failed', start_time_from: from })
+  );
+  const attentionQuery = useQuery(
+    listQuery('attention', { limit: COUNT_LIMIT, has_errors: true, start_time_from: from })
+  );
+  const runningQuery = useQuery({
+    ...listQuery('running', { limit: COUNT_LIMIT, status: 'running', start_time_from: from }),
+    refetchInterval: RUNNING_POLL_MS,
   });
-  const runningTracesQuery = useQuery({
-    queryKey: ['overview', 'running-traces', projectQueryKey, rangeKey],
-    queryFn: () =>
-      fetchTraces({
-        project_id: currentProjectId,
-        limit: ATTENTION_LIMIT,
-        status: 'running',
-        start_time_from: rangeStart,
-      }),
-    placeholderData: keepPreviousData,
-  });
-  const erroredTracesQuery = useQuery({
-    queryKey: ['overview', 'errored-traces', projectQueryKey, rangeKey],
-    queryFn: () =>
-      fetchTraces({
-        project_id: currentProjectId,
-        limit: ATTENTION_LIMIT,
-        has_errors: true,
-        start_time_from: rangeStart,
-      }),
-    placeholderData: keepPreviousData,
-  });
-  const sessionsQuery = useQuery({
-    queryKey: ['overview', 'sessions', projectQueryKey],
-    queryFn: () => fetchSessions({ project_id: currentProjectId, limit: 1 }),
-    placeholderData: keepPreviousData,
-  });
-  // Supporting queries: a failure here degrades one label, never the page.
-  const projectsQuery = useQuery({
-    queryKey: ['projects'],
-    queryFn: fetchProjects,
-    retry: false,
-  });
-  const engineHealthQuery = useQuery({
-    queryKey: ['engine-health', projectQueryKey],
-    queryFn: fetchEngineHealth,
-    retry: false,
-  });
+  const priorQuery = useQuery(
+    listQuery(
+      'prior',
+      { limit: SAMPLE_LIMIT, start_time_from: prior?.from, start_time_to: prior?.to },
+      Boolean(prior)
+    )
+  );
+  const priorFailedQuery = useQuery(
+    listQuery(
+      'prior-failed',
+      { limit: COUNT_LIMIT, status: 'failed', start_time_from: prior?.from, start_time_to: prior?.to },
+      Boolean(prior)
+    )
+  );
 
-  const recentTraces = recentTracesQuery.data?.traces ?? [];
-  const recentRows = recentTraces.slice(0, RECENT_ROW_LIMIT);
-  const detailQueries = useQueries({
-    queries: recentRows.map((trace) => ({
-      queryKey: ['trace', trace.id, projectQueryKey],
-      queryFn: () => fetchTrace(trace.id, currentProjectId),
-      staleTime: SAMPLE_STALE_MS,
-    })),
-  });
-  const spansQueries = useQueries({
-    queries: recentRows.map((trace) => ({
-      queryKey: ['spans', trace.id, projectQueryKey],
-      queryFn: () => fetchSpans(trace.id, currentProjectId),
-      staleTime: SAMPLE_STALE_MS,
-    })),
-  });
-
-  const primaryQueries = [
-    recentTracesQuery,
-    failedTracesQuery,
-    runningTracesQuery,
-    erroredTracesQuery,
-    sessionsQuery,
+  const sample = rangeQuery.data?.traces ?? [];
+  const stepSample = sample.slice(0, STEP_SAMPLE_LIMIT);
+  const attentionTraces = attentionQuery.data?.traces ?? [];
+  const runningTraces = (runningQuery.data?.traces ?? []).slice(0, RUNNING_ROW_LIMIT);
+  const runningIds = new Set(runningTraces.map((trace) => trace.id));
+  const spanTraceIds = [
+    ...new Set([...stepSample, ...attentionTraces, ...runningTraces].map((trace) => trace.id)),
   ];
-  const authError = primaryQueries.map((query) => query.error).find(isAuthError);
-  if (authError) {
-    return <AuthErrorBanner message={authError.message} />;
-  }
-  const errors = primaryQueries
-    .map((query) => query.error)
-    .filter((error): error is Error => error instanceof Error);
+  // Only running traces poll, to keep their step counts current; Refresh
+  // reloads the steps of the others.
+  const spanQueries = useQueries({
+    queries: spanTraceIds.map((id) => ({
+      queryKey: ['spans', id, projectKey],
+      queryFn: () => fetchSpans(id, currentProjectId),
+      staleTime: SPANS_STALE_MS,
+      refetchOnWindowFocus: false,
+      refetchInterval: runningIds.has(id) ? RUNNING_POLL_MS : undefined,
+    })),
+  });
+  const spansById = new Map(spanTraceIds.map((id, index) => [id, spanQueries[index]]));
+  const spansOf = (traceId: string) => spansById.get(traceId)?.data?.spans;
+  const settleSpans = (traceIds: string[]) => ({
+    pending: traceIds.some((id) => spansById.get(id)?.isPending ?? true),
+    missing: traceIds.filter((id) => spansById.get(id)?.isError).length,
+  });
 
-  const totalTraces = recentTracesQuery.data?.total;
-  const totalSessions = sessionsQuery.data?.total;
-  const projects = projectsQuery.data?.projects ?? [];
-  const project =
-    projects.find((item) => item.id === currentProjectId) ??
-    projects.find((item) => item.id === projectsQuery.data?.authenticated_project_id) ??
-    (projects.length === 1 ? projects[0] : undefined);
-  const rangeLabel = overviewRangeLabel(range);
+  const allQueries = [
+    rangeQuery,
+    failedQuery,
+    attentionQuery,
+    runningQuery,
+    priorQuery,
+    priorFailedQuery,
+  ];
+  const loadError = allQueries.find((query) => query.error)?.error;
+
   const tracesLink = (extra?: Record<string, string>) =>
-    appendProjectToPath(buildTracesLink(rangeStart, extra), currentProjectId);
+    appendProjectToPath(buildTracesLink(from, extra), currentProjectId);
+  const total = rangeQuery.data?.total;
+  // A failed count is only paired with a total from the same range; while a
+  // range change is in flight, one of them may still be the previous range's.
+  const failedTotal =
+    rangeQuery.isPlaceholderData || failedQuery.isPlaceholderData ? undefined : failedQuery.data?.total;
+  const priorTotal = priorQuery.data?.total;
+  const priorFailedTotal =
+    priorQuery.isPlaceholderData || priorFailedQuery.isPlaceholderData
+      ? undefined
+      : priorFailedQuery.data?.total;
+  const runningTotal = runningQuery.data?.total;
 
-  const failedTraces = failedTracesQuery.data?.traces ?? [];
-  const runningTraces = runningTracesQuery.data?.traces ?? [];
-  const erroredTraces = erroredTracesQuery.data?.traces ?? [];
-  const seen = new Set<string>();
-  const attentionItems: AttentionItem[] = [
-    ...failedTraces.map((trace) => ({ reason: 'failed' as const, trace })),
-    ...runningTraces.map((trace) => ({ reason: 'running' as const, trace })),
-    ...erroredTraces.map((trace) => ({ reason: 'errors' as const, trace })),
-  ].filter((item) => {
-    if (seen.has(item.trace.id)) {
-      return false;
-    }
-    seen.add(item.trace.id);
-    return true;
-  });
-  const failedTotal = failedTracesQuery.data?.total;
-  const runningTotal = runningTracesQuery.data?.total;
-  const erroredTotal = erroredTracesQuery.data?.total;
-  const attentionQueries = [failedTracesQuery, runningTracesQuery, erroredTracesQuery];
-  const attentionQueryFailed = attentionQueries.some((query) => query.isError);
-  const attentionState =
-    attentionItems.length > 0
-      ? 'items'
-      : attentionQueryFailed
-        ? 'unavailable'
-        : attentionQueries.some((query) => !query.data)
-          ? 'loading'
-          : failedTotal === 0 && runningTotal === 0 && erroredTotal === 0
-            ? 'clear'
-            : 'items';
+  const durations = rangeQuery.data ? durationStats(sample) : null;
+  const priorDurations = priorQuery.data ? durationStats(priorQuery.data.traces) : null;
+  const usage = rangeQuery.data ? summarizeUsage(sample) : null;
+  const priorSample = priorQuery.data?.traces.length ?? 0;
+  const figuresNote = [
+    total !== undefined && sample.length < total
+      ? `Duration and cost use ${describeSample(sample.length, total)}. The trace and failure counts cover the whole range.`
+      : null,
+    prior && priorTotal !== undefined && priorSample < priorTotal
+      ? `The p95 change uses ${describeSample(priorSample, priorTotal, `in ${prior.label}`)}.`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  // Stands in for the trace and step panels when there is nothing to derive from.
+  const sampleMessage =
+    rangeQuery.isError && !rangeQuery.data
+      ? 'Could not load traces.'
+      : rangeQuery.data?.traces.length === 0
+        ? range === 'all'
+          ? 'No traces yet.'
+          : 'No traces in this range.'
+        : undefined;
 
-  const rowData: RecentTraceRowData[] = recentRows.map((trace, index) => {
-    const detailQuery = detailQueries[index];
-    const spansQuery = spansQueries[index];
-    const requestText = detailQuery?.data ? summarizeRequest(detailQuery.data.input) : null;
-    return {
-      trace,
-      request: detailQuery?.data
-        ? requestText
-          ? { state: 'recorded', text: requestText }
-          : { state: 'absent' }
-        : detailQuery?.isError
-          ? { state: 'unavailable' }
-          : { state: 'loading' },
-      steps: spansQuery?.data
-        ? { state: 'recorded', count: spansQuery.data.spans.length }
-        : spansQuery?.isError
-          ? { state: 'unavailable' }
-          : { state: 'loading' },
-    };
-  });
+  const stepSpans = settleSpans(stepSample.map((trace) => trace.id));
+  const loadedStepSpans =
+    rangeQuery.data && !stepSpans.pending
+      ? stepSample.flatMap((trace) => spansOf(trace.id) ?? [])
+      : undefined;
+  const stepNote =
+    total !== undefined && stepSample.length > 0
+      ? [`Steps of ${describeSample(stepSample.length, total)}.`, missingStepsNote(stepSpans.missing)]
+          .filter(Boolean)
+          .join(' ')
+      : undefined;
 
-  const coverageRows = deriveCoverage({
-    engineHealthLoaded: Boolean(engineHealthQuery.data),
-    sampledDetails: detailQueries.map((query) => query.data),
-    sampledSpans: spansQueries.map((query) => query.data?.spans),
-    traces: recentRows,
-  });
+  const attentionSpans = settleSpans(attentionTraces.map((trace) => trace.id));
+  const failureGroups = groupFailures(
+    attentionTraces.flatMap((trace) => {
+      const spans = spansOf(trace.id);
+      return spans ? [{ trace, spans }] : [];
+    })
+  );
+  const hiddenGroups = failureGroups.length - ATTENTION_ROW_LIMIT;
+  const attentionState: AttentionState = attentionQuery.isError
+    ? { kind: 'error' }
+    : !attentionQuery.data || attentionSpans.pending
+      ? { kind: 'loading' }
+      : attentionQuery.data.total === 0
+        ? { kind: 'clear' }
+        : {
+            kind: 'groups',
+            groups: failureGroups.slice(0, ATTENTION_ROW_LIMIT),
+            notes: [
+              attentionTraces.length < attentionQuery.data.total
+                ? `Grouped from ${describeSample(attentionTraces.length, attentionQuery.data.total, 'with failures')}.`
+                : null,
+              hiddenGroups > 0
+                ? `${plural(hiddenGroups, 'more failing step')} not shown; see All failures.`
+                : null,
+              missingStepsNote(attentionSpans.missing),
+            ].filter((note): note is string => note !== null),
+          };
 
-  const refreshAll = () => {
-    for (const query of [...primaryQueries, engineHealthQuery]) {
-      void query.refetch();
-    }
-  };
+  const durationRows = rangeQuery.data ? durationsByName(sample) : undefined;
+  const durationNote =
+    total !== undefined && sample.length > 0
+      ? [
+          `From ${describeSample(sample.length, total)}.`,
+          durationRows && durationRows.length > DURATION_ROW_LIMIT
+            ? `Showing the ${DURATION_ROW_LIMIT} slowest of ${durationRows.length} trace names.`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : undefined;
 
   const setRange = (next: OverviewRange) => {
     const params = new URLSearchParams(searchParams);
@@ -238,121 +252,147 @@ function OverviewContent() {
     } else {
       params.set('range', next);
     }
+    setAnchor(Date.now());
     setSearchParams(params, { replace: true });
+  };
+
+  const refresh = () => {
+    setAnchor(Date.now());
+    void queryClient.invalidateQueries({ queryKey: ['spans'] });
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      {errors.length > 0 ? (
-        <div className="border-b border-[var(--c-red-border)] bg-[var(--c-red-faint)] px-6 py-3 text-sm text-[var(--c-red-text)]">
-          Overview data is partially unavailable. {errors[0].message}
+      {loadError ? (
+        <div className="border-b border-err-line bg-err-bg px-5 py-2.5 text-[13px] text-err">
+          Overview data is partially unavailable. {loadError.message}
         </div>
       ) : null}
 
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--c-border)] px-6 py-3.5">
-        <h1 className="text-lg font-bold tracking-[-0.015em] text-[var(--c-text-primary)]">
-          {project?.name ?? 'Overview'}
-        </h1>
-        <label className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] pl-2.5 pr-1 text-[13px] text-[var(--c-text-primary)]">
-          <Clock3 aria-hidden="true" className="h-3.5 w-3.5 text-[var(--c-text-muted)]" />
-          <select
-            aria-label="Date range"
-            value={range}
-            onChange={(event) => setRange(event.target.value as OverviewRange)}
-            className="h-full border-0 bg-transparent pr-1 text-[13px] text-[var(--c-text-primary)] outline-none focus:ring-0"
+      <div className="flex flex-col gap-4 px-5 pb-6 pt-3.5">
+        <header className="flex flex-wrap items-center gap-2">
+          <h1 className="m-0 flex-1 font-condensed text-[22px] font-semibold tracking-[-0.01em] text-fg">
+            Overview
+          </h1>
+          <RangePicker value={range} onChange={setRange} />
+          <button
+            type="button"
+            onClick={refresh}
+            className="inline-flex h-[30px] items-center gap-1.5 rounded-[3px] border border-line-strong px-2.5 text-[13px] text-fg hover:bg-hover"
           >
-            {OVERVIEW_RANGES.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span className="text-[12.5px] text-[var(--c-text-secondary)]">
-          {totalTraces ?? '—'} {totalTraces === 1 ? 'trace' : 'traces'}
-          {range === 'all' ? '' : ' in range'} · {totalSessions ?? '—'}{' '}
-          {totalSessions === 1 ? 'session' : 'sessions'}
-          {range === 'all' ? '' : ' (all time)'}
-        </span>
-        <div className="ml-auto flex items-center gap-2">
-          <Btn kind="secondary" leadingIcon={RefreshCw} size="sm" onClick={refreshAll}>
+            <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 text-fg-3" />
             Refresh
-          </Btn>
-          <ReadOnlyBadge />
-        </div>
-      </header>
+          </button>
+        </header>
 
-      <AttentionSection
-        counts={{
-          errors: erroredTotal,
-          failed: failedTotal,
-          running: runningTotal,
-          total: totalTraces,
-        }}
-        engineProjections={summarizeEngineProjections(
-          engineHealthQuery.data,
-          engineHealthQuery.isError
-        )}
-        items={attentionItems}
-        moreLinks={
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-            {(failedTotal ?? 0) > failedTraces.length ? (
-              <ViewAllLink to={tracesLink({ status: 'failed' })}>
-                All {failedTotal} failed traces
-              </ViewAllLink>
-            ) : null}
-            {(runningTotal ?? 0) > runningTraces.length ? (
-              <ViewAllLink to={tracesLink({ status: 'running' })}>
-                All {runningTotal} running traces
-              </ViewAllLink>
-            ) : null}
-            {(erroredTotal ?? 0) > erroredTraces.length ? (
-              <ViewAllLink to={tracesLink({ has_errors: 'true' })}>
-                All {erroredTotal} traces with failed steps
-              </ViewAllLink>
-            ) : null}
-          </div>
-        }
-        projectId={currentProjectId}
-        queryFailed={attentionQueryFailed}
-        returnTo={returnTo}
-        state={attentionState}
-      />
-
-      <section className="px-6 pt-6">
-        <SectionHeading
-          action={<ViewAllLink to={tracesLink()} />}
-          subtitle={
-            recentTraces.length > 0
-              ? `${recentRows.length} most recent of ${totalTraces ?? '—'}`
-              : undefined
-          }
-          title="Recent traces"
-        />
-        {recentTracesQuery.isPending && !recentTracesQuery.data ? (
-          <div className="app-empty-state">Loading traces...</div>
-        ) : recentTraces.length === 0 ? (
-          <div className="app-empty-state">
-            {range === 'all' ? 'No traces yet.' : 'No traces in this range.'}
-          </div>
-        ) : (
-          <RecentTracesTable
-            projectId={currentProjectId}
-            returnTo={returnTo}
-            rows={rowData}
+        <section
+          aria-label="Key figures"
+          className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-3"
+        >
+          <KpiCard
+            footer={
+              prior && total !== undefined && priorTotal !== undefined
+                ? describeCountChange(total, priorTotal, prior.label)
+                : undefined
+            }
+            label="Traces"
+            to={tracesLink()}
+            value={total?.toLocaleString('en-US') ?? '—'}
           />
-        )}
-      </section>
+          <KpiCard
+            aside={failedTotal === undefined || !total ? undefined : plural(failedTotal, 'trace')}
+            footer={
+              prior &&
+              total !== undefined &&
+              failedTotal !== undefined &&
+              priorTotal !== undefined &&
+              priorFailedTotal !== undefined
+                ? describeRateChange(
+                    { failed: failedTotal, total },
+                    { failed: priorFailedTotal, total: priorTotal },
+                    prior.label
+                  )
+                : undefined
+            }
+            label="Failure rate"
+            to={tracesLink({ status: 'failed' })}
+            tone={total !== undefined && (failedTotal ?? 0) > 0 ? 'err' : 'default'}
+            value={
+              total === undefined || failedTotal === undefined ? '—' : formatShare(failedTotal, total)
+            }
+          />
+          <KpiCard
+            aside={durations ? `p50 ${formatDuration(durations.p50)}` : undefined}
+            footer={
+              prior && durations && priorDurations
+                ? describeDurationChange(durations.p95, priorDurations.p95, prior.label)
+                : undefined
+            }
+            label="p95 duration"
+            to={
+              durations
+                ? tracesLink({ min_duration_ms: String(Math.max(Math.floor(durations.p95), 1)) })
+                : tracesLink()
+            }
+            value={durations ? formatDuration(durations.p95) : '—'}
+          />
+          <KpiCard
+            aside={usage && usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : undefined}
+            footer={
+              usage?.costPerTrace != null
+                ? `${formatCost(usage.costPerTrace)} for each trace`
+                : usage && sample.length > 0
+                  ? 'No trace recorded a cost'
+                  : undefined
+            }
+            label="Cost"
+            to={tracesLink()}
+            value={usage?.costUsd != null ? formatCost(usage.costUsd) : '—'}
+          />
+        </section>
+        {figuresNote ? <p className="-mt-2 text-[11.5px] text-fg-3">{figuresNote}</p> : null}
 
-      <section className="grid gap-4 px-6 pb-8 pt-6 lg:grid-cols-[minmax(0,1fr)_minmax(280px,380px)]">
-        <DurationByTrace
-          durations={recordedDurations(recentTraces)}
-          loadedCount={recentTraces.length}
-          rangeLabel={rangeLabel}
-          totalInRange={totalTraces ?? recentTraces.length}
-        />
-        <CoverageCard rows={coverageRows} sampleSize={recentRows.length} />
-      </section>
+        <div className="flex flex-wrap items-start gap-4">
+          <div className="flex min-w-0 flex-[999_1_520px] flex-col gap-4">
+            <NeedsAttention
+              allLink={tracesLink({ has_errors: 'true' })}
+              groupLink={(group) => tracesLink({ has_errors: 'true', q: group.step })}
+              state={attentionState}
+            />
+            <DurationByName
+              message={sampleMessage}
+              note={durationNote}
+              rows={durationRows?.slice(0, DURATION_ROW_LIMIT)}
+            />
+          </div>
+
+          <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
+            <RunningNow
+              moreLink={
+                runningTotal !== undefined && runningTotal > runningTraces.length
+                  ? tracesLink({ status: 'running' })
+                  : undefined
+              }
+              now={runningQuery.dataUpdatedAt || anchor}
+              projectId={currentProjectId}
+              returnTo={returnTo}
+              rows={runningTraces.map((trace) => ({ trace, steps: spansOf(trace.id)?.length }))}
+              state={runningQuery.isError ? 'error' : runningQuery.data ? 'ready' : 'loading'}
+              total={runningTotal}
+            />
+            <CostByModel
+              message={sampleMessage}
+              models={loadedStepSpans ? costByModel(loadedStepSpans) : undefined}
+              note={stepNote}
+            />
+            <DataCoverage
+              coverage={loadedStepSpans ? stepCoverage(loadedStepSpans) : undefined}
+              message={sampleMessage}
+              note={stepNote}
+            />
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

@@ -2,23 +2,23 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, type ReactNode } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowLeftRight, ArrowRight } from 'lucide-react';
-import { AuthErrorBanner } from '../components/AuthErrorBanner';
 import { EngineBadge } from '../components/EngineBadge';
 import { formatProjectionStateLabel } from '../components/engineProjectionState';
 import { HonestyNote, ReadOnlyBadge, UnverifiedPill } from '../components/DataState';
-import { Btn, StatusDot } from '../components/DebuggerKit';
+import { Btn } from '../components/DebuggerKit';
+import { DateTime } from '../components/ui/DateTime';
 import { PageHeader } from '../components/ui/PageHeader';
+import { StatusPill } from '../components/ui/StatusPill';
 import {
   ApiError,
   type CompareTraceHeader,
   type ComparisonTooLargeErrorDetail,
   fetchSessionComparison,
   fetchSessionNarrative,
-  isAuthError,
   isComparisonTooLargeError,
   type SessionCompareResponse,
 } from '../api/client';
-import { formatCost, formatDerivedDuration, formatExactTime } from '../utils/format';
+import { formatCost, formatDerivedDuration } from '../utils/format';
 import {
   buildCompareSearchParams,
   getCompareReturnToDestination,
@@ -43,7 +43,7 @@ export function SessionComparePage() {
   if (!id) {
     return (
       <div className="flex min-h-full items-center justify-center">
-        <div className="text-[var(--c-red-text)]">Session ID is required</div>
+        <div className="text-err">Session ID is required</div>
       </div>
     );
   }
@@ -105,7 +105,7 @@ function SessionCompareContent({ sessionId }: { sessionId: string }) {
   if (!baselineTraceId || !candidateTraceId) {
     return (
       <ComparePageShell returnTo={returnTo}>
-        <section className="rounded-md border border-[var(--c-amber-border)] bg-[var(--c-amber-faint)] p-5 text-[var(--c-amber-text)]">
+        <section className="rounded-[3px] border border-warn-line bg-warn-bg p-5 text-warn">
           <h1 className="text-base font-semibold">Comparison needs two traces</h1>
           <p className="mt-1.5 text-[13px]">
             Open this page from a session with both a baseline and candidate trace selected.
@@ -126,9 +126,7 @@ function SessionCompareContent({ sessionId }: { sessionId: string }) {
   if (comparisonQuery.error) {
     return (
       <ComparePageShell returnTo={returnTo}>
-        {isAuthError(comparisonQuery.error) ? (
-          <AuthErrorBanner message={queryErrorMessage(comparisonQuery.error)} />
-        ) : isComparisonTooLargeError(comparisonQuery.error) ? (
+        {isComparisonTooLargeError(comparisonQuery.error) ? (
           <ComparisonTooLargePanel error={comparisonQuery.error} />
         ) : (
           <div className="app-alert-error">
@@ -161,7 +159,7 @@ function SessionCompareContent({ sessionId }: { sessionId: string }) {
         description={
           <span className="flex flex-wrap items-center gap-2 text-[12px]">
             <span>Compare two traces from this session</span>
-            <span className="font-mono text-[var(--c-text-muted)]">
+            <span className="font-mono text-fg-3">
               {comparison.session.external_id}
             </span>
             <ReadOnlyBadge />
@@ -201,11 +199,11 @@ function SessionCompareContent({ sessionId }: { sessionId: string }) {
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
             <h2
               id="step-comparison-heading"
-              className="text-[15px] font-semibold text-[var(--c-text-primary)]"
+              className="text-[15px] font-semibold text-fg"
             >
               Step comparison
             </h2>
-            <span className="text-[11.5px] text-[var(--c-text-muted)]">
+            <span className="text-[11.5px] text-fg-3">
               red is slower · green is faster
             </span>
           </div>
@@ -275,10 +273,10 @@ function CompareToolbar({
   const percent = formatSignedPercent(deltaMs, comparison.baseline.duration_ms);
   const deltaTone =
     deltaMs > 0
-      ? 'text-[var(--c-red-text)]'
+      ? 'text-err'
       : deltaMs < 0
-        ? 'text-[var(--c-green-text)]'
-        : 'text-[var(--c-text-secondary)]';
+        ? 'text-ok'
+        : 'text-fg-2';
   const usageUnverified =
     isUsageUnverified([
       comparison.baseline.total_tokens_in,
@@ -304,7 +302,7 @@ function CompareToolbar({
     <div
       role="region"
       aria-label="Comparison toolbar"
-      className="sticky top-0 z-20 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--c-border)] bg-[var(--c-surface)] px-6 py-2.5"
+      className="sticky top-0 z-20 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-panel px-6 py-2.5"
     >
       <div className="flex flex-wrap items-center gap-2">
         <TracePicker
@@ -313,7 +311,7 @@ function CompareToolbar({
           options={traceOptions}
           value={baselineTraceId}
         />
-        <ArrowRight aria-hidden="true" className="h-3.5 w-3.5 text-[var(--c-text-muted)]" />
+        <ArrowRight aria-hidden="true" className="h-3.5 w-3.5 text-fg-3" />
         <TracePicker
           label="Candidate"
           onChange={(value) => pick('candidate', value)}
@@ -338,7 +336,7 @@ function CompareToolbar({
         >
           {formatSignedMs(deltaMs)} total{percent ? ` (${percent})` : ''}
         </span>
-        <span className="font-mono tabular-nums text-[var(--c-text-secondary)]">
+        <span className="font-mono tabular-nums text-fg-2">
           spans {summary.total_spans_baseline} → {summary.total_spans_candidate}
         </span>
         {usageUnverified ? (
@@ -347,7 +345,7 @@ function CompareToolbar({
           </UnverifiedPill>
         ) : (
           <span
-            className="font-mono tabular-nums text-[var(--c-text-secondary)]"
+            className="font-mono tabular-nums text-fg-2"
             title="Candidate usage minus baseline usage, as recorded"
           >
             tokens {formatSignedNumber(summary.tokens_in_delta)} in /{' '}
@@ -373,14 +371,14 @@ function TracePicker({
 }) {
   return (
     <label className="flex items-center gap-1.5">
-      <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--c-text-muted)]">
+      <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-fg-3">
         {label}
       </span>
       <select
         aria-label={`${label} trace`}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="h-7 max-w-[15rem] truncate rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-2 font-mono text-[12px] text-[var(--c-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--c-focus)]"
+        className="h-7 max-w-[15rem] truncate rounded-[3px] border border-line bg-panel px-2 font-mono text-[12px] text-fg focus:outline-none focus:ring-2 focus:ring-accent"
       >
         {options.map((option) => (
           <option key={option.id} value={option.id} disabled={option.running && option.id !== value}>
@@ -394,7 +392,7 @@ function TracePicker({
 
 function BackToSessionLink({ returnTo }: { returnTo: string }) {
   return (
-    <Link to={returnTo} className="inline-flex items-center gap-1 hover:text-[var(--c-text-primary)]">
+    <Link to={returnTo} className="inline-flex items-center gap-1 hover:text-fg">
       <ArrowLeft aria-hidden="true" className="h-3 w-3" />
       Back to Session
     </Link>
@@ -404,7 +402,7 @@ function BackToSessionLink({ returnTo }: { returnTo: string }) {
 function ComparePageShell({ children, returnTo }: { children: ReactNode; returnTo: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="border-b border-[var(--c-border)] px-6 py-3 text-[11px] font-medium text-[var(--c-text-muted)]">
+      <div className="border-b border-line px-6 py-3 text-[11px] font-medium text-fg-3">
         <BackToSessionLink returnTo={returnTo} />
       </div>
       <div className="flex flex-col gap-4 px-6 py-5">{children}</div>
@@ -428,37 +426,37 @@ function CompareTraceCard({
   trace: CompareTraceHeader;
 }) {
   return (
-    <article className="rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-3">
+    <article className="rounded-[3px] border border-line bg-panel px-4 py-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--c-text-muted)]">
+          <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-fg-3">
             {label}
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <Link
               to={appendProjectToPath(`/traces/${trace.id}`, projectId)}
               state={{ returnTo: currentCompareUrl }}
-              className="text-[14px] font-semibold text-[var(--c-accent-text)] hover:underline"
+              className="text-[14px] font-semibold text-accent hover:underline"
             >
               {trace.name}
             </Link>
             {trace.engine ? <EngineBadge projectionState={trace.engine.projection_state} /> : null}
           </div>
-          <p className="mt-0.5 truncate font-mono text-[11.5px] text-[var(--c-text-muted)]">
+          <p className="mt-0.5 truncate font-mono text-[11.5px] text-fg-3">
             {trace.trace_id}
           </p>
           {trace.engine ? (
-            <p className="mt-1 text-[11.5px] text-[var(--c-text-secondary)]">
+            <p className="mt-1 text-[11.5px] text-fg-2">
               {trace.engine.definition_name}@{trace.engine.definition_version} ·{' '}
               {formatProjectionStateLabel(trace.engine.projection_state)}
             </p>
           ) : null}
         </div>
-        <StatusDot status={trace.status} />
+        <StatusPill className="text-xs" status={trace.status} />
       </div>
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[12px] sm:grid-cols-4">
         <CardMetric label="Started">
-          <span title={trace.started_at}>{formatExactTime(trace.started_at)}</span>
+          <DateTime value={trace.started_at} />
         </CardMetric>
         <CardMetric label="Duration">{formatDerivedDuration(trace.duration_ms)}</CardMetric>
         <CardMetric label="Errors">
@@ -475,8 +473,8 @@ function CompareTraceCard({
 function CardMetric({ children, label }: { children: ReactNode; label: string }) {
   return (
     <div className="min-w-0">
-      <dt className="text-[10.5px] text-[var(--c-text-muted)]">{label}</dt>
-      <dd className="truncate font-mono tabular-nums text-[var(--c-text-primary)]">{children}</dd>
+      <dt className="text-[10.5px] text-fg-3">{label}</dt>
+      <dd className="truncate font-mono tabular-nums text-fg">{children}</dd>
     </div>
   );
 }
@@ -487,11 +485,11 @@ function ComparisonTooLargePanel({
   error: ApiError & { detail: ComparisonTooLargeErrorDetail };
 }) {
   return (
-    <section className="rounded-md border border-[var(--c-amber-border)] bg-[var(--c-amber-faint)] p-5">
-      <h1 className="text-base font-semibold text-[var(--c-amber-text)]">
+    <section className="rounded-[3px] border border-warn-line bg-warn-bg p-5">
+      <h1 className="text-base font-semibold text-warn">
         Comparison exceeds the v1 ceiling
       </h1>
-      <p className="mt-1.5 text-[13px] text-[var(--c-text-primary)]">{error.message}</p>
+      <p className="mt-1.5 text-[13px] text-fg">{error.message}</p>
       <dl className="mt-4 grid gap-3 text-[12.5px] sm:grid-cols-2 lg:grid-cols-4">
         <LimitMetric
           hint={`${error.detail.baseline_semantic_count} semantic events`}
@@ -515,12 +513,12 @@ function ComparisonTooLargePanel({
 
 function LimitMetric({ hint, label, value }: { hint?: string; label: string; value: string }) {
   return (
-    <div className="rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-2">
-      <dt className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--c-text-muted)]">
+    <div className="rounded-[3px] border border-line bg-panel px-3 py-2">
+      <dt className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-fg-3">
         {label}
       </dt>
-      <dd className="mt-1 font-mono font-semibold text-[var(--c-text-primary)]">{value}</dd>
-      {hint ? <p className="mt-0.5 text-[11.5px] text-[var(--c-text-secondary)]">{hint}</p> : null}
+      <dd className="mt-1 font-mono font-semibold text-fg">{value}</dd>
+      {hint ? <p className="mt-0.5 text-[11.5px] text-fg-2">{hint}</p> : null}
     </div>
   );
 }

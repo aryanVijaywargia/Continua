@@ -8,9 +8,7 @@ Use it to inspect run state, see what work is still pending, and (in operator wo
 repair projection state.
 
 <Warning>
-  The engine surface is in preview. `X-Continua-Engine-Preview: 1` is optional and
-  deprecated for mutating (POST) endpoints during the sunset window. All
-  `/v1/engine/*` endpoints still require `ENGINE_PUBLIC_API_ENABLED=true` on the server.
+  The engine surface is in preview. The `/v1/engine/*` endpoints need no server setting.
   Workflow execution works (Go-defined workflows, run by your own worker program; see
   [Run your own workflows](/guides/run-your-own-workflows)), but it's preview, not production-hardened. See
   [Engine foundation](/concepts/engine-foundation) and [Roadmap](/roadmap).
@@ -57,14 +55,18 @@ debugger renders the run's expired-history state.
 
 ## Projection repair
 
-The Projection repair page at `/tools/engine-projections` is an operator tool for
-inspecting and repairing the projection state on a run. Use it when:
+Projection repair is a section of the Engine health page
+(`/tools/engine-health#projection-repair`); the old `/tools/engine-projections` URL
+redirects there. It is an operator tool for inspecting and repairing the projection
+state on a run. Use it when:
 
 - The runs list shows a projection-state label that is unexpected (e.g. stuck in
   rebuilding).
 - An incident requires backfilling projections from history.
 
-The page calls `POST /v1/engine/projections/backfill` and reports per-run progress.
+The section calls `POST /v1/engine/projections/backfill`. Run a dry run first: it reports
+the eligible, skipped, and repair-requested counts and the action for each run. The
+repair then asks for confirmation before it sends the same filters with `dry_run: false`.
 
 ## What's real and what isn't
 

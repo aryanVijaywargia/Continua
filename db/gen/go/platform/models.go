@@ -5,90 +5,17 @@
 package platform
 
 import (
-	"database/sql/driver"
-	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type RiverJobState string
-
-const (
-	RiverJobStateAvailable RiverJobState = "available"
-	RiverJobStateCancelled RiverJobState = "cancelled"
-	RiverJobStateCompleted RiverJobState = "completed"
-	RiverJobStateDiscarded RiverJobState = "discarded"
-	RiverJobStatePending   RiverJobState = "pending"
-	RiverJobStateRetryable RiverJobState = "retryable"
-	RiverJobStateRunning   RiverJobState = "running"
-	RiverJobStateScheduled RiverJobState = "scheduled"
-)
-
-func (e *RiverJobState) Scan(src interface{}) error {
-	switch s := src.(type) {
-	case []byte:
-		*e = RiverJobState(s)
-	case string:
-		*e = RiverJobState(s)
-	default:
-		return fmt.Errorf("unsupported scan type for RiverJobState: %T", src)
-	}
-	return nil
-}
-
-type NullRiverJobState struct {
-	RiverJobState RiverJobState `json:"river_job_state"`
-	Valid         bool          `json:"valid"` // Valid is true if RiverJobState is not NULL
-}
-
-// Scan implements the Scanner interface.
-func (ns *NullRiverJobState) Scan(value interface{}) error {
-	if value == nil {
-		ns.RiverJobState, ns.Valid = "", false
-		return nil
-	}
-	ns.Valid = true
-	return ns.RiverJobState.Scan(value)
-}
-
-// Value implements the driver Valuer interface.
-func (ns NullRiverJobState) Value() (driver.Value, error) {
-	if !ns.Valid {
-		return nil, nil
-	}
-	return string(ns.RiverJobState), nil
-}
-
 type IngestBatch struct {
-	ID                    uuid.UUID          `json:"id"`
-	ProjectID             uuid.UUID          `json:"project_id"`
-	BatchKey              string             `json:"batch_key"`
-	Status                string             `json:"status"`
-	ServerReceivedAt      time.Time          `json:"server_received_at"`
-	ProcessingCompletedAt pgtype.Timestamptz `json:"processing_completed_at"`
-	TraceCount            *int32             `json:"trace_count"`
-	SpanCount             *int32             `json:"span_count"`
-	EventCount            *int32             `json:"event_count"`
-	AcceptedCount         *int32             `json:"accepted_count"`
-	RejectedCount         *int32             `json:"rejected_count"`
-	CreatedAt             time.Time          `json:"created_at"`
-	ProcessingStartedAt   pgtype.Timestamptz `json:"processing_started_at"`
-	AttemptCount          int32              `json:"attempt_count"`
-	LastErrorCode         *string            `json:"last_error_code"`
-	LastErrorMessage      *string            `json:"last_error_message"`
-	LastErrorAt           pgtype.Timestamptz `json:"last_error_at"`
-}
-
-type IngestBatchPayload struct {
-	BatchID      uuid.UUID `json:"batch_id"`
-	PayloadBytes []byte    `json:"payload_bytes"`
-	Compression  string    `json:"compression"`
-	ContentType  string    `json:"content_type"`
-	ByteSize     int32     `json:"byte_size"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID        uuid.UUID `json:"id"`
+	ProjectID uuid.UUID `json:"project_id"`
+	BatchKey  string    `json:"batch_key"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type Payload struct {
@@ -103,72 +30,10 @@ type Payload struct {
 }
 
 type Project struct {
-	ID         uuid.UUID `json:"id"`
-	Name       string    `json:"name"`
-	ApiKeyHash string    `json:"api_key_hash"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
-}
-
-type RiverClient struct {
-	ID        string             `json:"id"`
-	CreatedAt time.Time          `json:"created_at"`
-	Metadata  json.RawMessage    `json:"metadata"`
-	PausedAt  pgtype.Timestamptz `json:"paused_at"`
-	UpdatedAt time.Time          `json:"updated_at"`
-}
-
-type RiverClientQueue struct {
-	RiverClientID    string          `json:"river_client_id"`
-	Name             string          `json:"name"`
-	CreatedAt        time.Time       `json:"created_at"`
-	MaxWorkers       int64           `json:"max_workers"`
-	Metadata         json.RawMessage `json:"metadata"`
-	NumJobsCompleted int64           `json:"num_jobs_completed"`
-	NumJobsRunning   int64           `json:"num_jobs_running"`
-	UpdatedAt        time.Time       `json:"updated_at"`
-}
-
-type RiverJob struct {
-	ID           int64              `json:"id"`
-	State        RiverJobState      `json:"state"`
-	Attempt      int16              `json:"attempt"`
-	MaxAttempts  int16              `json:"max_attempts"`
-	AttemptedAt  pgtype.Timestamptz `json:"attempted_at"`
-	CreatedAt    time.Time          `json:"created_at"`
-	FinalizedAt  pgtype.Timestamptz `json:"finalized_at"`
-	ScheduledAt  time.Time          `json:"scheduled_at"`
-	Priority     int16              `json:"priority"`
-	Args         json.RawMessage    `json:"args"`
-	AttemptedBy  []string           `json:"attempted_by"`
-	Errors       []json.RawMessage  `json:"errors"`
-	Kind         string             `json:"kind"`
-	Metadata     json.RawMessage    `json:"metadata"`
-	Queue        string             `json:"queue"`
-	Tags         []string           `json:"tags"`
-	UniqueKey    []byte             `json:"unique_key"`
-	UniqueStates pgtype.Bits        `json:"unique_states"`
-}
-
-type RiverLeader struct {
-	ElectedAt time.Time `json:"elected_at"`
-	ExpiresAt time.Time `json:"expires_at"`
-	LeaderID  string    `json:"leader_id"`
+	ID        uuid.UUID `json:"id"`
 	Name      string    `json:"name"`
-}
-
-type RiverMigration struct {
-	Line      string    `json:"line"`
-	Version   int64     `json:"version"`
 	CreatedAt time.Time `json:"created_at"`
-}
-
-type RiverQueue struct {
-	Name      string             `json:"name"`
-	CreatedAt time.Time          `json:"created_at"`
-	Metadata  json.RawMessage    `json:"metadata"`
-	PausedAt  pgtype.Timestamptz `json:"paused_at"`
-	UpdatedAt time.Time          `json:"updated_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type Session struct {

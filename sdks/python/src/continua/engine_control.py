@@ -10,6 +10,7 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel
 
+from ._connection import resolve_connection
 from .exceptions import (
     AuthenticationError,
     EngineRunContinuationDepthError,
@@ -40,28 +41,32 @@ from .types import (
     EngineStartRunResponse,
 )
 
-_PREVIEW_HEADERS = {"X-Continua-Engine-Preview": "1"}
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
 class EngineControlClient:
-    """Client for the engine control and read API surface."""
+    """Client for the engine control and read API surface.
+
+    ``endpoint``, ``project``, and ``token`` follow the same rules as ``Continua``:
+    each defaults to CONTINUA_ENDPOINT, CONTINUA_PROJECT, or CONTINUA_AUTH_TOKEN.
+    An injected ``client`` must carry its own base URL, project, and token headers.
+    """
 
     def __init__(
         self,
         *,
-        endpoint: str = "http://localhost:8080",
-        api_key: str,
+        endpoint: str | None = None,
+        project: str | None = None,
+        token: str | None = None,
         timeout: float = 30.0,
         client: httpx.Client | None = None,
     ) -> None:
-        self.endpoint = endpoint.rstrip("/")
-        self.api_key = api_key
+        self.endpoint, headers = resolve_connection(endpoint, project, token)
         self.timeout = timeout
         self._owns_client = client is None
         self._client = client or httpx.Client(
             base_url=self.endpoint,
-            headers={"X-API-Key": api_key},
+            headers=headers,
             timeout=timeout,
         )
 
@@ -75,7 +80,6 @@ class EngineControlClient:
             "/v1/engine/runs",
             EngineStartRunResponse,
             json=self._json_body(request),
-            headers=_PREVIEW_HEADERS,
         )
 
     def signal(
@@ -88,7 +92,6 @@ class EngineControlClient:
             f"/v1/engine/runs/{run_id}/signal",
             EngineControlResponse,
             json=self._json_body(request),
-            headers=_PREVIEW_HEADERS,
         )
 
     def cancel(self, run_id: UUID | str) -> EngineControlResponse:
@@ -96,7 +99,6 @@ class EngineControlClient:
             "POST",
             f"/v1/engine/runs/{run_id}/cancel",
             EngineControlResponse,
-            headers=_PREVIEW_HEADERS,
         )
 
     def suspend(self, run_id: UUID | str) -> EngineRunResponse:
@@ -104,7 +106,6 @@ class EngineControlClient:
             "POST",
             f"/v1/engine/runs/{run_id}/suspend",
             EngineRunResponse,
-            headers=_PREVIEW_HEADERS,
         )
 
     def resume(self, run_id: UUID | str) -> EngineRunResponse:
@@ -112,7 +113,6 @@ class EngineControlClient:
             "POST",
             f"/v1/engine/runs/{run_id}/resume",
             EngineRunResponse,
-            headers=_PREVIEW_HEADERS,
         )
 
     def terminate(self, run_id: UUID | str) -> EngineRunResultResponse:
@@ -120,7 +120,6 @@ class EngineControlClient:
             "POST",
             f"/v1/engine/runs/{run_id}/terminate",
             EngineRunResultResponse,
-            headers=_PREVIEW_HEADERS,
         )
 
     def get_instance(self, instance_key: str) -> EngineInstanceResponse:
@@ -178,7 +177,6 @@ class EngineControlClient:
             f"/v1/engine/runs/{run_id}/purge",
             EnginePurgeResponse,
             json=request.model_dump(mode="json"),
-            headers=_PREVIEW_HEADERS,
         )
 
     def repair(self, run_id: UUID | str) -> EngineRepairResponse:
@@ -186,7 +184,6 @@ class EngineControlClient:
             "POST",
             f"/v1/engine/runs/{run_id}/repair",
             EngineRepairResponse,
-            headers=_PREVIEW_HEADERS,
         )
 
     def backfill_projections(
@@ -216,7 +213,6 @@ class EngineControlClient:
             "/v1/engine/projections/backfill",
             EngineProjectionBackfillResponse,
             json=request.model_dump(mode="json", exclude_none=True),
-            headers=_PREVIEW_HEADERS,
         )
 
     def backfill_projections_all(
@@ -315,9 +311,8 @@ class EngineControlClient:
         *,
         json: Any | None = None,
         params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
     ) -> ModelT:
-        response = self._request(method, path, json=json, params=params, headers=headers)
+        response = self._request(method, path, json=json, params=params)
         return model.model_validate(response.json())
 
     def _request(
@@ -327,7 +322,6 @@ class EngineControlClient:
         *,
         json: Any | None = None,
         params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         try:
             response = self._client.request(
@@ -335,7 +329,6 @@ class EngineControlClient:
                 path,
                 json=json,
                 params=params,
-                headers=headers,
             )
         except httpx.RequestError as exc:
             raise NetworkError("Network request failed", cause=exc) from exc

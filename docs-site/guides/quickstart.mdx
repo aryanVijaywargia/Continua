@@ -1,6 +1,6 @@
 ---
 title: "Quickstart"
-description: "Run Continua locally with Docker Compose, then send your first trace from the Python SDK."
+description: "Build and run Continua locally, then send your first trace from the Python SDK."
 ---
 
 This guide gets you from zero to a trace visible in the debugger in under five minutes.
@@ -8,7 +8,10 @@ This guide gets you from zero to a trace visible in the debugger in under five m
 ## Prerequisites
 
 - Git
-- Docker with Docker Compose v2
+- Go 1.25+, Node.js 20+ and pnpm 9+
+- A Postgres 16 database. For now Continua stores its data in Postgres, so it needs a
+  `DATABASE_URL`; SQLite storage is planned. The `DATABASE_URL` below assumes a `continua`
+  user with password `continua` and a `continua` database
 - A free local port `8080`
 
 ## 1. Start Continua
@@ -16,39 +19,48 @@ This guide gets you from zero to a trace visible in the debugger in under five m
 ```bash
 git clone https://github.com/aryanVijaywargia/Continua.git
 cd Continua
-make demo
+pnpm install --frozen-lockfile
+make build   # builds the web UI, then bin/continua with the UI embedded
+
+export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
+./bin/continua demo   # loads sample traces into the "demo" project
+./bin/continua
 ```
 
-`make demo` builds the Docker image, starts Postgres + the Continua server, applies
-migrations, and seeds a deterministic demo project with sample traces.
+`continua demo` loads three sample agent traces into the `demo` project and prints the
+link to them, so you can explore the debugger before you send your own. A second run
+adds nothing.
+
+`continua` is the one binary: it applies migrations, creates the `default` project, and
+listens on `http://127.0.0.1:8080`. On this loopback bind, the debugger and the API need no
+credential, and there is no API key.
 
 Open the debugger:
 
 ```text
-http://localhost:8080
+http://127.0.0.1:8080
 ```
 
-The public demo workspace is read-only and shows seeded traces.
-
 <Tip>
-  Health check: `curl http://localhost:8080/api/health` should return `{"status":"ok"}`.
+  Health check: `curl http://127.0.0.1:8080/api/health` should return `{"status":"ok"}`.
 </Tip>
 
 ## 2. Send your first trace
 
-In a second terminal, install the Python SDK and emit a trace:
+In a second terminal, from the `Continua` checkout, install the Python SDK and emit a trace:
 
 ```bash
-pip install continua-sdk
+pip install ./sdks/python
 ```
+
+This installs `continua-sdk` 0.2.0, which the code below uses. PyPI still has only 0.1.0,
+which takes an API key.
 
 ```python
 from continua import Continua, span, trace
 
-Continua.init(
-    api_key="continua-demo-local",
-    endpoint="http://localhost:8080",
-)
+# Sends to http://localhost:8080. The server writes to its "default" project.
+Continua.init()
 
 
 @trace(name="hello_continua")
@@ -74,7 +86,8 @@ python hello.py
 
 ## 3. Open it in the debugger
 
-Navigate to `http://localhost:8080/traces`. You should see a new trace named
+Navigate to `http://127.0.0.1:8080/traces`. The trace lands in the `default` project.
+You should see a new trace named
 `hello_continua` with one span `think` (kind `llm`). Click into it for the failure-first
 detail view: span tree, payload inspector, state, and merged timeline.
 

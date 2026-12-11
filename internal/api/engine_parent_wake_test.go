@@ -16,7 +16,7 @@ import (
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 // The parent's trace id sorts before the child's in byte order, which platform ingest
@@ -37,7 +37,7 @@ func TestTerminateEngineRun_WakesExternalParentBehindIngestInTraceOrder(t *testi
 	platformStore, engineQueries, server, projectID, parentRun, childRun := seedTerminateWakeRuns(t, ctx, "waiting")
 	pool := platformStore.Pool()
 
-	gate, err := platformStore.BeginTx(ctx, pgx.TxOptions{})
+	gate, err := platformStore.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = gate.Rollback(context.Background()) }()
 	var gatePID int32
@@ -152,7 +152,7 @@ func seedTerminateWakeRuns(
 	t *testing.T,
 	ctx context.Context,
 	parentStatus string,
-) (*store.Store, *enginedb.Queries, *Server, uuid.UUID, enginedb.EngineRun, enginedb.EngineRun) {
+) (*pg.Store, *enginedb.Queries, *Server, uuid.UUID, enginedb.EngineRun, enginedb.EngineRun) {
 	t.Helper()
 	_, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
 	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
@@ -261,10 +261,9 @@ func startTerminateEngineRun(
 	t.Helper()
 	return startTerminateWakeOp(t, cancel, func(op *terminateWakeOp) error {
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/engine/runs/"+runID.String()+"/terminate", nil)
-		req.Header.Set(enginePreviewHeader, "1")
 		req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 		op.rec = httptest.NewRecorder()
-		server.TerminateEngineRun(op.rec, req, runID, TerminateEngineRunParams{})
+		server.TerminateEngineRun(op.rec, req, runID)
 		return nil
 	})
 }
@@ -277,7 +276,7 @@ func startTerminateWakeIngest(
 	t *testing.T,
 	ctx context.Context,
 	cancel context.CancelFunc,
-	platformStore *store.Store,
+	platformStore *pg.Store,
 	projectID uuid.UUID,
 ) *terminateWakeOp {
 	t.Helper()
@@ -286,12 +285,12 @@ func startTerminateWakeIngest(
 		req.Spans = append(req.Spans, ingest.SpanInput{TraceID: traceID, SpanID: "ingest-" + traceID, Name: "ingest span", StartTime: time.Now().UTC()})
 	}
 	return startTerminateWakeOp(t, cancel, func(*terminateWakeOp) error {
-		tx, err := platformStore.BeginTx(ctx, pgx.TxOptions{})
+		tx, err := platformStore.Begin(ctx)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }()
-		if _, err := ingest.NewProcessor(platformStore, nil).ProcessBatch(ctx, tx, projectID, req); err != nil {
+		if _, err := ingest.NewProcessor(platformStore).ProcessBatch(ctx, tx, projectID, req); err != nil {
 			return err
 		}
 		return tx.Commit(ctx)

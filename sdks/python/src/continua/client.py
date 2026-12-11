@@ -9,10 +9,11 @@ import random
 import time
 import uuid
 from collections.abc import Iterable, Iterator
-from typing import Any, cast
+from typing import Any
 
 import httpx
 
+from ._connection import resolve_connection
 from .batch import BatchQueue
 from .exceptions import (
     AuthenticationError,
@@ -31,7 +32,6 @@ _atexit_registered: bool = False
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_BASE_DELAY = 1.0  # seconds
 DEFAULT_MAX_DELAY = 30.0  # seconds
-DEFAULT_BATCH_POLL_INTERVAL = 1.0  # seconds
 
 # The server answers 413 to an ingest body over 5 MiB (internal/api/server.go MaxBodySize).
 # Requests are packed to 4 MiB, so JSON framing and encoder differences stay under it.
@@ -47,15 +47,6 @@ _CUT_FIELDS = ("input", "output", "metadata", "payload", "message")
 # The server types these as JSON objects, so a cut keeps them objects: a string there
 # would fail validation for the whole request.
 _OBJECT_FIELDS = ("metadata", "payload")
-
-INGEST_MODE_SYNC = "sync"
-INGEST_MODE_ASYNC_V2 = "async_v2"
-INGEST_MODE_SERVER_DEFAULT = "server_default"
-VALID_INGEST_MODES = {
-    INGEST_MODE_SYNC,
-    INGEST_MODE_ASYNC_V2,
-    INGEST_MODE_SERVER_DEFAULT,
-}
 
 
 def _module_shutdown() -> None:
@@ -78,7 +69,7 @@ class Continua:
 
     Example:
         # Initialize once at application startup
-        Continua.init(api_key="your_api_key")
+        Continua.init()
 
         # Use decorators and context managers throughout your code
         @trace
@@ -92,48 +83,41 @@ class Continua:
 
     def __init__(
         self,
-        api_key: str,
-        endpoint: str = "http://localhost:8080",
+        endpoint: str | None = None,
         *,
+        project: str | None = None,
+        token: str | None = None,
         batch_size: int = 100,
         flush_interval: float = 5.0,
         max_retries: int = DEFAULT_MAX_RETRIES,
         base_delay: float = DEFAULT_BASE_DELAY,
         max_delay: float = DEFAULT_MAX_DELAY,
-        ingest_mode: str = INGEST_MODE_SERVER_DEFAULT,
     ) -> None:
         """Create a new Continua client.
 
         Args:
-            api_key: API key for authentication
-            endpoint: Server endpoint URL
+            endpoint: Server URL. Defaults to CONTINUA_ENDPOINT, else
+                http://localhost:8080
+            project: Project name, sent as X-Continua-Project. Defaults to
+                CONTINUA_PROJECT, else the server's "default" project
+            token: Bearer token for a server with CONTINUA_AUTH_TOKEN set.
+                Defaults to CONTINUA_AUTH_TOKEN
             batch_size: Maximum items before auto-flush
             flush_interval: Seconds between auto-flushes
             max_retries: Maximum retry attempts for transient errors
             base_delay: Base delay for exponential backoff (seconds)
             max_delay: Maximum delay between retries (seconds)
-            ingest_mode: Ingest behavior. One of "sync", "async_v2", or
-                "server_default"
         """
         global _current_client, _atexit_registered
 
-        if ingest_mode not in VALID_INGEST_MODES:
-            msg = (
-                f"Invalid ingest_mode {ingest_mode!r}. "
-                f"Expected one of {sorted(VALID_INGEST_MODES)!r}"
-            )
-            raise ValueError(msg)
-
-        self.api_key = api_key
-        self.endpoint = endpoint.rstrip("/")
+        self.endpoint, headers = resolve_connection(endpoint, project, token)
         self.max_retries = max_retries
         self.base_delay = base_delay
         self.max_delay = max_delay
-        self.ingest_mode = ingest_mode
 
         self._client = httpx.Client(
             base_url=self.endpoint,
-            headers={"X-API-Key": api_key},
+            headers=headers,
             timeout=30.0,
         )
         self._batch = BatchQueue(
@@ -150,25 +134,20 @@ class Continua:
             _atexit_registered = True
 
     @classmethod
-    def init(
-        cls,
-        api_key: str,
-        endpoint: str = "http://localhost:8080",
-        **kwargs: Any,
-    ) -> Continua:
+    def init(cls, endpoint: str | None = None, **kwargs: Any) -> Continua:
         """Initialize the global Continua client.
 
         Args:
-            api_key: API key for authentication
-            endpoint: Server endpoint URL
-            **kwargs: Additional arguments passed to __init__
+            endpoint: Server URL. Defaults to CONTINUA_ENDPOINT, else
+                http://localhost:8080
+            **kwargs: Additional arguments passed to __init__, such as project and token
 
         Returns:
             The global Continua instance
         """
         if cls._instance is not None:
             cls._instance.shutdown()
-        cls._instance = cls(api_key, endpoint, **kwargs)
+        cls._instance = cls(endpoint, **kwargs)
         return cls._instance
 
     @classmethod
@@ -197,29 +176,6 @@ class Continua:
     def flush(self) -> None:
         """Flush all pending items immediately."""
         self._batch.flush()
-
-    def wait_for_batch(
-        self,
-        batch_id: str,
-        timeout: float = 30.0,
-        poll_interval: float = DEFAULT_BATCH_POLL_INTERVAL,
-    ) -> dict[str, Any]:
-        """Poll batch status until it reaches a terminal state or times out."""
-        deadline = time.monotonic() + timeout
-
-        while True:
-            response = self._request_with_retry(
-                "GET",
-                f"/v1/ingest/batches/{batch_id}",
-            )
-            data = response.json()
-            if data.get("status") in {"completed", "failed"}:
-                return cast(dict[str, Any], data)
-
-            if time.monotonic() >= deadline:
-                raise TimeoutError(f"Timed out waiting for batch {batch_id}")
-
-            time.sleep(poll_interval)
 
     def ingest(
         self,
@@ -295,13 +251,7 @@ class Continua:
             payload.setdefault(kind, []).append(item)
 
         try:
-            params, headers = self._ingest_request_options()
-            self._send_with_retry(
-                "/v1/ingest",
-                payload,
-                params=params,
-                headers=headers,
-            )
+            self._send_with_retry("/v1/ingest", payload)
         except (AuthenticationError, ValidationError, RateLimitError, NetworkError) as e:
             cause = e.__cause__
             too_large = (
@@ -318,40 +268,12 @@ class Continua:
             )
             logger.error("Continua: dropped %s: %s", dropped, e)
 
-    def _send_with_retry(
-        self,
-        path: str,
-        payload: dict[str, Any],
-        *,
-        params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> httpx.Response:
-        """Send a POST request with retry behavior."""
-        return self._request_with_retry(
-            "POST",
-            path,
-            json_payload=payload,
-            params=params,
-            headers=headers,
-        )
-
-    def _request_with_retry(
-        self,
-        method: str,
-        path: str,
-        *,
-        json_payload: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> httpx.Response:
-        """Send a request with exponential backoff retry.
+    def _send_with_retry(self, path: str, payload: dict[str, Any]) -> httpx.Response:
+        """POST payload to path, with exponential backoff retry.
 
         Args:
-            method: HTTP method to call
             path: API path to call
-            json_payload: JSON payload to send for POST requests
-            params: Optional query parameters
-            headers: Optional per-request headers
+            payload: JSON body to send
 
         Returns:
             The successful response
@@ -366,31 +288,11 @@ class Continua:
 
         for attempt in range(self.max_retries + 1):
             try:
-                if method == "POST":
-                    response = self._client.post(
-                        path,
-                        json=json_payload,
-                        params=params,
-                        headers=headers,
-                    )
-                elif method == "GET":
-                    response = self._client.get(
-                        path,
-                        params=params,
-                        headers=headers,
-                    )
-                else:
-                    response = self._client.request(
-                        method,
-                        path,
-                        json=json_payload,
-                        params=params,
-                        headers=headers,
-                    )
+                response = self._client.post(path, json=payload)
 
                 # Handle specific HTTP error codes
                 if response.status_code == 401:
-                    raise AuthenticationError("Invalid or missing API key")
+                    raise AuthenticationError()
 
                 if response.status_code == 429:
                     retry_after = response.headers.get("Retry-After")
@@ -406,13 +308,6 @@ class Continua:
                     except Exception:
                         details = response.text
                     raise ValidationError("Request validation failed", details=details)
-
-                if (
-                    response.status_code == 404
-                    and method == "GET"
-                    and path.startswith("/v1/ingest/batches/")
-                ):
-                    raise NetworkError("Batch not found", retry_count=attempt)
 
                 response.raise_for_status()
                 return response
@@ -450,13 +345,6 @@ class Continua:
             retry_count=self.max_retries,
             cause=last_exception,
         )
-
-    def _ingest_request_options(self) -> tuple[dict[str, Any] | None, dict[str, str] | None]:
-        if self.ingest_mode == INGEST_MODE_SYNC:
-            return {"sync": True}, None
-        if self.ingest_mode == INGEST_MODE_ASYNC_V2:
-            return None, {"X-Continua-Async-Version": "2"}
-        return None, None
 
     def _calculate_backoff(self, attempt: int) -> float:
         """Calculate exponential backoff delay with jitter.

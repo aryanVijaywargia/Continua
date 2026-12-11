@@ -4,22 +4,24 @@
   "name": "Continua",
   "description": "Self-hosted observability for AI agent runs: capture traces, spans, sessions, and events, then investigate them in the debugger. Continua's durable workflow engine is available as a preview.",
   "colors": {
-    "primary": "#7864a7",
-    "light": "#b5a2d8",
-    "dark": "#7864a7"
+    "primary": "#2438d8",
+    "light": "#93a3ff",
+    "dark": "#2438d8"
   },
   "background": {
     "color": {
-      "light": "#fafaf8",
-      "dark": "#202124"
+      "light": "#f4f5f0",
+      "dark": "#0f1215"
     }
   },
   "fonts": {
-    "family": "Manrope",
-    "weight": 500,
     "heading": {
-      "family": "Manrope",
-      "weight": 700
+      "family": "IBM Plex Sans Condensed",
+      "weight": 600
+    },
+    "body": {
+      "family": "IBM Plex Sans",
+      "weight": 400
     }
   },
   "favicon": {
@@ -208,8 +210,7 @@
   "api": {
     "baseUrl": "http://localhost:8080",
     "auth": {
-      "method": "key",
-      "name": "X-API-Key"
+      "method": "bearer"
     },
     "playground": {
       "display": "interactive"

@@ -3,17 +3,12 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
-
-	"github.com/continua-ai/continua/db/gen/go/platform"
 )
 
 const (
@@ -177,10 +172,55 @@ func (e *SessionCompareTooLargeError) Error() string {
 	return e.Message
 }
 
-// ValidateCompareEligibility loads the scoped compare headers and rejects invalid comparisons
-// before any span or event rows are fetched.
-func (s *Store) ValidateCompareEligibility(
+// SessionCompareTraces is what Store.GetSessionCompareTraces reads: a session and two
+// of its traces. Each trace header's Status is the stored status; BuildSessionComparison
+// normalizes it.
+type SessionCompareTraces struct {
+	Session   SessionCompareSessionHeader
+	Baseline  SessionCompareTraceHeader
+	Candidate SessionCompareTraceHeader
+}
+
+// SessionCompareSpan is a span as Store.ListSessionCompareSpans reads it.
+type SessionCompareSpan struct {
+	ID      uuid.UUID
+	TraceID uuid.UUID
+	// SpanID and ParentSpanID are the external ids the producer sent.
+	SpanID           string
+	ParentSpanID     *string
+	Name             string
+	Type             string
+	Status           string
+	StatusMessage    *string
+	StartTime        time.Time
+	EndTime          *time.Time
+	DurationMs       *int64
+	PromptTokens     *int64
+	CompletionTokens *int64
+	TotalCostUsd     *float32
+	Model            *string
+}
+
+// SessionCompareSemanticEvent is a decision, effect or wait event as
+// Store.ListSessionCompareSemanticEvents reads it.
+type SessionCompareSemanticEvent struct {
+	ID      uuid.UUID
+	TraceID uuid.UUID
+	SpanID  string
+	// SpanName is nil when the trace has no span with SpanID.
+	SpanName  *string
+	EventType string
+	// Timestamp is the time the producer sent, or the ingest time when it sent none.
+	Timestamp time.Time
+	Message   *string
+	Payload   json.RawMessage
+}
+
+// validateCompareEligibility loads the scoped compare headers and rejects invalid
+// comparisons before any span or event rows are fetched.
+func validateCompareEligibility(
 	ctx context.Context,
+	s Store,
 	projectID uuid.UUID,
 	sessionID uuid.UUID,
 	baselineTraceID uuid.UUID,
@@ -193,21 +233,13 @@ func (s *Store) ValidateCompareEligibility(
 		}
 	}
 
-	row, err := s.q.GetCompareValidation(ctx, platform.GetCompareValidationParams{
-		ID:        sessionID,
-		ProjectID: projectID,
-		ID_2:      baselineTraceID,
-		ID_3:      candidateTraceID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return SessionCompareValidationResult{}, ErrNotFound
-	}
+	traces, err := s.GetSessionCompareTraces(ctx, projectID, sessionID, baselineTraceID, candidateTraceID)
 	if err != nil {
-		return SessionCompareValidationResult{}, fmt.Errorf("get compare validation: %w", err)
+		return SessionCompareValidationResult{}, err
 	}
 
-	baselineStatusBucket := NormalizeTraceStatus(row.BaselineStatus)
-	candidateStatusBucket := NormalizeTraceStatus(row.CandidateStatus)
+	baselineStatusBucket := NormalizeTraceStatus(traces.Baseline.Status)
+	candidateStatusBucket := NormalizeTraceStatus(traces.Candidate.Status)
 	if baselineStatusBucket == TraceStatusBucketRunning || candidateStatusBucket == TraceStatusBucketRunning {
 		return SessionCompareValidationResult{}, &SessionCompareValidationError{
 			Code:    "invalid_compare_request",
@@ -215,23 +247,16 @@ func (s *Store) ValidateCompareEligibility(
 		}
 	}
 
-	traceIDs := []uuid.UUID{baselineTraceID, candidateTraceID}
-
-	spanCounts, err := s.q.GetCompareSpanCounts(ctx, traceIDs)
+	spanCounts, semanticCounts, err := s.CountSessionCompareRows(ctx, []uuid.UUID{baselineTraceID, candidateTraceID})
 	if err != nil {
-		return SessionCompareValidationResult{}, fmt.Errorf("get compare span counts: %w", err)
-	}
-
-	semanticCounts, err := s.q.GetCompareSemanticCounts(ctx, traceIDs)
-	if err != nil {
-		return SessionCompareValidationResult{}, fmt.Errorf("get compare semantic counts: %w", err)
+		return SessionCompareValidationResult{}, err
 	}
 
 	countDetail := SessionCompareCountDetail{
-		BaselineSpanCount:      countCompareRows(spanCounts, baselineTraceID),
-		CandidateSpanCount:     countCompareRows(spanCounts, candidateTraceID),
-		BaselineSemanticCount:  countCompareSemanticRows(semanticCounts, baselineTraceID),
-		CandidateSemanticCount: countCompareSemanticRows(semanticCounts, candidateTraceID),
+		BaselineSpanCount:      spanCounts[baselineTraceID],
+		CandidateSpanCount:     spanCounts[candidateTraceID],
+		BaselineSemanticCount:  semanticCounts[baselineTraceID],
+		CandidateSemanticCount: semanticCounts[candidateTraceID],
 		MaxSpans:               SessionCompareMaxSpans,
 		MaxSemanticEvents:      SessionCompareMaxSemanticEvents,
 	}
@@ -246,78 +271,46 @@ func (s *Store) ValidateCompareEligibility(
 		}
 	}
 
+	traces.Baseline.Status = normalizeCompareTraceStatus(traces.Baseline.Status)
+	traces.Candidate.Status = normalizeCompareTraceStatus(traces.Candidate.Status)
 	return SessionCompareValidationResult{
-		Session: SessionCompareSessionHeader{
-			ID:         row.SessionID,
-			ExternalID: row.SessionExternalID,
-			Name:       row.SessionName,
-		},
-		Baseline: compareTraceHeaderFromValidationRow(
-			row.BaselineID,
-			row.BaselineTraceID,
-			row.BaselineName,
-			row.BaselineStatus,
-			uuidPtr(row.BaselineEngineRunID),
-			row.BaselineEngineDefinitionName,
-			row.BaselineEngineDefinitionVersion,
-			row.BaselineEngineProjectionState,
-			row.BaselineUserID,
-			row.BaselineStartedAt,
-			row.BaselineEndedAt,
-			row.BaselineDurationMs,
-			row.BaselineErrorCount,
-			row.BaselineTotalCostUsd,
-			row.BaselineTotalTokensIn,
-			row.BaselineTotalTokensOut,
-		),
-		Candidate: compareTraceHeaderFromValidationRow(
-			row.CandidateID,
-			row.CandidateTraceID,
-			row.CandidateName,
-			row.CandidateStatus,
-			uuidPtr(row.CandidateEngineRunID),
-			row.CandidateEngineDefinitionName,
-			row.CandidateEngineDefinitionVersion,
-			row.CandidateEngineProjectionState,
-			row.CandidateUserID,
-			row.CandidateStartedAt,
-			row.CandidateEndedAt,
-			row.CandidateDurationMs,
-			row.CandidateErrorCount,
-			row.CandidateTotalCostUsd,
-			row.CandidateTotalTokensIn,
-			row.CandidateTotalTokensOut,
-		),
-		Counts: countDetail,
+		Session:   traces.Session,
+		Baseline:  traces.Baseline,
+		Candidate: traces.Candidate,
+		Counts:    countDetail,
 	}, nil
 }
 
-// BuildSessionComparison assembles the full deterministic trace comparison payload.
-func (s *Store) BuildSessionComparison(
+// BuildSessionComparison assembles the full deterministic comparison of two terminal
+// traces of a session in the project. It fails with ErrNotFound when the project has no
+// such session or the session has no such traces, with a *SessionCompareValidationError
+// for an invalid pair, and with a *SessionCompareTooLargeError past the size limits.
+func BuildSessionComparison(
 	ctx context.Context,
+	s Store,
 	projectID uuid.UUID,
 	sessionID uuid.UUID,
 	baselineTraceID uuid.UUID,
 	candidateTraceID uuid.UUID,
 ) (SessionComparison, error) {
-	validation, err := s.ValidateCompareEligibility(ctx, projectID, sessionID, baselineTraceID, candidateTraceID)
+	validation, err := validateCompareEligibility(ctx, s, projectID, sessionID, baselineTraceID, candidateTraceID)
 	if err != nil {
 		return SessionComparison{}, err
 	}
 
 	traceIDs := []uuid.UUID{baselineTraceID, candidateTraceID}
 
-	spanRows, err := s.q.ListCompareSpans(ctx, traceIDs)
+	spans, err := s.ListSessionCompareSpans(ctx, traceIDs)
 	if err != nil {
-		return SessionComparison{}, fmt.Errorf("list compare spans: %w", err)
+		return SessionComparison{}, err
 	}
 
-	eventRows, err := s.q.ListCompareSemanticEvents(ctx, traceIDs)
+	events, err := s.ListSessionCompareSemanticEvents(ctx, traceIDs)
 	if err != nil {
-		return SessionComparison{}, fmt.Errorf("list compare semantic events: %w", err)
+		return SessionComparison{}, err
 	}
 
-	builder := newSessionComparisonBuilder(&validation, baselineTraceID, candidateTraceID, spanRows, eventRows)
+	builder := newSessionComparisonBuilder(&validation, baselineTraceID, candidateTraceID, spans, events)
 	return builder.build(), nil
 }
 
@@ -371,8 +364,8 @@ func newSessionComparisonBuilder(
 	validation *SessionCompareValidationResult,
 	baselineTraceID uuid.UUID,
 	candidateTraceID uuid.UUID,
-	spanRows []platform.ListCompareSpansRow,
-	eventRows []platform.ListCompareSemanticEventsRow,
+	spanRows []SessionCompareSpan,
+	eventRows []SessionCompareSemanticEvent,
 ) *sessionComparisonBuilder {
 	builder := &sessionComparisonBuilder{
 		validation:            validation,
@@ -932,10 +925,10 @@ func (s *sessionCompareSpanRecord) heuristicScope(bySpanID map[string]*sessionCo
 	return "", false
 }
 
-func newSessionCompareSpanRecord(row *platform.ListCompareSpansRow) *sessionCompareSpanRecord {
+func newSessionCompareSpanRecord(row *SessionCompareSpan) *sessionCompareSpanRecord {
 	latencyMs := row.DurationMs
-	if latencyMs == nil && row.EndTime.Valid {
-		calculated := int64(row.EndTime.Time.Sub(row.StartTime) / time.Millisecond)
+	if latencyMs == nil && row.EndTime != nil {
+		calculated := int64(row.EndTime.Sub(row.StartTime) / time.Millisecond)
 		latencyMs = &calculated
 	}
 
@@ -947,21 +940,13 @@ func newSessionCompareSpanRecord(row *platform.ListCompareSpansRow) *sessionComp
 		Kind:         normalizeCompareSpanKind(row.Type),
 		Status:       normalizeCompareSpanStatus(row.Status),
 		StartedAt:    row.StartTime,
+		EndedAt:      row.EndTime,
 		TokensIn:     row.PromptTokens,
 		TokensOut:    row.CompletionTokens,
 		LatencyMs:    latencyMs,
+		CostUsd:      row.TotalCostUsd,
 		ErrorMessage: row.StatusMessage,
 		Model:        row.Model,
-	}
-
-	if row.EndTime.Valid {
-		endedAt := row.EndTime.Time
-		summary.EndedAt = &endedAt
-	}
-	if row.TotalCost.Valid {
-		if costUsd, err := compareNumericToFloat32(row.TotalCost); err == nil {
-			summary.CostUsd = &costUsd
-		}
 	}
 
 	return &sessionCompareSpanRecord{
@@ -973,7 +958,7 @@ func newSessionCompareSpanRecord(row *platform.ListCompareSpansRow) *sessionComp
 	}
 }
 
-func newSessionCompareSemanticRecord(row *platform.ListCompareSemanticEventsRow) *sessionCompareSemanticRecord {
+func newSessionCompareSemanticRecord(row *SessionCompareSemanticEvent) *sessionCompareSemanticRecord {
 	eventType := SessionCompareSemanticEventType(strings.ToLower(strings.TrimSpace(row.EventType)))
 	spanID := row.SpanID
 
@@ -986,7 +971,7 @@ func newSessionCompareSemanticRecord(row *platform.ListCompareSemanticEventsRow)
 			SpanID:    &spanID,
 			SpanName:  row.SpanName,
 			EventType: eventType,
-			Timestamp: compareEventTimestamp(row.EventTs, row.ServerIngestedAt),
+			Timestamp: row.Timestamp,
 			Message:   row.Message,
 		},
 	}
@@ -1013,87 +998,6 @@ func groupSessionCompareChildren(
 		children[parentKey] = append(children[parentKey], span)
 	}
 	return children
-}
-
-func compareTraceHeaderFromValidationRow(
-	id uuid.UUID,
-	traceID string,
-	name *string,
-	status string,
-	engineRunID *uuid.UUID,
-	engineDefinitionName *string,
-	engineDefinitionVersion *string,
-	engineProjectionState *string,
-	userID *string,
-	startedAt time.Time,
-	endedAt pgtype.Timestamptz,
-	durationMs *int64,
-	errorCount *int32,
-	totalCost pgtype.Numeric,
-	totalTokensIn int64,
-	totalTokensOut int64,
-) SessionCompareTraceHeader {
-	header := SessionCompareTraceHeader{
-		ID:                      id,
-		TraceID:                 traceID,
-		Name:                    derefString(name),
-		Status:                  normalizeCompareTraceStatus(status),
-		EngineRunID:             engineRunID,
-		EngineDefinitionName:    engineDefinitionName,
-		EngineDefinitionVersion: engineDefinitionVersion,
-		EngineProjectionState:   engineProjectionState,
-		UserID:                  userID,
-		StartedAt:               startedAt,
-		DurationMs:              durationMs,
-	}
-
-	if endedAt.Valid {
-		value := endedAt.Time
-		header.EndedAt = &value
-	}
-	if errorCount != nil {
-		value := int(*errorCount)
-		header.ErrorCount = &value
-	}
-	if totalCost.Valid {
-		if costUsd, err := compareNumericToFloat32(totalCost); err == nil {
-			header.TotalCostUsd = &costUsd
-		}
-	}
-
-	totalIn := totalTokensIn
-	header.TotalTokensIn = &totalIn
-	totalOut := totalTokensOut
-	header.TotalTokensOut = &totalOut
-
-	return header
-}
-
-func uuidPtr(value pgtype.UUID) *uuid.UUID {
-	if !value.Valid {
-		return nil
-	}
-
-	id := uuid.UUID(value.Bytes)
-	return &id
-}
-
-func countCompareRows(rows []platform.GetCompareSpanCountsRow, traceID uuid.UUID) int {
-	for _, row := range rows {
-		if row.TraceID == traceID {
-			return int(row.SpanCount)
-		}
-	}
-	return 0
-}
-
-func countCompareSemanticRows(rows []platform.GetCompareSemanticCountsRow, traceID uuid.UUID) int {
-	for _, row := range rows {
-		if row.TraceID == traceID {
-			return int(row.SemanticCount)
-		}
-	}
-	return 0
 }
 
 func countMatchedCompareSpans(spans []*sessionCompareSpanRecord) int {
@@ -1227,13 +1131,6 @@ func normalizeCompareSpanStatus(status string) string {
 	}
 }
 
-func compareEventTimestamp(eventTS pgtype.Timestamptz, serverIngestedAt time.Time) time.Time {
-	if eventTS.Valid {
-		return eventTS.Time
-	}
-	return serverIngestedAt
-}
-
 func parseComparePayload(data []byte) map[string]interface{} {
 	if len(data) == 0 {
 		return nil
@@ -1246,17 +1143,6 @@ func parseComparePayload(data []byte) map[string]interface{} {
 	return payload
 }
 
-func compareNumericToFloat32(value pgtype.Numeric) (float32, error) {
-	floatValue, err := value.Float64Value()
-	if err != nil {
-		return 0, err
-	}
-	if !floatValue.Valid {
-		return 0, nil
-	}
-	return float32(floatValue.Float64), nil
-}
-
 func compareInt64Value(value *int64) int64 {
 	if value == nil {
 		return 0
@@ -1267,13 +1153,6 @@ func compareInt64Value(value *int64) int64 {
 func compareFloat32Value(value *float32) float32 {
 	if value == nil {
 		return 0
-	}
-	return *value
-}
-
-func derefString(value *string) string {
-	if value == nil {
-		return ""
 	}
 	return *value
 }

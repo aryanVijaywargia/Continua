@@ -16,15 +16,7 @@ import (
 )
 
 const (
-	ApiKeyScopes = "apiKey.Scopes"
-)
-
-// Defines values for BatchStatusResponseStatus.
-const (
-	BatchStatusResponseStatusAccepted   BatchStatusResponseStatus = "accepted"
-	BatchStatusResponseStatusCompleted  BatchStatusResponseStatus = "completed"
-	BatchStatusResponseStatusFailed     BatchStatusResponseStatus = "failed"
-	BatchStatusResponseStatusProcessing BatchStatusResponseStatus = "processing"
+	BearerAuthScopes = "bearerAuth.Scopes"
 )
 
 // Defines values for CompareDiffStatus.
@@ -153,10 +145,8 @@ const (
 
 // Defines values for IngestResponseStatus.
 const (
-	IngestResponseStatusAccepted  IngestResponseStatus = "accepted"
-	IngestResponseStatusDuplicate IngestResponseStatus = "duplicate"
-	IngestResponseStatusFailed    IngestResponseStatus = "failed"
-	IngestResponseStatusOk        IngestResponseStatus = "ok"
+	Duplicate IngestResponseStatus = "duplicate"
+	Ok        IngestResponseStatus = "ok"
 )
 
 // Defines values for IngestSpanInputLevel.
@@ -322,39 +312,6 @@ const (
 	ListTracesParamsEngineRunStatusTerminated     ListTracesParamsEngineRunStatus = "terminated"
 	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
 )
-
-// AuthConfig defines model for AuthConfig.
-type AuthConfig struct {
-	// LocalModeEnabled Whether API-key-free single-user local mode is active for this connection. True only when the server has local single-user mode enabled and the requesting connection originates from loopback.
-	LocalModeEnabled *bool `json:"local_mode_enabled,omitempty"`
-
-	// PublicDemoEnabled Whether the deployment exposes a public read-only demo console.
-	PublicDemoEnabled *bool `json:"public_demo_enabled,omitempty"`
-
-	// PublicDemoLabel Display label for the public demo banner shown in the debugger shell.
-	PublicDemoLabel *string `json:"public_demo_label,omitempty"`
-}
-
-// BatchStatusResponse defines model for BatchStatusResponse.
-type BatchStatusResponse struct {
-	AcceptedCount         *int32                    `json:"accepted_count,omitempty"`
-	AttemptCount          int32                     `json:"attempt_count"`
-	BatchId               openapi_types.UUID        `json:"batch_id"`
-	BatchKey              string                    `json:"batch_key"`
-	EventCount            *int32                    `json:"event_count,omitempty"`
-	LastErrorCode         *string                   `json:"last_error_code,omitempty"`
-	LastErrorMessage      *string                   `json:"last_error_message,omitempty"`
-	ProcessingCompletedAt *time.Time                `json:"processing_completed_at,omitempty"`
-	ProcessingStartedAt   *time.Time                `json:"processing_started_at,omitempty"`
-	RejectedCount         *int32                    `json:"rejected_count,omitempty"`
-	ServerReceivedAt      time.Time                 `json:"server_received_at"`
-	SpanCount             *int32                    `json:"span_count,omitempty"`
-	Status                BatchStatusResponseStatus `json:"status"`
-	TraceCount            *int32                    `json:"trace_count,omitempty"`
-}
-
-// BatchStatusResponseStatus defines model for BatchStatusResponse.Status.
-type BatchStatusResponseStatus string
 
 // CompareDiffStatus defines model for CompareDiffStatus.
 type CompareDiffStatus string
@@ -931,8 +888,7 @@ type IngestRequest struct {
 type IngestResponse struct {
 	AcceptedCount *int32 `json:"accepted_count,omitempty"`
 
-	// BatchId Stable batch identifier returned for sync responses, true-async acceptance,
-	// and duplicates. It may be omitted for the legacy Stage A fake-async path.
+	// BatchId The stored batch. A duplicate returns the batch that first used the key.
 	BatchId    *openapi_types.UUID `json:"batch_id,omitempty"`
 	BatchKey   string              `json:"batch_key"`
 	Errors     *[]string           `json:"errors,omitempty"`
@@ -942,12 +898,14 @@ type IngestResponse struct {
 	RejectedCount *int32 `json:"rejected_count,omitempty"`
 	SpanCount     *int32 `json:"span_count,omitempty"`
 
-	// Status Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
+	// Status `ok` when this request stored the batch. `duplicate` when a batch with the same
+	// `batch_key` is already stored; this request stored nothing.
 	Status     IngestResponseStatus `json:"status"`
 	TraceCount *int32               `json:"trace_count,omitempty"`
 }
 
-// IngestResponseStatus Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
+// IngestResponseStatus `ok` when this request stored the batch. `duplicate` when a batch with the same
+// `batch_key` is already stored; this request stored nothing.
 type IngestResponseStatus string
 
 // IngestSessionContext Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
@@ -1045,19 +1003,7 @@ type Project struct {
 
 // ProjectList defines model for ProjectList.
 type ProjectList struct {
-	// AuthenticatedProjectId Project bound to the current API key when the request is API-key authenticated. Omitted for local single-user or unauthenticated bootstrap requests.
-	AuthenticatedProjectId *openapi_types.UUID `json:"authenticated_project_id,omitempty"`
-	Projects               []Project           `json:"projects"`
-}
-
-// ProjectWithKey Project metadata including the plaintext API key. Returned only on create or rotate; never retrievable again.
-type ProjectWithKey struct {
-	// ApiKey Plaintext API key. Display once and store securely; the server only retains a hash.
-	ApiKey    string             `json:"api_key"`
-	CreatedAt time.Time          `json:"created_at"`
-	Id        openapi_types.UUID `json:"id"`
-	Name      string             `json:"name"`
-	UpdatedAt time.Time          `json:"updated_at"`
+	Projects []Project `json:"projects"`
 }
 
 // SemanticDiffGroup defines model for SemanticDiffGroup.
@@ -1385,7 +1331,7 @@ type SelectedProjectId = openapi_types.UUID
 
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 	Limit     *int               `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset    *int               `form:"offset,omitempty" json:"offset,omitempty"`
@@ -1411,13 +1357,13 @@ type ListSessionsParamsSortDir string
 
 // GetSessionParams defines parameters for GetSession.
 type GetSessionParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
 // GetSessionCompareParams defines parameters for GetSessionCompare.
 type GetSessionCompareParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId        *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 	BaselineTraceId  openapi_types.UUID `form:"baseline_trace_id" json:"baseline_trace_id"`
 	CandidateTraceId openapi_types.UUID `form:"candidate_trace_id" json:"candidate_trace_id"`
@@ -1425,13 +1371,13 @@ type GetSessionCompareParams struct {
 
 // GetSessionNarrativeParams defines parameters for GetSessionNarrative.
 type GetSessionNarrativeParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
 // ListTracesParams defines parameters for ListTraces.
 type ListTracesParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId  `form:"project_id,omitempty" json:"project_id,omitempty"`
 	Limit     *int                `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset    *int                `form:"offset,omitempty" json:"offset,omitempty"`
@@ -1512,13 +1458,13 @@ type ListTracesParamsEngineRunStatus string
 
 // GetTraceParams defines parameters for GetTrace.
 type GetTraceParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
 // GetTraceEventsParams defines parameters for GetTraceEvents.
 type GetTraceEventsParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 
 	// After Opaque cursor returned by a previous timeline response
@@ -1530,109 +1476,20 @@ type GetTraceEventsParams struct {
 
 // ListSpansByTraceParams defines parameters for ListSpansByTrace.
 type ListSpansByTraceParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
 // GetSpanPayloadParams defines parameters for GetSpanPayload.
 type GetSpanPayloadParams struct {
-	// ProjectId Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch.
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
-}
-
-// ClaimRemoteActivityTasksParams defines parameters for ClaimRemoteActivityTasks.
-type ClaimRemoteActivityTasksParams struct {
-	// XContinuaEnginePreview Deprecated and no longer required; this header will be removed at GA.
-	XContinuaEnginePreview *string `json:"X-Continua-Engine-Preview,omitempty"`
-}
-
-// CompleteRemoteActivityTaskParams defines parameters for CompleteRemoteActivityTask.
-type CompleteRemoteActivityTaskParams struct {
-	// XContinuaEnginePreview Deprecated and no longer required; this header will be removed at GA.
-	XContinuaEnginePreview *string `json:"X-Continua-Engine-Preview,omitempty"`
-}
-
-// FailRemoteActivityTaskParams defines parameters for FailRemoteActivityTask.
-type FailRemoteActivityTaskParams struct {
-	// XContinuaEnginePreview Deprecated and no longer required; this header will be removed at GA.
-	XContinuaEnginePreview *string `json:"X-Continua-Engine-Preview,omitempty"`
-}
-
-// HeartbeatRemoteActivityTaskParams defines parameters for HeartbeatRemoteActivityTask.
-type HeartbeatRemoteActivityTaskParams struct {
-	// XContinuaEnginePreview Deprecated and no longer required; this header will be removed at GA.
-	XContinuaEnginePreview *string `json:"X-Continua-Engine-Preview,omitempty"`
-}
-
-// BackfillEngineProjectionsParams defines parameters for BackfillEngineProjections.
-type BackfillEngineProjectionsParams struct {
-	// XContinuaEnginePreview Deprecated and no longer required; this header will be removed at GA.
-	XContinuaEnginePreview *string `json:"X-Continua-Engine-Preview,omitempty"`
-}
-
-// StartEngineRunParams defines parameters for StartEngineRun.
-type StartEngineRunParams struct {
-	// XContinuaEnginePreview Deprecated and no longer required; this header will be removed at GA.
-	XContinuaEnginePreview *string `json:"X-Continua-Engine-Preview,omitempty"`
-}
-
-// CancelEngineRunParams defines parameters for CancelEngineRun.
-type CancelEngineRunParams struct {
-	// XContinuaEnginePreview Deprecated and no longer required; this header will be removed at GA.
-	XContinuaEnginePreview *string `json:"X-Continua-Engine-Preview,omitempty"`
 }
 
 // GetEngineRunHistoryParams defines parameters for GetEngineRunHistory.
 type GetEngineRunHistoryParams struct {
 	After *int `form:"after,omitempty" json:"after,omitempty"`
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
-}
-
-// PurgeEngineRunParams defines parameters for PurgeEngineRun.
-type PurgeEngineRunParams struct {
-	// XContinuaEnginePreview Deprecated and no longer required; this header will be removed at GA.
-	XContinuaEnginePreview *string `json:"X-Continua-Engine-Preview,omitempty"`
-}
-
-// RepairEngineRunParams defines parameters for RepairEngineRun.
-type RepairEngineRunParams struct {
-	// XContinuaEnginePreview Deprecated and no longer required; this header will be removed at GA.
-	XContinuaEnginePreview *string `json:"X-Continua-Engine-Preview,omitempty"`
-}
-
-// ResumeEngineRunParams defines parameters for ResumeEngineRun.
-type ResumeEngineRunParams struct {
-	// XContinuaEnginePreview Deprecated and no longer required; this header will be removed at GA.
-	XContinuaEnginePreview *string `json:"X-Continua-Engine-Preview,omitempty"`
-}
-
-// SignalEngineRunParams defines parameters for SignalEngineRun.
-type SignalEngineRunParams struct {
-	// XContinuaEnginePreview Deprecated and no longer required; this header will be removed at GA.
-	XContinuaEnginePreview *string `json:"X-Continua-Engine-Preview,omitempty"`
-}
-
-// SuspendEngineRunParams defines parameters for SuspendEngineRun.
-type SuspendEngineRunParams struct {
-	// XContinuaEnginePreview Deprecated and no longer required; this header will be removed at GA.
-	XContinuaEnginePreview *string `json:"X-Continua-Engine-Preview,omitempty"`
-}
-
-// TerminateEngineRunParams defines parameters for TerminateEngineRun.
-type TerminateEngineRunParams struct {
-	// XContinuaEnginePreview Deprecated and no longer required; this header will be removed at GA.
-	XContinuaEnginePreview *string `json:"X-Continua-Engine-Preview,omitempty"`
-}
-
-// IngestParams defines parameters for Ingest.
-type IngestParams struct {
-	// Sync If true, wait for processing to complete before returning
-	Sync *bool `form:"sync,omitempty" json:"sync,omitempty"`
-
-	// XContinuaAsyncVersion Optional staged-rollout header for true async ingest.
-	// `2` enables durable async acceptance and background processing.
-	// Any other value is rejected with `400 unsupported_async_version`.
-	XContinuaAsyncVersion *string `json:"X-Continua-Async-Version,omitempty"`
 }
 
 // OTLPTracesJSONBody defines parameters for OTLPTraces.
@@ -1834,13 +1691,10 @@ func (a EngineWaitState) MarshalJSON() ([]byte, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-	// Get the debugger's runtime access configuration
-	// (GET /api/auth/config)
-	GetAuthConfig(w http.ResponseWriter, r *http.Request)
 	// List all projects in the deployment
 	// (GET /api/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
-	// Create a new project and return its API key
+	// Create a new project
 	// (POST /api/projects)
 	CreateProject(w http.ResponseWriter, r *http.Request)
 	// Delete a project and all its data
@@ -1849,9 +1703,6 @@ type ServerInterface interface {
 	// Rename an existing project
 	// (PATCH /api/projects/{id})
 	UpdateProject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
-	// Rotate the API key for a project
-	// (POST /api/projects/{id}/rotate)
-	RotateProjectAPIKey(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// List sessions
 	// (GET /api/sessions)
 	ListSessions(w http.ResponseWriter, r *http.Request, params ListSessionsParams)
@@ -1881,16 +1732,16 @@ type ServerInterface interface {
 	GetSpanPayload(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, spanUuid openapi_types.UUID, params GetSpanPayloadParams)
 	// Claim remote engine activity tasks
 	// (POST /v1/engine/activities/claim)
-	ClaimRemoteActivityTasks(w http.ResponseWriter, r *http.Request, params ClaimRemoteActivityTasksParams)
+	ClaimRemoteActivityTasks(w http.ResponseWriter, r *http.Request)
 	// Complete a remote activity task
 	// (POST /v1/engine/activities/{id}/complete)
-	CompleteRemoteActivityTask(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params CompleteRemoteActivityTaskParams)
+	CompleteRemoteActivityTask(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// Fail or retry a remote activity task
 	// (POST /v1/engine/activities/{id}/fail)
-	FailRemoteActivityTask(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params FailRemoteActivityTaskParams)
+	FailRemoteActivityTask(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// Renew a remote activity task lease
 	// (POST /v1/engine/activities/{id}/heartbeat)
-	HeartbeatRemoteActivityTask(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params HeartbeatRemoteActivityTaskParams)
+	HeartbeatRemoteActivityTask(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// List registered engine workflow definitions
 	// (GET /v1/engine/definitions)
 	ListEngineDefinitions(w http.ResponseWriter, r *http.Request)
@@ -1902,16 +1753,16 @@ type ServerInterface interface {
 	GetEngineInstance(w http.ResponseWriter, r *http.Request, instanceKey string)
 	// Preview or request bulk projection repair for engine runs
 	// (POST /v1/engine/projections/backfill)
-	BackfillEngineProjections(w http.ResponseWriter, r *http.Request, params BackfillEngineProjectionsParams)
+	BackfillEngineProjections(w http.ResponseWriter, r *http.Request)
 	// Start an engine workflow run
 	// (POST /v1/engine/runs)
-	StartEngineRun(w http.ResponseWriter, r *http.Request, params StartEngineRunParams)
+	StartEngineRun(w http.ResponseWriter, r *http.Request)
 	// Get an engine run
 	// (GET /v1/engine/runs/{run_id})
 	GetEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
 	// Request cancellation of an engine run
 	// (POST /v1/engine/runs/{run_id}/cancel)
-	CancelEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params CancelEngineRunParams)
+	CancelEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
 	// Get engine run history
 	// (GET /v1/engine/runs/{run_id}/history)
 	GetEngineRunHistory(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params GetEngineRunHistoryParams)
@@ -1920,32 +1771,29 @@ type ServerInterface interface {
 	GetEngineRunPendingWork(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
 	// Purge projected detail and optionally retained history for an engine run
 	// (POST /v1/engine/runs/{run_id}/purge)
-	PurgeEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params PurgeEngineRunParams)
+	PurgeEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
 	// Request projection repair for an engine run
 	// (POST /v1/engine/runs/{run_id}/repair)
-	RepairEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params RepairEngineRunParams)
+	RepairEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
 	// Get the terminal result for an engine run
 	// (GET /v1/engine/runs/{run_id}/result)
 	GetEngineRunResult(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
 	// Resume a suspended engine run
 	// (POST /v1/engine/runs/{run_id}/resume)
-	ResumeEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params ResumeEngineRunParams)
+	ResumeEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
 	// Deliver a signal to an engine run
 	// (POST /v1/engine/runs/{run_id}/signal)
-	SignalEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params SignalEngineRunParams)
+	SignalEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
 	// Suspend an engine run without terminating it
 	// (POST /v1/engine/runs/{run_id}/suspend)
-	SuspendEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params SuspendEngineRunParams)
+	SuspendEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
 	// Forcefully terminate an engine run
 	// (POST /v1/engine/runs/{run_id}/terminate)
-	TerminateEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params TerminateEngineRunParams)
+	TerminateEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
 	// Ingest traces, spans, and events
 	// (POST /v1/ingest)
-	Ingest(w http.ResponseWriter, r *http.Request, params IngestParams)
-	// Get ingest batch status
-	// (GET /v1/ingest/batches/{id})
-	GetBatchStatus(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
-	// Ingest OTLP/HTTP trace exports (preview)
+	Ingest(w http.ResponseWriter, r *http.Request)
+	// Ingest OTLP/HTTP trace exports
 	// (POST /v1/traces)
 	OTLPTraces(w http.ResponseWriter, r *http.Request)
 }
@@ -1954,19 +1802,13 @@ type ServerInterface interface {
 
 type Unimplemented struct{}
 
-// Get the debugger's runtime access configuration
-// (GET /api/auth/config)
-func (_ Unimplemented) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
 // List all projects in the deployment
 // (GET /api/projects)
 func (_ Unimplemented) ListProjects(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Create a new project and return its API key
+// Create a new project
 // (POST /api/projects)
 func (_ Unimplemented) CreateProject(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -1981,12 +1823,6 @@ func (_ Unimplemented) DeleteProject(w http.ResponseWriter, r *http.Request, id 
 // Rename an existing project
 // (PATCH /api/projects/{id})
 func (_ Unimplemented) UpdateProject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// Rotate the API key for a project
-// (POST /api/projects/{id}/rotate)
-func (_ Unimplemented) RotateProjectAPIKey(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2046,25 +1882,25 @@ func (_ Unimplemented) GetSpanPayload(w http.ResponseWriter, r *http.Request, id
 
 // Claim remote engine activity tasks
 // (POST /v1/engine/activities/claim)
-func (_ Unimplemented) ClaimRemoteActivityTasks(w http.ResponseWriter, r *http.Request, params ClaimRemoteActivityTasksParams) {
+func (_ Unimplemented) ClaimRemoteActivityTasks(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // Complete a remote activity task
 // (POST /v1/engine/activities/{id}/complete)
-func (_ Unimplemented) CompleteRemoteActivityTask(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params CompleteRemoteActivityTaskParams) {
+func (_ Unimplemented) CompleteRemoteActivityTask(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // Fail or retry a remote activity task
 // (POST /v1/engine/activities/{id}/fail)
-func (_ Unimplemented) FailRemoteActivityTask(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params FailRemoteActivityTaskParams) {
+func (_ Unimplemented) FailRemoteActivityTask(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // Renew a remote activity task lease
 // (POST /v1/engine/activities/{id}/heartbeat)
-func (_ Unimplemented) HeartbeatRemoteActivityTask(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params HeartbeatRemoteActivityTaskParams) {
+func (_ Unimplemented) HeartbeatRemoteActivityTask(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2088,13 +1924,13 @@ func (_ Unimplemented) GetEngineInstance(w http.ResponseWriter, r *http.Request,
 
 // Preview or request bulk projection repair for engine runs
 // (POST /v1/engine/projections/backfill)
-func (_ Unimplemented) BackfillEngineProjections(w http.ResponseWriter, r *http.Request, params BackfillEngineProjectionsParams) {
+func (_ Unimplemented) BackfillEngineProjections(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // Start an engine workflow run
 // (POST /v1/engine/runs)
-func (_ Unimplemented) StartEngineRun(w http.ResponseWriter, r *http.Request, params StartEngineRunParams) {
+func (_ Unimplemented) StartEngineRun(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2106,7 +1942,7 @@ func (_ Unimplemented) GetEngineRun(w http.ResponseWriter, r *http.Request, runI
 
 // Request cancellation of an engine run
 // (POST /v1/engine/runs/{run_id}/cancel)
-func (_ Unimplemented) CancelEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params CancelEngineRunParams) {
+func (_ Unimplemented) CancelEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2124,13 +1960,13 @@ func (_ Unimplemented) GetEngineRunPendingWork(w http.ResponseWriter, r *http.Re
 
 // Purge projected detail and optionally retained history for an engine run
 // (POST /v1/engine/runs/{run_id}/purge)
-func (_ Unimplemented) PurgeEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params PurgeEngineRunParams) {
+func (_ Unimplemented) PurgeEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // Request projection repair for an engine run
 // (POST /v1/engine/runs/{run_id}/repair)
-func (_ Unimplemented) RepairEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params RepairEngineRunParams) {
+func (_ Unimplemented) RepairEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2142,41 +1978,35 @@ func (_ Unimplemented) GetEngineRunResult(w http.ResponseWriter, r *http.Request
 
 // Resume a suspended engine run
 // (POST /v1/engine/runs/{run_id}/resume)
-func (_ Unimplemented) ResumeEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params ResumeEngineRunParams) {
+func (_ Unimplemented) ResumeEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // Deliver a signal to an engine run
 // (POST /v1/engine/runs/{run_id}/signal)
-func (_ Unimplemented) SignalEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params SignalEngineRunParams) {
+func (_ Unimplemented) SignalEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // Suspend an engine run without terminating it
 // (POST /v1/engine/runs/{run_id}/suspend)
-func (_ Unimplemented) SuspendEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params SuspendEngineRunParams) {
+func (_ Unimplemented) SuspendEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // Forcefully terminate an engine run
 // (POST /v1/engine/runs/{run_id}/terminate)
-func (_ Unimplemented) TerminateEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID, params TerminateEngineRunParams) {
+func (_ Unimplemented) TerminateEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // Ingest traces, spans, and events
 // (POST /v1/ingest)
-func (_ Unimplemented) Ingest(w http.ResponseWriter, r *http.Request, params IngestParams) {
+func (_ Unimplemented) Ingest(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Get ingest batch status
-// (GET /v1/ingest/batches/{id})
-func (_ Unimplemented) GetBatchStatus(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// Ingest OTLP/HTTP trace exports (preview)
+// Ingest OTLP/HTTP trace exports
 // (POST /v1/traces)
 func (_ Unimplemented) OTLPTraces(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -2191,26 +2021,12 @@ type ServerInterfaceWrapper struct {
 
 type MiddlewareFunc func(http.Handler) http.Handler
 
-// GetAuthConfig operation middleware
-func (siw *ServerInterfaceWrapper) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetAuthConfig(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // ListProjects operation middleware
 func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2230,7 +2046,7 @@ func (siw *ServerInterfaceWrapper) CreateProject(w http.ResponseWriter, r *http.
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2261,7 +2077,7 @@ func (siw *ServerInterfaceWrapper) DeleteProject(w http.ResponseWriter, r *http.
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2292,43 +2108,12 @@ func (siw *ServerInterfaceWrapper) UpdateProject(w http.ResponseWriter, r *http.
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateProject(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// RotateProjectAPIKey operation middleware
-func (siw *ServerInterfaceWrapper) RotateProjectAPIKey(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RotateProjectAPIKey(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2345,7 +2130,7 @@ func (siw *ServerInterfaceWrapper) ListSessions(w http.ResponseWriter, r *http.R
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2435,7 +2220,7 @@ func (siw *ServerInterfaceWrapper) GetSession(w http.ResponseWriter, r *http.Req
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2477,7 +2262,7 @@ func (siw *ServerInterfaceWrapper) GetSessionCompare(w http.ResponseWriter, r *h
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2549,7 +2334,7 @@ func (siw *ServerInterfaceWrapper) GetSessionNarrative(w http.ResponseWriter, r 
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2582,7 +2367,7 @@ func (siw *ServerInterfaceWrapper) ListTraces(w http.ResponseWriter, r *http.Req
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2808,7 +2593,7 @@ func (siw *ServerInterfaceWrapper) GetTrace(w http.ResponseWriter, r *http.Reque
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2850,7 +2635,7 @@ func (siw *ServerInterfaceWrapper) GetTraceEvents(w http.ResponseWriter, r *http
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2908,7 +2693,7 @@ func (siw *ServerInterfaceWrapper) ListSpansByTrace(w http.ResponseWriter, r *ht
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2959,7 +2744,7 @@ func (siw *ServerInterfaceWrapper) GetSpanPayload(w http.ResponseWriter, r *http
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -2988,40 +2773,14 @@ func (siw *ServerInterfaceWrapper) GetSpanPayload(w http.ResponseWriter, r *http
 // ClaimRemoteActivityTasks operation middleware
 func (siw *ServerInterfaceWrapper) ClaimRemoteActivityTasks(w http.ResponseWriter, r *http.Request) {
 
-	var err error
-
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params ClaimRemoteActivityTasksParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Engine-Preview" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Engine-Preview")]; found {
-		var XContinuaEnginePreview string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Engine-Preview", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Engine-Preview", valueList[0], &XContinuaEnginePreview, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Engine-Preview", Err: err})
-			return
-		}
-
-		params.XContinuaEnginePreview = &XContinuaEnginePreview
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ClaimRemoteActivityTasks(w, r, params)
+		siw.Handler.ClaimRemoteActivityTasks(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3047,36 +2806,12 @@ func (siw *ServerInterfaceWrapper) CompleteRemoteActivityTask(w http.ResponseWri
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params CompleteRemoteActivityTaskParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Engine-Preview" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Engine-Preview")]; found {
-		var XContinuaEnginePreview string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Engine-Preview", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Engine-Preview", valueList[0], &XContinuaEnginePreview, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Engine-Preview", Err: err})
-			return
-		}
-
-		params.XContinuaEnginePreview = &XContinuaEnginePreview
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CompleteRemoteActivityTask(w, r, id, params)
+		siw.Handler.CompleteRemoteActivityTask(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3102,36 +2837,12 @@ func (siw *ServerInterfaceWrapper) FailRemoteActivityTask(w http.ResponseWriter,
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params FailRemoteActivityTaskParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Engine-Preview" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Engine-Preview")]; found {
-		var XContinuaEnginePreview string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Engine-Preview", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Engine-Preview", valueList[0], &XContinuaEnginePreview, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Engine-Preview", Err: err})
-			return
-		}
-
-		params.XContinuaEnginePreview = &XContinuaEnginePreview
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.FailRemoteActivityTask(w, r, id, params)
+		siw.Handler.FailRemoteActivityTask(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3157,36 +2868,12 @@ func (siw *ServerInterfaceWrapper) HeartbeatRemoteActivityTask(w http.ResponseWr
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params HeartbeatRemoteActivityTaskParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Engine-Preview" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Engine-Preview")]; found {
-		var XContinuaEnginePreview string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Engine-Preview", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Engine-Preview", valueList[0], &XContinuaEnginePreview, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Engine-Preview", Err: err})
-			return
-		}
-
-		params.XContinuaEnginePreview = &XContinuaEnginePreview
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.HeartbeatRemoteActivityTask(w, r, id, params)
+		siw.Handler.HeartbeatRemoteActivityTask(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3201,7 +2888,7 @@ func (siw *ServerInterfaceWrapper) ListEngineDefinitions(w http.ResponseWriter, 
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3221,7 +2908,7 @@ func (siw *ServerInterfaceWrapper) GetEngineHealth(w http.ResponseWriter, r *htt
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3252,7 +2939,7 @@ func (siw *ServerInterfaceWrapper) GetEngineInstance(w http.ResponseWriter, r *h
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3270,40 +2957,14 @@ func (siw *ServerInterfaceWrapper) GetEngineInstance(w http.ResponseWriter, r *h
 // BackfillEngineProjections operation middleware
 func (siw *ServerInterfaceWrapper) BackfillEngineProjections(w http.ResponseWriter, r *http.Request) {
 
-	var err error
-
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params BackfillEngineProjectionsParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Engine-Preview" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Engine-Preview")]; found {
-		var XContinuaEnginePreview string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Engine-Preview", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Engine-Preview", valueList[0], &XContinuaEnginePreview, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Engine-Preview", Err: err})
-			return
-		}
-
-		params.XContinuaEnginePreview = &XContinuaEnginePreview
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.BackfillEngineProjections(w, r, params)
+		siw.Handler.BackfillEngineProjections(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3316,40 +2977,14 @@ func (siw *ServerInterfaceWrapper) BackfillEngineProjections(w http.ResponseWrit
 // StartEngineRun operation middleware
 func (siw *ServerInterfaceWrapper) StartEngineRun(w http.ResponseWriter, r *http.Request) {
 
-	var err error
-
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params StartEngineRunParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Engine-Preview" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Engine-Preview")]; found {
-		var XContinuaEnginePreview string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Engine-Preview", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Engine-Preview", valueList[0], &XContinuaEnginePreview, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Engine-Preview", Err: err})
-			return
-		}
-
-		params.XContinuaEnginePreview = &XContinuaEnginePreview
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.StartEngineRun(w, r, params)
+		siw.Handler.StartEngineRun(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3375,7 +3010,7 @@ func (siw *ServerInterfaceWrapper) GetEngineRun(w http.ResponseWriter, r *http.R
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3406,36 +3041,12 @@ func (siw *ServerInterfaceWrapper) CancelEngineRun(w http.ResponseWriter, r *htt
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params CancelEngineRunParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Engine-Preview" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Engine-Preview")]; found {
-		var XContinuaEnginePreview string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Engine-Preview", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Engine-Preview", valueList[0], &XContinuaEnginePreview, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Engine-Preview", Err: err})
-			return
-		}
-
-		params.XContinuaEnginePreview = &XContinuaEnginePreview
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CancelEngineRun(w, r, runId, params)
+		siw.Handler.CancelEngineRun(w, r, runId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3461,7 +3072,7 @@ func (siw *ServerInterfaceWrapper) GetEngineRunHistory(w http.ResponseWriter, r 
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3511,7 +3122,7 @@ func (siw *ServerInterfaceWrapper) GetEngineRunPendingWork(w http.ResponseWriter
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3542,36 +3153,12 @@ func (siw *ServerInterfaceWrapper) PurgeEngineRun(w http.ResponseWriter, r *http
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params PurgeEngineRunParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Engine-Preview" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Engine-Preview")]; found {
-		var XContinuaEnginePreview string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Engine-Preview", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Engine-Preview", valueList[0], &XContinuaEnginePreview, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Engine-Preview", Err: err})
-			return
-		}
-
-		params.XContinuaEnginePreview = &XContinuaEnginePreview
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PurgeEngineRun(w, r, runId, params)
+		siw.Handler.PurgeEngineRun(w, r, runId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3597,36 +3184,12 @@ func (siw *ServerInterfaceWrapper) RepairEngineRun(w http.ResponseWriter, r *htt
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params RepairEngineRunParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Engine-Preview" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Engine-Preview")]; found {
-		var XContinuaEnginePreview string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Engine-Preview", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Engine-Preview", valueList[0], &XContinuaEnginePreview, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Engine-Preview", Err: err})
-			return
-		}
-
-		params.XContinuaEnginePreview = &XContinuaEnginePreview
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RepairEngineRun(w, r, runId, params)
+		siw.Handler.RepairEngineRun(w, r, runId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3652,7 +3215,7 @@ func (siw *ServerInterfaceWrapper) GetEngineRunResult(w http.ResponseWriter, r *
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -3683,36 +3246,12 @@ func (siw *ServerInterfaceWrapper) ResumeEngineRun(w http.ResponseWriter, r *htt
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params ResumeEngineRunParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Engine-Preview" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Engine-Preview")]; found {
-		var XContinuaEnginePreview string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Engine-Preview", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Engine-Preview", valueList[0], &XContinuaEnginePreview, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Engine-Preview", Err: err})
-			return
-		}
-
-		params.XContinuaEnginePreview = &XContinuaEnginePreview
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ResumeEngineRun(w, r, runId, params)
+		siw.Handler.ResumeEngineRun(w, r, runId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3738,36 +3277,12 @@ func (siw *ServerInterfaceWrapper) SignalEngineRun(w http.ResponseWriter, r *htt
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params SignalEngineRunParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Engine-Preview" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Engine-Preview")]; found {
-		var XContinuaEnginePreview string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Engine-Preview", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Engine-Preview", valueList[0], &XContinuaEnginePreview, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Engine-Preview", Err: err})
-			return
-		}
-
-		params.XContinuaEnginePreview = &XContinuaEnginePreview
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SignalEngineRun(w, r, runId, params)
+		siw.Handler.SignalEngineRun(w, r, runId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3793,36 +3308,12 @@ func (siw *ServerInterfaceWrapper) SuspendEngineRun(w http.ResponseWriter, r *ht
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params SuspendEngineRunParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Engine-Preview" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Engine-Preview")]; found {
-		var XContinuaEnginePreview string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Engine-Preview", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Engine-Preview", valueList[0], &XContinuaEnginePreview, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Engine-Preview", Err: err})
-			return
-		}
-
-		params.XContinuaEnginePreview = &XContinuaEnginePreview
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SuspendEngineRun(w, r, runId, params)
+		siw.Handler.SuspendEngineRun(w, r, runId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3848,36 +3339,12 @@ func (siw *ServerInterfaceWrapper) TerminateEngineRun(w http.ResponseWriter, r *
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params TerminateEngineRunParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Engine-Preview" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Engine-Preview")]; found {
-		var XContinuaEnginePreview string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Engine-Preview", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Engine-Preview", valueList[0], &XContinuaEnginePreview, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Engine-Preview", Err: err})
-			return
-		}
-
-		params.XContinuaEnginePreview = &XContinuaEnginePreview
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.TerminateEngineRun(w, r, runId, params)
+		siw.Handler.TerminateEngineRun(w, r, runId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3890,79 +3357,14 @@ func (siw *ServerInterfaceWrapper) TerminateEngineRun(w http.ResponseWriter, r *
 // Ingest operation middleware
 func (siw *ServerInterfaceWrapper) Ingest(w http.ResponseWriter, r *http.Request) {
 
-	var err error
-
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params IngestParams
-
-	// ------------- Optional query parameter "sync" -------------
-
-	err = runtime.BindQueryParameter("form", true, false, "sync", r.URL.Query(), &params.Sync)
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sync", Err: err})
-		return
-	}
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Async-Version" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Async-Version")]; found {
-		var XContinuaAsyncVersion string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Async-Version", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Async-Version", valueList[0], &XContinuaAsyncVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Async-Version", Err: err})
-			return
-		}
-
-		params.XContinuaAsyncVersion = &XContinuaAsyncVersion
-
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.Ingest(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetBatchStatus operation middleware
-func (siw *ServerInterfaceWrapper) GetBatchStatus(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetBatchStatus(w, r, id)
+		siw.Handler.Ingest(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3977,7 +3379,7 @@ func (siw *ServerInterfaceWrapper) OTLPTraces(w http.ResponseWriter, r *http.Req
 
 	ctx := r.Context()
 
-	ctx = context.WithValue(ctx, ApiKeyScopes, []string{})
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
@@ -4106,9 +3508,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	}
 
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/auth/config", wrapper.GetAuthConfig)
-	})
-	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/projects", wrapper.ListProjects)
 	})
 	r.Group(func(r chi.Router) {
@@ -4119,9 +3518,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/api/projects/{id}", wrapper.UpdateProject)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/projects/{id}/rotate", wrapper.RotateProjectAPIKey)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/sessions", wrapper.ListSessions)
@@ -4212,9 +3608,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/ingest", wrapper.Ingest)
-	})
-	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/v1/ingest/batches/{id}", wrapper.GetBatchStatus)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/traces", wrapper.OTLPTraces)

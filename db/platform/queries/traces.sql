@@ -5,19 +5,8 @@ LEFT JOIN sessions s ON s.id = t.session_id AND s.project_id = t.project_id
 WHERE t.id = sqlc.arg(id)
   AND (sqlc.narg(project_filter_id)::uuid IS NULL OR t.project_id = sqlc.narg(project_filter_id)::uuid);
 
--- name: GetTraceVersion :one
--- Get trace version for optimistic concurrency checks (e.g., rollup re-enqueue).
-SELECT version FROM traces WHERE id = $1;
-
 -- name: GetTraceByExternalID :one
 SELECT * FROM traces WHERE project_id = $1 AND trace_id = $2;
-
--- name: GetTraceByProjectAndEngineRunIDForUpdate :one
-SELECT *
-FROM traces
-WHERE project_id = $1
-  AND engine_run_id = $2
-FOR UPDATE;
 
 -- name: ListTraceSessionExternalIDs :many
 -- The session each of the given traces is filed under, read without a lock. Ingest reads
@@ -27,9 +16,6 @@ FROM traces t
 JOIN sessions s ON s.id = t.session_id
 WHERE t.project_id = sqlc.arg(project_id)
   AND t.trace_id = ANY(sqlc.arg(trace_ids)::text[]);
-
--- name: GetTraceUUID :one
-SELECT id FROM traces WHERE project_id = $1 AND trace_id = $2;
 
 -- name: LockTraceUUID :one
 -- Resolve a trace by external ID and take the same row lock an UPDATE takes, so ingest
@@ -90,15 +76,6 @@ SELECT COUNT(*) FROM traces
 WHERE session_id = sqlc.arg(session_id)
   AND (sqlc.narg(project_filter_id)::uuid IS NULL OR project_id = sqlc.narg(project_filter_id)::uuid);
 
--- name: CreateTrace :one
-INSERT INTO traces (
-    project_id, session_id, trace_id, name, user_id, tags,
-    environment, release, metadata, input, output,
-    status, start_time, end_time
-)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-RETURNING *;
-
 -- name: CreateEngineTraceShell :one
 INSERT INTO traces (
     project_id, session_id, trace_id, name, user_id, tags,
@@ -135,33 +112,6 @@ SET engine_run_status = $2,
     version = COALESCE(version, 1) + 1
 WHERE engine_run_id = $1
 RETURNING *;
-
--- name: FlipProjectionStateToSummaryOnly :execrows
-UPDATE traces
-SET engine_projection_state = 'summary_only',
-    engine_projection_updated_at = NOW(),
-    updated_at = NOW(),
-    version = COALESCE(version, 1) + 1
-WHERE engine_run_id = $1
-  AND COALESCE(engine_projection_state, 'up_to_date') IN ('up_to_date', 'catching_up');
-
--- name: FlipProjectionStateToJournalExpired :execrows
-UPDATE traces
-SET engine_projection_state = 'journal_expired',
-    engine_projection_updated_at = NOW(),
-    updated_at = NOW(),
-    version = COALESCE(version, 1) + 1
-WHERE engine_run_id = $1
-  AND COALESCE(engine_projection_state, 'up_to_date') IN ('up_to_date', 'catching_up', 'summary_only');
-
--- name: FlipProjectionStateToCatchingUp :execrows
-UPDATE traces
-SET engine_projection_state = 'catching_up',
-    engine_projection_updated_at = NOW(),
-    updated_at = NOW(),
-    version = COALESCE(version, 1) + 1
-WHERE engine_run_id = $1
-  AND COALESCE(engine_projection_state, 'up_to_date') = 'summary_only';
 
 -- name: UpsertTrace :one
 -- Upsert trace with patch semantics: NULL values don't overwrite existing.
@@ -229,25 +179,3 @@ ON CONFLICT (project_id, trace_id) DO UPDATE SET
     updated_at = NOW(),
     version = traces.version + 1
 RETURNING *;
-
--- name: UpdateTraceStatus :one
-UPDATE traces
-SET status = $2, end_time = $3, updated_at = NOW(), version = version + 1
-WHERE id = $1
-RETURNING *;
-
--- name: UpdateTraceRollups :exec
-UPDATE traces
-SET
-    total_spans = $2,
-    total_tokens_in = $3,
-    total_tokens_out = $4,
-    total_cost = $5,
-    error_count = $6,
-    duration_ms = CASE
-        WHEN end_time IS NOT NULL AND start_time IS NOT NULL
-        THEN EXTRACT(EPOCH FROM (end_time - start_time)) * 1000
-        ELSE duration_ms
-    END,
-    updated_at = NOW()
-WHERE id = $1;

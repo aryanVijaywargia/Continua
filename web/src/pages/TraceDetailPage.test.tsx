@@ -2,14 +2,14 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  clearApiKey,
-  setApiKey,
   type SpanPayload,
   type TimelineEvent,
   type TraceDetail,
 } from '../api/client';
 import { setMatchMediaMatches } from '../test/matchMedia';
 import { downloadJsonFile } from '../utils/downloadJson';
+import { getReasonExplanation } from '../utils/retrySafety';
+import { SELECT_STEP_HINT } from './traceDetail/TraceInspector';
 import {
   TIMELINE_POLL_INTERVAL_MS,
 } from './useTraceTimeline';
@@ -90,6 +90,51 @@ function createEngineTraceDetail(
   };
 }
 
+/** support_agent.run → plan, then refund.create failing twice. */
+function createFailedRefundSpans() {
+  const at = (seconds: string) => `2026-03-14T10:00:${seconds}Z`;
+  const refundError = 'StripeError: charge_already_refunded';
+  return [
+    createSpan({
+      span_id: 'root',
+      name: 'support_agent.run',
+      kind: 'AGENT',
+      status: 'FAILED',
+      started_at: at('00.000'),
+      ended_at: at('05.000'),
+    }),
+    createSpan({
+      span_id: 'plan',
+      name: 'plan',
+      kind: 'LLM',
+      parent_span_id: 'root',
+      model: 'claude-sonnet',
+      started_at: at('01.000'),
+      ended_at: at('02.000'),
+    }),
+    createSpan({
+      span_id: 'refund-1',
+      name: 'refund.create',
+      kind: 'TOOL',
+      parent_span_id: 'root',
+      status: 'FAILED',
+      error_message: refundError,
+      started_at: at('02.000'),
+      ended_at: at('02.500'),
+    }),
+    createSpan({
+      span_id: 'refund-2',
+      name: 'refund.create',
+      kind: 'TOOL',
+      parent_span_id: 'root',
+      status: 'FAILED',
+      error_message: refundError,
+      started_at: at('03.000'),
+      ended_at: at('03.500'),
+    }),
+  ];
+}
+
 function createPendingWorkResponse() {
   return {
     run_id: '123e4567-e89b-12d3-a456-426614174103',
@@ -134,11 +179,9 @@ beforeEach(() => {
   vi.mocked(downloadJsonFile).mockReset();
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
-  setApiKey('test-key');
 });
 
 afterEach(() => {
-  clearApiKey();
   localStorage.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -191,18 +234,21 @@ describe('TraceDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Trace Context' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Execution steps' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Focus slow steps/ })).toBeInTheDocument();
-    expect(screen.getByText(/tokens ·/)).toBeInTheDocument();
+    const header = screen.getByRole('heading', { name: 'Checkout Trace' }).closest('header') as HTMLElement;
+    expect(within(header).getByText('Tokens').nextElementSibling).toHaveTextContent('200');
+    expect(within(header).getByText('Cost').nextElementSibling).toHaveTextContent('$0.12');
+    expect(within(header).getByText('User').nextElementSibling).toHaveTextContent('user-123');
+    expect(within(header).getByText('external-trace-checkout')).toBeInTheDocument();
     expect(screen.queryByText('Usage not verified')).not.toBeInTheDocument();
-    expect(screen.getByText('Select a step to inspect its input, output, and details.')).toBeInTheDocument();
+    expect(screen.getByText(SELECT_STEP_HINT)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Select step Root span' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Select step Child span' })).toBeInTheDocument();
     expect(getSpanPayloadRequests()).toHaveLength(0);
 
     await userEvent.click(screen.getByRole('button', { name: 'Select step Child span' }));
     expect(screen.getByRole('heading', { name: 'Child span' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Output' })).toHaveAttribute('aria-selected', 'false');
-    await userEvent.click(screen.getByRole('tab', { name: 'Output' }));
-    expect(screen.getByRole('tab', { name: 'Output' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Payload' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('No input payload was recorded for this step.')).toBeInTheDocument();
     expect(await screen.findByText('ok')).toBeInTheDocument();
     expect(getSpanPayloadRequests().map((url) => url.pathname)).toEqual([
       `/api/traces/${TRACE_ONE.id}/spans/${childSpan.id}/payload`,
@@ -233,6 +279,141 @@ describe('TraceDetailPage', () => {
     expect(screen.getByRole('region', { name: 'Execution steps' })).toBeInTheDocument();
   });
 
+  it('opens a failed trace on the failing step under a failure banner, on its Events tab', async () => {
+    const user = userEvent.setup();
+    const spans = createFailedRefundSpans();
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans }),
+        timeline: () =>
+          jsonResponse({
+            events: [
+              createTimelineEvent({
+                span_id: 'refund-1',
+                span_name: 'refund.create',
+                event_type: 'exception',
+                level: 'error',
+                message: 'Stripe refused the refund',
+              }),
+            ],
+            trace_status: 'FAILED',
+            has_more: false,
+          }),
+      })
+    );
+
+    const { router } = renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const banner = await screen.findByRole('region', { name: 'Failure' });
+    expect(banner).toHaveTextContent('Failed at step 3 of 4');
+    expect(banner).toHaveTextContent(
+      'refund.create → StripeError: charge_already_refunded · 2 attempts · retry safety unknown'
+    );
+    const header = screen.getByRole('heading', { name: 'Checkout Trace' }).closest('header') as HTMLElement;
+    expect(within(header).getByText('Steps').nextElementSibling).toHaveTextContent('4 · 3 failed');
+    expect(within(header).getByText('Models').nextElementSibling).toHaveTextContent('claude-sonnet');
+
+    expect(await screen.findByRole('heading', { name: 'refund.create' })).toBeInTheDocument();
+    const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+    expect(within(inspector).getByRole('tab', { name: 'Events 1' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(within(inspector).getByText('Stripe refused the refund')).toBeInTheDocument();
+
+    await user.click(within(inspector).getByRole('tab', { name: 'Error' }));
+    expect(screen.getByText(getReasonExplanation('no_effect_events'))).toBeInTheDocument();
+    expect(screen.getByText(/This step ran 2 times/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Select step plan' }));
+    await waitFor(() => expect(router.state.location.search).toContain('span=plan'));
+    await user.click(within(banner).getByRole('button', { name: 'Jump to failure' }));
+    await waitFor(() => expect(router.state.location.search).toContain('span=refund-1'));
+  });
+
+  it('filters steps to errors or a span kind and shows them as a tree', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: createFailedRefundSpans() }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    expect(await screen.findByRole('button', { name: 'Select step plan' })).toBeInTheDocument();
+    const errorsOnly = screen.getByRole('button', { name: 'Errors only 3' });
+    await user.click(errorsOnly);
+    expect(errorsOnly).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Select step plan' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Select step refund.create' })).toHaveLength(2);
+    expect(screen.getByText(/3 of 4 steps/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Show all' }));
+    const kinds = screen.getByRole('group', { name: 'Step kinds' });
+    await user.click(within(kinds).getByRole('button', { name: 'LLM' }));
+    expect(screen.getByRole('button', { name: 'Select step plan' })).toBeInTheDocument();
+    // The auto-selected failed step stays visible; its retry does not.
+    const refundRows = screen.getAllByRole('button', { name: 'Select step refund.create' });
+    expect(refundRows).toHaveLength(1);
+    expect(refundRows[0]).toHaveAttribute('aria-current', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'Tree' }));
+    const tree = screen.getByRole('list', { name: 'Span tree' });
+    expect(within(tree).getByRole('button', { name: 'Select span plan' })).toBeInTheDocument();
+    expect(within(tree).getByRole('button', { name: 'Select span support_agent.run' })).toBeInTheDocument();
+  });
+
+  it('keeps the execution view and filters in the URL', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: createFailedRefundSpans() }),
+      })
+    );
+
+    const { router } = renderTraceRoutes([`/traces/${TRACE_ONE.id}?span=plan&view=tree&errors=1`]);
+
+    const tree = await screen.findByRole('list', { name: 'Span tree' });
+    expect(screen.getByRole('button', { name: 'Errors only 3' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(tree).getAllByRole('button', { name: 'Select span refund.create' })).toHaveLength(2);
+
+    await user.click(screen.getByRole('button', { name: 'Errors only 3' }));
+    await user.click(within(screen.getByRole('group', { name: 'Step kinds' })).getByRole('button', { name: 'LLM' }));
+    await user.click(screen.getByRole('button', { name: 'Waterfall' }));
+
+    const search = new URLSearchParams(router.state.location.search);
+    expect(search.get('span')).toBe('plan');
+    expect(search.get('kinds')).toBe('LLM');
+    expect(search.has('errors')).toBe(false);
+    expect(search.has('view')).toBe(false);
+    expect(router.state.historyAction).toBe('REPLACE');
+  });
+
+  it('shows a chat payload as messages by role', async () => {
+    const span = createSpan({ span_id: 'llm', name: 'classify', kind: 'LLM', has_input: true });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: [span] }),
+        spanPayload: () =>
+          jsonResponse({
+            input: {
+              messages: [
+                { role: 'system', content: 'Classify the message.' },
+                { role: 'user', content: 'I was charged twice.' },
+              ],
+            },
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}?span=llm`]);
+
+    const messages = await screen.findByRole('list', { name: 'Messages' });
+    expect(within(messages).getByText('system')).toBeInTheDocument();
+    expect(within(messages).getByText('I was charged twice.')).toBeInTheDocument();
+  });
+
   it('shows truncation metadata inside the active span inspector', async () => {
     const truncatedSpan = createSpan({
       span_id: 'truncated',
@@ -258,9 +439,6 @@ describe('TraceDetailPage', () => {
 
     expect(await screen.findByRole('heading', { name: 'Truncated payload span' })).toBeInTheDocument();
     expect(await screen.findByText('Input payload was truncated before storage.')).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('tab', { name: 'Output' }));
-
     expect(screen.getByText('Output payload was truncated before storage.')).toBeInTheDocument();
   });
 
@@ -358,7 +536,7 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}?span=planner`]);
 
-    await user.click(await screen.findByRole('tab', { name: 'Details 1' }));
+    await user.click(await screen.findByRole('tab', { name: 'State diff 1' }));
     const stateSection = screen.getByRole('heading', { name: 'State' }).closest('section') as HTMLElement;
     expect(within(stateSection).getByText('status')).toBeInTheDocument();
     expect(within(stateSection).getByText('draft')).toBeInTheDocument();
@@ -389,9 +567,7 @@ describe('TraceDetailPage', () => {
     expect(router.state.location.search).toContain('debug=1');
 
     // the phantom span is not selected: inspector shows the empty prompt
-    expect(
-      screen.getByText('Select a step to inspect its input, output, and details.')
-    ).toBeInTheDocument();
+    expect(screen.getByText(SELECT_STEP_HINT)).toBeInTheDocument();
   });
 
   it('copies the effective trace URL and exports trace JSON', async () => {
@@ -458,7 +634,7 @@ describe('TraceDetailPage', () => {
 
     const heading = await screen.findByRole('heading', { name: 'Checkout Trace' });
     expect(
-      within(heading.parentElement as HTMLElement).getByTitle(
+      within(heading.closest('header') as HTMLElement).getByTitle(
         'No end time recorded, so the duration is unavailable.'
       )
     ).toHaveTextContent('—');
@@ -479,7 +655,8 @@ describe('TraceDetailPage', () => {
 
     const sectionTabs = await screen.findByRole('tablist', { name: 'Trace detail sections' });
     await userEvent.click(within(sectionTabs).getByRole('tab', { name: /Metrics/i }));
-    const durationCard = screen.getByText('Duration').closest('div')!.parentElement as HTMLElement;
+    const metrics = screen.getByRole('tabpanel');
+    const durationCard = within(metrics).getByText('Duration').closest('div')!.parentElement as HTMLElement;
     expect(within(durationCard).queryByText('Trace still running')).not.toBeInTheDocument();
     expect(within(durationCard).queryByText('1.50s')).not.toBeInTheDocument();
     expect(within(durationCard).getByText('No end time recorded')).toBeInTheDocument();
@@ -545,15 +722,15 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     expect((await screen.findAllByText('checkout')).length).toBeGreaterThan(0);
-    await user.click(screen.getByRole('tab', { name: 'Engine state' }));
+    await user.click(screen.getByRole('tab', { name: 'Engine' }));
 
-    expect(screen.getByRole('button', { name: 'Overview 0' })).toHaveAttribute(
-      'aria-pressed',
+    expect(screen.getByRole('tab', { name: 'Overview 0' })).toHaveAttribute(
+      'aria-selected',
       'true'
     );
-    expect(screen.getByRole('button', { name: 'Pending 0' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Engine history 0' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Result 0' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Pending 0' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Engine history 0' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Result 0' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Summary retained' })).toBeInTheDocument();
     expect(screen.getByText('Waiting on signal')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Signal' })).toBeInTheDocument();
@@ -561,7 +738,7 @@ describe('TraceDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Suspend' })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Signal' })).toHaveLength(1);
 
-    await user.click(screen.getByRole('button', { name: 'Pending 0' }));
+    await user.click(screen.getByRole('tab', { name: 'Pending 0' }));
     expect(screen.getAllByRole('button', { name: 'Signal' })).toHaveLength(1);
   });
 
@@ -584,16 +761,10 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
-    const runHeader = screen
-      .getAllByText('Version')
-      .map((label) => label.closest('.rounded-lg'))
-      .find(
-        (card) =>
-          card && within(card as HTMLElement).queryByText(base.engine!.run_id)
-      );
-    expect(runHeader).toBeDefined();
-    expect(within(runHeader as HTMLElement).getByText('v3')).toBeInTheDocument();
+    await user.click(await screen.findByRole('tab', { name: 'Engine' }));
+    const runHeader = screen.getByRole('region', { name: 'Engine run' });
+    expect(within(runHeader).getByText(base.engine!.run_id)).toBeInTheDocument();
+    expect(within(runHeader).getByText('v3')).toBeInTheDocument();
   });
 
   it('renders workflow.version_marker history events legibly', async () => {
@@ -620,8 +791,8 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
-    await user.click(await screen.findByRole('button', { name: 'Engine history 1' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine history 1' }));
 
     const eventType = await screen.findByText('workflow.version_marker');
     const historyRow = eventType.closest('.grid');
@@ -677,7 +848,7 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine' }));
 
     const bannerHeading = screen.getByRole('heading', { name: 'Run quarantined' });
     const quarantineBanner = bannerHeading.closest('section, [role="alert"]');
@@ -716,8 +887,8 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
-    expect(screen.getByRole('button', { name: 'Result 1' })).toBeInTheDocument();
+    await user.click(await screen.findByRole('tab', { name: 'Engine' }));
+    expect(screen.getByRole('tab', { name: 'Result 1' })).toBeInTheDocument();
     expect(screen.getAllByText('Closed').length).toBeGreaterThan(0);
     expect(screen.queryAllByText('Closing')).toHaveLength(0);
   });
@@ -744,8 +915,8 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
-    expect(await screen.findByRole('button', { name: 'Engine history 3+' })).toBeInTheDocument();
+    await user.click(await screen.findByRole('tab', { name: 'Engine' }));
+    expect(await screen.findByRole('tab', { name: 'Engine history 3+' })).toBeInTheDocument();
   });
 
   it('renders expired engine history in the Engine history tab', async () => {
@@ -762,8 +933,8 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
-    await user.click(await screen.findByRole('button', { name: 'Engine history 0' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine history 0' }));
 
     expect(
       await screen.findByText(
@@ -801,8 +972,8 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
-    await user.click(screen.getByRole('button', { name: 'Result 1' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine' }));
+    await user.click(screen.getByRole('tab', { name: 'Result 1' }));
 
     expect(await screen.findByText('Completed result')).toBeInTheDocument();
     expect(screen.getByText('"output"')).toBeInTheDocument();
@@ -836,8 +1007,8 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
-    await user.click(screen.getByRole('button', { name: 'Result 1' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine' }));
+    await user.click(screen.getByRole('tab', { name: 'Result 1' }));
 
     expect(await screen.findByText('FAILED result shell')).toBeInTheDocument();
     expect(screen.getByText('boom')).toBeInTheDocument();
@@ -855,8 +1026,8 @@ describe('TraceDetailPage', () => {
 
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
-    await user.click(await screen.findByRole('tab', { name: 'Engine state' }));
-    await user.click(screen.getByRole('button', { name: 'Result 0' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine' }));
+    await user.click(screen.getByRole('tab', { name: 'Result 0' }));
 
     expect(
       screen.getByText(
@@ -1045,22 +1216,6 @@ describe('TraceDetailPage', () => {
 
     expect((await screen.findAllByRole('button', { name: /Second live span/i })).length).toBeGreaterThan(0);
   }, 10_000);
-
-  it('shows auth recovery when the trace request is unauthorized', async () => {
-    fetchMock.mockImplementation(
-      buildFetchHandler({
-        detail: () => jsonResponse({ message: 'Invalid or missing API key' }, 401),
-      })
-    );
-
-    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid or missing API key');
-    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
-      'href',
-      `/traces/${TRACE_ONE.id}`
-    );
-  });
 
   it('does not refetch trace data when only span selection changes', async () => {
     const user = userEvent.setup();

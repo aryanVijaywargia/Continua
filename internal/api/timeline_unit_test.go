@@ -5,11 +5,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
+	"github.com/continua-ai/continua/internal/store"
 )
 
 func TestBuildTimelineEntries_EmptyInputs(t *testing.T) {
@@ -19,25 +18,26 @@ func TestBuildTimelineEntries_EmptyInputs(t *testing.T) {
 func TestBuildTimelineEntries_MixedSources(t *testing.T) {
 	traceID := uuid.New()
 	base := time.Date(2026, 3, 7, 10, 0, 0, 0, time.UTC)
+	end := base.Add(time.Second)
 	sequence := int32(2)
 	message := "alpha log"
 
 	entries := buildTimelineEntries(
-		[]platform.SpanEvent{
+		[]store.SpanEvent{
 			{
 				ID:               uuid.New(),
 				TraceID:          traceID,
 				SpanID:           "alpha",
 				EventType:        "log",
 				Level:            "info",
-				EventTs:          pgtype.Timestamptz{Time: base, Valid: true},
+				EventTs:          &base,
 				ServerIngestedAt: base.Add(10 * time.Millisecond),
 				Sequence:         &sequence,
 				Message:          &message,
 				CreatedAt:        base.Add(20 * time.Millisecond),
 			},
 		},
-		[]platform.ListSpanSummariesByTraceRow{
+		[]store.SpanSummary{
 			{
 				ID:        uuid.New(),
 				TraceID:   traceID,
@@ -45,7 +45,7 @@ func TestBuildTimelineEntries_MixedSources(t *testing.T) {
 				Name:      "Alpha Span",
 				Status:    "completed",
 				StartTime: base,
-				EndTime:   pgtype.Timestamptz{Time: base.Add(time.Second), Valid: true},
+				EndTime:   &end,
 				CreatedAt: base.Add(30 * time.Millisecond),
 			},
 		},
@@ -99,8 +99,8 @@ func TestPaginateTimelineEntries_EmptyAndCursorAtEnd(t *testing.T) {
 // event it was issued for changes type or disappears.
 func TestPaginateTimelineEntries_CursorOutlivesTheEventItNames(t *testing.T) {
 	base := time.Date(2026, 3, 7, 11, 0, 0, 0, time.UTC)
-	span := func(status string, updatedAt time.Time) platform.ListSpanSummariesByTraceRow {
-		row := platform.ListSpanSummariesByTraceRow{
+	span := func(status string, updatedAt time.Time) store.SpanSummary {
+		row := store.SpanSummary{
 			SpanID:    "alpha",
 			Status:    status,
 			StartTime: base,
@@ -108,19 +108,19 @@ func TestPaginateTimelineEntries_CursorOutlivesTheEventItNames(t *testing.T) {
 			UpdatedAt: updatedAt,
 		}
 		if status != "running" {
-			row.EndTime = pgtype.Timestamptz{Time: updatedAt, Valid: true}
+			row.EndTime = &updatedAt
 		}
 		return row
 	}
 
 	completed, err := paginateTimelineEntries(
-		buildTimelineEntries(nil, []platform.ListSpanSummariesByTraceRow{span("completed", base.Add(time.Second))}), nil, 10)
+		buildTimelineEntries(nil, []store.SpanSummary{span("completed", base.Add(time.Second))}), nil, 10)
 	require.NoError(t, err)
 	require.NotNil(t, completed.pollCursor)
 
 	for _, tc := range []struct {
 		name    string
-		span    platform.ListSpanSummariesByTraceRow
+		span    store.SpanSummary
 		wantIDs []string
 	}{
 		{"terminal type changed", span("failed", base.Add(2*time.Second)), []string{"alpha:span_failed"}},
@@ -128,7 +128,7 @@ func TestPaginateTimelineEntries_CursorOutlivesTheEventItNames(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			page, err := paginateTimelineEntries(
-				buildTimelineEntries(nil, []platform.ListSpanSummariesByTraceRow{tc.span}), completed.pollCursor, 10)
+				buildTimelineEntries(nil, []store.SpanSummary{tc.span}), completed.pollCursor, 10)
 			require.NoError(t, err)
 			ids := make([]string, len(page.page))
 			for i := range page.page {

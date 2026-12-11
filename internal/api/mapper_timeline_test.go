@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
+	"github.com/continua-ai/continua/internal/store"
 )
 
 func TestExplicitTimelineEventToAPI_PreservesSemanticEventTypes(t *testing.T) {
@@ -49,7 +49,7 @@ func TestExplicitTimelineEventToAPI_PreservesSemanticEventTypes(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			event := platform.SpanEvent{
+			event := store.SpanEvent{
 				ID:               uuid.New(),
 				TraceID:          uuid.New(),
 				SpanID:           "span-1",
@@ -69,7 +69,7 @@ func TestExplicitTimelineEventToAPI_DowngradesUnknownTypeWithOriginalTypeMetadat
 	payloadBytes, err := json.Marshal(map[string]any{"key": "value"})
 	require.NoError(t, err)
 
-	event := platform.SpanEvent{
+	event := store.SpanEvent{
 		ID:               uuid.New(),
 		TraceID:          uuid.New(),
 		SpanID:           "span-1",
@@ -111,7 +111,7 @@ func TestExplicitTimelineEventToAPI_DoesNotTagRecognizedCustomEvents(t *testing.
 	payloadBytes, err := json.Marshal(map[string]any{"kind": "manual"})
 	require.NoError(t, err)
 
-	event := platform.SpanEvent{
+	event := store.SpanEvent{
 		ID:               uuid.New(),
 		TraceID:          uuid.New(),
 		SpanID:           "span-1",
@@ -127,4 +127,15 @@ func TestExplicitTimelineEventToAPI_DoesNotTagRecognizedCustomEvents(t *testing.
 	assert.Equal(t, "manual", (*apiEvent.Payload)["kind"])
 	_, hasOriginalType := (*apiEvent.Payload)[originalEventTypePayloadKey]
 	assert.False(t, hasOriginalType)
+}
+
+func TestExplicitTimelineEventToAPI_TimestampFallsBackToServerIngestedAt(t *testing.T) {
+	ingestedAt := time.Date(2026, 3, 7, 10, 0, 5, 0, time.UTC)
+	sentAt := ingestedAt.Add(-5 * time.Second)
+
+	event := store.SpanEvent{ID: uuid.New(), EventType: "log", ServerIngestedAt: ingestedAt}
+	assert.Equal(t, ingestedAt, explicitTimelineEventToAPI(&event, nil).Timestamp)
+
+	event.EventTs = &sentAt
+	assert.Equal(t, sentAt, explicitTimelineEventToAPI(&event, nil).Timestamp)
 }

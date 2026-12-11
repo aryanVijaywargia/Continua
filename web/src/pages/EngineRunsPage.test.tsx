@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -7,17 +7,20 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
 } from 'react-router-dom';
-import { clearApiKey, setApiKey, type Trace } from '../api/client';
+import {
+  type EngineHistoryEvent,
+  type EnginePendingWorkResponse,
+  type Trace,
+  type TraceDetail,
+} from '../api/client';
 import { TRACE_ONE } from '../test/traceFixtures';
 import { ThemeProvider } from '../hooks/ThemeProvider';
+import { formatRelativeTime } from '../utils/format';
 import { DEFAULT_PAGE_SIZE } from '../utils/pagination';
 import { jsonResponse, readRequestUrl, type RequestInput } from './testUtils';
 import { EngineRunsPage } from './EngineRunsPage';
-import {
-  RuntimeAuthStateProvider,
-  type RuntimeAuthState,
-} from '../auth/runtime';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -57,6 +60,61 @@ const QUARANTINED_ENGINE_TRACE: Trace = {
     },
   },
 };
+
+const RUNNING_ENGINE_TRACE: Trace = {
+  ...ENGINE_TRACE,
+  id: 'engine-trace-running',
+  engine: {
+    ...ENGINE_TRACE.engine!,
+    run_id: '123e4567-e89b-12d3-a456-426614174110',
+    definition_name: 'checkout',
+    definition_version: 'v3',
+    instance_key: 'order-42',
+    status: 'RUNNING',
+    wait_state: { kind: 'activity', activity_key: 'charge-1', activity_type: 'charge_card' },
+    pending_work: { pending_activity_tasks: 1, pending_inbox_items: 0 },
+  },
+};
+
+const FAILED_ENGINE_TRACE: Trace = {
+  ...ENGINE_TRACE,
+  id: 'engine-trace-failed',
+  engine: {
+    ...ENGINE_TRACE.engine!,
+    run_id: '123e4567-e89b-12d3-a456-426614174120',
+    instance_key: 'refund-7',
+    status: 'FAILED',
+  },
+};
+
+const HISTORY_EVENTS: EngineHistoryEvent[] = [
+  {
+    id: 1,
+    sequence_no: 1,
+    event_type: 'workflow.started',
+    payload: {},
+    created_at: '2026-03-14T10:00:00.000Z',
+  },
+  {
+    id: 2,
+    sequence_no: 2,
+    event_type: 'activity.scheduled',
+    payload: { activity_key: 'charge-1', activity_type: 'charge_card' },
+    created_at: '2026-03-14T10:00:00.004Z',
+  },
+  {
+    id: 3,
+    sequence_no: 3,
+    event_type: 'activity.retry_scheduled',
+    payload: {
+      activity_key: 'charge-1',
+      activity_type: 'charge_card',
+      failed_attempt: 1,
+      error_code: 'timeout',
+    },
+    created_at: '2026-03-14T10:00:02.004Z',
+  },
+];
 
 const DEFINITIONS = [
   {
@@ -103,6 +161,7 @@ const DEFINITIONS = [
 
 function LocationProbe() {
   const location = useLocation();
+  const navigate = useNavigate();
   const state = location.state as { returnTo?: string } | null;
 
   return (
@@ -110,18 +169,14 @@ function LocationProbe() {
       <div data-testid="probe-pathname">{location.pathname}</div>
       <div data-testid="probe-search">{location.search}</div>
       <div data-testid="probe-return-to">{state?.returnTo}</div>
+      <button type="button" onClick={() => navigate(-1)}>
+        Probe back
+      </button>
     </>
   );
 }
 
-const DEFAULT_RUNTIME_AUTH: RuntimeAuthState = {
-  status: 'ready',
-};
-
-function renderEngineRunsPage(
-  initialEntry = '/engine/runs',
-  runtimeAuth: RuntimeAuthState = DEFAULT_RUNTIME_AUTH
-) {
+function renderEngineRunsPage(initialEntry = '/engine/runs') {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -132,62 +187,161 @@ function renderEngineRunsPage(
   });
 
   return render(
-    <RuntimeAuthStateProvider auth={runtimeAuth}>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider>
-          <MemoryRouter initialEntries={[initialEntry]}>
-            <Routes>
-              <Route
-                path="/engine/runs"
-                element={
-                  <>
-                    <EngineRunsPage />
-                    <LocationProbe />
-                  </>
-                }
-              />
-              <Route path="/traces/:traceId" element={<LocationProbe />} />
-            </Routes>
-          </MemoryRouter>
-        </ThemeProvider>
-      </QueryClientProvider>
-    </RuntimeAuthStateProvider>
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <Routes>
+            <Route
+              path="/engine/runs"
+              element={
+                <>
+                  <EngineRunsPage />
+                  <LocationProbe />
+                </>
+              }
+            />
+            <Route path="/traces/:traceId" element={<LocationProbe />} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>
   );
+}
+
+type Handler = (url: URL, init?: RequestInit) => Promise<Response> | Response;
+
+/** The page asks for each tab count with limit=1; the list asks for a full page. */
+function isListRequest(url: URL): boolean {
+  return url.pathname === '/api/traces' && url.searchParams.get('limit') !== '1';
+}
+
+function requestedUrls(): URL[] {
+  return fetchMock.mock.calls.map(
+    ([input]) => new URL(readRequestUrl(input as RequestInput), 'http://localhost')
+  );
+}
+
+function countRequests(): URL[] {
+  return requestedUrls().filter(
+    (url) => url.pathname === '/api/traces' && url.searchParams.get('limit') === '1'
+  );
+}
+
+function pendingWorkFor(trace: Trace): EnginePendingWorkResponse {
+  const wait = trace.engine?.wait_state;
+  return {
+    run_id: trace.engine!.run_id,
+    current_wait: wait ?? null,
+    activities:
+      wait?.kind === 'activity'
+        ? [
+            {
+              task_id: 'task-1',
+              activity_key: wait.activity_key as string,
+              activity_type: wait.activity_type as string,
+              status: 'claimed',
+              available_at: '2026-03-14T10:00:04.000Z',
+              attempt_count: 2,
+              execution_target: 'local',
+              claimed_by: 'worker-7f2c',
+            },
+          ]
+        : [],
+    timers: [],
+    signals: [],
+    pending_activity_tasks: wait?.kind === 'activity' ? 1 : 0,
+    pending_inbox_items: 0,
+  };
 }
 
 function mockEngineRequests({
   traces = [ENGINE_TRACE],
   total = traces.length,
+  details = {},
+  list,
   definitions = () => jsonResponse({ definitions: DEFINITIONS }),
+  history = () => jsonResponse({ events: HISTORY_EVENTS, has_more: false }),
   instance,
   start,
 }: {
   traces?: Trace[];
   total?: number;
-  definitions?: (url: URL, init?: RequestInit) => Promise<Response> | Response;
-  instance?: (url: URL, init?: RequestInit) => Promise<Response> | Response;
-  start?: (url: URL, init?: RequestInit) => Promise<Response> | Response;
+  details?: Record<string, TraceDetail>;
+  list?: Handler;
+  definitions?: Handler;
+  history?: Handler;
+  instance?: Handler;
+  start?: Handler;
 } = {}) {
   fetchMock.mockImplementation((input: RequestInput, init?: RequestInit) => {
     const url = new URL(readRequestUrl(input), 'http://localhost');
+    const method = init?.method ?? 'GET';
 
     if (url.pathname === '/api/traces') {
-      return jsonResponse({ traces, total });
+      if (list && isListRequest(url)) {
+        return list(url, init);
+      }
+      const status = url.searchParams.get('engine_run_status');
+      const matched = status
+        ? traces.filter((trace) => trace.engine?.status?.toLowerCase() === status)
+        : traces;
+      return jsonResponse({ traces: matched, total: status ? matched.length : total });
     }
-    if (
-      url.pathname === '/v1/engine/definitions' &&
-      (init?.method ?? 'GET') === 'GET'
-    ) {
+    const traceMatch = url.pathname.match(/^\/api\/traces\/([^/]+)$/);
+    if (traceMatch) {
+      const trace = traces.find((item) => item.id === traceMatch[1]);
+      const detail =
+        details[traceMatch[1]] ??
+        (trace ? { ...trace, engine: { ...trace.engine!, created_at: trace.started_at } } : null);
+      return detail
+        ? jsonResponse(detail)
+        : jsonResponse({ code: 'not_found', message: 'Trace not found' }, 404);
+    }
+    if (url.pathname === '/v1/engine/health') {
+      return jsonResponse({
+        generated_at: '2026-03-14T10:00:05.000Z',
+        projector: { lag_rows: 0, runs_catching_up: 0 },
+        queues: { runs_ready: 0, activity_tasks_pending: 1, inbox_pending: 0 },
+        workers: [
+          {
+            id: 'worker-7f2c',
+            last_claim_at: '2026-03-14T10:00:04.000Z',
+            active_leases: 1,
+            expired_leases: 0,
+            status: 'active',
+          },
+          {
+            id: 'worker-91ab',
+            last_claim_at: '2026-03-14T09:00:00.000Z',
+            active_leases: 0,
+            expired_leases: 0,
+            status: 'stale',
+          },
+        ],
+        retention: { summary_only_runs: 0, journal_expired_runs: 0 },
+      });
+    }
+    const runMatch = url.pathname.match(/^\/v1\/engine\/runs\/([^/]+)\/(history|pending-work)$/);
+    if (runMatch && method === 'GET') {
+      if (runMatch[2] === 'history') {
+        return history(url, init);
+      }
+      const trace = traces.find((item) => item.engine?.run_id === runMatch[1]);
+      return trace
+        ? jsonResponse(pendingWorkFor(trace))
+        : jsonResponse({ code: 'not_found', message: 'Run not found' }, 404);
+    }
+    if (url.pathname === '/v1/engine/definitions' && method === 'GET') {
       return definitions(url, init);
     }
     if (/^\/v1\/engine\/instances\/[^/]+$/.test(url.pathname) && instance) {
       return instance(url, init);
     }
-    if (url.pathname === '/v1/engine/runs' && init?.method === 'POST' && start) {
+    if (url.pathname === '/v1/engine/runs' && method === 'POST' && start) {
       return start(url, init);
     }
 
-    throw new Error(`Unhandled request: ${init?.method ?? 'GET'} ${url.pathname}`);
+    throw new Error(`Unhandled request: ${method} ${url.pathname}`);
   });
 }
 
@@ -197,15 +351,21 @@ async function openStartDialog(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByRole('heading', { name: 'Start run' });
 }
 
+function selectedRunPanel() {
+  return screen.findByRole('complementary', { name: 'Selected run' });
+}
+
+function currentSearch(): URLSearchParams {
+  return new URLSearchParams(screen.getByTestId('probe-search').textContent ?? '');
+}
+
 beforeEach(() => {
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
-  setApiKey('test-key');
 });
 
 afterEach(() => {
-  clearApiKey();
   localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -216,18 +376,14 @@ describe('EngineRunsPage', () => {
 
     renderEngineRunsPage();
 
-    expect(await screen.findByText('darklaunch.demo · v1')).toBeInTheDocument();
-    expect(screen.getByText('Queued')).toBeInTheDocument();
-    expect(screen.queryByText('darklaunch.demo · vv1')).not.toBeInTheDocument();
+    const table = await screen.findByRole('table');
+    expect(
+      within(table).getByRole('link', { name: 'darklaunch.demo v1 darklaunch-1' })
+    ).toBeInTheDocument();
+    expect(within(table).getByText('Queued')).toBeInTheDocument();
 
-    await waitFor(() => {
-      const requestUrl = new URL(
-        readRequestUrl(fetchMock.mock.calls[0]?.[0] as RequestInput),
-        'http://localhost'
-      );
-      expect(requestUrl.pathname).toBe('/api/traces');
-      expect(requestUrl.searchParams.get('engine_only')).toBe('true');
-    });
+    const listRequest = requestedUrls().find(isListRequest);
+    expect(listRequest?.searchParams.get('engine_only')).toBe('true');
   });
 
   it('renders quarantined runs with a quarantined status label and mismatch wait summary', async () => {
@@ -239,57 +395,142 @@ describe('EngineRunsPage', () => {
     const status = await within(table).findByText('Quarantined');
     const row = status.closest('tr');
     expect(row).not.toBeNull();
-    expect(
-      within(row as HTMLTableRowElement).getByText(/Replay mismatch/)
-    ).toBeInTheDocument();
+    const wait = within(row as HTMLTableRowElement).getByText(/Replay mismatch/);
+    expect(wait).toHaveClass('text-err');
     expect(
       within(row as HTMLTableRowElement).queryByText(/Waiting on engine state/)
     ).not.toBeInTheDocument();
   });
 
-  it('filters runs by engine status through the URL-driven quarantined filter', async () => {
+  it('shows status tabs with counts and keeps rare statuses out until they have runs', async () => {
+    mockEngineRequests({
+      traces: [ENGINE_TRACE, RUNNING_ENGINE_TRACE, FAILED_ENGINE_TRACE, QUARANTINED_ENGINE_TRACE],
+    });
+
+    renderEngineRunsPage();
+
+    const tablist = await screen.findByRole('tablist', { name: 'Run status' });
+    await waitFor(() => {
+      expect(within(tablist).getByRole('tab', { name: 'All 4' })).toBeInTheDocument();
+    });
+    expect(within(tablist).getByRole('tab', { name: 'All 4' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    await waitFor(() => {
+      expect(
+        within(tablist)
+          .getAllByRole('tab')
+          .map((tab) => tab.textContent)
+      ).toEqual([
+        'All 4',
+        'Running 1',
+        'Waiting 0',
+        'Failed 1',
+        'Completed 0',
+        'Cancelled 0',
+        'Queued 1',
+        'Quarantined 1',
+      ]);
+    });
+    expect(within(tablist).getByText('1', { selector: '#engine-runs-tab-failed span' })).toHaveClass(
+      'text-err'
+    );
+    expect(countRequests()).toHaveLength(11);
+  });
+
+  it('counts the rarer statuses only while the common counts leave runs out', async () => {
+    mockEngineRequests({ traces: [RUNNING_ENGINE_TRACE, FAILED_ENGINE_TRACE] });
+
+    renderEngineRunsPage();
+
+    const tablist = await screen.findByRole('tablist', { name: 'Run status' });
+    await waitFor(() => {
+      expect(within(tablist).getByRole('tab', { name: 'Cancelled 0' })).toBeInTheDocument();
+    });
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(6);
+    expect(countRequests().map((url) => url.searchParams.get('engine_run_status'))).toEqual([
+      null,
+      'running',
+      'waiting',
+      'failed',
+      'completed',
+      'cancelled',
+    ]);
+  });
+
+  it('polls the tab counts every 30s and the selected list every 5s', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mockEngineRequests({ traces: [RUNNING_ENGINE_TRACE, FAILED_ENGINE_TRACE] });
+
+      renderEngineRunsPage('/engine/runs?engine_run_status=running');
+
+      await screen.findByRole('table');
+      await waitFor(() => expect(countRequests()).toHaveLength(6));
+      expect(
+        within(screen.getByRole('tablist', { name: 'Run status' })).getByRole('tab', {
+          selected: true,
+        })
+      ).toHaveTextContent('Running 1');
+      fetchMock.mockClear();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_100);
+      });
+      expect(requestedUrls().filter(isListRequest).length).toBeGreaterThanOrEqual(1);
+      expect(countRequests()).toHaveLength(0);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(25_000);
+      });
+      expect(requestedUrls().filter(isListRequest).length).toBeGreaterThanOrEqual(5);
+      expect(countRequests()).toHaveLength(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('filters runs by engine status through the URL-driven status tabs', async () => {
     const user = userEvent.setup();
-    mockEngineRequests({ total: DEFAULT_PAGE_SIZE + 1 });
+    mockEngineRequests({
+      traces: [ENGINE_TRACE, QUARANTINED_ENGINE_TRACE],
+      total: DEFAULT_PAGE_SIZE + 1,
+    });
 
     const firstRender = renderEngineRunsPage();
 
-    await screen.findByText('darklaunch.demo · v1');
+    await screen.findByRole('table');
     await user.click(screen.getByRole('button', { name: 'Next page' }));
     await waitFor(() => {
       expect(
-        fetchMock.mock.calls.some(([input]) => {
-          const url = new URL(readRequestUrl(input as RequestInput), 'http://localhost');
-          return (
-            url.pathname === '/api/traces' &&
-            url.searchParams.get('offset') === String(DEFAULT_PAGE_SIZE)
-          );
-        })
+        requestedUrls().some(
+          (url) =>
+            isListRequest(url) && url.searchParams.get('offset') === String(DEFAULT_PAGE_SIZE)
+        )
       ).toBe(true);
     });
 
-    const statusFilter = screen.getByRole('combobox', { name: /status/i });
-    expect(statusFilter).toHaveDisplayValue('All statuses');
-    expect(
-      within(statusFilter).getByRole('option', { name: 'Quarantined' })
-    ).toHaveValue('quarantined');
-
-    await user.selectOptions(statusFilter, 'quarantined');
+    await user.click(await screen.findByRole('tab', { name: /^Quarantined/ }));
 
     await waitFor(() => {
-      const filteredRequest = fetchMock.mock.calls
-        .map(
-          ([input]) =>
-            new URL(readRequestUrl(input as RequestInput), 'http://localhost')
-        )
-        .find((url) => url.searchParams.get('engine_run_status') === 'quarantined');
+      const filteredRequest = requestedUrls().find(
+        (url) =>
+          isListRequest(url) && url.searchParams.get('engine_run_status') === 'quarantined'
+      );
       expect(filteredRequest).toBeDefined();
       expect(['0', null]).toContain(filteredRequest?.searchParams.get('offset'));
     });
-    expect(
-      new URLSearchParams(
-        screen.getByTestId('probe-search').textContent ?? ''
-      ).get('engine_run_status')
-    ).toBe('quarantined');
+    expect(currentSearch().get('engine_run_status')).toBe('quarantined');
+    expect(screen.getByRole('tab', { name: /^Quarantined/ })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+
+    await user.click(screen.getByRole('tab', { name: /^All/ }));
+    await waitFor(() => {
+      expect(currentSearch().has('engine_run_status')).toBe(false);
+    });
 
     firstRender.unmount();
     fetchMock.mockClear();
@@ -297,12 +538,46 @@ describe('EngineRunsPage', () => {
     renderEngineRunsPage('/engine/runs?engine_run_status=quarantined');
 
     await waitFor(() => {
-      const firstRequest = new URL(
-        readRequestUrl(fetchMock.mock.calls[0]?.[0] as RequestInput),
-        'http://localhost'
-      );
-      expect(firstRequest.searchParams.get('engine_run_status')).toBe('quarantined');
+      const listRequest = requestedUrls().find(isListRequest);
+      expect(listRequest?.searchParams.get('engine_run_status')).toBe('quarantined');
     });
+    expect(await screen.findByRole('tab', { name: /^Quarantined/ })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+  });
+
+  it('starts a status reached with Back at the first page', async () => {
+    const user = userEvent.setup();
+    mockEngineRequests({
+      traces: [ENGINE_TRACE, QUARANTINED_ENGINE_TRACE],
+      total: DEFAULT_PAGE_SIZE + 1,
+    });
+
+    renderEngineRunsPage('/engine/runs?engine_run_status=quarantined');
+
+    await screen.findByRole('table');
+    await user.click(screen.getByRole('tab', { name: /^All/ }));
+    await user.click(await screen.findByRole('button', { name: 'Next page' }));
+    await waitFor(() => {
+      expect(
+        requestedUrls().some(
+          (url) =>
+            isListRequest(url) && url.searchParams.get('offset') === String(DEFAULT_PAGE_SIZE)
+        )
+      ).toBe(true);
+    });
+    fetchMock.mockClear();
+
+    await user.click(screen.getByRole('button', { name: 'Probe back' }));
+
+    expect(currentSearch().get('engine_run_status')).toBe('quarantined');
+    await screen.findByText('Showing 1-1 of 1');
+    const listRequests = requestedUrls().filter(isListRequest);
+    expect(listRequests.length).toBeGreaterThan(0);
+    for (const url of listRequests) {
+      expect(url.searchParams.get('offset')).toBeNull();
+    }
   });
 
   it('sends engine_only with pagination params and renders the locked column order', async () => {
@@ -310,50 +585,57 @@ describe('EngineRunsPage', () => {
 
     renderEngineRunsPage();
 
-    expect(await screen.findByText('darklaunch.demo · v1')).toBeInTheDocument();
-    const requestUrl = new URL(
-      readRequestUrl(fetchMock.mock.calls[0]?.[0] as RequestInput),
-      'http://localhost'
-    );
-    expect(requestUrl.searchParams.get('engine_only')).toBe('true');
-    expect(requestUrl.searchParams.get('limit')).toBe(String(DEFAULT_PAGE_SIZE));
-    expect(requestUrl.searchParams.get('offset')).toBeNull();
+    await screen.findByRole('table');
+    const requestUrl = requestedUrls().find(isListRequest);
+    expect(requestUrl?.searchParams.get('engine_only')).toBe('true');
+    expect(requestUrl?.searchParams.get('limit')).toBe(String(DEFAULT_PAGE_SIZE));
+    expect(requestUrl?.searchParams.get('offset')).toBeNull();
     expect(
       screen.getAllByRole('columnheader').map((header) => header.textContent?.trim())
-    ).toEqual([
-      'Status',
-      'Definition',
-      'Instance key',
-      'Wait',
-      'Pending',
-      'Projection',
-      'Updated',
-      '→',
-    ]);
+    ).toEqual(['Status', 'Run', 'Waits on', 'Pending work', 'Updated']);
   });
 
-  it('navigates rows through project-scoped links carrying returnTo state', async () => {
-    const user = userEvent.setup();
+  it('summarizes the wait and pending work for each row', async () => {
+    mockEngineRequests({ traces: [RUNNING_ENGINE_TRACE] });
+
+    renderEngineRunsPage();
+
+    const row = (await screen.findByText('order-42')).closest('tr') as HTMLElement;
+    expect(within(row).getByText('activity charge_card')).toHaveAttribute(
+      'title',
+      'Waiting on activity: charge_card · charge-1'
+    );
+    expect(within(row).getByText('1 activity')).toHaveAttribute(
+      'title',
+      '1 pending activity task, 0 pending inbox items'
+    );
+  });
+
+  it('shows engine health with active workers and links to the health page', async () => {
     const projectId = '123e4567-e89b-12d3-a456-426614174999';
     mockEngineRequests();
 
     renderEngineRunsPage(`/engine/runs?project_id=${projectId}`);
 
-    const rowLink = await screen.findByRole('link', { name: `Open ${ENGINE_TRACE.id}` });
-    expect(rowLink).toHaveAttribute(
-      'href',
-      `/traces/${ENGINE_TRACE.id}?project_id=${projectId}`
-    );
+    const health = await screen.findByRole('link', { name: /Engine degraded/ });
+    await waitFor(() => {
+      expect(health).toHaveTextContent('1 worker · lag 0');
+    });
+    expect(health).toHaveAttribute('href', `/tools/engine-health?project_id=${projectId}`);
+    expect(screen.getByRole('heading', { level: 1, name: 'Engine runs' })).toBeInTheDocument();
+    expect(screen.getByText('Preview. Runs refresh every 5s.')).toBeInTheDocument();
+  });
 
-    await user.click(rowLink);
+  it('renders relative update times with the ISO timestamp as a title', async () => {
+    mockEngineRequests();
 
-    expect(screen.getByTestId('probe-pathname')).toHaveTextContent(
-      `/traces/${ENGINE_TRACE.id}`
-    );
-    expect(screen.getByTestId('probe-search')).toHaveTextContent(`project_id=${projectId}`);
-    expect(screen.getByTestId('probe-return-to')).toHaveTextContent(
-      `/engine/runs?project_id=${projectId}`
-    );
+    renderEngineRunsPage();
+
+    const row = (await screen.findByText('darklaunch-1')).closest('tr') as HTMLElement;
+    const time = row.querySelector('time');
+    expect(time).toHaveAttribute('dateTime', '2026-03-14T10:00:03.000Z');
+    expect(time).toHaveAttribute('title', '2026-03-14T10:00:03.000Z');
+    expect(time).toHaveTextContent(formatRelativeTime('2026-03-14T10:00:03.000Z'));
   });
 
   it('shows the empty-project state and opens the start dialog from it', async () => {
@@ -384,27 +666,16 @@ describe('EngineRunsPage', () => {
   it.each([
     {
       scenario: 'the project has other runs',
-      unfilteredTotal: 4,
+      traces: [ENGINE_TRACE],
       body: 'This project has engine runs, but none are quarantined right now.',
     },
     {
       scenario: 'the project has no runs at all',
-      unfilteredTotal: 0,
+      traces: [],
       body: 'This project has no engine runs yet, so none are quarantined.',
     },
-  ])('explains a status filter with no matches when $scenario', async ({ unfilteredTotal, body }) => {
-    fetchMock.mockImplementation((input: RequestInput) => {
-      const url = new URL(readRequestUrl(input), 'http://localhost');
-      if (url.pathname !== '/api/traces') {
-        throw new Error(`Unhandled request: ${url.pathname}`);
-      }
-      return url.searchParams.get('engine_run_status')
-        ? jsonResponse({ traces: [], total: 0 })
-        : jsonResponse({
-            traces: unfilteredTotal > 0 ? [ENGINE_TRACE] : [],
-            total: unfilteredTotal,
-          });
-    });
+  ])('explains a status filter with no matches when $scenario', async ({ traces, body }) => {
+    mockEngineRequests({ traces });
 
     renderEngineRunsPage('/engine/runs?engine_run_status=quarantined');
 
@@ -412,31 +683,18 @@ describe('EngineRunsPage', () => {
     const state = heading.closest('[data-state="filter-no-matches"]') as HTMLElement;
     expect(state).not.toBeNull();
     expect(await within(state).findByText(body)).toBeInTheDocument();
-    expect(screen.getByTitle('The status filter is stored in the URL')).toHaveTextContent(
-      '?engine_run_status=quarantined'
+    expect(screen.getByRole('tab', { name: 'Quarantined 0' })).toHaveAttribute(
+      'aria-selected',
+      'true'
     );
-    expect(
-      screen.getByRole('button', { name: 'Clear Quarantined status filter' })
-    ).toBeInTheDocument();
     expect(
       screen.queryByRole('heading', { name: 'No engine runs in this project' })
     ).not.toBeInTheDocument();
-
-    const probe = fetchMock.mock.calls
-      .map(([request]) => new URL(readRequestUrl(request as RequestInput), 'http://localhost'))
-      .find((url) => !url.searchParams.has('engine_run_status'));
-    expect(probe?.searchParams.get('engine_only')).toBe('true');
-    expect(probe?.searchParams.get('offset')).toBeNull();
   });
 
   it('clears the status filter from the no-matches state', async () => {
     const user = userEvent.setup();
-    fetchMock.mockImplementation((input: RequestInput) => {
-      const url = new URL(readRequestUrl(input), 'http://localhost');
-      return url.searchParams.get('engine_run_status')
-        ? jsonResponse({ traces: [], total: 0 })
-        : jsonResponse({ traces: [ENGINE_TRACE], total: 1 });
-    });
+    mockEngineRequests();
 
     renderEngineRunsPage('/engine/runs?engine_run_status=quarantined&project_id=11111111-1111-4111-8111-111111111111');
 
@@ -446,20 +704,20 @@ describe('EngineRunsPage', () => {
       expect(screen.getByTestId('probe-search')).not.toHaveTextContent('engine_run_status');
     });
     expect(screen.getByTestId('probe-search')).toHaveTextContent('project_id=11111111-1111-4111-8111-111111111111');
-    expect(await screen.findByText('darklaunch.demo · v1')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Engine run status' })).toHaveDisplayValue(
-      'All statuses'
-    );
+    expect(await screen.findByText('darklaunch-1')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^All/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('shows the failed request with method, path, and status and retries it', async () => {
     const user = userEvent.setup();
-    let calls = 0;
-    fetchMock.mockImplementation(() => {
-      calls += 1;
-      return calls === 1
-        ? jsonResponse({ code: 'server_error', message: 'database unavailable' }, 503)
-        : jsonResponse({ traces: [ENGINE_TRACE], total: 1 });
+    let listCalls = 0;
+    mockEngineRequests({
+      list: () => {
+        listCalls += 1;
+        return listCalls === 1
+          ? jsonResponse({ code: 'server_error', message: 'database unavailable' }, 503)
+          : jsonResponse({ traces: [ENGINE_TRACE], total: 1 });
+      },
     });
 
     renderEngineRunsPage();
@@ -470,53 +728,189 @@ describe('EngineRunsPage', () => {
 
     await user.click(within(alert).getByRole('button', { name: 'Retry' }));
 
-    expect(await screen.findByText('darklaunch.demo · v1')).toBeInTheDocument();
+    expect(await screen.findByText('darklaunch-1')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
+});
 
-  it('renders exact update times with the ISO timestamp as a title', async () => {
+describe('EngineRunsPage selected run', () => {
+  it('selects a run when any part of its row is clicked', async () => {
+    const user = userEvent.setup();
+    mockEngineRequests({ traces: [ENGINE_TRACE, RUNNING_ENGINE_TRACE] });
+
+    renderEngineRunsPage('/engine/runs?engine_run_status=running');
+
+    const row = (await screen.findByText('order-42')).closest('tr') as HTMLElement;
+    expect(screen.queryByRole('complementary', { name: 'Selected run' })).not.toBeInTheDocument();
+
+    await user.click(within(row).getByText('1 activity'));
+
+    expect(currentSearch().get('trace')).toBe(RUNNING_ENGINE_TRACE.id);
+    expect(currentSearch().get('engine_run_status')).toBe('running');
+    const panel = await selectedRunPanel();
+    expect(within(panel).getByRole('heading', { name: 'checkout v3' })).toBeInTheDocument();
+    expect(within(panel).getByText(RUNNING_ENGINE_TRACE.engine!.run_id)).toBeInTheDocument();
+    expect(
+      within(row).getByRole('link', { name: 'checkout v3 order-42' })
+    ).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('selects a run from the keyboard through the run link', async () => {
+    const user = userEvent.setup();
     mockEngineRequests();
 
     renderEngineRunsPage();
 
-    const row = (await screen.findByText('darklaunch.demo · v1')).closest('tr') as HTMLElement;
-    const time = row.querySelector('time');
-    expect(time).toHaveAttribute('dateTime', '2026-03-14T10:00:03.000Z');
-    expect(time).toHaveAttribute('title', '2026-03-14T10:00:03.000Z');
-    expect(time?.textContent).not.toMatch(/ago/);
+    const link = await screen.findByRole('link', { name: 'darklaunch.demo v1 darklaunch-1' });
+    expect(link).toHaveAttribute('href', `/engine/runs?trace=${ENGINE_TRACE.id}`);
+    link.focus();
+    await user.keyboard('{Enter}');
+
+    expect(currentSearch().get('trace')).toBe(ENGINE_TRACE.id);
+    expect(await selectedRunPanel()).toBeInTheDocument();
   });
 
-  it('keeps the public demo read-only while rendering captured engine runs', async () => {
+  it('shows the current wait, pending attempt, and history offsets', async () => {
+    mockEngineRequests({ traces: [RUNNING_ENGINE_TRACE] });
+
+    renderEngineRunsPage(`/engine/runs?trace=${RUNNING_ENGINE_TRACE.id}`);
+
+    const panel = await selectedRunPanel();
+    const wait = await within(panel).findByRole('region', { name: 'Current wait' });
+    expect(within(wait).getByRole('heading', { name: 'Waiting on activity' })).toBeInTheDocument();
+    expect(within(wait).getByText('charge_card')).toBeInTheDocument();
+    expect(
+      await within(wait).findByText('Attempt 2 is running on worker-7f2c.')
+    ).toBeInTheDocument();
+    expect(within(wait).getByText(/^Waiting since/)).toBeInTheDocument();
+
+    const history = within(panel).getByRole('region', { name: 'History' });
+    expect(await within(history).findByText('3 events')).toBeInTheDocument();
+    const rows = within(history).getAllByRole('listitem');
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent('workflow started');
+    expect(rows[0].querySelector('time')).toHaveAttribute('dateTime', '2026-03-14T10:00:00.000Z');
+    expect(rows[1]).toHaveTextContent('activity scheduled charge_card');
+    expect(rows[1]).toHaveTextContent('+4ms');
+    expect(rows[2]).toHaveTextContent('activity retry scheduled');
+    expect(rows[2]).toHaveTextContent('+2.00s');
+
+    const historyRequest = requestedUrls().find((url) => url.pathname.endsWith('/history'));
+    expect(historyRequest?.pathname).toBe(
+      `/v1/engine/runs/${RUNNING_ENGINE_TRACE.engine!.run_id}/history`
+    );
+  });
+
+  it('offers signal, trace, and cancel actions for a live run', async () => {
+    const user = userEvent.setup();
+    const projectId = '123e4567-e89b-12d3-a456-426614174999';
+    mockEngineRequests({ traces: [RUNNING_ENGINE_TRACE] });
+
+    renderEngineRunsPage(
+      `/engine/runs?project_id=${projectId}&engine_run_status=running&trace=${RUNNING_ENGINE_TRACE.id}`
+    );
+
+    const panel = await selectedRunPanel();
+    expect(await within(panel).findByRole('button', { name: 'Send signal' })).toBeEnabled();
+
+    await user.click(within(panel).getByRole('button', { name: 'Cancel run' }));
+    expect(await screen.findByRole('dialog', { name: 'Cancel run' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Close cancel run dialog' }));
+
+    const openTrace = within(panel).getByRole('link', { name: 'Open trace' });
+    expect(openTrace).toHaveAttribute(
+      'href',
+      `/traces/${RUNNING_ENGINE_TRACE.id}?project_id=${projectId}`
+    );
+    await user.click(openTrace);
+
+    expect(screen.getByTestId('probe-pathname')).toHaveTextContent(
+      `/traces/${RUNNING_ENGINE_TRACE.id}`
+    );
+    expect(screen.getByTestId('probe-return-to')).toHaveTextContent(
+      `/engine/runs?project_id=${projectId}&engine_run_status=running&trace=${RUNNING_ENGINE_TRACE.id}`
+    );
+  });
+
+  it('loads a selected run that is not on the current page and shows its failure', async () => {
+    const failedDetail: TraceDetail = {
+      ...FAILED_ENGINE_TRACE,
+      engine: {
+        run_id: FAILED_ENGINE_TRACE.engine!.run_id,
+        instance_key: 'refund-7',
+        definition_name: 'darklaunch.demo',
+        definition_version: 'v1',
+        projection_state: 'up_to_date',
+        status: 'FAILED',
+        created_at: '2026-03-14T09:59:58.000Z',
+        updated_at: '2026-03-14T10:00:03.000Z',
+        pending_work: { pending_activity_tasks: 0, pending_inbox_items: 0 },
+        failure: {
+          error_code: 'activity_failed',
+          error_message: 'charge_card failed after 5 attempts',
+          status: 'failed',
+        },
+      },
+    };
+    mockEngineRequests({
+      traces: [ENGINE_TRACE],
+      details: { [FAILED_ENGINE_TRACE.id]: failedDetail },
+    });
+
+    renderEngineRunsPage(`/engine/runs?trace=${FAILED_ENGINE_TRACE.id}`);
+
+    const panel = await selectedRunPanel();
+    const failure = await within(panel).findByRole('region', { name: 'Failure' });
+    expect(within(failure).getByText('activity_failed')).toBeInTheDocument();
+    expect(within(failure).getByText('charge_card failed after 5 attempts')).toBeInTheDocument();
+    expect(within(panel).getByText('refund-7')).toBeInTheDocument();
+    expect(panel.querySelector('time[datetime="2026-03-14T09:59:58.000Z"]')).not.toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'Send signal' })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
+    expect(within(panel).getByRole('link', { name: 'Open trace' })).toBeInTheDocument();
+    expect(requestedUrls().some((url) => url.pathname.endsWith('/pending-work'))).toBe(false);
+  });
+
+  it('warns in the panel when the run projection is not up to date', async () => {
+    const catchingUp: Trace = {
+      ...RUNNING_ENGINE_TRACE,
+      engine: { ...RUNNING_ENGINE_TRACE.engine!, projection_state: 'catching_up' },
+    };
+    mockEngineRequests({ traces: [catchingUp, ENGINE_TRACE] });
+
+    renderEngineRunsPage(`/engine/runs?trace=${catchingUp.id}`);
+
+    const panel = await selectedRunPanel();
+    expect(await within(panel).findByText('Catching up')).toHaveClass('text-warn');
+  });
+
+  it('says when the selected trace cannot be loaded', async () => {
     mockEngineRequests();
 
-    renderEngineRunsPage('/engine/runs', {
-      status: 'ready',
-      public_demo_enabled: true,
-      public_demo_label: 'Sample data',
-    });
+    renderEngineRunsPage('/engine/runs?trace=missing-trace');
 
-    expect(await screen.findByText('darklaunch.demo · v1')).toBeInTheDocument();
-    expect(screen.getByText(/read-only captured runs/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Start run' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Engine health' })).toBeInTheDocument();
-    expect(screen.getByText('Read-only')).toBeInTheDocument();
+    const panel = await selectedRunPanel();
+    expect(
+      await within(panel).findByText('The run could not be loaded. Resource not found')
+    ).toBeInTheDocument();
   });
 
-  it('shows the public demo empty state without a start action', async () => {
-    mockEngineRequests({ traces: [] });
+  it('closes the panel and drops only the selection from the URL', async () => {
+    const user = userEvent.setup();
+    mockEngineRequests();
 
-    renderEngineRunsPage('/engine/runs', {
-      status: 'ready',
-      public_demo_enabled: true,
-      public_demo_label: 'Sample data',
-    });
+    renderEngineRunsPage(`/engine/runs?engine_run_status=queued&trace=${ENGINE_TRACE.id}`);
 
-    expect(
-      await screen.findByText('No captured engine runs are available in this demo.')
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Start run' })).not.toBeInTheDocument();
+    const panel = await selectedRunPanel();
+    await within(panel).findByRole('heading', { name: 'darklaunch.demo v1' });
+    await user.click(within(panel).getByRole('button', { name: 'Close panel' }));
+
+    expect(screen.queryByRole('complementary', { name: 'Selected run' })).not.toBeInTheDocument();
+    expect(currentSearch().has('trace')).toBe(false);
+    expect(currentSearch().get('engine_run_status')).toBe('queued');
   });
 });
+
 
 describe('StartEngineRunDialog', () => {
   it('generates an editable UUID idempotency key', async () => {
@@ -705,7 +1099,6 @@ describe('StartEngineRunDialog', () => {
     expect(new URL(readRequestUrl(postInput), 'http://localhost').pathname).toBe(
       '/v1/engine/runs'
     );
-    expect(new Headers(postInit.headers).get('X-Continua-Engine-Preview')).not.toBeNull();
     expect(JSON.parse(postInit.body as string)).toEqual({
       instance_key: 'checkout-42',
       definition_name: 'checkout',

@@ -71,12 +71,11 @@ data loads, so the provider never sees loading/error states.
 ## Request scoping
 
 **Scope**
-The set of projects a single request is allowed to read. A first-class value *produced*
-by scope resolution (API layer) and *consumed* by scope enforcement (store). It has
-exactly two shapes:
-- **Bound(projectID)** — the request may touch exactly one project. API-key and
-  public-demo callers, and an operator who named a project on a list route.
-- **Unbounded** — the request may touch any project. Operator/admin requests only.
+The project a single request is allowed to read. A first-class value *produced*
+by scope resolution (API layer) and *consumed* by scope enforcement (store). Every
+scope is **Bound(projectID)**: the request may touch exactly one project, the one the
+project resolver picked (`project_id` query, else the `X-Continua-Project` header, else
+the `default` project).
 
 > Decision (2026-05-30): scoping is **one resolved value threaded across two seams**,
 > replacing three ad-hoc handler idioms (`projectIDOrUnauthorized`,
@@ -89,15 +88,3 @@ exactly two shapes:
 > post-fetch recheck and its dead `*uuid.UUID` nil-branch are deleted. Do not
 > reintroduce ownership checks in handlers after a row is already in memory — that
 > convention is the cross-tenant-read bug class this removes.
-
-**Operator (instance-admin)**
-A caller treated as an **instance administrator with Unbounded scope**, not a
-project-scoped user. Hosted operator login was removed (#268, #308), so no request
-carries this mode today; only scoping tests inject it. On operator routes, `project_id`
-is a selection/filter (which tenant to view), never a per-project authorization boundary.
-
-> Decision (2026-05-30): operators are cross-tenant by design. There is no
-> operator→project grant model and we will not add one now; Auth0 operator auth is
-> expected to be **removed** later as a local-first simplification, so investing in
-> per-project operator authorization would be wasted effort. A future proposal to scope
-> operators to projects is a product reversal, not a refactor.

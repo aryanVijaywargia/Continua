@@ -1,104 +1,81 @@
 ---
 title: "Managing projects"
-description: "Create, rotate, update, and delete projects via the debugger UI or REST API."
+description: "Create, rename, and delete projects with the REST API."
 ---
 
-A project is the unit of multi-tenancy in Continua. Every API key, trace, span, session,
-and ingest batch belongs to exactly one project.
+A project separates trace data in Continua. Every trace, span, session, and ingest batch
+belongs to exactly one project. A request names its project in the `X-Continua-Project`
+header; without it, the request uses the `default` project. See
+[Projects & auth](/concepts/projects-and-auth).
 
-## From the debugger UI
+## In the debugger UI
 
-The Projects page at `/projects` lists every project and lets you:
-
-- **Create** a project: name + description. On create, the UI shows the plaintext API
-  key **once**. Copy it before you navigate away.
-- **Rotate** the API key: the old key is invalidated immediately and a new plaintext
-  key is shown once.
-- **Update** name / description.
-- **Delete** the project (soft delete).
+The project dropdown in the console shell lists every project and picks which one the
+console reads. The console does not create, rename, or delete projects; use the REST API
+below.
 
 ## From the REST API
 
-All project endpoints live under `/api/projects` and accept a project API key. On a
-loopback connection, list and create also work without credentials, so a fresh install
-can create its first project.
+All project endpoints live under `/api/projects`. On a loopback bind they need no
+credential. With `CONTINUA_AUTH_TOKEN` set, send `Authorization: Bearer <token>`.
 
 ### Create a project
 
+A request with a new `X-Continua-Project` name creates the project on first use. You can
+also create one explicitly:
+
 ```bash
-curl -X POST https://continua.example.com/api/projects \
-  -H "X-API-Key: <admin-key>" \
+curl -X POST http://127.0.0.1:8080/api/projects \
   -H "Content-Type: application/json" \
   -d '{"name": "checkout-agent"}'
 ```
 
-Response (truncated):
+Response:
 
 ```json
 {
-  "id": "01J4Z8K6...",
+  "id": "6f1c2d3e-...",
   "name": "checkout-agent",
-  "api_key": "ctn_a1b2c3..."
+  "created_at": "2026-12-11T10:00:00Z",
+  "updated_at": "2026-12-11T10:00:00Z"
 }
 ```
 
-The `api_key` field appears **only on this response**. Store it in your secrets manager
-immediately.
+Project names are unique. A taken name returns `409 project_name_taken`.
 
-### Rotate the API key
-
-```bash
-curl -X POST https://continua.example.com/api/projects/{id}/rotate \
-  -H "X-API-Key: <admin-key>"
-```
-
-The old key stops working immediately on success. The response includes the new
-plaintext key: again, only on this response. Rotate when:
-
-- A key is suspected of being compromised.
-- An employee with access to the key leaves.
-- You're cycling keys on a regular cadence (recommended).
-
-### Update metadata
+### Rename
 
 ```bash
-curl -X PATCH https://continua.example.com/api/projects/{id} \
-  -H "X-API-Key: <admin-key>" \
+curl -X PATCH http://127.0.0.1:8080/api/projects/{id} \
   -H "Content-Type: application/json" \
   -d '{"name": "checkout-agent-v2"}'
 ```
 
+Clients that send the old name in `X-Continua-Project` create a new project with that
+name on their next request, so update them when you rename.
+
 ### Delete
 
 ```bash
-curl -X DELETE https://continua.example.com/api/projects/{id} \
-  -H "X-API-Key: <admin-key>"
+curl -X DELETE http://127.0.0.1:8080/api/projects/{id}
 ```
 
-This soft-deletes the project. Historical data remains in Postgres until you prune it
-manually.
+This deletes the project and its traces, sessions, spans, and events. It cannot be
+undone.
 
 ### List
 
 ```bash
-curl https://continua.example.com/api/projects \
-  -H "X-API-Key: <admin-key>"
+curl http://127.0.0.1:8080/api/projects
 ```
 
-<Note>
-  The list includes every project in the deployment. For an API-key caller,
-  `authenticated_project_id` names the project that owns the key.
-</Note>
+The list includes every project in the deployment.
 
 ## Conventions worth adopting
 
 - **One project per environment.** Don't share a project across staging and production.
   The traces and sessions get mixed in the debugger; failure-rate signals stop being
   useful.
-- **Rotate keys on a schedule.** A quarterly rotation is enough for most teams. Plug
-  rotation into your existing secret-rotation tooling.
-- **Don't commit keys to source control.** The server never returns them after create /
-  rotate, so a leaked key is a rotation event, not a "delete from git history" event.
 
 ## See also
 

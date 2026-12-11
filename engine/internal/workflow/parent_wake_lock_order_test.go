@@ -19,7 +19,7 @@ import (
 	enginetest "github.com/continua-ai/continua/engine/internal/testutil"
 	publicworkflow "github.com/continua-ai/continua/engine/pkg/workflow"
 	"github.com/continua-ai/continua/internal/ingest"
-	platformstore "github.com/continua-ai/continua/internal/store"
+	platformpg "github.com/continua-ai/continua/internal/store/pg"
 )
 
 // The parent's trace id sorts before the child's in byte order, which platform ingest
@@ -591,7 +591,7 @@ func lockTraceInGate(t *testing.T, ctx context.Context, pool *pgxpool.Pool, trac
 //nolint:revive // Keep testing.T first in test helper signatures.
 func startIngestBatch(t *testing.T, ctx context.Context, pool *pgxpool.Pool, traceIDs ...string) *asyncOp {
 	t.Helper()
-	platform := platformstore.New(pool)
+	platform := platformpg.New(pool)
 	req := &ingest.IngestRequest{BatchKey: "parent-wake-" + uuid.NewString()}
 	for _, traceID := range traceIDs {
 		req.Spans = append(req.Spans, ingest.SpanInput{
@@ -602,12 +602,12 @@ func startIngestBatch(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tra
 		})
 	}
 	return startAsync(t, func() {}, func() error {
-		tx, err := platform.BeginTx(ctx, pgx.TxOptions{})
+		tx, err := platform.Begin(ctx)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }()
-		if _, err := ingest.NewProcessor(platform, nil).ProcessBatch(ctx, tx, enginetest.DefaultPlatformProjectID, req); err != nil {
+		if _, err := ingest.NewProcessor(platform).ProcessBatch(ctx, tx, enginetest.DefaultPlatformProjectID, req); err != nil {
 			return err
 		}
 		return tx.Commit(ctx)

@@ -142,10 +142,10 @@ func EnsurePlatformProject(t *testing.T, pool *pgxpool.Pool, projectID uuid.UUID
 	t.Helper()
 
 	if _, err := pool.Exec(context.Background(), `
-		INSERT INTO public.projects (id, name, api_key_hash)
-		VALUES ($1, $2, $3)
+		INSERT INTO public.projects (id, name)
+		VALUES ($1, $2)
 		ON CONFLICT (id) DO NOTHING
-	`, projectID, "Engine Test Project", "engine-test"); err != nil {
+	`, projectID, "Engine Test Project "+projectID.String()); err != nil {
 		t.Fatalf("ensure platform project: %v", err)
 	}
 }

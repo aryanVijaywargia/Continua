@@ -11,21 +11,6 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 
-class AuthConfig(BaseModel):
-    public_demo_enabled: bool | None = Field(
-        None,
-        description="Whether the deployment exposes a public read-only demo console.",
-    )
-    public_demo_label: str | None = Field(
-        None,
-        description="Display label for the public demo banner shown in the debugger shell.",
-    )
-    local_mode_enabled: bool | None = Field(
-        None,
-        description="Whether API-key-free single-user local mode is active for this connection. True only when the server has local single-user mode enabled and the requesting connection originates from loopback.",
-    )
-
-
 class Error(BaseModel):
     code: str
     message: str
@@ -39,26 +24,7 @@ class Project(BaseModel):
 
 
 class ProjectList(BaseModel):
-    authenticated_project_id: UUID | None = Field(
-        None,
-        description="Project bound to the current API key when the request is API-key authenticated. Omitted for local single-user or unauthenticated bootstrap requests.",
-    )
     projects: list[Project]
-
-
-class ProjectWithKey(BaseModel):
-    """
-    Project metadata including the plaintext API key. Returned only on create or rotate; never retrievable again.
-    """
-
-    id: UUID
-    name: str
-    created_at: AwareDatetime
-    updated_at: AwareDatetime
-    api_key: str = Field(
-        ...,
-        description="Plaintext API key. Display once and store securely; the server only retains a hash.",
-    )
 
 
 class CreateProjectRequest(BaseModel):
@@ -732,12 +698,14 @@ class IngestSpanInput(BaseModel):
     )
     model: str | None = None
     provider: str | None = None
-    prompt_tokens: int | None = None
-    completion_tokens: int | None = None
+    prompt_tokens: int | None = Field(None, ge=0, le=1000000000000)
+    completion_tokens: int | None = Field(None, ge=0, le=1000000000000)
     total_tokens: int | None = Field(
         None,
         deprecated=True,
         description="Deprecated compatibility field. total_tokens-only payloads are rejected; provide prompt_tokens and/or completion_tokens for supported rollups.",
+        ge=0,
+        le=1000000000000,
     )
     total_cost: float | None = None
     metadata: dict[str, Any] | None = None
@@ -863,24 +831,24 @@ class TimelineResponse(BaseModel):
 
 class Status8(Enum):
     """
-    Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
+    `ok` when this request stored the batch. `duplicate` when a batch with the same
+    `batch_key` is already stored; this request stored nothing.
+
     """
 
     ok = "ok"
-    accepted = "accepted"
     duplicate = "duplicate"
-    failed = "failed"
 
 
 class IngestResponse(BaseModel):
     status: Status8 = Field(
         ...,
-        description='Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.',
+        description="`ok` when this request stored the batch. `duplicate` when a batch with the same\n`batch_key` is already stored; this request stored nothing.\n",
     )
     batch_key: str
     batch_id: UUID | None = Field(
         None,
-        description="Stable batch identifier returned for sync responses, true-async acceptance,\nand duplicates. It may be omitted for the legacy Stage A fake-async path.\n",
+        description="The stored batch. A duplicate returns the batch that first used the key.",
     )
     trace_count: int | None = None
     span_count: int | None = None
@@ -891,30 +859,6 @@ class IngestResponse(BaseModel):
         description="Always 0. A batch is stored or rejected as a whole, and a rejected batch fails the request with `400`.",
     )
     errors: list[str] | None = None
-
-
-class Status9(Enum):
-    accepted = "accepted"
-    processing = "processing"
-    completed = "completed"
-    failed = "failed"
-
-
-class BatchStatusResponse(BaseModel):
-    batch_id: UUID
-    batch_key: str
-    status: Status9
-    attempt_count: int
-    server_received_at: AwareDatetime
-    processing_started_at: AwareDatetime | None = None
-    processing_completed_at: AwareDatetime | None = None
-    trace_count: int | None = None
-    span_count: int | None = None
-    event_count: int | None = None
-    accepted_count: int | None = None
-    rejected_count: int | None = None
-    last_error_code: str | None = None
-    last_error_message: str | None = None
 
 
 class EngineTraceInfo(BaseModel):

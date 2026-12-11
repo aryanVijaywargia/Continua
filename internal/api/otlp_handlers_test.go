@@ -5,9 +5,10 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,58 +23,18 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
+	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
+	"github.com/continua-ai/continua/pkg/truncation"
 )
-
-// Acceptance criterion: "Continua exposes a documented OTLP trace ingestion endpoint",
-// gated the same way the other preview ingest surfaces are gated (404 while disabled).
-func TestOTLPTraces_RouteIsPreviewGated(t *testing.T) {
-	ctx := context.Background()
-	s := store.New(testutil.TestDB(t))
-
-	apiKey := "otlp-preview-gate-" + uuid.NewString()
-	_, err := s.Queries().CreateProject(ctx, platform.CreateProjectParams{
-		Name:       "otlp-preview-gate-" + uuid.NewString()[:8],
-		ApiKeyHash: hashTestAPIKey(apiKey),
-	})
-	require.NoError(t, err)
-
-	body := encodeOTLPExport(t, otlpExportFixture{
-		TraceIDHex: newTraceIDHex(),
-		Spans: []otlpSpanFixture{{
-			Name:      "root",
-			SpanIDHex: newSpanIDHex(),
-		}},
-	})
-
-	call := func(server *Server) int {
-		router := newAuthenticatedRouter(t, server, s)
-		req := httptest.NewRequest(http.MethodPost, OTLPTracesPath, bytes.NewReader(body))
-		req.Header.Set("Content-Type", OTLPTracesContentType)
-		req.Header.Set("X-API-Key", apiKey)
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
-		return rec.Code
-	}
-
-	disabled := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
-	disabled.otlpIngestEnabled = false
-	assert.Equal(t, http.StatusNotFound, call(disabled), "OTLP route must 404 while the preview flag is off")
-
-	enabled := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
-	enabled.otlpIngestEnabled = true
-	enabledCode := call(enabled)
-	assert.NotEqual(t, http.StatusNotFound, enabledCode, "OTLP route must be mounted while the preview flag is on")
-	assert.Less(t, enabledCode, http.StatusInternalServerError, "enabled OTLP route must not 5xx on a valid export")
-}
 
 // An OTel SDK derives /v1/metrics and /v1/logs from the same endpoint as /v1/traces.
 // Those exports must fail visibly with a google.rpc.Status in the request's encoding,
-// never as a 200 SPA page, whatever the OTLP preview flag says.
+// never as a 200 SPA page.
 func TestOTLPUnsupportedSignalsAreRejected(t *testing.T) {
-	s := store.New(testutil.TestDB(t))
+	s := pg.New(testutil.TestDB(t))
 	encodings := []struct {
 		contentType string
 		unmarshal   func([]byte, proto.Message) error
@@ -82,27 +43,24 @@ func TestOTLPUnsupportedSignalsAreRejected(t *testing.T) {
 		{OTLPTracesJSONContentType, protojson.Unmarshal},
 	}
 
-	for _, enabled := range []bool{false, true} {
-		server := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
-		server.otlpIngestEnabled = enabled
-		router := newAuthenticatedRouter(t, server, s)
+	server := NewServer(s, ingest.NewService(s, ingest.NewProcessor(s)))
+	router := newProjectRouter(server, s)
 
-		for _, path := range []string{"/v1/metrics", "/v1/logs"} {
-			for _, encoding := range encodings {
-				t.Run(fmt.Sprintf("%s %s otlp_enabled=%t", path, encoding.contentType, enabled), func(t *testing.T) {
-					req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader([]byte("export")))
-					req.Header.Set("Content-Type", encoding.contentType)
-					rec := httptest.NewRecorder()
-					router.ServeHTTP(rec, req)
+	for _, path := range []string{"/v1/metrics", "/v1/logs"} {
+		for _, encoding := range encodings {
+			t.Run(path+" "+encoding.contentType, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader([]byte("export")))
+				req.Header.Set("Content-Type", encoding.contentType)
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
 
-					require.Equal(t, http.StatusNotImplemented, rec.Code, "body: %s", rec.Body.String())
-					assert.Equal(t, encoding.contentType, rec.Header().Get("Content-Type"))
-					var status spb.Status
-					require.NoError(t, encoding.unmarshal(rec.Body.Bytes(), &status))
-					assert.EqualValues(t, otlpCodeUnimplemented, status.GetCode())
-					assert.Contains(t, status.GetMessage(), OTLPTracesPath)
-				})
-			}
+				require.Equal(t, http.StatusNotImplemented, rec.Code, "body: %s", rec.Body.String())
+				assert.Equal(t, encoding.contentType, rec.Header().Get("Content-Type"))
+				var status spb.Status
+				require.NoError(t, encoding.unmarshal(rec.Body.Bytes(), &status))
+				assert.EqualValues(t, otlpCodeUnimplemented, status.GetCode())
+				assert.Contains(t, status.GetMessage(), OTLPTracesPath)
+			})
 		}
 	}
 }
@@ -503,8 +461,7 @@ func TestOTLPTraces_NativeIngestRemainsBackwardCompatible(t *testing.T) {
 		`"spans":[{"trace_id":"` + nativeTraceID + `","span_id":"native-span-1","name":"native span",` +
 		`"type":"llm","start_time":"2026-01-01T00:00:00Z"}]}`
 
-	sync := true
-	rec := invokeIngest(t, server, projectID, nativeBody, IngestParams{Sync: &sync}, nil)
+	rec := invokeIngest(t, server, projectID, nativeBody)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
 	beforeTrace := requireTraceByExternalID(t, q, projectID, nativeTraceID)
@@ -549,9 +506,9 @@ func TestOTLPTraces_NativeIngestRemainsBackwardCompatible(t *testing.T) {
 	assert.Equal(t, "llm", afterSpans["native-span-1"].Type)
 
 	// And a fresh native batch on a clean server still ingests identically.
-	replayServer := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
+	replayServer := NewServer(s, ingest.NewService(s, ingest.NewProcessor(s)))
 	replayProjectID := testutil.CreateTestProject(t, ctx, s.Queries())
-	replayRec := invokeIngest(t, replayServer, replayProjectID, nativeBody, IngestParams{Sync: &sync}, nil)
+	replayRec := invokeIngest(t, replayServer, replayProjectID, nativeBody)
 	require.Equal(t, http.StatusOK, replayRec.Code, "body: %s", replayRec.Body.String())
 
 	replayTrace := requireTraceByExternalID(t, q, replayProjectID, nativeTraceID)
@@ -670,6 +627,35 @@ func TestOTLPTraces_TraceSettlesFromItsRootSpanAcrossExports(t *testing.T) {
 			assert.WithinDuration(t, start, trace.StartTime.Time, time.Microsecond)
 			assert.WithinDuration(t, start.Add(5*time.Second), trace.EndTime.Time, time.Microsecond)
 		})
+	}
+}
+
+// An OTel SimpleSpanProcessor sends one export per span, back to back. The trace totals
+// used to stay at the first export's values (#309); each export now lands in them
+// before the handler returns.
+func TestOTLPTraces_EachExportLandsInTheTraceTotals(t *testing.T) {
+	server, _, q, projectID := newOTLPServer(t)
+	traceIDHex, rootIDHex := newTraceIDHex(), newSpanIDHex()
+	start := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+
+	failed := otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "tool", start, 2*time.Second, 3*time.Second)
+	failed.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_ERROR}
+	exports := []struct {
+		span       *tracepb.Span
+		wantSpans  int32
+		wantErrors int32
+	}{
+		{otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "plan", start, time.Second, 2*time.Second), 1, 0},
+		{failed, 2, 1},
+		{otlpSpan(t, traceIDHex, rootIDHex, "", "agent", start, 0, 5*time.Second), 3, 1},
+	}
+	for i, export := range exports {
+		rec := postOTLPExport(t, server, projectID, export.span)
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+		trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
+		assert.Equal(t, &export.wantSpans, trace.TotalSpans, "export %d", i)
+		assert.Equal(t, &export.wantErrors, trace.ErrorCount, "export %d", i)
 	}
 }
 
@@ -814,4 +800,113 @@ func TestOTLPTraces_SpanEventsAreStoredOnce(t *testing.T) {
 	assert.WithinDuration(t, start.Add(2*time.Second), exception.EventTs.Time, time.Microsecond)
 	assert.Equal(t, "Traceback (most recent call last):\n  ValueError: bad input",
 		jsonObject(t, exception.Payload)["exception.stacktrace"])
+}
+
+// An OTLP span used to carry its model, tokens, and payloads only as raw attributes, so
+// the debugger showed none of them (#469). They now land in the span fields native
+// ingest fills, payload truncation included, and the tokens reach the trace totals
+// through the rollup in the ingest transaction.
+func TestOTLPTraces_GenAISpansShowModelTokensAndPayloads(t *testing.T) {
+	server, _, q, projectID := newOTLPServer(t)
+
+	traceIDHex := newTraceIDHex()
+	agentID, chatID, largeID := newSpanIDHex(), newSpanIDHex(), newSpanIDHex()
+	largeInput := `{"messages":[{"role":"user","content":"` + strings.Repeat("a", truncation.DefaultMaxBytes) + `"}]}`
+	// Two counts near the int64 maximum overflowed the rollup's bigint SUM; they are not counts.
+	outOfRange := func() otlpSpanFixture {
+		return otlpSpanFixture{
+			Name:        "chat with out-of-range counts",
+			SpanIDHex:   newSpanIDHex(),
+			ParentIDHex: agentID,
+			Attributes: map[string]any{
+				"gen_ai.operation.name":      "chat",
+				"gen_ai.usage.input_tokens":  int64(math.MaxInt64),
+				"gen_ai.usage.output_tokens": int64(math.MaxInt64),
+			},
+		}
+	}
+	body := encodeOTLPExport(t, otlpExportFixture{TraceIDHex: traceIDHex, Spans: []otlpSpanFixture{
+		{
+			Name:       "invoke_agent planner",
+			SpanIDHex:  agentID,
+			Attributes: map[string]any{"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "planner"},
+		},
+		{
+			Name:        "chat gpt-4o-mini",
+			SpanIDHex:   chatID,
+			ParentIDHex: agentID,
+			Attributes: map[string]any{
+				"gen_ai.operation.name":      "chat",
+				"gen_ai.provider.name":       "openai",
+				"gen_ai.request.model":       "gpt-4o-mini",
+				"gen_ai.response.model":      "gpt-4o-mini-2024-07-18",
+				"gen_ai.usage.input_tokens":  int64(24),
+				"gen_ai.usage.output_tokens": int64(18),
+				"gen_ai.input.messages":      `[{"role":"user","parts":[{"type":"text","content":"Tell me a joke"}]}]`,
+				"gen_ai.output.messages":     `[{"role":"assistant","parts":[{"type":"text","content":"No."}]}]`,
+			},
+		},
+		{
+			Name:        "ChatOpenAI",
+			SpanIDHex:   largeID,
+			ParentIDHex: agentID,
+			Attributes: map[string]any{
+				"openinference.span.kind":    "LLM",
+				"llm.model_name":             "gpt-4o",
+				"llm.token_count.prompt":     int64(100),
+				"llm.token_count.completion": int64(7),
+				"input.value":                largeInput,
+				"input.mime_type":            "application/json",
+			},
+		},
+		outOfRange(),
+		outOfRange(),
+	}})
+	rec := invokeOTLPTraces(t, server, projectID, body)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
+	spans := map[string]Span{}
+	for _, span := range decodeJSONBody[SpanList](t, invokeListSpansByTrace(t, server, projectID, trace.ID)).Spans {
+		spans[span.SpanId] = span
+	}
+	require.Len(t, spans, 5)
+
+	assert.Equal(t, SpanKindAGENT, spans[agentID].Kind)
+	chat := spans[chatID]
+	assert.Equal(t, SpanKindLLM, chat.Kind)
+	assert.Equal(t, "gpt-4o-mini-2024-07-18", derefString(chat.Model))
+	assert.Equal(t, "openai", derefString(chat.Provider))
+	require.NotNil(t, chat.TokensIn)
+	require.NotNil(t, chat.TokensOut)
+	assert.Equal(t, []int{24, 18}, []int{*chat.TokensIn, *chat.TokensOut})
+	assert.True(t, chat.HasInput)
+	assert.True(t, chat.HasOutput)
+
+	payloadRec := httptest.NewRecorder()
+	payloadReq := httptest.NewRequest(http.MethodGet, "/api/traces/"+trace.ID.String()+"/spans/"+chat.Id.String()+"/payload", nil)
+	server.GetSpanPayload(payloadRec, payloadReq.WithContext(context.WithValue(payloadReq.Context(), middleware.ProjectIDKey, projectID)),
+		trace.ID, chat.Id, GetSpanPayloadParams{})
+	require.Equal(t, http.StatusOK, payloadRec.Code, "body: %s", payloadRec.Body.String())
+	var payload struct {
+		Input, Output json.RawMessage
+		Metadata      map[string]any
+	}
+	require.NoError(t, json.Unmarshal(payloadRec.Body.Bytes(), &payload))
+	assert.JSONEq(t, `[{"role":"user","parts":[{"type":"text","content":"Tell me a joke"}]}]`, string(payload.Input))
+	assert.JSONEq(t, `[{"role":"assistant","parts":[{"type":"text","content":"No."}]}]`, string(payload.Output))
+	attrs := nestedObject(t, payload.Metadata, spanMetaOTelKey, spanMetaAttributesKey)
+	assert.NotContains(t, attrs, "gen_ai.input.messages", "a payload attribute moves to the input")
+	assert.Contains(t, attrs, "gen_ai.request.model", "every other attribute stays")
+
+	large := spans[largeID]
+	assert.Equal(t, "gpt-4o", derefString(large.Model))
+	require.NotNil(t, large.InputTruncated)
+	assert.True(t, *large.InputTruncated, "an OTLP payload goes through the normal truncation")
+	assert.Greater(t, derefInt64(large.InputOriginalSizeBytes), int64(truncation.DefaultMaxBytes))
+
+	detail := decodeJSONBody[TraceDetail](t, invokeGetTrace(t, server, projectID, trace.ID))
+	require.NotNil(t, detail.TotalTokensIn)
+	require.NotNil(t, detail.TotalTokensOut)
+	assert.Equal(t, []int{124, 25}, []int{*detail.TotalTokensIn, *detail.TotalTokensOut})
 }

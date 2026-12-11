@@ -17,41 +17,46 @@ const (
 
 // Server implements the ServerInterface for the Continua API.
 type Server struct {
-	store                  *store.Store
-	ingestService          *ingest.Service
-	engineControl          *engineControlService
-	engineSharedControl    *enginecontrol.Service
-	enginePublicAPIEnabled bool
-	// otlpIngestEnabled gates the preview OTLP/HTTP trace ingestion surface the same way
-	// enginePublicAPIEnabled gates /v1/engine: the route 404s while the flag is off.
-	otlpIngestEnabled   bool
-	publicDemoConfig    config.PublicDemoConfig
-	localSingleUserMode bool
+	store               store.Store
+	ingestService       *ingest.Service
+	engineControl       *engineControlService
+	engineSharedControl *enginecontrol.Service
+	engineSchema        *engineSchema
+	// allowedHosts are the hosts, beyond loopback, that a request may name in its
+	// Host or Origin header: the bind host plus CONTINUA_ALLOWED_HOSTS.
+	allowedHosts []string
+	// authToken is CONTINUA_AUTH_TOKEN: when set, every request but the health
+	// probe must send it as a bearer token.
+	authToken string
 }
 
 // NewServer creates a new API server with the given dependencies.
-func NewServer(s *store.Store, ingestService *ingest.Service) *Server {
+func NewServer(s store.Store, ingestService *ingest.Service) *Server {
+	// NewServer's callers apply every migration up front.
+	schema := newEngineSchema(nil)
+	schema.ready.Store(true)
 	return &Server{
 		store:         s,
 		ingestService: ingestService,
+		engineSchema:  schema,
 	}
 }
 
 func newConfiguredServer(
-	s *store.Store,
+	s store.Store,
 	ingestService *ingest.Service,
+	engineControl *engineControlService,
 	shared *enginecontrol.Service,
 	cfg *config.Config,
 ) *Server {
 	server := NewServer(s, ingestService)
-	server.engineControl = newEngineControlService(s)
+	server.engineControl = engineControl
 	server.engineSharedControl = shared
+	server.engineSchema = newEngineSchema(engineControl.migrateSchema)
 	if cfg != nil {
-		server.enginePublicAPIEnabled = cfg.Engine.PublicAPIEnabled
-		server.otlpIngestEnabled = cfg.Ingest.OTLPEnabled
 		server.engineControl.completionGrace = cfg.Engine.LeaseCompletionGrace
-		server.publicDemoConfig = cfg.PublicDemo
-		server.localSingleUserMode = cfg.LocalSingleUserMode
+		server.allowedHosts = append([]string{cfg.Server.Host}, cfg.Server.AllowedHosts...)
+		server.authToken = cfg.Server.AuthToken
 	}
 	return server
 }

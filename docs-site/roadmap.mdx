@@ -4,9 +4,8 @@ description: "What's shippable today, what's preview, and what we'd reach for ne
 ---
 
 This page is the honest line between the parts of Continua you can rely on today, the
-parts that work but are still **preview**, the parts that exist as **stubs** with real
-files in the repo, and the parts that are only **planned**. Nothing in the planned section
-has an implementation package in the repo yet.
+parts that work but are still **preview**, and the parts that are not implemented. Nothing
+in the last section has an implementation package in the repo.
 
 ## Shippable today
 
@@ -15,16 +14,15 @@ shape. Everything in the rest of this docs site assumes they exist.
 
 | Area | What's there |
 | --- | --- |
-| **REST ingest** | `POST /v1/ingest` (sync + true-async with durable batches and idempotency), `GET /v1/ingest/batches/{id}` for polling |
+| **REST ingest** | `POST /v1/ingest`: synchronous, idempotent by `batch_key`, readable as soon as it answers |
 | **REST reads** | Traces, spans, span events / merged timeline, sessions, session narrative, session compare |
-| **Project management** | Create / update / delete / rotate-key endpoints under `/api/projects`, API-key auth via `X-API-Key` |
-| **Local single-user mode** | Optional API-key-free debugger access for loopback callers via `LOCAL_SINGLE_USER_MODE` |
-| **Public demo mode** | Read-only seeded project for evaluations |
-| **Python SDK** | Decorators, context managers, batching, sync / async / server-default ingest modes, polling helpers |
+| **Project management** | Create / list / rename / delete endpoints under `/api/projects`; requests pick a project by name with `X-Continua-Project`, or use `default` |
+| **Auth** | No credential on a loopback bind; one bearer token (`CONTINUA_AUTH_TOKEN`) required on any other bind |
+| **Python SDK** | Decorators, context managers, batching, retries |
 | **Debugger UI** | Traces list, trace detail (waterfall, span tree, timeline, payload inspector), sessions list / detail / compare, settings, command palette, theming |
-| **Engine schema + control + console** | Postgres engine schema with reversible migrations, `/v1/engine/*` control endpoints (preview-gated), and the runs console UI. The execution runtime is **preview**, see below |
-| **Background jobs** | River workers for ingest, rollups, and payload cleanup |
-| **Self-hosting** | Single Go binary + Postgres, env-only config, embedded SPA, `continua migrate` + `continua-engine migrate` |
+| **Engine schema + control + console** | Postgres engine schema with reversible migrations, `/v1/engine/*` control endpoints (always on), and the runs console UI. The execution runtime is **preview**, see below |
+| **Background work** | Engine retention on a timer in the server process (at start, then every 24 h), run only when engine retention is configured |
+| **Self-hosting** | Single Go binary + Postgres, env-only config, embedded SPA, platform migrations applied at start, engine schema created on first use |
 
 ## Preview: works, but not production-hardened
 
@@ -45,50 +43,34 @@ The `continua-engine` worker runtime executes **Go-defined** workflows end-to-en
 
 Preview caveats:
 
-- **Go-only authoring**: no TypeScript/Python SDK for authoring workflows yet.
+- **Go-only authoring**: no SDK for authoring workflows in another language yet.
 - **Workflows compile into a worker**: you run your own workflows in a Go program that
   embeds `engine/pkg/runtime` (see [Run your own workflows](/guides/run-your-own-workflows)). There's no dynamic
   definition loading, and `continua-engine serve` runs only the built-in demo
   definitions.
-- **Preview REST sunset**: `X-Continua-Engine-Preview: 1` is optional and deprecated for mutating (POST) endpoints; all `/v1/engine/*` endpoints still require `ENGINE_PUBLIC_API_ENABLED=true`. See the [documented GA path](/concepts/engine-foundation#path-to-ga-for-v1engine).
+- **Unfrozen REST contract**: the `/v1/engine/*` endpoints need no setting or preview header, but their shapes can still change.
 
 See [Engine foundation](/concepts/engine-foundation) for the full picture.
 
-## Stubbed: real files, not yet a supported product path
-
-These have real files in the repo, but they are not feature-complete. Don't depend on
-them; the surface may change before they ship.
-
-### TypeScript SDK
-
-[`sdks/typescript/`](https://github.com/aryanVijaywargia/Continua/tree/main/sdks/typescript)
-has real build scaffolding: `package.json`, `tsconfig.json`, `.eslintrc.json`,
-`tsup.config.ts`, and one test file. The only source file is a placeholder
-[`src/index.ts`](https://github.com/aryanVijaywargia/Continua/tree/main/sdks/typescript/src/index.ts):
-it exports `VERSION` and a `ContinuaClient` whose only member is a `baseUrl` getter,
-preceded by a TODO comment. There are no generated OpenAPI types, no fetch calls, no batching,
-no decorators, and no ingest helpers yet.
-
-**Use the Python SDK** if you need real instrumentation today. TypeScript instrumentation
-is on the roadmap; tracking the work in the repo is the most reliable signal.
-
-## Planned: not implemented yet
+## Not implemented
 
 There is no implementation package for these capabilities in the repository. Tracking work
 on GitHub is the most reliable signal.
 
+### TypeScript SDK
+
+There is no TypeScript or JavaScript SDK. Instrument with the Python SDK, or send traces
+from any OpenTelemetry SDK to `POST /v1/traces`.
+
 ### Live WebSocket runtime
 
-The contract under [`contracts/websocket/events.ts`](https://github.com/aryanVijaywargia/Continua/tree/main/contracts/websocket)
-defines a live-update event schema. The debugger UI does **not** consume it today: trace
-detail is polling-based via `GET /api/traces/{id}/events`. There is no server-side
-WebSocket implementation yet.
+There is no WebSocket implementation. Trace detail polls `GET /api/traces/{id}/events`.
 
 ### Proxy capture
 
-An HTTP-proxy capture mode that records LLM / tool calls without code changes to the agent
-is planned. It has no implementation in the repository today. Instrument with the Python
-SDK instead.
+There is no HTTP-proxy capture mode, and none is planned: a proxy sees only the LLM calls,
+not the tool loop and workflow steps between them. Instrument with the Python SDK or an
+OpenTelemetry SDK instead.
 
 ### Trace-replay execution
 
@@ -100,11 +82,9 @@ This is distinct from engine crash-recovery workflow replay, which is implemente
 
 Rough ordering, subject to change as feedback comes in:
 
-1. Finish the TypeScript SDK to parity with Python for trace / span / session instrumentation.
-2. WebSocket runtime so the trace detail page can drop polling.
-3. Graduate the durable engine from preview: multi-tenant workflow definition loading, non-Go (TypeScript/Python) workflow authoring, and the [documented GA path for `/v1/engine/*`](/concepts/engine-foundation#path-to-ga-for-v1engine).
-4. Proxy capture for zero-code instrumentation.
-5. Platform trace-replay execution as a layer on top of durable engine workflows.
+1. SQLite storage, so Continua runs without a Postgres server.
+2. Graduate the durable engine from preview: multi-tenant workflow definition loading, non-Go (TypeScript/Python) workflow authoring, and a frozen `/v1/engine/*` contract.
+3. Platform trace-replay execution as a layer on top of durable engine workflows.
 
 If you have a strong opinion on the order, open an issue on
 [GitHub](https://github.com/aryanVijaywargia/Continua/issues): we read every one.

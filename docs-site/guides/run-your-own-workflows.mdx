@@ -12,10 +12,7 @@ is the supported production path.
 and `continua-engine start` starts only those demo definitions on a fixed demo project.
 
 <Warning>
-  The durable engine is in preview. Workflow authoring is Go-only. The `/v1/engine/*`
-  control plane that starts runs is off by default: the platform server must run with
-  `ENGINE_PUBLIC_API_ENABLED=true`. Removing that gate is tracked in
-  [#336](https://github.com/aryanVijaywargia/Continua/issues/336).
+  The durable engine is in preview. Workflow authoring is Go-only.
 </Warning>
 
 This guide takes you from an empty directory to a completed run. It uses these
@@ -39,9 +36,7 @@ You use three terminals:
 
 - Go 1.25 or later.
 - Git, `make`, and `curl`.
-- A Postgres 16 database that you can connect to. For a local one with Docker, run
-  `docker compose -f deploy/docker-compose/docker-compose.dev.yml up -d postgres` in
-  the Continua clone after step 1. It uses the default URL above.
+- A Postgres 16 database that you can connect to.
 
 ## 1. Clone Continua and build the binaries
 
@@ -57,21 +52,20 @@ make build-server build-engine
 
 This writes `bin/continua` and `bin/continua-engine`.
 
-## 2. Apply the migrations
+## 2. Apply the engine migrations
 
-The platform and the engine each have their own schema. Apply both to the same
-database. In terminal 1:
+The platform and the engine each have their own schema in the same database. The server
+applies the platform migrations when it starts. Your worker connects to the database
+directly, so apply the engine migrations before it starts. In terminal 1:
 
 ```bash
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-"$CONTINUA_DIR/bin/continua" migrate up
 "$CONTINUA_DIR/bin/continua-engine" migrate up
 ```
 
-Expected output ends with `Migrations applied successfully` and
-`Engine migrations applied successfully`.
+Expected output ends with `Engine migrations applied successfully`.
 
-## 3. Start the platform server with the engine API
+## 3. Start the platform server
 
 The platform server owns the `/v1/engine/*` control plane. Start it in terminal 2.
 Replace `<path to your Continua clone>` with the directory from step 1:
@@ -79,7 +73,7 @@ Replace `<path to your Continua clone>` with the directory from step 1:
 ```bash
 cd <path to your Continua clone>
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-ENGINE_PUBLIC_API_ENABLED=true ./bin/continua serve
+./bin/continua serve
 ```
 
 Leave it running. Check it from terminal 1:
@@ -88,13 +82,10 @@ Leave it running. Check it from terminal 1:
 curl -s http://localhost:8080/api/health
 ```
 
-Without `ENGINE_PUBLIC_API_ENABLED=true`, every `/v1/engine/*` request returns `404`.
+## 4. Create a project
 
-## 4. Create a project and an API key
-
-Engine runs belong to a platform project. On a loopback connection, the server accepts
-project creation without credentials, so a fresh install can create its first project.
-In terminal 1:
+Engine runs belong to a platform project. On a loopback bind, the server needs no
+credential. In terminal 1:
 
 ```bash
 curl -s -X POST http://localhost:8080/api/projects \
@@ -102,15 +93,14 @@ curl -s -X POST http://localhost:8080/api/projects \
   -d '{"name":"my-workflows"}'
 ```
 
-The response contains the project `id` and a plaintext `api_key`. The server shows the
-key only once. Save both values:
+The response contains the project `id`. Save it:
 
 ```bash
 export ENGINE_PROJECT_ID="<id from the response>"
-export CONTINUA_API_KEY="<api_key from the response>"
 ```
 
-From a non-loopback connection, send an existing project API key in `X-API-Key`. See
+The requests below select this project by name with the `X-Continua-Project` header. If
+the server has `CONTINUA_AUTH_TOKEN` set, also send `Authorization: Bearer <token>`. See
 [Engine project provisioning](/guides/engine-project-provisioning) and
 [Managing projects](/guides/managing-projects).
 
@@ -230,12 +220,11 @@ answers. See [Engine health and readiness](/guides/engine-health).
 
 ## 7. Start a run
 
-Send a start request to the platform server with the project API key. In terminal 1:
+Send a start request to the platform server for the project from step 4. In terminal 1:
 
 ```bash
 curl -s -X POST http://localhost:8080/v1/engine/runs \
-  -H "X-API-Key: ${CONTINUA_API_KEY}" \
-  -H "X-Continua-Engine-Preview: 1" \
+  -H "X-Continua-Project: my-workflows" \
   -H "Content-Type: application/json" \
   -d '{
     "definition_name": "app.hello",
@@ -250,8 +239,6 @@ curl -s -X POST http://localhost:8080/v1/engine/runs \
   request idempotent: a retry with the same key returns the same run. Use new values
   for each new run. A request that reuses a key with a different `instance_key`,
   definition, or `input` gets a `409` with `request_key_conflict`.
-- `X-Continua-Engine-Preview: 1` is deprecated and optional. Without it, the server
-  logs a deprecation warning for each `POST`.
 - A `400` response with `definition_not_registered` means that no running worker
   publishes `app.hello` version `v1`. Start the worker (step 6) and send the request
   again with a new `request_key`. The server stores a failed start under its
@@ -272,14 +259,14 @@ Read the run status:
 
 ```bash
 curl -s "http://localhost:8080/v1/engine/runs/${RUN_ID}" \
-  -H "X-API-Key: ${CONTINUA_API_KEY}"
+  -H "X-Continua-Project: my-workflows"
 ```
 
 After the run completes, read its result:
 
 ```bash
 curl -s "http://localhost:8080/v1/engine/runs/${RUN_ID}/result" \
-  -H "X-API-Key: ${CONTINUA_API_KEY}"
+  -H "X-Continua-Project: my-workflows"
 ```
 
 The result is `{"message":"hello, Ada"}` with status `COMPLETED`. The result endpoint
@@ -289,7 +276,6 @@ The run also appears in the debugger's [Engine runs console](/debugger/engine-ru
 `/engine/runs`. The `bin/continua` binary from `make build-server` does not contain the
 web UI. To use the console, install the web dependencies and build the UI before the
 server binary: `pnpm install && make build-web build-server` (it needs Node.js and pnpm).
-You can also use the Docker image.
 
 ## Deploy the worker
 

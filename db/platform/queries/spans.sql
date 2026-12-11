@@ -191,37 +191,3 @@ ON CONFLICT (trace_id, span_id) DO UPDATE SET
     updated_at = clock_timestamp(),
     version = spans.version + 1
 RETURNING *;
-
--- name: UpdateSpanStatus :one
-UPDATE spans
-SET status = $2, end_time = $3, status_message = $4,
-    duration_ms = CASE
-        WHEN $3 IS NOT NULL THEN EXTRACT(EPOCH FROM ($3 - start_time)) * 1000
-        ELSE duration_ms
-    END,
-    updated_at = NOW(), version = version + 1
-WHERE id = $1
-RETURNING *;
-
--- name: UpdateSpanOutput :one
-UPDATE spans
-SET output = $2, output_truncated = $3, output_original_size_bytes = $4,
-    output_truncation_reason = $5, updated_at = NOW(), version = version + 1
-WHERE id = $1
-RETURNING *;
-
--- name: UpdateSpanTokens :one
-UPDATE spans
-SET prompt_tokens = $2, completion_tokens = $3, total_tokens = $4,
-    total_cost = $5, updated_at = NOW(), version = version + 1
-WHERE id = $1
-RETURNING *;
-
--- name: DeleteSpanEventsByTrace :exec
-DELETE FROM span_events
-WHERE trace_id = $1;
-
--- name: DeleteNonRootSpansByTrace :exec
-DELETE FROM spans
-WHERE trace_id = $1
-  AND parent_span_id IS NOT NULL;

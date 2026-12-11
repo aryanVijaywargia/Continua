@@ -11,7 +11,7 @@ import {
   type TimelineEvent,
   type TraceDetail,
 } from '../../api/client';
-import { Btn, Chip } from '../../components/DebuggerKit';
+import { Btn } from '../../components/DebuggerKit';
 import { EngineProjectionBanner } from '../../components/EngineProjectionBanner';
 import { EngineQuarantineBanner } from '../../components/EngineQuarantineBanner';
 import {
@@ -20,6 +20,8 @@ import {
   type StateMachineStep,
 } from '../../utils/engineStateMachine';
 import { DateTime } from '../../components/ui/DateTime';
+import { StatusPill } from '../../components/ui/StatusPill';
+import { TabPanel, Tabs } from '../../components/ui/Tabs';
 import type { OpenWait, WaitStallAssessment } from '../../utils/waitStallAnalysis';
 import { EngineControlBar } from '../EngineControlBar';
 import { EnginePendingWorkPanel } from '../EnginePendingWorkPanel';
@@ -42,6 +44,7 @@ function engineHistoryPageQuery(runId: string, after?: number) {
   };
 }
 
+const ENGINE_PANES_ID = 'engine-panes';
 const ENGINE_PANES: Array<{ id: EngineStatePane; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'pending', label: 'Pending' },
@@ -114,19 +117,17 @@ export function TraceEngineSection() {
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-5 py-4">
-        <div className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-3">
+        <section aria-label="Engine run" className="rounded-[3px] border border-line bg-panel px-4 py-3">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Zap className="h-3.5 w-3.5 text-[var(--c-accent-text)]" />
-              <span className="font-mono text-[13.5px] font-semibold text-[var(--c-text-primary)]">
+              <Zap className="h-3.5 w-3.5 text-accent" />
+              <span className="font-mono text-[13.5px] font-semibold text-fg">
                 {engine.run_id}
               </span>
-              <Chip tone={hasFailure ? 'error' : engine.status === 'RUNNING' ? 'accent' : 'muted'}>
-                {engine.status}
-              </Chip>
+              {engine.status ? <StatusPill className="text-xs" status={engine.status} /> : null}
             </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
             <EngineKvSmall label="Definition" value={engine.definition_name ?? '—'} />
             <EngineKvSmall label="Version" value={engine.definition_version ?? '—'} />
             <EngineKvSmall label="Instance" value={engine.instance_key ?? '—'} />
@@ -139,13 +140,13 @@ export function TraceEngineSection() {
             <EngineKvSmall label="Updated" value={<DateTime value={engine.updated_at} />} />
             <EngineKvSmall label="Closed" value={<DateTime value={engine.completed_at} />} />
           </div>
-        </div>
+        </section>
 
         <div className="mt-4 mb-2 flex items-baseline justify-between">
-          <h3 className="text-[12.5px] font-semibold text-[var(--c-text-primary)]">State machine</h3>
-          <span className="text-[11px] text-[var(--c-text-muted)]">Workflow lifecycle</span>
+          <h3 className="text-[12.5px] font-semibold text-fg">State machine</h3>
+          <span className="text-[11px] text-fg-3">Workflow lifecycle</span>
         </div>
-        <div className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-5">
+        <div className="rounded-[3px] border border-line bg-panel px-4 py-5">
           <StateMachine steps={stateMachine} />
         </div>
 
@@ -157,33 +158,17 @@ export function TraceEngineSection() {
           <EngineProjectionBanner projectionState={engine.projection_state} />
         </div>
 
-        <div className="mt-4 flex border-b border-[var(--c-border)]">
-          {ENGINE_PANES.map((tab) => {
-            const active = pane === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setPane(tab.id)}
-                aria-pressed={active}
-                className={`-mb-px flex items-center gap-1.5 px-3.5 py-2 text-[12.5px] transition ${
-                  active
-                    ? 'border-b-2 border-[var(--c-accent)] font-semibold text-[var(--c-text-primary)]'
-                    : 'border-b-2 border-transparent font-medium text-[var(--c-text-secondary)] hover:text-[var(--c-text-primary)]'
-                }`}
-              >
-                {tab.label}
-                {paneCounts[tab.id] === null ? null : (
-                  <span className="font-mono text-[10.5px] text-[var(--c-text-muted)]">
-                    {paneCounts[tab.id]}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <Tabs
+          className="mt-4 border-b border-line"
+          idPrefix={ENGINE_PANES_ID}
+          label="Engine run views"
+          size="sm"
+          tabs={ENGINE_PANES.map((tab) => ({ ...tab, count: paneCounts[tab.id] ?? undefined }))}
+          value={pane}
+          onChange={setPane}
+        />
 
-        <div className="mt-3">
+        <TabPanel className="mt-3" id={pane} idPrefix={ENGINE_PANES_ID}>
           {pane === 'overview' ? (
             <EngineOverviewPane
               checkpointCount={checkpointCount}
@@ -225,31 +210,31 @@ export function TraceEngineSection() {
           ) : pane === 'result' ? (
             <EngineResultPane runId={engine.run_id} status={engine.status} />
           ) : null}
-        </div>
+        </TabPanel>
 
         {stateChangeCount > 0 || checkpointCount > 0 ? (
-          <p className="mt-3 text-[11px] text-[var(--c-text-muted)]">
+          <p className="mt-3 text-[11px] text-fg-3">
             {checkpointCount} checkpoint(s) · {stateChangeCount} state change(s) recorded.
           </p>
         ) : null}
       </div>
 
-      <aside className="hidden w-[360px] shrink-0 flex-col border-l border-[var(--c-border)] xl:flex">
-        <div className="border-b border-[var(--c-border)] px-4 py-3">
-          <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--c-text-muted)]">
+      <aside className="hidden w-[360px] shrink-0 flex-col border-l border-line xl:flex">
+        <div className="border-b border-line px-4 py-3">
+          <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-fg-3">
             {selectedEvent ? 'Selected event' : 'Engine projection'}
           </div>
           {selectedEvent ? (
             <>
-              <div className="mt-1 font-mono text-[13px] font-semibold text-[var(--c-text-primary)]">
+              <div className="mt-1 font-mono text-[13px] font-semibold text-fg">
                 {selectedEvent.event_type}
               </div>
-              <div className="mt-1 font-mono text-[11px] text-[var(--c-text-muted)]">
+              <div className="mt-1 font-mono text-[11px] text-fg-3">
                 seq={selectedEvent.sequence ?? '—'} · <DateTime value={selectedEvent.timestamp} />
               </div>
             </>
           ) : (
-            <div className="mt-1 font-mono text-[11px] text-[var(--c-text-muted)]">
+            <div className="mt-1 font-mono text-[11px] text-fg-3">
               {engine.run_id}
             </div>
           )}
@@ -271,27 +256,27 @@ function StateMachine({ steps }: { steps: StateMachineStep[] }) {
     <div className="flex items-center justify-between">
       {steps.map((step, index) => {
         const ringColor = step.error
-          ? 'var(--c-red)'
+          ? 'var(--err)'
           : step.warn
-            ? 'var(--c-amber)'
+            ? 'var(--warn)'
             : step.done
-              ? 'var(--c-text-secondary)'
-              : 'var(--c-border)';
+              ? 'var(--fg-2)'
+              : 'var(--line)';
         const fillColor = step.error
-          ? 'var(--c-red-faint)'
+          ? 'var(--err-bg)'
           : step.warn
-            ? 'var(--c-amber-faint)'
+            ? 'var(--warn-bg)'
             : step.done
-              ? 'var(--c-surface-muted)'
-              : 'var(--c-surface)';
+              ? 'var(--code)'
+              : 'var(--panel)';
         const textColor = step.error
-          ? 'var(--c-red-text)'
+          ? 'var(--err)'
           : step.warn
-            ? 'var(--c-amber-text)'
+            ? 'var(--warn)'
             : step.done
-              ? 'var(--c-text-primary)'
-              : 'var(--c-text-muted)';
-        const labelColor = step.error ? 'var(--c-red-text)' : 'var(--c-text-secondary)';
+              ? 'var(--fg)'
+              : 'var(--fg-3)';
+        const labelColor = step.error ? 'var(--err)' : 'var(--fg-2)';
         return (
           <div key={step.id} className="flex flex-1 items-center last:flex-initial">
             <div className="flex shrink-0 flex-col items-center gap-2">
@@ -317,7 +302,7 @@ function StateMachine({ steps }: { steps: StateMachineStep[] }) {
               <div
                 className="-mb-5 h-px flex-1"
                 style={{
-                  background: steps[index + 1].done ? 'var(--c-text-muted)' : 'var(--c-border)',
+                  background: steps[index + 1].done ? 'var(--fg-3)' : 'var(--line)',
                 }}
               />
             ) : null}
@@ -331,10 +316,10 @@ function StateMachine({ steps }: { steps: StateMachineStep[] }) {
 function EngineKvSmall({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex flex-col gap-px">
-      <span className="text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--c-text-muted)]">
+      <span className="text-[10px] font-semibold uppercase tracking-[0.05em] text-fg-3">
         {label}
       </span>
-      <span className="truncate font-mono text-xs text-[var(--c-text-primary)]">{value}</span>
+      <span className="truncate font-mono text-xs text-fg">{value}</span>
     </div>
   );
 }
@@ -383,11 +368,11 @@ function EngineOverviewPane({
           onSelectSpan={onSelectSpan}
         />
       ) : hasWait && waitState ? (
-        <div className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-3.5">
-          <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--c-text-muted)]">
+        <div className="rounded-[3px] border border-line bg-panel p-3.5">
+          <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-fg-3">
             Current wait
           </div>
-          <div className="mt-3 rounded border border-[var(--c-border-subtle)] bg-[var(--c-app-bg)] p-3">
+          <div className="mt-3 rounded border border-line bg-ground p-3">
             <CompactPayloadInspector value={waitState} />
           </div>
         </div>
@@ -396,20 +381,20 @@ function EngineOverviewPane({
       )}
 
       {engine.failure ? (
-        <div className="rounded-lg border border-[var(--c-red-border)] bg-[var(--c-red-faint)] p-3.5">
-          <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--c-red-text)]">
+        <div className="rounded-[3px] border border-err-line bg-err-bg p-3.5">
+          <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-err">
             Failure
           </div>
-          <div className="mt-2 font-mono text-xs text-[var(--c-red-text)]">
+          <div className="mt-2 font-mono text-xs text-err">
             {engine.failure.error_code}
           </div>
-          <p className="mt-2 text-sm text-[var(--c-text-primary)]">
+          <p className="mt-2 text-sm text-fg">
             {engine.failure.error_message}
           </p>
         </div>
       ) : null}
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
         <EngineKvSmall label="Run" value={engine.run_id} />
         <EngineKvSmall label="Instance" value={engine.instance_key ?? '—'} />
         <EngineKvSmall label="Definition" value={engine.definition_name ?? '—'} />
@@ -417,7 +402,7 @@ function EngineOverviewPane({
         <EngineKvSmall label="Updated" value={<DateTime value={engine.updated_at} />} />
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-5">
+      <div className="grid grid-cols-3 gap-3 sm:grid-cols-5">
         <JournalCount label="State changes" value={stateChangeCount} />
         <JournalCount label="Decisions" value={decisionCount} />
         <JournalCount label="Effects" value={effectCount} />
@@ -440,11 +425,11 @@ function EngineOverviewPane({
 
 function JournalCount({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-2">
-      <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--c-text-muted)]">
+    <div className="rounded-[3px] border border-line bg-panel px-3 py-2">
+      <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-fg-3">
         {label}
       </div>
-      <div className="mt-1 font-mono text-lg font-semibold text-[var(--c-text-primary)]">
+      <div className="mt-1 font-mono text-lg font-semibold text-fg">
         {value}
       </div>
     </div>
@@ -461,9 +446,9 @@ function ProjectedJournalSummary({
   selectedEventId: string | null;
 }) {
   return (
-    <div className="overflow-hidden rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)]">
+    <div className="overflow-hidden rounded-[3px] border border-line bg-panel">
       <div
-        className="grid border-b border-[var(--c-border)] bg-[var(--c-table-head-bg)] px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--c-text-muted)]"
+        className="grid border-b border-line bg-ground px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.05em] text-fg-3"
         style={{ gridTemplateColumns: '50px 110px 200px minmax(0,1fr)' }}
       >
         <span>Seq</span>
@@ -481,34 +466,34 @@ function ProjectedJournalSummary({
             onClick={() => onSelectEvent(event)}
             className={`grid w-full items-baseline gap-0 px-3.5 py-1.5 text-left font-mono text-[11.5px] transition ${
               selectedEventId === event.id
-                ? 'bg-[var(--c-row-selected-bg)]'
-                : 'hover:bg-[var(--c-row-hover-bg)]'
+                ? 'bg-sel'
+                : 'hover:bg-hover'
             }`}
             style={{
               gridTemplateColumns: '50px 110px 200px minmax(0,1fr)',
               borderBottom:
                 index < Math.min(events.length, 12) - 1
-                  ? '1px solid var(--c-border-subtle)'
+                  ? '1px solid var(--line)'
                   : 'none',
             }}
           >
-            <span className="tabular-nums text-[var(--c-text-muted)]">
+            <span className="tabular-nums text-fg-3">
               {event.sequence ?? index + 1}
             </span>
-            <DateTime className="text-[var(--c-text-muted)]" value={event.timestamp} />
+            <DateTime className="text-fg-3" value={event.timestamp} />
             <span
               className="truncate font-semibold"
               style={{
                 color: isError
-                  ? 'var(--c-red-text)'
+                  ? 'var(--err)'
                   : isCheckpoint
-                    ? 'var(--c-accent-text)'
-                    : 'var(--c-text-primary)',
+                    ? 'var(--accent)'
+                    : 'var(--fg)',
               }}
             >
               {event.event_type}
             </span>
-            <span className="truncate text-[var(--c-text-secondary)]">
+            <span className="truncate text-fg-2">
               {event.message ?? event.span_name ?? '—'}
             </span>
           </button>
@@ -552,27 +537,27 @@ function EngineHistoryPane({ runId }: { runId: string }) {
 
   return (
     <div className="space-y-3">
-      <div className="overflow-hidden rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)]">
+      <div className="overflow-hidden rounded-[3px] border border-line bg-panel">
         {events.map((event, index) => (
           <div
             key={`${event.id}-${index}`}
-            className="grid gap-3 border-b border-[var(--c-border-subtle)] px-3.5 py-2 last:border-b-0"
+            className="grid gap-3 border-b border-line px-3.5 py-2 last:border-b-0"
             style={{ gridTemplateColumns: '70px 150px minmax(0,1fr)' }}
           >
-            <span className="font-mono text-xs text-[var(--c-text-muted)]">
+            <span className="font-mono text-xs text-fg-3">
               {event.sequence_no}
             </span>
             <DateTime
-              className="font-mono text-xs text-[var(--c-text-secondary)]"
+              className="font-mono text-xs text-fg-2"
               value={event.created_at}
             />
             <div className="min-w-0">
-              <div className="font-mono text-xs font-semibold text-[var(--c-text-primary)]">
+              <div className="font-mono text-xs font-semibold text-fg">
                 {event.event_type}
               </div>
               {renderVersionMarkerSummary(event)}
               {event.payload ? (
-                <div className="mt-2 rounded border border-[var(--c-border-subtle)] bg-[var(--c-app-bg)] p-2">
+                <div className="mt-2 rounded border border-line bg-ground p-2">
                   <CompactPayloadInspector value={event.payload} />
                 </div>
               ) : null}
@@ -604,7 +589,7 @@ function renderVersionMarkerSummary(event: EngineHistoryEvent): ReactNode {
   }
 
   return (
-    <div className="mt-1 text-xs text-[var(--c-text-secondary)]">
+    <div className="mt-1 text-xs text-fg-2">
       Version marker: {event.payload.change_id} → v{event.payload.version}
     </div>
   );
@@ -637,11 +622,11 @@ function EngineResultPane({
   const result = resultQuery.data;
   if (result.status === 'COMPLETED') {
     return (
-      <div className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-3.5">
-        <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--c-text-muted)]">
+      <div className="rounded-[3px] border border-line bg-panel p-3.5">
+        <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-fg-3">
           Completed result
         </div>
-        <div className="mt-3 rounded border border-[var(--c-border-subtle)] bg-[var(--c-app-bg)] p-3">
+        <div className="mt-3 rounded border border-line bg-ground p-3">
           <CompactPayloadInspector value={result.result} />
         </div>
       </div>
@@ -649,21 +634,21 @@ function EngineResultPane({
   }
 
   return (
-    <div className="rounded-lg border border-[var(--c-red-border)] bg-[var(--c-red-faint)] p-3.5">
-      <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--c-red-text)]">
+    <div className="rounded-[3px] border border-err-line bg-err-bg p-3.5">
+      <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-err">
         {result.status} result shell
       </div>
       {result.failure ? (
         <>
-          <div className="mt-2 font-mono text-xs text-[var(--c-red-text)]">
+          <div className="mt-2 font-mono text-xs text-err">
             {result.failure.error_code}
           </div>
-          <p className="mt-2 text-sm text-[var(--c-text-primary)]">
+          <p className="mt-2 text-sm text-fg">
             {result.failure.error_message}
           </p>
         </>
       ) : (
-        <p className="mt-2 text-sm text-[var(--c-text-primary)]">
+        <p className="mt-2 text-sm text-fg">
           Workflow result payload is null for this terminal shell.
         </p>
       )}
@@ -673,7 +658,7 @@ function EngineResultPane({
 
 function EngineEmptyCard({ children }: { children: ReactNode }) {
   return (
-    <div className="rounded-lg border border-dashed border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-6 text-center text-[12.5px] text-[var(--c-text-muted)]">
+    <div className="rounded-[3px] border border-dashed border-line bg-panel px-4 py-6 text-center text-[12.5px] text-fg-3">
       {children}
     </div>
   );

@@ -12,23 +12,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	platformdb "github.com/continua-ai/continua/db/gen/go/platform"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/api/middleware"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-func TestGetEngineHealth_DisabledEngineAPIReturns404(t *testing.T) {
-	_, _, handler, apiKey, _ := setupEngineHealthTest(t, false)
-
-	rec := invokeEngineHealth(t, handler, apiKey)
-
-	require.Equal(t, http.StatusNotFound, rec.Code)
-}
-
 func TestGetEngineHealth_EmptyStateReturnsZeros(t *testing.T) {
-	_, _, handler, apiKey, _ := setupEngineHealthTest(t, true)
+	_, _, handler, projectName, _ := setupEngineHealthTest(t)
 
-	rec := invokeEngineHealth(t, handler, apiKey)
+	rec := invokeEngineHealth(t, handler, projectName)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	response := decodeJSONBody[engineHealthTestResponse](t, rec)
@@ -46,7 +38,7 @@ func TestGetEngineHealth_EmptyStateReturnsZeros(t *testing.T) {
 }
 
 func TestGetEngineHealth_ReportsQueueDepthsAndProjectorLag(t *testing.T) {
-	ctx, pool, handler, apiKey, projectID := setupEngineHealthTest(t, true)
+	ctx, pool, handler, projectName, projectID := setupEngineHealthTest(t)
 	instanceID := seedHealthInstance(ctx, t, pool, projectID, "queue-depth")
 	past := time.Now().UTC().Add(-time.Minute)
 	queuedRunID := seedHealthRun(ctx, t, pool, projectID, instanceID, 1, "queued", past, nil, nil, nil)
@@ -55,21 +47,23 @@ func TestGetEngineHealth_ReportsQueueDepthsAndProjectorLag(t *testing.T) {
 	seedHealthRun(ctx, t, pool, projectID, instanceID, 2, "running", past, &expiredWorker, &claimedAt, &past)
 	seedHealthActivityTask(ctx, t, pool, projectID, instanceID, queuedRunID, "queued-local", "queued", past, nil, nil, nil)
 	seedHealthInbox(ctx, t, pool, projectID, instanceID, queuedRunID, past)
+	// A signal is pending as soon as it is written, even when the writer's clock runs ahead (#504).
+	seedHealthInbox(ctx, t, pool, projectID, instanceID, queuedRunID, time.Now().UTC().Add(time.Hour))
 	seedHealthTrace(ctx, t, pool, projectID, queuedRunID, "catching_up", 5, 2)
 
-	rec := invokeEngineHealth(t, handler, apiKey)
+	rec := invokeEngineHealth(t, handler, projectName)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	response := decodeJSONBody[engineHealthTestResponse](t, rec)
 	assert.EqualValues(t, 2, response.Queues.RunsReady)
 	assert.EqualValues(t, 1, response.Queues.ActivityTasksPending)
-	assert.EqualValues(t, 1, response.Queues.InboxPending)
+	assert.EqualValues(t, 2, response.Queues.InboxPending)
 	assert.EqualValues(t, 3, response.Projector.LagRows)
 	assert.EqualValues(t, 1, response.Projector.RunsCatchingUp)
 }
 
 func TestGetEngineHealth_WorkerLivenessFromLeases(t *testing.T) {
-	ctx, pool, handler, apiKey, projectID := setupEngineHealthTest(t, true)
+	ctx, pool, handler, projectName, projectID := setupEngineHealthTest(t)
 	instanceID := seedHealthInstance(ctx, t, pool, projectID, "worker-liveness")
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	activeClaimedAt := now.Add(-2 * time.Minute)
@@ -108,7 +102,7 @@ func TestGetEngineHealth_WorkerLivenessFromLeases(t *testing.T) {
 		&staleLeaseExpiry,
 	)
 
-	rec := invokeEngineHealth(t, handler, apiKey)
+	rec := invokeEngineHealth(t, handler, projectName)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	response := decodeJSONBody[engineHealthTestResponse](t, rec)
@@ -124,8 +118,8 @@ func TestGetEngineHealth_WorkerLivenessFromLeases(t *testing.T) {
 }
 
 func TestGetEngineHealth_ScopedToProject(t *testing.T) {
-	ctx, pool, handler, apiKey, projectAID := setupEngineHealthTest(t, true)
-	platformStore := store.New(pool)
+	ctx, pool, handler, projectName, projectAID := setupEngineHealthTest(t)
+	platformStore := pg.New(pool)
 	projectBID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
@@ -143,7 +137,7 @@ func TestGetEngineHealth_ScopedToProject(t *testing.T) {
 	projectBLeaseExpiry := now.Add(5 * time.Minute)
 	seedHealthActivityTask(ctx, t, pool, projectBID, projectBInstance, projectBRun, "scoped-b", "claimed", now, &projectBWorker, &projectBClaimedAt, &projectBLeaseExpiry)
 
-	rec := invokeEngineHealth(t, handler, apiKey)
+	rec := invokeEngineHealth(t, handler, projectName)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	response := decodeJSONBody[engineHealthTestResponse](t, rec)
@@ -157,12 +151,12 @@ func TestGetEngineHealth_ScopedToProject(t *testing.T) {
 }
 
 func TestGetEngineHealth_RetentionCounts(t *testing.T) {
-	ctx, pool, handler, apiKey, projectID := setupEngineHealthTest(t, true)
+	ctx, pool, handler, projectName, projectID := setupEngineHealthTest(t)
 	seedHealthTrace(ctx, t, pool, projectID, uuid.New(), "summary_only", 11, 2)
 	seedHealthTrace(ctx, t, pool, projectID, uuid.New(), "journal_expired", 21, 3)
 	seedHealthTrace(ctx, t, pool, projectID, uuid.New(), "journal_expired", 31, 4)
 
-	rec := invokeEngineHealth(t, handler, apiKey)
+	rec := invokeEngineHealth(t, handler, projectName)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	response := decodeJSONBody[engineHealthTestResponse](t, rec)
@@ -197,29 +191,26 @@ type engineWorkerHealthTestResponse struct {
 	Status        string `json:"status"`
 }
 
-func setupEngineHealthTest(t *testing.T, enabled bool) (context.Context, *pgxpool.Pool, http.Handler, string, uuid.UUID) {
+func setupEngineHealthTest(t *testing.T) (context.Context, *pgxpool.Pool, http.Handler, string, uuid.UUID) {
 	t.Helper()
 
 	ctx := context.Background()
 	pool := testutil.TestDB(t)
-	platformStore := store.New(pool)
+	platformStore := pg.New(pool)
 	server := NewServer(platformStore, nil)
-	server.enginePublicAPIEnabled = enabled
-	apiKey := "engine-health-" + uuid.NewString()
-	project, err := platformStore.Queries().CreateProject(ctx, platformdb.CreateProjectParams{
-		Name:       "engine-health-" + uuid.NewString()[:8],
-		ApiKeyHash: hashTestAPIKey(apiKey),
-	})
+	server.engineControl = newEngineControlService(platformStore)
+	projectName := "engine-health-" + uuid.NewString()[:8]
+	project, err := platformStore.CreateProject(ctx, projectName)
 	require.NoError(t, err)
 
-	return ctx, pool, newAuthenticatedRouter(t, server, platformStore), apiKey, project.ID
+	return ctx, pool, newProjectRouter(server, platformStore), projectName, project.ID
 }
 
-func invokeEngineHealth(t *testing.T, handler http.Handler, apiKey string) *httptest.ResponseRecorder {
+func invokeEngineHealth(t *testing.T, handler http.Handler, projectName string) *httptest.ResponseRecorder {
 	t.Helper()
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/engine/health", nil)
-	req.Header.Set("X-API-Key", apiKey)
+	req.Header.Set(middleware.ProjectHeader, projectName)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	return rec

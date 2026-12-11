@@ -3,7 +3,10 @@ import { useRef, type KeyboardEvent, type ReactNode } from 'react';
 export interface TabItem<T extends string> {
   id: T;
   label: ReactNode;
-  count?: number;
+  /** A number, or text such as "50+" for a partial count. */
+  count?: number | string;
+  /** Text colour for the count; defaults to the muted `text-fg-3`. */
+  countClassName?: string;
 }
 
 const tabDomId = (idPrefix: string, id: string) => `${idPrefix}-tab-${id}`;
@@ -92,8 +95,14 @@ export function Tabs<T extends string>({
             }`}
           >
             {tab.label}
+            {/* A real space, so the tab's accessible name is "Events 2", not "Events2". */}
             {tab.count != null ? (
-              <span className="ml-1.5 font-mono text-[11px] text-fg-3">{tab.count}</span>
+              <>
+                {' '}
+                <span className={`ml-0.5 font-mono text-[11px] ${tab.countClassName ?? 'text-fg-3'}`}>
+                  {tab.count}
+                </span>
+              </>
             ) : null}
           </button>
         );

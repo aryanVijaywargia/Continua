@@ -47,28 +47,20 @@ var (
 	errOTLPUnknownEncoding = errors.New("unsupported Content-Encoding")
 )
 
-// otlpRouteAvailabilityMiddleware owns the OTLP/HTTP signal paths. It gates the preview
-// trace surface the same way engineRouteAvailabilityMiddleware gates /v1/engine: the
-// route 404s while the flag is off. An OTel SDK derives the metrics and logs paths from
-// the same endpoint, so those always get a non-retryable Status naming the supported
-// signal, whatever the flag says; a bare 404 would hide why the export failed.
-func otlpRouteAvailabilityMiddleware(server *Server) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/v1/metrics" || r.URL.Path == "/v1/logs" {
-				writeOTLPError(w, r, http.StatusNotImplemented, otlpCodeUnimplemented,
-					"Continua accepts only OTLP traces at "+OTLPTracesPath+"; "+r.URL.Path+" is not supported")
-				return
-			}
+// otlpUnsupportedSignalsMiddleware answers the OTLP/HTTP metrics and logs paths. An
+// OTel SDK derives them from the same endpoint as the traces path, so they get a
+// non-retryable Status naming the supported signal; a bare 404 would hide why the
+// export failed.
+func otlpUnsupportedSignalsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/metrics" || r.URL.Path == "/v1/logs" {
+			writeOTLPError(w, r, http.StatusNotImplemented, otlpCodeUnimplemented,
+				"Continua accepts only OTLP traces at "+OTLPTracesPath+"; "+r.URL.Path+" is not supported")
+			return
+		}
 
-			if r.URL.Path == OTLPTracesPath && !server.otlpIngestEnabled {
-				http.NotFound(w, r)
-				return
-			}
-
-			next.ServeHTTP(w, r)
-		})
-	}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // OTLPTraces ingests an OTLP/HTTP protobuf ExportTraceServiceRequest and normalizes it
@@ -76,7 +68,7 @@ func otlpRouteAvailabilityMiddleware(server *Server) func(http.Handler) http.Han
 // converted to a native ingest batch and written through the shared ingest path, so OTLP
 // producers and native clients share one validation and persistence surface.
 func (s *Server) OTLPTraces(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := projectIDOrUnauthorized(w, r)
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
 	}

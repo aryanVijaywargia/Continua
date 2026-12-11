@@ -2,7 +2,6 @@ import { act } from 'react';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearApiKey, setApiKey } from '../api/client';
 import { downloadJsonFile } from '../utils/downloadJson';
 import {
   OTHER_SESSION_ID,
@@ -43,11 +42,9 @@ beforeEach(() => {
   vi.mocked(downloadJsonFile).mockReset();
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
-  setApiKey('test-key');
 });
 
 afterEach(() => {
-  clearApiKey();
   localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -155,22 +152,6 @@ describe('SessionsPage', () => {
     expect(screen.getByRole('combobox', { name: 'Rows per page' })).toHaveDisplayValue('50');
   });
 
-  it('shows the auth recovery banner when the sessions request returns 401', async () => {
-    fetchMock.mockImplementation(
-      buildFetchHandler({
-        sessionsList: () => jsonResponse({ message: 'Invalid or missing API key' }, 401),
-      })
-    );
-
-    renderTraceRoutes(['/sessions']);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid or missing API key');
-    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
-      'href',
-      '/sessions'
-    );
-  });
-
   it('normalizes malformed params in the URL', async () => {
     fetchMock.mockImplementation(buildFetchHandler());
 
@@ -226,6 +207,29 @@ describe('SessionsPage', () => {
     expect(router.state.location.search).toBe('?offset=20');
     expect(screen.getByText('conv-latency-456')).toBeInTheDocument();
     expect(screen.getByTitle(OTHER_SESSION_ID)).toHaveTextContent(OTHER_SESSION_ID.slice(0, 8));
+  });
+
+  it('opens a session from anywhere on its row and filters by its user', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    const { router } = renderTraceRoutes(['/sessions']);
+
+    expect(await screen.findByText('conv-checkout-123')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Filter by user user-456' }));
+    await waitFor(() => {
+      expect(router.state.location.search).toBe('?user_id=user-456');
+    });
+
+    await user.keyboard('{Meta>}');
+    await user.click(screen.getByTitle(SESSION_ONE.id));
+    await user.keyboard('{/Meta}');
+    expect(router.state.location.pathname).toBe('/sessions');
+
+    await user.click(screen.getByTitle(SESSION_ONE.id));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/sessions/${SESSION_ONE.id}`);
+    });
   });
 
   it('does not fan out narrative requests while rendering the session index', async () => {

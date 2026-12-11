@@ -4,56 +4,118 @@ import (
 	"context"
 	"errors"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/continua-ai/continua/db/gen/go/platform"
+	"github.com/google/uuid"
 )
 
-// Sentinel errors for store operations.
-var (
-	ErrNotFound = errors.New("store: record not found")
-)
+// ErrNotFound reports that the record a read or write names does not exist, or is not
+// in the scope or project the call names.
+var ErrNotFound = errors.New("store: record not found")
 
-// Store provides database access for the platform.
-type Store struct {
-	pool *pgxpool.Pool
-	q    *platform.Queries
+// Store is the platform's database. The API handlers, ingest and the maintenance timer
+// use only this interface; internal/store/pg implements it on Postgres.
+type Store interface {
+	GetProject(ctx context.Context, id uuid.UUID) (Project, error)
+	// GetOrCreateProjectByName returns the project named name, and creates it when no
+	// project has that name. Concurrent calls for one new name create one project.
+	GetOrCreateProjectByName(ctx context.Context, name string) (Project, error)
+	// ListProjects returns projects, newest first.
+	ListProjects(ctx context.Context, limit, offset int32) ([]Project, error)
+	// CreateProject fails with ErrProjectNameTaken when another project has the name.
+	CreateProject(ctx context.Context, name string) (Project, error)
+	// UpdateProject renames a project. It fails with ErrNotFound when no project has
+	// the id, and with ErrProjectNameTaken when another project has the name.
+	UpdateProject(ctx context.Context, id uuid.UUID, name string) (Project, error)
+	// DeleteProject deletes a project and everything in it. It fails with ErrNotFound
+	// when no project has the id.
+	DeleteProject(ctx context.Context, id uuid.UUID) error
+
+	GetTrace(ctx context.Context, scope Scope, id uuid.UUID) (TraceRead, error)
+	ListTraces(ctx context.Context, scope Scope, limit, offset int32, sortDir SortDirection) ([]TraceRead, error)
+	CountTraces(ctx context.Context, scope Scope) (int64, error)
+	ListTracesBySession(
+		ctx context.Context, scope Scope, sessionID uuid.UUID, limit, offset int32, sortDir SortDirection,
+	) ([]TraceRead, error)
+	CountTracesBySession(ctx context.Context, scope Scope, sessionID uuid.UUID) (int64, error)
+	// ListTracesFiltered returns the traces that match filter, and their total. It fails
+	// with a *TraceFilterValidationError when filter.Validate does.
+	ListTracesFiltered(ctx context.Context, filter TraceFilter) (TraceSearchResult, error)
+
+	// ListSpanSummariesByTrace returns the spans of a trace without their payloads.
+	ListSpanSummariesByTrace(ctx context.Context, scope Scope, traceID uuid.UUID) ([]SpanSummary, error)
+	GetSpanPayload(ctx context.Context, scope Scope, traceID, spanID uuid.UUID) (SpanPayload, error)
+	ListSpanEventsByTrace(ctx context.Context, scope Scope, traceID uuid.UUID) ([]SpanEvent, error)
+
+	GetSessionWithTraceCount(ctx context.Context, scope Scope, id uuid.UUID) (SessionWithCount, error)
+	// ListSessionsWithTraceCount returns sessions, newest first.
+	ListSessionsWithTraceCount(ctx context.Context, scope Scope, limit, offset int32) ([]SessionWithCount, error)
+	CountSessions(ctx context.Context, scope Scope) (int64, error)
+	// ListSessionsFiltered returns the sessions that match filter, and their total.
+	ListSessionsFiltered(ctx context.Context, filter SessionFilter) (SessionSearchResult, error)
+
+	// The reads behind BuildSessionNarrative.
+	GetSessionNarrativeSummary(ctx context.Context, projectID, sessionID uuid.UUID) (SessionNarrativeSummary, error)
+	ListSessionNarrativeTraces(ctx context.Context, projectID, sessionID uuid.UUID, limit int32) ([]SessionNarrativeTrace, error)
+	ListSessionNarrativeSemanticEvents(ctx context.Context, traceIDs []uuid.UUID) ([]SessionNarrativeSemanticEvent, error)
+
+	// The reads behind BuildSessionComparison.
+	GetSessionCompareTraces(
+		ctx context.Context, projectID, sessionID, baselineTraceID, candidateTraceID uuid.UUID,
+	) (SessionCompareTraces, error)
+	CountSessionCompareRows(ctx context.Context, traceIDs []uuid.UUID) (spans, semanticEvents map[uuid.UUID]int, err error)
+	ListSessionCompareSpans(ctx context.Context, traceIDs []uuid.UUID) ([]SessionCompareSpan, error)
+	ListSessionCompareSemanticEvents(ctx context.Context, traceIDs []uuid.UUID) ([]SessionCompareSemanticEvent, error)
+
+	// WithTx runs fn in one write transaction. The writes commit when fn returns nil;
+	// otherwise none of them do, and WithTx returns fn's error. When the database
+	// aborts the transaction for a conflict with a concurrent one, the error is a
+	// *ConflictError.
+	WithTx(ctx context.Context, fn func(Tx) error) error
+
+	// TryLock takes the lock that key names, across every process that uses the
+	// database, unless another holder has it: then ok is false. The caller holds the
+	// lock until it calls unlock. Calling unlock more than once is safe: only the
+	// first call releases the lock.
+	TryLock(ctx context.Context, key int64) (unlock func(), ok bool, err error)
 }
 
-// New creates a new Store with the given connection pool.
-func New(pool *pgxpool.Pool) *Store {
-	return &Store{
-		pool: pool,
-		q:    platform.New(pool),
-	}
+// Tx is the write transaction that Store.WithTx passes to its function. These are the
+// writes of the ingest path.
+type Tx interface {
+	// ClaimBatch claims batchKey for the project, or returns the batch that already
+	// holds it. A transaction that does not commit leaves the key free.
+	ClaimBatch(ctx context.Context, projectID uuid.UUID, batchKey string) (BatchClaim, error)
+	// UpsertSessionContext finds or creates the session with externalID and stores the
+	// context in params: a stored non-empty value stays, a missing one is filled, and
+	// the metadata merges key by key.
+	UpsertSessionContext(ctx context.Context, projectID uuid.UUID, externalID string, params SessionContextParams) (Session, error)
+	GetSession(ctx context.Context, id uuid.UUID) (Session, error)
+	// TraceSessionExternalIDs maps each of the external trace ids that is filed under a
+	// session to that session's external id. It takes no lock.
+	TraceSessionExternalIDs(ctx context.Context, projectID uuid.UUID, traceIDs []string) (map[string]string, error)
+	// UpsertTrace inserts a trace or merges params into the stored one, and returns the
+	// stored trace.
+	UpsertTrace(ctx context.Context, params *UpsertTraceParams) (Trace, error)
+	// LockTraceUUID returns the internal id of the trace with the external id, and
+	// keeps other writers off the trace until the transaction ends. It fails with
+	// ErrNotFound when the project has no such trace.
+	LockTraceUUID(ctx context.Context, projectID uuid.UUID, traceID string) (uuid.UUID, error)
+	// UpsertSpan inserts a span or merges params into the stored one.
+	UpsertSpan(ctx context.Context, params *UpsertSpanParams) error
+	// InsertSpanEvent stores an event and returns its id. It returns uuid.Nil when an
+	// event with the same idempotency key is already stored.
+	InsertSpanEvent(ctx context.Context, params *InsertSpanEventParams) (uuid.UUID, error)
+	// RollupTrace recomputes a trace's totals from its spans.
+	RollupTrace(ctx context.Context, traceID uuid.UUID) error
 }
 
-// Pool returns the underlying connection pool.
-func (s *Store) Pool() *pgxpool.Pool {
-	return s.pool
+// ConflictError reports that the database aborted a write transaction for a conflict
+// with a concurrent one, such as a deadlock. The transaction wrote nothing, so a new
+// attempt can succeed. Code is the database's code for the conflict.
+type ConflictError struct {
+	Code string
+	Err  error
 }
 
-// Queries returns the sqlc queries instance.
-func (s *Store) Queries() *platform.Queries {
-	return s.q
-}
+func (e *ConflictError) Error() string { return e.Err.Error() }
 
-// BeginTx starts a new transaction with the given options.
-//
-//nolint:gocritic // pgx.TxOptions is a small config struct used idiomatically by value in pgx APIs.
-func (s *Store) BeginTx(ctx context.Context, opts pgx.TxOptions) (*Tx, error) {
-	tx, err := s.pool.BeginTx(ctx, opts)
-	if err != nil {
-		return nil, err
-	}
-	return &Tx{
-		tx: tx,
-		q:  s.q.WithTx(tx),
-	}, nil
-}
-
-// IsNotFound returns true if the error is ErrNotFound or pgx.ErrNoRows.
-func IsNotFound(err error) bool {
-	return errors.Is(err, ErrNotFound) || errors.Is(err, pgx.ErrNoRows)
-}
+func (e *ConflictError) Unwrap() error { return e.Err }

@@ -30,7 +30,7 @@ func TestPurgeAndRemoteActivityReportLockRunFirst(t *testing.T) {
 			path:        "complete",
 			body:        EngineRemoteActivityCompleteRequest{WorkerId: "worker-a", Attempt: 1, Output: map[string]any{"ok": true}},
 			serve: func(s *Server, w http.ResponseWriter, r *http.Request, taskID uuid.UUID) {
-				s.CompleteRemoteActivityTask(w, r, taskID, CompleteRemoteActivityTaskParams{})
+				s.CompleteRemoteActivityTask(w, r, taskID)
 			},
 			taskStatus: enginedb.EngineActivityTaskStatusCompleted,
 		},
@@ -40,7 +40,7 @@ func TestPurgeAndRemoteActivityReportLockRunFirst(t *testing.T) {
 			path:        "fail",
 			body:        EngineRemoteActivityFailRequest{WorkerId: "worker-a", Attempt: 1, ErrorCode: "temporary", ErrorMessage: "try again"},
 			serve: func(s *Server, w http.ResponseWriter, r *http.Request, taskID uuid.UUID) {
-				s.FailRemoteActivityTask(w, r, taskID, FailRemoteActivityTaskParams{})
+				s.FailRemoteActivityTask(w, r, taskID)
 			},
 			taskStatus: enginedb.EngineActivityTaskStatusQueued,
 			retried:    true,
@@ -51,7 +51,7 @@ func TestPurgeAndRemoteActivityReportLockRunFirst(t *testing.T) {
 			path:        "fail",
 			body:        EngineRemoteActivityFailRequest{WorkerId: "worker-a", Attempt: 1, ErrorCode: "fatal", ErrorMessage: "gave up"},
 			serve: func(s *Server, w http.ResponseWriter, r *http.Request, taskID uuid.UUID) {
-				s.FailRemoteActivityTask(w, r, taskID, FailRemoteActivityTaskParams{})
+				s.FailRemoteActivityTask(w, r, taskID)
 			},
 			taskStatus: enginedb.EngineActivityTaskStatusFailed,
 		},
@@ -220,10 +220,9 @@ func startPurgeEngineRun(
 	require.NoError(t, err)
 	return startTerminateWakeOp(t, cancel, func(op *terminateWakeOp) error {
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/engine/runs/"+runID.String()+"/purge", bytes.NewReader(body))
-		req.Header.Set(enginePreviewHeader, "1")
 		req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 		op.rec = httptest.NewRecorder()
-		server.PurgeEngineRun(op.rec, req, runID, PurgeEngineRunParams{})
+		server.PurgeEngineRun(op.rec, req, runID)
 		return nil
 	})
 }
@@ -240,10 +239,9 @@ func startRepairEngineRun(
 	t.Helper()
 	return startTerminateWakeOp(t, cancel, func(op *terminateWakeOp) error {
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/engine/runs/"+runID.String()+"/repair", nil)
-		req.Header.Set(enginePreviewHeader, "1")
 		req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 		op.rec = httptest.NewRecorder()
-		server.RepairEngineRun(op.rec, req, runID, RepairEngineRunParams{})
+		server.RepairEngineRun(op.rec, req, runID)
 		return nil
 	})
 }

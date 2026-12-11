@@ -19,12 +19,11 @@ export interface paths {
          *     Supports idempotent processing via batch_key.
          *     Maximum request body size is 5MB.
          *
-         *     A batch is stored or rejected as a whole. If any record is invalid, or a span or
-         *     event names a trace that neither the batch nor the project holds, the request
-         *     fails with `400`, nothing is stored, and the `batch_key` stays unclaimed, so the
-         *     corrected batch can be resent with the same key. In true async mode the reference
-         *     check runs in the worker: the batch waits for the missing trace, and fails as a
-         *     whole with `reference_timeout` if the trace never arrives.
+         *     The server answers after the batch is committed, so every record in a `200`
+         *     response can be read at once. A batch is stored or rejected as a whole. If any
+         *     record is invalid, or a span or event names a trace that neither the batch nor
+         *     the project holds, the request fails with `400`, nothing is stored, and the
+         *     `batch_key` stays unclaimed, so the corrected batch can be resent with the same key.
          *
          */
         post: operations["ingest"];
@@ -44,46 +43,23 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Ingest OTLP/HTTP trace exports (preview)
+         * Ingest OTLP/HTTP trace exports
          * @description Standard OTLP/HTTP trace ingestion endpoint. Accepts an
          *     `ExportTraceServiceRequest` as protobuf (`application/x-protobuf`) or
          *     OTLP/JSON (`application/json`), optionally `gzip`-encoded, and normalizes it
          *     into Continua's canonical session -> trace -> span model through the shared
          *     ingest write path.
          *
-         *     Preview: the route 404s unless the server runs with `INGEST_OTLP_ENABLED=true`.
-         *
          *     Per the OTLP specification, the responses this handler writes use the request's
          *     encoding: protobuf for a protobuf request and OTLP/JSON for an `application/json`
          *     request. Success is an `ExportTraceServiceResponse` and its errors are a
          *     `google.rpc.Status`. OTLP/JSON trace and span IDs are hex strings, not base64.
-         *     `401` and the preview-gate `404` never reach the handler -- shared auth and
-         *     route-gate middleware answer them with the platform's standard shapes (a JSON
-         *     `Error` body, and the router's plain-text not found). Maximum body size is 5MB,
-         *     before and after decompression.
+         *     A `401` never reaches the handler -- the shared auth middleware answers it with
+         *     the platform's JSON `Error` body. Maximum body size is 5MB, before and after
+         *     decompression.
          *
          */
         post: operations["OTLPTraces"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/ingest/batches/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get ingest batch status
-         * @description Poll the processing status of an ingest batch.
-         */
-        get: operations["getBatchStatus"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -465,28 +441,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/auth/config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get the debugger's runtime access configuration
-         * @description Reports which credential-free access modes the debugger may use for this
-         *     connection: the public read-only demo, and loopback-only local single-user mode.
-         *
-         */
-        get: operations["getAuthConfig"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -503,10 +457,9 @@ export interface paths {
         get: operations["listProjects"];
         put?: never;
         /**
-         * Create a new project and return its API key
-         * @description Generates a fresh API key, stores its SHA-256 hash, and returns the plaintext key
-         *     exactly once in the response. The key cannot be retrieved later; use rotate to
-         *     replace it.
+         * Create a new project
+         * @description Creates a project with the given name. A request can also create a project by
+         *     naming it in the `X-Continua-Project` header.
          *
          */
         post: operations["createProject"];
@@ -529,7 +482,8 @@ export interface paths {
         /**
          * Delete a project and all its data
          * @description Permanently deletes the project row. Associated traces, sessions, spans, and
-         *     payloads cascade via foreign keys. The seeded default project cannot be deleted.
+         *     payloads cascade via foreign keys. Deleting the project `default` removes its data;
+         *     the next request that names no project creates it again.
          *
          */
         delete: operations["deleteProject"];
@@ -537,28 +491,6 @@ export interface paths {
         head?: never;
         /** Rename an existing project */
         patch: operations["updateProject"];
-        trace?: never;
-    };
-    "/api/projects/{id}/rotate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Rotate the API key for a project
-         * @description Generates a new API key, replaces the stored hash, and returns the plaintext
-         *     key exactly once. The previous key stops working immediately.
-         *
-         */
-        post: operations["rotateProjectAPIKey"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/traces": {
@@ -723,14 +655,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        AuthConfig: {
-            /** @description Whether the deployment exposes a public read-only demo console. */
-            public_demo_enabled?: boolean;
-            /** @description Display label for the public demo banner shown in the debugger shell. */
-            public_demo_label?: string;
-            /** @description Whether API-key-free single-user local mode is active for this connection. True only when the server has local single-user mode enabled and the requesting connection originates from loopback. */
-            local_mode_enabled?: boolean;
-        };
         Error: {
             code: string;
             message: string;
@@ -745,24 +669,7 @@ export interface components {
             updated_at: string;
         };
         ProjectList: {
-            /**
-             * Format: uuid
-             * @description Project bound to the current API key when the request is API-key authenticated. Omitted for local single-user or unauthenticated bootstrap requests.
-             */
-            authenticated_project_id?: string;
             projects: components["schemas"]["Project"][];
-        };
-        /** @description Project metadata including the plaintext API key. Returned only on create or rotate; never retrievable again. */
-        ProjectWithKey: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /** Format: date-time */
-            created_at: string;
-            /** Format: date-time */
-            updated_at: string;
-            /** @description Plaintext API key. Display once and store securely; the server only retains a hash. */
-            api_key: string;
         };
         CreateProjectRequest: {
             /** @description Human-readable project name (1-100 characters) */
@@ -1609,16 +1516,16 @@ export interface components {
         };
         IngestResponse: {
             /**
-             * @description Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
+             * @description `ok` when this request stored the batch. `duplicate` when a batch with the same
+             *     `batch_key` is already stored; this request stored nothing.
+             *
              * @enum {string}
              */
-            status: "ok" | "accepted" | "duplicate" | "failed";
+            status: "ok" | "duplicate";
             batch_key: string;
             /**
              * Format: uuid
-             * @description Stable batch identifier returned for sync responses, true-async acceptance,
-             *     and duplicates. It may be omitted for the legacy Stage A fake-async path.
-             *
+             * @description The stored batch. A duplicate returns the batch that first used the key.
              */
             batch_id?: string;
             /** Format: int32 */
@@ -1636,37 +1543,10 @@ export interface components {
             rejected_count?: number;
             errors?: string[];
         };
-        BatchStatusResponse: {
-            /** Format: uuid */
-            batch_id: string;
-            batch_key: string;
-            /** @enum {string} */
-            status: "accepted" | "processing" | "completed" | "failed";
-            /** Format: int32 */
-            attempt_count: number;
-            /** Format: date-time */
-            server_received_at: string;
-            /** Format: date-time */
-            processing_started_at?: string;
-            /** Format: date-time */
-            processing_completed_at?: string;
-            /** Format: int32 */
-            trace_count?: number;
-            /** Format: int32 */
-            span_count?: number;
-            /** Format: int32 */
-            event_count?: number;
-            /** Format: int32 */
-            accepted_count?: number;
-            /** Format: int32 */
-            rejected_count?: number;
-            last_error_code?: string;
-            last_error_message?: string;
-        };
     };
     responses: never;
     parameters: {
-        /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+        /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
         SelectedProjectId: string;
     };
     requestBodies: never;
@@ -1677,17 +1557,8 @@ export type $defs = Record<string, never>;
 export interface operations {
     ingest: {
         parameters: {
-            query?: {
-                /** @description If true, wait for processing to complete before returning */
-                sync?: boolean;
-            };
-            header?: {
-                /** @description Optional staged-rollout header for true async ingest.
-                 *     `2` enables durable async acceptance and background processing.
-                 *     Any other value is rejected with `400 unsupported_async_version`.
-                 *      */
-                "X-Continua-Async-Version"?: string;
-            };
+            query?: never;
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -1697,7 +1568,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Batch processed successfully */
+            /** @description The batch is committed, or a batch with the same `batch_key` already was */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1706,18 +1577,9 @@ export interface operations {
                     "application/json": components["schemas"]["IngestResponse"];
                 };
             };
-            /** @description Batch accepted for asynchronous processing */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IngestResponse"];
-                };
-            };
-            /** @description Invalid request body, unsupported async version, or a batch with at least one
-             *     invalid record. The message names the first invalid record by index, for
-             *     example `span[2] invalid status: done`. Nothing from the batch is stored.
+            /** @description Invalid request body, or a batch with at least one invalid record. The message
+             *     names the first invalid record by index, for example
+             *     `span[2] invalid status: done`. Nothing from the batch is stored.
              *      */
             400: {
                 headers: {
@@ -1727,7 +1589,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1745,7 +1607,7 @@ export interface operations {
                     "application/json": components["schemas"]["SizeError"];
                 };
             };
-            /** @description The inline batch lost a lock conflict with concurrent writes on every attempt and nothing was stored; retry the same batch */
+            /** @description The batch lost a lock conflict with concurrent writes on every attempt and nothing was stored; retry the same batch */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1790,7 +1652,7 @@ export interface operations {
                     "application/json": string;
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1798,13 +1660,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Error"];
                 };
-            };
-            /** @description OTLP ingestion is not enabled on this server */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Export exceeds the 5MB limit; body is a google.rpc.Status in the request's encoding */
             413: {
@@ -1838,46 +1693,6 @@ export interface operations {
             };
         };
     };
-    getBatchStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Batch status */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BatchStatusResponse"];
-                };
-            };
-            /** @description Unauthorized - missing or invalid API key */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Batch not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
     getEngineHealth: {
         parameters: {
             query?: never;
@@ -1898,15 +1713,6 @@ export interface operations {
             };
             /** @description Unauthorized - missing or invalid credentials */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Engine API disabled */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1943,27 +1749,12 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Engine API disabled */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     startEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2000,15 +1791,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Engine API disabled */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             /** @description Duplicate, in-progress, or conflicting request */
             409: {
                 headers: {
@@ -2023,13 +1805,7 @@ export interface operations {
     claimRemoteActivityTasks: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2057,7 +1833,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2071,13 +1847,7 @@ export interface operations {
     heartbeatRemoteActivityTask: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 id: string;
             };
@@ -2107,7 +1877,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2139,13 +1909,7 @@ export interface operations {
     completeRemoteActivityTask: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 id: string;
             };
@@ -2173,7 +1937,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2205,13 +1969,7 @@ export interface operations {
     failRemoteActivityTask: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 id: string;
             };
@@ -2239,7 +1997,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2297,7 +2055,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Instance not found or engine API disabled */
+            /** @description Instance not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2328,7 +2086,7 @@ export interface operations {
                     "application/json": components["schemas"]["EngineRunResponse"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2337,7 +2095,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2368,7 +2126,7 @@ export interface operations {
                     "application/json": components["schemas"]["EngineRunResultResponse"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2377,7 +2135,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2417,7 +2175,7 @@ export interface operations {
                     "application/json": components["schemas"]["EnginePendingWorkResponse"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2426,7 +2184,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2460,7 +2218,7 @@ export interface operations {
                     "application/json": components["schemas"]["EngineRunHistoryResponse"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2469,7 +2227,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2483,13 +2241,7 @@ export interface operations {
     purgeEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2519,7 +2271,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2528,7 +2280,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2551,13 +2303,7 @@ export interface operations {
     repairEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2583,7 +2329,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2592,7 +2338,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2606,13 +2352,7 @@ export interface operations {
     backfillEngineProjections: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2649,27 +2389,12 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Engine API disabled */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     signalEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2699,7 +2424,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2708,7 +2433,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2731,13 +2456,7 @@ export interface operations {
     suspendEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2763,7 +2482,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2772,7 +2491,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2795,13 +2514,7 @@ export interface operations {
     resumeEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2827,7 +2540,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2836,7 +2549,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2859,13 +2572,7 @@ export interface operations {
     cancelEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2891,7 +2598,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2900,7 +2607,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2923,13 +2630,7 @@ export interface operations {
     terminateEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2955,7 +2656,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Unauthorized - missing or invalid API key */
+            /** @description Unauthorized - missing or invalid bearer token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2964,33 +2665,13 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    getAuthConfig: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Runtime access configuration */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AuthConfig"];
                 };
             };
         };
@@ -3037,13 +2718,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Project created. The plaintext api_key is included in this response only. */
+            /** @description Project created */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProjectWithKey"];
+                    "application/json": components["schemas"]["Project"];
                 };
             };
             /** @description Invalid request body (missing or empty name) */
@@ -3057,6 +2738,15 @@ export interface operations {
             };
             /** @description Unauthorized - missing or invalid credentials */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Another project already has this name */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3086,15 +2776,6 @@ export interface operations {
             };
             /** @description Project not found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Project cannot be deleted (e.g. the default project) */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3146,30 +2827,8 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-        };
-    };
-    rotateProjectAPIKey: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Rotated key. The plaintext api_key is included only in this response. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectWithKey"];
-                };
-            };
-            /** @description Project not found */
-            404: {
+            /** @description Another project already has this name */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3182,7 +2841,7 @@ export interface operations {
     listTraces: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
                 limit?: number;
                 offset?: number;
@@ -3252,21 +2911,12 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Project selection does not match the authenticated API key */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     getTrace: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
             };
             header?: never;
@@ -3295,15 +2945,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Project selection does not match the authenticated API key */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             /** @description Trace not found */
             404: {
                 headers: {
@@ -3318,7 +2959,7 @@ export interface operations {
     listSpansByTrace: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
             };
             header?: never;
@@ -3347,15 +2988,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Project selection does not match the authenticated API key */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             /** @description Trace not found */
             404: {
                 headers: {
@@ -3370,7 +3002,7 @@ export interface operations {
     getSpanPayload: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
             };
             header?: never;
@@ -3401,15 +3033,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Project selection does not match the authenticated API key */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             /** @description Trace or span not found */
             404: {
                 headers: {
@@ -3424,7 +3047,7 @@ export interface operations {
     getTraceEvents: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
                 /** @description Opaque cursor returned by a previous timeline response */
                 after?: string;
@@ -3466,15 +3089,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Project selection does not match the authenticated API key */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             /** @description Trace not found */
             404: {
                 headers: {
@@ -3489,7 +3103,7 @@ export interface operations {
     listSessions: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
                 limit?: number;
                 offset?: number;
@@ -3526,21 +3140,12 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Project selection does not match the authenticated API key */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     getSession: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
             };
             header?: never;
@@ -3569,15 +3174,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Project selection does not match the authenticated API key */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             /** @description Session not found */
             404: {
                 headers: {
@@ -3592,7 +3188,7 @@ export interface operations {
     getSessionNarrative: {
         parameters: {
             query?: {
-                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
             };
             header?: never;
@@ -3621,15 +3217,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Project selection does not match the authenticated API key */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             /** @description Session not found */
             404: {
                 headers: {
@@ -3644,7 +3231,7 @@ export interface operations {
     getSessionCompare: {
         parameters: {
             query: {
-                /** @description Required as a selection filter in local single-user mode. For API-key requests, it must match the key's project; a mismatch is rejected with 403 project_scope_mismatch. */
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
                 baseline_trace_id: string;
                 candidate_trace_id: string;
@@ -3677,15 +3264,6 @@ export interface operations {
             };
             /** @description Unauthorized - missing or invalid credentials */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Project selection does not match the authenticated API key */
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };

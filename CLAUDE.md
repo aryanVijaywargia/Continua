@@ -20,12 +20,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Current Baseline
 
-Continua is a Go/React monorepo with two runtimes:
+Continua is a Go/React monorepo for a single-user local tool: one `continua` binary serves the API and the embedded console. It still needs a Postgres `DATABASE_URL`; SQLite replaces Postgres in Phase 2. It has two runtimes:
 
-1. **Observability platform** (production-shaped): authenticated REST ingest → Postgres storage → River workers (async ingest, rollups, cleanup) → REST read APIs → embedded React debugger UI for traces, sessions, span trees, payload inspection, and merged timelines.
+1. **Observability platform** (production-shaped): synchronous REST ingest → Postgres storage → REST read APIs → embedded React debugger UI for traces, sessions, span trees, payload inspection, and merged timelines.
 2. **Durable execution engine** (preview): the `continua-engine` worker runtime executes Go-defined workflows end-to-end — activities, timers, signals, child workflows, cancellation, continue-as-new — with event-sourced history and crash-recovery replay. It projects run state into the platform's tables for the engine-runs console.
 
-Engine caveats (keep these accurate): workflow authoring is Go-only; the supported way to run user workflows is a Go program that embeds `engine/pkg/runtime` and loads config with `runtime.OptionsFromEnv` (template `engine/examples/worker-template`, guide `docs-site/guides/run-your-own-workflows.mdx`); there is no dynamic definition loading; `continua-engine serve` and `start` use only the built-in dark-launch demo definitions (`start` on a fixed demo project); and the public `/v1/engine/*` REST control plane is preview-gated (#336). Engine crash-recovery workflow replay is implemented in `engine/internal/workflow/replay.go`. Not implemented anywhere in this tree: platform trace-replay execution (re-running recorded traces against new code or model versions), a live WebSocket runtime, and proxy capture. The TypeScript SDK is a stub.
+Engine caveats (keep these accurate): workflow authoring is Go-only; the supported way to run user workflows is a Go program that embeds `engine/pkg/runtime` and loads config with `runtime.OptionsFromEnv` (template `engine/examples/worker-template`, guide `docs-site/guides/run-your-own-workflows.mdx`); there is no dynamic definition loading; `continua-engine serve` and `start` use only the built-in dark-launch demo definitions (`start` on a fixed demo project); and the public `/v1/engine/*` REST control plane is always on, with no setting or preview header, but its contract is not frozen. Engine crash-recovery workflow replay is implemented in `engine/internal/workflow/replay.go`. Not implemented anywhere in this tree: platform trace-replay execution (re-running recorded traces against new code or model versions), a live WebSocket runtime, proxy capture, and a TypeScript SDK.
 
 Start discovery from:
 - `AGENTS.md`
@@ -39,19 +39,16 @@ Use the checked-in code, contracts, and migrations as the authoritative current-
 ## What Exists Today
 
 ### Active platform areas
-- `cmd/continua`: Cobra commands for `serve`, `migrate`, `version`
+- `cmd/continua`: Cobra commands for `serve` (the default; applies platform migrations at start, engine schema on the first `/v1/engine/*` request), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service), hidden `migrate`, `version`
 - `internal/api`: auth middleware, handlers, mappers, timeline pagination
-- `internal/ingest`: sync/async ingest orchestration and shared write path
-- `internal/jobs`: River workers
-- `internal/store`: sqlc-backed store wrappers and trace search
+- `internal/ingest`: synchronous ingest orchestration and shared write path
+- `internal/maintenance`: the engine retention timer (at start, then every 24 h), only when engine retention is configured
+- `internal/store`: the `store.Store` interface and the domain structs (`domain.go`) it returns, plus session comparison and narrative; `internal/store/pg` implements it on Postgres, trace and session search included
 - `web/src`: traces list, sessions list/detail, trace detail, payload inspector, failure-first UI
-- `sdks/python`: real SDK with batching, trace/span/session helpers, async ingest polling
+- `sdks/python`: real SDK with batching, retries, trace/span/session helpers
 - `engine/`: durable execution runtime (preview) — workflow/activity workers, event-sourced history, replay, projector; `continua-engine` CLI (`serve`, `start`, `signal`, `cancel`, `inspect`)
 
-### Mostly scaffolded
-- `sdks/typescript`: early stub package, not a feature-complete SDK
-
-There are no placeholder platform packages. Former scaffolds (`internal/proxy`, `internal/ws`, `internal/replay`, and the other empty `.gitkeep` directories) were deleted; if one of those capabilities is built later, create the package with real code.
+There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal/ws`, `internal/replay`, the TypeScript SDK stub, the SQLite migration scaffold, and the WebSocket event contract) were deleted; if one of those capabilities is built later, create the package with real code.
 
 ## Discovery Rules
 
@@ -62,28 +59,25 @@ There are no placeholder platform packages. Former scaffolds (`internal/proxy`, 
 
 ## Claude Skill Map
 
-- `continua-backend-dev`: backend, REST/API, store, migrations, River jobs
+- `continua-backend-dev`: backend, REST/API, store, migrations, engine retention timer
 - `continua-debugger-ui`: debugger frontend, trace workspace, traces/sessions pages, settings, theming
 - `continua-observability`: trace/span/session/event semantics, ingest lifecycle, rollups, timeline semantics
-- `continua-integrations`: Python SDK, TypeScript SDK stub, contract-driven SDK generation, proxy boundary
+- `continua-integrations`: Python SDK, contract-driven SDK generation, proxy boundary
 - `continua-testing`: test selection and verification strategy
 
 ## Core Architecture
 
 ### Backend structure
-- `cmd/continua/main.go` wires Fx modules from `internal/config`, `internal/store`, `internal/jobs`, `internal/ingest`, and `internal/api`.
+- `cmd/continua/main.go` wires Fx modules from `internal/config`, `internal/store/pg`, `internal/maintenance`, `internal/ingest`, and `internal/api`.
 - `internal/api/router.go` mounts:
   - public `GET /api/health`
-  - API-key-protected OpenAPI handlers
+  - OpenAPI handlers behind the project resolver (and the bearer-token check when `CONTINUA_AUTH_TOKEN` is set)
   - embedded SPA fallback
-- `internal/api/middleware/auth.go` resolves `project_id` from the API key and injects it into request context.
-- `internal/ingest/service.go` owns sync vs true-async acceptance.
-- `internal/ingest/processor.go` owns shared validation and DB writes.
-- `internal/jobs` owns the River workers:
-  - ingest batch worker
-  - trace rollup worker
-  - payload cleanup worker
-- `internal/store` is thin over sqlc, except `search.go`, which builds dynamic SQL for trace filters.
+- `internal/api/middleware/auth.go` checks the optional bearer token. `internal/api/middleware/project.go` resolves the project (`project_id` query, else the `X-Continua-Project` header, else `default`) and injects `project_id` into request context.
+- `internal/ingest/service.go` owns the batch claim and the transaction retry; ingest is synchronous only.
+- `internal/ingest/processor.go` owns shared validation and DB writes, trace totals included.
+- `internal/maintenance` owns the one background goroutine: engine retention, at start and then every 24 h. It starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set. There is no job queue.
+- `internal/store` defines the `store.Store` interface (with `WithTx` for a write transaction and `TryLock` for a cross-process lock) and the domain structs in `domain.go`. `internal/store/pg` implements it: it runs sqlc queries and converts their rows, and its `search.go` and `session_search.go` build dynamic SQL for the list filters. Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp` and `internal/store` must not import pgx, the sqlc package or `internal/store/pg`: the depguard rule `store-boundary` in `.golangci.yml` checks it. Tests and the engine control plane are excepted: `internal/enginecontrol` and the five `internal/api/engine_*.go` files listed in the rule use the concrete `*pg.Store` until the engine moves to its own store in Phase 3 (#475).
 
 ### Frontend structure
 - `web/src/pages/TracesPage.tsx`: URL-driven trace filters and pagination
@@ -94,8 +88,8 @@ There are no placeholder platform packages. Former scaffolds (`internal/proxy`, 
 - `web/src/components/SpanTree.tsx` and `SpanDetail.tsx`: tree navigation and payload/context details
 
 ### Data model reality
-- `projects` gate all protected access.
-- `ingest_batches` and `ingest_batch_payloads` support durable idempotency and true async ingest.
+- `projects` scope all data; each request resolves to exactly one project.
+- `ingest_batches` is a `batch_key` dedupe table (`id`, `project_id`, `batch_key`, `created_at`).
 - `sessions` use internal UUIDs plus `external_id`.
 - `traces` use internal UUIDs plus external `trace_id`.
 - `spans` use internal UUIDs plus external `span_id`; tree links use external `parent_span_id`.
@@ -105,13 +99,11 @@ There are no placeholder platform packages. Former scaffolds (`internal/proxy`, 
 
 ### Sources of truth
 - REST: `contracts/openapi/openapi.yaml`
-- WebSocket schema: `contracts/websocket/events.ts`
-- SQLC inputs: `db/platform/queries/*.sql`
+- SQLC inputs: `db/platform/queries/*.sql` (Postgres) and `db/platform/queries/sqlite/*.sql` (SQLite, #450)
 
 ### Required generation step
 Run `make generate` after changing:
 - OpenAPI
-- WebSocket event schemas
 - SQLC queries or config
 - migrations that affect generated code expectations
 
@@ -122,15 +114,16 @@ Never hand-edit:
 - `contracts/generated/typescript/api.ts`
 - `internal/api/server_gen.go`
 - `db/gen/go/platform/*`
-- `contracts/websocket/events.schema.json`
+- `db/gen/go/platformsqlite/*`
 
 Note: `make generate` copies the generated Go server code into `internal/api/server_gen.go`.
 
 ## Current API Surface
 
 OpenAPI currently defines:
-- `POST /v1/ingest`
-- `GET /v1/ingest/batches/{id}`
+- `POST /v1/ingest` (synchronous: a 2xx means the data is committed; there is no batch status endpoint)
+- `POST /v1/traces` (OTLP/HTTP trace export)
+- `GET /api/projects`, `POST /api/projects`, `PATCH /api/projects/{id}`, `DELETE /api/projects/{id}`
 - `GET /api/traces`
 - `GET /api/traces/{id}`
 - `GET /api/traces/{id}/spans` (no payloads)
@@ -138,6 +131,9 @@ OpenAPI currently defines:
 - `GET /api/traces/{id}/events`
 - `GET /api/sessions`
 - `GET /api/sessions/{id}`
+- `GET /api/sessions/{id}/narrative`
+- `GET /api/sessions/{id}/compare`
+- `/v1/engine/*`: engine control (always on; the contract is not frozen)
 
 If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints, or replay endpoints already exist, verify first. They do not today.
 
@@ -145,15 +141,15 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 
 - Live config is env-only through `internal/config/config.go`.
 - Required: `DATABASE_URL`
-- Common optional vars: `HOST`, `PORT`, `INGEST_TRUE_ASYNC_DEFAULT`, `INGEST_DEPENDENCY_RETRY_WINDOW`, `INGEST_FAILED_PAYLOAD_RETENTION`, `RIVER_QUEUE_*`
-- `config.example.yaml` is not the runtime source of truth and contains future-state drift.
+- Common optional vars: `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`, `LOG_LEVEL`, and the `ENGINE_*` retention and lease settings
+- There is no API key. On a loopback bind no request needs a credential; with `CONTINUA_AUTH_TOKEN` set, every API route except `GET /api/health` needs `Authorization: Bearer <token>`.
 
 ## Database Rules
 
-- Postgres is the actual runtime DB.
-- SQLite under `db/platform/migrations/sqlite/` is an early bootstrap scaffold, not full parity.
+- Postgres is the only runtime DB until Phase 2, which moves the platform to SQLite (#475).
 - Existing migrations are immutable.
 - Create new migrations with `make migrate-create name=<description>`.
+- The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Migrate` (nothing runs it yet; #451 adds the SQLite store). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
 
 ## Workflow Patterns
 
@@ -169,15 +165,15 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 1. Edit or add SQL under `db/platform/queries/`
 2. Add migration if schema changes
 3. Run `make generate`
-4. Wire store methods under `internal/store`
-5. Update handlers/services/jobs
+4. Add the method to the `store.Store` interface in `internal/store` and implement it in `internal/store/pg`
+5. Update handlers/services
 6. Add DB-backed tests
 
-### Ingest or async job change
+### Ingest or retention change
 1. Keep handler changes in `internal/api/ingest_handlers.go`
-2. Keep acceptance/orchestration in `internal/ingest/service.go`
+2. Keep orchestration in `internal/ingest/service.go`
 3. Keep validation/write-path logic in `internal/ingest/processor.go`
-4. Keep queue behavior in `internal/jobs`
+4. Keep periodic background work in `internal/maintenance`
 
 ### Web change
 1. Prefer typed API access through `web/src/api/client.ts`
@@ -192,16 +188,11 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 4. Keep context logic in `trace.py`, `span.py`, `session.py`
 5. Run `cd sdks/python && uv run pytest`
 
-### TypeScript SDK change
-- Treat `sdks/typescript` as a stub package unless the task is explicitly to build it out.
-- A real TS SDK expansion is substantial enough that it should usually start with OpenSpec.
-
 ## Testing
 
 Useful commands:
 
 ```bash
-make dev
 make dev-server
 make dev-web
 make generate
@@ -210,7 +201,7 @@ make test
 go test ./internal/api/...
 go test ./internal/ingest/...
 go test ./internal/store/...
-go test ./internal/jobs/...
+go test ./internal/maintenance/...
 pnpm --filter web test
 cd sdks/python && uv run pytest
 ```

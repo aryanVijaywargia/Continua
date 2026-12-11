@@ -20,71 +20,188 @@ The server reads configuration from environment variables (see
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Server bind host |
+| `CONTINUA_AUTH_TOKEN` | unset | Bearer token every API request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. See [Auth](#auth) |
 | `PORT` | `8080` | Server bind port |
-| `INGEST_TRUE_ASYNC_DEFAULT` | `false` | Server default async ingest behavior |
-| `INGEST_DEPENDENCY_RETRY_WINDOW` | `15m` | Retry window for async ingest dependency resolution |
-| `INGEST_FAILED_PAYLOAD_RETENTION` | `7d` | How long to retain failed async ingest payloads |
-| `RIVER_QUEUE_INGEST_WORKERS` | `4` | Ingest batch queue concurrency |
-| `RIVER_QUEUE_ROLLUP_WORKERS` | `10` | Rollup job concurrency |
-| `RIVER_QUEUE_MAINTENANCE_WORKERS` | `1` | Cleanup / maintenance job concurrency |
-| `RIVER_QUEUE_DEFAULT_WORKERS` | `1` | Catch-all queue concurrency |
-| `RIVER_FETCH_COOLDOWN` | `2ms` | Minimum gap between job fetches per queue, from `1ms` to `1s`. A queue drains at most workers ÷ cooldown jobs/s |
+| `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST`. See [Host and Origin checks](#host-and-origin-checks) |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |
 
-Set `HOST=0.0.0.0` explicitly when you intend to expose the server on all network interfaces. If a reverse proxy forwards to `127.0.0.1:8080`, every request appears to come from a loopback peer, which exposes anonymous project bootstrap through the proxy.
+### Auth
 
-### Demo mode
+On a loopback bind (the default `HOST=127.0.0.1`), no route needs a credential.
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `PUBLIC_DEMO_ENABLED` | `false` | Enables read-only seeded demo mode |
-| `PUBLIC_DEMO_PROJECT_ID` | unset | UUID of the project shown in public demo mode (required when demo enabled) |
-| `PUBLIC_DEMO_LABEL` | unset | Demo workspace label in the UI |
+Set `HOST=0.0.0.0` explicitly when you intend to expose the server on all network
+interfaces. A non-loopback `HOST` needs `CONTINUA_AUTH_TOKEN`: without it the server
+refuses to start. With it set, every request to `/api/` or `/v1/` except `GET` and
+`HEAD /api/health` must send `Authorization: Bearer <token>`, or it gets
+`401 unauthorized`. No other variable changes auth.
 
-### Local single-user mode
+`GET` and `HEAD` requests for the debugger console's pages and static files stay open,
+because a browser cannot add a header to a page load. Those files hold no data. On the
+first `401`, the console asks for the token, keeps it in the browser tab, and sends it on
+every API request. See [Debugger access](/debugger/overview#access).
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `LOCAL_SINGLE_USER_MODE` | `false` | Lets loopback callers open the debugger without an API key. Cannot be combined with `PUBLIC_DEMO_ENABLED` |
+A reverse proxy that forwards to a loopback bind such as `127.0.0.1:8080` exposes every
+route without a credential. Add auth at the proxy, or bind a non-loopback address with
+`CONTINUA_AUTH_TOKEN`.
 
-The mode trusts the loopback peer, so the reverse-proxy warning above applies to it too.
-Ingest and the engine worker routes still need an API key. See
-[Projects & auth](/concepts/projects-and-auth).
+The Docker image (`deploy/docker/Dockerfile`) sets `HOST=0.0.0.0`, so a container needs
+`CONTINUA_AUTH_TOKEN`: without it the server refuses to start. Build the image from a
+clone of the repository and pass the token when you run it:
+
+```bash
+docker build -f deploy/docker/Dockerfile -t continua .
+docker run -p 8080:8080 \
+  -e DATABASE_URL="postgres://continua:continua@host.docker.internal:5432/continua?sslmode=disable" \
+  -e CONTINUA_AUTH_TOKEN="<token>" \
+  continua
+```
+
+As above, the UI does not send the token, so with this image only the API is usable.
+
+`continua migrate` and `continua demo` serve no requests, so they need no token, for
+example `docker run -e DATABASE_URL=... continua demo`.
+
+### Host and Origin checks
+
+The server rejects requests that a web page on another site can send. This stops DNS
+rebinding and cross-site requests against the loopback server. Every route except
+`GET` and `HEAD /api/health` applies these rules. Health probes that address the server
+by IP therefore keep working.
+
+- The `Host` header must name `localhost`, a loopback address such as `127.0.0.1` or
+  `[::1]`, the `HOST` value, or a host in `CONTINUA_ALLOWED_HOSTS`. Any port matches.
+  `HOST=0.0.0.0` and `HOST=::` name no host, so they add nothing to this list.
+  Other hosts get `403 host_not_allowed`.
+- An `Origin` header must name a host from the same list. Other origins, and the opaque
+  origin `null`, get `403 origin_not_allowed`. A request without `Origin` passes, so
+  curl, the SDKs, OTLP exporters, and engine workers are not affected.
+- A `POST`, `PUT`, `PATCH`, or `DELETE` to `/api/*` or `/v1/engine/*` must send its body
+  as `Content-Type: application/json`. Other content types get
+  `415 unsupported_media_type`. A request without a body can omit the header.
+  `POST /v1/traces` keeps its OTLP content types.
+
+The server sends no CORS headers, so a browser page on another origin cannot read its
+responses.
+
+The web UI that the server serves passes these checks, because its `Origin` is the host
+that you opened. The Vite dev server (`make dev-web`) sets `Host` to `127.0.0.1:8080` and
+keeps the browser's `Origin`, such as `http://localhost:3000`, so its requests also pass.
+
+Set `CONTINUA_ALLOWED_HOSTS` to each host name that clients or browsers use to reach the
+server, if that name is not loopback and not the `HOST` value:
+
+| Deployment | Example |
+| --- | --- |
+| Public host or reverse proxy | `CONTINUA_ALLOWED_HOSTS=continua.example.com`. Browsers send this name in `Origin`, also when the proxy rewrites `Host` |
+| Docker or Kubernetes network | The service name, for example `continua` |
+| `HOST=0.0.0.0` on a LAN | The address or name that other machines use, for example `192.168.1.20` |
+| Agent in a container, server on the host | `host.docker.internal`, the name that Docker gives the host machine |
+
+An entry is a host name or an IP address. A port in an entry is ignored. The server does
+not start if an entry is a URL, such as `https://continua.example.com`.
 
 ### Engine surface (preview)
 
-The durable engine surface ships behind a preview flag. See
-[Engine foundation](/concepts/engine-foundation) for what's implemented and
-[Roadmap](/roadmap) for what isn't.
+The `/v1/engine/*` endpoints are always on: they need no setting and no preview header.
+The engine runtime is a preview. See [Engine foundation](/concepts/engine-foundation)
+for what's implemented and [Roadmap](/roadmap) for what isn't.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ENGINE_PUBLIC_API_ENABLED` | `false` | Expose `/v1/engine/*` endpoints. `X-Continua-Engine-Preview: 1` is optional and deprecated for mutating (POST) requests during the sunset window |
 | `ENGINE_DATABASE_URL` | falls back to `DATABASE_URL` | Optional separate Postgres for the engine schema |
 | `ENGINE_PROJECTION_RETENTION_AFTER` | unset | How long to retain projection state after a run reaches terminal state |
 | `ENGINE_HISTORY_RETENTION_AFTER` | unset | Retention window for run history. Must be greater than `ENGINE_PROJECTION_RETENTION_AFTER` |
 
-### OTLP trace ingestion (preview)
+### OTLP trace ingestion
 
-OTLP/HTTP trace ingestion ships behind its own preview flag. While it is off,
-`POST /v1/traces` returns `404`. Metrics and logs are not supported:
-`POST /v1/metrics` and `POST /v1/logs` always return `501` with a
-`google.rpc.Status` in the request's encoding, JSON or protobuf.
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `INGEST_OTLP_ENABLED` | `false` | Expose `POST /v1/traces` for OTLP/HTTP trace exports (protobuf or OTLP/JSON, optionally gzipped, 5MB max) |
-
-<Warning>
-  Do not use `config.example.yaml` as the runtime contract. It is forward-looking and not
-  the active config source. Env vars are authoritative.
-</Warning>
+`POST /v1/traces` is always on. It takes OTLP/HTTP trace exports: protobuf or OTLP/JSON,
+optionally gzipped, 5MB max. Metrics and logs are not supported: `POST /v1/metrics` and
+`POST /v1/logs` always return `501` with a `google.rpc.Status` in the request's encoding,
+JSON or protobuf.
 
 ## Migrations
 
-Apply migrations on the same binary you ship:
+`continua` (or `continua serve`) applies the pending platform migrations before it
+listens. A migration that fails stops the start with an error and a non-zero exit code.
+Servers that start together on one database take a Postgres advisory lock, so each
+migration runs once. A restart on a current database applies nothing.
 
-```bash
-DATABASE_URL=... continua migrate up
+The engine schema is not created at start. The server creates it on the first
+`/v1/engine/*` request, or at start when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
+`continua-engine migrate up` still applies it, for a worker that starts before the server
+gets an engine request.
+
+A server waits at most 15 seconds for the migration lock. After that, the start stops with
+`another process holds the migration lock`. Let the other process finish, then start again.
+
+### Upgrade with async batches still pending
+
+Ingest is synchronous only from migration `000027_sync_ingest_only`. An older server could
+answer `202` to an async batch and ingest it later. This release cannot ingest such a batch.
+While one is not ingested yet, the server does not migrate and does not start. Its error
+lists those batches, and the database version does not change. To finish the batches:
+
+1. Re-queue the batches that will stay queued. An older server stops retrying a batch when
+   its River job runs out of attempts, and the batch then stays queued (#310). Run this SQL
+   against the database before you start the previous release. It revives a job that ran
+   out of attempts, and adds a job for a batch whose job River already deleted. A batch
+   with a live job gets no second job.
+
+   ```sql
+   UPDATE river_job
+   SET state = 'available', finalized_at = NULL, scheduled_at = now(), max_attempts = attempt + 25
+   WHERE kind = 'ingest_batch' AND state IN ('discarded', 'cancelled');
+
+   INSERT INTO river_job (kind, args, queue, max_attempts, priority, state)
+   SELECT 'ingest_batch', jsonb_build_object('batch_id', b.id), 'ingest', 25, 1, 'available'
+   FROM ingest_batches AS b
+   JOIN ingest_batch_payloads AS p ON p.batch_id = b.id
+   WHERE b.status <> 'failed'
+     AND NOT EXISTS (
+       SELECT 1
+       FROM river_job AS j
+       WHERE j.kind = 'ingest_batch'
+         AND j.args->>'batch_id' = b.id::text
+         AND j.state IN ('available', 'pending', 'retryable', 'running', 'scheduled')
+     );
+   ```
+
+2. Start the previous release until each listed batch is completed or failed. That
+   release reports a batch's status at `GET /v1/ingest/batches/{id}`.
+3. Start the new release.
+
+If the error says to run `continua migrate force 26` first, do that before step 1. This
+happens only when a batch arrived during the upgrade and migration 27 stopped with version
+27 dirty. Do not force version 27: that skips migration 27, and the server refuses to start
+until you force version 26 and let migration 27 run.
+
+To discard a pending batch instead, delete its `ingest_batches` row. The migration deletes
+the rows of failed async batches, so a client can resend those batches with the same
+`batch_key`.
+
+### Recover a dirty migration version
+
+A migration that fails part of the way through marks its version dirty. Each later start
+stops with `Dirty database version N. Fix and force version.` Continua cannot know which
+changes of migration `N` the database has, so you fix it by hand:
+
+1. Read migration `N` in `db/platform/migrations/postgres/`. Find which of its changes are
+   in the database.
+2. Apply the missing changes, or undo the applied ones.
+3. Record the version that the schema now matches: `N` if migration `N` is complete, or
+   the version before `N` if you undid it.
+
+   ```bash
+   continua migrate force <version>
+   ```
+
+4. Start the server. It applies the migrations after that version.
+
+A dirty engine version (`apply engine migrations: Dirty database version N`) has the same
+fix. Its migrations are in `engine/db/migrations/postgres/`, and step 3 is this SQL:
+
+```sql
+UPDATE engine_schema_migrations SET version = <version>, dirty = false;
 ```
 
 Migrations are immutable once committed. Create new ones with:
@@ -93,34 +210,22 @@ Migrations are immutable once committed. Create new ones with:
 make migrate-create name=<short_description>
 ```
 
-## Background workers
+## Background work
 
-River workers run **inside** the platform server process. There is no separate worker
-binary to deploy today. The implemented queues are:
+The platform server has no job queue and no separate worker binary. Its only background
+work is engine retention, which runs in one goroutine of the server process. That goroutine
+starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set. It runs once at start and
+then every 24 hours. A run purges, in batches of 100, every engine run that completed
+before a retention window. A run that stops partway keeps what it purged, and the next run
+purges the rest. A Postgres advisory lock lets only one server on a database purge at a time.
 
-- **ingest**: processes accepted async batches
-- **rollups**: recomputes trace-level aggregates (status, duration, cost, token counts)
-- **cleanup**: deletes processed async payload blobs after retention
+Ingest needs no queue. Trace totals (span and error counts, duration, cost, token counts)
+are written in the same transaction as the spans.
 
-Each queue fetches at most its worker count of jobs per fetch, and fetches at most once
-per `RIVER_FETCH_COOLDOWN`. Its ceiling is therefore workers ÷ cooldown: with the defaults,
-2,000 ingest batches/s and 5,000 rollups/s. Below that ceiling, job cost and Postgres set the
-rate. On an Apple-silicon laptop the defaults drained 700 to 900 five-span async batches/s and
-4,000 to 4,600 rollups/s. Raising the cooldown lowers the ceiling; an idle queue fetches only on an
-insert notification or its 1-second poll, whatever the cooldown.
-
-`RIVER_FETCH_COOLDOWN` accepts 1ms to 1s. River rejects a value below 1ms or above its
-1-second fetch poll interval, so the server rejects it first, at config load.
-
-Workers and API requests share one Postgres pool, which is fixed at 25 connections (a
+Retention and API requests share one Postgres pool, which is fixed at 25 connections (a
 `pool_max_conns` in `DATABASE_URL` is ignored). No part of the pool is reserved for API traffic.
-A worker borrows a pool connection for each database operation and returns it after the
-operation. River uses pool connections for its own work too: job fetches, batched job
-completions, and leader election and maintenance. River also opens one dedicated connection for
-insert notifications, which it takes out of the pool. As a rule of thumb, keep the combined
-`RIVER_QUEUE_*_WORKERS` near 20 or below. Much above that, a draining backlog makes workers and API
-requests wait for connections instead of draining faster. To scale further, run more server
-processes.
+A retention run holds one pool connection for its advisory lock, and borrows another for each
+database operation.
 
 ## Health check
 
@@ -128,7 +233,8 @@ processes.
 curl https://your-continua-host/api/health
 ```
 
-Returns `{"status":"ok"}` when the server is up and Postgres is reachable.
+Returns `{"status":"ok"}` when the server is up and Postgres is reachable. It needs no
+token, even when `CONTINUA_AUTH_TOKEN` is set.
 
 ## Troubleshooting
 
@@ -136,44 +242,50 @@ Returns `{"status":"ok"}` when the server is up and Postgres is reachable.
 
 ```bash
 lsof -nP -iTCP:8080
-make docker-down
-```
-
-### Docker data looks stale
-
-```bash
-make reset-demo
 ```
 
 ### App is up but no traces appear
 
-```bash
-make docker-logs
-docker compose -f deploy/docker-compose/docker-compose.yml --profile seed run --rm demo-seed
-```
+SDK traces without an `X-Continua-Project` header land in the `default` project. The
+Python SDK sends that header only when you pass `project=` or set `CONTINUA_PROJECT`.
+Check that the UI shows the project you sent data to.
+
+### Requests fail with `401 unauthorized`
+
+`CONTINUA_AUTH_TOKEN` is set. Send `Authorization: Bearer <token>` with the same value.
+For the Python SDK, pass `token=` or set `CONTINUA_AUTH_TOKEN` where it runs. In the
+debugger console, enter the same value on the **Enter access token** screen.
 
 ### Native server fails with `DATABASE_URL environment variable is required`
 
 ```bash
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-make migrate
 make dev-server
 ```
+
+### Requests fail with `403 host_not_allowed` or `403 origin_not_allowed`
+
+The request names a host that the server does not answer. Add that host name to
+`CONTINUA_ALLOWED_HOSTS` and restart the server. See
+[Host and Origin checks](#host-and-origin-checks).
+
+An agent or SDK in a Docker container often reaches a server on the host machine as
+`http://host.docker.internal:8080`. Set `CONTINUA_ALLOWED_HOSTS=host.docker.internal`
+for that case.
 
 ### Native UI can't load data
 
 - Confirm the backend is running on `http://localhost:8080`.
 - Confirm Vite is running on `http://localhost:3000`.
-- Confirm the UI has a project API key in `/settings`, or create the first project
-  from `/projects` if the database is empty.
+- Confirm the UI shows the project you sent data to.
 
 ## What is not in scope today
 
-Per the current [architecture baseline](/concepts/overview), these surfaces are preview, stubbed, or
-planned and **should not** be relied on in production:
+Per the current [architecture baseline](/concepts/overview), these surfaces are preview or
+not implemented and **should not** be relied on in production:
 
-- Durable engine workflow execution (preview: Go-only authoring, preview-gated `/v1/engine/*`)
-- Live WebSocket runtime (planned)
-- Proxy capture runtime (planned)
-- Platform trace-replay execution (planned; engine crash-recovery workflow replay is implemented)
-- The TypeScript SDK (early stub with real files)
+- Durable engine workflow execution (preview: Go-only authoring)
+- Live WebSocket runtime (not implemented)
+- Proxy capture runtime (not implemented)
+- Platform trace-replay execution (not implemented; engine crash-recovery workflow replay is implemented)
+- A TypeScript SDK (not implemented)

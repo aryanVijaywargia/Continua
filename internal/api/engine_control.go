@@ -18,6 +18,7 @@ import (
 	publicnotify "github.com/continua-ai/continua/engine/pkg/notify"
 	publicprojection "github.com/continua-ai/continua/engine/pkg/projection"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 const (
@@ -32,7 +33,7 @@ const (
 )
 
 type engineControlService struct {
-	platform        *store.Store
+	platform        *pg.Store
 	engine          *enginedb.Queries
 	completionGrace time.Duration
 }
@@ -168,7 +169,10 @@ func (e *engineAPIError) Error() string {
 	return e.Code + ": " + e.Message
 }
 
-func newEngineControlService(platformStore *store.Store) *engineControlService {
+// newEngineControlService builds the engine control plane on the Postgres store: it runs
+// the engine's own queries, and its own statements in the store's transactions. The
+// engine stays on Postgres until it moves to its own store in Phase 3 (#475).
+func newEngineControlService(platformStore *pg.Store) *engineControlService {
 	if platformStore == nil {
 		return nil
 	}
@@ -177,6 +181,11 @@ func newEngineControlService(platformStore *store.Store) *engineControlService {
 		platform: platformStore,
 		engine:   enginedb.New(platformStore.Pool()),
 	}
+}
+
+// migrateSchema applies the engine migrations to the database the store talks to.
+func (s *engineControlService) migrateSchema(ctx context.Context) error {
+	return pg.MigrateEngine(ctx, s.platform.Pool().Config().ConnString())
 }
 
 func engineNotFoundError(message string) *engineAPIError {
@@ -199,18 +208,10 @@ func (s *engineControlService) getRunForScope(
 	scope store.Scope,
 	runID uuid.UUID,
 ) (enginedb.EngineRun, error) {
-	if projectID, bound := scope.ProjectID(); bound {
-		run, err := s.engine.GetRunByProjectAndID(ctx, enginedb.GetRunByProjectAndIDParams{
-			ProjectID: projectID,
-			ID:        runID,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return enginedb.EngineRun{}, engineNotFoundError("engine run not found")
-		}
-		return run, err
-	}
-
-	run, err := s.engine.GetRun(ctx, runID)
+	run, err := s.engine.GetRunByProjectAndID(ctx, enginedb.GetRunByProjectAndIDParams{
+		ProjectID: scope.ProjectID(),
+		ID:        runID,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return enginedb.EngineRun{}, engineNotFoundError("engine run not found")
 	}
@@ -222,33 +223,14 @@ func (s *engineControlService) getInstanceForScopeAndKey(
 	scope store.Scope,
 	instanceKey string,
 ) (enginedb.EngineInstance, error) {
-	if projectID, bound := scope.ProjectID(); bound {
-		instance, err := s.engine.GetInstanceByProjectAndKey(ctx, enginedb.GetInstanceByProjectAndKeyParams{
-			ProjectID:   projectID,
-			InstanceKey: instanceKey,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return enginedb.EngineInstance{}, engineNotFoundError("engine instance not found")
-		}
-		return instance, err
-	}
-
-	instances, err := s.engine.ListInstancesByKey(ctx, instanceKey)
-	if err != nil {
-		return enginedb.EngineInstance{}, err
-	}
-	switch len(instances) {
-	case 0:
+	instance, err := s.engine.GetInstanceByProjectAndKey(ctx, enginedb.GetInstanceByProjectAndKeyParams{
+		ProjectID:   scope.ProjectID(),
+		InstanceKey: instanceKey,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return enginedb.EngineInstance{}, engineNotFoundError("engine instance not found")
-	case 1:
-		return instances[0], nil
-	default:
-		return enginedb.EngineInstance{}, &engineAPIError{
-			Code:       "ambiguous_instance_key",
-			Message:    "project_id is required when instance_key matches multiple projects",
-			HTTPStatus: 400,
-		}
 	}
+	return instance, err
 }
 
 func (s *engineControlService) StartRun(
@@ -277,7 +259,7 @@ func (s *engineControlService) StartRun(
 		return engineStartRunResult{}, err
 	}
 
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return engineStartRunResult{}, err
 	}
@@ -424,7 +406,7 @@ func (s *engineControlService) StartRun(
 			return engineStartRunResult{}, mergeErr
 		}
 		if mergedSession != nil {
-			session, err = tx.UpdateSession(ctx, *mergedSession)
+			session, err = tx.UpdateSession(ctx, mergedSession)
 			if err != nil {
 				return engineStartRunResult{}, err
 			}
@@ -558,7 +540,7 @@ func (s *engineControlService) GetRun(
 }
 
 func (s *engineControlService) ListDefinitions(ctx context.Context) ([]engineDefinitionCatalogResult, error) {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -760,7 +742,7 @@ func (s *engineControlService) SignalRun(
 		}
 	}
 
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return engineControlResult{}, err
 	}
@@ -847,7 +829,7 @@ func (s *engineControlService) TerminateRun(
 	projectID uuid.UUID,
 	runID uuid.UUID,
 ) (engineRunSummary, error) {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return engineRunSummary{}, err
 	}
@@ -1077,7 +1059,7 @@ func (s *engineControlService) SuspendRun(
 	projectID uuid.UUID,
 	runID uuid.UUID,
 ) (engineRunSummary, error) {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return engineRunSummary{}, err
 	}
@@ -1163,7 +1145,7 @@ func (s *engineControlService) SuspendRun(
 
 func terminateLockedRun(
 	ctx context.Context,
-	tx *store.Tx,
+	tx *pg.Tx,
 	engineTx *enginedb.Queries,
 	run *enginedb.EngineRun,
 	wakeParent bool,
@@ -1214,7 +1196,7 @@ func terminateLockedRun(
 
 func terminateChildRelationship(
 	ctx context.Context,
-	tx *store.Tx,
+	tx *pg.Tx,
 	engineTx *enginedb.Queries,
 	run *enginedb.EngineRun,
 	wakeParent bool,
@@ -1254,7 +1236,7 @@ func (s *engineControlService) ResumeRun(
 	projectID uuid.UUID,
 	runID uuid.UUID,
 ) (engineRunSummary, error) {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return engineRunSummary{}, err
 	}
@@ -1342,7 +1324,7 @@ func (s *engineControlService) CancelRun(
 	projectID uuid.UUID,
 	runID uuid.UUID,
 ) (engineControlResult, error) {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return engineControlResult{}, err
 	}
@@ -1528,22 +1510,22 @@ func (s *engineControlService) shouldReadLiveTraceSummary(
 	if shouldReadLiveEngineSummary(trace) {
 		return true, nil
 	}
-	if trace == nil || !trace.EngineRunID.Valid {
+	if trace == nil || trace.EngineRunID == nil {
 		return false, nil
 	}
 	if normalizedProjectionState(trace.EngineProjectionState) == publicprojection.StateJournalExpired.String() {
 		return false, nil
 	}
-	return s.traceProjectionCheckpointStale(ctx, uuid.UUID(trace.EngineRunID.Bytes), trace.EngineLastProjectedHistoryID)
+	return s.traceProjectionCheckpointStale(ctx, *trace.EngineRunID, trace.EngineLastProjectedHistoryID)
 }
 
 func (s *engineControlService) projectionStateForTrace(ctx context.Context, trace *store.TraceRead) (string, error) {
-	if trace == nil || !trace.EngineRunID.Valid {
+	if trace == nil || trace.EngineRunID == nil {
 		return publicprojection.StateUpToDate.String(), nil
 	}
 	return s.effectiveProjectionState(
 		ctx,
-		uuid.UUID(trace.EngineRunID.Bytes),
+		*trace.EngineRunID,
 		normalizedProjectionState(trace.EngineProjectionState),
 		trace.EngineLastProjectedHistoryID,
 	)
@@ -1606,9 +1588,9 @@ func (req *engineStartRunRequest) TraceRelease() string {
 }
 
 func mergeSessionUpdate(
-	session *platformdb.Session,
+	session *store.Session,
 	input *engineStartSession,
-) (*platformdb.UpdateSessionParams, error) {
+) (*store.UpdateSessionParams, error) {
 	if input == nil || session == nil {
 		return nil, nil
 	}
@@ -1638,7 +1620,7 @@ func mergeSessionUpdate(
 		return nil, nil
 	}
 
-	return &platformdb.UpdateSessionParams{
+	return &store.UpdateSessionParams{
 		ID:       session.ID,
 		Name:     name,
 		Metadata: metadataBytes,
@@ -1702,7 +1684,7 @@ func wakeRunIfWaiting(
 
 func syncProjectedTraceSummary(
 	ctx context.Context,
-	tx *store.Tx,
+	tx *pg.Tx,
 	engineTx *enginedb.Queries,
 	run *enginedb.EngineRun,
 ) error {

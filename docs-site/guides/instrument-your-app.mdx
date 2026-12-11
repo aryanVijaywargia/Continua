@@ -4,28 +4,31 @@ description: "End-to-end: install the SDK, wrap your agent's entry point, send y
 ---
 
 This guide takes you from zero to a real, useful trace in your own app in about ten
-minutes. It assumes you have a running Continua server (see [Quickstart](/guides/quickstart))
-and a project API key.
+minutes. It assumes you have a running Continua server (see [Quickstart](/guides/quickstart)).
+The SDK needs no key on a loopback server.
 
 ## 1. Install the SDK
 
+Install it from this repository: the `continua-sdk` 0.1.0 on PyPI still needs an API key.
+
 ```bash
-pip install continua-sdk
+pip install ./sdks/python
 ```
 
 ## 2. Initialize once at process start
 
 ```python
 # myagent/bootstrap.py
-import os
 from continua import Continua
 
 Continua.init(
-    api_key=os.environ["CONTINUA_API_KEY"],
-    endpoint=os.environ.get("CONTINUA_API_URL", "http://localhost:8080"),
-    ingest_mode="async_v2",  # use "sync" for tests / CLIs
+    project="my-agent",  # omit to use the "default" project
 )
 ```
+
+The SDK sends to `CONTINUA_ENDPOINT` (default `http://localhost:8080`). When the server
+has `CONTINUA_AUTH_TOKEN` set, set the same variable for your app, or pass `token=`.
+`CONTINUA_PROJECT` sets the project when you do not pass `project=`.
 
 Import `bootstrap` once from your entry point (or whatever bootstrapping module your
 framework uses) before any traced code runs.
@@ -131,13 +134,10 @@ Common refinements once a basic trace exists:
 - **Set `external_id` on sessions** so a re-run with the same id ends up in the same
   session: that's what unlocks [Session compare](/debugger/session-compare).
 
-## When to switch ingest modes
+## Reading data back
 
-- Tests / CLIs / scripts that read what they just wrote → `sync`.
-- Production agents → `async_v2` (default for high throughput).
-- Library code embedded in someone else's deployment → `server_default`.
-
-See [Batching & ingest modes](/sdk/python/batching-and-ingest-modes) for the trade-offs.
+The server stores each batch before it answers, so a test or CLI can read its data back
+as soon as `flush()` returns. See [Batching & ingest](/sdk/python/batching-and-ingest-modes).
 
 ## See also
 
