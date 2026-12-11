@@ -7,7 +7,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
 )
 
@@ -58,7 +57,7 @@ type paginatedTimelineEntries struct {
 	pollCursor *string
 }
 
-func buildTimelineEntries(explicitEvents []platform.SpanEvent, spans []store.SpanSummary) []timelineEntry {
+func buildTimelineEntries(explicitEvents []store.SpanEvent, spans []store.SpanSummary) []timelineEntry {
 	spanNames := make(map[string]string, len(spans))
 	entries := make([]timelineEntry, 0, len(explicitEvents)+(len(spans)*2))
 

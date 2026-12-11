@@ -211,15 +211,18 @@ func spanPayloadToAPI(p *store.SpanPayload) SpanPayload {
 	return payload
 }
 
-// explicitTimelineEventToAPI converts an explicit span event row to a timeline event.
-func explicitTimelineEventToAPI(ev *platform.SpanEvent, spanName *string) TimelineEvent {
+// explicitTimelineEventToAPI converts an explicit span event to a timeline event.
+func explicitTimelineEventToAPI(ev *store.SpanEvent, spanName *string) TimelineEvent {
 	eventType, recognized := mapExplicitTimelineEventType(ev.EventType)
 	event := TimelineEvent{
 		EventType: eventType,
 		Id:        ev.ID.String(),
 		Source:    Explicit,
-		Timestamp: timelineEventDisplayTimestamp(ev.EventTs, ev.ServerIngestedAt),
+		Timestamp: ev.ServerIngestedAt,
 		TraceId:   ev.TraceID,
+	}
+	if ev.EventTs != nil {
+		event.Timestamp = *ev.EventTs
 	}
 
 	spanID := ev.SpanID
@@ -719,13 +722,6 @@ func mapTimelineEventLevel(level string) *TimelineEventLevel {
 	}
 
 	return &mapped
-}
-
-func timelineEventDisplayTimestamp(eventTs pgtype.Timestamptz, fallback time.Time) time.Time {
-	if eventTs.Valid {
-		return eventTs.Time
-	}
-	return fallback
 }
 
 func parseJSONObject(data []byte) map[string]interface{} {
