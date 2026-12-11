@@ -45,7 +45,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - Shared agent reference: `.codex/references/decisions.md`.
 
 ## Project Structure
-- `cmd/continua`: Cobra entrypoint for `serve` (also the default with no subcommand; applies the platform migrations at start), the hidden maintenance command `migrate`, and `version`.
+- `cmd/continua`: Cobra entrypoint for `serve` (also the default with no subcommand; applies the platform migrations at start), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service; a second run adds nothing), the hidden maintenance command `migrate`, and `version`.
 - `internal/api`: OpenAPI-backed handlers, auth middleware, mappers, router, timeline helpers.
 - `internal/ingest`: ingest request DTOs, validation, sync/async orchestration, shared write path.
 - `internal/jobs`: River workers for async ingest and payload cleanup.

@@ -25,8 +25,7 @@ GOLANGCI_LINT_CACHE ?= /tmp/continua-golangci-cache
 LINT_ENV := GOCACHE=$(GO_BUILD_CACHE) GOLANGCI_LINT_CACHE=$(GOLANGCI_LINT_CACHE)
 
 .PHONY: all setup generate build build-engine test test-go test-js lint lint-go lint-js \
-        dev dev-server dev-web clean help migrate migrate-down docker docker-build \
-        docker-up docker-down docker-logs e2e \
+        dev-server dev-web clean help migrate migrate-down e2e \
         docs docs-dev docs-check measure
 
 # Default target
@@ -169,11 +168,6 @@ type-check: ## Run TypeScript type checking
 # Development
 # ============================================================================
 
-dev: ## Start development database
-	@echo "==> Starting development database..."
-	docker compose -f deploy/docker-compose/docker-compose.dev.yml up -d
-	@echo "✅ Database running on localhost:5432"
-
 dev-server: ## Start Go server with hot reload
 	@echo "==> Starting Go server with air..."
 	$(HOME)/go/bin/air
@@ -181,10 +175,6 @@ dev-server: ## Start Go server with hot reload
 dev-web: ## Start web UI development server
 	@echo "==> Starting web UI dev server..."
 	pnpm dev:web
-
-dev-stop: ## Stop development services
-	@echo "==> Stopping development services..."
-	docker compose -f deploy/docker-compose/docker-compose.dev.yml down
 
 # ============================================================================
 # Database Migrations
@@ -201,27 +191,6 @@ migrate-down: ## Rollback last migration
 migrate-create: ## Create a new migration (usage: make migrate-create name=add_users)
 	@echo "==> Creating migration..."
 	$(MIGRATE) create -ext sql -dir db/platform/migrations/postgres -seq $(name)
-
-# ============================================================================
-# Docker
-# ============================================================================
-
-docker: docker-build docker-up ## Build and start Docker containers
-
-docker-build: ## Build Docker image
-	@echo "==> Building Docker image..."
-	docker build -f deploy/docker/Dockerfile -t continua:latest .
-
-docker-up: ## Start Docker containers
-	@echo "==> Starting Docker containers..."
-	docker compose -f deploy/docker-compose/docker-compose.yml up -d
-
-docker-down: ## Stop Docker containers
-	@echo "==> Stopping Docker containers..."
-	docker compose -f deploy/docker-compose/docker-compose.yml down
-
-docker-logs: ## View Docker logs
-	docker compose -f deploy/docker-compose/docker-compose.yml logs -f
 
 # ============================================================================
 # Cleanup

@@ -37,10 +37,13 @@ RUN CGO_ENABLED=0 go build \
 FROM alpine:3.19
 RUN apk add --no-cache ca-certificates tzdata
 
+# A container is reached on its network interface, so the server binds every
+# interface. On a non-loopback bind the server refuses to start without
+# CONTINUA_AUTH_TOKEN: pass it with `docker run -e CONTINUA_AUTH_TOKEN=<token>`.
 ENV HOST=0.0.0.0
 
 COPY --from=go-builder /continua /usr/local/bin/continua
 
-EXPOSE 8080 8081
+EXPOSE 8080
 
 CMD ["continua", "serve"]

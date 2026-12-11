@@ -52,6 +52,7 @@ func newRootCmd() *cobra.Command {
 	}
 
 	rootCmd.AddCommand(serve)
+	rootCmd.AddCommand(demoCmd())
 	rootCmd.AddCommand(migrateCmd())
 	rootCmd.AddCommand(versionCmd())
 	return rootCmd
@@ -68,17 +69,25 @@ func serveCmd() *cobra.Command {
 }
 
 func runServer() error {
-	level, err := config.LogLevel()
-	if err != nil {
+	if err := applyLogLevel(); err != nil {
 		return err
 	}
-	slog.SetLogLoggerLevel(level)
 	app := newServerApp()
 	if err := app.Err(); err != nil {
 		// Drop Fx's chain of constructor names: the cause is what to fix.
 		return dig.RootCause(err)
 	}
 	app.Run()
+	return nil
+}
+
+// applyLogLevel sets the default logger's level from LOG_LEVEL.
+func applyLogLevel() error {
+	level, err := config.LogLevel()
+	if err != nil {
+		return err
+	}
+	slog.SetLogLoggerLevel(level)
 	return nil
 }
 

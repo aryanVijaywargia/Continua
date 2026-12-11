@@ -17,12 +17,11 @@ echo "Checking prerequisite tools..."
 check_command go
 check_command node
 check_command pnpm
-check_command docker
 check_command uv
 
 echo ""
 echo "This script verifies the required toolchain and installs repository dependencies."
-echo "It does not install Go, Node.js, Docker, Python, pnpm, or uv for you."
+echo "It does not install Go, Node.js, Python, pnpm, uv, or Postgres for you."
 
 GOBIN_DIR="$(go env GOPATH)/bin"
 mkdir -p "$GOBIN_DIR"
@@ -60,7 +59,6 @@ make setup
 echo ""
 echo "✅ Setup complete!"
 echo ""
-echo "Next steps:"
-echo "  make dev          - Start database"
+echo "Next steps (with DATABASE_URL set to a Postgres 16 database):"
 echo "  make dev-server   - Start Go backend"
 echo "  make dev-web      - Start web UI"

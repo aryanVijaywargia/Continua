@@ -1,0 +1,161 @@
+{
+  "batch_key": "continua-demo/code-review-agent",
+  "traces": [
+    {
+      "trace_id": "demo-code-review-agent",
+      "session_id": "demo-research",
+      "session": {
+        "name": "Research assistant",
+        "user_id": "demo-user",
+        "metadata": {"source": "continua demo"}
+      },
+      "name": "code_review_agent",
+      "user_id": "demo-user",
+      "tags": ["demo", "code-review"],
+      "environment": "demo",
+      "metadata": {"agent": "code_review", "source": "continua demo"},
+      "input": {"target": "support_bot/retriever.py"},
+      "output": {"status": "completed", "target": "support_bot/retriever.py", "verdict": "pass_with_notes"},
+      "status": "completed",
+      "start_time": "2026-01-01T09:00:08.000Z",
+      "end_time": "2026-01-01T09:00:14.900Z"
+    }
+  ],
+  "spans": [
+    {
+      "trace_id": "demo-code-review-agent",
+      "span_id": "demo-review-chain",
+      "name": "code_analysis_chain",
+      "type": "chain",
+      "status": "completed",
+      "start_time": "2026-01-01T09:00:08.010Z",
+      "end_time": "2026-01-01T09:00:08.300Z"
+    },
+    {
+      "trace_id": "demo-code-review-agent",
+      "span_id": "demo-review-parse",
+      "parent_span_id": "demo-review-chain",
+      "name": "parse_python_source",
+      "type": "tool",
+      "status": "completed",
+      "start_time": "2026-01-01T09:00:08.020Z",
+      "end_time": "2026-01-01T09:00:08.140Z",
+      "input": {"path": "support_bot/retriever.py"},
+      "output": {
+        "path": "support_bot/retriever.py",
+        "line_count": 184,
+        "function_count": 9,
+        "class_count": 2,
+        "functions": ["load_index", "embed_query", "search", "rerank", "format_context", "build_prompt", "answer", "cache_key", "close"],
+        "classes": ["Retriever", "SearchHit"]
+      }
+    },
+    {
+      "trace_id": "demo-code-review-agent",
+      "span_id": "demo-review-scan",
+      "parent_span_id": "demo-review-chain",
+      "name": "local_quality_scan",
+      "type": "tool",
+      "status": "completed",
+      "start_time": "2026-01-01T09:00:08.150Z",
+      "end_time": "2026-01-01T09:00:08.290Z",
+      "input": {"path": "support_bot/retriever.py"},
+      "output": {"long_lines": 3, "bare_excepts": 1, "todo_comments": 2, "has_tests": false}
+    },
+    {
+      "trace_id": "demo-code-review-agent",
+      "span_id": "demo-review-generate",
+      "name": "generate_review",
+      "type": "llm",
+      "status": "completed",
+      "start_time": "2026-01-01T09:00:08.310Z",
+      "end_time": "2026-01-01T09:00:14.850Z",
+      "model": "gpt-4.1-mini",
+      "provider": "openai",
+      "prompt_tokens": 642,
+      "completion_tokens": 318,
+      "total_cost": 0.0007656,
+      "input": [
+        {
+          "role": "system",
+          "content": "You review a Python module for a support bot. Return JSON with keys summary, findings, and score."
+        },
+        {
+          "role": "user",
+          "content": "{\"static_analysis\": {\"path\": \"support_bot/retriever.py\", \"line_count\": 184, \"function_count\": 9}, \"quality_scan\": {\"long_lines\": 3, \"bare_excepts\": 1, \"todo_comments\": 2, \"has_tests\": false}}"
+        }
+      ],
+      "output": {
+        "summary": "The retriever is small and readable. One bare except can hide a broken index, and the module has no tests.",
+        "findings": [
+          {
+            "severity": "high",
+            "line": 97,
+            "issue": "A bare except in search() hides index load errors and returns no hits.",
+            "fix": "Catch IndexNotLoadedError only and let other errors propagate."
+          },
+          {
+            "severity": "medium",
+            "line": 142,
+            "issue": "rerank() sorts by score with no tie-break, so hits with equal scores change order between runs.",
+            "fix": "Sort by (score, doc_id)."
+          },
+          {
+            "severity": "low",
+            "line": 12,
+            "issue": "Two TODO comments describe work that is already done.",
+            "fix": "Delete them."
+          }
+        ],
+        "score": 7
+      }
+    }
+  ],
+  "events": [
+    {
+      "trace_id": "demo-code-review-agent",
+      "span_id": "demo-review-parse",
+      "event_type": "effect",
+      "level": "info",
+      "event_ts": "2026-01-01T09:00:08.130Z",
+      "sequence": 1,
+      "message": "Tool call: parse_python_source",
+      "payload": {"effect_kind": "tool_call", "has_external_side_effect": false}
+    },
+    {
+      "trace_id": "demo-code-review-agent",
+      "span_id": "demo-review-scan",
+      "event_type": "effect",
+      "level": "info",
+      "event_ts": "2026-01-01T09:00:08.280Z",
+      "sequence": 1,
+      "message": "Tool call: local_quality_scan",
+      "payload": {"effect_kind": "tool_call", "has_external_side_effect": false}
+    },
+    {
+      "trace_id": "demo-code-review-agent",
+      "span_id": "demo-review-generate",
+      "event_type": "effect",
+      "level": "info",
+      "event_ts": "2026-01-01T09:00:14.840Z",
+      "sequence": 1,
+      "message": "Model call: gpt-4.1-mini",
+      "payload": {"effect_kind": "model_call", "has_external_side_effect": false}
+    },
+    {
+      "trace_id": "demo-code-review-agent",
+      "span_id": "demo-review-generate",
+      "event_type": "decision",
+      "level": "info",
+      "event_ts": "2026-01-01T09:00:14.845Z",
+      "sequence": 2,
+      "message": "Completed code review decision",
+      "payload": {
+        "question": "Should this module pass review?",
+        "chosen": "pass_with_notes",
+        "alternatives": ["fail", "pass_with_notes", "pass"],
+        "reasoning": "No finding blocks a merge, but the bare except can hide a broken index, so fix it before the next release."
+      }
+    }
+  ]
+}
