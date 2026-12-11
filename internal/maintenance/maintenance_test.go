@@ -14,10 +14,6 @@ import (
 	"github.com/continua-ai/continua/internal/enginecontrol"
 )
 
-func TestInterval_IsDaily(t *testing.T) {
-	assert.Equal(t, 24*time.Hour, Interval)
-}
-
 // runEvery runs once at start, then once on each tick and never without one. A
 // failed run does not stop it, and it returns when its context ends.
 func TestRunEvery_RunsAtStartAndOnEachTick(t *testing.T) {

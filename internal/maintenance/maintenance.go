@@ -5,6 +5,7 @@ package maintenance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -66,7 +67,12 @@ func runEvery(ctx context.Context, ticks <-chan time.Time, run func(context.Cont
 		runCtx, cancel := context.WithTimeout(ctx, runTimeout)
 		err := run(runCtx)
 		cancel()
-		if err != nil && ctx.Err() == nil {
+		switch {
+		case err == nil || ctx.Err() != nil:
+		case errors.Is(err, context.DeadlineExceeded):
+			// The work done so far is committed; the next run continues it.
+			slog.Warn("maintenance_run_timed_out", "timeout", runTimeout, "err", err)
+		default:
 			slog.Error("maintenance_run_failed", "err", err)
 		}
 		select {
