@@ -1,10 +1,10 @@
 ---
-title: "Batching & ingest modes"
-description: "How the SDK batches writes, which ingest mode to pick, and how to poll for completion."
+title: "Batching & ingest"
+description: "How the SDK batches writes, and when the data can be read back."
 ---
 
 The Python SDK batches every write through a single in-process queue. This page covers
-how that queue works, the three ingest modes, and when to poll for completion.
+how that queue works and when the data it sends can be read back.
 
 ## The batch queue
 
@@ -37,36 +37,11 @@ Continua.init(
 )
 ```
 
-## Ingest modes
+## Read-after-write
 
-The server supports three ways to accept a batch. The SDK picks one via the
-`ingest_mode` parameter.
-
-| Mode | Request shape | When it returns | Read-after-write? |
-| --- | --- | --- | --- |
-| `"sync"` | `POST /v1/ingest?sync=true` | After all rows are written | Yes |
-| `"async_v2"` | `POST /v1/ingest` with `X-Continua-Async-Version: 2` | Immediately with a `batch_id` (`202 Accepted`) | No; must poll |
-| `"server_default"` | No mode header: server uses `INGEST_TRUE_ASYNC_DEFAULT` | Depends on server config | Depends |
-
-```python
-Continua.init(
-    endpoint="...",
-    ingest_mode="async_v2",
-)
-```
-
-### Which mode to use
-
-- **`sync`**: Tests, CLIs, scripts where the next step needs to read what you just
-  wrote. Simple and predictable. Throughput is bounded by the HTTP round-trip + the
-  database write.
-- **`async_v2`**: Production agents and high-throughput services. The SDK returns
-  control to your code as soon as the server has durably accepted the batch into
-  `ingest_batches`. Background workers do the real work.
-- **`server_default`**: Library / framework code where the deployment owner gets to
-  pick. Pairs well with `INGEST_TRUE_ASYNC_DEFAULT` set per environment.
-
-See [Ingest lifecycle](/concepts/ingest-lifecycle) for the server-side state machine.
+The server answers each `POST /v1/ingest` only after it stores the batch. Data from a
+finished `flush()` can be read back at once, for example with `GET /api/traces`. See
+[Ingest lifecycle](/concepts/ingest-lifecycle) for the server side.
 
 ## Idempotency with `batch_key`
 
@@ -78,28 +53,6 @@ Repeating the same `batch_key` will not double-write. Use this when:
 
 The SDK generates a `batch_key` per flush automatically; if you supply your own batch
 boundary, attach a stable key derived from your pipeline state.
-
-## Polling for async completion
-
-Async mode is **not read-after-write**. If you wrote a trace and immediately call `GET
-/api/traces`, the trace may not be there yet. Two options:
-
-### Option A: poll for the batch
-
-```python
-client = Continua.get_instance()
-batch_id = ...  # from your call site or returned by client.flush()
-result = client.wait_for_batch(batch_id, timeout=30, poll_interval=0.5)
-# result["status"] in {"completed", "failed"}
-```
-
-`wait_for_batch` polls `GET /v1/ingest/batches/{id}` until the batch reaches a terminal
-state or the timeout elapses. Useful in tests and CLI tools.
-
-### Option B: use `sync` mode for the call where you need read-after-write
-
-If only one call site needs to read its own writes (e.g. a debugging script), switch
-that init to `sync` and leave the rest of your app on `async_v2`.
 
 ## Flushing and shutdown
 
@@ -134,7 +87,6 @@ the number of traces, spans, and events that were dropped, and the server's mess
 
 ## See also
 
-- [Ingest lifecycle](/concepts/ingest-lifecycle): the server-side state machine.
+- [Ingest lifecycle](/concepts/ingest-lifecycle): the server-side write path.
 - [Exceptions](/sdk/python/exceptions): which errors come back when.
-- [Self-hosting](/guides/self-hosting): `INGEST_TRUE_ASYNC_DEFAULT`, retention,
-  worker queue sizing.
+- [Self-hosting](/guides/self-hosting): server configuration and retention.

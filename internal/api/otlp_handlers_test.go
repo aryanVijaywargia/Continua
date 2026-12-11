@@ -43,7 +43,7 @@ func TestOTLPUnsupportedSignalsAreRejected(t *testing.T) {
 		{OTLPTracesJSONContentType, protojson.Unmarshal},
 	}
 
-	server := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
+	server := NewServer(s, ingest.NewService(s, ingest.NewProcessor(s)))
 	router := newProjectRouter(server, s)
 
 	for _, path := range []string{"/v1/metrics", "/v1/logs"} {
@@ -461,8 +461,7 @@ func TestOTLPTraces_NativeIngestRemainsBackwardCompatible(t *testing.T) {
 		`"spans":[{"trace_id":"` + nativeTraceID + `","span_id":"native-span-1","name":"native span",` +
 		`"type":"llm","start_time":"2026-01-01T00:00:00Z"}]}`
 
-	sync := true
-	rec := invokeIngest(t, server, projectID, nativeBody, IngestParams{Sync: &sync}, nil)
+	rec := invokeIngest(t, server, projectID, nativeBody)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
 	beforeTrace := requireTraceByExternalID(t, q, projectID, nativeTraceID)
@@ -507,9 +506,9 @@ func TestOTLPTraces_NativeIngestRemainsBackwardCompatible(t *testing.T) {
 	assert.Equal(t, "llm", afterSpans["native-span-1"].Type)
 
 	// And a fresh native batch on a clean server still ingests identically.
-	replayServer := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
+	replayServer := NewServer(s, ingest.NewService(s, ingest.NewProcessor(s)))
 	replayProjectID := testutil.CreateTestProject(t, ctx, s.Queries())
-	replayRec := invokeIngest(t, replayServer, replayProjectID, nativeBody, IngestParams{Sync: &sync}, nil)
+	replayRec := invokeIngest(t, replayServer, replayProjectID, nativeBody)
 	require.Equal(t, http.StatusOK, replayRec.Code, "body: %s", replayRec.Body.String())
 
 	replayTrace := requireTraceByExternalID(t, q, replayProjectID, nativeTraceID)

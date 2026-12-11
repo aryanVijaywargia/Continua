@@ -22,7 +22,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Continua is a Go/React monorepo with two runtimes:
 
-1. **Observability platform** (production-shaped): REST ingest → Postgres storage → River workers (async ingest, cleanup) → REST read APIs → embedded React debugger UI for traces, sessions, span trees, payload inspection, and merged timelines.
+1. **Observability platform** (production-shaped): synchronous REST ingest → Postgres storage → REST read APIs → embedded React debugger UI for traces, sessions, span trees, payload inspection, and merged timelines.
 2. **Durable execution engine** (preview): the `continua-engine` worker runtime executes Go-defined workflows end-to-end — activities, timers, signals, child workflows, cancellation, continue-as-new — with event-sourced history and crash-recovery replay. It projects run state into the platform's tables for the engine-runs console.
 
 Engine caveats (keep these accurate): workflow authoring is Go-only; the supported way to run user workflows is a Go program that embeds `engine/pkg/runtime` and loads config with `runtime.OptionsFromEnv` (template `engine/examples/worker-template`, guide `docs-site/guides/run-your-own-workflows.mdx`); there is no dynamic definition loading; `continua-engine serve` and `start` use only the built-in dark-launch demo definitions (`start` on a fixed demo project); and the public `/v1/engine/*` REST control plane is always on, with no setting or preview header, but its contract is not frozen. Engine crash-recovery workflow replay is implemented in `engine/internal/workflow/replay.go`. Not implemented anywhere in this tree: platform trace-replay execution (re-running recorded traces against new code or model versions), a live WebSocket runtime, and proxy capture. The TypeScript SDK is a stub.
@@ -41,11 +41,11 @@ Use the checked-in code, contracts, and migrations as the authoritative current-
 ### Active platform areas
 - `cmd/continua`: Cobra commands for `serve` (the default; applies platform migrations at start, engine schema on the first `/v1/engine/*` request), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service), hidden `migrate`, `version`
 - `internal/api`: auth middleware, handlers, mappers, timeline pagination
-- `internal/ingest`: sync/async ingest orchestration and shared write path
-- `internal/jobs`: River workers
+- `internal/ingest`: synchronous ingest orchestration and shared write path
+- `internal/jobs`: River client for the engine retention job
 - `internal/store`: sqlc-backed store wrappers and trace search
 - `web/src`: traces list, sessions list/detail, trace detail, payload inspector, failure-first UI
-- `sdks/python`: real SDK with batching, trace/span/session helpers, async ingest polling
+- `sdks/python`: real SDK with batching, retries, trace/span/session helpers
 - `engine/`: durable execution runtime (preview) — workflow/activity workers, event-sourced history, replay, projector; `continua-engine` CLI (`serve`, `start`, `signal`, `cancel`, `inspect`)
 
 ### Mostly scaffolded
@@ -77,11 +77,9 @@ There are no placeholder platform packages. Former scaffolds (`internal/proxy`, 
   - OpenAPI handlers behind the project resolver (and the bearer-token check when `CONTINUA_AUTH_TOKEN` is set)
   - embedded SPA fallback
 - `internal/api/middleware/auth.go` checks the optional bearer token. `internal/api/middleware/project.go` resolves the project (`project_id` query, else the `X-Continua-Project` header, else `default`) and injects `project_id` into request context.
-- `internal/ingest/service.go` owns sync vs true-async acceptance.
+- `internal/ingest/service.go` owns the batch claim and the transaction retry; ingest is synchronous only.
 - `internal/ingest/processor.go` owns shared validation and DB writes, trace totals included.
-- `internal/jobs` owns the River workers:
-  - ingest batch worker
-  - payload cleanup worker
+- `internal/jobs` owns River, which runs only the engine retention job and starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
 - `internal/store` is thin over sqlc, except `search.go`, which builds dynamic SQL for trace filters.
 
 ### Frontend structure
@@ -94,7 +92,7 @@ There are no placeholder platform packages. Former scaffolds (`internal/proxy`, 
 
 ### Data model reality
 - `projects` scope all data; each request resolves to exactly one project.
-- `ingest_batches` and `ingest_batch_payloads` support durable idempotency and true async ingest.
+- `ingest_batches` is a `batch_key` dedupe table (`id`, `project_id`, `batch_key`, `created_at`).
 - `sessions` use internal UUIDs plus `external_id`.
 - `traces` use internal UUIDs plus external `trace_id`.
 - `spans` use internal UUIDs plus external `span_id`; tree links use external `parent_span_id`.
@@ -129,7 +127,6 @@ Note: `make generate` copies the generated Go server code into `internal/api/ser
 
 OpenAPI currently defines:
 - `POST /v1/ingest`
-- `GET /v1/ingest/batches/{id}`
 - `GET /api/traces`
 - `GET /api/traces/{id}`
 - `GET /api/traces/{id}/spans` (no payloads)
@@ -144,7 +141,7 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 
 - Live config is env-only through `internal/config/config.go`.
 - Required: `DATABASE_URL`
-- Common optional vars: `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`, `INGEST_TRUE_ASYNC_DEFAULT`, `INGEST_DEPENDENCY_RETRY_WINDOW`, `INGEST_FAILED_PAYLOAD_RETENTION`, `RIVER_QUEUE_*`
+- Common optional vars: `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`, `RIVER_QUEUE_MAINTENANCE_WORKERS`, `RIVER_QUEUE_DEFAULT_WORKERS`
 - `config.example.yaml` is not the runtime source of truth and contains future-state drift.
 
 ## Database Rules
@@ -172,9 +169,9 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 5. Update handlers/services/jobs
 6. Add DB-backed tests
 
-### Ingest or async job change
+### Ingest or River job change
 1. Keep handler changes in `internal/api/ingest_handlers.go`
-2. Keep acceptance/orchestration in `internal/ingest/service.go`
+2. Keep orchestration in `internal/ingest/service.go`
 3. Keep validation/write-path logic in `internal/ingest/processor.go`
 4. Keep queue behavior in `internal/jobs`
 

@@ -33,28 +33,12 @@ paths:
         Supports idempotent processing via batch_key.
         Maximum request body size is 5MB.
 
-        A batch is stored or rejected as a whole. If any record is invalid, or a span or
-        event names a trace that neither the batch nor the project holds, the request
-        fails with `400`, nothing is stored, and the `batch_key` stays unclaimed, so the
-        corrected batch can be resent with the same key. In true async mode the reference
-        check runs in the worker: the batch waits for the missing trace, and fails as a
-        whole with `reference_timeout` if the trace never arrives.
+        The server answers after the batch is committed, so every record in a `200`
+        response can be read at once. A batch is stored or rejected as a whole. If any
+        record is invalid, or a span or event names a trace that neither the batch nor
+        the project holds, the request fails with `400`, nothing is stored, and the
+        `batch_key` stays unclaimed, so the corrected batch can be resent with the same key.
       tags: [Ingest]
-      parameters:
-        - name: sync
-          in: query
-          description: If true, wait for processing to complete before returning
-          schema:
-            type: boolean
-            default: false
-        - name: X-Continua-Async-Version
-          in: header
-          description: |
-            Optional staged-rollout header for true async ingest.
-            `2` enables durable async acceptance and background processing.
-            Any other value is rejected with `400 unsupported_async_version`.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -63,22 +47,16 @@ paths:
               $ref: '#/components/schemas/IngestRequest'
       responses:
         '200':
-          description: Batch processed successfully
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/IngestResponse'
-        '202':
-          description: Batch accepted for asynchronous processing
+          description: The batch is committed, or a batch with the same `batch_key` already was
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/IngestResponse'
         '400':
           description: |
-            Invalid request body, unsupported async version, or a batch with at least one
-            invalid record. The message names the first invalid record by index, for
-            example `span[2] invalid status: done`. Nothing from the batch is stored.
+            Invalid request body, or a batch with at least one invalid record. The message
+            names the first invalid record by index, for example
+            `span[2] invalid status: done`. Nothing from the batch is stored.
           content:
             application/json:
               schema:
@@ -96,7 +74,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/SizeError'
         '503':
-          description: The inline batch lost a lock conflict with concurrent writes on every attempt and nothing was stored; retry the same batch
+          description: The batch lost a lock conflict with concurrent writes on every attempt and nothing was stored; retry the same batch
           content:
             application/json:
               schema:
@@ -194,39 +172,6 @@ paths:
               schema:
                 type: string
                 format: binary
-
-  /v1/ingest/batches/{id}:
-    get:
-      operationId: getBatchStatus
-      summary: Get ingest batch status
-      description: Poll the processing status of an ingest batch.
-      tags: [Ingest]
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Batch status
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BatchStatusResponse'
-        '401':
-          description: Unauthorized - missing or invalid bearer token
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Batch not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
 
   /v1/engine/health:
     get:
@@ -3340,16 +3285,16 @@ components:
       properties:
         status:
           type: string
-          enum: [ok, accepted, duplicate, failed]
-          description: Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
+          enum: [ok, duplicate]
+          description: |
+            `ok` when this request stored the batch. `duplicate` when a batch with the same
+            `batch_key` is already stored; this request stored nothing.
         batch_key:
           type: string
         batch_id:
           type: string
           format: uuid
-          description: |
-            Stable batch identifier returned for sync responses, true-async acceptance,
-            and duplicates. It may be omitted for the legacy Stage A fake-async path.
+          description: The stored batch. A duplicate returns the batch that first used the key.
         trace_count:
           type: integer
           format: int32
@@ -3370,47 +3315,3 @@ components:
           type: array
           items:
             type: string
-
-    BatchStatusResponse:
-      type: object
-      required: [batch_id, batch_key, status, attempt_count, server_received_at]
-      properties:
-        batch_id:
-          type: string
-          format: uuid
-        batch_key:
-          type: string
-        status:
-          type: string
-          enum: [accepted, processing, completed, failed]
-        attempt_count:
-          type: integer
-          format: int32
-        server_received_at:
-          type: string
-          format: date-time
-        processing_started_at:
-          type: string
-          format: date-time
-        processing_completed_at:
-          type: string
-          format: date-time
-        trace_count:
-          type: integer
-          format: int32
-        span_count:
-          type: integer
-          format: int32
-        event_count:
-          type: integer
-          format: int32
-        accepted_count:
-          type: integer
-          format: int32
-        rejected_count:
-          type: integer
-          format: int32
-        last_error_code:
-          type: string
-        last_error_message:
-          type: string

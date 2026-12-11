@@ -16,20 +16,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
-	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
 
-const defaultDependencyRetryWindow = 15 * time.Minute
-
-// Processor owns the shared trace/span/event write path used by both sync and async ingest.
+// Processor validates batches and owns the trace/span/event write path.
 type Processor struct {
-	store                 *store.Store
-	dependencyRetryWindow time.Duration
+	store *store.Store
 }
 
-// ProcessedBatch is the shared processing result for sync and async ingestion.
+// ProcessedBatch counts the records a batch wrote.
 type ProcessedBatch struct {
 	TraceCount    int32
 	SpanCount     int32
@@ -38,25 +34,12 @@ type ProcessedBatch struct {
 	RejectedCount int32
 }
 
-// NewProcessor creates a shared ingest processor from configuration.
-func NewProcessor(s *store.Store, cfg *config.Config) *Processor {
-	window := defaultDependencyRetryWindow
-	if cfg != nil && cfg.Ingest.DependencyRetryWindow > 0 {
-		window = cfg.Ingest.DependencyRetryWindow
-	}
-
-	return &Processor{
-		store:                 s,
-		dependencyRetryWindow: window,
-	}
+// NewProcessor creates an ingest processor.
+func NewProcessor(s *store.Store) *Processor {
+	return &Processor{store: s}
 }
 
-// DependencyRetryWindow returns the configured retry window for dependency-not-ready batches.
-func (p *Processor) DependencyRetryWindow() time.Duration {
-	return p.dependencyRetryWindow
-}
-
-// Validate performs request-shape validation that should fail fast at acceptance time.
+// Validate checks the shape of every record before the batch touches the database.
 func (p *Processor) Validate(req *IngestRequest) error {
 	if req.BatchKey == "" {
 		return &ValidationError{Errors: []string{"batch_key is required"}}
@@ -247,9 +230,7 @@ func (p *Processor) lockTraces(
 		internalID, err := tx.LockTraceUUID(ctx, projectID, traceID)
 		if err != nil {
 			if store.IsNotFound(err) {
-				return nil, &DependencyNotReadyError{
-					Message: fmt.Sprintf("unknown trace reference: %s", traceID),
-				}
+				return nil, &ValidationError{Errors: []string{fmt.Sprintf("unknown trace reference: %s", traceID)}}
 			}
 			return nil, fmt.Errorf("failed to lookup trace %s: %w", traceID, err)
 		}

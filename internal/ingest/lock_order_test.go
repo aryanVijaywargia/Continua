@@ -27,7 +27,7 @@ func TestProcessBatch_OppositeOrderBatchesDoNotDeadlock(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	s := store.New(pool)
-	processor := ingest.NewProcessor(s, nil)
+	processor := ingest.NewProcessor(s)
 
 	span := func(traceID string) ingest.SpanInput {
 		return ingest.SpanInput{TraceID: traceID, SpanID: "span-" + uuid.NewString()[:8], Name: "op", StartTime: time.Now().UTC()}
@@ -157,7 +157,7 @@ func TestProcessBatch_ManyConcurrentBatchesDoNotDeadlock(t *testing.T) {
 	ctx := context.Background()
 	// Each waiting batch holds a connection, more than the default pool size allows.
 	s := store.New(newTestPool(t, pool, batches+1))
-	processor := ingest.NewProcessor(s, nil)
+	processor := ingest.NewProcessor(s)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
 	p := "many-" + uuid.NewString()[:8] + "-"
 
@@ -216,7 +216,7 @@ func TestServiceIngest_RetriesAfterLosingADeadlock(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	s := store.New(pool)
-	service := ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil)
+	service := ingest.NewService(s, ingest.NewProcessor(s))
 
 	for _, sqlState := range []string{"40P01", "40001"} {
 		t.Run(sqlState, func(t *testing.T) {
@@ -244,8 +244,8 @@ func TestServiceIngest_CommitsOnceWhicheverSideLosesADeadlock(t *testing.T) {
 	// One connection, so the backend pid read below is the one Ingest runs on.
 	ingestPool := newTestPool(t, pool, 1)
 	s := store.New(ingestPool)
-	processor := ingest.NewProcessor(s, nil)
-	service := ingest.NewService(s, nil, processor, nil)
+	processor := ingest.NewProcessor(s)
+	service := ingest.NewService(s, processor)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
 	p := "victim-" + uuid.NewString()[:8] + "-"
 
@@ -305,21 +305,19 @@ func twoTraceBatch(p string) *ingest.IngestRequest {
 	return req
 }
 
-// assertIngestedOnce checks that twoTraceBatch(p) committed exactly once: one completed
-// claim, and one copy of each of its two traces and two spans.
+// assertIngestedOnce checks that twoTraceBatch(p) committed exactly once: one claim,
+// and one copy of each of its two traces and two spans.
 func assertIngestedOnce(t *testing.T, pool *pgxpool.Pool, projectID uuid.UUID, p string) {
 	t.Helper()
-	var batches, completed, traceRows, spanRows int
+	var batches, traceRows, spanRows int
 	require.NoError(t, pool.QueryRow(context.Background(), `
 		SELECT
 			(SELECT count(*) FROM ingest_batches WHERE project_id = $1 AND batch_key = $2),
-			(SELECT count(*) FROM ingest_batches WHERE project_id = $1 AND batch_key = $2 AND status = 'completed'),
 			(SELECT count(*) FROM traces WHERE project_id = $1 AND trace_id LIKE $3),
 			(SELECT count(*) FROM spans WHERE project_id = $1)`,
 		projectID, p+"batch", p+"%",
-	).Scan(&batches, &completed, &traceRows, &spanRows))
+	).Scan(&batches, &traceRows, &spanRows))
 	assert.Equal(t, 1, batches, "batch claims")
-	assert.Equal(t, 1, completed, "completed batch claims")
 	assert.Equal(t, 2, traceRows, "traces")
 	assert.Equal(t, 2, spanRows, "spans")
 }
@@ -408,7 +406,7 @@ func TestProcessBatch_LaterCommitSortsAfterPolledRows(t *testing.T) {
 	ctx := context.Background()
 	s := store.New(pool)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
-	processor := ingest.NewProcessor(s, nil)
+	processor := ingest.NewProcessor(s)
 	traceID := "trace-" + uuid.NewString()[:8]
 	batch := func(spanID string) *ingest.IngestRequest {
 		return &ingest.IngestRequest{
@@ -425,7 +423,7 @@ func TestProcessBatch_LaterCommitSortsAfterPolledRows(t *testing.T) {
 	_, err = txA.Tx().Exec(ctx, "SELECT 1")
 	require.NoError(t, err)
 
-	_, err = ingest.NewService(s, nil, processor, nil).Ingest(ctx, projectID, batch("span-b"))
+	_, err = ingest.NewService(s, processor).Ingest(ctx, projectID, batch("span-b"))
 	require.NoError(t, err)
 
 	_, err = processor.ProcessBatch(ctx, txA, projectID, batch("span-a"))

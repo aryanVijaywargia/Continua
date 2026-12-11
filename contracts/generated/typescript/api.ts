@@ -19,12 +19,11 @@ export interface paths {
          *     Supports idempotent processing via batch_key.
          *     Maximum request body size is 5MB.
          *
-         *     A batch is stored or rejected as a whole. If any record is invalid, or a span or
-         *     event names a trace that neither the batch nor the project holds, the request
-         *     fails with `400`, nothing is stored, and the `batch_key` stays unclaimed, so the
-         *     corrected batch can be resent with the same key. In true async mode the reference
-         *     check runs in the worker: the batch waits for the missing trace, and fails as a
-         *     whole with `reference_timeout` if the trace never arrives.
+         *     The server answers after the batch is committed, so every record in a `200`
+         *     response can be read at once. A batch is stored or rejected as a whole. If any
+         *     record is invalid, or a span or event names a trace that neither the batch nor
+         *     the project holds, the request fails with `400`, nothing is stored, and the
+         *     `batch_key` stays unclaimed, so the corrected batch can be resent with the same key.
          *
          */
         post: operations["ingest"];
@@ -61,26 +60,6 @@ export interface paths {
          *
          */
         post: operations["OTLPTraces"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/ingest/batches/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get ingest batch status
-         * @description Poll the processing status of an ingest batch.
-         */
-        get: operations["getBatchStatus"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1517,16 +1496,16 @@ export interface components {
         };
         IngestResponse: {
             /**
-             * @description Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
+             * @description `ok` when this request stored the batch. `duplicate` when a batch with the same
+             *     `batch_key` is already stored; this request stored nothing.
+             *
              * @enum {string}
              */
-            status: "ok" | "accepted" | "duplicate" | "failed";
+            status: "ok" | "duplicate";
             batch_key: string;
             /**
              * Format: uuid
-             * @description Stable batch identifier returned for sync responses, true-async acceptance,
-             *     and duplicates. It may be omitted for the legacy Stage A fake-async path.
-             *
+             * @description The stored batch. A duplicate returns the batch that first used the key.
              */
             batch_id?: string;
             /** Format: int32 */
@@ -1544,33 +1523,6 @@ export interface components {
             rejected_count?: number;
             errors?: string[];
         };
-        BatchStatusResponse: {
-            /** Format: uuid */
-            batch_id: string;
-            batch_key: string;
-            /** @enum {string} */
-            status: "accepted" | "processing" | "completed" | "failed";
-            /** Format: int32 */
-            attempt_count: number;
-            /** Format: date-time */
-            server_received_at: string;
-            /** Format: date-time */
-            processing_started_at?: string;
-            /** Format: date-time */
-            processing_completed_at?: string;
-            /** Format: int32 */
-            trace_count?: number;
-            /** Format: int32 */
-            span_count?: number;
-            /** Format: int32 */
-            event_count?: number;
-            /** Format: int32 */
-            accepted_count?: number;
-            /** Format: int32 */
-            rejected_count?: number;
-            last_error_code?: string;
-            last_error_message?: string;
-        };
     };
     responses: never;
     parameters: {
@@ -1585,17 +1537,8 @@ export type $defs = Record<string, never>;
 export interface operations {
     ingest: {
         parameters: {
-            query?: {
-                /** @description If true, wait for processing to complete before returning */
-                sync?: boolean;
-            };
-            header?: {
-                /** @description Optional staged-rollout header for true async ingest.
-                 *     `2` enables durable async acceptance and background processing.
-                 *     Any other value is rejected with `400 unsupported_async_version`.
-                 *      */
-                "X-Continua-Async-Version"?: string;
-            };
+            query?: never;
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -1605,7 +1548,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Batch processed successfully */
+            /** @description The batch is committed, or a batch with the same `batch_key` already was */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1614,18 +1557,9 @@ export interface operations {
                     "application/json": components["schemas"]["IngestResponse"];
                 };
             };
-            /** @description Batch accepted for asynchronous processing */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IngestResponse"];
-                };
-            };
-            /** @description Invalid request body, unsupported async version, or a batch with at least one
-             *     invalid record. The message names the first invalid record by index, for
-             *     example `span[2] invalid status: done`. Nothing from the batch is stored.
+            /** @description Invalid request body, or a batch with at least one invalid record. The message
+             *     names the first invalid record by index, for example
+             *     `span[2] invalid status: done`. Nothing from the batch is stored.
              *      */
             400: {
                 headers: {
@@ -1653,7 +1587,7 @@ export interface operations {
                     "application/json": components["schemas"]["SizeError"];
                 };
             };
-            /** @description The inline batch lost a lock conflict with concurrent writes on every attempt and nothing was stored; retry the same batch */
+            /** @description The batch lost a lock conflict with concurrent writes on every attempt and nothing was stored; retry the same batch */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1735,46 +1669,6 @@ export interface operations {
                 content: {
                     "application/x-protobuf": string;
                     "application/json": string;
-                };
-            };
-        };
-    };
-    getBatchStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Batch status */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BatchStatusResponse"];
-                };
-            };
-            /** @description Unauthorized - missing or invalid bearer token */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Batch not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
                 };
             };
         };

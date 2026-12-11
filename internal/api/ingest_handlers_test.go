@@ -14,166 +14,130 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/jobs"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-func newAsyncIngestServer(t *testing.T) (*Server, *store.Store, *platform.Queries, uuid.UUID) {
+func newIngestServer(t *testing.T) (*Server, *platform.Queries, uuid.UUID) {
 	t.Helper()
 
-	pool := testutil.TestDB(t)
-	s := store.New(pool)
-	client, err := jobs.NewClient(pool, s, ingest.NewProcessor(s, nil), enginecontrol.NewService(s), nil)
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		_ = client.Stop(context.Background())
-	})
-
-	server := NewServer(s, ingest.NewService(s, client, ingest.NewProcessor(s, nil), nil))
+	s := store.New(testutil.TestDB(t))
+	server := NewServer(s, ingest.NewService(s, ingest.NewProcessor(s)))
 	projectID := testutil.CreateTestProject(t, context.Background(), s.Queries())
-	return server, s, s.Queries(), projectID
+	return server, s.Queries(), projectID
 }
 
-func invokeIngest(
-	t *testing.T,
-	server *Server,
-	projectID uuid.UUID,
-	body string,
-	params IngestParams,
-	headers map[string]string,
-) *httptest.ResponseRecorder {
+func invokeIngest(t *testing.T, server *Server, projectID uuid.UUID, body string) *httptest.ResponseRecorder {
 	t.Helper()
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/ingest", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	for key, value := range headers {
-		req.Header.Set(key, value)
+	ctx := context.WithValue(req.Context(), middleware.ProjectIDKey, projectID)
+	rec := httptest.NewRecorder()
+
+	server.Ingest(rec, req.WithContext(ctx))
+	return rec
+}
+
+// POST /v1/ingest answers only after the batch commits, so GET /api/traces/{id} finds
+// the trace at once. A client that still asks for async ingest, with the old header or
+// with sync=false, gets the same synchronous ingest (#442).
+func TestIngest_ResponseMeansTheTraceIsReadable(t *testing.T) {
+	router, platformStore := newIngestRouter(t, "")
+
+	for _, tt := range []struct {
+		name   string
+		target string
+		header string
+	}{
+		{name: "no option", target: "/v1/ingest"},
+		{name: "async version header", target: "/v1/ingest", header: "2"},
+		{name: "sync false", target: "/v1/ingest?sync=false"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			traceID := "readable-" + uuid.NewString()
+			req := httptest.NewRequest(http.MethodPost, tt.target, strings.NewReader(ingestBody(traceID)))
+			req.Header.Set("Content-Type", "application/json")
+			if tt.header != "" {
+				req.Header.Set("X-Continua-Async-Version", tt.header)
+			}
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			resp := decodeJSONBody[IngestResponse](t, rec)
+			assert.Equal(t, Ok, resp.Status)
+			assert.Equal(t, []*int32{testutil.Ptr(int32(1)), testutil.Ptr(int32(1)), testutil.Ptr(int32(1))},
+				[]*int32{resp.TraceCount, resp.SpanCount, resp.EventCount})
+
+			id, _ := requireTrace(t, platformStore, traceID)
+			readRec := httptest.NewRecorder()
+			router.ServeHTTP(readRec, httptest.NewRequest(http.MethodGet, "/api/traces/"+id.String(), nil))
+			require.Equal(t, http.StatusOK, readRec.Code, readRec.Body.String())
+			assert.Equal(t, &traceID, decodeJSONBody[TraceDetail](t, readRec).TraceId)
+		})
 	}
-	ctx := context.WithValue(req.Context(), middleware.ProjectIDKey, projectID)
-	rec := httptest.NewRecorder()
-
-	server.Ingest(rec, req.WithContext(ctx), params)
-	return rec
 }
 
-func invokeGetBatchStatus(
-	t *testing.T,
-	server *Server,
-	projectID uuid.UUID,
-	batchID uuid.UUID,
-) *httptest.ResponseRecorder {
-	t.Helper()
+// A resent batch_key gets the duplicate result and the id of the stored batch, and
+// stores nothing more.
+func TestIngest_DuplicateBatchKeyReturnsTheStoredBatch(t *testing.T) {
+	router, platformStore := newIngestRouter(t, "")
+	project := testutil.UniqueID("duplicate")
+	traceID := "duplicate-" + uuid.NewString()
+	send := func() IngestResponse {
+		t.Helper()
+		req := newIngestRequest(traceID)
+		req.Header.Set(middleware.ProjectHeader, project)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		return decodeJSONBody[IngestResponse](t, rec)
+	}
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/ingest/batches/"+batchID.String(), nil)
-	ctx := context.WithValue(req.Context(), middleware.ProjectIDKey, projectID)
-	rec := httptest.NewRecorder()
+	first := send()
+	require.Equal(t, Ok, first.Status)
+	require.NotNil(t, first.BatchId)
 
-	server.GetBatchStatus(rec, req.WithContext(ctx), batchID)
-	return rec
+	second := send()
+	assert.Equal(t, Duplicate, second.Status)
+	assert.Equal(t, first.BatchId, second.BatchId)
+	_, projectID := requireTrace(t, platformStore, traceID)
+	assert.Equal(t, map[string]int{"ingest_batches": 1, "sessions": 1, "traces": 1, "spans": 1, "span_events": 1},
+		projectRowCounts(t, platformStore, projectID))
 }
 
-func TestIngest_AsyncHeaderReturnsAcceptedWithoutInlineWrites(t *testing.T) {
-	server, _, q, projectID := newAsyncIngestServer(t)
-	traceID := "trace-" + uuid.NewString()[:8]
+// A batch rejected inside the ingest transaction, after its batch_key is claimed, rolls
+// the claim back with the rest of the batch. A fixed resend with the same key is
+// ingested, not answered as a duplicate (#442).
+func TestIngest_RejectedBatchLeavesItsBatchKeyFree(t *testing.T) {
+	server, _, projectID := newIngestServer(t)
+	batchKey := "rejected-" + uuid.NewString()
+	traceID := "trace-" + uuid.NewString()
+	span := `{"trace_id":"` + traceID + `","span_id":"span-1","name":"step","start_time":"2026-01-01T00:00:00Z"}`
 
-	rec := invokeIngest(
-		t,
-		server,
-		projectID,
-		`{"batch_key":"batch-header","traces":[{"trace_id":"`+traceID+`","name":"async"}]}`,
-		IngestParams{},
-		map[string]string{"X-Continua-Async-Version": "2"},
-	)
+	rejected := invokeIngest(t, server, projectID, `{"batch_key":"`+batchKey+`","spans":[`+span+`]}`)
+	require.Equal(t, http.StatusBadRequest, rejected.Code, rejected.Body.String())
+	assert.Contains(t, rejected.Body.String(), "unknown trace reference: "+traceID)
 
-	require.Equal(t, http.StatusAccepted, rec.Code)
-	resp := decodeJSONBody[IngestResponse](t, rec)
-	assert.Equal(t, IngestResponseStatusAccepted, resp.Status)
-	require.NotNil(t, resp.BatchId)
-	assert.Nil(t, resp.TraceCount)
-	assert.Nil(t, resp.AcceptedCount)
-
-	_, err := q.GetTraceByExternalID(context.Background(), platform.GetTraceByExternalIDParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-	})
-	assert.Error(t, err)
-}
-
-func TestIngest_LegacyAsyncStillProcessesInlineWithoutHeader(t *testing.T) {
-	pool := testutil.TestDB(t)
-	s := store.New(pool)
-	server := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
-	projectID := testutil.CreateTestProject(t, context.Background(), s.Queries())
-	traceID := "trace-" + uuid.NewString()[:8]
-
-	rec := invokeIngest(
-		t,
-		server,
-		projectID,
-		`{"batch_key":"batch-legacy","traces":[{"trace_id":"`+traceID+`","name":"legacy"}]}`,
-		IngestParams{},
-		nil,
-	)
-
-	require.Equal(t, http.StatusAccepted, rec.Code)
-	resp := decodeJSONBody[IngestResponse](t, rec)
-	assert.Equal(t, IngestResponseStatusAccepted, resp.Status)
-	require.NotNil(t, resp.BatchId)
-	assert.Nil(t, resp.TraceCount)
-
-	trace, err := s.Queries().GetTraceByExternalID(context.Background(), platform.GetTraceByExternalIDParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, traceID, trace.TraceID)
-}
-
-func TestIngest_SyncTrueOverridesAsyncHeader(t *testing.T) {
-	server, _, q, projectID := newAsyncIngestServer(t)
-	traceID := "trace-" + uuid.NewString()[:8]
-	sync := true
-
-	rec := invokeIngest(
-		t,
-		server,
-		projectID,
-		`{"batch_key":"batch-sync","traces":[{"trace_id":"`+traceID+`","name":"sync"}]}`,
-		IngestParams{Sync: &sync},
-		map[string]string{"X-Continua-Async-Version": "2"},
-	)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	resp := decodeJSONBody[IngestResponse](t, rec)
-	assert.Equal(t, IngestResponseStatusOk, resp.Status)
-	require.NotNil(t, resp.BatchId)
-	require.NotNil(t, resp.TraceCount)
-	assert.Equal(t, int32(1), *resp.TraceCount)
-
-	trace, err := q.GetTraceByExternalID(context.Background(), platform.GetTraceByExternalIDParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, traceID, trace.TraceID)
+	resent := invokeIngest(t, server, projectID,
+		`{"batch_key":"`+batchKey+`","traces":[{"trace_id":"`+traceID+`","name":"fixed"}],"spans":[`+span+`]}`)
+	require.Equal(t, http.StatusOK, resent.Code, resent.Body.String())
+	body := decodeJSONBody[IngestResponse](t, resent)
+	assert.Equal(t, Ok, body.Status)
+	assert.Equal(t, int32(1), *body.SpanCount)
 }
 
 func TestIngest_NonEngineTraceLeavesEngineColumnsNull(t *testing.T) {
-	server, _, q, projectID := newAsyncIngestServer(t)
+	server, q, projectID := newIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]
-	sync := true
 
 	rec := invokeIngest(
 		t,
 		server,
 		projectID,
 		`{"batch_key":"batch-non-engine-null","traces":[{"trace_id":"`+traceID+`","name":"plain"}]}`,
-		IngestParams{Sync: &sync},
-		nil,
 	)
 
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -199,19 +163,18 @@ func TestIngest_NonEngineTraceLeavesEngineColumnsNull(t *testing.T) {
 	assert.Nil(t, trace.EnginePendingInboxItems)
 }
 
-// A 2xx from sync ingest means the batch is in the trace totals: they used to wait for a
-// River rollup job after the commit (#309, #441). The River client here never starts, so
-// only the ingest transaction can have written them.
-func TestIngest_SyncResponseMeansTraceTotalsIncludeTheBatch(t *testing.T) {
-	server, _, q, projectID := newAsyncIngestServer(t)
+// A 2xx from ingest means the batch is in the trace totals: they used to wait for a
+// River rollup job after the commit (#309, #441). Only the ingest transaction can have
+// written them.
+func TestIngest_ResponseMeansTraceTotalsIncludeTheBatch(t *testing.T) {
+	server, q, projectID := newIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]
-	sync := true
 	start := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
 	ingestSpan := func(batchKey, span string) {
 		t.Helper()
 		rec := invokeIngest(t, server, projectID,
 			`{"batch_key":"`+batchKey+`","traces":[{"trace_id":"`+traceID+`","name":"totals"}],"spans":[`+span+`]}`,
-			IngestParams{Sync: &sync}, nil)
+		)
 		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 	}
 	readDetail := func() TraceDetail {
@@ -240,11 +203,10 @@ func TestIngest_SyncResponseMeansTraceTotalsIncludeTheBatch(t *testing.T) {
 	assert.Equal(t, testutil.Ptr(float32(0.75)), detail.TotalCostUsd)
 }
 
-func TestIngest_SyncTrueAcceptsUnknownExplicitEventType(t *testing.T) {
-	server, _, q, projectID := newAsyncIngestServer(t)
+func TestIngest_AcceptsUnknownExplicitEventType(t *testing.T) {
+	server, q, projectID := newIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]
 	startTime := time.Now().UTC().Format(time.RFC3339Nano)
-	sync := true
 
 	rec := invokeIngest(
 		t,
@@ -256,13 +218,11 @@ func TestIngest_SyncTrueAcceptsUnknownExplicitEventType(t *testing.T) {
 			"spans":[{"trace_id":"`+traceID+`","span_id":"span-1","name":"unknown explicit span","start_time":"`+startTime+`"}],
 			"events":[{"trace_id":"`+traceID+`","span_id":"span-1","event_type":"workflow_step","message":"planning"}]
 		}`,
-		IngestParams{Sync: &sync},
-		nil,
 	)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	resp := decodeJSONBody[IngestResponse](t, rec)
-	assert.Equal(t, IngestResponseStatusOk, resp.Status)
+	assert.Equal(t, Ok, resp.Status)
 	require.NotNil(t, resp.EventCount)
 	assert.Equal(t, int32(1), *resp.EventCount)
 
@@ -281,11 +241,10 @@ func TestIngest_SyncTrueAcceptsUnknownExplicitEventType(t *testing.T) {
 	assert.Equal(t, "workflow_step", events[0].EventType)
 }
 
-func TestIngest_SyncSnapshotMarkerRoundTripsThroughTimeline(t *testing.T) {
-	server, _, q, projectID := newAsyncIngestServer(t)
+func TestIngest_SnapshotMarkerRoundTripsThroughTimeline(t *testing.T) {
+	server, q, projectID := newIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]
 	startTime := time.Now().UTC().Format(time.RFC3339Nano)
-	sync := true
 
 	rec := invokeIngest(
 		t,
@@ -297,13 +256,11 @@ func TestIngest_SyncSnapshotMarkerRoundTripsThroughTimeline(t *testing.T) {
 			"spans":[{"trace_id":"`+traceID+`","span_id":"span-1","name":"snapshot marker span","start_time":"`+startTime+`"}],
 			"events":[{"trace_id":"`+traceID+`","span_id":"span-1","event_type":"snapshot_marker","payload":{}}]
 		}`,
-		IngestParams{Sync: &sync},
-		nil,
 	)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	resp := decodeJSONBody[IngestResponse](t, rec)
-	assert.Equal(t, IngestResponseStatusOk, resp.Status)
+	assert.Equal(t, Ok, resp.Status)
 	require.NotNil(t, resp.EventCount)
 	assert.Equal(t, int32(1), *resp.EventCount)
 
@@ -336,10 +293,9 @@ func TestIngest_SyncSnapshotMarkerRoundTripsThroughTimeline(t *testing.T) {
 // #378: the Python SDK's session(user_id=..., metadata=...) must reach the session row,
 // not only the traces, so /api/sessions?user_id= finds SDK sessions.
 func TestIngest_SessionContextReachesSessionRow(t *testing.T) {
-	server, _, q, projectID := newAsyncIngestServer(t)
+	server, q, projectID := newIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]
 	sessionID := "session-" + uuid.NewString()[:8]
-	sync := true
 
 	rec := invokeIngest(
 		t,
@@ -350,8 +306,6 @@ func TestIngest_SessionContextReachesSessionRow(t *testing.T) {
 			"session_id":"`+sessionID+`",
 			"session":{"name":"Support chat","user_id":"user-1","metadata":{"tier":"gold"}}
 		}]}`,
-		IngestParams{Sync: &sync},
-		nil,
 	)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
@@ -362,69 +316,15 @@ func TestIngest_SessionContextReachesSessionRow(t *testing.T) {
 	assert.Equal(t, map[string]any{"tier": "gold"}, jsonObject(t, session.Metadata))
 }
 
-func TestIngest_InvalidAsyncVersionReturnsBadRequest(t *testing.T) {
-	server, _, _, projectID := newAsyncIngestServer(t)
-
-	rec := invokeIngest(
-		t,
-		server,
-		projectID,
-		`{"batch_key":"batch-invalid"}`,
-		IngestParams{},
-		map[string]string{"X-Continua-Async-Version": "3"},
-	)
-
-	require.Equal(t, http.StatusBadRequest, rec.Code)
-	resp := decodeJSONBody[Error](t, rec)
-	assert.Equal(t, "unsupported_async_version", resp.Code)
-}
-
-// When an inline batch keeps losing lock conflicts with other writers, its retries run
+// When a batch keeps losing lock conflicts with other writers, its retries run
 // out. That is transient, so the client must get a retryable 503, not a 500.
 func TestIngest_ConflictRetryExhaustionReturnsServiceUnavailable(t *testing.T) {
 	server, s, _, projectID := newOTLPServer(t)
 	testutil.ForceInsertSQLState(t, s.Pool(), "ingest_batches", projectID, "40P01")
 
-	sync := true
 	rec := invokeIngest(t, server, projectID,
-		`{"batch_key":"batch-conflict","traces":[{"trace_id":"trace-conflict"}]}`, IngestParams{Sync: &sync}, nil)
+		`{"batch_key":"batch-conflict","traces":[{"trace_id":"trace-conflict"}]}`)
 
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code, "body: %s", rec.Body.String())
 	assert.Equal(t, "ingest_conflict", decodeJSONBody[Error](t, rec).Code)
-}
-
-func TestGetBatchStatus_ReturnsProcessing(t *testing.T) {
-	server, s, q, projectID := newAsyncIngestServer(t)
-	batchID, err := q.ClaimBatch(context.Background(), platform.ClaimBatchParams{
-		ProjectID: projectID,
-		BatchKey:  "batch-processing-" + uuid.NewString()[:8],
-	})
-	require.NoError(t, err)
-
-	_, err = s.MarkBatchProcessingIfQueued(context.Background(), batchID)
-	require.NoError(t, err)
-
-	rec := invokeGetBatchStatus(t, server, projectID, batchID)
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	resp := decodeJSONBody[BatchStatusResponse](t, rec)
-	assert.Equal(t, BatchStatusResponseStatusProcessing, resp.Status)
-	assert.Equal(t, int32(1), resp.AttemptCount)
-	require.NotNil(t, resp.ProcessingStartedAt)
-}
-
-func TestGetBatchStatus_ReturnsNotFoundForWrongProject(t *testing.T) {
-	server, _, q, projectID := newAsyncIngestServer(t)
-	otherProjectID := testutil.CreateTestProject(t, context.Background(), q)
-	batchID, err := q.ClaimBatch(context.Background(), platform.ClaimBatchParams{
-		ProjectID: projectID,
-		BatchKey:  "batch-scope-" + uuid.NewString()[:8],
-	})
-	require.NoError(t, err)
-
-	rec := invokeGetBatchStatus(t, server, otherProjectID, batchID)
-	require.Equal(t, http.StatusNotFound, rec.Code)
-
-	resp := decodeJSONBody[Error](t, rec)
-	assert.Equal(t, "not_found", resp.Code)
 }

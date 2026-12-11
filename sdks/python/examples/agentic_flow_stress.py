@@ -14,7 +14,6 @@ Optional:
     CONTINUA_PROJECT=<project name; the server's "default" project when unset>
     CONTINUA_AUTH_TOKEN=<bearer token, for a server with CONTINUA_AUTH_TOKEN set>
     OPENAI_MODEL=gpt-5.4-nano
-    CONTINUA_INGEST_MODE=sync|async_v2|server_default
     CONTINUA_STRESS_RUN_ID=...
     CONTINUA_STRESS_REPORT_PATH=/tmp/continua-agentic-stress.json
 """
@@ -49,7 +48,6 @@ LOGGER = logging.getLogger("continua.agentic_flow_stress")
 DEFAULT_CONTINUA_APP_URL = "http://localhost:3000"
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_OPENAI_MODEL = "gpt-5.4-nano"
-DEFAULT_INGEST_MODE = "sync"
 DEFAULT_READBACK_TIMEOUT = 45.0
 DEFAULT_POLL_INTERVAL = 0.5
 
@@ -82,7 +80,6 @@ class StressConfig:
     openai_api_key: str
     openai_base_url: str
     openai_model: str
-    continua_ingest_mode: str
     run_id: str
     report_path: str | None
     readback_timeout: float
@@ -113,10 +110,6 @@ class StressConfig:
                 DEFAULT_OPENAI_BASE_URL,
             ).rstrip("/"),
             openai_model=os.environ.get("OPENAI_MODEL", DEFAULT_OPENAI_MODEL),
-            continua_ingest_mode=os.environ.get(
-                "CONTINUA_INGEST_MODE",
-                DEFAULT_INGEST_MODE,
-            ),
             run_id=run_id,
             report_path=report_path or os.environ.get("CONTINUA_STRESS_REPORT_PATH"),
             readback_timeout=readback_timeout or DEFAULT_READBACK_TIMEOUT,
@@ -1219,13 +1212,11 @@ def main(argv: list[str] | None = None) -> int:
     LOGGER.info("Starting Continua SDK stress run %s", config.run_id)
     LOGGER.info("Continua API: %s", config.continua_api_url)
     LOGGER.info("OpenAI model: %s", config.openai_model)
-    LOGGER.info("Ingest mode: %s", config.continua_ingest_mode)
 
     sdk_client = Continua.init(
         endpoint=config.continua_api_url,
         batch_size=1000,
         flush_interval=60.0,
-        ingest_mode=config.continua_ingest_mode,
     )
     read_client = ContinuaReadClient(api_url=config.continua_api_url)
     llm = OpenAIResponsesClient(

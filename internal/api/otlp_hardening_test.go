@@ -350,11 +350,10 @@ func TestOTLPTraces_DoesNotDowngradeCompletedTraceStatus(t *testing.T) {
 	traceID := newRawTraceID()
 	traceIDHex := hex.EncodeToString(traceID)
 
-	sync := true
 	nativeBody := fmt.Sprintf(
 		`{"batch_key":"otlp-status-guard-1","traces":[{"trace_id":%q,"status":"completed","end_time":%q}]}`,
 		traceIDHex, time.Now().UTC().Format(time.RFC3339Nano))
-	rec := invokeIngest(t, server, projectID, nativeBody, IngestParams{Sync: &sync}, nil)
+	rec := invokeIngest(t, server, projectID, nativeBody)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 	require.Equal(t, "completed", requireTraceByExternalID(t, q, projectID, traceIDHex).Status)
 
@@ -372,17 +371,16 @@ func TestNativeIngest_LateRunningStatusDoesNotReopenACompletedTrace(t *testing.T
 	server, _, q, projectID := newOTLPServer(t)
 
 	traceIDHex := newTraceIDHex()
-	sync := true
 
 	complete := fmt.Sprintf(
 		`{"batch_key":"native-status-reopen-1","traces":[{"trace_id":%q,"status":"completed","end_time":%q}]}`,
 		traceIDHex, time.Now().UTC().Format(time.RFC3339Nano))
-	rec := invokeIngest(t, server, projectID, complete, IngestParams{Sync: &sync}, nil)
+	rec := invokeIngest(t, server, projectID, complete)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 	require.Equal(t, "completed", requireTraceByExternalID(t, q, projectID, traceIDHex).Status)
 
 	reopen := fmt.Sprintf(`{"batch_key":"native-status-reopen-2","traces":[{"trace_id":%q,"status":"running"}]}`, traceIDHex)
-	rec = invokeIngest(t, server, projectID, reopen, IngestParams{Sync: &sync}, nil)
+	rec = invokeIngest(t, server, projectID, reopen)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
 	assert.Equal(t, "completed", requireTraceByExternalID(t, q, projectID, traceIDHex).Status,

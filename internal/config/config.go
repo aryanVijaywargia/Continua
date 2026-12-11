@@ -16,7 +16,6 @@ import (
 type Config struct {
 	Server   ServerConfig
 	Database DatabaseConfig
-	Ingest   IngestConfig
 	Engine   EngineConfig
 	Jobs     JobsConfig
 }
@@ -40,30 +39,11 @@ type DatabaseConfig struct {
 	URL string
 }
 
-// IngestConfig holds async ingest configuration.
-type IngestConfig struct {
-	TrueAsyncDefault       bool
-	DependencyRetryWindow  time.Duration
-	FailedPayloadRetention time.Duration
-}
-
 // JobsConfig holds River queue worker configuration.
-//
-// A River queue fetches at most MaxWorkers jobs per fetch and fetches at most
-// once per FetchCooldown, so its throughput ceiling is
-// workers / FetchCooldown even when each job takes a few milliseconds.
 type JobsConfig struct {
-	IngestWorkers      int
 	MaintenanceWorkers int
 	DefaultWorkers     int
-	FetchCooldown      time.Duration
 }
-
-// DefaultRiverFetchCooldown is the RIVER_FETCH_COOLDOWN default. River's own
-// 100ms default caps a 4-worker queue at 40 jobs/s. Ingest jobs take ~4ms, so at
-// 2ms job cost and database capacity set the drain rate. An idle queue still
-// fetches only on insert notification or the 1s poll.
-const DefaultRiverFetchCooldown = 2 * time.Millisecond
 
 // EngineConfig holds the engine retention and lease settings.
 type EngineConfig struct {
@@ -127,19 +107,7 @@ func Load() (*Config, error) {
 
 	authToken := strings.TrimSpace(os.Getenv("CONTINUA_AUTH_TOKEN"))
 
-	trueAsyncDefault, err := loadBool("INGEST_TRUE_ASYNC_DEFAULT")
-	if err != nil {
-		return nil, err
-	}
 	engineConfig, err := loadEngineConfig()
-	if err != nil {
-		return nil, err
-	}
-	dependencyRetryWindow, err := loadDuration("INGEST_DEPENDENCY_RETRY_WINDOW", 15*time.Minute)
-	if err != nil {
-		return nil, err
-	}
-	failedPayloadRetention, err := loadDuration("INGEST_FAILED_PAYLOAD_RETENTION", 7*24*time.Hour)
 	if err != nil {
 		return nil, err
 	}
@@ -157,11 +125,6 @@ func Load() (*Config, error) {
 		},
 		Database: DatabaseConfig{
 			URL: dbURL,
-		},
-		Ingest: IngestConfig{
-			TrueAsyncDefault:       trueAsyncDefault,
-			DependencyRetryWindow:  dependencyRetryWindow,
-			FailedPayloadRetention: failedPayloadRetention,
 		},
 		Engine: engineConfig,
 		Jobs:   jobsConfig,
@@ -242,10 +205,6 @@ func loadEngineConfig() (EngineConfig, error) {
 }
 
 func loadJobsConfig() (JobsConfig, error) {
-	ingestWorkers, err := loadInt("RIVER_QUEUE_INGEST_WORKERS", 4)
-	if err != nil {
-		return JobsConfig{}, err
-	}
 	maintenanceWorkers, err := loadInt("RIVER_QUEUE_MAINTENANCE_WORKERS", 1)
 	if err != nil {
 		return JobsConfig{}, err
@@ -254,37 +213,10 @@ func loadJobsConfig() (JobsConfig, error) {
 	if err != nil {
 		return JobsConfig{}, err
 	}
-	fetchCooldown, err := loadDuration("RIVER_FETCH_COOLDOWN", DefaultRiverFetchCooldown)
-	if err != nil {
-		return JobsConfig{}, err
-	}
-	// River rejects a cooldown below 1ms or above its fetch poll interval,
-	// which the client leaves at the 1s default.
-	if fetchCooldown < time.Millisecond || fetchCooldown > time.Second {
-		return JobsConfig{}, fmt.Errorf("RIVER_FETCH_COOLDOWN must be between 1ms and 1s, got %s", fetchCooldown)
-	}
-
 	return JobsConfig{
-		IngestWorkers:      ingestWorkers,
 		MaintenanceWorkers: maintenanceWorkers,
 		DefaultWorkers:     defaultWorkers,
-		FetchCooldown:      fetchCooldown,
 	}, nil
-}
-
-// loadBool reads an opt-in boolean environment variable. Every boolean setting
-// defaults to off, so an unset variable is false.
-func loadBool(key string) (bool, error) {
-	raw := os.Getenv(key)
-	if raw == "" {
-		return false, nil
-	}
-
-	value, err := strconv.ParseBool(raw)
-	if err != nil {
-		return false, fmt.Errorf("%s must be a valid boolean: %w", key, err)
-	}
-	return value, nil
 }
 
 func loadInt(key string, defaultValue int) (int, error) {

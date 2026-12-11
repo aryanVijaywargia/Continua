@@ -68,8 +68,7 @@ def test_ingest_with_flush_sends_immediately():
         assert len(payload["traces"]) == 1
         assert len(payload["spans"]) == 1
         assert "batch_key" in payload
-        assert call_args[1]["params"] is None
-        assert call_args[1]["headers"] is None
+        assert call_args[1].keys() == {"json"}, "no query parameter and no per-request header"
 
         # Cleanup
         client._batch.shutdown()
@@ -125,122 +124,6 @@ def test_get_instance_raises_without_init():
         Continua.get_instance()
 
 
-def test_sync_ingest_mode_sets_sync_query_param():
-    with patch("continua.client.httpx.Client") as mock_client_class:
-        mock_client = MagicMock()
-        mock_response = MagicMock()
-        mock_response.json.return_value = {"status": "ok", "batch_key": "test"}
-        mock_client.post.return_value = mock_response
-        mock_client_class.return_value = mock_client
-
-        from continua import Continua
-
-        Continua._instance = None
-        client = Continua(
-            endpoint="http://localhost:8080",
-            ingest_mode="sync",
-        )
-
-        client.ingest(traces=[{"trace_id": "t1", "name": "test"}], flush=True)
-
-        call_args = mock_client.post.call_args
-        assert call_args[1]["params"] == {"sync": True}
-        assert call_args[1]["headers"] is None
-        client._batch.shutdown()
-
-
-def test_async_v2_ingest_mode_sets_header():
-    with patch("continua.client.httpx.Client") as mock_client_class:
-        mock_client = MagicMock()
-        mock_response = MagicMock()
-        mock_response.json.return_value = {"status": "accepted", "batch_key": "test"}
-        mock_client.post.return_value = mock_response
-        mock_client_class.return_value = mock_client
-
-        from continua import Continua
-
-        Continua._instance = None
-        client = Continua(
-            endpoint="http://localhost:8080",
-            ingest_mode="async_v2",
-        )
-
-        client.ingest(traces=[{"trace_id": "t1", "name": "test"}], flush=True)
-
-        call_args = mock_client.post.call_args
-        assert call_args[1]["params"] is None
-        assert call_args[1]["headers"] == {"X-Continua-Async-Version": "2"}
-        client._batch.shutdown()
-
-
-def test_wait_for_batch_returns_terminal_response():
-    with patch("continua.client.httpx.Client") as mock_client_class:
-        with patch("continua.client.time.sleep"):
-            mock_client = MagicMock()
-            mock_client.get.side_effect = [
-                MagicMock(json=MagicMock(return_value={"status": "accepted"}), status_code=200),
-                MagicMock(json=MagicMock(return_value={"status": "processing"}), status_code=200),
-                MagicMock(
-                    json=MagicMock(return_value={"status": "completed", "batch_id": "b1"}),
-                    status_code=200,
-                ),
-            ]
-            mock_client_class.return_value = mock_client
-
-            from continua import Continua
-
-            Continua._instance = None
-            client = Continua(endpoint="http://localhost:8080")
-
-            result = client.wait_for_batch("batch-1", timeout=5, poll_interval=0.01)
-
-            assert result["status"] == "completed"
-            assert mock_client.get.call_count == 3
-            client._batch.shutdown()
-
-
-def test_wait_for_batch_times_out():
-    with patch("continua.client.httpx.Client") as mock_client_class:
-        with patch("continua.client.time.sleep"):
-            with patch("continua.client.time.monotonic", side_effect=[0.0, 0.1, 0.2, 0.3]):
-                mock_client = MagicMock()
-                mock_client.get.return_value = MagicMock(
-                    json=MagicMock(return_value={"status": "processing"}),
-                    status_code=200,
-                )
-                mock_client_class.return_value = mock_client
-
-                from continua import Continua
-
-                Continua._instance = None
-                client = Continua(endpoint="http://localhost:8080")
-
-                with pytest.raises(TimeoutError, match="Timed out waiting for batch"):
-                    client.wait_for_batch("batch-1", timeout=0.15, poll_interval=0.01)
-
-                client._batch.shutdown()
-
-
-def test_wait_for_batch_not_found_is_clear():
-    with patch("continua.client.httpx.Client") as mock_client_class:
-        mock_client = MagicMock()
-        mock_response = MagicMock(status_code=404)
-        mock_response.text = "not found"
-        mock_client.get.return_value = mock_response
-        mock_client_class.return_value = mock_client
-
-        from continua import Continua
-        from continua.exceptions import NetworkError
-
-        Continua._instance = None
-        client = Continua(endpoint="http://localhost:8080")
-
-        with pytest.raises(NetworkError, match="Batch not found"):
-            client.wait_for_batch("batch-1", timeout=1, poll_interval=0.01)
-
-        client._batch.shutdown()
-
-
 _SERVER_BODY_LIMIT = 5 * 1024 * 1024  # internal/api/server.go MaxBodySize
 
 
@@ -257,7 +140,7 @@ def _encoded_size(payload: dict) -> int:
 
 
 @pytest.fixture
-def sync_client():
+def mocked_client():
     with patch("continua.client.httpx.Client") as mock_client_class:
         mock_client = MagicMock()
         mock_client_class.return_value = mock_client
@@ -265,7 +148,7 @@ def sync_client():
         from continua import Continua
 
         Continua._instance = None
-        client = Continua(ingest_mode="sync")
+        client = Continua()
         yield client, mock_client
         client._batch.shutdown()
 
@@ -278,8 +161,8 @@ def _sent_items(mock_client: MagicMock, kind: str) -> list[dict]:
     ]
 
 
-def test_flush_splits_a_batch_over_the_server_body_limit(sync_client):
-    client, mock_client = sync_client
+def test_flush_splits_a_batch_over_the_server_body_limit(mocked_client):
+    client, mock_client = mocked_client
     mock_client.post.return_value = _ingest_response(200)
     big_output = "x" * (2 * 1024 * 1024)
     spans = [
@@ -298,8 +181,8 @@ def test_flush_splits_a_batch_over_the_server_body_limit(sync_client):
     assert [span["span_id"] for span in _sent_items(mock_client, "spans")] == ["s0", "s1", "s2"]
 
 
-def test_payload_too_large_response_splits_and_retries(sync_client):
-    client, mock_client = sync_client
+def test_payload_too_large_response_splits_and_retries(mocked_client):
+    client, mock_client = mocked_client
     accepted: list[str] = []
 
     def respond(path, **kwargs):
@@ -323,8 +206,8 @@ def test_payload_too_large_response_splits_and_retries(sync_client):
     assert accepted == ["t1", "s0", "s1"]
 
 
-def test_single_item_over_the_body_limit_is_sent_with_a_cut_payload(sync_client):
-    client, mock_client = sync_client
+def test_single_item_over_the_body_limit_is_sent_with_a_cut_payload(mocked_client):
+    client, mock_client = mocked_client
     mock_client.post.return_value = _ingest_response(200)
     huge = {"content": "y" * (6 * 1024 * 1024)}
 
@@ -345,13 +228,13 @@ def test_single_item_over_the_body_limit_is_sent_with_a_cut_payload(sync_client)
     assert huge == {"content": "y" * (6 * 1024 * 1024)}, "the caller's object is not mutated"
 
 
-def test_single_item_with_oversized_object_fields_keeps_them_objects(sync_client):
+def test_single_item_with_oversized_object_fields_keeps_them_objects(mocked_client):
     """An event payload or span metadata over the limit used to be sent whole and dropped on 413.
 
     The server types them as JSON objects, so the cut keeps them objects: a string there
     would fail validation for the whole request.
     """
-    client, mock_client = sync_client
+    client, mock_client = mocked_client
     mock_client.post.return_value = _ingest_response(200)
     blob = "z" * (5 * 1024 * 1024)
     many = {f"doc{i}": "d" * (100 * 1024) for i in range(60)}
@@ -387,8 +270,8 @@ def test_single_item_with_oversized_object_fields_keeps_them_objects(sync_client
     assert 64 * 1024 < len(json.dumps(metadata)) <= 256 * 1024
 
 
-def test_rejected_batch_is_logged_with_what_was_dropped(sync_client, caplog):
-    client, mock_client = sync_client
+def test_rejected_batch_is_logged_with_what_was_dropped(mocked_client, caplog):
+    client, mock_client = mocked_client
     mock_client.post.return_value = _ingest_response(
         400,
         {"code": "validation_error", "message": "validation failed: unknown trace reference: t9"},

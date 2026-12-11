@@ -24,13 +24,8 @@ The server reads configuration from environment variables (see
 | `PORT` | `8080` | Server bind port |
 | `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST`. See [Host and Origin checks](#host-and-origin-checks) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |
-| `INGEST_TRUE_ASYNC_DEFAULT` | `false` | Server default async ingest behavior |
-| `INGEST_DEPENDENCY_RETRY_WINDOW` | `15m` | Retry window for async ingest dependency resolution |
-| `INGEST_FAILED_PAYLOAD_RETENTION` | `7d` | How long to retain failed async ingest payloads |
-| `RIVER_QUEUE_INGEST_WORKERS` | `4` | Ingest batch queue concurrency |
-| `RIVER_QUEUE_MAINTENANCE_WORKERS` | `1` | Cleanup / maintenance job concurrency |
+| `RIVER_QUEUE_MAINTENANCE_WORKERS` | `1` | Maintenance queue (engine retention job) concurrency |
 | `RIVER_QUEUE_DEFAULT_WORKERS` | `1` | Catch-all queue concurrency |
-| `RIVER_FETCH_COOLDOWN` | `2ms` | Minimum gap between job fetches per queue, from `1ms` to `1s`. A queue drains at most workers ÷ cooldown jobs/s |
 
 ### Auth
 
@@ -146,6 +141,51 @@ gets an engine request.
 A server waits at most 15 seconds for the migration lock. After that, the start stops with
 `another process holds the migration lock`. Let the other process finish, then start again.
 
+### Upgrade with async batches still pending
+
+Ingest is synchronous only from migration `000027_sync_ingest_only`. An older server could
+answer `202` to an async batch and ingest it later. This release cannot ingest such a batch.
+While one is not ingested yet, the server does not migrate and does not start. Its error
+lists those batches, and the database version does not change. To finish the batches:
+
+1. Re-queue the batches that will stay queued. An older server stops retrying a batch when
+   its River job runs out of attempts, and the batch then stays queued (#310). Run this SQL
+   against the database before you start the previous release. It revives a job that ran
+   out of attempts, and adds a job for a batch whose job River already deleted. A batch
+   with a live job gets no second job.
+
+   ```sql
+   UPDATE river_job
+   SET state = 'available', finalized_at = NULL, scheduled_at = now(), max_attempts = attempt + 25
+   WHERE kind = 'ingest_batch' AND state IN ('discarded', 'cancelled');
+
+   INSERT INTO river_job (kind, args, queue, max_attempts, priority, state)
+   SELECT 'ingest_batch', jsonb_build_object('batch_id', b.id), 'ingest', 25, 1, 'available'
+   FROM ingest_batches AS b
+   JOIN ingest_batch_payloads AS p ON p.batch_id = b.id
+   WHERE b.status <> 'failed'
+     AND NOT EXISTS (
+       SELECT 1
+       FROM river_job AS j
+       WHERE j.kind = 'ingest_batch'
+         AND j.args->>'batch_id' = b.id::text
+         AND j.state IN ('available', 'pending', 'retryable', 'running', 'scheduled')
+     );
+   ```
+
+2. Start the previous release until each listed batch is completed or failed. That
+   release reports a batch's status at `GET /v1/ingest/batches/{id}`.
+3. Start the new release.
+
+If the error says to run `continua migrate force 26` first, do that before step 1. This
+happens only when a batch arrived during the upgrade and migration 27 stopped with version
+27 dirty. Do not force version 27: that skips migration 27, and the server refuses to start
+until you force version 26 and let migration 27 run.
+
+To discard a pending batch instead, delete its `ingest_batches` row. The migration deletes
+the rows of failed async batches, so a client can resend those batches with the same
+`batch_key`.
+
 ### Recover a dirty migration version
 
 A migration that fails part of the way through marks its version dirty. Each later start
@@ -179,33 +219,19 @@ make migrate-create name=<short_description>
 
 ## Background workers
 
-River workers run **inside** the platform server process. There is no separate worker
-binary to deploy today. The implemented queues are:
+River runs **inside** the platform server process. There is no separate worker binary to
+deploy today. The only job is the engine retention job on the `maintenance` queue. The
+server starts River only when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
 
-- **ingest**: processes accepted async batches
-- **cleanup**: deletes processed async payload blobs after retention
-
-Trace totals (span and error counts, duration, cost, token counts) need no queue: ingest
-writes them in the same transaction as the spans.
-
-Each queue fetches at most its worker count of jobs per fetch, and fetches at most once
-per `RIVER_FETCH_COOLDOWN`. Its ceiling is therefore workers ÷ cooldown: with the defaults,
-2,000 ingest batches/s. Below that ceiling, job cost and Postgres set the rate. On an
-Apple-silicon laptop the defaults drained 700 to 900 five-span async batches/s. Raising the cooldown lowers the ceiling; an idle queue fetches only on an
-insert notification or its 1-second poll, whatever the cooldown.
-
-`RIVER_FETCH_COOLDOWN` accepts 1ms to 1s. River rejects a value below 1ms or above its
-1-second fetch poll interval, so the server rejects it first, at config load.
+Ingest needs no queue. Trace totals (span and error counts, duration, cost, token counts)
+are written in the same transaction as the spans.
 
 Workers and API requests share one Postgres pool, which is fixed at 25 connections (a
 `pool_max_conns` in `DATABASE_URL` is ignored). No part of the pool is reserved for API traffic.
 A worker borrows a pool connection for each database operation and returns it after the
 operation. River uses pool connections for its own work too: job fetches, batched job
 completions, and leader election and maintenance. River also opens one dedicated connection for
-insert notifications, which it takes out of the pool. As a rule of thumb, keep the combined
-`RIVER_QUEUE_*_WORKERS` near 20 or below. Much above that, a draining backlog makes workers and API
-requests wait for connections instead of draining faster. To scale further, run more server
-processes.
+insert notifications, which it takes out of the pool.
 
 ## Health check
 

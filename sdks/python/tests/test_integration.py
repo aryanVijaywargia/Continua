@@ -310,9 +310,9 @@ class TestIntegration:
             json=payload,
         )
 
-        assert response.status_code in (200, 202)
+        assert response.status_code == 200
         data = response.json()
-        assert data["status"] in ("ok", "accepted")
+        assert data["status"] == "ok"
         assert data["batch_key"] == batch_key
 
     def test_list_traces_endpoint(self):
@@ -347,16 +347,18 @@ class TestIntegration:
             f"{CONTINUA_ENDPOINT}/v1/ingest",
             json=payload,
         )
-        assert response1.status_code in (200, 202)
+        assert response1.status_code == 200
+        assert response1.json()["status"] == "ok"
 
         # Second request with same batch_key
         response2 = httpx.post(
             f"{CONTINUA_ENDPOINT}/v1/ingest",
             json=payload,
         )
-        assert response2.status_code in (200, 202)
+        assert response2.status_code == 200
         data2 = response2.json()
         assert data2["status"] == "duplicate"
+        assert data2["batch_id"] == response1.json()["batch_id"]
 
     def test_init_without_arguments_writes_to_default_project(self, monkeypatch):
         """Continua.init() with no argument needs no credential and writes to "default"."""
@@ -403,7 +405,6 @@ class TestIntegration:
             endpoint=CONTINUA_ENDPOINT,
             batch_size=100,
             flush_interval=60.0,
-            ingest_mode="sync",
         )
         trace_name = f"sdk-llm-effect-{uuid.uuid4()}"
 
@@ -447,7 +448,6 @@ class TestIntegration:
             endpoint=CONTINUA_ENDPOINT,
             batch_size=100,
             flush_interval=60.0,
-            ingest_mode="sync",
         )
         trace_name = f"sdk-tool-effect-{uuid.uuid4()}"
 
@@ -490,7 +490,6 @@ class TestIntegration:
             endpoint=CONTINUA_ENDPOINT,
             batch_size=100,
             flush_interval=60.0,
-            ingest_mode="sync",
         )
         trace_name = f"sdk-wait-effect-{uuid.uuid4()}"
         explicit_effect_id = f"effect-{uuid.uuid4()}"
@@ -562,7 +561,6 @@ class TestIntegration:
             endpoint=CONTINUA_ENDPOINT,
             batch_size=100,
             flush_interval=60.0,
-            ingest_mode="sync",
         )
         trace_name = f"sdk-snapshot-marker-{uuid.uuid4()}"
 
