@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,8 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/schema"
-	"github.com/continua-ai/continua/internal/store/sqlite"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -22,8 +19,7 @@ import (
 // trace 't'.
 func newBaseline(t *testing.T) *sql.DB {
 	t.Helper()
-	db := openFile(t, filepath.Join(t.TempDir(), "continua.db"))
-	require.NoError(t, sqlite.Migrate(context.Background(), db, "platform", schema.Platform))
+	db := newFile(t)
 	_, err := db.Exec(`
 		INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', 'fixture', 0, 0);
 		INSERT INTO traces (id, project_id, trace_id, server_received_at, created_at, updated_at)
