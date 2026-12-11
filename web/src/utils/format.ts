@@ -4,15 +4,35 @@
 
 import type { Trace } from '../api/client';
 
+const MINUTE_SECONDS = 60;
+const HOUR_SECONDS = 3600;
+const DAY_SECONDS = 86_400;
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
 /**
- * Format a duration in milliseconds to a human-readable string.
+ * Format a duration in milliseconds: "212ms", "14.21s", "2m 08s",
+ * "2h 14m", "6d 0h 17m".
  */
 export function formatDuration(ms: number | undefined | null): string {
-  if (ms === undefined || ms === null) return '-';
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-  if (ms < 3600000) return `${(ms / 60000).toFixed(1)}m`;
-  return `${(ms / 3600000).toFixed(1)}h`;
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return '—';
+  if (Math.round(ms) < 1000) return `${Math.round(ms)}ms`;
+  const hundredths = Math.round(ms / 10);
+  if (hundredths < 6000) return `${(hundredths / 100).toFixed(2)}s`;
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < HOUR_SECONDS) {
+    return `${Math.floor(totalSeconds / MINUTE_SECONDS)}m ${pad2(totalSeconds % MINUTE_SECONDS)}s`;
+  }
+  const totalMinutes = Math.floor(totalSeconds / MINUTE_SECONDS);
+  const minutes = pad2(totalMinutes % 60);
+  if (totalSeconds < DAY_SECONDS) {
+    return `${Math.floor(totalMinutes / 60)}h ${minutes}m`;
+  }
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  return `${days}d ${hours}h ${minutes}m`;
 }
 
 /**
@@ -45,32 +65,85 @@ export function formatBytes(bytes: number | undefined | null): string {
   return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 }
 
-/**
- * Format a date to relative time (e.g., "2m ago").
- */
-export function formatRelativeTime(dateStr: string | undefined | null): string {
-  if (!dateStr) return '-';
-  const date = new Date(dateStr);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffSec = Math.floor(diffMs / 1000);
-  const diffMin = Math.floor(diffSec / 60);
-  const diffHour = Math.floor(diffMin / 60);
-  const diffDay = Math.floor(diffHour / 24);
+function parseDate(value: string | Date | undefined | null): Date | null {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 
-  if (diffSec < 60) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
-  if (diffHour < 24) return `${diffHour}h ago`;
-  if (diffDay < 7) return `${diffDay}d ago`;
-  return date.toLocaleDateString();
+function startOfLocalDay(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+function formatCalendarDay(date: Date, now: Date): string {
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+  });
 }
 
 /**
- * Format a timestamp as an absolute ISO string.
+ * The one local date-time format for timestamps: "Today 14:02:11",
+ * "Yesterday 09:12:40", "Dec 8 14:02:11", "Dec 8, 2025 14:02:11".
+ * Pair it with formatTimestamp for the UTC ISO value in a title tooltip
+ * (components/ui/DateTime does both).
+ */
+export function formatDateTime(
+  value: string | Date | undefined | null,
+  now: Date = new Date()
+): string {
+  const date = parseDate(value);
+  if (!date) return '—';
+  const time = date.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  const dayOffset = Math.round((startOfLocalDay(now) - startOfLocalDay(date)) / 86_400_000);
+  const day =
+    dayOffset === 0
+      ? 'Today'
+      : dayOffset === 1
+        ? 'Yesterday'
+        : dayOffset === -1
+          ? 'Tomorrow'
+          : formatCalendarDay(date, now);
+  return `${day} ${time}`;
+}
+
+/**
+ * Format a time relative to now: "just now", "42s ago", "3m ago", "5h ago",
+ * "6d ago", "in 18h". Older than a week shows the calendar day.
+ */
+export function formatRelativeTime(
+  value: string | Date | undefined | null,
+  now: Date = new Date()
+): string {
+  const date = parseDate(value);
+  if (!date) return '—';
+  const diffSec = Math.round((now.getTime() - date.getTime()) / 1000);
+  const absSec = Math.abs(diffSec);
+  if (absSec < 5) return 'just now';
+  if (absSec >= 7 * DAY_SECONDS) return formatCalendarDay(date, now);
+  const amount =
+    absSec < MINUTE_SECONDS
+      ? `${absSec}s`
+      : absSec < HOUR_SECONDS
+        ? `${Math.floor(absSec / MINUTE_SECONDS)}m`
+        : absSec < DAY_SECONDS
+          ? `${Math.floor(absSec / HOUR_SECONDS)}h`
+          : `${Math.floor(absSec / DAY_SECONDS)}d`;
+  return diffSec > 0 ? `${amount} ago` : `in ${amount}`;
+}
+
+/**
+ * Format a timestamp as its UTC ISO string, for title tooltips and exports.
  */
 export function formatTimestamp(dateStr: string | undefined | null): string {
-  if (!dateStr) return '-';
-  return new Date(dateStr).toISOString();
+  const date = parseDate(dateStr);
+  return date ? date.toISOString() : '—';
 }
 
 /**
@@ -112,25 +185,14 @@ export function getTraceTiming(
 }
 
 /**
- * Formats a derived duration. Values under 10 ms show as "<10 ms" because
+ * Formats a derived duration. Values under 10 ms show as "<10ms" because
  * timestamp rounding makes smaller differences unreliable.
  */
 export function formatDerivedDuration(ms: number | null | undefined): string {
-  if (ms == null || !Number.isFinite(ms) || ms < 0) {
-    return '—';
+  if (ms != null && ms >= 0 && ms < 10) {
+    return '<10ms';
   }
-  if (ms < 10) {
-    return '<10 ms';
-  }
-  if (ms < 1000) {
-    return `${Math.round(ms)} ms`;
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(2)}s`;
-  }
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
+  return formatDuration(ms);
 }
 
 /**

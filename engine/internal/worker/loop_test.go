@@ -176,3 +176,41 @@ func TestLoopsStopDrainingAfterCancellation(t *testing.T) {
 		})
 	}
 }
+
+// A run whose activation fails stays claimed until its lease expires, so the loop must go
+// on to the other ready work instead of backing off (E5). Only a poll that claimed
+// nothing and failed backs off.
+func TestLoopsKeepDrainingAfterClaimedWorkFails(t *testing.T) {
+	t.Parallel()
+	for name, runLoop := range drainLoops {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var polls atomic.Int64
+			idle := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				done <- runLoop(ctx, func(context.Context, string) (bool, error) {
+					switch polls.Add(1) {
+					case 1:
+						return true, errors.New("activation failed")
+					case 2:
+						return true, nil
+					case 3:
+						close(idle)
+					}
+					return false, nil
+				})
+			}()
+
+			select {
+			case <-idle:
+			case <-time.After(2 * time.Second):
+				t.Fatalf("loop polled %d times within 2s, want the healthy work after a failed activation without a backoff", polls.Load())
+			}
+			cancel()
+			assertLoopStopsNil(t, done)
+		})
+	}
+}

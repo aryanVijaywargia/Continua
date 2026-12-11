@@ -4,22 +4,21 @@ import { RetrySafetyBadge } from './RetrySafetyBadge';
 
 describe('RetrySafetyBadge', () => {
   it.each([
-    ['retryable', 'Retryable', 'emerald'],
-    ['unsafe', 'Unsafe', 'red'],
-    ['unknown', 'Unknown', 'amber'],
-  ] as const)('renders %s with semantic color classes', (classification, label, color) => {
+    ['retryable', 'Retryable', 'text-ok'],
+    ['unsafe', 'Retry unsafe', 'text-err'],
+    ['unknown', 'Retry safety unknown', 'text-warn'],
+  ] as const)('renders %s with a readable label and theme tone', (classification, label, tone) => {
     render(
       <RetrySafetyBadge
         classification={classification}
         variant="compact"
+        title="Why"
       />
     );
 
     const badge = screen.getByText(label);
-    expect(badge).toHaveClass(`bg-${color}-100`);
-    expect(badge).toHaveClass(`text-${color}-800`);
-    expect(badge).toHaveClass(`dark:bg-${color}-500/15`);
-    expect(badge).toHaveClass(`dark:text-${color}-200`);
+    expect(badge).toHaveClass(tone);
+    expect(badge).toHaveAttribute('title', 'Why');
     expect(badge.className).not.toContain('#');
   });
 
@@ -28,10 +27,10 @@ describe('RetrySafetyBadge', () => {
       <RetrySafetyBadge classification="retryable" variant="compact" />
     );
 
-    expect(screen.getByText('Retryable')).toHaveClass('text-[10px]');
+    expect(screen.getByText('Retryable')).toHaveClass('text-[11px]');
 
     rerender(<RetrySafetyBadge classification="retryable" variant="full" />);
-    expect(screen.getByText('Retryable')).toHaveClass('text-[11px]');
+    expect(screen.getByText('Retryable')).toHaveClass('text-xs');
   });
 
   it('passes through aria-labels', () => {

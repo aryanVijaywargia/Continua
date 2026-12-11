@@ -6,7 +6,10 @@ import { AuthErrorBanner } from '../components/AuthErrorBanner';
 import { EngineBadge } from '../components/EngineBadge';
 import { formatProjectionStateLabel } from '../components/engineProjectionState';
 import { HonestyNote, ReadOnlyBadge, UnverifiedPill } from '../components/DataState';
-import { Btn, PageHeader, StatusDot } from '../components/DebuggerKit';
+import { Btn } from '../components/DebuggerKit';
+import { DateTime } from '../components/ui/DateTime';
+import { PageHeader } from '../components/ui/PageHeader';
+import { StatusPill } from '../components/ui/StatusPill';
 import {
   ApiError,
   type CompareTraceHeader,
@@ -17,7 +20,7 @@ import {
   isComparisonTooLargeError,
   type SessionCompareResponse,
 } from '../api/client';
-import { formatCost, formatDerivedDuration, formatExactTime } from '../utils/format';
+import { formatCost, formatDerivedDuration } from '../utils/format';
 import {
   buildCompareSearchParams,
   getCompareReturnToDestination,
@@ -152,7 +155,10 @@ function SessionCompareContent({ sessionId }: { sessionId: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <PageHeader
-        eyebrow={<BackToSessionLink returnTo={returnTo} />}
+        breadcrumbs={[
+          { label: 'Session', to: returnTo },
+          { label: 'Compare' },
+        ]}
         title={comparison.session.name ?? comparison.session.external_id}
         description={
           <span className="flex flex-wrap items-center gap-2 text-[12px]">
@@ -450,11 +456,11 @@ function CompareTraceCard({
             </p>
           ) : null}
         </div>
-        <StatusDot status={trace.status} />
+        <StatusPill className="text-xs" status={trace.status} />
       </div>
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[12px] sm:grid-cols-4">
         <CardMetric label="Started">
-          <span title={trace.started_at}>{formatExactTime(trace.started_at)}</span>
+          <DateTime value={trace.started_at} />
         </CardMetric>
         <CardMetric label="Duration">{formatDerivedDuration(trace.duration_ms)}</CardMetric>
         <CardMetric label="Errors">

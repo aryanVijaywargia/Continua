@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter } from 'react-router-dom';
 import { clearApiKey, setApiKey } from '../api/client';
 import { ThemeProvider } from '../hooks/ThemeProvider';
 import {
@@ -10,7 +10,7 @@ import {
   readRequestUrl,
   type RequestInput,
 } from './testUtils';
-import { EngineProjectionRepairPage } from './EngineProjectionRepairPage';
+import { EngineProjectionRepair } from './EngineProjectionRepair';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -50,16 +50,11 @@ function backfillResponse({
   };
 }
 
-function renderRepairPage(initialEntry = '/tools/engine-projections') {
+function renderRepair(projectId?: string) {
   return render(
     <ThemeProvider>
-      <MemoryRouter initialEntries={[initialEntry]}>
-        <Routes>
-          <Route
-            path="/tools/engine-projections"
-            element={<EngineProjectionRepairPage />}
-          />
-        </Routes>
+      <MemoryRouter>
+        <EngineProjectionRepair projectId={projectId} />
       </MemoryRouter>
     </ThemeProvider>
   );
@@ -92,20 +87,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('EngineProjectionRepairPage', () => {
-  it('renders the form with the summary_only default and helper copy', () => {
-    renderRepairPage();
+describe('EngineProjectionRepair', () => {
+  it('renders the section with the summary_only default and helper copy', () => {
+    renderRepair();
 
-    expect(
-      screen.getByRole('heading', { name: 'Engine projection repair' })
-    ).toBeInTheDocument();
+    const section = screen.getByRole('region', { name: 'Projection repair' });
+    expect(section).toHaveAttribute('id', 'projection-repair');
     expect(screen.getByLabelText(/^Projection state/)).toHaveValue('summary_only');
     expect(
       screen.getByText(
-        'Default repair target is summary_only. up_to_date, catching_up, and journal_expired return zero eligible rows.'
+        /Default repair target is summary_only; the other states return zero eligible rows\./
       )
     ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Apply repair' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Times entered are converted to UTC before submission\./)).toBeInTheDocument();
+    expect(
+      screen.getByText('Run a dry run to preview eligible projection repairs.')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Repair/ })).not.toBeInTheDocument();
   });
 
   it('posts an exact dry-run body then an exact apply body through the confirmation modal', async () => {
@@ -115,7 +113,7 @@ describe('EngineProjectionRepairPage', () => {
       .mockResolvedValueOnce(
         jsonResponse(backfillResponse({ dryRun: false }))
       );
-    renderRepairPage();
+    renderRepair();
 
     await user.click(screen.getByRole('button', { name: 'Run dry run' }));
 
@@ -127,20 +125,18 @@ describe('EngineProjectionRepairPage', () => {
       engine_projection_state: 'summary_only',
     });
 
-    const applyButton = screen.getByRole('button', { name: 'Apply repair' });
+    expect(
+      screen.getByText('The dry run completed successfully. It found 2 repair targets.')
+    ).toBeInTheDocument();
+    const applyButton = screen.getByRole('button', { name: 'Repair 2 projections' });
     expect(applyButton).toBeEnabled();
     await user.click(applyButton);
 
+    const dialog = screen.getByRole('dialog', { name: 'Repair projections' });
     expect(
-      screen.getByText(/^Last dry run found 2 eligible runs\./)
+      within(dialog).getByText(/^Last dry run found 2 eligible runs\./)
     ).toBeInTheDocument();
-    const modal = screen
-      .getByRole('heading', { name: 'Apply projection repair' })
-      .closest('.fixed');
-    expect(modal).not.toBeNull();
-    await user.click(
-      within(modal as HTMLElement).getByRole('button', { name: 'Apply repair' })
-    );
+    await user.click(within(dialog).getByRole('button', { name: 'Repair 2 projections' }));
 
     await waitFor(() => expect(backfillCalls()).toHaveLength(2));
     expect(requestBody(backfillCalls()[1])).toEqual({
@@ -155,17 +151,14 @@ describe('EngineProjectionRepairPage', () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse(backfillResponse({ eligibleCount: 0, results: [] }))
     );
-    renderRepairPage();
+    renderRepair();
 
     await user.click(screen.getByRole('button', { name: 'Run dry run' }));
 
-    expect(await screen.findByRole('heading', { name: 'No eligible runs' })).toBeInTheDocument();
     expect(
-      screen.getByText(
-        'The dry run completed successfully and found no repair targets.'
-      )
+      await screen.findByText('The dry run completed successfully. It found no repair targets.')
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Apply repair' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Repair projections' })).toBeDisabled();
     expect(screen.getByText('No eligible runs to repair.')).toBeInTheDocument();
     expect(screen.queryByText('Backend failure')).not.toBeInTheDocument();
   });
@@ -175,7 +168,7 @@ describe('EngineProjectionRepairPage', () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse(backfillResponse({ eligibleCount: 0, results: [] }))
     );
-    renderRepairPage();
+    renderRepair();
     const localValue = '2026-03-14T10:00';
 
     fireEvent.change(screen.getByLabelText(/^Older than/), {
@@ -191,7 +184,7 @@ describe('EngineProjectionRepairPage', () => {
 
   it('blocks submission client-side when limit exceeds 100', async () => {
     const user = userEvent.setup();
-    renderRepairPage();
+    renderRepair();
     const limit = screen.getByLabelText(/^Limit/);
 
     await user.clear(limit);
@@ -205,7 +198,7 @@ describe('EngineProjectionRepairPage', () => {
   it('clears results and disables apply when a filter changes after a dry run', async () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValueOnce(jsonResponse(backfillResponse()));
-    renderRepairPage();
+    renderRepair();
 
     await user.click(screen.getByRole('button', { name: 'Run dry run' }));
     expect(await screen.findByText('run-repair-1')).toBeInTheDocument();
@@ -213,18 +206,19 @@ describe('EngineProjectionRepairPage', () => {
     await user.type(screen.getByLabelText(/^Instance key/), 'instance-filter');
 
     expect(screen.queryByText('run-repair-1')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Apply repair' })).toBeDisabled();
-    expect(screen.getByText('Run a fresh dry run to apply.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Run dry run' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Repair projections' })).toBeDisabled();
+    expect(screen.getByText('Run a fresh dry run to repair.')).toBeInTheDocument();
   });
 
-  it('prevents double submission and locks the form during apply', async () => {
+  it('prevents double submission and locks the form during the dry run and the repair', async () => {
     const user = userEvent.setup();
     const dryRunDeferred = createDeferredResponse();
     const applyDeferred = createDeferredResponse();
     fetchMock
       .mockImplementationOnce(() => dryRunDeferred.promise)
       .mockImplementationOnce(() => applyDeferred.promise);
-    renderRepairPage();
+    renderRepair();
 
     const dryRunButton = screen.getByRole('button', { name: 'Run dry run' });
     await user.click(dryRunButton);
@@ -232,26 +226,23 @@ describe('EngineProjectionRepairPage', () => {
 
     expect(backfillCalls()).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Running…' })).toBeDisabled();
+    expect(screen.getByLabelText(/^Instance key/)).toBeDisabled();
 
     await act(async () => {
       dryRunDeferred.resolve(jsonResponse(backfillResponse()));
     });
     expect(await screen.findByText('run-repair-1')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Apply repair' }));
-    const modal = screen
-      .getByRole('heading', { name: 'Apply projection repair' })
-      .closest('.fixed');
-    expect(modal).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Repair 2 projections' }));
     await user.click(
-      within(modal as HTMLElement).getByRole('button', { name: 'Apply repair' })
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Repair 2 projections' })
     );
 
     expect(screen.getByLabelText(/^Instance key/)).toBeDisabled();
     expect(screen.getByLabelText(/^Definition name/)).toBeDisabled();
     expect(screen.getByLabelText(/^Projection state/)).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Run dry run' })).toBeDisabled();
-    const applyingButtons = screen.getAllByRole('button', { name: 'Applying…' });
+    expect(screen.getByRole('button', { name: 'Run dry run again' })).toBeDisabled();
+    const applyingButtons = screen.getAllByRole('button', { name: 'Repairing…' });
     expect(applyingButtons).toHaveLength(2);
     applyingButtons.forEach((button) => expect(button).toBeDisabled());
 
@@ -260,12 +251,11 @@ describe('EngineProjectionRepairPage', () => {
         jsonResponse(backfillResponse({ dryRun: false }))
       );
     });
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('heading', { name: 'Apply projection repair' })
-      ).not.toBeInTheDocument()
-    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(backfillCalls().filter((call) => requestBody(call).dry_run === false)).toHaveLength(1);
+    expect(
+      screen.getByText('The repair completed. It requested repair for 2 runs.')
+    ).toBeInTheDocument();
   });
 
   it('maps backend 400 failures to a correction error without retrying or clearing form values', async () => {
@@ -273,7 +263,7 @@ describe('EngineProjectionRepairPage', () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ code: 'invalid_request', message: 'Choose a supported filter.' }, 400)
     );
-    renderRepairPage();
+    renderRepair();
     const instanceKey = screen.getByLabelText(/^Instance key/);
     const definitionName = screen.getByLabelText(/^Definition name/);
 
@@ -293,7 +283,7 @@ describe('EngineProjectionRepairPage', () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ code: 'invalid_api_key', message: 'Invalid API key' }, 401)
     );
-    renderRepairPage();
+    renderRepair();
 
     await user.click(screen.getByRole('button', { name: 'Run dry run' }));
 
@@ -307,7 +297,7 @@ describe('EngineProjectionRepairPage', () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ code: 'not_found', message: 'Not found' }, 404)
     );
-    renderRepairPage();
+    renderRepair();
 
     await user.click(screen.getByRole('button', { name: 'Run dry run' }));
 
@@ -322,7 +312,7 @@ describe('EngineProjectionRepairPage', () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ code: 'internal', message: 'Database unavailable' }, 500)
     );
-    renderRepairPage();
+    renderRepair();
 
     await user.click(screen.getByRole('button', { name: 'Run dry run' }));
 
@@ -344,7 +334,7 @@ describe('EngineProjectionRepairPage', () => {
         ],
       })
     );
-    renderRepairPage(`/tools/engine-projections?project_id=${projectId}`);
+    renderRepair(projectId);
 
     await user.click(screen.getByRole('button', { name: 'Run dry run' }));
 
@@ -352,5 +342,52 @@ describe('EngineProjectionRepairPage', () => {
       'href',
       `/traces/trace-x?project_id=${projectId}`
     );
+  });
+
+  it('shows the result counts and the action for each run', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValueOnce(jsonResponse(backfillResponse()));
+    renderRepair();
+
+    await user.click(screen.getByRole('button', { name: 'Run dry run' }));
+
+    const targets = await screen.findByRole('list', { name: 'Repair targets' });
+    expect(within(targets).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(targets).getAllByText('Would repair')).toHaveLength(2);
+    expect(within(targets).getByText('no_events_to_project')).toBeInTheDocument();
+    const counts = screen.getByText('Eligible').closest('dl') as HTMLElement;
+    expect(counts).toHaveTextContent('Eligible2Skipped0Repair requested0');
+  });
+
+  it('closes the confirmation on Escape without repairing', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValueOnce(jsonResponse(backfillResponse()));
+    renderRepair();
+
+    await user.click(screen.getByRole('button', { name: 'Run dry run' }));
+    await user.click(await screen.findByRole('button', { name: 'Repair 2 projections' }));
+    const dialog = screen.getByRole('dialog', { name: 'Repair projections' });
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(backfillCalls()).toHaveLength(1);
+  });
+
+  it('closes the confirmation when a filter changes behind it', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValueOnce(jsonResponse(backfillResponse()));
+    renderRepair();
+
+    await user.click(screen.getByRole('button', { name: 'Run dry run' }));
+    await user.click(await screen.findByRole('button', { name: 'Repair 2 projections' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/^Instance key/), { target: { value: 'other' } });
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Repair projections' })).toBeDisabled();
+    expect(backfillCalls()).toHaveLength(1);
   });
 });

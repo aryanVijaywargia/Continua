@@ -69,7 +69,7 @@ describe('SessionComparePage', () => {
     ]);
 
     expect(await screen.findByRole('heading', { name: COMPARE_TITLE })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Back to Session/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Session' })).toHaveAttribute(
       'href',
       `/sessions/${SESSION_ID}?offset=20`
     );
@@ -259,7 +259,7 @@ describe('SessionComparePage', () => {
     ]);
 
     expect(await screen.findByRole('heading', { name: COMPARE_TITLE })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Back to Session/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Session' })).toHaveAttribute(
       'href',
       `/sessions/${SESSION_ID}?baseline_trace_id=${SESSION_COMPARE.baseline.id}&candidate_trace_id=${SESSION_COMPARE.candidate.id}`
     );
@@ -281,7 +281,7 @@ describe('SessionComparePage', () => {
     ]);
 
     expect(await screen.findByRole('heading', { name: COMPARE_TITLE })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Back to Session/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Session' })).toHaveAttribute(
       'href',
       `/sessions/${SESSION_ID}?baseline_trace_id=${SESSION_COMPARE.baseline.id}&candidate_trace_id=${SESSION_COMPARE.candidate.id}`
     );

@@ -24,17 +24,17 @@ export function SpanBreadcrumb({
       aria-label={ariaLabel}
       className={`overflow-x-auto ${className}`.trim()}
     >
-      <ol className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-[var(--c-text-muted)]">
+      <ol className="flex min-w-0 flex-wrap items-center gap-1.5 font-mono text-xs text-fg-3">
         {path.map((segment, index) => {
           const isCurrent = index === lastIndex;
           const isInteractive = !isCurrent && Boolean(onSelectSpan);
 
           return (
-            <li key={segment.spanId} className="flex min-w-0 items-center gap-2">
+            <li key={segment.spanId} className="flex min-w-0 items-center gap-1.5">
               {isInteractive ? (
                 <button
                   type="button"
-                  className="truncate rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1 font-medium text-[var(--c-text-secondary)] transition hover:border-[var(--c-border-strong)] hover:text-[var(--c-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--c-accent-faint)]"
+                  className="truncate rounded-[3px] border border-line px-1.5 py-0.5 text-fg-2 hover:bg-hover hover:text-fg focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                   aria-label={`Select ancestor span ${segment.name}`}
                   onClick={() => onSelectSpan?.(segment.spanId)}
                 >
@@ -42,10 +42,8 @@ export function SpanBreadcrumb({
                 </button>
               ) : (
                 <span
-                  className={`truncate rounded-full px-2.5 py-1 ${
-                    isCurrent
-                      ? 'bg-[var(--c-accent-faint)] text-[var(--c-accent-text)] ring-1 ring-[var(--c-accent-border)]'
-                      : 'bg-[var(--c-surface-muted)] font-medium text-[var(--c-text-secondary)]'
+                  className={`truncate rounded-[3px] border px-1.5 py-0.5 ${
+                    isCurrent ? 'border-line-strong bg-sel text-fg' : 'border-line text-fg-2'
                   }`}
                   aria-current={isCurrent ? 'page' : undefined}
                 >
@@ -53,7 +51,7 @@ export function SpanBreadcrumb({
                 </span>
               )}
 
-              {!isCurrent && <span aria-hidden="true">{'>'}</span>}
+              {!isCurrent && <span aria-hidden="true">/</span>}
             </li>
           );
         })}

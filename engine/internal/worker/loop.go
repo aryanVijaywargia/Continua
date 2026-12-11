@@ -21,12 +21,22 @@ func Idle(fn func(context.Context, string) error) IterationFunc {
 	}
 }
 
-// drain polls until fn claims nothing, fails, or ctx is done.
-func drain(ctx context.Context, workerID string, fn IterationFunc) error {
+// drain polls until fn claims nothing or ctx is done, and returns the error of that last
+// poll. A poll that claimed work and then failed is logged and draining goes on: the work
+// stays claimed until its lease expires and is retried then, so one failing run does not
+// put the loop into error backoff and hold back the other ready work.
+func drain(ctx context.Context, logger *slog.Logger, workerID string, fn IterationFunc) error {
 	for {
 		claimed, err := fn(ctx, workerID)
-		if err != nil || !claimed || ctx.Err() != nil {
+		if !claimed || ctx.Err() != nil {
 			return err
+		}
+		if err != nil {
+			logger.Error("worker iteration failed",
+				"event", "worker_iteration_failed",
+				"worker_id", workerID,
+				"err", err,
+			)
 		}
 	}
 }
@@ -41,11 +51,12 @@ func RunLoop(ctx context.Context, logger *slog.Logger, pollInterval time.Duratio
 // baseInterval, or fallbackInterval while healthy reports true, and a value on
 // wake starts the next poll at once.
 //
-// A failed poll does not stop the loop. The loop logs the error and waits an
-// error backoff, which starts at baseInterval and doubles after each
+// A failed poll does not stop the loop. A poll that claimed work and then
+// failed is logged and the drain goes on (see drain). A poll that failed
+// without a claim, such as during a database outage, is logged and the loop
+// waits an error backoff, which starts at baseInterval and doubles after each
 // consecutive failure up to maxErrorBackoff. Wakes do not cut the backoff
-// short. So a database outage, or one task that fails every poll, does not end
-// the worker. The loop returns nil once ctx is done.
+// short. The loop returns nil once ctx is done.
 func RunLoopWithWake(
 	ctx context.Context,
 	logger *slog.Logger,
@@ -58,7 +69,7 @@ func RunLoopWithWake(
 ) error {
 	var errorBackoff time.Duration
 	for {
-		err := drain(ctx, workerID, fn)
+		err := drain(ctx, logger, workerID, fn)
 		if ctx.Err() != nil {
 			return nil
 		}

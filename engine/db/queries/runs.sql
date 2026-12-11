@@ -125,8 +125,11 @@ ORDER BY run_number DESC, id DESC
 LIMIT 1;
 
 -- name: TransitionRunToWaiting :one
+-- attempt_count counts claims since the last committed wait; the workflow worker
+-- quarantines a run whose activation fails that many times in a row.
 UPDATE engine.runs
 SET status = 'waiting',
+    attempt_count = 0,
     waiting_for = $3,
     custom_status = $4,
     result = NULL,
@@ -274,6 +277,7 @@ RETURNING *;
 -- name: TransitionRunToQueuedFromQuarantined :one
 UPDATE engine.runs
 SET status = 'queued',
+    attempt_count = 0,
     waiting_for = NULL,
     last_error_code = NULL,
     last_error_message = NULL,

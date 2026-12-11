@@ -328,6 +328,9 @@ func signalCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "signal",
 		Short: "Deliver a durable signal to the active run",
+		Long: `Deliver a durable signal to the latest run of an instance. The instance is
+looked up in the project set by ENGINE_PROJECT_ID, or in the fixed demo project
+` + darkLaunchProjectID.String() + ` when ENGINE_PROJECT_ID is not set.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if instanceKey == "" || signalName == "" {
 				return writeJSONError(cmd.OutOrStdout(), "internal_error", "signal requires --instance-key and --signal-name")
@@ -338,14 +341,14 @@ func signalCmd() *cobra.Command {
 				return writeJSONError(cmd.OutOrStdout(), "internal_error", err.Error())
 			}
 
-			err = withRuntime(cmd.Context(), func(ctx context.Context, _ *config.Config, store *enginestore.Store, _ *engineworkflow.Registry, _ *activity.Registry) error {
+			err = withRuntime(cmd.Context(), func(ctx context.Context, cfg *config.Config, store *enginestore.Store, _ *engineworkflow.Registry, _ *activity.Registry) error {
 				tx, err := store.BeginTx(ctx, pgx.TxOptions{})
 				if err != nil {
 					return writeJSONError(cmd.OutOrStdout(), "internal_error", err.Error())
 				}
 				defer func() { _ = tx.Rollback(ctx) }()
 
-				instance, run, err := loadLatestRunForUpdate(ctx, tx, instanceKey)
+				instance, run, err := loadLatestRunForUpdate(ctx, tx, controlProjectID(cfg), instanceKey)
 				if err != nil {
 					return commandErrorFromStore(cmd.OutOrStdout(), err)
 				}
@@ -424,19 +427,22 @@ func cancelCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cancel",
 		Short: "Deliver a durable cancellation request to the active run",
+		Long: `Deliver a durable cancellation request to the latest run of an instance. The
+instance is looked up in the project set by ENGINE_PROJECT_ID, or in the fixed
+demo project ` + darkLaunchProjectID.String() + ` when ENGINE_PROJECT_ID is not set.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if instanceKey == "" {
 				return writeJSONError(cmd.OutOrStdout(), "internal_error", "cancel requires --instance-key")
 			}
 
-			err := withRuntime(cmd.Context(), func(ctx context.Context, _ *config.Config, store *enginestore.Store, _ *engineworkflow.Registry, _ *activity.Registry) error {
+			err := withRuntime(cmd.Context(), func(ctx context.Context, cfg *config.Config, store *enginestore.Store, _ *engineworkflow.Registry, _ *activity.Registry) error {
 				tx, err := store.BeginTx(ctx, pgx.TxOptions{})
 				if err != nil {
 					return writeJSONError(cmd.OutOrStdout(), "internal_error", err.Error())
 				}
 				defer func() { _ = tx.Rollback(ctx) }()
 
-				instance, run, err := loadLatestRunForUpdate(ctx, tx, instanceKey)
+				instance, run, err := loadLatestRunForUpdate(ctx, tx, controlProjectID(cfg), instanceKey)
 				if err != nil {
 					return commandErrorFromStore(cmd.OutOrStdout(), err)
 				}
@@ -505,14 +511,17 @@ func inspectCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "inspect",
-		Short: "Inspect the current state of a dark-launch workflow instance",
+		Short: "Inspect the current state of a workflow instance",
+		Long: `Print the latest run and its history for an instance. The instance is looked
+up in the project set by ENGINE_PROJECT_ID, or in the fixed demo project
+` + darkLaunchProjectID.String() + ` when ENGINE_PROJECT_ID is not set.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if instanceKey == "" {
 				return writeJSONError(cmd.OutOrStdout(), "internal_error", "inspect requires --instance-key")
 			}
 
-			err := withRuntime(cmd.Context(), func(ctx context.Context, _ *config.Config, store *enginestore.Store, _ *engineworkflow.Registry, _ *activity.Registry) error {
-				instance, run, historyRows, err := loadInstanceState(ctx, store, instanceKey)
+			err := withRuntime(cmd.Context(), func(ctx context.Context, cfg *config.Config, store *enginestore.Store, _ *engineworkflow.Registry, _ *activity.Registry) error {
+				instance, run, historyRows, err := loadInstanceState(ctx, store, controlProjectID(cfg), instanceKey)
 				if err != nil {
 					return commandErrorFromStore(cmd.OutOrStdout(), err)
 				}
@@ -623,13 +632,23 @@ func resolveStartDefinitionVersion(definitions *engineworkflow.Registry, definit
 	return definition.Version, true
 }
 
+// controlProjectID is the project signal, cancel, and inspect look instances up
+// in: ENGINE_PROJECT_ID when set, else the demo project.
+func controlProjectID(cfg *config.Config) uuid.UUID {
+	if cfg.Runtime.ProjectIDFilter != nil {
+		return *cfg.Runtime.ProjectIDFilter
+	}
+	return darkLaunchProjectID
+}
+
 func loadInstanceState(
 	ctx context.Context,
 	store *enginestore.Store,
+	projectID uuid.UUID,
 	instanceKey string,
 ) (enginedb.EngineInstance, enginedb.EngineRun, []enginedb.EngineHistory, error) {
 	instance, err := store.GetInstanceByProjectAndKey(ctx, enginedb.GetInstanceByProjectAndKeyParams{
-		ProjectID:   darkLaunchProjectID,
+		ProjectID:   projectID,
 		InstanceKey: instanceKey,
 	})
 	if err != nil {
@@ -661,10 +680,11 @@ func loadLatestRun(
 		GetInstanceByProjectAndKey(context.Context, enginedb.GetInstanceByProjectAndKeyParams) (enginedb.EngineInstance, error)
 		ListRunsByInstance(context.Context, enginedb.ListRunsByInstanceParams) ([]enginedb.EngineRun, error)
 	},
+	projectID uuid.UUID,
 	instanceKey string,
 ) (instance enginedb.EngineInstance, run enginedb.EngineRun, err error) {
 	instance, err = store.GetInstanceByProjectAndKey(ctx, enginedb.GetInstanceByProjectAndKeyParams{
-		ProjectID:   darkLaunchProjectID,
+		ProjectID:   projectID,
 		InstanceKey: instanceKey,
 	})
 	if err != nil {
@@ -693,9 +713,10 @@ func loadLatestRunForUpdate(
 		ListRunsByInstance(context.Context, enginedb.ListRunsByInstanceParams) ([]enginedb.EngineRun, error)
 		GetRunForUpdate(context.Context, uuid.UUID) (enginedb.EngineRun, error)
 	},
+	projectID uuid.UUID,
 	instanceKey string,
 ) (instance enginedb.EngineInstance, run enginedb.EngineRun, err error) {
-	instance, run, err = loadLatestRun(ctx, store, instanceKey)
+	instance, run, err = loadLatestRun(ctx, store, projectID, instanceKey)
 	if err != nil {
 		return instance, run, err
 	}

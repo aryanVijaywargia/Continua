@@ -42,7 +42,7 @@ SELECT (
            FROM engine.inbox AS inbox
            WHERE (sqlc.narg(project_filter)::uuid IS NULL OR inbox.project_id = sqlc.narg(project_filter)::uuid)
              AND inbox.status = 'pending'
-             AND inbox.available_at <= NOW()
+             AND (inbox.kind <> 'timer' OR inbox.available_at <= NOW())
        ) AS inbox_pending,
        COALESCE((SELECT SUM(lag_rows) FROM trace_lag), 0)::bigint AS projector_lag_rows,
        (SELECT COUNT(*) FROM engine_traces WHERE engine_projection_state = 'catching_up') AS runs_catching_up,

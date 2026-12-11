@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { Download, UserRound } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Download } from 'lucide-react';
 import { fetchSessions, isAuthError, type Session } from '../api/client';
 import { AuthErrorBanner } from '../components/AuthErrorBanner';
 import {
@@ -9,18 +9,17 @@ import {
   Chip,
   DataTable,
   FilterBar,
-  PageHeader,
   SearchInput,
   Td,
   Th,
   Tr,
 } from '../components/DebuggerKit';
+import { DateTime } from '../components/ui/DateTime';
+import { PageHeader } from '../components/ui/PageHeader';
 import { PaginationControls } from '../components/PaginationControls';
 import { useSessionsSearchParams } from '../hooks/useSessionsSearchParams';
 import { DEFAULT_PAGE_SIZE, getLastValidOffset } from '../utils/pagination';
 import { buildSessionsQueryString } from '../utils/sessionsSearchParams';
-import { formatExactTime } from '../utils/format';
-import { DerivedTag, HonestyNote } from '../components/DataState';
 import { shortId } from './session/sessionDisplay';
 import { appendProjectToPath } from '../utils/projectSearchParams';
 import { downloadJsonFile } from '../utils/downloadJson';
@@ -155,7 +154,6 @@ function SessionsContent() {
 
   const firstRow = sessions.length > 0 ? filters.offset + 1 : 0;
   const lastRow = filters.offset + sessions.length;
-  const anyUserOnPage = sessions.some((session) => Boolean(session.user_id));
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -172,7 +170,7 @@ function SessionsContent() {
         count={filterCount}
         onClear={clearAll}
         right={
-          <span className="text-[11.5px] tabular-nums text-[var(--c-text-muted)]">
+          <span className="font-mono text-xs tabular-nums text-fg-3">
             {sessionsQuery.isFetching && !sessionsQuery.isPending ? 'refreshing · ' : ''}
             {total === 0
               ? hasFilters
@@ -216,7 +214,7 @@ function SessionsContent() {
             }
           />
         ) : (
-          <div className="border-b border-[var(--c-red-border)] bg-[var(--c-red-faint)] px-6 py-3 text-sm text-[var(--c-red-text)]">
+          <div className="border-b border-err-line bg-err-bg px-5 py-3 text-sm text-err">
             Error loading sessions:{' '}
             {sessionsQuery.error instanceof Error
               ? sessionsQuery.error.message
@@ -229,7 +227,7 @@ function SessionsContent() {
         <div className="app-empty-state">Loading sessions...</div>
       ) : sessions.length === 0 ? (
         <div className="app-empty-state">
-          <h2 className="text-base font-semibold text-[var(--c-text-primary)]">
+          <h2 className="text-base font-semibold text-fg">
             {hasFilters ? 'No matching sessions' : 'No sessions yet'}
           </h2>
           <p className="mt-2">
@@ -241,17 +239,20 @@ function SessionsContent() {
       ) : (
         <>
           <div className="min-h-0 flex-1 overflow-auto">
-            <DataTable>
+            <DataTable className="min-w-0 [&>table]:min-w-[640px]">
               <colgroup>
-                <col />
-                <col className="w-[110px]" />
+                <col className="w-[48%]" />
+                <col className="w-[22%]" />
+                <col className="w-[90px]" />
                 <col className="w-[170px]" />
               </colgroup>
               <thead>
                 <tr>
-                  <Th className="pl-6">Session</Th>
+                  <Th className="pl-5 font-medium">Session</Th>
+                  <Th className="font-medium">User</Th>
                   <Th
                     align="right"
+                    className="font-medium"
                     sortable={!isSearchActive}
                     sortActive={filters.sort_by === 'trace_count'}
                     sortDir={filters.sort_dir}
@@ -261,7 +262,7 @@ function SessionsContent() {
                   </Th>
                   <Th
                     align="right"
-                    className="pr-6"
+                    className="pr-5 font-medium"
                     sortable={!isSearchActive}
                     sortActive={filters.sort_by === 'created_at'}
                     sortDir={filters.sort_dir}
@@ -285,20 +286,8 @@ function SessionsContent() {
                 ))}
               </tbody>
             </DataTable>
-            <div className="flex flex-col gap-1.5 px-6 py-3">
-              {anyUserOnPage ? null : (
-                <HonestyNote kind="not-captured">
-                  No session on this page recorded a user, so there is no user column. Where a user
-                  exists it appears as a chip beside the name.
-                </HonestyNote>
-              )}
-              <HonestyNote kind="recorded">
-                Created times are exact local times. The sessions list does not return durations —
-                open a session to see its derived duration.
-              </HonestyNote>
-            </div>
           </div>
-          <div className="border-t border-[var(--c-border)] px-6 py-2">
+          <div className="border-t border-line px-5 py-2">
             <PaginationControls
               offset={filters.offset}
               pageSize={filters.limit ?? DEFAULT_PAGE_SIZE}
@@ -326,42 +315,41 @@ function SessionRow({
   returnTo: string;
   session: Session;
 }) {
+  const navigate = useNavigate();
   const sessionPath = appendProjectToPath(`/sessions/${session.id}`, projectId);
   const recordedName = session.name?.trim();
 
   return (
-    <Tr className="hover:bg-[var(--c-row-hover-bg)]">
-      <Td className="h-[52px] pl-6">
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <Link
-              to={sessionPath}
-              state={{ returnTo }}
-              className={`min-w-0 truncate text-[13px] font-medium text-[var(--c-text-primary)] hover:text-[var(--c-accent-text)] ${
-                recordedName ? '' : 'font-mono'
-              }`}
-            >
-              {recordedName || session.external_id}
-            </Link>
-            {recordedName ? null : (
-              <DerivedTag
-                label="no name · external ID"
-                title="No name was recorded for this session, so it shows its external session ID."
-              />
-            )}
-            {session.user_id ? (
-              <button
-                type="button"
-                title={`Show sessions for user ${session.user_id}`}
-                aria-label={`Filter by user ${session.user_id}`}
-                onClick={() => onFilterUser(session.user_id!)}
-                className="shrink-0 rounded focus:outline-none focus:ring-2 focus:ring-[var(--c-accent-faint)]"
-              >
-                <Chip icon={UserRound}>{session.user_id}</Chip>
-              </button>
-            ) : null}
-          </div>
-          <div className="flex min-w-0 items-center gap-2 font-mono text-[11px] text-[var(--c-text-muted)]">
+    <Tr
+      className="cursor-pointer hover:bg-hover"
+      onClick={(event) => {
+        // Links and buttons handle their own clicks; a modified click or a
+        // text selection (copying an ID) is not a request to open the row.
+        if (
+          (event.target as Element).closest('a, button') ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey ||
+          window.getSelection()?.toString()
+        ) {
+          return;
+        }
+        navigate(sessionPath, { state: { returnTo } });
+      }}
+    >
+      <Td className="h-[50px] pl-5">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <Link
+            to={sessionPath}
+            state={{ returnTo }}
+            className={`min-w-0 truncate text-fg hover:underline ${
+              recordedName ? 'text-[13px] font-medium' : 'font-mono text-xs'
+            }`}
+          >
+            {recordedName || session.external_id}
+          </Link>
+          <div className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-fg-3">
             <span title={session.id}>{shortId(session.id)}</span>
             {recordedName ? (
               <>
@@ -372,11 +360,26 @@ function SessionRow({
           </div>
         </div>
       </Td>
-      <Td align="right" mono>
+      <Td className="font-mono text-xs">
+        {session.user_id ? (
+          <button
+            type="button"
+            title={`Show sessions for user ${session.user_id}`}
+            aria-label={`Filter by user ${session.user_id}`}
+            onClick={() => onFilterUser(session.user_id!)}
+            className="max-w-full truncate rounded-[3px] text-fg-2 hover:text-accent hover:underline"
+          >
+            {session.user_id}
+          </button>
+        ) : (
+          <span className="text-fg-3">—</span>
+        )}
+      </Td>
+      <Td align="right" mono className="text-xs">
         {session.trace_count ?? '—'}
       </Td>
-      <Td align="right" className="pr-6 font-mono text-[12px] text-[var(--c-text-secondary)]">
-        <span title={session.created_at}>{formatExactTime(session.created_at)}</span>
+      <Td align="right" className="pr-5 font-mono text-xs text-fg-2">
+        <DateTime value={session.created_at} />
       </Td>
     </Tr>
   );

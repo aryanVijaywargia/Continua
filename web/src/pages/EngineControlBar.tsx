@@ -33,6 +33,19 @@ interface FeedbackState {
   message: string;
 }
 
+type ConfirmableAction = 'cancel' | 'terminate' | 'purge';
+
+export interface EngineRunControlsApi {
+  busy: boolean;
+  pendingAction: EngineAction | null;
+  enabled: Record<EngineAction, boolean>;
+  openSignal: () => void;
+  confirm: (action: ConfirmableAction) => void;
+  suspend: () => void;
+  resume: () => void;
+  repair: () => void;
+}
+
 interface EngineControlBarProps {
   engine: EngineRunSummary;
   traceId: string;
@@ -64,19 +77,80 @@ const ACTION_LABELS: Record<EngineAction, string> = {
   repair: 'Repair',
 };
 
+/** Every engine action for the run, laid out for the trace detail page. */
 export function EngineControlBar({
   engine,
   traceId,
 }: EngineControlBarProps) {
+  return (
+    <section className="rounded-[3px] border border-line bg-panel p-4 sm:p-5">
+      <EngineRunControls runId={engine.run_id} status={engine.status} traceId={traceId}>
+        {(controls) => (
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+            <div>
+              <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-fg-3">
+                Engine controls
+              </div>
+              <h2 className="mt-1.5 font-condensed text-lg font-semibold text-fg">
+                Drive the engine run from the debugger
+              </h2>
+              <p className="mt-1.5 text-sm leading-6 text-fg-2">
+                Send signals, request state transitions, repair projections, or
+                purge retained engine data from the current trace.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2 xl:justify-end">
+              <ActionButton action="signal" controls={controls} onClick={controls.openSignal} />
+              <ActionButton
+                action="cancel"
+                controls={controls}
+                onClick={() => controls.confirm('cancel')}
+              />
+              <ActionButton action="suspend" controls={controls} onClick={controls.suspend} />
+              <ActionButton action="resume" controls={controls} onClick={controls.resume} />
+              <ActionButton
+                action="terminate"
+                controls={controls}
+                onClick={() => controls.confirm('terminate')}
+              />
+              <ActionButton
+                action="purge"
+                controls={controls}
+                onClick={() => controls.confirm('purge')}
+              />
+              <ActionButton action="repair" controls={controls} onClick={controls.repair} />
+            </div>
+          </div>
+        )}
+      </EngineRunControls>
+    </section>
+  );
+}
+
+/**
+ * The engine run actions with their dialogs and result feedback.
+ * `children` lays out the buttons; the busy line, feedback, and dialogs
+ * render after them.
+ */
+export function EngineRunControls({
+  children,
+  runId,
+  status,
+  traceId,
+}: {
+  children: (controls: EngineRunControlsApi) => ReactNode;
+  runId: string;
+  status: EngineRunStatus;
+  traceId: string;
+}) {
   const queryClient = useQueryClient();
   const [pendingAction, setPendingAction] = useState<EngineAction | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [isSignalModalOpen, setIsSignalModalOpen] = useState(false);
   const [signalName, setSignalName] = useState('');
   const [signalPayload, setSignalPayload] = useState('');
-  const [confirmAction, setConfirmAction] = useState<
-    'cancel' | 'terminate' | 'purge' | null
-  >(null);
+  const [confirmAction, setConfirmAction] = useState<ConfirmableAction | null>(null);
   const [purgeMode, setPurgeMode] =
     useState<EnginePurgeMode>('projection_only');
 
@@ -101,16 +175,16 @@ export function EngineControlBar({
   }, [signalPayloadTrimmed]);
 
   const isBusy = pendingAction !== null;
-  const signalEnabled = NON_TERMINAL_ENGINE_STATUSES.has(engine.status);
-  const cancelEnabled = NON_TERMINAL_ENGINE_STATUSES.has(engine.status);
-  const suspendEnabled =
-    engine.status === 'QUEUED' ||
-    engine.status === 'RUNNING' ||
-    engine.status === 'WAITING';
-  const resumeEnabled =
-    engine.status === 'SUSPENDED' || engine.status === 'QUARANTINED';
-  const terminateEnabled = NON_TERMINAL_ENGINE_STATUSES.has(engine.status);
-  const purgeEnabled = PURGEABLE_ENGINE_STATUSES.has(engine.status);
+  const nonTerminal = NON_TERMINAL_ENGINE_STATUSES.has(status);
+  const enabled: Record<EngineAction, boolean> = {
+    signal: nonTerminal,
+    cancel: nonTerminal,
+    suspend: status === 'QUEUED' || status === 'RUNNING' || status === 'WAITING',
+    resume: status === 'SUSPENDED' || status === 'QUARANTINED',
+    terminate: nonTerminal,
+    purge: PURGEABLE_ENGINE_STATUSES.has(status),
+    repair: true,
+  };
   const signalSubmitDisabled =
     isBusy || !signalNameTrimmed || parsedSignalPayload.error !== null;
 
@@ -120,9 +194,13 @@ export function EngineControlBar({
       queryClient.invalidateQueries({ queryKey: ['timeline', traceId] }),
       queryClient.invalidateQueries({ queryKey: ['spans', traceId] }),
       queryClient.invalidateQueries({
-        queryKey: ['enginePendingWork', engine.run_id],
+        queryKey: ['enginePendingWork', runId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ['engineRunHistory', runId],
       }),
       queryClient.invalidateQueries({ queryKey: ['traces'] }),
+      queryClient.invalidateQueries({ queryKey: ['engine-runs'] }),
     ]);
   }
 
@@ -130,7 +208,7 @@ export function EngineControlBar({
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['trace', traceId] }),
       queryClient.invalidateQueries({
-        queryKey: ['enginePendingWork', engine.run_id],
+        queryKey: ['enginePendingWork', runId],
       }),
     ]);
   }
@@ -166,7 +244,7 @@ export function EngineControlBar({
     }
 
     await runAction('signal', async () => {
-      const response = await signalEngineRun(engine.run_id, {
+      const response = await signalEngineRun(runId, {
         signal_name: signalNameTrimmed,
         payload: parsedSignalPayload.value,
       });
@@ -197,7 +275,7 @@ export function EngineControlBar({
 
     if (confirmAction === 'cancel') {
       await runAction('cancel', async () => {
-        const response = await cancelEngineRun(engine.run_id);
+        const response = await cancelEngineRun(runId);
         setConfirmAction(null);
 
         return response.accepted
@@ -219,7 +297,7 @@ export function EngineControlBar({
 
     if (confirmAction === 'terminate') {
       await runAction('terminate', async () => {
-        await terminateEngineRun(engine.run_id);
+        await terminateEngineRun(runId);
         setConfirmAction(null);
 
         return {
@@ -232,7 +310,7 @@ export function EngineControlBar({
     }
 
     await runAction('purge', async () => {
-      const response = await purgeEngineRun(engine.run_id, purgeMode);
+      const response = await purgeEngineRun(runId, purgeMode);
       setConfirmAction(null);
       setPurgeMode('projection_only');
 
@@ -258,14 +336,14 @@ export function EngineControlBar({
 
   async function handleRepair() {
     await runAction('repair', async () => {
-      const response = await repairEngineRun(engine.run_id);
+      const response = await repairEngineRun(runId);
       return repairFeedbackForReason(response.reason);
     });
   }
 
   async function handleSuspend() {
     await runAction('suspend', async () => {
-      await suspendEngineRun(engine.run_id);
+      await suspendEngineRun(runId);
       return {
         tone: 'success',
         title: 'Run suspended',
@@ -276,7 +354,7 @@ export function EngineControlBar({
 
   async function handleResume() {
     await runAction('resume', async () => {
-      await resumeEngineRun(engine.run_id);
+      await resumeEngineRun(runId);
       return {
         tone: 'success',
         title: 'Run resumed',
@@ -286,67 +364,20 @@ export function EngineControlBar({
   }
 
   return (
-    <section className="app-surface p-4 sm:p-5">
-      <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
-        <div>
-          <div className="app-overline">Engine controls</div>
-          <h2 className="mt-2 text-xl font-black tight-headline text-[var(--continua-text-primary)]">
-            Drive the engine run from the debugger
-          </h2>
-          <p className="mt-2 text-sm leading-6 text-[var(--continua-text-secondary)]">
-            Send signals, request state transitions, repair projections, or
-            purge retained engine data from the current trace.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap gap-2 xl:justify-end">
-          <ActionButton
-            action="signal"
-            disabled={!signalEnabled || isBusy}
-            isPending={pendingAction === 'signal'}
-            onClick={() => setIsSignalModalOpen(true)}
-          />
-          <ActionButton
-            action="cancel"
-            disabled={!cancelEnabled || isBusy}
-            isPending={pendingAction === 'cancel'}
-            onClick={() => setConfirmAction('cancel')}
-          />
-          <ActionButton
-            action="suspend"
-            disabled={!suspendEnabled || isBusy}
-            isPending={pendingAction === 'suspend'}
-            onClick={() => void handleSuspend()}
-          />
-          <ActionButton
-            action="resume"
-            disabled={!resumeEnabled || isBusy}
-            isPending={pendingAction === 'resume'}
-            onClick={() => void handleResume()}
-          />
-          <ActionButton
-            action="terminate"
-            disabled={!terminateEnabled || isBusy}
-            isPending={pendingAction === 'terminate'}
-            onClick={() => setConfirmAction('terminate')}
-          />
-          <ActionButton
-            action="purge"
-            disabled={!purgeEnabled || isBusy}
-            isPending={pendingAction === 'purge'}
-            onClick={() => setConfirmAction('purge')}
-          />
-          <ActionButton
-            action="repair"
-            disabled={isBusy}
-            isPending={pendingAction === 'repair'}
-            onClick={() => void handleRepair()}
-          />
-        </div>
-      </div>
+    <>
+      {children({
+        busy: isBusy,
+        pendingAction,
+        enabled,
+        openSignal: () => setIsSignalModalOpen(true),
+        confirm: setConfirmAction,
+        suspend: () => void handleSuspend(),
+        resume: () => void handleResume(),
+        repair: () => void handleRepair(),
+      })}
 
       {isBusy ? (
-        <div className="mt-4 rounded-full border border-[var(--continua-border-soft)] bg-[var(--continua-surface-muted)] px-3 py-2 text-sm text-[var(--continua-text-secondary)]">
+        <div className="mt-3 rounded-[3px] border border-line bg-code px-3 py-2 text-xs text-fg-2">
           Submitting {pendingAction ? ACTION_LABELS[pendingAction].toLowerCase() : 'request'}...
         </div>
       ) : null}
@@ -369,7 +400,7 @@ export function EngineControlBar({
             <div>
               <label
                 htmlFor="engine-signal-name"
-                className="mb-1 block text-sm font-medium text-[var(--continua-text-secondary)]"
+                className="mb-1 block text-sm font-medium text-fg-2"
               >
                 Signal name
               </label>
@@ -382,7 +413,7 @@ export function EngineControlBar({
                 className="app-input"
               />
               {!signalNameTrimmed ? (
-                <p className="mt-1 text-xs text-[var(--continua-error)]">
+                <p className="mt-1 text-xs text-err">
                   Signal name is required.
                 </p>
               ) : null}
@@ -391,7 +422,7 @@ export function EngineControlBar({
             <div>
               <label
                 htmlFor="engine-signal-payload"
-                className="mb-1 block text-sm font-medium text-[var(--continua-text-secondary)]"
+                className="mb-1 block text-sm font-medium text-fg-2"
               >
                 Payload (JSON)
               </label>
@@ -401,14 +432,14 @@ export function EngineControlBar({
                 value={signalPayload}
                 onChange={(event) => setSignalPayload(event.target.value)}
                 placeholder='{"approved": true}'
-                className="app-input resize-y"
+                className="app-input resize-y font-mono"
               />
               {parsedSignalPayload.error ? (
-                <p className="mt-1 text-xs text-[var(--continua-error)]">
+                <p className="mt-1 text-xs text-err">
                   {parsedSignalPayload.error}
                 </p>
               ) : (
-                <p className="mt-1 text-xs text-[var(--continua-text-muted)]">
+                <p className="mt-1 text-xs text-fg-3">
                   Leave blank to send the signal without a payload.
                 </p>
               )}
@@ -450,11 +481,11 @@ export function EngineControlBar({
           <div className="space-y-4">
             {confirmAction === 'purge' ? (
               <fieldset>
-                <legend className="text-sm font-medium text-[var(--continua-text-secondary)]">
+                <legend className="text-sm font-medium text-fg-2">
                   Purge mode
                 </legend>
                 <div className="mt-3 space-y-3">
-                  <label className="flex items-start gap-3 rounded-[1rem] border border-[var(--continua-border-soft)] bg-[var(--continua-surface-muted)] p-3">
+                  <label className="flex items-start gap-3 rounded-[3px] border border-line bg-code p-3">
                     <input
                       type="radio"
                       name="purge-mode"
@@ -464,16 +495,16 @@ export function EngineControlBar({
                       disabled={isBusy}
                     />
                     <span>
-                      <span className="block text-sm font-semibold text-[var(--continua-text-primary)]">
+                      <span className="block text-sm font-semibold text-fg">
                         Projection only
                       </span>
-                      <span className="mt-1 block text-sm text-[var(--continua-text-secondary)]">
+                      <span className="mt-1 block text-sm text-fg-2">
                         Remove derived projection state and keep retained engine
                         history.
                       </span>
                     </span>
                   </label>
-                  <label className="flex items-start gap-3 rounded-[1rem] border border-amber-300/50 bg-amber-100/60 p-3 text-amber-950 dark:border-amber-300/20 dark:bg-amber-400/10 dark:text-amber-100">
+                  <label className="flex items-start gap-3 rounded-[3px] border border-warn-line bg-warn-bg p-3 text-warn">
                     <input
                       type="radio"
                       name="purge-mode"
@@ -486,7 +517,7 @@ export function EngineControlBar({
                       <span className="block text-sm font-semibold">
                         Full purge
                       </span>
-                      <span className="mt-1 block text-sm opacity-90">
+                      <span className="mt-1 block text-sm">
                         Permanently delete retained engine history. This cannot
                         be recovered.
                       </span>
@@ -522,54 +553,50 @@ export function EngineControlBar({
           </div>
         </ModalShell>
       ) : null}
-    </section>
+    </>
   );
 }
 
 function ActionButton({
   action,
-  disabled,
-  isPending,
+  controls,
   onClick,
 }: {
   action: EngineAction;
-  disabled: boolean;
-  isPending: boolean;
+  controls: EngineRunControlsApi;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      disabled={disabled}
+      disabled={!controls.enabled[action] || controls.busy}
       className="app-button-secondary disabled:cursor-not-allowed disabled:opacity-60"
     >
-      {isPending ? 'Submitting...' : ACTION_LABELS[action]}
+      {controls.pendingAction === action ? 'Submitting...' : ACTION_LABELS[action]}
     </button>
   );
 }
+
+const FEEDBACK_TONE_CLASSES: Record<FeedbackTone, string> = {
+  success: 'border-line-strong text-ok',
+  info: 'border-line-strong text-fg',
+  warning: 'border-warn-line bg-warn-bg text-warn',
+  error: 'border-err-line bg-err-bg text-err',
+};
 
 function EngineControlFeedback({
   feedback,
 }: {
   feedback: FeedbackState;
 }) {
-  const toneClasses =
-    feedback.tone === 'success'
-      ? 'border-emerald-300/50 bg-emerald-100/70 text-emerald-950 dark:border-emerald-300/20 dark:bg-emerald-400/10 dark:text-emerald-100'
-      : feedback.tone === 'warning'
-        ? 'border-amber-300/50 bg-amber-100/70 text-amber-950 dark:border-amber-300/20 dark:bg-amber-400/10 dark:text-amber-100'
-        : feedback.tone === 'info'
-          ? 'border-sky-300/50 bg-sky-100/70 text-sky-950 dark:border-sky-300/20 dark:bg-sky-400/10 dark:text-sky-100'
-          : 'border-red-300/50 bg-red-100/70 text-red-950 dark:border-red-300/20 dark:bg-red-400/10 dark:text-red-100';
-
   return (
     <div
       role={feedback.tone === 'error' ? 'alert' : 'status'}
-      className={`mt-4 rounded-[1rem] border px-4 py-3 text-sm ${toneClasses}`}
+      className={`mt-3 rounded-[3px] border px-3 py-2 text-sm ${FEEDBACK_TONE_CLASSES[feedback.tone]}`}
     >
-      <p className="font-semibold">{feedback.title}</p>
-      <p className="mt-1">{feedback.message}</p>
+      <p className="font-medium">{feedback.title}</p>
+      <p className="mt-0.5 text-xs">{feedback.message}</p>
     </div>
   );
 }
@@ -586,7 +613,7 @@ function ModalShell({
   children: ReactNode;
 }) {
   return (
-    <div className="app-overlay-enter fixed inset-0 z-50 flex items-center justify-center bg-[#111318]/45 px-4 backdrop-blur-sm">
+    <div className="app-overlay-enter fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4">
       <button
         type="button"
         aria-label={`Close ${title.toLowerCase()} dialog`}
@@ -597,14 +624,16 @@ function ModalShell({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative z-10 w-full max-w-xl rounded-[1rem] border border-[var(--continua-border-strong)] bg-[var(--continua-surface)] p-5 shadow-[var(--continua-shadow-soft)]"
+        className="relative z-10 w-full max-w-xl rounded-[3px] border border-line-strong bg-panel p-5 shadow-xl"
       >
         <div className="mb-4">
-          <div className="app-overline">Engine action</div>
-          <h3 className="mt-2 text-xl font-black tight-headline text-[var(--continua-text-primary)]">
+          <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-fg-3">
+            Engine action
+          </div>
+          <h3 className="mt-1.5 font-condensed text-lg font-semibold text-fg">
             {title}
           </h3>
-          <p className="mt-2 text-sm leading-6 text-[var(--continua-text-secondary)]">
+          <p className="mt-1.5 text-sm leading-6 text-fg-2">
             {description}
           </p>
         </div>
@@ -651,7 +680,7 @@ function repairFeedbackForReason(reason: EngineRepairReason): FeedbackState {
   }
 }
 
-function confirmDialogTitle(action: 'cancel' | 'terminate' | 'purge'): string {
+function confirmDialogTitle(action: ConfirmableAction): string {
   switch (action) {
     case 'cancel':
       return 'Cancel run';
@@ -662,9 +691,7 @@ function confirmDialogTitle(action: 'cancel' | 'terminate' | 'purge'): string {
   }
 }
 
-function confirmDialogDescription(
-  action: 'cancel' | 'terminate' | 'purge'
-): string {
+function confirmDialogDescription(action: ConfirmableAction): string {
   switch (action) {
     case 'cancel':
       return 'Confirm before requesting cancellation for this engine run.';
@@ -675,9 +702,7 @@ function confirmDialogDescription(
   }
 }
 
-function confirmDialogConfirmLabel(
-  action: 'cancel' | 'terminate' | 'purge'
-): string {
+function confirmDialogConfirmLabel(action: ConfirmableAction): string {
   switch (action) {
     case 'cancel':
       return 'Confirm cancel';
