@@ -6,12 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strings"
-
-	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
 )
 
 // HealthResponse is the response for the health check endpoint.
@@ -32,11 +28,8 @@ func (s *Server) HealthCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Ingest implements the batch ingestion endpoint.
-// Per spec:
-// - sync=true: process immediately, return 200 with result
-// - sync=false or not provided: return 202 "accepted" (async mode)
-func (s *Server) Ingest(w http.ResponseWriter, r *http.Request, params IngestParams) {
+// Ingest stores a batch and answers once it is committed.
+func (s *Server) Ingest(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength > MaxBodySize {
 		write413Error(w, "batch exceeds 5MB limit")
 		return
@@ -70,30 +63,6 @@ func (s *Server) Ingest(w http.ResponseWriter, r *http.Request, params IngestPar
 	}
 
 	svcReq := convertToServiceRequest(req)
-
-	isSync := params.Sync != nil && *params.Sync
-	asyncVersion := strings.TrimSpace(r.Header.Get("X-Continua-Async-Version"))
-	if asyncVersion != "" && asyncVersion != "2" {
-		writeError(w, http.StatusBadRequest, "unsupported_async_version", "Unsupported X-Continua-Async-Version header")
-		return
-	}
-
-	if !isSync && (asyncVersion == "2" || s.ingestService.TrueAsyncDefault()) {
-		result, err := s.ingestService.AcceptAsync(r.Context(), projectID, &svcReq, body)
-		if err != nil {
-			if ingest.IsValidationError(err) {
-				writeError(w, http.StatusBadRequest, "validation_error", err.Error())
-				return
-			}
-			slog.Error("ingest true async acceptance failed", "err", err)
-			writeError(w, http.StatusInternalServerError, "internal_error", "An internal error occurred")
-			return
-		}
-
-		writeJSON(w, http.StatusAccepted, apiIngestResponse(result, false))
-		return
-	}
-
 	result, err := s.ingestService.Ingest(r.Context(), projectID, &svcReq)
 	if err != nil {
 		if ingest.IsValidationError(err) {
@@ -105,47 +74,12 @@ func (s *Server) Ingest(w http.ResponseWriter, r *http.Request, params IngestPar
 				"The batch conflicted with concurrent writes and was not stored; retry it")
 			return
 		}
-		slog.Error("ingest inline mode failed", "err", err)
+		slog.Error("ingest failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "An internal error occurred")
 		return
 	}
 
-	if !isSync {
-		resp := apiIngestResponse(result, false)
-		if resp.Status != IngestResponseStatusDuplicate {
-			resp.Status = IngestResponseStatusAccepted
-			resp.TraceCount = nil
-			resp.SpanCount = nil
-			resp.EventCount = nil
-			resp.AcceptedCount = nil
-			resp.RejectedCount = nil
-			resp.Errors = nil
-		}
-		writeJSON(w, http.StatusAccepted, resp)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, apiIngestResponse(result, true))
-}
-
-// GetBatchStatus returns the processing status for a previously accepted batch.
-func (s *Server) GetBatchStatus(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
-	projectID, ok := requestProjectID(w, r)
-	if !ok {
-		return
-	}
-
-	status, err := s.ingestService.GetBatchStatus(r.Context(), projectID, id)
-	if err != nil {
-		if store.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "not_found", "Batch not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to get batch status")
-		return
-	}
-
-	writeJSON(w, http.StatusOK, apiBatchStatus(status))
+	writeJSON(w, http.StatusOK, apiIngestResponse(result))
 }
 
 // convertToServiceRequest converts API types to service types.

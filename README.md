@@ -71,7 +71,7 @@ To listen on another address, set `HOST` and `CONTINUA_AUTH_TOKEN`. The server r
 
 Agent failures are rarely a single log line. The useful context is usually spread across model calls, tool calls, retries, state changes, branch decisions, and session-level attempts. Continua gives that context a durable home and a debugger built for investigation, not just dashboards.
 
-It's most useful when you need to answer: what failed first, what changed during the run, why a particular branch was taken, how two attempts differed, and whether an ingest batch has been processed yet.
+It's most useful when you need to answer: what failed first, what changed during the run, why a particular branch was taken, and how two attempts differed.
 
 ## Features
 
@@ -80,12 +80,12 @@ It's most useful when you need to answer: what failed first, what changed during
 - **Durable execution engine (preview)**: run Go-defined agent workflows that survive restarts and crashes: event-sourced history + replay, activities with retries/backoff, timers, signals, child workflows, cancellation, and continue-as-new. Driven by the `continua-engine` worker runtime and projected into the debugger. See [Roadmap](./docs-site/roadmap.mdx) for preview scope.
 - **Trace debugger**: span tree, execution waterfall, selected spans, payload inspection, breadcrumbs, truncation banners, and merged timeline events.
 - **Session workflows**: browse sessions, open session detail, read the experimental narrative summary, and compare baseline vs. candidate traces from the same workflow.
-- **Durable ingest path**: per-project ingest selected by the `X-Continua-Project` header, idempotent batches via `batch_key`, sync ingest, opt-in async ingest (`X-Continua-Async-Version: 2`), and batch polling.
-- **Background processing**: River workers handle async ingest and payload cleanup. Trace totals are written in the ingest transaction.
+- **Durable ingest path**: per-project ingest selected by the `X-Continua-Project` header, idempotent batches via `batch_key`, and synchronous writes: data is readable as soon as `POST /v1/ingest` answers.
+- **Background processing**: River runs the engine retention job when engine retention is configured. Trace totals are written in the ingest transaction.
 - **Embedded operator console**: the Vite React app is built into `internal/web/static/` and served by the Go binary. Includes a `⌘K` command palette, dark/light/system theming, and URL-driven filter state.
 - **Projects and auth**: projects are created on first use by name (`X-Continua-Project`) or through `POST /api/projects`, with list, rename and delete endpoints. On a loopback bind the server needs no credential; on any other bind it requires one bearer token from `CONTINUA_AUTH_TOKEN` (see [projects & auth](./docs-site/concepts/projects-and-auth.mdx)).
 - **Engine runs console**: `/engine/runs` lists durable engine runs, surfaces pending activity and inbox work, and exposes signal / suspend / resume / cancel / terminate against the engine control endpoints (preview).
-- **Python SDK**: `trace`, `span`, `session`, `event`, batching, retries, and async polling live under `sdks/python`. SDK also exports engine-control helpers for the preview engine surface; see [Roadmap](./docs-site/roadmap.mdx) before relying on them in production.
+- **Python SDK**: `trace`, `span`, `session`, `event`, batching, and retries live under `sdks/python`. SDK also exports engine-control helpers for the preview engine surface; see [Roadmap](./docs-site/roadmap.mdx) before relying on them in production.
 - **Typed events**: Continua emits 11 event kinds (`log`, `error`, `exception`, `message`, `metric`, `custom`, `state_change`, `decision`, `effect`, `wait`, `snapshot_marker`); see the [events concept guide](./docs-site/concepts/events.mdx).
 
 ![Implemented event types](./assets/diagrams/event-types.svg)
@@ -99,16 +99,14 @@ flowchart LR
   client["Python SDK or custom client"]
   ingest["REST ingest"]
   postgres[("Postgres")]
-  jobs["River background jobs"]
   readapi["REST read APIs"]
   ui["Embedded React debugger"]
 
   client --> ingest --> postgres
-  postgres --> jobs --> postgres
   postgres --> readapi --> ui
 ```
 
-A request hits the ingest API, gets validated and batched (sync or async), and lands in Postgres. Each ingest transaction also writes the trace totals. River workers process async batches and run cleanup. The debugger reads everything back through REST and polls `GET /api/traces/{id}/events` for live trace detail. There is no live WebSocket runtime in the current checkout.
+A request hits the ingest API, gets validated, and lands in Postgres in one transaction before the API answers. Each ingest transaction also writes the trace totals. The debugger reads everything back through REST and polls `GET /api/traces/{id}/events` for live trace detail. There is no live WebSocket runtime in the current checkout.
 
 Alongside the platform server, the **`continua-engine` worker runtime** executes durable workflows: it claims runs, drives activities / timers / signals, and replays event-sourced history to recover across restarts, then projects run state back into the same Postgres so the debugger's engine-runs console can read it. Workflow execution is preview: Go-defined workflows, driven through the always-on `/v1/engine/*` control plane. See the [engine concept guide](./docs-site/concepts/engine-foundation.mdx).
 
@@ -148,8 +146,8 @@ def run() -> None:
 run()
 ```
 
-> [!IMPORTANT]
-> True async ingest is not read-after-write. If your code reads ingested data immediately after writing it, use `ingest_mode="sync"` or call `client.wait_for_batch(batch_id)` before reading.
+> [!NOTE]
+> The server stores each batch before it answers, so data from a finished `flush()` can be read back at once.
 
 See [`sdks/python/README.md`](./sdks/python/README.md) for SDK-specific usage and development commands.
 
@@ -182,7 +180,7 @@ The full documentation site lives under [`docs-site/`](./docs-site/) (Mintlify) 
 - **Guides**: quickstart, [instrument your app](./docs-site/guides/instrument-your-app.mdx), [installation](./docs-site/guides/installation.mdx), [self-hosting](./docs-site/guides/self-hosting.mdx), [managing projects](./docs-site/guides/managing-projects.mdx), [run your own workflows](./docs-site/guides/run-your-own-workflows.mdx), and failure-debugging workflows.
 - **Concepts**: [architecture overview](./docs-site/concepts/overview.mdx), [data model](./docs-site/concepts/data-model.mdx), [traces / spans / sessions](./docs-site/concepts/traces-spans-sessions.mdx), [events](./docs-site/concepts/events.mdx), [ingest lifecycle](./docs-site/concepts/ingest-lifecycle.mdx), [cost & tokens](./docs-site/concepts/cost-and-tokens.mdx), [projects & auth](./docs-site/concepts/projects-and-auth.mdx), [engine foundation](./docs-site/concepts/engine-foundation.mdx).
 - **Debugger**: [tour of the UI](./docs-site/debugger/overview.mdx) plus per-page references for traces, trace detail, sessions, session compare, engine runs, command palette, and settings.
-- **Python SDK**: [overview](./docs-site/sdk/python/overview.mdx), tracing, sessions, span events, batching & ingest modes, exceptions.
+- **Python SDK**: [overview](./docs-site/sdk/python/overview.mdx), tracing, sessions, span events, batching & ingest, exceptions.
 - **API Reference**: [auth & headers](./docs-site/api-reference/auth-and-headers.mdx) intro plus the auto-rendered OpenAPI playground.
 - **Roadmap**: [shippable, preview, stubbed, and planned status](./docs-site/roadmap.mdx).
 

@@ -811,24 +811,24 @@ class TimelineResponse(BaseModel):
 
 class Status8(Enum):
     """
-    Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
+    `ok` when this request stored the batch. `duplicate` when a batch with the same
+    `batch_key` is already stored; this request stored nothing.
+
     """
 
     ok = "ok"
-    accepted = "accepted"
     duplicate = "duplicate"
-    failed = "failed"
 
 
 class IngestResponse(BaseModel):
     status: Status8 = Field(
         ...,
-        description='Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.',
+        description="`ok` when this request stored the batch. `duplicate` when a batch with the same\n`batch_key` is already stored; this request stored nothing.\n",
     )
     batch_key: str
     batch_id: UUID | None = Field(
         None,
-        description="Stable batch identifier returned for sync responses, true-async acceptance,\nand duplicates. It may be omitted for the legacy Stage A fake-async path.\n",
+        description="The stored batch. A duplicate returns the batch that first used the key.",
     )
     trace_count: int | None = None
     span_count: int | None = None
@@ -839,30 +839,6 @@ class IngestResponse(BaseModel):
         description="Always 0. A batch is stored or rejected as a whole, and a rejected batch fails the request with `400`.",
     )
     errors: list[str] | None = None
-
-
-class Status9(Enum):
-    accepted = "accepted"
-    processing = "processing"
-    completed = "completed"
-    failed = "failed"
-
-
-class BatchStatusResponse(BaseModel):
-    batch_id: UUID
-    batch_key: str
-    status: Status9
-    attempt_count: int
-    server_received_at: AwareDatetime
-    processing_started_at: AwareDatetime | None = None
-    processing_completed_at: AwareDatetime | None = None
-    trace_count: int | None = None
-    span_count: int | None = None
-    event_count: int | None = None
-    accepted_count: int | None = None
-    rejected_count: int | None = None
-    last_error_code: str | None = None
-    last_error_message: str | None = None
 
 
 class EngineTraceInfo(BaseModel):

@@ -281,7 +281,7 @@ func ingest(ctx context.Context, baseURL string) (time.Duration, error) {
 }
 
 func post(ctx context.Context, baseURL string, body []byte) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/ingest?sync=true", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/ingest", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

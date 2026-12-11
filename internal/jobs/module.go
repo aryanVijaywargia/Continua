@@ -1,4 +1,4 @@
-// Package jobs provides async job processing via River queue.
+// Package jobs runs the engine retention job on River.
 package jobs
 
 import (
@@ -14,7 +14,6 @@ import (
 
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/enginecontrol"
-	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/jobargs"
 	"github.com/continua-ai/continua/internal/store"
 )
@@ -25,8 +24,12 @@ var Module = fx.Module("jobs",
 	fx.Invoke(startWorker),
 )
 
-// startWorker starts the River worker when the application starts.
-func startWorker(lc fx.Lifecycle, client *river.Client[pgx.Tx]) {
+// startWorker starts River when engine retention is configured. Without it River has
+// no job to run, and a River client with no worker cannot start.
+func startWorker(lc fx.Lifecycle, cfg *config.Config, client *river.Client[pgx.Tx]) {
+	if !cfg.Engine.RetentionEnabled() {
+		return
+	}
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
 			// Use a non-deadline context for the long-lived worker runtime.
@@ -40,39 +43,18 @@ func startWorker(lc fx.Lifecycle, client *river.Client[pgx.Tx]) {
 	})
 }
 
-// NewClient creates a new River client with the ingest and cleanup workers registered.
+// NewClient creates a River client that runs the engine retention job when engine
+// retention is configured.
 func NewClient(
 	pool *pgxpool.Pool,
 	s *store.Store,
-	processor *ingest.Processor,
 	sharedControl *enginecontrol.Service,
 	cfg *config.Config,
 ) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 
-	ingestWorker := &IngestBatchWorker{store: s, processor: processor}
-	cleanupWorker := &CleanupWorker{
-		store:            s,
-		payloadRetention: failedPayloadRetention(cfg),
-	}
-	river.AddWorker(workers, ingestWorker)
-	river.AddWorker(workers, cleanupWorker)
-
 	retentionPeriod := 7 * 24 * time.Hour
-	periodicJobs := []*river.PeriodicJob{
-		river.NewPeriodicJob(
-			river.PeriodicInterval(jobargs.CleanupInterval),
-			func() (river.JobArgs, *river.InsertOpts) {
-				args := jobargs.CleanupArgs{}
-				opts := args.InsertOpts()
-				return args, &opts
-			},
-			&river.PeriodicJobOpts{
-				ID:         "ingest-payload-cleanup",
-				RunOnStart: true,
-			},
-		),
-	}
+	var periodicJobs []*river.PeriodicJob
 
 	if cfg != nil && cfg.Engine.RetentionEnabled() {
 		retentionWorker := NewRetentionWorker(
@@ -98,11 +80,9 @@ func NewClient(
 
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Queues: map[string]river.QueueConfig{
-			jobargs.QueueIngest:      {MaxWorkers: queueWorkers(cfg, func(c *config.Config) int { return c.Jobs.IngestWorkers }, 4)},
 			jobargs.QueueMaintenance: {MaxWorkers: queueWorkers(cfg, func(c *config.Config) int { return c.Jobs.MaintenanceWorkers }, 1)},
 			river.QueueDefault:       {MaxWorkers: queueWorkers(cfg, func(c *config.Config) int { return c.Jobs.DefaultWorkers }, 1)},
 		},
-		FetchCooldown:               fetchCooldown(cfg),
 		PeriodicJobs:                periodicJobs,
 		Workers:                     workers,
 		JobTimeout:                  5 * time.Minute,
@@ -123,18 +103,4 @@ func queueWorkers(cfg *config.Config, getter func(*config.Config) int, fallback 
 		return fallback
 	}
 	return getter(cfg)
-}
-
-func fetchCooldown(cfg *config.Config) time.Duration {
-	if cfg == nil || cfg.Jobs.FetchCooldown <= 0 {
-		return config.DefaultRiverFetchCooldown
-	}
-	return cfg.Jobs.FetchCooldown
-}
-
-func failedPayloadRetention(cfg *config.Config) time.Duration {
-	if cfg == nil || cfg.Ingest.FailedPayloadRetention <= 0 {
-		return 7 * 24 * time.Hour
-	}
-	return cfg.Ingest.FailedPayloadRetention
 }

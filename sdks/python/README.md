@@ -75,17 +75,12 @@ traces = httpx.get(f"{endpoint}/api/traces", headers=headers).json()
 This package is the client library only. It sends data to a Continua server; it
 does not install or run the Go server, Postgres, River workers, or debugger UI.
 
-## Async Ingest Modes
+## Ingest
 
-- `server_default`: defer to the server rollout setting.
-- `sync`: send `sync=true` and wait for inline processing.
-- `async_v2`: opt into true async ingest with `X-Continua-Async-Version: 2`.
-
-True async is not read-after-write. If your code needs the batch to be fully processed before it reads the ingested data back, use `ingest_mode="sync"` or poll with `wait_for_batch()`:
-
-```python
-result = client.wait_for_batch(batch_id, timeout=30, poll_interval=0.5)
-```
+The client sends traces, spans, and events in batches, every `flush_interval`
+seconds or when `batch_size` items are queued. `flush()` sends what is queued now.
+The server answers a batch only after it stores it, so data from a finished
+`flush()` can be read back at once.
 
 ## Development
 

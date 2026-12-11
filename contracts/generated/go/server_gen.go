@@ -19,14 +19,6 @@ const (
 	BearerAuthScopes = "bearerAuth.Scopes"
 )
 
-// Defines values for BatchStatusResponseStatus.
-const (
-	BatchStatusResponseStatusAccepted   BatchStatusResponseStatus = "accepted"
-	BatchStatusResponseStatusCompleted  BatchStatusResponseStatus = "completed"
-	BatchStatusResponseStatusFailed     BatchStatusResponseStatus = "failed"
-	BatchStatusResponseStatusProcessing BatchStatusResponseStatus = "processing"
-)
-
 // Defines values for CompareDiffStatus.
 const (
 	BaselineOnly  CompareDiffStatus = "baseline_only"
@@ -153,10 +145,8 @@ const (
 
 // Defines values for IngestResponseStatus.
 const (
-	IngestResponseStatusAccepted  IngestResponseStatus = "accepted"
-	IngestResponseStatusDuplicate IngestResponseStatus = "duplicate"
-	IngestResponseStatusFailed    IngestResponseStatus = "failed"
-	IngestResponseStatusOk        IngestResponseStatus = "ok"
+	Duplicate IngestResponseStatus = "duplicate"
+	Ok        IngestResponseStatus = "ok"
 )
 
 // Defines values for IngestSpanInputLevel.
@@ -322,27 +312,6 @@ const (
 	ListTracesParamsEngineRunStatusTerminated     ListTracesParamsEngineRunStatus = "terminated"
 	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
 )
-
-// BatchStatusResponse defines model for BatchStatusResponse.
-type BatchStatusResponse struct {
-	AcceptedCount         *int32                    `json:"accepted_count,omitempty"`
-	AttemptCount          int32                     `json:"attempt_count"`
-	BatchId               openapi_types.UUID        `json:"batch_id"`
-	BatchKey              string                    `json:"batch_key"`
-	EventCount            *int32                    `json:"event_count,omitempty"`
-	LastErrorCode         *string                   `json:"last_error_code,omitempty"`
-	LastErrorMessage      *string                   `json:"last_error_message,omitempty"`
-	ProcessingCompletedAt *time.Time                `json:"processing_completed_at,omitempty"`
-	ProcessingStartedAt   *time.Time                `json:"processing_started_at,omitempty"`
-	RejectedCount         *int32                    `json:"rejected_count,omitempty"`
-	ServerReceivedAt      time.Time                 `json:"server_received_at"`
-	SpanCount             *int32                    `json:"span_count,omitempty"`
-	Status                BatchStatusResponseStatus `json:"status"`
-	TraceCount            *int32                    `json:"trace_count,omitempty"`
-}
-
-// BatchStatusResponseStatus defines model for BatchStatusResponse.Status.
-type BatchStatusResponseStatus string
 
 // CompareDiffStatus defines model for CompareDiffStatus.
 type CompareDiffStatus string
@@ -909,8 +878,7 @@ type IngestRequest struct {
 type IngestResponse struct {
 	AcceptedCount *int32 `json:"accepted_count,omitempty"`
 
-	// BatchId Stable batch identifier returned for sync responses, true-async acceptance,
-	// and duplicates. It may be omitted for the legacy Stage A fake-async path.
+	// BatchId The stored batch. A duplicate returns the batch that first used the key.
 	BatchId    *openapi_types.UUID `json:"batch_id,omitempty"`
 	BatchKey   string              `json:"batch_key"`
 	Errors     *[]string           `json:"errors,omitempty"`
@@ -920,12 +888,14 @@ type IngestResponse struct {
 	RejectedCount *int32 `json:"rejected_count,omitempty"`
 	SpanCount     *int32 `json:"span_count,omitempty"`
 
-	// Status Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
+	// Status `ok` when this request stored the batch. `duplicate` when a batch with the same
+	// `batch_key` is already stored; this request stored nothing.
 	Status     IngestResponseStatus `json:"status"`
 	TraceCount *int32               `json:"trace_count,omitempty"`
 }
 
-// IngestResponseStatus Processing status. "accepted" for async mode, "duplicate" indicates the batch was already processed.
+// IngestResponseStatus `ok` when this request stored the batch. `duplicate` when a batch with the same
+// `batch_key` is already stored; this request stored nothing.
 type IngestResponseStatus string
 
 // IngestSessionContext Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
@@ -1512,17 +1482,6 @@ type GetEngineRunHistoryParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
-// IngestParams defines parameters for Ingest.
-type IngestParams struct {
-	// Sync If true, wait for processing to complete before returning
-	Sync *bool `form:"sync,omitempty" json:"sync,omitempty"`
-
-	// XContinuaAsyncVersion Optional staged-rollout header for true async ingest.
-	// `2` enables durable async acceptance and background processing.
-	// Any other value is rejected with `400 unsupported_async_version`.
-	XContinuaAsyncVersion *string `json:"X-Continua-Async-Version,omitempty"`
-}
-
 // OTLPTracesJSONBody defines parameters for OTLPTraces.
 type OTLPTracesJSONBody = openapi_types.File
 
@@ -1823,10 +1782,7 @@ type ServerInterface interface {
 	TerminateEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
 	// Ingest traces, spans, and events
 	// (POST /v1/ingest)
-	Ingest(w http.ResponseWriter, r *http.Request, params IngestParams)
-	// Get ingest batch status
-	// (GET /v1/ingest/batches/{id})
-	GetBatchStatus(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	Ingest(w http.ResponseWriter, r *http.Request)
 	// Ingest OTLP/HTTP trace exports
 	// (POST /v1/traces)
 	OTLPTraces(w http.ResponseWriter, r *http.Request)
@@ -2036,13 +1992,7 @@ func (_ Unimplemented) TerminateEngineRun(w http.ResponseWriter, r *http.Request
 
 // Ingest traces, spans, and events
 // (POST /v1/ingest)
-func (_ Unimplemented) Ingest(w http.ResponseWriter, r *http.Request, params IngestParams) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// Get ingest batch status
-// (GET /v1/ingest/batches/{id})
-func (_ Unimplemented) GetBatchStatus(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+func (_ Unimplemented) Ingest(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3397,71 +3347,6 @@ func (siw *ServerInterfaceWrapper) TerminateEngineRun(w http.ResponseWriter, r *
 // Ingest operation middleware
 func (siw *ServerInterfaceWrapper) Ingest(w http.ResponseWriter, r *http.Request) {
 
-	var err error
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params IngestParams
-
-	// ------------- Optional query parameter "sync" -------------
-
-	err = runtime.BindQueryParameter("form", true, false, "sync", r.URL.Query(), &params.Sync)
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sync", Err: err})
-		return
-	}
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Continua-Async-Version" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Continua-Async-Version")]; found {
-		var XContinuaAsyncVersion string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Continua-Async-Version", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Continua-Async-Version", valueList[0], &XContinuaAsyncVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Continua-Async-Version", Err: err})
-			return
-		}
-
-		params.XContinuaAsyncVersion = &XContinuaAsyncVersion
-
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.Ingest(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetBatchStatus operation middleware
-func (siw *ServerInterfaceWrapper) GetBatchStatus(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
 	ctx := r.Context()
 
 	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
@@ -3469,7 +3354,7 @@ func (siw *ServerInterfaceWrapper) GetBatchStatus(w http.ResponseWriter, r *http
 	r = r.WithContext(ctx)
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetBatchStatus(w, r, id)
+		siw.Handler.Ingest(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3713,9 +3598,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/ingest", wrapper.Ingest)
-	})
-	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/v1/ingest/batches/{id}", wrapper.GetBatchStatus)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/traces", wrapper.OTLPTraces)

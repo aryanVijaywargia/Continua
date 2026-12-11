@@ -37,7 +37,7 @@ func newSemanticHarness(t *testing.T) *semanticHarness {
 	return &semanticHarness{
 		ctx:       ctx,
 		q:         s.Queries(),
-		service:   NewService(s, nil, NewProcessor(s, nil), nil),
+		service:   NewService(s, NewProcessor(s)),
 		projectID: testutil.CreateTestProject(t, ctx, s.Queries()),
 		traceID:   testutil.UniqueID("semantic-trace"),
 		spanID:    testutil.UniqueID("semantic-span"),
@@ -442,7 +442,7 @@ func TestIngest_AcceptsUnknownExplicitEventTypes(t *testing.T) {
 }
 
 func TestIngest_RejectsSyntheticTimelineOnlyEventTypes(t *testing.T) {
-	svc := NewService(nil, nil, NewProcessor(nil, nil), nil)
+	svc := NewService(nil, NewProcessor(nil))
 
 	for _, eventType := range []string{"span_started", "span_completed", "span_failed"} {
 		t.Run(eventType, func(t *testing.T) {
@@ -468,7 +468,7 @@ func TestIngest_RejectsSyntheticTimelineOnlyEventTypes(t *testing.T) {
 }
 
 func TestIngest_RejectsEmptyEventType(t *testing.T) {
-	svc := NewService(nil, nil, NewProcessor(nil, nil), nil)
+	svc := NewService(nil, NewProcessor(nil))
 	emptyType := ""
 
 	resp, err := svc.Ingest(context.Background(), uuid.New(), &IngestRequest{

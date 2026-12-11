@@ -317,52 +317,21 @@ func sessionNeedsDynamicQuery(filter *store.SessionFilter) bool {
 		filter.SortDir != store.SortDirectionDesc
 }
 
-func apiIngestResponse(result *ingest.IngestResponse, includeCounts bool) IngestResponse {
+func apiIngestResponse(result *ingest.IngestResponse) IngestResponse {
 	resp := IngestResponse{
-		Status:   IngestResponseStatus(result.Status),
-		BatchKey: result.BatchKey,
+		Status:        IngestResponseStatus(result.Status),
+		BatchKey:      result.BatchKey,
+		BatchId:       &result.BatchID,
+		TraceCount:    &result.TraceCount,
+		SpanCount:     &result.SpanCount,
+		EventCount:    &result.EventCount,
+		AcceptedCount: &result.AcceptedCount,
+		RejectedCount: &result.RejectedCount,
+	}
+	if len(result.Errors) > 0 {
+		resp.Errors = &result.Errors
 	}
 
-	if result.BatchID != uuid.Nil {
-		batchID := result.BatchID
-		resp.BatchId = &batchID
-	}
-
-	if includeCounts {
-		resp.TraceCount = &result.TraceCount
-		resp.SpanCount = &result.SpanCount
-		resp.EventCount = &result.EventCount
-		resp.AcceptedCount = &result.AcceptedCount
-		resp.RejectedCount = &result.RejectedCount
-		if len(result.Errors) > 0 {
-			resp.Errors = &result.Errors
-		}
-	}
-
-	return resp
-}
-
-func apiBatchStatus(status *ingest.BatchStatus) BatchStatusResponse {
-	resp := BatchStatusResponse{
-		BatchId:          status.BatchID,
-		BatchKey:         status.BatchKey,
-		Status:           BatchStatusResponseStatus(status.Status),
-		AttemptCount:     status.AttemptCount,
-		ServerReceivedAt: status.ServerReceivedAt,
-		TraceCount:       status.TraceCount,
-		SpanCount:        status.SpanCount,
-		EventCount:       status.EventCount,
-		AcceptedCount:    status.AcceptedCount,
-		RejectedCount:    status.RejectedCount,
-		LastErrorCode:    status.LastErrorCode,
-		LastErrorMessage: status.LastErrorMessage,
-	}
-	if status.ProcessingStartedAt != nil {
-		resp.ProcessingStartedAt = status.ProcessingStartedAt
-	}
-	if status.ProcessingCompletedAt != nil {
-		resp.ProcessingCompletedAt = status.ProcessingCompletedAt
-	}
 	return resp
 }
 

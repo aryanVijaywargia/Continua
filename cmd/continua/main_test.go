@@ -23,6 +23,7 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
+	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 )
@@ -149,7 +150,9 @@ func TestMigration26DropsAPIKeysAndMakesProjectNamesUnique(t *testing.T) {
 	db := newIsolatedPlatformTestDatabase(t)
 	t.Setenv("DATABASE_URL", db.databaseURL)
 	ctx := context.Background()
-	require.NoError(t, runMigrationsDown(1))
+	var version int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT version FROM schema_migrations").Scan(&version))
+	require.NoError(t, runMigrationsDown(version-25))
 
 	oldest, newer, other := uuid.New(), uuid.New(), uuid.New()
 	_, err := db.pool.Exec(ctx, `
@@ -182,13 +185,125 @@ func TestMigration26DropsAPIKeysAndMakesProjectNamesUnique(t *testing.T) {
 	_, err = db.pool.Exec(ctx, "INSERT INTO projects (name) VALUES ('other')")
 	require.ErrorContains(t, err, "idx_projects_name")
 
-	require.NoError(t, runMigrationsDown(1))
+	require.NoError(t, runMigrationsDown(version-25))
 	assert.True(t, projectsColumnExists(t, db.pool, "api_key_hash"))
 	var missingHashes int
 	require.NoError(t, db.pool.QueryRow(ctx, "SELECT COUNT(*) FROM projects WHERE api_key_hash IS NULL").Scan(&missingHashes))
 	assert.Zero(t, missingHashes)
 	_, err = db.pool.Exec(ctx, "INSERT INTO projects (name, api_key_hash) VALUES ('other', 'hash-4')")
 	require.NoError(t, err, "the down migration drops the unique name index")
+}
+
+// 000027 drops the async payload table. A batch that an older server accepted with 202
+// and has not ingested yet would be lost with it, so the migration refuses and names the
+// batch. After `migrate force 26` and the previous release finishing the batch, the
+// migration applies (#442).
+func TestMigration27RefusesWhileAnAcceptedBatchIsNotIngested(t *testing.T) {
+	db := newIsolatedPlatformTestDatabase(t)
+	t.Setenv("DATABASE_URL", db.databaseURL)
+	ctx := context.Background()
+	var version int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT version FROM schema_migrations").Scan(&version))
+	require.NoError(t, runMigrationsDown(version-26))
+
+	projectID, batchID := uuid.New(), uuid.New()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := db.pool.Exec(ctx, sql, args...)
+		require.NoError(t, err)
+	}
+	exec(`INSERT INTO projects (id, name) VALUES ($1, 'async upgrade')`, projectID)
+	exec(`INSERT INTO ingest_batches (id, project_id, batch_key, status) VALUES ($1, $2, 'not-ingested', 'queued')`,
+		batchID, projectID)
+	exec(`INSERT INTO ingest_batch_payloads (batch_id, payload_bytes, byte_size) VALUES ($1, '\x00', 1)`, batchID)
+
+	err := runMigrationsUp()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "batch_id="+batchID.String()+" batch_key=not-ingested")
+	assert.Contains(t, err.Error(), "continua migrate force 26")
+	var payloads int
+	require.NoError(t, db.pool.QueryRow(ctx,
+		"SELECT COUNT(*) FROM ingest_batch_payloads WHERE batch_id = $1", batchID).Scan(&payloads))
+	assert.Equal(t, 1, payloads, "the refused migration keeps the payload")
+
+	cmd := newRootCmd()
+	cmd.SetArgs([]string{"migrate", "force", "26"})
+	require.NoError(t, cmd.Execute())
+	// The previous release ingests the batch: it marks the batch completed and deletes
+	// the payload.
+	exec(`UPDATE ingest_batches SET status = 'completed' WHERE id = $1`, batchID)
+	exec(`DELETE FROM ingest_batch_payloads WHERE batch_id = $1`, batchID)
+
+	require.NoError(t, runMigrationsUp())
+	requirePlatformSchemaCurrent(t, db.databaseURL)
+}
+
+// After 000027, ingest_batches holds only the keys of committed batches. A failed async
+// batch stored nothing, so the migration frees its key and a resend is ingested, the
+// same as after a 400 (#379). The async River jobs go, and other jobs stay.
+func TestMigration27KeepsCommittedBatchKeysAndFreesFailedOnes(t *testing.T) {
+	db := newIsolatedPlatformTestDatabase(t)
+	t.Setenv("DATABASE_URL", db.databaseURL)
+	ctx := context.Background()
+	var version int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT version FROM schema_migrations").Scan(&version))
+	require.NoError(t, runMigrationsDown(version-26))
+
+	projectID, committedID, failedID := uuid.New(), uuid.New(), uuid.New()
+	seed := []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO projects (id, name) VALUES ($1, 'sync upgrade')`, []any{projectID}},
+		{`INSERT INTO ingest_batches (id, project_id, batch_key, status)
+		  VALUES ($1, $3, 'committed', 'completed'), ($2, $3, 'failed', 'failed')`,
+			[]any{committedID, failedID, projectID}},
+		{`INSERT INTO ingest_batch_payloads (batch_id, payload_bytes, byte_size) VALUES ($1, '\x00', 1)`,
+			[]any{failedID}},
+		{`INSERT INTO river_job (args, kind, max_attempts, queue) VALUES
+		    ('{}', 'ingest_batch', 25, 'ingest'),
+		    ('{}', 'ingest_payload_cleanup', 25, 'maintenance'),
+		    ('{}', 'engine_retention_maintenance', 25, 'maintenance')`, nil},
+	}
+	for _, stmt := range seed {
+		_, err := db.pool.Exec(ctx, stmt.sql, stmt.args...)
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, runMigrationsUp())
+
+	assert.Equal(t, []string{"committed"}, queryStrings(t, db.pool,
+		"SELECT batch_key FROM ingest_batches WHERE project_id = $1", projectID))
+	assert.Equal(t, []string{"engine_retention_maintenance"}, queryStrings(t, db.pool,
+		"SELECT kind FROM river_job WHERE kind IN ('ingest_batch', 'ingest_payload_cleanup', 'engine_retention_maintenance')"))
+	assert.Equal(t, []string{""}, queryStrings(t, db.pool,
+		"SELECT COALESCE(to_regclass('ingest_batch_payloads')::text, '')"))
+
+	platformStore := store.New(db.pool)
+	service := ingest.NewService(platformStore, ingest.NewProcessor(platformStore))
+	resent, err := service.Ingest(ctx, projectID,
+		&ingest.IngestRequest{BatchKey: "committed", Traces: []ingest.TraceInput{{TraceID: "resent"}}})
+	require.NoError(t, err)
+	assert.Equal(t, &ingest.IngestResponse{Status: "duplicate", BatchKey: "committed", BatchID: committedID}, resent)
+	retried, err := service.Ingest(ctx, projectID,
+		&ingest.IngestRequest{BatchKey: "failed", Traces: []ingest.TraceInput{{TraceID: "retried"}}})
+	require.NoError(t, err)
+	assert.Equal(t, "ok", retried.Status)
+
+	require.NoError(t, runMigrationsDown(version-26))
+	assert.Equal(t, []string{"completed", "completed"}, queryStrings(t, db.pool,
+		"SELECT status FROM ingest_batches WHERE project_id = $1", projectID))
+	require.NoError(t, runMigrationsUp())
+}
+
+// queryStrings returns the first column of every row that sql selects.
+func queryStrings(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) []string {
+	t.Helper()
+	rows, err := pool.Query(context.Background(), sql, args...)
+	require.NoError(t, err)
+	values, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	return values
 }
 
 func projectsColumnExists(t *testing.T, pool *pgxpool.Pool, column string) bool {

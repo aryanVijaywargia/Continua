@@ -71,7 +71,7 @@ func runDemo(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("get or create the %q project: %w", demoProjectName, err)
 	}
-	service := ingest.NewService(st, nil, ingest.NewProcessor(st, cfg), cfg)
+	service := ingest.NewService(st, ingest.NewProcessor(st))
 	var added int32
 	for _, batch := range batches {
 		resp, err := service.Ingest(ctx, project.ID, batch)

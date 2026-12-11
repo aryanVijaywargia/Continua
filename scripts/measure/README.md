@@ -9,7 +9,7 @@ It needs a running Postgres server. Set `MEASURE_POSTGRES_URL` to a database on 
 | Startup to healthy | From process start to the first `200` from `/api/health`. Median of 3 starts. |
 | Idle RSS and CPU | One server, from 11 s after it is healthy (Postgres has then flushed the startup statistics) for 30 s. `ps` on macOS, `/proc` on Linux. |
 | Idle SQL transactions | `xact_commit + xact_rollback` of the database in `pg_stat_database`, over the same 30 s. |
-| Ingest | 250 `POST /v1/ingest?sync=true` batches from 4 clients to the same server. One batch is 1 trace, 20 spans and 10 events, about 31 KB of JSON. |
+| Ingest | 250 `POST /v1/ingest` batches from 4 clients to the same server. One batch is 1 trace, 20 spans and 10 events, about 31 KB of JSON. |
 | Peak RSS | Maximum resident memory of that server process over its whole run (startup, idle and ingest), from the OS after it exits. |
 
 ## Baseline

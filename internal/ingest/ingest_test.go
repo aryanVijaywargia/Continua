@@ -19,29 +19,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
-	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/jobs"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
 
 func newTestService(s *store.Store) *ingest.Service {
-	return ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil)
-}
-
-func newAsyncTestService(t *testing.T, s *store.Store) *ingest.Service {
-	t.Helper()
-
-	client, err := jobs.NewClient(testutil.TestDB(t), s, ingest.NewProcessor(s, nil), enginecontrol.NewService(s), nil)
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		_ = client.Stop(context.Background())
-	})
-
-	return ingest.NewService(s, client, ingest.NewProcessor(s, nil), nil)
+	return ingest.NewService(s, ingest.NewProcessor(s))
 }
 
 func TestIngest_RejectsMissingBatchKey(t *testing.T) {
@@ -706,64 +691,6 @@ func countSessions(t *testing.T, pool *pgxpool.Pool, projectID uuid.UUID, extern
 	require.NoError(t, pool.QueryRow(context.Background(),
 		"SELECT count(*) FROM sessions WHERE project_id = $1 AND external_id = $2", projectID, externalID).Scan(&n))
 	return n
-}
-
-func TestAcceptAsync_StoresPayloadAndReturnsAccepted(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	svc := newAsyncTestService(t, s)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	rawPayload := []byte(`{"batch_key":"batch-async","traces":[]}`)
-
-	resp, err := svc.AcceptAsync(ctx, projectID, &ingest.IngestRequest{
-		BatchKey: "batch-async",
-	}, rawPayload)
-	require.NoError(t, err)
-	require.NotNil(t, resp)
-	assert.Equal(t, "accepted", resp.Status)
-	assert.NotEqual(t, uuid.Nil, resp.BatchID)
-
-	batch, err := s.GetBatch(ctx, resp.BatchID)
-	require.NoError(t, err)
-	assert.Equal(t, "queued", batch.Status)
-
-	payload, err := s.GetBatchPayload(ctx, resp.BatchID)
-	require.NoError(t, err)
-	assert.Equal(t, int32(len(rawPayload)), payload.ByteSize)
-
-	decoded, err := ingest.DecompressPayload(payload.PayloadBytes)
-	require.NoError(t, err)
-	assert.Equal(t, rawPayload, decoded)
-}
-
-func TestAcceptAsync_DuplicateReturnsExistingBatchID(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	svc := newAsyncTestService(t, s)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	req := &ingest.IngestRequest{BatchKey: "batch-dup-async"}
-	rawPayload := []byte(`{"batch_key":"batch-dup-async"}`)
-
-	first, err := svc.AcceptAsync(ctx, projectID, req, rawPayload)
-	require.NoError(t, err)
-
-	second, err := svc.AcceptAsync(ctx, projectID, req, rawPayload)
-	require.NoError(t, err)
-
-	assert.Equal(t, "duplicate", second.Status)
-	assert.Equal(t, first.BatchID, second.BatchID)
-
-	payload, err := s.GetBatchPayload(ctx, first.BatchID)
-	require.NoError(t, err)
-	decoded, err := ingest.DecompressPayload(payload.PayloadBytes)
-	require.NoError(t, err)
-	assert.Equal(t, rawPayload, decoded)
 }
 
 // A record that does not restate a span's settled fields must not revert them: a late

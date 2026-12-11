@@ -403,7 +403,6 @@ class TestIntegration:
             endpoint=CONTINUA_ENDPOINT,
             batch_size=100,
             flush_interval=60.0,
-            ingest_mode="sync",
         )
         trace_name = f"sdk-llm-effect-{uuid.uuid4()}"
 
@@ -447,7 +446,6 @@ class TestIntegration:
             endpoint=CONTINUA_ENDPOINT,
             batch_size=100,
             flush_interval=60.0,
-            ingest_mode="sync",
         )
         trace_name = f"sdk-tool-effect-{uuid.uuid4()}"
 
@@ -490,7 +488,6 @@ class TestIntegration:
             endpoint=CONTINUA_ENDPOINT,
             batch_size=100,
             flush_interval=60.0,
-            ingest_mode="sync",
         )
         trace_name = f"sdk-wait-effect-{uuid.uuid4()}"
         explicit_effect_id = f"effect-{uuid.uuid4()}"
@@ -562,7 +559,6 @@ class TestIntegration:
             endpoint=CONTINUA_ENDPOINT,
             batch_size=100,
             flush_interval=60.0,
-            ingest_mode="sync",
         )
         trace_name = f"sdk-snapshot-marker-{uuid.uuid4()}"
 

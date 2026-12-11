@@ -12,12 +12,10 @@ flowchart LR
   client["Python SDK or custom client"]
   ingest["REST ingest"]
   postgres[("Postgres")]
-  jobs["River background jobs"]
   readapi["REST read APIs"]
   ui["Embedded React debugger"]
 
   client --> ingest --> postgres
-  postgres --> jobs --> postgres
   postgres --> readapi --> ui
 ```
 
@@ -52,10 +50,9 @@ into the Go binary. Implemented surfaces include:
 
 ### Background jobs
 
-River workers run inside the platform server process and currently handle:
-
-- Async ingest batch processing
-- Failed payload cleanup
+River runs inside the platform server process. Its only job is engine retention, and the
+server starts River only when `ENGINE_PROJECTION_RETENTION_AFTER` is set. Ingest writes
+each batch synchronously and uses no job.
 
 Trace totals (span and error counts, duration, cost, token counts) are written in the
 ingest transaction, not by a worker.

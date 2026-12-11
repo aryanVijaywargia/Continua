@@ -290,7 +290,7 @@ func startTerminateWakeIngest(
 			return err
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }()
-		if _, err := ingest.NewProcessor(platformStore, nil).ProcessBatch(ctx, tx, projectID, req); err != nil {
+		if _, err := ingest.NewProcessor(platformStore).ProcessBatch(ctx, tx, projectID, req); err != nil {
 			return err
 		}
 		return tx.Commit(ctx)

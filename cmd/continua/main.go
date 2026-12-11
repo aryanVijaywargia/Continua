@@ -113,7 +113,7 @@ func newServerApp(opts ...fx.Option) *fx.App {
 		// Provide shared engine control orchestration
 		enginecontrol.Module,
 
-		// Provide async job processing (River)
+		// Provide the engine retention job (River)
 		jobs.Module,
 
 		// Provide ingest service

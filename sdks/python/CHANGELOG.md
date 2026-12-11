@@ -21,5 +21,13 @@ API keys; it picks the project from the request.
 - New `resolve_connection()` returns the URL and headers that the clients use, for
   your own REST requests to the same server and project.
 
-To upgrade, remove `api_key=...` from every call. If you sent data to a project
-other than `default`, pass `project=` or set `CONTINUA_PROJECT`.
+Breaking change: ingest is synchronous only. The server answers a batch after it
+stores it, so data from a finished `flush()` can be read back at once.
+
+- `Continua` and `Continua.init()` drop the `ingest_mode` argument. The client sends
+  neither `sync=true` nor `X-Continua-Async-Version`.
+- `Continua.wait_for_batch()` is gone, with the server's `GET /v1/ingest/batches/{id}`.
+
+To upgrade, remove `api_key=...` and `ingest_mode=...` from every call, and remove
+calls to `wait_for_batch()`. If you sent data to a project other than `default`,
+pass `project=` or set `CONTINUA_PROJECT`.

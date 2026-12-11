@@ -24,9 +24,7 @@ erDiagram
     uuid id PK
     uuid project_id FK
     string batch_key
-    string status
-    int trace_count
-    int span_count
+    timestamptz created_at
   }
   sessions {
     uuid id PK
@@ -79,16 +77,9 @@ before it reads or writes anything. Project names are unique.
 
 ### Ingest batch
 
-`ingest_batches` store durable idempotency and async lifecycle state for `POST /v1/ingest`.
-
-- One batch is identified externally by `batch_key`
-- Async acceptance and polling are backed by persisted batch rows
-- The active async path uses the true-async batch model
-
-### Ingest batch payload
-
-`ingest_batch_payloads` store compressed request payloads for accepted async batches until
-the worker processes and cleans them up.
+`ingest_batches` dedupe `POST /v1/ingest` by `batch_key`. Each row holds only `id`,
+`project_id`, `batch_key`, and `created_at`, and `(project_id, batch_key)` is unique. A row
+is written in the same transaction as the batch's traces, spans, and events.
 
 ### Session
 
@@ -158,5 +149,4 @@ Other notes:
   runtime does not store trace/span request and response bodies in it
 - Trace payloads live on `traces`
 - Span payloads live on `spans`
-- Accepted async payload blobs live temporarily in `ingest_batch_payloads`
 - The timeline API returns explicit `span_events` plus synthetic lifecycle markers

@@ -20,13 +20,13 @@ import (
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-// newIngestRouter builds the production router over a server that ingests
-// inline. The OTLP and engine routes need no setting to answer (#336).
+// newIngestRouter builds the production router. The OTLP and engine routes need no
+// setting to answer (#336).
 func newIngestRouter(t *testing.T, token string) (http.Handler, *store.Store) {
 	t.Helper()
 
 	platformStore := store.New(testutil.TestDB(t))
-	server := NewServer(platformStore, ingest.NewService(platformStore, nil, ingest.NewProcessor(platformStore, nil), nil))
+	server := NewServer(platformStore, ingest.NewService(platformStore, ingest.NewProcessor(platformStore)))
 	server.engineControl = newEngineControlService(platformStore)
 	server.authToken = token
 	return newProjectRouter(server, platformStore), platformStore
@@ -44,7 +44,7 @@ func ingestBody(traceID string) string {
 }
 
 func newIngestRequest(traceID string) *http.Request {
-	req := httptest.NewRequest(http.MethodPost, "/v1/ingest?sync=true", strings.NewReader(ingestBody(traceID)))
+	req := httptest.NewRequest(http.MethodPost, "/v1/ingest", strings.NewReader(ingestBody(traceID)))
 	req.Header.Set("Content-Type", "application/json")
 	return req
 }

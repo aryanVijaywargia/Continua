@@ -607,7 +607,7 @@ func startIngestBatch(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tra
 			return err
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }()
-		if _, err := ingest.NewProcessor(platform, nil).ProcessBatch(ctx, tx, enginetest.DefaultPlatformProjectID, req); err != nil {
+		if _, err := ingest.NewProcessor(platform).ProcessBatch(ctx, tx, enginetest.DefaultPlatformProjectID, req); err != nil {
 			return err
 		}
 		return tx.Commit(ctx)

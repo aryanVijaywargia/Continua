@@ -52,15 +52,10 @@ There is no cross-project read endpoint today.
 
 ## Preview headers
 
-Some endpoints use preview headers while their contracts stabilise:
-
-| Header | Required by | Notes |
-| --- | --- | --- |
-| `X-Continua-Async-Version: 2` | `POST /v1/ingest` for true-async durable ingest | Without it, the server may run sync or fall back to legacy async behaviour |
-
-Preview headers exist so we can ship surfaces under iteration without breaking
-non-preview clients. The `/v1/engine/*` endpoints and `POST /v1/traces` need no header
-and no server setting.
+No endpoint needs a preview header today. `POST /v1/ingest` is synchronous only. It
+ignores the old `X-Continua-Async-Version` header and `sync` query parameter, so a client
+that still sends them keeps working. The `/v1/engine/*` endpoints and `POST /v1/traces`
+need no header and no server setting.
 
 ## OTLP/HTTP trace ingest
 
@@ -165,7 +160,6 @@ Continua follows standard REST semantics:
 | Code | Meaning |
 | --- | --- |
 | `200` | Success with response body |
-| `202` | Accepted (durable async ingest; result available later via batch polling) |
 | `204` | Success without response body |
 | `400` | Validation failure. Body includes a structured error |
 | `401` | Missing or wrong bearer token (only when `CONTINUA_AUTH_TOKEN` is set) |
@@ -175,7 +169,7 @@ Continua follows standard REST semantics:
 | `413` | Payload too large (5MB limit on `POST /v1/ingest`) |
 | `415` | A write to `/api/*` or `/v1/engine/*` with a body that is not `application/json` |
 | `429` | Rate-limited |
-| `503` | An inline `POST /v1/ingest` (or OTLP export) lost a lock conflict with concurrent writes on every attempt. Nothing was stored. Retry the same batch |
+| `503` | A `POST /v1/ingest` (or OTLP export) lost a lock conflict with concurrent writes on every attempt. Nothing was stored. Retry the same batch |
 | `5xx` | Server error. Retry with backoff |
 
 ## Idempotency

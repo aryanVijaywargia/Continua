@@ -202,7 +202,6 @@ def make_config(stress):
         openai_api_key="test-openai-api-key",
         openai_base_url="https://api.openai.test/v1",
         openai_model="gpt-5.4-nano",
-        continua_ingest_mode="sync",
         run_id="unit",
         report_path=None,
         readback_timeout=0.1,

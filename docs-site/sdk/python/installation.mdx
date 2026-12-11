@@ -47,26 +47,12 @@ After init, use `Continua.get_instance()` anywhere in your process to retrieve t
 | `max_retries` | `int` | `3` | Max retry attempts for transient errors |
 | `base_delay` | `float` | `0.5` | Base delay for exponential backoff (seconds) |
 | `max_delay` | `float` | `30.0` | Maximum delay between retries (seconds) |
-| `ingest_mode` | `str` | `"server_default"` | One of `"sync"`, `"async_v2"`, `"server_default"` |
 
-## Ingest modes
+## Ingest
 
-A quick summary: see [Batching & ingest modes](/sdk/python/batching-and-ingest-modes)
-for the full trade-offs and [Ingest lifecycle](/concepts/ingest-lifecycle) for the
-server-side state machine.
-
-| Mode | When |
-| --- | --- |
-| `"sync"` | You need read-after-write. Sends `sync=true`, waits for inline processing. |
-| `"async_v2"` | High throughput. Opts into true async with `X-Continua-Async-Version: 2`. |
-| `"server_default"` | Defers to the server's `INGEST_TRUE_ASYNC_DEFAULT` setting. |
-
-```python
-Continua.init(
-    endpoint="...",
-    ingest_mode="async_v2",
-)
-```
+The server answers each batch only after it stores it, so data from a finished `flush()`
+can be read back at once. See [Batching & ingest](/sdk/python/batching-and-ingest-modes)
+and [Ingest lifecycle](/concepts/ingest-lifecycle).
 
 ## Shutdown
 

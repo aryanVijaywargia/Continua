@@ -63,32 +63,10 @@ func (ns NullRiverJobState) Value() (driver.Value, error) {
 }
 
 type IngestBatch struct {
-	ID                    uuid.UUID          `json:"id"`
-	ProjectID             uuid.UUID          `json:"project_id"`
-	BatchKey              string             `json:"batch_key"`
-	Status                string             `json:"status"`
-	ServerReceivedAt      time.Time          `json:"server_received_at"`
-	ProcessingCompletedAt pgtype.Timestamptz `json:"processing_completed_at"`
-	TraceCount            *int32             `json:"trace_count"`
-	SpanCount             *int32             `json:"span_count"`
-	EventCount            *int32             `json:"event_count"`
-	AcceptedCount         *int32             `json:"accepted_count"`
-	RejectedCount         *int32             `json:"rejected_count"`
-	CreatedAt             time.Time          `json:"created_at"`
-	ProcessingStartedAt   pgtype.Timestamptz `json:"processing_started_at"`
-	AttemptCount          int32              `json:"attempt_count"`
-	LastErrorCode         *string            `json:"last_error_code"`
-	LastErrorMessage      *string            `json:"last_error_message"`
-	LastErrorAt           pgtype.Timestamptz `json:"last_error_at"`
-}
-
-type IngestBatchPayload struct {
-	BatchID      uuid.UUID `json:"batch_id"`
-	PayloadBytes []byte    `json:"payload_bytes"`
-	Compression  string    `json:"compression"`
-	ContentType  string    `json:"content_type"`
-	ByteSize     int32     `json:"byte_size"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID        uuid.UUID `json:"id"`
+	ProjectID uuid.UUID `json:"project_id"`
+	BatchKey  string    `json:"batch_key"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type Payload struct {
