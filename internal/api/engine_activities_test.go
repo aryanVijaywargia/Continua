@@ -227,10 +227,12 @@ func TestRemoteActivityRoutesRequireAuthAndPreview(t *testing.T) {
 	projectName := "remote-activity-router-" + uuid.NewString()[:8]
 	_, err := platformStore.CreateProject(ctx, projectName)
 	require.NoError(t, err)
+	const token = "remote-worker-token"
+	server.authToken = token
 	handler := newProjectRouter(server, platformStore)
 	body := []byte(`{"worker_id":"worker-a","activity_types":["email.send"]}`)
 
-	t.Run("missing api key is rejected before handler", func(t *testing.T) {
+	t.Run("missing bearer token is rejected before handler", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set(enginePreviewHeader, "1")
@@ -239,12 +241,13 @@ func TestRemoteActivityRoutesRequireAuthAndPreview(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 
 		require.Equal(t, http.StatusUnauthorized, rec.Code)
-		assert.Equal(t, "missing_api_key", decodeJSONBody[map[string]string](t, rec)["code"])
+		assert.Equal(t, "unauthorized", decodeJSONBody[map[string]string](t, rec)["code"])
 	})
 
 	t.Run("authenticated request without preview header reaches claim handler", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set(middleware.ProjectHeader, projectName)
 		rec := httptest.NewRecorder()
 
@@ -257,6 +260,7 @@ func TestRemoteActivityRoutesRequireAuthAndPreview(t *testing.T) {
 	t.Run("authenticated preview request reaches claim handler", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set(middleware.ProjectHeader, projectName)
 		req.Header.Set(enginePreviewHeader, "1")
 		rec := httptest.NewRecorder()
