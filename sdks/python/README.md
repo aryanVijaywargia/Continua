@@ -104,9 +104,8 @@ uv build
 
 `tests/test_worker_e2e_integration.py` exercises a live Python `ActivityWorker`
 against the Go engine remote activity REST endpoints. Run it with
-`CONTINUA_ENDPOINT` pointing at a local platform server started with
-`ENGINE_PUBLIC_API_ENABLED=true`. The same database must also have
-`continua-engine migrate up` applied and `continua-engine serve` running.
+`CONTINUA_ENDPOINT` pointing at a local platform server. The same database must
+also have `continua-engine migrate up` applied and `continua-engine serve` running.
 
 ## Publishing
 

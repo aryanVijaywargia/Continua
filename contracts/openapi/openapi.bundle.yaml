@@ -99,7 +99,7 @@ paths:
   /v1/traces:
     post:
       operationId: OTLPTraces
-      summary: Ingest OTLP/HTTP trace exports (preview)
+      summary: Ingest OTLP/HTTP trace exports
       description: |
         Standard OTLP/HTTP trace ingestion endpoint. Accepts an
         `ExportTraceServiceRequest` as protobuf (`application/x-protobuf`) or
@@ -107,16 +107,13 @@ paths:
         into Continua's canonical session -> trace -> span model through the shared
         ingest write path.
 
-        Preview: the route 404s unless the server runs with `INGEST_OTLP_ENABLED=true`.
-
         Per the OTLP specification, the responses this handler writes use the request's
         encoding: protobuf for a protobuf request and OTLP/JSON for an `application/json`
         request. Success is an `ExportTraceServiceResponse` and its errors are a
         `google.rpc.Status`. OTLP/JSON trace and span IDs are hex strings, not base64.
-        `401` and the preview-gate `404` never reach the handler -- shared auth and
-        route-gate middleware answer them with the platform's standard shapes (a JSON
-        `Error` body, and the router's plain-text not found). Maximum body size is 5MB,
-        before and after decompression.
+        A `401` never reaches the handler -- the shared auth middleware answers it with
+        the platform's JSON `Error` body. Maximum body size is 5MB, before and after
+        decompression.
       tags:
         - Ingest
       requestBody:
@@ -159,8 +156,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: OTLP ingestion is not enabled on this server
         '413':
           description: Export exceeds the 5MB limit; body is a google.rpc.Status in the request's encoding
           content:
@@ -246,12 +241,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Engine API disabled
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
   /v1/engine/definitions:
     get:
       operationId: listEngineDefinitions
@@ -271,26 +260,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Engine API disabled
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
   /v1/engine/runs:
     post:
       operationId: startEngineRun
       summary: Start an engine workflow run
       tags:
         - Engine
-      parameters:
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -316,12 +291,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Engine API disabled
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '409':
           description: Duplicate, in-progress, or conflicting request
           content:
@@ -334,14 +303,6 @@ paths:
       summary: Claim remote engine activity tasks
       tags:
         - Engine
-      parameters:
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -380,13 +341,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -437,13 +391,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -490,13 +437,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -556,7 +496,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Instance not found or engine API disabled
+          description: Instance not found
           content:
             application/json:
               schema:
@@ -588,7 +528,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -626,7 +566,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -664,7 +604,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -711,7 +651,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -729,13 +669,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -762,7 +695,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -790,13 +723,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       responses:
         '200':
           description: Repair accepted or current state reported
@@ -817,7 +743,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -835,14 +761,6 @@ paths:
         are not valid backfill targets.
       tags:
         - Engine
-      parameters:
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: false
         content:
@@ -868,12 +786,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Engine API disabled
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
   /v1/engine/runs/{run_id}/signal:
     post:
       operationId: signalEngineRun
@@ -887,13 +799,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -920,7 +825,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -944,13 +849,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       responses:
         '200':
           description: Run suspended or current state returned for an idempotent no-op
@@ -971,7 +869,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -995,13 +893,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       responses:
         '200':
           description: Run resumed or current state returned for an idempotent no-op
@@ -1022,7 +913,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -1050,13 +941,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       responses:
         '200':
           description: Cancel accepted
@@ -1077,7 +961,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:
@@ -1101,13 +985,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: X-Continua-Engine-Preview
-          in: header
-          required: false
-          deprecated: true
-          description: Deprecated and no longer required; this header will be removed at GA.
-          schema:
-            type: string
       responses:
         '200':
           description: Run terminated or already terminal
@@ -1128,7 +1005,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Run not found or engine API disabled
+          description: Run not found
           content:
             application/json:
               schema:

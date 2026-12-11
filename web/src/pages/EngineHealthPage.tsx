@@ -3,21 +3,14 @@ import { useEffect, useId, type ReactNode } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import {
   AlertTriangle,
-  ArrowUpRight,
   Check,
   CircleAlert,
   Minus,
-  PowerOff,
   RefreshCw,
   X,
   type LucideIcon,
 } from 'lucide-react';
-import {
-  ApiError,
-  isAuthError,
-  isEngineApiDisabled,
-  type EngineHealthResponse,
-} from '../api/client';
+import { ApiError, isAuthError, type EngineHealthResponse } from '../api/client';
 import { useRuntimeAuth } from '../auth/runtime';
 import { AuthErrorBanner } from '../components/AuthErrorBanner';
 import { StaleNotice } from '../components/DataState';
@@ -38,11 +31,8 @@ import { EngineProjectionRepair, PROJECTION_REPAIR_ID } from './EngineProjection
 
 const ENGINE_HEALTH_ROUTE = '/tools/engine-health';
 const ENGINE_HEALTH_PATH = '/v1/engine/health';
-const ENABLE_ENGINE_API_DOCS_URL = 'https://www.continua.in/docs/debugger/engine-runs';
 const POLL_INTERVAL_MS = 5000;
 
-const PRIMARY_LINK_CLASS =
-  'inline-flex h-7 items-center justify-center gap-1.5 rounded-md bg-fg px-2.5 text-xs font-semibold text-ground';
 const SECONDARY_LINK_CLASS =
   'inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-line-strong bg-panel px-2.5 text-xs font-medium text-fg hover:bg-hover';
 
@@ -98,28 +88,16 @@ function HealthPill({ status }: { status: EngineStatus }) {
 function StateCard({
   children,
   icon,
-  state,
   title,
-  tone,
 }: {
   children: ReactNode;
   icon: ReactNode;
-  state: 'capability-disabled' | 'request-failed';
   title: string;
-  tone: 'muted' | 'error';
 }) {
   return (
-    <section
-      data-state={state}
-      role={tone === 'error' ? 'alert' : undefined}
-      className="rounded-[3px] border border-line bg-panel p-6"
-    >
+    <section role="alert" className="rounded-[3px] border border-line bg-panel p-6">
       <div className="flex items-start gap-3.5">
-        <span
-          className={`inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[3px] ${
-            tone === 'error' ? 'bg-err-bg text-err' : 'bg-code text-fg-2'
-          }`}
-        >
+        <span className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[3px] bg-err-bg text-err">
           {icon}
         </span>
         <div className="min-w-0 flex-1">
@@ -300,10 +278,9 @@ export function EngineHealthPage() {
   const healthQuery = useQuery(engineHealthQueryOptions(projectId, POLL_INTERVAL_MS));
   const health = healthQuery.data;
   const error = healthQuery.error;
-  const engineDisabled = isEngineApiDisabled(error);
   // The public demo serves projection dry runs but not engine health, so its 401 here says nothing about repair.
   const isPublicDemo = useRuntimeAuth().public_demo_enabled === true;
-  const showRepair = !engineDisabled && (isPublicDemo || !isAuthError(error));
+  const showRepair = isPublicDemo || !isAuthError(error);
   const scrollToRepair = showRepair && location.hash === `#${PROJECTION_REPAIR_ID}`;
   const healthSettled = !healthQuery.isPending;
 
@@ -317,37 +294,6 @@ export function EngineHealthPage() {
   let body: ReactNode = null;
   if (error && isAuthError(error)) {
     body = <AuthErrorBanner message={errorMessage(error)} />;
-  } else if (error && engineDisabled) {
-    body = (
-      <StateCard
-        icon={<PowerOff aria-hidden="true" className="h-[17px] w-[17px]" />}
-        state="capability-disabled"
-        title="Engine health is not enabled on this server"
-        tone="muted"
-      >
-        <p className="mt-1.5 max-w-[520px] text-[12.5px] leading-[1.6] text-fg-2">
-          A configuration state, not an error. The engine API is disabled, so there is no
-          projector, queue, or worker data to report. Retrying will not change the result.
-        </p>
-        <div className="mt-3.5 flex flex-wrap gap-2">
-          <Link className={PRIMARY_LINK_CLASS} to={buildProjectPath('/traces', projectId)}>
-            Back to Traces
-          </Link>
-          <a
-            className={SECONDARY_LINK_CLASS}
-            href={ENABLE_ENGINE_API_DOCS_URL}
-            rel="noreferrer"
-            target="_blank"
-          >
-            How to enable the engine API
-            <ArrowUpRight aria-hidden="true" className="h-3 w-3" />
-          </a>
-        </div>
-        <p className="mt-3.5 font-mono text-[11px] text-fg-3">
-          engine api · disabled · returned {error.status}
-        </p>
-      </StateCard>
-    );
   } else if (error) {
     const staleAge = health
       ? describeAge(healthQuery.dataUpdatedAt, healthQuery.errorUpdatedAt || Date.now())
@@ -357,13 +303,11 @@ export function EngineHealthPage() {
       <>
         <StateCard
           icon={<CircleAlert aria-hidden="true" className="h-[17px] w-[17px]" />}
-          state="request-failed"
           title="Could not load engine health"
-          tone="error"
         >
           <p className="mt-1.5 max-w-[520px] text-[12.5px] leading-[1.6] text-fg-2">
             {serverAnswered
-              ? 'The engine API is enabled but the request failed.'
+              ? 'The server answered with an error.'
               : 'The request failed before the server answered.'}{' '}
             {staleAge
               ? `The last successful read was ${staleAge} ago, shown below as stale rather than hidden.`
@@ -410,11 +354,7 @@ export function EngineHealthPage() {
         description={
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             {healthSettled ? <HealthPill status={describeEngineStatus(health, error)} /> : null}
-            <span>
-              {engineDisabled
-                ? 'Preview. The engine API is disabled on this server.'
-                : 'Preview. Projection repair is now part of this page.'}
-            </span>
+            <span>Preview. Projection repair is now part of this page.</span>
           </div>
         }
         title="Engine health"

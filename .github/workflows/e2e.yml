@@ -78,7 +78,6 @@ jobs:
           done
         env:
           DATABASE_URL: postgres://continua:continua@localhost:5432/continua?sslmode=disable
-          ENGINE_PUBLIC_API_ENABLED: "true"
           PORT: 8081
 
       - name: Start engine

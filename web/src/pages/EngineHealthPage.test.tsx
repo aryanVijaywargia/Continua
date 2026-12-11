@@ -273,7 +273,7 @@ describe('EngineHealthPage', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Could not load engine health');
-    expect(alert).toHaveTextContent('The engine API is enabled but the request failed.');
+    expect(alert).toHaveTextContent('The server answered with an error.');
     expect(alert).toHaveTextContent('No successful read is available yet.');
     expect(alert).toHaveTextContent('GET /v1/engine/health · 503 · request timed out');
     expect(within(alert).getByRole('link', { name: 'Back to Engine Runs' })).toHaveAttribute(
@@ -319,34 +319,6 @@ describe('EngineHealthPage', () => {
     expect(screen.getAllByText(/stale · less than a minute old/)).toHaveLength(3);
   });
 
-  it('shows the disabled capability as a configuration state without retrying', async () => {
-    mockedFetchEngineHealth.mockRejectedValue(new ApiError(404, 'not_found', 'Resource not found'));
-
-    renderEngineHealthPage('/tools/engine-health?project_id=11111111-1111-4111-8111-111111111111');
-
-    const heading = await screen.findByRole('heading', {
-      name: 'Engine health is not enabled on this server',
-    });
-    const card = heading.closest('[data-state="capability-disabled"]') as HTMLElement;
-    expect(card).not.toBeNull();
-    const scoped = within(card);
-    expect(scoped.getByText(/A configuration state, not an error\./)).toBeInTheDocument();
-    expect(scoped.getByText('engine api · disabled · returned 404')).toBeInTheDocument();
-    expect(scoped.getByRole('link', { name: 'Back to Traces' })).toHaveAttribute(
-      'href',
-      '/traces?project_id=11111111-1111-4111-8111-111111111111'
-    );
-    expect(
-      scoped.getByRole('link', { name: /How to enable the engine API/ })
-    ).toHaveAttribute('href', 'https://www.continua.in/docs/debugger/engine-runs');
-    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.queryByText('Could not load engine health')).not.toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Projection repair' })).not.toBeInTheDocument();
-    expect(within(screen.getByRole('banner')).getByText('Off')).toBeInTheDocument();
-    expect(mockedFetchEngineHealth).toHaveBeenCalledTimes(1);
-  });
-
   it('hides projection repair when the engine API rejects the credentials', async () => {
     mockedFetchEngineHealth.mockRejectedValue(
       new ApiError(401, 'missing_credentials', 'Authentication required')
@@ -366,21 +338,5 @@ describe('EngineHealthPage', () => {
     expect(await within(screen.getByRole('banner')).findByText('No access')).toBeInTheDocument();
     const section = screen.getByRole('region', { name: 'Projection repair' });
     expect(within(section).getByRole('button', { name: 'Run dry run' })).toBeEnabled();
-  });
-
-  it('stops polling once the engine API reports disabled', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    mockedFetchEngineHealth.mockRejectedValue(new ApiError(404, 'not_found', 'Resource not found'));
-    renderEngineHealthPage();
-
-    expect(
-      await screen.findByRole('heading', { name: 'Engine health is not enabled on this server' })
-    ).toBeInTheDocument();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(15_000);
-    });
-
-    expect(mockedFetchEngineHealth).toHaveBeenCalledTimes(1);
   });
 });

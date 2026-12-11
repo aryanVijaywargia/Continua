@@ -41,7 +41,6 @@ from .types import (
     EngineStartRunResponse,
 )
 
-_PREVIEW_HEADERS = {"X-Continua-Engine-Preview": "1"}
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
@@ -81,7 +80,6 @@ class EngineControlClient:
             "/v1/engine/runs",
             EngineStartRunResponse,
             json=self._json_body(request),
-            headers=_PREVIEW_HEADERS,
         )
 
     def signal(
@@ -94,7 +92,6 @@ class EngineControlClient:
             f"/v1/engine/runs/{run_id}/signal",
             EngineControlResponse,
             json=self._json_body(request),
-            headers=_PREVIEW_HEADERS,
         )
 
     def cancel(self, run_id: UUID | str) -> EngineControlResponse:
@@ -102,7 +99,6 @@ class EngineControlClient:
             "POST",
             f"/v1/engine/runs/{run_id}/cancel",
             EngineControlResponse,
-            headers=_PREVIEW_HEADERS,
         )
 
     def suspend(self, run_id: UUID | str) -> EngineRunResponse:
@@ -110,7 +106,6 @@ class EngineControlClient:
             "POST",
             f"/v1/engine/runs/{run_id}/suspend",
             EngineRunResponse,
-            headers=_PREVIEW_HEADERS,
         )
 
     def resume(self, run_id: UUID | str) -> EngineRunResponse:
@@ -118,7 +113,6 @@ class EngineControlClient:
             "POST",
             f"/v1/engine/runs/{run_id}/resume",
             EngineRunResponse,
-            headers=_PREVIEW_HEADERS,
         )
 
     def terminate(self, run_id: UUID | str) -> EngineRunResultResponse:
@@ -126,7 +120,6 @@ class EngineControlClient:
             "POST",
             f"/v1/engine/runs/{run_id}/terminate",
             EngineRunResultResponse,
-            headers=_PREVIEW_HEADERS,
         )
 
     def get_instance(self, instance_key: str) -> EngineInstanceResponse:
@@ -184,7 +177,6 @@ class EngineControlClient:
             f"/v1/engine/runs/{run_id}/purge",
             EnginePurgeResponse,
             json=request.model_dump(mode="json"),
-            headers=_PREVIEW_HEADERS,
         )
 
     def repair(self, run_id: UUID | str) -> EngineRepairResponse:
@@ -192,7 +184,6 @@ class EngineControlClient:
             "POST",
             f"/v1/engine/runs/{run_id}/repair",
             EngineRepairResponse,
-            headers=_PREVIEW_HEADERS,
         )
 
     def backfill_projections(
@@ -222,7 +213,6 @@ class EngineControlClient:
             "/v1/engine/projections/backfill",
             EngineProjectionBackfillResponse,
             json=request.model_dump(mode="json", exclude_none=True),
-            headers=_PREVIEW_HEADERS,
         )
 
     def backfill_projections_all(
@@ -321,9 +311,8 @@ class EngineControlClient:
         *,
         json: Any | None = None,
         params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
     ) -> ModelT:
-        response = self._request(method, path, json=json, params=params, headers=headers)
+        response = self._request(method, path, json=json, params=params)
         return model.model_validate(response.json())
 
     def _request(
@@ -333,7 +322,6 @@ class EngineControlClient:
         *,
         json: Any | None = None,
         params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         try:
             response = self._client.request(
@@ -341,7 +329,6 @@ class EngineControlClient:
                 path,
                 json=json,
                 params=params,
-                headers=headers,
             )
         except httpx.RequestError as exc:
             raise NetworkError("Network request failed", cause=exc) from exc

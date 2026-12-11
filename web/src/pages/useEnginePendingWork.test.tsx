@@ -79,7 +79,7 @@ describe('useEnginePendingWork', () => {
     }
   );
 
-  it('uses the enginePendingWork query key, polls active statuses, and omits the preview header', async () => {
+  it('uses the enginePendingWork query key and polls active statuses', async () => {
     const queryClient = createQueryClient();
     const wrapper = createWrapper(queryClient);
 
@@ -103,12 +103,6 @@ describe('useEnginePendingWork', () => {
       'Content-Type': 'application/json',
       Authorization: 'Bearer test-key',
     });
-    expect(
-      ((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.headers as Record<
-        string,
-        string
-      > | undefined)?.['X-Continua-Engine-Preview']
-    ).toBeUndefined();
 
     const initialCallCount = fetchMock.mock.calls.length;
 
@@ -142,10 +136,10 @@ describe('useEnginePendingWork', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('stops polling once the engine API answers 404', async () => {
+  it('stops polling once the run is not found', async () => {
     fetchMock.mockImplementation(() =>
       Promise.resolve(
-        new Response(JSON.stringify({ code: 'not_found', message: 'engine API disabled' }), {
+        new Response(JSON.stringify({ code: 'not_found', message: 'engine run not found' }), {
           status: 404,
           headers: { 'Content-Type': 'application/json' },
         })

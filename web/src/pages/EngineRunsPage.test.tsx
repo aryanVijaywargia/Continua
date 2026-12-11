@@ -1158,7 +1158,6 @@ describe('StartEngineRunDialog', () => {
     expect(new URL(readRequestUrl(postInput), 'http://localhost').pathname).toBe(
       '/v1/engine/runs'
     );
-    expect(new Headers(postInit.headers).get('X-Continua-Engine-Preview')).not.toBeNull();
     expect(JSON.parse(postInit.body as string)).toEqual({
       instance_key: 'checkout-42',
       definition_name: 'checkout',

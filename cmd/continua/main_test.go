@@ -9,12 +9,15 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -287,6 +290,112 @@ func TestServeMigratesAnEmptyDatabase(t *testing.T) {
 	assert.Equal(t, 1, defaultProjects, "a restart must keep the one default project")
 }
 
+// serve answers OTLP and the engine API with no setting and no preview header
+// (#336). Until the first /v1/engine request it runs no engine goroutine and
+// sends no engine query.
+func TestServeRunsNoEngineWorkBeforeTheFirstEngineRequest(t *testing.T) {
+	db := newIsolatedPlatformTestDatabase(t)
+	setServeTestEnv(t, db.databaseURL)
+	ctx := context.Background()
+
+	queries := &queryRecorder{}
+	var handler http.Handler
+	app := newServerApp(
+		fx.Decorate(func(lc fx.Lifecycle, pool *pgxpool.Pool) (*pgxpool.Pool, error) {
+			cfg := pool.Config()
+			cfg.ConnConfig.Tracer = queries
+			traced, err := pgxpool.NewWithConfig(ctx, cfg)
+			if err != nil {
+				return nil, err
+			}
+			lc.Append(fx.StopHook(traced.Close))
+			return traced, nil
+		}),
+		fx.Populate(&handler),
+	)
+	require.NoError(t, app.Err())
+	require.NoError(t, app.Start(ctx))
+	t.Cleanup(func() { require.NoError(t, app.Stop(context.Background())) })
+
+	serve := func(method, target, contentType, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.Host = "127.0.0.1"
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	otlpExport := `{"resourceSpans":[{"scopeSpans":[{"spans":[{
+		"traceId":"5b8efff798038103d269b633813fc60c","spanId":"eee19b7ec3c1b174","name":"root",
+		"startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000001000000000"}]}]}]}`
+	rec := serve(http.MethodPost, "/v1/traces", "application/json", otlpExport)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = serve(http.MethodGet, "/api/traces", "", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"total":1`, "the OTLP export must be stored")
+
+	assert.Empty(t, queries.engineQueries(), "serve must send no engine query before the first /v1/engine request")
+	assert.Empty(t, engineGoroutines(), "serve must start no engine goroutine")
+
+	rec = serve(http.MethodGet, "/v1/engine/health", "", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = serve(http.MethodPost, "/v1/engine/projections/backfill", "application/json", `{}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.NotEmpty(t, queries.engineQueries(), "the recorder must see the engine queries of /v1/engine requests")
+}
+
+// queryRecorder is a pgx tracer that keeps the SQL of every query.
+type queryRecorder struct {
+	mu  sync.Mutex
+	sql []string
+}
+
+func (r *queryRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sql = append(r.sql, data.SQL)
+	return ctx
+}
+
+func (*queryRecorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// engineQueries returns the recorded queries that read or write the engine schema.
+func (r *queryRecorder) engineQueries() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var engine []string
+	for _, sql := range r.sql {
+		if strings.Contains(sql, "engine.") {
+			engine = append(engine, sql)
+		}
+	}
+	return engine
+}
+
+// engineGoroutines returns the stacks of the goroutines that run engine code.
+func engineGoroutines() []string {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	var stacks []string
+	for _, stack := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(stack, "github.com/continua-ai/continua/engine/") ||
+			strings.Contains(stack, "github.com/continua-ai/continua/internal/enginecontrol") {
+			stacks = append(stacks, stack)
+		}
+	}
+	return stacks
+}
+
 // With CONTINUA_AUTH_TOKEN set, serve may bind a non-loopback address, and every
 // request but the health probe needs the token (#282).
 func TestServeWithTokenRequiresBearer(t *testing.T) {
@@ -417,15 +526,13 @@ func captureStderr(t *testing.T, fn func()) string {
 	return <-output
 }
 
-// setServeTestEnv points serve at databaseURL on a free loopback port, with the
-// engine API on.
+// setServeTestEnv points serve at databaseURL on a free loopback port.
 func setServeTestEnv(t *testing.T, databaseURL string) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", databaseURL)
 	t.Setenv("HOST", "127.0.0.1")
 	t.Setenv("PORT", "0")
 	t.Setenv("CONTINUA_AUTH_TOKEN", "")
-	t.Setenv("ENGINE_PUBLIC_API_ENABLED", "true")
 }
 
 // serveLoopbackRequest sends a GET to target with Host 127.0.0.1, and with the

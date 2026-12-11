@@ -43,7 +43,7 @@ func TestRemoteActivityReportAndTerminateLockRunBeforeTask(t *testing.T) {
 			path:        "complete",
 			body:        EngineRemoteActivityCompleteRequest{WorkerId: "worker-a", Output: map[string]any{"ok": true}},
 			serve: func(s *Server, w http.ResponseWriter, r *http.Request, taskID uuid.UUID) {
-				s.CompleteRemoteActivityTask(w, r, taskID, CompleteRemoteActivityTaskParams{})
+				s.CompleteRemoteActivityTask(w, r, taskID)
 			},
 			taskStatus: enginedb.EngineActivityTaskStatusCompleted,
 		},
@@ -53,7 +53,7 @@ func TestRemoteActivityReportAndTerminateLockRunBeforeTask(t *testing.T) {
 			path:        "fail",
 			body:        EngineRemoteActivityFailRequest{WorkerId: "worker-a", ErrorCode: "temporary", ErrorMessage: "try again"},
 			serve: func(s *Server, w http.ResponseWriter, r *http.Request, taskID uuid.UUID) {
-				s.FailRemoteActivityTask(w, r, taskID, FailRemoteActivityTaskParams{})
+				s.FailRemoteActivityTask(w, r, taskID)
 			},
 			// The retry queues the task again, and the terminate then cancels it.
 			taskStatus: enginedb.EngineActivityTaskStatusCancelled,
@@ -65,7 +65,7 @@ func TestRemoteActivityReportAndTerminateLockRunBeforeTask(t *testing.T) {
 			path:        "fail",
 			body:        EngineRemoteActivityFailRequest{WorkerId: "worker-a", ErrorCode: "fatal", ErrorMessage: "gave up"},
 			serve: func(s *Server, w http.ResponseWriter, r *http.Request, taskID uuid.UUID) {
-				s.FailRemoteActivityTask(w, r, taskID, FailRemoteActivityTaskParams{})
+				s.FailRemoteActivityTask(w, r, taskID)
 			},
 			taskStatus: enginedb.EngineActivityTaskStatusFailed,
 		},
@@ -158,7 +158,6 @@ func startRemoteActivityReport(
 	return startTerminateWakeOp(t, cancel, func(op *terminateWakeOp) error {
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost,
 			"/v1/engine/activities/"+taskID.String()+"/"+report.path, bytes.NewReader(body))
-		req.Header.Set(enginePreviewHeader, "1")
 		req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 		op.rec = httptest.NewRecorder()
 		report.serve(server, op.rec, req, taskID)

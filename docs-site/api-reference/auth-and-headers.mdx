@@ -5,8 +5,8 @@ description: "What every Continua REST request looks like: auth schemes, project
 
 Every Continua REST endpoint is generated from
 [`contracts/openapi/openapi.yaml`](https://github.com/aryanVijaywargia/Continua/blob/main/contracts/openapi/openapi.yaml).
-This page covers the cross-cutting concerns: auth, scoping, and preview gates. They don't
-fit on individual endpoint pages.
+This page covers the cross-cutting concerns: auth, scoping, and preview headers. They
+don't fit on individual endpoint pages.
 
 ## Authentication
 
@@ -56,19 +56,12 @@ Some endpoints use preview headers while their contracts stabilise:
 | Header | Required by | Notes |
 | --- | --- | --- |
 | `X-Continua-Async-Version: 2` | `POST /v1/ingest` for true-async durable ingest | Without it, the server may run sync or fall back to legacy async behaviour |
-| `X-Continua-Engine-Preview: 1` | Optional for mutating (POST) `/v1/engine/*` endpoints | Deprecated during the sunset window; all engine routes still need `ENGINE_PUBLIC_API_ENABLED=true` server-side |
 
 Preview headers exist so we can ship surfaces under iteration without breaking
-non-preview clients. The engine header is no longer required and will be removed in a
-following release. See the [path to GA for `/v1/engine/*`](/concepts/engine-foundation#path-to-ga-for-v1engine).
+non-preview clients. The `/v1/engine/*` endpoints and `POST /v1/traces` need no header
+and no server setting.
 
-Two surfaces are gated server-side rather than by a header, and return `404` while their
-flag is off:
-
-| Endpoint | Server flag |
-| --- | --- |
-| `/v1/engine/*` | `ENGINE_PUBLIC_API_ENABLED=true` |
-| `POST /v1/traces` (OTLP/HTTP trace ingest) | `INGEST_OTLP_ENABLED=true` |
+## OTLP/HTTP trace ingest
 
 `POST /v1/traces` follows the OTLP specification rather than Continua's JSON
 conventions: the request body is a protobuf `ExportTraceServiceRequest`
@@ -101,16 +94,13 @@ An export maps onto Continua like this:
   writes, becomes an error-level `exception` event that keeps `exception.stacktrace` in its
   payload. Span kind and links are kept in the span's `metadata.otel`.
 
-`401` and the preview-gate `404` are the exceptions: they never reach the handler.
-Shared auth and route-gate middleware answer them ahead of it, so they keep the
-platform's standard shapes - a JSON `Error` body for `401`, the router's plain-text not
-found for `404`. Making that middleware speak protobuf for one path would change every
-other endpoint.
+A `401` is the exception: it never reaches the handler. The shared auth middleware
+answers it ahead of the handler, so it keeps the platform's JSON `Error` body. Making that
+middleware speak protobuf for one path would change every other endpoint.
 
 Continua ingests only the trace signal. `POST /v1/metrics` and `POST /v1/logs`, which an
 OpenTelemetry SDK derives from the same endpoint, return `501 Not Implemented` with a
-`google.rpc.Status` that names `/v1/traces`, whether or not `INGEST_OTLP_ENABLED` is set.
-Like the trace handler's errors, the Status uses the request's encoding: JSON for an
+`google.rpc.Status` that names `/v1/traces`. Like the trace handler's errors, the Status uses the request's encoding: JSON for an
 `application/json` request, protobuf otherwise. An exporter reports this as a permanent
 error.
 

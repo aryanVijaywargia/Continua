@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import {
+  ApiError,
   fetchEnginePendingWork,
   isAuthError,
-  isEngineApiDisabled,
   type EnginePendingWorkResponse,
   type EngineRunStatus,
 } from '../api/client';
@@ -24,9 +24,9 @@ export function shouldPollEnginePendingWork(
   );
 }
 
-/** A disabled engine API (404) or missing access (401, 403) will not change on the next poll. */
+/** A missing run (404) or missing access (401, 403) will not change on the next poll. */
 export function stopsEnginePolling(error: unknown): boolean {
-  return isEngineApiDisabled(error) || isAuthError(error);
+  return (error instanceof ApiError && error.status === 404) || isAuthError(error);
 }
 
 export function useEnginePendingWork(

@@ -57,7 +57,6 @@ type remoteActivityFailRequest struct {
 func (s *Server) ClaimRemoteActivityTasks(
 	w http.ResponseWriter,
 	r *http.Request,
-	_ ClaimRemoteActivityTasksParams,
 ) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
@@ -100,7 +99,6 @@ func (s *Server) HeartbeatRemoteActivityTask(
 	w http.ResponseWriter,
 	r *http.Request,
 	id openapi_types.UUID,
-	_ HeartbeatRemoteActivityTaskParams,
 ) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
@@ -136,7 +134,6 @@ func (s *Server) CompleteRemoteActivityTask(
 	w http.ResponseWriter,
 	r *http.Request,
 	id openapi_types.UUID,
-	_ CompleteRemoteActivityTaskParams,
 ) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
@@ -173,7 +170,6 @@ func (s *Server) FailRemoteActivityTask(
 	w http.ResponseWriter,
 	r *http.Request,
 	id openapi_types.UUID,
-	_ FailRemoteActivityTaskParams,
 ) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {

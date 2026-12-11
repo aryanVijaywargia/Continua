@@ -2,7 +2,7 @@
 
 Local runbook:
 - Start Postgres and set DATABASE_URL for the target database.
-- Run `continua serve` with ENGINE_PUBLIC_API_ENABLED=true.
+- Run `continua serve`.
 - Run `continua-engine migrate up` and `continua-engine serve` against the same DATABASE_URL.
 - Set CONTINUA_ENDPOINT to that server. The tests use its `default` project.
 """

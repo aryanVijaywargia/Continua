@@ -20,15 +20,13 @@ import (
 )
 
 // newIngestRouter builds the production router over a server that ingests
-// inline and has the OTLP and engine routes on.
+// inline. The OTLP and engine routes need no setting to answer (#336).
 func newIngestRouter(t *testing.T, token string) (http.Handler, *store.Store) {
 	t.Helper()
 
 	platformStore := store.New(testutil.TestDB(t))
 	server := NewServer(platformStore, ingest.NewService(platformStore, nil, ingest.NewProcessor(platformStore, nil), nil))
 	server.engineControl = newEngineControlService(platformStore)
-	server.enginePublicAPIEnabled = true
-	server.otlpIngestEnabled = true
 	server.authToken = token
 	return newProjectRouter(server, platformStore), platformStore
 }
@@ -108,7 +106,6 @@ func TestNewRouter_TokenGuardsEveryRouteGroup(t *testing.T) {
 		{name: "engine write", want: http.StatusBadRequest, newRequest: func() *http.Request {
 			req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs", strings.NewReader(`{}`))
 			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set(enginePreviewHeader, "1")
 			return req
 		}},
 		{name: "web ui", newRequest: func() *http.Request {

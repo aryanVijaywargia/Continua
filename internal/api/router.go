@@ -22,14 +22,13 @@ func NewRouter(server *Server, resolver middleware.ProjectResolver) http.Handler
 	r.Use(chimiddleware.RealIP)
 	r.Use(chimiddleware.Logger)
 	r.Use(chimiddleware.Recoverer)
-	// The guard runs ahead of the route gates and of auth: a loopback bind
-	// needs no credential, so the guard is what keeps cross-site and DNS
-	// rebinding pages out.
+	// The guard runs ahead of auth: a loopback bind needs no credential, so
+	// the guard is what keeps cross-site and DNS rebinding pages out.
 	r.Use(middleware.HostOriginGuard(server.allowedHosts))
 	r.Use(middleware.BearerToken(server.authToken))
-	// The OTLP gate runs at the root because the metrics and logs paths it rejects are
-	// not mounted; group middleware would never see them.
-	r.Use(otlpRouteAvailabilityMiddleware(server))
+	// This runs at the root because the metrics and logs paths it rejects are not
+	// mounted; group middleware would never see them.
+	r.Use(otlpUnsupportedSignalsMiddleware)
 
 	// Health endpoint (NOT in OpenAPI - routed directly), open even with a token
 	r.Get("/api/health", server.HealthCheck)
@@ -37,10 +36,8 @@ func NewRouter(server *Server, resolver middleware.ProjectResolver) http.Handler
 
 	// All OpenAPI routes run for one project
 	r.Group(func(r chi.Router) {
-		r.Use(engineRouteAvailabilityMiddleware(server))
 		r.Use(middleware.ResolveProject(resolver))
 		r.Use(engineSchemaMiddleware(server.engineSchema))
-		r.Use(enginePreviewHeaderMiddleware())
 
 		// Mount OpenAPI handlers
 		HandlerWithOptions(server, ChiServerOptions{
