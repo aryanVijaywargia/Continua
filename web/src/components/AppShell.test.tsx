@@ -20,6 +20,10 @@ import { AppShell } from './AppShell';
 const PRIMARY_PROJECT_ID = '11111111-1111-1111-1111-111111111111';
 const SECONDARY_PROJECT_ID = '22222222-2222-2222-2222-222222222222';
 
+function findProjectChip(name = 'Primary Project') {
+  return screen.findByRole('button', { name: `Active project: ${name}` });
+}
+
 function createQueryClient() {
   return new QueryClient({
     defaultOptions: {
@@ -212,7 +216,7 @@ describe('AppShell', () => {
   it('renders the console shell, project switcher, and project-aware navigation', async () => {
     await renderShell(`/sessions?project_id=${PRIMARY_PROJECT_ID}`);
 
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+    expect(await findProjectChip()).toBeInTheDocument();
     expect(screen.getByText('Session list content')).toBeInTheDocument();
     expect(screen.getByText('Session list content').closest('.console-theme')).not.toBeNull();
 
@@ -265,7 +269,7 @@ describe('AppShell', () => {
   it('links the console brand back to the landing page', async () => {
     await renderShell('/sessions');
 
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+    expect(await findProjectChip()).toBeInTheDocument();
     const brandLink = screen.getByRole('link', { name: 'Go to landing page' });
 
     expect(brandLink).toHaveAttribute('href', '/');
@@ -277,11 +281,18 @@ describe('AppShell', () => {
     const user = userEvent.setup();
     await renderShell(`/dashboard?project_id=${PRIMARY_PROJECT_ID}`);
 
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
-    await user.selectOptions(
-      screen.getByLabelText('Active project'),
-      SECONDARY_PROJECT_ID
+    expect(await findProjectChip()).toBeInTheDocument();
+    await user.click(await findProjectChip());
+    expect(screen.getByRole('menu', { name: 'Switch project' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: 'Primary Project' })).toHaveAttribute(
+      'aria-checked',
+      'true'
     );
+    expect(screen.getByRole('menuitem', { name: 'Manage projects' })).toHaveAttribute(
+      'href',
+      `/projects?project_id=${PRIMARY_PROJECT_ID}`
+    );
+    await user.click(screen.getByRole('menuitemradio', { name: 'Secondary Project' }));
 
     await waitFor(() => {
       expect(screen.getByTestId('location-probe')).toHaveTextContent(
@@ -292,12 +303,14 @@ describe('AppShell', () => {
       'href',
       `/traces?project_id=${SECONDARY_PROJECT_ID}`
     );
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(await findProjectChip('Secondary Project')).toHaveFocus();
   });
 
   it('selects the first project and canonicalizes the URL on first protected visit', async () => {
     await renderShell('/dashboard');
 
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+    expect(await findProjectChip()).toBeInTheDocument();
     expect(screen.getByText('Overview content')).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId('location-probe')).toHaveTextContent(
@@ -416,7 +429,6 @@ describe('AppShell', () => {
     await renderShell('/dashboard');
 
     expect(await screen.findByText('Overview content')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Active project')).not.toBeInTheDocument();
     await waitFor(() => {
       expect(getKnownProjectApiKey(PRIMARY_PROJECT_ID)).toBe('pk_manually_pasted');
     });
@@ -452,7 +464,7 @@ describe('AppShell', () => {
 
     await renderShell('/dashboard');
 
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+    expect(await findProjectChip()).toBeInTheDocument();
     await waitFor(() => {
       expect(getKnownProjectApiKey(SECONDARY_PROJECT_ID)).toBe('pk_manually_pasted');
     });
@@ -557,7 +569,7 @@ describe('AppShell', () => {
   it('leaves the mounted shell when the local API key is cleared', async () => {
     await renderShell('/dashboard');
 
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+    expect(await findProjectChip()).toBeInTheDocument();
 
     act(() => {
       clearApiKey();
@@ -570,7 +582,7 @@ describe('AppShell', () => {
     const user = userEvent.setup();
     await renderShell();
 
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+    expect(await findProjectChip()).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
     expect(screen.getByRole('combobox', { name: 'Search commands' })).toBeInTheDocument();
   });
@@ -580,10 +592,10 @@ describe('AppShell', () => {
 
     await renderShell();
 
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+    expect(await findProjectChip()).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Primary' })).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Mobile primary' })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Project')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^Active project:/ })).toHaveLength(1);
   });
 
   it('keeps full navigation in the drawer on mobile breakpoints', async () => {
@@ -597,7 +609,7 @@ describe('AppShell', () => {
     await user.click(screen.getByRole('button', { name: 'Open navigation' }));
 
     expect(screen.getByRole('navigation', { name: 'Mobile primary' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Project')).toHaveValue(PRIMARY_PROJECT_ID);
+    expect(await findProjectChip()).toHaveAttribute('aria-haspopup', 'menu');
   });
 
   it('switches the shell into read-only demo mode without loading projects', async () => {
@@ -614,14 +626,14 @@ describe('AppShell', () => {
     expect(
       screen.getByRole('link', { name: 'Run locally' })
     ).toBeInTheDocument();
-    expect(screen.queryByLabelText('Active project')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Active project/)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /^Engine/ })).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(engineHealthMock).not.toHaveBeenCalled();
   });
 
-  it('hides the project switcher when the deployment has one project', async () => {
+  it('shows a read-only project chip when the deployment has one project', async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -641,8 +653,9 @@ describe('AppShell', () => {
     await renderShell('/dashboard');
 
     expect(await screen.findByText('Overview content')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Active project')).not.toBeInTheDocument();
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.getByText('Primary Project')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Active project/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
   it('polls engine health and stops once the engine API reports disabled', async () => {
@@ -689,7 +702,7 @@ describe('AppShell', () => {
     const user = userEvent.setup();
     await renderShell();
 
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+    expect(await findProjectChip()).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
     await user.click(screen.getByRole('option', { name: /Theme: Light/ }));
 

@@ -734,6 +734,14 @@ async function gotoAndCapture(
   });
 }
 
+async function switchProject(page: Page, testInfo: TestInfo, projectName: string) {
+  if (testInfo.project.name === 'mobile-chromium') {
+    await page.getByRole('button', { name: 'Open navigation' }).click();
+  }
+  await page.getByRole('button', { name: /^Active project:/ }).click();
+  await page.getByRole('menuitemradio', { name: projectName }).click();
+}
+
 test('opens a protected route and switches the selected project', async ({ page }, testInfo) => {
   const isMobile = testInfo.project.name === 'mobile-chromium';
   if (!isMobile) {
@@ -748,24 +756,26 @@ test('opens a protected route and switches the selected project', async ({ page 
 
   if (isMobile) {
     await page.getByRole('button', { name: 'Open navigation' }).click();
-    const projectSwitcher = page.getByRole('combobox', { name: 'Project' });
-    await expect(projectSwitcher).toBeVisible();
-    await expect(projectSwitcher).toHaveValue(PRIMARY_PROJECT_ID);
-    await projectSwitcher.selectOption(SECONDARY_PROJECT_ID);
-    await expect(page).toHaveURL(new RegExp(`project_id=${SECONDARY_PROJECT_ID}`));
-    await page.getByRole('button', { name: 'Open navigation' }).click();
-    await expect(page.getByRole('combobox', { name: 'Project' })).toHaveValue(
-      SECONDARY_PROJECT_ID
-    );
-    return;
   }
-
-  const projectSwitcher = page.getByLabel('Active project');
-  await expect(projectSwitcher).toBeVisible();
-  await expect(projectSwitcher).toHaveValue(PRIMARY_PROJECT_ID);
-  await projectSwitcher.selectOption(SECONDARY_PROJECT_ID);
+  const projectChip = page.getByRole('button', { name: /^Active project:/ });
+  await expect(projectChip).toHaveAccessibleName('Active project: Primary Project');
+  await projectChip.click();
+  await expect(page.getByRole('menuitemradio', { name: 'Primary Project' })).toBeFocused();
+  await expect(page.getByRole('menuitemradio', { name: 'Primary Project' })).toHaveAttribute(
+    'aria-checked',
+    'true'
+  );
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitemradio', { name: 'Secondary Project' })).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(page).toHaveURL(new RegExp(`project_id=${SECONDARY_PROJECT_ID}`));
-  await expect(projectSwitcher).toHaveValue(SECONDARY_PROJECT_ID);
+
+  if (isMobile) {
+    await page.getByRole('button', { name: 'Open navigation' }).click();
+  } else {
+    await expect(projectChip).toBeFocused();
+  }
+  await expect(projectChip).toHaveAccessibleName('Active project: Secondary Project');
 });
 
 test('switches displayed traces with the selected project API key in local mode', async ({
@@ -780,14 +790,7 @@ test('switches displayed traces with the selected project API key in local mode'
   ).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`project_id=${PRIMARY_PROJECT_ID}`));
 
-  if (testInfo.project.name === 'mobile-chromium') {
-    await page.getByRole('button', { name: 'Open navigation' }).click();
-    await page.getByRole('combobox', { name: 'Project' }).selectOption(
-      SECONDARY_PROJECT_ID
-    );
-  } else {
-    await page.getByLabel('Active project').selectOption(SECONDARY_PROJECT_ID);
-  }
+  await switchProject(page, testInfo, 'Secondary Project');
 
   await expect(page).toHaveURL(new RegExp(`project_id=${SECONDARY_PROJECT_ID}`));
   await expect(
@@ -819,14 +822,7 @@ test('opens the console with no API key and switches projects in local single-us
     await page.evaluate(() => window.localStorage.getItem('continua_api_key'))
   ).toBeNull();
 
-  if (testInfo.project.name === 'mobile-chromium') {
-    await page.getByRole('button', { name: 'Open navigation' }).click();
-    await page.getByRole('combobox', { name: 'Project' }).selectOption(
-      SECONDARY_PROJECT_ID
-    );
-  } else {
-    await page.getByLabel('Active project').selectOption(SECONDARY_PROJECT_ID);
-  }
+  await switchProject(page, testInfo, 'Secondary Project');
 
   await expect(page).toHaveURL(new RegExp(`project_id=${SECONDARY_PROJECT_ID}`));
   await expect(
@@ -1256,7 +1252,7 @@ test('walks the public demo flow from landing through debugger reads', async ({ 
 
   await page.goto('/traces');
   await expect(page.getByRole('heading', { name: 'Traces' })).toBeVisible();
-  await expect(page.getByLabel('Active project')).toHaveCount(0);
+  await expect(page.getByText(/Active project/)).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0);
   await page.goto('/engine/runs');
   await expect(page.getByRole('heading', { name: 'Engine Runs' })).toBeVisible();
