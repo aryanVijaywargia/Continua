@@ -3,7 +3,9 @@ title: "Installation"
 description: "Run Continua locally: the built binary for a quick start, or native dev for live frontend iteration."
 ---
 
-Continua ships as a single Go binary plus a Postgres database. There are two supported
+Continua ships as a single Go binary. It stores its data in SQLite at
+`~/.continua/continua.db`, or in Postgres when `DATABASE_URL` is set. The durable engine
+needs Postgres until the next release. There are two supported
 local setups: the **built binary** (one server process with the UI embedded) and the
 **native dev console** (live Vite reload).
 
@@ -16,8 +18,6 @@ Use this path for first contact and to ingest your own traces.
 - Git
 - Go 1.25+
 - Node.js 20+ and pnpm 9+ (to build the UI)
-- A Postgres 16 database. The `DATABASE_URL` below assumes a `continua` user with
-  password `continua` and a `continua` database
 - A free local port `8080`
 
 ### Run
@@ -28,7 +28,6 @@ cd Continua
 pnpm install --frozen-lockfile
 make build   # builds the web UI, then bin/continua with the UI embedded
 
-export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
 ./bin/continua demo   # loads sample traces into the "demo" project
 ./bin/continua
 ```
@@ -37,8 +36,10 @@ export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmod
 project, and prints the link to them. It writes to the database directly, so the server
 does not need to run. A second run adds nothing.
 
-`continua` with no subcommand runs `continua serve`. The server applies the database
-migrations, creates the `default` project, and listens on `http://127.0.0.1:8080`. On
+`continua` with no subcommand runs `continua serve`. The server creates
+`~/.continua/continua.db` (set `CONTINUA_HOME` to keep it in another directory), applies
+the database migrations, creates the `default` project, and listens on
+`http://127.0.0.1:8080`. On
 this loopback bind, the UI and the API need no credential.
 
 Health check:
@@ -66,7 +67,6 @@ a live database.
 - Go 1.25+
 - Node.js 20+
 - pnpm 9+
-- A Postgres 16 database
 - Python 3.10+ and [`uv`](https://github.com/astral-sh/uv) (for the SDK)
 
 ### Run
@@ -74,12 +74,12 @@ a live database.
 ```bash
 ./scripts/setup.sh
 
-export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
 make dev-server
 ```
 
-The server applies the platform migrations when it starts. It creates the engine schema
-on the first `/v1/engine/*` request.
+The server applies the platform migrations when it starts. To run the durable engine,
+start it with `DATABASE_URL` set to a Postgres database: the server then creates the
+engine schema on the first `/v1/engine/*` request.
 
 In another terminal:
 
@@ -102,7 +102,7 @@ uv run python examples/e2e_demo.py
 | Port | Used by | Path |
 | --- | --- | --- |
 | `8080` | Go server + embedded UI | `./bin/continua` or `make dev-server` |
-| `5432` | Postgres | Both setups |
+| `5432` | Postgres | Only with `DATABASE_URL` |
 | `3000` | Vite dev server | Native `make dev-web` |
 
 ## Runtime configuration
@@ -110,16 +110,12 @@ uv run python examples/e2e_demo.py
 The server reads runtime configuration from environment variables in
 `internal/config/config.go`.
 
-Required:
-
-| Variable | Purpose |
-| --- | --- |
-| `DATABASE_URL` | Postgres connection string |
-
-Common optional variables:
+No variable is required. Common optional variables:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
+| `CONTINUA_HOME` | `~/.continua` | Directory of the SQLite file `continua.db`, which holds the data when `DATABASE_URL` is not set |
+| `DATABASE_URL` | unset | Postgres connection string. When it is set, the server stores its data in Postgres and serves the durable engine, which needs Postgres until the next release |
 | `HOST` | `127.0.0.1` | Server bind host |
 | `CONTINUA_AUTH_TOKEN` | unset | Bearer token every API request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. The debugger console asks for it |
 | `PORT` | `8080` | Server bind port |
@@ -158,12 +154,9 @@ The app is up but no traces appear:
   command in [Send sample traces](#send-sample-traces).
 - SDK traces land in the `default` project. Check that the UI shows that project.
 
-Native server fails with `DATABASE_URL environment variable is required`:
-
-```bash
-export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-make dev-server
-```
+Engine pages say the engine is available in the next release, and `/v1/engine/*` requests
+fail with `501 engine_unavailable`: the server stores its data in SQLite. Start it with
+`DATABASE_URL` set to a Postgres database to use the engine.
 
 Native UI cannot load data:
 

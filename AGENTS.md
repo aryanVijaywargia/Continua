@@ -18,7 +18,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 
 ## Current Repo Baseline
 - Treat the checked-in code as the primary truth. Historical phase docs and some older architecture docs drift from the current implementation.
-- Continua is a single-user local tool: one `continua` binary applies the migrations at start and serves the API and the embedded console. It still needs a Postgres `DATABASE_URL`; Phase 2 moves the platform to SQLite (#475).
+- Continua is a single-user local tool: one `continua` binary applies the migrations at start and serves the API and the embedded console. It stores its data in SQLite at `$CONTINUA_HOME/continua.db` (default `~/.continua`). With `DATABASE_URL` it uses Postgres instead, which the durable engine needs until Phase 3 (#462); without it every `/v1/engine/*` request answers `501 engine_unavailable`.
 - Continua has two runtimes. (1) Observability platform (production-shaped): synchronous REST ingest -> Postgres persistence -> REST read APIs -> embedded React debugger operator console. (2) Durable execution engine (preview): the `continua-engine` worker runtime executes Go-defined workflows end-to-end (activities, timers, signals, child workflows, cancellation, continue-as-new) with event-sourced history and crash-recovery replay, projecting run state into the platform tables.
 - For current-state architecture, start with [`docs-site/concepts/`](./docs-site/concepts/) (overview, data-model, traces-spans-sessions, events, ingest-lifecycle).
 - Use the checked-in code, contracts, and migrations as the authoritative current-state baseline.
@@ -49,7 +49,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - `internal/api`: OpenAPI-backed handlers, auth middleware, mappers, router, timeline helpers.
 - `internal/ingest`: ingest request DTOs, validation, synchronous orchestration, shared write path.
 - `internal/maintenance`: the engine retention timer, once at start and then every 24 h; it starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
-- `internal/store`: the data-access boundary. It defines the `store.Store` and `store.Tx` interfaces and the domain structs in `internal/store/domain.go`. `internal/store/pg` implements them on Postgres and `internal/store/sqlite` on one SQLite file (#451, not wired yet): their methods run sqlc queries (plus custom trace and session search SQL) and return those domain structs. The `internal/store`, `internal/ingest` and `internal/api` tests run on the store that `testutil.NewStore` returns: a temp-file SQLite store by default, the Postgres store at `TEST_DATABASE_URL` with `CONTINUA_TEST_STORE=postgres`. CI runs them on both (#452).
+- `internal/store`: the data-access boundary. It defines the `store.Store` and `store.Tx` interfaces and the domain structs in `internal/store/domain.go`. `internal/store/pg` implements them on Postgres and `internal/store/sqlite` on one SQLite file (#451), the store when `DATABASE_URL` is not set (#453): their methods run sqlc queries (plus custom trace and session search SQL) and return those domain structs. The `internal/store`, `internal/ingest` and `internal/api` tests run on the store that `testutil.NewStore` returns: a temp-file SQLite store by default, the Postgres store at `TEST_DATABASE_URL` with `CONTINUA_TEST_STORE=postgres`. CI runs them on both (#452).
 - `db/platform`: Postgres migrations and SQLC query inputs.
 - `contracts`: OpenAPI and generated client/server types.
 - `web`: Vite React debugger UI.
@@ -67,7 +67,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - Keep shared ingest validation and DB write-path logic in `internal/ingest/processor.go`.
 - Keep background concerns in `internal/maintenance/`, not in handlers.
 - Keep store methods thin: run a sqlc query and convert its row to a domain struct. Use handwritten SQL only where dynamic filtering genuinely requires it, as in `internal/store/pg/search.go`.
-- Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp` and `internal/store` must not import pgx (`pgtype`, `pgconn` included), modernc.org/sqlite, the sqlc packages `db/gen/go/platform` and `db/gen/go/platformsqlite`, `internal/store/pg` or `internal/store/sqlite`; it uses the `store.Store` interface. The depguard rule `store-boundary` in `.golangci.yml` fails `make lint` if it does. Tests may use them to seed rows. Only `cmd/continua` wires the Postgres store. The engine control plane is excepted until the engine moves to its own store in Phase 3 (#475): `internal/enginecontrol` and five engine handler files (`engine_activities.go`, `engine_control.go`, `engine_control_helpers.go`, `engine_health.go`, `engine_mapper.go`) use the concrete `*pg.Store`.
+- Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp` and `internal/store` must not import pgx (`pgtype`, `pgconn` included), modernc.org/sqlite, the sqlc packages `db/gen/go/platform` and `db/gen/go/platformsqlite`, `internal/store/pg` or `internal/store/sqlite`; it uses the `store.Store` interface. The depguard rule `store-boundary` in `.golangci.yml` fails `make lint` if it does. Tests may use them to seed rows. Only `cmd/continua` wires a store: SQLite without `DATABASE_URL`, Postgres with it. The engine control plane is excepted until the engine moves to its own store in Phase 3 (#475): `internal/enginecontrol` and five engine handler files (`engine_activities.go`, `engine_control.go`, `engine_control_helpers.go`, `engine_health.go`, `engine_mapper.go`) use the concrete `*pg.Store`.
 - Never leak store types directly to API responses. Always map through `internal/api/mapper.go`.
 - Project scoping is resolved by `internal/api/middleware/project.go`; handlers should pull `project_id` from request context, not from request bodies.
 
@@ -87,17 +87,18 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - `make generate` copies the generated Go server types from `contracts/generated/go/server_gen.go` into `internal/api/server_gen.go`.
 
 ## Database And Migration Rules
-- Postgres is the only platform runtime database until Phase 2, which moves the platform to SQLite (#475).
+- The platform runs on SQLite by default and on Postgres when `DATABASE_URL` is set (#453). The engine runs only on Postgres until Phase 3 (#462).
+- Two stores, one rule (#454). From #453 until #462 the platform has two stores: SQLite (the default) and Postgres (with `DATABASE_URL`, which the engine needs). In that period: add no new store features; a bug fix goes to both stores; each store change changes both stores, or its PR says why not. If Phase 3 slips more than 3 weeks, release with "engine needs Postgres" and continue. Remove this rule when #462 merges.
 - This repo is still pre-production. Until the first production release, migrations under `db/platform/migrations/` and `engine/db/migrations/` may be rewritten, renumbered, or squashed if that keeps the pre-release schema history cleaner.
 - After the first production release, treat existing migrations under `db/platform/migrations/` and `engine/db/migrations/` as immutable.
 - If you rewrite a pre-production migration, update any dependent down migrations, migration smoke tests, generated code, and docs that reference the old numbering or behavior.
 - Create new migrations with `make migrate-create name=<description>`.
-- The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Open`. `internal/store/sqlite` implements `store.Store` on it (#451); nothing wires it into the server yet (#453). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
+- The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Open`. `internal/store/sqlite` implements `store.Store` on it (#451); `cmd/continua` wires it when `DATABASE_URL` is not set (#453). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
 - Current important platform tables include `projects`, `ingest_batches` (a `batch_key` dedupe table), `sessions`, `traces`, `spans`, and `span_events`.
 
 ## Config Reality
 - The live server config is env-only via `internal/config/config.go`.
-- Required env var: `DATABASE_URL`.
+- No env var is required. Without `DATABASE_URL` the data is in `$CONTINUA_HOME/continua.db` (default `~/.continua`); with it, in Postgres, and the server serves the engine control plane.
 - Important optional env vars include `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`, and `LOG_LEVEL`.
 - There is no API key. On a loopback bind no request needs a credential. With `CONTINUA_AUTH_TOKEN` set, every API route except `GET /api/health` needs `Authorization: Bearer <token>`.
 - A request picks its project with the `project_id` query parameter, else the `X-Continua-Project` header (a new name creates the project), else the `default` project.

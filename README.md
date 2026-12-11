@@ -38,7 +38,7 @@ Two pillars, one Postgres. The **observability** path (REST ingest, Postgres sto
 
 ## Quickstart
 
-You need Go, Node with pnpm, and a Postgres 16 database. For now Continua stores its data in Postgres, so it needs a `DATABASE_URL`; SQLite storage is planned. The `DATABASE_URL` below assumes a `continua` user with password `continua` and a `continua` database.
+You need Go and Node with pnpm. Continua needs no database server: it stores its data in SQLite at `~/.continua/continua.db`. Set `CONTINUA_HOME` to keep the file in another directory. The durable engine still needs Postgres until the next release: set `DATABASE_URL` to use it.
 
 ```bash
 git clone https://github.com/aryanVijaywargia/Continua.git
@@ -46,12 +46,11 @@ cd Continua
 pnpm install --frozen-lockfile
 make build   # builds the web UI, then bin/continua with the UI embedded
 
-export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
 ./bin/continua demo   # loads sample traces into the "demo" project
 ./bin/continua
 ```
 
-`continua demo` loads three sample agent traces into the `demo` project and prints the link to them. A second run adds nothing. `continua` applies migrations at start and serves the console and the API at:
+`continua demo` loads three sample agent traces into the `demo` project and prints the link to them. A second run adds nothing. `continua` creates `~/.continua/continua.db`, applies migrations at start, and serves the console and the API at:
 
 ```text
 http://127.0.0.1:8080
@@ -159,7 +158,7 @@ The full REST contract lives in [`contracts/openapi/openapi.yaml`](./contracts/o
 
 ## Configuration & development
 
-The platform server is configured via environment variables read by [`internal/config/config.go`](./internal/config/config.go). `DATABASE_URL` is required. See the [installation guide](./docs-site/guides/installation.mdx) for the full list, the native development path (Go / React / SDK), and operational tunables.
+The platform server is configured via environment variables read by [`internal/config/config.go`](./internal/config/config.go). None is required: without `DATABASE_URL` the server stores its data in SQLite at `$CONTINUA_HOME/continua.db` (default `~/.continua`). With `DATABASE_URL` it stores its data in Postgres, which the durable engine needs until the next release. See the [installation guide](./docs-site/guides/installation.mdx) for the full list, the native development path (Go / React / SDK), and operational tunables.
 
 After changing OpenAPI, sqlc queries, or migrations that affect generated types, run `make generate`.
 

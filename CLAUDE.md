@@ -20,7 +20,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Current Baseline
 
-Continua is a Go/React monorepo for a single-user local tool: one `continua` binary serves the API and the embedded console. It still needs a Postgres `DATABASE_URL`; SQLite replaces Postgres in Phase 2. It has two runtimes:
+Continua is a Go/React monorepo for a single-user local tool: one `continua` binary serves the API and the embedded console. It stores its data in SQLite at `$CONTINUA_HOME/continua.db` (default `~/.continua`); with `DATABASE_URL` it uses Postgres, which the durable engine needs until Phase 3 (#462). It has two runtimes:
 
 1. **Observability platform** (production-shaped): synchronous REST ingest → Postgres storage → REST read APIs → embedded React debugger UI for traces, sessions, span trees, payload inspection, and merged timelines.
 2. **Durable execution engine** (preview): the `continua-engine` worker runtime executes Go-defined workflows end-to-end — activities, timers, signals, child workflows, cancellation, continue-as-new — with event-sourced history and crash-recovery replay. It projects run state into the platform's tables for the engine-runs console.
@@ -43,7 +43,7 @@ Use the checked-in code, contracts, and migrations as the authoritative current-
 - `internal/api`: auth middleware, handlers, mappers, timeline pagination
 - `internal/ingest`: synchronous ingest orchestration and shared write path
 - `internal/maintenance`: the engine retention timer (at start, then every 24 h), only when engine retention is configured
-- `internal/store`: the `store.Store` interface and the domain structs (`domain.go`) it returns, plus session comparison and narrative; `internal/store/pg` implements it on Postgres, trace and session search included; `internal/store/sqlite` implements it on one SQLite file (#451, not wired yet)
+- `internal/store`: the `store.Store` interface and the domain structs (`domain.go`) it returns, plus session comparison and narrative; `internal/store/pg` implements it on Postgres, trace and session search included; `internal/store/sqlite` implements it on one SQLite file (#451), the store when `DATABASE_URL` is not set (#453)
 - `web/src`: traces list, sessions list/detail, trace detail, payload inspector, failure-first UI
 - `sdks/python`: real SDK with batching, retries, trace/span/session helpers
 - `engine/`: durable execution runtime (preview) — workflow/activity workers, event-sourced history, replay, projector; `continua-engine` CLI (`serve`, `start`, `signal`, `cancel`, `inspect`)
@@ -140,16 +140,17 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 ## Config Reality
 
 - Live config is env-only through `internal/config/config.go`.
-- Required: `DATABASE_URL`
+- Nothing is required. Without `DATABASE_URL` the data is in `$CONTINUA_HOME/continua.db` (default `~/.continua`) and every `/v1/engine/*` request answers `501 engine_unavailable`; with it, the data is in Postgres and the server serves the engine control plane.
 - Common optional vars: `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`, `LOG_LEVEL`, and the `ENGINE_*` retention and lease settings
 - There is no API key. On a loopback bind no request needs a credential; with `CONTINUA_AUTH_TOKEN` set, every API route except `GET /api/health` needs `Authorization: Bearer <token>`.
 
 ## Database Rules
 
-- Postgres is the only runtime DB until Phase 2, which moves the platform to SQLite (#475).
+- The platform runs on SQLite by default and on Postgres when `DATABASE_URL` is set (#453). The engine runs only on Postgres until Phase 3 (#462).
+- Two stores, one rule (#454). From #453 until #462 the platform has two stores: SQLite (the default) and Postgres (with `DATABASE_URL`, which the engine needs). In that period: add no new store features; a bug fix goes to both stores; each store change changes both stores, or its PR says why not. If Phase 3 slips more than 3 weeks, release with "engine needs Postgres" and continue. Remove this rule when #462 merges.
 - Existing migrations are immutable.
 - Create new migrations with `make migrate-create name=<description>`.
-- The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Open`. `internal/store/sqlite` implements `store.Store` on it (#451); nothing wires it into the server yet (#453). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
+- The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Open`. `internal/store/sqlite` implements `store.Store` on it (#451); `cmd/continua` wires it when `DATABASE_URL` is not set (#453). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
 
 ## Workflow Patterns
 
