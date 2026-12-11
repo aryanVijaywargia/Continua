@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearApiKey, setApiKey, type Project } from '../api/client';
 import { RuntimeAuthStateProvider, type RuntimeAuthState } from '../auth/runtime';
 import { ThemeProvider } from '../hooks/ThemeProvider';
-import { buildProjectPath } from '../utils/projectSearchParams';
 import { jsonResponse } from './testUtils';
 import { ProjectsRoute, SettingsPage } from './SettingsPage';
 
@@ -125,7 +124,7 @@ describe('SettingsPage', () => {
 
     expect(link).toHaveAttribute(
       'href',
-      buildProjectPath('/tools/engine-projections', PROJECT.id)
+      `/tools/engine-health?project_id=${PROJECT.id}#projection-repair`
     );
   });
 
