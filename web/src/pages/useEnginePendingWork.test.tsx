@@ -132,11 +132,14 @@ describe('useEnginePendingWork', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('stops polling once the run is not found', async () => {
+  it.each([
+    [404, 'not_found', 'the run is not found'],
+    [403, 'origin_not_allowed', 'the server refuses this console'],
+  ])('stops polling after a %i (%s)', async (status, code) => {
     fetchMock.mockImplementation(() =>
       Promise.resolve(
-        new Response(JSON.stringify({ code: 'not_found', message: 'engine run not found' }), {
-          status: 404,
+        new Response(JSON.stringify({ code, message: 'no' }), {
+          status,
           headers: { 'Content-Type': 'application/json' },
         })
       )

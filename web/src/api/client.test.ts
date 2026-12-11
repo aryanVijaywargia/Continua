@@ -104,6 +104,19 @@ describe('client', () => {
     });
   });
 
+  it('refuses a path that leaves this origin, so the token never goes off-site', async () => {
+    setAccessToken('server-token');
+
+    await expect(fetchAPI('//elsewhere.example/api/traces')).rejects.toThrow(
+      'API path leaves this origin: //elsewhere.example/api/traces'
+    );
+    await expect(fetchAPI('https://elsewhere.example/api/traces')).rejects.toThrow(
+      'API path leaves this origin'
+    );
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('sends no Authorization header without an access token', async () => {
     await fetchAPI('/api/traces');
 

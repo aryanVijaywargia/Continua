@@ -166,6 +166,11 @@ export async function fetchAPI<T>(path: string, options: RequestInit = {}): Prom
 
 function buildRequestUrl(path: string): URL {
   const url = new URL(path, window.location.origin);
+  // A path such as //host/x resolves to another origin, and the request would
+  // carry the access token there.
+  if (url.origin !== window.location.origin) {
+    throw new Error(`API path leaves this origin: ${path}`);
+  }
   // The project list is not scoped to a project, and the project_id of a
   // deleted project would make it fail.
   const scoped =

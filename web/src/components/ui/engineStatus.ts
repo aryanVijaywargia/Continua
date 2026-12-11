@@ -1,5 +1,5 @@
 import { queryOptions } from '@tanstack/react-query';
-import { fetchEngineHealth, type EngineHealthResponse } from '../../api/client';
+import { ApiError, fetchEngineHealth, type EngineHealthResponse } from '../../api/client';
 
 export type EngineStatusTone = 'ok' | 'warn' | 'err' | 'off';
 
@@ -14,13 +14,15 @@ export interface EngineStatus {
 
 /**
  * The engine health query, shared by the shell pill and the Engine health
- * page so both read one cache entry per project.
+ * page so both read one cache entry per project. It stops polling on a 403:
+ * a server that refuses this console's Host or Origin refuses every poll.
  */
 export function engineHealthQueryOptions(projectId: string | undefined, pollMs: number) {
   return queryOptions({
     queryKey: ['engine-health', projectId ?? null],
     queryFn: fetchEngineHealth,
-    refetchInterval: pollMs,
+    refetchInterval: (query) =>
+      query.state.error instanceof ApiError && query.state.error.status === 403 ? false : pollMs,
   });
 }
 
