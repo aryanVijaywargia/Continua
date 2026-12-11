@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { Trace } from '../../api/client';
 import { CopyButton } from '../../components/CopyButton';
+import { CopyIconButton } from '../../components/trace/CopyIconButton';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import { CompactPayloadInspector } from './CompactPayloadInspector';
 import { TraceLineageCard } from './TraceLineagePanels';
@@ -103,24 +104,20 @@ function TraceContextSection({
     useTraceDetailWorkspace();
 
   return (
-    <section className="overflow-hidden rounded-md border border-[var(--c-border)] bg-[var(--c-app-bg)] shadow-[0_14px_36px_rgba(15,23,42,0.14)]">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--c-border)] bg-[var(--c-app-bg)] px-4 py-3">
+    <section className="overflow-hidden rounded-[3px] border border-line-strong bg-panel shadow-[var(--continua-shadow-soft)]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-2.5">
         <button
           type="button"
-          className="flex items-center gap-3 text-left"
+          className="flex items-baseline gap-2.5 text-left"
           aria-expanded={open}
           onClick={onToggle}
         >
-          <span className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--c-text-primary)]">
-            Trace Context
-          </span>
-          <span className="text-xs font-medium text-[var(--c-text-muted)]">
-            {open ? 'Hide' : 'Show'}
-          </span>
+          <span className="text-sm font-semibold text-fg">Trace Context</span>
+          <span className="text-xs text-fg-3">{open ? 'Hide' : 'Show'}</span>
         </button>
         <CopyButton
           aria-label="Copy Trace URL"
-          className="shrink-0 rounded-md border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text-secondary)]"
+          className="shrink-0"
           getValue={buildCopyTraceUrl}
           idleLabel="Copy Trace URL"
           successLabel="Copied URL"
@@ -128,8 +125,8 @@ function TraceContextSection({
       </div>
 
       {open ? (
-        <div className="space-y-5 p-4">
-          <div className="overflow-hidden rounded-md border border-[var(--c-border)]">
+        <div className="space-y-5 px-4 pb-4 pt-1.5">
+          <dl className="m-0">
             <TraceContextField
               label="ID"
               value={renderContextText(trace.id, true)}
@@ -147,12 +144,12 @@ function TraceContextSection({
               value={trace.session_id ? (
                 <Link
                   to={appendProjectToPath(`/sessions/${trace.session_id}`, projectId)}
-                  className="inline-flex min-w-0 flex-col text-left text-[var(--c-accent-text)] hover:opacity-80"
+                  className="group inline-flex min-w-0 flex-col text-left"
                 >
-                  <span className="truncate text-xs font-medium text-[var(--c-text-primary)]">
+                  <span className="truncate text-xs font-medium text-accent group-hover:underline">
                     {trace.session_external_id ?? trace.session_id}
                   </span>
-                  <span className="truncate font-mono text-[11px] text-[var(--c-text-muted)]">
+                  <span className="truncate font-mono text-[11px] text-fg-3">
                     {trace.session_id}
                   </span>
                 </Link>
@@ -177,11 +174,11 @@ function TraceContextSection({
             <TraceContextField
               label="Tags"
               value={trace.tags && trace.tags.length > 0 ? (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   {trace.tags.map((tag) => (
                     <span
                       key={tag}
-                      className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--c-text-secondary)]"
+                      className="rounded-[3px] border border-line px-1.5 py-0.5 font-mono text-[11px] text-fg-2"
                     >
                       {tag}
                     </span>
@@ -191,7 +188,7 @@ function TraceContextSection({
                 renderContextText(undefined)
               )}
             />
-          </div>
+          </dl>
 
           {showLineage && trace.engine ? (
             <TraceLineageCard
@@ -235,31 +232,25 @@ function TraceContextField({
   copyButtonLabel?: string;
 }) {
   return (
-    <div className="grid grid-cols-[9rem_minmax(0,1fr)] gap-4 border-b border-[var(--c-border-subtle)] px-3 py-2.5 last:border-b-0">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--c-text-muted)]">
-        {label}
-      </div>
-      <div className="flex min-w-0 items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 text-xs text-[var(--c-text-primary)]">{value}</div>
+    <div className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-3 border-b border-line py-2 last:border-b-0">
+      <dt className="text-xs text-fg-3">{label}</dt>
+      <dd className="m-0 flex min-w-0 items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 text-xs text-fg [overflow-wrap:anywhere]">{value}</div>
         {copyValue && copyButtonLabel ? (
-          <CopyButton
-            aria-label={copyButtonLabel}
-            className="h-6 shrink-0 rounded-md border-[var(--c-border)] bg-[var(--c-surface)] px-2 text-[11px] text-[var(--c-text-secondary)]"
-            value={copyValue}
-          />
+          <CopyIconButton aria-label={copyButtonLabel} getValue={() => copyValue} />
         ) : null}
-      </div>
+      </dd>
     </div>
   );
 }
 
 function TracePayloadPanel({ title, data }: { title: string; data: unknown }) {
   return (
-    <section className="overflow-hidden rounded-md border border-[var(--c-border)] bg-[var(--c-app-bg)]">
-      <div className="border-b border-[var(--c-border)] bg-[var(--c-table-head-bg)] px-3 py-2">
-        <h3 className="text-xs font-semibold text-[var(--c-text-primary)]">{title}</h3>
-      </div>
-      <div className="max-h-80 overflow-auto p-3">
+    <section className="overflow-hidden rounded-[3px] border border-line">
+      <h3 className="m-0 border-b border-line px-3 py-1.5 text-[11px] font-normal uppercase tracking-[0.04em] text-fg-3">
+        {title}
+      </h3>
+      <div className="max-h-80 overflow-auto bg-code p-3">
         <CompactPayloadInspector value={data} />
       </div>
     </section>
@@ -268,15 +259,15 @@ function TracePayloadPanel({ title, data }: { title: string; data: unknown }) {
 
 function renderContextText(value: string | undefined, monospace = false) {
   if (value === undefined) {
-    return <span className="text-xs text-[var(--c-text-muted)]">-</span>;
+    return <span className="text-xs text-fg-3">-</span>;
   }
 
   return (
     <span
       className={
         monospace
-          ? 'font-mono text-xs text-[var(--c-text-primary)]'
-          : 'text-xs text-[var(--c-text-primary)]'
+          ? 'font-mono text-xs text-fg'
+          : 'text-xs text-fg'
       }
     >
       {value}

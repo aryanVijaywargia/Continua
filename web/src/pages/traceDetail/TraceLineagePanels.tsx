@@ -1,7 +1,15 @@
 import { Link } from 'react-router-dom';
 import type { Trace, TraceDetail } from '../../api/client';
-import { StatusBadge } from '../../components/StatusBadge';
+import { ArrowRight } from 'lucide-react';
+import { StatusPill } from '../../components/ui/StatusPill';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
+
+const LABEL_CLASS = 'm-0 text-[11px] uppercase tracking-[0.04em] text-fg-3';
+const NOTE_CLASS = 'm-0 text-xs text-fg-2';
+const CHIP_CURRENT_CLASS =
+  'rounded-[3px] border border-line-strong bg-sel px-2 py-0.5 font-medium text-fg';
+const CHIP_LINK_CLASS =
+  'rounded-[3px] border border-line px-2 py-0.5 text-fg-2 hover:bg-hover hover:text-fg';
 
 /**
  * Lineage chrome for engine-backed traces. These stay presentational
@@ -32,7 +40,7 @@ export function TraceLineageBreadcrumb({
 
   return (
     <section>
-      <p className="text-[11px] uppercase tracking-[0.04em] text-fg-3">Lineage</p>
+      <p className={LABEL_CLASS}>Lineage</p>
       <nav
         aria-label="Trace lineage"
         className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs"
@@ -49,14 +57,14 @@ export function TraceLineageBreadcrumb({
                   <span className="text-fg-3">/</span>
                 ) : null}
                 {isCurrent ? (
-                  <span aria-current="page" className="rounded-[3px] border border-line-strong bg-sel px-2 py-0.5 font-medium text-fg">
+                  <span aria-current="page" className={CHIP_CURRENT_CLASS}>
                     {lineageTrace.name}
                   </span>
                 ) : (
                   <Link
                     to={appendProjectToPath(`/traces/${lineageTrace.id}`, projectId)}
                     state={{ returnTo }}
-                    className="rounded-[3px] border border-line px-2 py-0.5 text-fg-2 hover:bg-hover hover:text-fg"
+                    className={CHIP_LINK_CLASS}
                   >
                     {lineageTrace.name}
                   </Link>
@@ -117,21 +125,15 @@ export function TraceLineageCard({
     <section
       className={
         framed
-          ? 'overflow-hidden rounded-[1rem] border border-[var(--continua-border-strong)] bg-[var(--continua-surface)] shadow-[var(--continua-shadow-soft)]'
-          : 'space-y-4'
+          ? 'overflow-hidden rounded-[3px] border border-line bg-panel'
+          : 'space-y-3'
       }
     >
-      <div
-        className={
-          framed
-            ? 'border-b border-[var(--continua-border-soft)] bg-[var(--continua-surface-muted)] px-4 py-3'
-            : ''
-        }
+      <h2
+        className={`m-0 text-sm font-semibold text-fg ${framed ? 'border-b border-line px-4 py-2.5' : ''}`}
       >
-        <h2 className="text-sm font-semibold uppercase tracking-[0.18em] text-[var(--continua-text-secondary)]">
-          Child Workflows
-        </h2>
-      </div>
+        Child Workflows
+      </h2>
       <div className={framed ? 'space-y-4 p-4' : 'space-y-4'}>
         {showLineageSummary ? (
           <TraceLineageSummaryBreadcrumb
@@ -177,14 +179,12 @@ function TraceLineageSummaryBreadcrumb({
   }
 
   return (
-    <div className="space-y-2">
-      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--continua-text-muted)]">
-        Lineage
-      </p>
+    <div className="space-y-1.5">
+      <p className={LABEL_CLASS}>Lineage</p>
       {chain.length > 1 ? (
         <nav
           aria-label="Trace lineage summary"
-          className="flex flex-wrap items-center gap-2 text-sm"
+          className="flex flex-wrap items-center gap-1.5 text-xs"
         >
           {chain.map((lineageTrace, index) => {
             const isCurrent = lineageTrace.id === trace.id;
@@ -197,14 +197,14 @@ function TraceLineageSummaryBreadcrumb({
                   <span className="text-fg-3">/</span>
                 ) : null}
                 {isCurrent ? (
-                  <span className="rounded-lg border border-[var(--continua-border-soft)] bg-[var(--continua-surface-elevated)] px-3 py-2 font-medium text-[var(--continua-text-primary)]">
+                  <span className={CHIP_CURRENT_CLASS}>
                     {lineageTrace.name}
                   </span>
                 ) : (
                   <Link
                     to={appendProjectToPath(`/traces/${lineageTrace.id}`, projectId)}
                     state={{ returnTo }}
-                    className="inline-flex max-w-full items-center rounded-lg border border-[var(--continua-border-soft)] bg-[var(--continua-surface-muted)] px-3 py-2 font-medium text-[var(--continua-accent)] transition hover:border-[var(--continua-border-strong)] hover:opacity-80"
+                    className={`inline-flex max-w-full items-center ${CHIP_LINK_CLASS}`}
                   >
                     <span className="truncate">{lineageTrace.name}</span>
                   </Link>
@@ -214,9 +214,7 @@ function TraceLineageSummaryBreadcrumb({
           })}
         </nav>
       ) : isLoading ? (
-        <p className="text-sm text-[var(--continua-text-muted)]">
-          Loading lineage...
-        </p>
+        <p className={NOTE_CLASS}>Loading lineage...</p>
       ) : null}
     </div>
   );
@@ -238,71 +236,59 @@ function ChildWorkflowSection({
   showEmptyState: boolean;
 }) {
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--continua-text-muted)]">
-          Direct Children
-        </p>
+    <div>
+      <div className="flex items-baseline justify-between gap-3">
+        <p className={LABEL_CLASS}>Direct Children</p>
         {!isLoading && !isError ? (
-          <span className="text-xs text-[var(--continua-text-muted)]">
-            {childTraces.length}
-          </span>
+          <span className="font-mono text-xs text-fg-3">{childTraces.length}</span>
         ) : null}
       </div>
 
-      {isLoading ? (
-        <p className="text-sm text-[var(--continua-text-muted)]">
-          Loading child workflows...
-        </p>
-      ) : null}
+      {isLoading ? <p className={`mt-1.5 ${NOTE_CLASS}`}>Loading child workflows...</p> : null}
 
       {isError ? (
-        <p className="text-sm text-[var(--continua-text-muted)]">
+        <p className={`mt-1.5 ${NOTE_CLASS}`}>
           Child workflow lineage is temporarily unavailable.
         </p>
       ) : null}
 
       {!isLoading && !isError && childTraces.length === 0 && showEmptyState ? (
-        <p className="text-sm text-[var(--continua-text-muted)]">
-          No direct child workflows yet.
-        </p>
+        <p className={`mt-1.5 ${NOTE_CLASS}`}>No direct child workflows yet.</p>
       ) : null}
 
       {!isLoading && !isError && childTraces.length > 0 ? (
-        <div className="space-y-3">
+        <ul className="m-0 mt-1.5 list-none divide-y divide-line border-y border-line p-0">
           {childTraces.map((childTrace) => (
-            <Link
-              key={childTrace.id}
-              to={appendProjectToPath(`/traces/${childTrace.id}`, projectId)}
-              state={{ returnTo }}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--continua-border-soft)] bg-[var(--continua-surface-muted)] px-3 py-3 transition hover:border-[var(--continua-border-strong)] hover:bg-[var(--continua-surface-elevated)] hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-[var(--continua-accent)]"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs text-[var(--continua-text-muted)]">
-                    {childTrace.engine?.child_key ?? 'child'}
-                  </span>
-                  <StatusBadge status={childTrace.status} />
-                </div>
-                <p className="mt-2 truncate text-sm font-medium text-[var(--continua-text-primary)]">
-                  {childTrace.name}
-                </p>
-                {childTrace.engine ? (
-                  <p className="mt-1 text-xs text-[var(--continua-text-muted)]">
-                    {childTrace.engine.definition_name}@
-                    {childTrace.engine.definition_version}
-                  </p>
-                ) : null}
-              </div>
-              <span
-                className="inline-flex items-center rounded-lg border border-[var(--continua-border-soft)] bg-[var(--continua-surface-elevated)] px-3 py-2 text-sm font-medium text-[var(--continua-accent)] transition hover:border-[var(--continua-border-strong)] hover:opacity-80"
+            <li key={childTrace.id}>
+              <Link
+                to={appendProjectToPath(`/traces/${childTrace.id}`, projectId)}
+                state={{ returnTo }}
+                className="group flex items-center gap-3 px-1 py-2.5 hover:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
               >
-                Open trace
-              </span>
-            </Link>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2.5">
+                    <span className="truncate text-sm font-medium text-fg">{childTrace.name}</span>
+                    <StatusPill className="text-xs" status={childTrace.status} />
+                  </div>
+                  <p className="m-0 mt-0.5 truncate font-mono text-xs text-fg-3">
+                    {describeChild(childTrace)}
+                  </p>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1 text-xs text-fg-3 group-hover:text-accent">
+                  Open trace
+                  <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.5} />
+                </span>
+              </Link>
+            </li>
           ))}
-        </div>
+        </ul>
       ) : null}
     </div>
   );
+}
+
+function describeChild(childTrace: Trace) {
+  const engine = childTrace.engine;
+  const definition = engine ? `${engine.definition_name}@${engine.definition_version}` : null;
+  return [engine?.child_key ?? 'child', definition].filter(Boolean).join(' · ');
 }
