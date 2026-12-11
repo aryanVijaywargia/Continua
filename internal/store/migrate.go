@@ -98,15 +98,18 @@ func lockMigrations(ctx context.Context, databaseURL string) (_ *pgx.Conn, err e
 	defer retry.Stop()
 	for {
 		var locked bool
-		if err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", MigrationLockKey).Scan(&locked); err != nil {
+		err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", MigrationLockKey).Scan(&locked)
+		switch {
+		case ctx.Err() != nil:
+			// Checked first: the deadline can also expire during an attempt.
+			return nil, fmt.Errorf("another process holds the migration lock: %w", ctx.Err())
+		case err != nil:
 			return nil, fmt.Errorf("try migration lock: %w", err)
-		}
-		if locked {
+		case locked:
 			return conn, nil
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("another process holds the migration lock: %w", ctx.Err())
 		case <-retry.C:
 		}
 	}
