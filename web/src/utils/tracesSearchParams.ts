@@ -6,6 +6,18 @@ export type TraceStatusFilter = 'running' | 'completed' | 'failed';
 export type TraceSortBy = 'started_at';
 export type SortDirection = 'asc' | 'desc';
 
+const HOUR_MS = 60 * 60 * 1000;
+
+/** Rolling time windows; the window end is the time of each fetch. */
+export const TRACE_TIME_RANGES = [
+  { value: '1h', label: 'Last hour', ms: HOUR_MS },
+  { value: '24h', label: 'Last 24 hours', ms: 24 * HOUR_MS },
+  { value: '7d', label: 'Last 7 days', ms: 7 * 24 * HOUR_MS },
+  { value: '30d', label: 'Last 30 days', ms: 30 * 24 * HOUR_MS },
+] as const;
+
+export type TraceTimeRange = (typeof TRACE_TIME_RANGES)[number]['value'];
+
 type ListTracesQuery = NonNullable<
   operations['listTraces']['parameters']['query']
 >;
@@ -95,6 +107,8 @@ export interface TracesFilterState {
   sort_by?: TraceSortBy;
   sort_dir?: SortDirection;
   status?: TraceStatusFilter;
+  /** UI-only: a rolling window that replaces start_time_from/start_time_to. */
+  range?: TraceTimeRange;
   start_time_from?: string;
   start_time_to?: string;
   user_id?: string;
@@ -216,6 +230,14 @@ function normalizeEngineProjectionState(
     : undefined;
 }
 
+function normalizeTimeRange(value: string | null | undefined): TraceTimeRange | undefined {
+  return TRACE_TIME_RANGES.find((option) => option.value === value)?.value;
+}
+
+export function timeRangeMs(range: TraceTimeRange | undefined): number | undefined {
+  return TRACE_TIME_RANGES.find((option) => option.value === range)?.ms;
+}
+
 function normalizeTraceSortBy(value: string | null | undefined): TraceSortBy | undefined {
   return value?.trim() === 'started_at' ? 'started_at' : undefined;
 }
@@ -284,10 +306,7 @@ function normalizeTracesParams(
 ): NormalizedTracesParams {
   return {
     project_id: normalizeUUID(params.project_id),
-    limit:
-      params.limit === undefined
-        ? undefined
-        : normalizeUiPageSize(params.limit),
+    limit: normalizePositiveInteger(params.limit),
     offset: normalizeNonNegativeInteger(params.offset) ?? 0,
     session_id: normalizeUUID(params.session_id),
     q: normalizeOptionalText(params.q),
@@ -434,9 +453,9 @@ function parseLocalDate(date: string): Date | null {
 }
 
 export function parseTracesParams(searchParams: URLSearchParams): TracesFilterState {
+  const range = normalizeTimeRange(searchParams.get('range'));
   const normalized = normalizeTracesParams({
     project_id: searchParams.get('project_id') ?? undefined,
-    limit: searchParams.get('limit') ?? undefined,
     offset: searchParams.get('offset') ?? undefined,
     session_id: searchParams.get('session_id') ?? undefined,
     q: searchParams.get('q') ?? undefined,
@@ -466,7 +485,7 @@ export function parseTracesParams(searchParams: URLSearchParams): TracesFilterSt
   });
 
   return {
-    limit: normalized.limit ?? DEFAULT_PAGE_SIZE,
+    limit: normalizeUiPageSize(searchParams.get('limit') ?? undefined),
     project_id: normalized.project_id,
     offset: normalized.offset,
     session_id: normalized.session_id,
@@ -474,8 +493,9 @@ export function parseTracesParams(searchParams: URLSearchParams): TracesFilterSt
     sort_by: normalized.sort_by,
     sort_dir: normalized.sort_dir,
     status: normalized.status,
-    start_time_from: normalized.start_time_from,
-    start_time_to: normalized.start_time_to,
+    range,
+    start_time_from: range ? undefined : normalized.start_time_from,
+    start_time_to: range ? undefined : normalized.start_time_to,
     user_id: normalized.user_id,
     engine_run_id: normalized.engine_run_id,
     engine_instance_key: normalized.engine_instance_key,
@@ -494,14 +514,35 @@ export function parseTracesParams(searchParams: URLSearchParams): TracesFilterSt
 }
 
 export function serializeTracesParams(state: TracesFilterState): URLSearchParams {
-  const normalized = normalizeTracesParams(state);
+  const range = normalizeTimeRange(state.range);
+  const normalized = normalizeTracesParams(
+    range ? { ...state, start_time_from: undefined, start_time_to: undefined } : state
+  );
   const params = new URLSearchParams();
 
   toQueryEntries(normalized, { includeDefaultLimit: false }).forEach(([key, value]) => {
     params.set(key, value);
   });
+  if (range) {
+    params.set('range', range);
+  }
 
   return params;
+}
+
+/** API params for the filters, with a rolling range resolved against `now`. */
+export function toTracesFetchParams(
+  { range, ...filters }: TracesFilterState,
+  now: number
+): FetchTracesParams {
+  const rangeMs = timeRangeMs(range);
+  return rangeMs
+    ? {
+        ...filters,
+        start_time_from: new Date(now - rangeMs).toISOString(),
+        start_time_to: undefined,
+      }
+    : filters;
 }
 
 export function buildCanonicalQueryString(
@@ -562,6 +603,10 @@ export function deriveActiveChips(state: TracesFilterState): Chip[] {
   }
   if (normalized.status) {
     chips.push({ key: 'status', label: 'Status', value: normalized.status });
+  }
+  const range = TRACE_TIME_RANGES.find((option) => option.value === state.range);
+  if (range) {
+    chips.push({ key: 'range', label: 'Time', value: range.label });
   }
   if (normalized.start_time_from) {
     chips.push({
@@ -687,6 +732,8 @@ export function clearChip(
       return resetOffset({ ...normalized, q: undefined });
     case 'status':
       return resetOffset({ ...normalized, status: undefined });
+    case 'range':
+      return resetOffset({ ...normalized, range: undefined });
     case 'start_time_from':
       return resetOffset({ ...normalized, start_time_from: undefined });
     case 'start_time_to':

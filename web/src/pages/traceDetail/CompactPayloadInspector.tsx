@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 
 export function InspectorEmptyState({ children }: { children: ReactNode }) {
   return (
-    <div className="rounded border border-dashed border-[var(--c-border)] bg-[var(--c-surface-muted)] px-4 py-6 text-sm text-[var(--c-text-muted)]">
+    <div className="rounded-[3px] border border-dashed border-line-strong px-4 py-5 text-[13px] text-fg-3">
       {children}
     </div>
   );
@@ -24,16 +24,20 @@ export function CompactPayloadInspector({
   const isObject = value !== null && typeof value === 'object';
 
   if (!isObject) {
+    // The value is an inline block: a long value moves onto the next line as a
+    // whole and only breaks inside when it is wider than the panel.
     return (
-      <div className="flex font-mono text-xs leading-6">
+      <div className="break-words font-mono text-xs leading-6">
         {name !== undefined ? (
           <>
-            <span className="text-[var(--c-text-secondary)]">"{String(name)}"</span>
-            <span className="text-[var(--c-text-muted)]">: </span>
+            <span className="text-fg-2">"{String(name)}"</span>
+            <span className="text-fg-3">: </span>
           </>
         ) : null}
-        <PayloadPrimitive value={value} />
-        {!isLast ? <span className="text-[var(--c-text-muted)]">,</span> : null}
+        <span className="inline-block max-w-full align-top">
+          <PayloadPrimitive value={value} />
+          {!isLast ? <span className="text-fg-3">,</span> : null}
+        </span>
       </div>
     );
   }
@@ -104,7 +108,7 @@ function PayloadPrimitive({ value }: { value: unknown }) {
     return <span className="text-[var(--c-text-muted)]">undefined</span>;
   }
   if (typeof value === 'string') {
-    return <span className="break-all text-[var(--c-amber-text)]">"{value}"</span>;
+    return <span className="text-warn">"{value}"</span>;
   }
   if (typeof value === 'number' || typeof value === 'boolean') {
     return <span className="text-[var(--c-blue-text)]">{String(value)}</span>;

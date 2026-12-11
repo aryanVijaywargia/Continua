@@ -7,16 +7,20 @@ export interface Crumb {
   to?: To;
   /** Ids render in the mono font. */
   mono?: boolean;
+  /** Accessible name for a linked crumb, when the label alone is too terse. */
+  ariaLabel?: string;
 }
 
 /**
  * The page header: an optional breadcrumb row, then the title row (status,
  * title, muted description), then `children` (stats, filters). `actions`
  * sit at the right of the breadcrumb row, or of the title row when there
- * are no breadcrumbs.
+ * are no breadcrumbs. Set `bordered={false}` when a tab strip with its own
+ * bottom border follows the header.
  */
 export function PageHeader({
   actions,
+  bordered = true,
   breadcrumbs = [],
   children,
   description,
@@ -24,6 +28,7 @@ export function PageHeader({
   title,
 }: {
   actions?: ReactNode;
+  bordered?: boolean;
   breadcrumbs?: Crumb[];
   children?: ReactNode;
   description?: ReactNode;
@@ -36,7 +41,9 @@ export function PageHeader({
   ) : null;
 
   return (
-    <header className="flex flex-col gap-2.5 border-b border-line px-5 pb-3.5 pt-3">
+    <header
+      className={`flex flex-col gap-2.5 px-5 pt-3 ${bordered ? 'border-b border-line pb-3.5' : 'pb-2.5'}`}
+    >
       {hasCrumbs ? (
         <div className="flex flex-wrap items-center gap-2 text-xs text-fg-3">
           <nav aria-label="Breadcrumb" className="min-w-0">
@@ -50,7 +57,7 @@ export function PageHeader({
                   ) : null}
                   <li className={`min-w-0 truncate ${crumb.mono ? 'font-mono' : ''}`}>
                     {crumb.to ? (
-                      <Link to={crumb.to} className="hover:text-fg">
+                      <Link to={crumb.to} aria-label={crumb.ariaLabel} className="hover:text-fg">
                         {crumb.label}
                       </Link>
                     ) : (

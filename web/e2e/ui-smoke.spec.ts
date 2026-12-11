@@ -955,7 +955,7 @@ test('captures overview, traces, sessions, and settings shells', async ({ page }
     page,
     testInfo,
     `/dashboard?project_id=${PRIMARY_PROJECT_ID}`,
-    () => expect(page.getByRole('heading', { name: 'Recent traces' })).toBeVisible(),
+    () => expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible(),
     `${prefix}-overview`
   );
 
@@ -1155,17 +1155,16 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
     .getByRole('link', { name: /^Engine projection repair/ })
     .click();
   await expect(page).toHaveURL(
-    `/tools/engine-projections?project_id=${PRIMARY_PROJECT_ID}`
+    `/tools/engine-health?project_id=${PRIMARY_PROJECT_ID}#projection-repair`
   );
+  const repairSection = page.getByRole('region', { name: 'Projection repair' });
+  await expect(repairSection).toBeVisible();
+  await expect(repairSection.getByRole('button', { name: /^Repair/ })).toHaveCount(0);
+  await repairSection.getByRole('button', { name: 'Run dry run', exact: true }).click();
+  await expect(repairSection.getByText(ENGINE_RUN_ID, { exact: true })).toBeVisible();
   await expect(
-    page.getByRole('heading', { name: 'Engine projection repair', exact: true })
+    repairSection.getByText('The dry run completed successfully. It found 1 repair target.')
   ).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: 'Apply repair', exact: true })
-  ).toHaveCount(0);
-  await page.getByRole('button', { name: 'Run dry run', exact: true }).click();
-  await expect(page.getByText(ENGINE_RUN_ID, { exact: true })).toBeVisible();
-  await expect(page.getByText('Dry run', { exact: true })).toBeVisible();
 
   const screenshot = await page.screenshot({ fullPage: true, animations: 'disabled' });
   await testInfo.attach(`${testInfo.project.name}-engine-projection-dry-run`, {
@@ -1305,7 +1304,11 @@ test('preserves the chosen theme from landing into the console', async ({
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.evaluate(() => document.fonts.ready);
   expect(
-    await page.evaluate(() => document.fonts.check('600 16px Manrope')),
+    await page.evaluate(
+      () =>
+        document.fonts.check('16px "IBM Plex Sans"') &&
+        document.fonts.check('600 16px "IBM Plex Sans Condensed"'),
+    ),
   ).toBe(true);
   expect(
     await page.evaluate(
@@ -1325,12 +1328,12 @@ test('preserves the chosen theme from landing into the console', async ({
   });
   await page.getByRole('link', { name: 'Open Demo' }).first().click();
   await expect(
-    page.getByRole('heading', { name: 'Recent traces' }),
+    page.getByRole('heading', { name: 'Overview' }),
   ).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.reload();
   await expect(
-    page.getByRole('heading', { name: 'Recent traces' }),
+    page.getByRole('heading', { name: 'Overview' }),
   ).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await testInfo.attach('graphite-console', {
