@@ -640,6 +640,7 @@ func dropIsolatedDatabase(ctx context.Context, adminPool *pgxpool.Pool, database
 		FROM pg_stat_activity
 		WHERE datname = $1
 		  AND pid <> pg_backend_pid()
+		  AND backend_type = 'client backend'
 	`, databaseName); err != nil {
 		return fmt.Errorf("terminate active connections: %w", err)
 	}
