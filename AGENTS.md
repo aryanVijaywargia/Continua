@@ -67,7 +67,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - Keep shared ingest validation and DB write-path logic in `internal/ingest/processor.go`.
 - Keep background concerns in `internal/maintenance/`, not in handlers.
 - Keep store methods thin: run a sqlc query and convert its row to a domain struct. Use handwritten SQL only where dynamic filtering genuinely requires it, as in `internal/store/search.go`.
-- Production code in `internal/api` and `internal/ingest` must not import pgx (`pgtype`, `pgconn` included) or the sqlc package `db/gen/go/platform`; the depguard rule `store-boundary` in `.golangci.yml` fails `make lint` if it does. Tests may use them to seed rows. The engine handlers (`internal/api/engine_*.go`) are excepted until the engine moves off Postgres.
+- Production code in `internal/api` and `internal/ingest` must not import pgx (`pgtype`, `pgconn` included) or the sqlc package `db/gen/go/platform`; the depguard rule `store-boundary` in `.golangci.yml` fails `make lint` if it does. Tests may use them to seed rows. Four engine handler files that use the engine's own Postgres store (`engine_activities.go`, `engine_control.go`, `engine_control_helpers.go`, `engine_mapper.go`) are excepted until the engine moves off Postgres.
 - Never leak store types directly to API responses. Always map through `internal/api/mapper.go`.
 - Project scoping is resolved by `internal/api/middleware/project.go`; handlers should pull `project_id` from request context, not from request bodies.
 

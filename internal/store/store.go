@@ -64,8 +64,9 @@ func IsNotFound(err error) bool {
 	return errors.Is(err, ErrNotFound) || errors.Is(err, pgx.ErrNoRows)
 }
 
-// SQLSTATE codes of the transaction conflicts that ConflictCode reports.
+// SQLSTATE codes that the store turns into its own errors.
 const (
+	sqlStateUniqueViolation      = "23505"
 	sqlStateDeadlock             = "40P01"
 	sqlStateSerializationFailure = "40001"
 )
@@ -74,8 +75,17 @@ const (
 // chain, or "" when err is not one. The database aborted the transaction for a conflict
 // with a concurrent one, so a new attempt can succeed.
 func ConflictCode(err error) string {
+	switch code := sqlState(err); code {
+	case sqlStateDeadlock, sqlStateSerializationFailure:
+		return code
+	}
+	return ""
+}
+
+// sqlState returns the SQLSTATE of the Postgres error in err's chain, or "".
+func sqlState(err error) string {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && (pgErr.Code == sqlStateDeadlock || pgErr.Code == sqlStateSerializationFailure) {
+	if errors.As(err, &pgErr) {
 		return pgErr.Code
 	}
 	return ""

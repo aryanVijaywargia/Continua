@@ -77,7 +77,7 @@ There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal
 - `internal/ingest/service.go` owns the batch claim and the transaction retry; ingest is synchronous only.
 - `internal/ingest/processor.go` owns shared validation and DB writes, trace totals included.
 - `internal/maintenance` owns the one background goroutine: engine retention, at start and then every 24 h. It starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set. There is no job queue.
-- `internal/store` runs sqlc queries and returns the domain structs in `domain.go`; `search.go` and `session_search.go` build dynamic SQL for the list filters. Production code in `internal/api` and `internal/ingest` must not import pgx or the sqlc package: the depguard rule `store-boundary` in `.golangci.yml` checks it (tests and `internal/api/engine_*.go` are excepted).
+- `internal/store` runs sqlc queries and returns the domain structs in `domain.go`; `search.go` and `session_search.go` build dynamic SQL for the list filters. Production code in `internal/api` and `internal/ingest` must not import pgx or the sqlc package: the depguard rule `store-boundary` in `.golangci.yml` checks it (tests and the four engine files listed in the rule are excepted).
 
 ### Frontend structure
 - `web/src/pages/TracesPage.tsx`: URL-driven trace filters and pagination

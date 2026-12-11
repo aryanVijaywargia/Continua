@@ -20,6 +20,9 @@ const MaxProjectNameLength = 100
 // ErrInvalidProjectName wraps every reason NormalizeProjectName rejects a name.
 var ErrInvalidProjectName = errors.New("invalid project name")
 
+// ErrProjectNameTaken reports that another project already has the name.
+var ErrProjectNameTaken = errors.New("store: another project has this name")
+
 // NormalizeProjectName trims surrounding space from raw and returns the project
 // name. The name must not be empty, must be valid UTF-8 without control
 // characters, and must have at most MaxProjectNameLength characters.
@@ -80,13 +83,14 @@ func (s *Store) CountProjects(ctx context.Context) (int64, error) {
 	return s.q.CountProjects(ctx)
 }
 
-// CreateProject inserts a new project row. A name another project has fails with a
-// unique violation.
+// CreateProject inserts a new project row. A name another project has fails with
+// ErrProjectNameTaken.
 func (s *Store) CreateProject(ctx context.Context, name string) (Project, error) {
 	return projectOrErr(s.q.CreateProject(ctx, name))
 }
 
-// UpdateProject renames a project. Returns ErrNotFound if no row matches id.
+// UpdateProject renames a project. Returns ErrNotFound if no row matches id, and
+// ErrProjectNameTaken if another project has the name.
 func (s *Store) UpdateProject(ctx context.Context, id uuid.UUID, name string) (Project, error) {
 	project, err := s.q.UpdateProject(ctx, platform.UpdateProjectParams{
 		ID:   id,
@@ -112,11 +116,15 @@ func (s *Store) DeleteProject(ctx context.Context, id uuid.UUID) error {
 }
 
 // projectOrErr converts a projects row. The row and Project have the same fields, so a
-// type conversion copies them. It takes the row by value so that a sqlc call's two
+// type conversion copies them. A unique violation can only come from the name, so it
+// becomes ErrProjectNameTaken. It takes the row by value so that a sqlc call's two
 // results pass straight in.
 //
 //nolint:gocritic // hugeParam: see above.
 func projectOrErr(row platform.Project, err error) (Project, error) {
+	if sqlState(err) == sqlStateUniqueViolation {
+		return Project{}, ErrProjectNameTaken
+	}
 	if err != nil {
 		return Project{}, err
 	}
