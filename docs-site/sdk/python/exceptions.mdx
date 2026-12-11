@@ -40,7 +40,8 @@ Base class. Catch this when you want a single handler for all SDK errors.
 
 ### `AuthenticationError`
 
-Raised on `401 Unauthorized` from the server. Indicates an invalid or missing API key.
+Raised on `401 Unauthorized` from the server. The server returns `401` only when it has
+`CONTINUA_AUTH_TOKEN` set, and this SDK version does not send that bearer token.
 
 ```python
 from continua import AuthenticationError
@@ -49,7 +50,7 @@ try:
     Continua.init(api_key="bad", endpoint="...")
     Continua.get_instance().flush()
 except AuthenticationError:
-    log.error("Check your CONTINUA_API_KEY")
+    log.error("The server requires a bearer token")
 ```
 
 ### `RateLimitError`
@@ -95,8 +96,8 @@ but the run is still running.
 
 ### `EngineRunNotFoundError`
 
-Raised on `404` from engine endpoints. The run does not exist or is not visible to this
-API key.
+Raised on `404` from engine endpoints. The run does not exist or belongs to another
+project.
 
 ### `EngineRunWaitTimeoutError`
 

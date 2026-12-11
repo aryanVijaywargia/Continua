@@ -11,21 +11,6 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 
-class AuthConfig(BaseModel):
-    public_demo_enabled: bool | None = Field(
-        None,
-        description="Whether the deployment exposes a public read-only demo console.",
-    )
-    public_demo_label: str | None = Field(
-        None,
-        description="Display label for the public demo banner shown in the debugger shell.",
-    )
-    local_mode_enabled: bool | None = Field(
-        None,
-        description="Whether API-key-free single-user local mode is active for this connection. True only when the server has local single-user mode enabled and the requesting connection originates from loopback.",
-    )
-
-
 class Error(BaseModel):
     code: str
     message: str
@@ -39,26 +24,7 @@ class Project(BaseModel):
 
 
 class ProjectList(BaseModel):
-    authenticated_project_id: UUID | None = Field(
-        None,
-        description="Project bound to the current API key when the request is API-key authenticated. Omitted for local single-user or unauthenticated bootstrap requests.",
-    )
     projects: list[Project]
-
-
-class ProjectWithKey(BaseModel):
-    """
-    Project metadata including the plaintext API key. Returned only on create or rotate; never retrievable again.
-    """
-
-    id: UUID
-    name: str
-    created_at: AwareDatetime
-    updated_at: AwareDatetime
-    api_key: str = Field(
-        ...,
-        description="Plaintext API key. Display once and store securely; the server only retains a hash.",
-    )
 
 
 class CreateProjectRequest(BaseModel):

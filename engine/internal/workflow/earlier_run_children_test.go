@@ -170,7 +170,7 @@ func TestTerminateRunTerminatesChildrenOfEarlierRuns(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			fixture := newEarlierRunChildFixture(t, ctx, nested, cancellableWorker)
-			handler := newEngineControlAPI(t, ctx, fixture.pool)
+			handler := newEngineControlAPI(t, fixture.pool)
 
 			if err := terminateRunOverAPI(ctx, handler, fixture.terminateTarget()); err != nil {
 				t.Fatalf("TerminateRun error = %v", err)
@@ -200,7 +200,7 @@ func TestTerminateRunLocksEarlierRunBeforeListingItsChildren(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			fixture := newEarlierRunChildFixture(t, ctx, nested, cancellableWorker)
-			handler := newEngineControlAPI(t, ctx, fixture.pool)
+			handler := newEngineControlAPI(t, fixture.pool)
 
 			// The child pauses inside its activation, after the activation locked the
 			// earlier run and the child run, and before it commits its continue-as-new.

@@ -20,28 +20,23 @@ This page is a map. Each section links to a deeper page covering that surface.
 | [Session compare](/debugger/session-compare) | `/sessions/:id/compare` | Diff baseline vs candidate traces in the same session |
 | [Engine runs](/debugger/engine-runs) | `/engine/runs` | Inspect durable engine workflow runs |
 | Engine health | `/tools/engine-health` | Projector, queue, worker, and retention health, plus projection repair |
-| Projects | `/projects` | Create projects, rotate API keys |
-| [Settings](/debugger/settings-and-theming) | `/settings` | API key, theme |
+| Projects | `/projects` | Create, rename, and delete projects |
+| [Settings](/debugger/settings-and-theming) | `/settings` | Theme |
 
-## Modes the UI can run in
+## Access
 
-**Local self-host (default).** The UI prompts for a project API key on the
-[Settings](/debugger/settings-and-theming) page and stores it in `localStorage`. Use this
-for single-operator deployments.
+On a loopback bind, the console needs no credential. When more than one project exists,
+the project selector picks which project each read uses.
 
-**Local single-user mode.** When `LOCAL_SINGLE_USER_MODE=true`, a browser on the same
-machine as the server opens the console without an API key. The project selector picks
-which project each read uses.
-
-**Public demo mode.** When `PUBLIC_DEMO_ENABLED=true`, the UI loads a single read-only
-project without prompting for credentials. Useful for evaluations.
+The console does not send a bearer token, so it cannot load data from a server that has
+`CONTINUA_AUTH_TOKEN` set. To use the console on a remote host, keep the loopback bind and
+reach it through an SSH tunnel.
 
 ## Productivity surfaces
 
 - [Command palette](/debugger/command-palette-and-shortcuts): `⌘K` / `Ctrl+K` opens a
   quick navigator.
-- [Settings & theming](/debugger/settings-and-theming): dark / light / system theme,
-  API-key management.
+- [Settings & theming](/debugger/settings-and-theming): dark / light / system theme.
 - URL-driven state: every filter on Traces, Sessions, and Engine runs lives in the URL.
   Bookmark and share links freely.
 

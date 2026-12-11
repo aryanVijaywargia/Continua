@@ -23,23 +23,17 @@ func (q *Queries) CountProjects(ctx context.Context) (int64, error) {
 }
 
 const createProject = `-- name: CreateProject :one
-INSERT INTO projects (name, api_key_hash)
-VALUES ($1, $2)
-RETURNING id, name, api_key_hash, created_at, updated_at
+INSERT INTO projects (name)
+VALUES ($1)
+RETURNING id, name, created_at, updated_at
 `
 
-type CreateProjectParams struct {
-	Name       string `json:"name"`
-	ApiKeyHash string `json:"api_key_hash"`
-}
-
-func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error) {
-	row := q.db.QueryRow(ctx, createProject, arg.Name, arg.ApiKeyHash)
+func (q *Queries) CreateProject(ctx context.Context, name string) (Project, error) {
+	row := q.db.QueryRow(ctx, createProject, name)
 	var i Project
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
-		&i.ApiKeyHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -58,8 +52,29 @@ func (q *Queries) DeleteProject(ctx context.Context, id uuid.UUID) (int64, error
 	return result.RowsAffected(), nil
 }
 
+const getOrCreateProjectByName = `-- name: GetOrCreateProjectByName :one
+INSERT INTO projects (name)
+VALUES ($1)
+ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+RETURNING id, name, created_at, updated_at
+`
+
+// A concurrent insert of the same name waits for the first one to commit and then
+// takes the update branch, so every caller gets the one row back.
+func (q *Queries) GetOrCreateProjectByName(ctx context.Context, name string) (Project, error) {
+	row := q.db.QueryRow(ctx, getOrCreateProjectByName, name)
+	var i Project
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getProject = `-- name: GetProject :one
-SELECT id, name, api_key_hash, created_at, updated_at FROM projects WHERE id = $1
+SELECT id, name, created_at, updated_at FROM projects WHERE id = $1
 `
 
 func (q *Queries) GetProject(ctx context.Context, id uuid.UUID) (Project, error) {
@@ -68,24 +83,22 @@ func (q *Queries) GetProject(ctx context.Context, id uuid.UUID) (Project, error)
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
-		&i.ApiKeyHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
 	return i, err
 }
 
-const getProjectByAPIKey = `-- name: GetProjectByAPIKey :one
-SELECT id, name, api_key_hash, created_at, updated_at FROM projects WHERE api_key_hash = $1
+const getProjectByName = `-- name: GetProjectByName :one
+SELECT id, name, created_at, updated_at FROM projects WHERE name = $1
 `
 
-func (q *Queries) GetProjectByAPIKey(ctx context.Context, apiKeyHash string) (Project, error) {
-	row := q.db.QueryRow(ctx, getProjectByAPIKey, apiKeyHash)
+func (q *Queries) GetProjectByName(ctx context.Context, name string) (Project, error) {
+	row := q.db.QueryRow(ctx, getProjectByName, name)
 	var i Project
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
-		&i.ApiKeyHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -93,7 +106,7 @@ func (q *Queries) GetProjectByAPIKey(ctx context.Context, apiKeyHash string) (Pr
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, name, api_key_hash, created_at, updated_at FROM projects
+SELECT id, name, created_at, updated_at FROM projects
 ORDER BY created_at DESC
 LIMIT $1 OFFSET $2
 `
@@ -115,7 +128,6 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]P
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
-			&i.ApiKeyHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -129,36 +141,11 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]P
 	return items, nil
 }
 
-const rotateProjectAPIKey = `-- name: RotateProjectAPIKey :one
-UPDATE projects
-SET api_key_hash = $2, updated_at = NOW()
-WHERE id = $1
-RETURNING id, name, api_key_hash, created_at, updated_at
-`
-
-type RotateProjectAPIKeyParams struct {
-	ID         uuid.UUID `json:"id"`
-	ApiKeyHash string    `json:"api_key_hash"`
-}
-
-func (q *Queries) RotateProjectAPIKey(ctx context.Context, arg RotateProjectAPIKeyParams) (Project, error) {
-	row := q.db.QueryRow(ctx, rotateProjectAPIKey, arg.ID, arg.ApiKeyHash)
-	var i Project
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.ApiKeyHash,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const updateProject = `-- name: UpdateProject :one
 UPDATE projects
 SET name = $2, updated_at = NOW()
 WHERE id = $1
-RETURNING id, name, api_key_hash, created_at, updated_at
+RETURNING id, name, created_at, updated_at
 `
 
 type UpdateProjectParams struct {
@@ -172,7 +159,6 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
-		&i.ApiKeyHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)

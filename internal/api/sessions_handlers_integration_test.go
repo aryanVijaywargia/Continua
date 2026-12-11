@@ -110,163 +110,28 @@ func TestGetSession_ProjectScopingReturns404(t *testing.T) {
 	assert.Equal(t, "not_found", resp.Code)
 }
 
-func TestListSessions_OperatorSelectedProjectReturnsOnlyThatProject(t *testing.T) {
+func TestListSessions_SelectedProjectReturnsOnlyThatProject(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	s := store.New(pool)
-	server := NewServer(s, nil)
+	router := newProjectRouter(NewServer(s, nil), s)
 	q := s.Queries()
 
 	projectAID := testutil.CreateTestProject(t, ctx, q)
 	projectBID := testutil.CreateTestProject(t, ctx, q)
 	base := time.Date(2026, 3, 9, 13, 0, 0, 0, time.UTC)
 
-	sessionA := createSessionRecord(t, ctx, s, projectAID, "operator-a", "Operator A", "user-a", base)
-	_ = createSessionRecord(t, ctx, s, projectBID, "operator-b", "Operator B", "user-b", base.Add(time.Hour))
+	sessionA := createSessionRecord(t, ctx, s, projectAID, "selected-a", "Selected A", "user-a", base)
+	_ = createSessionRecord(t, ctx, s, projectBID, "selected-b", "Selected B", "user-b", base.Add(time.Hour))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/sessions?project_id="+projectAID.String(), nil)
-	reqCtx := context.WithValue(req.Context(), middleware.AuthModeKey, middleware.AuthModeOperator)
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorEmailKey, "operator@example.com")
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorSubjectKey, "google-oauth2|operator")
 	rec := httptest.NewRecorder()
-
-	server.ListSessions(rec, req.WithContext(reqCtx), ListSessionsParams{})
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/sessions?project_id="+projectAID.String(), nil))
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	resp := decodeJSONBody[SessionList](t, rec)
 	assert.Equal(t, 1, resp.Total)
 	require.Len(t, resp.Sessions, 1)
 	assert.Equal(t, sessionA.ID, resp.Sessions[0].Id)
-}
-
-func TestListSessions_OperatorUnboundedSearchListsAcrossProjects(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	server := NewServer(s, nil)
-	q := s.Queries()
-
-	projectAID := testutil.CreateTestProject(t, ctx, q)
-	projectBID := testutil.CreateTestProject(t, ctx, q)
-	base := time.Date(2026, 3, 9, 13, 0, 0, 0, time.UTC)
-
-	// A unique token keeps the searched result set deterministic even in a
-	// shared test database.
-	token := testutil.UniqueID("operator-unbounded-sess")
-	sessionA := createSessionRecord(t, ctx, s, projectAID, token+"-a", "Operator Unbounded A", "user-a", base)
-	sessionB := createSessionRecord(t, ctx, s, projectBID, token+"-b", "Operator Unbounded B", "user-b", base.Add(time.Hour))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/sessions?q="+token, nil)
-	reqCtx := context.WithValue(req.Context(), middleware.AuthModeKey, middleware.AuthModeOperator)
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorEmailKey, "operator@example.com")
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorSubjectKey, "google-oauth2|operator")
-	rec := httptest.NewRecorder()
-
-	server.ListSessions(rec, req.WithContext(reqCtx), ListSessionsParams{Q: testutil.StrPtr(token)})
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	resp := decodeJSONBody[SessionList](t, rec)
-	assert.Equal(t, 2, resp.Total)
-	require.Len(t, resp.Sessions, 2)
-
-	ids := make([]uuid.UUID, len(resp.Sessions))
-	for i := range resp.Sessions {
-		ids[i] = resp.Sessions[i].Id
-	}
-	assert.ElementsMatch(t, []uuid.UUID{sessionA.ID, sessionB.ID}, ids)
-}
-
-func TestListSessions_PublicDemoIgnoresProjectIDQueryParam(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	server := NewServer(s, nil)
-	q := s.Queries()
-
-	demoProjectID := testutil.CreateTestProject(t, ctx, q)
-	otherProjectID := testutil.CreateTestProject(t, ctx, q)
-	base := time.Date(2026, 3, 9, 13, 0, 0, 0, time.UTC)
-
-	sessionA := createSessionRecord(t, ctx, s, demoProjectID, "demo-a", "Demo A", "user-a", base)
-	_ = createSessionRecord(t, ctx, s, otherProjectID, "other-b", "Other B", "user-b", base.Add(time.Hour))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/sessions?project_id="+otherProjectID.String(), nil)
-	reqCtx := context.WithValue(req.Context(), middleware.ProjectIDKey, demoProjectID)
-	reqCtx = context.WithValue(reqCtx, middleware.AuthModeKey, middleware.AuthModePublicDemo)
-	rec := httptest.NewRecorder()
-
-	server.ListSessions(rec, req.WithContext(reqCtx), ListSessionsParams{})
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	resp := decodeJSONBody[SessionList](t, rec)
-	assert.Equal(t, 1, resp.Total)
-	require.Len(t, resp.Sessions, 1)
-	assert.Equal(t, sessionA.ID, resp.Sessions[0].Id)
-}
-
-func TestGetSession_PublicDemoRejectsSessionOutsideDemoProject(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	server := NewServer(s, nil)
-	q := s.Queries()
-
-	demoProjectID := testutil.CreateTestProject(t, ctx, q)
-	otherProjectID := testutil.CreateTestProject(t, ctx, q)
-
-	session := createSessionRecord(
-		t,
-		ctx,
-		s,
-		otherProjectID,
-		"other-demo-session",
-		"Other Demo Session",
-		"user-42",
-		time.Date(2026, 3, 9, 14, 0, 0, 0, time.UTC),
-	)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/sessions/"+session.ID.String(), nil)
-	reqCtx := context.WithValue(req.Context(), middleware.ProjectIDKey, demoProjectID)
-	reqCtx = context.WithValue(reqCtx, middleware.AuthModeKey, middleware.AuthModePublicDemo)
-	rec := httptest.NewRecorder()
-
-	server.GetSession(rec, req.WithContext(reqCtx), session.ID, GetSessionParams{})
-	require.Equal(t, http.StatusNotFound, rec.Code)
-
-	resp := decodeJSONBody[Error](t, rec)
-	assert.Equal(t, "not_found", resp.Code)
-}
-
-func TestGetSession_OperatorDoesNotRequireSelectedProjectID(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-	server := NewServer(s, nil)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	session := createSessionRecord(
-		t,
-		ctx,
-		s,
-		projectID,
-		"operator-unbounded-session",
-		"Operator Unbounded",
-		"user-42",
-		time.Date(2026, 3, 9, 15, 0, 0, 0, time.UTC),
-	)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/sessions/"+session.ID.String(), nil)
-	reqCtx := context.WithValue(req.Context(), middleware.AuthModeKey, middleware.AuthModeOperator)
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorEmailKey, "operator@example.com")
-	reqCtx = context.WithValue(reqCtx, middleware.OperatorSubjectKey, "google-oauth2|operator")
-	rec := httptest.NewRecorder()
-
-	server.GetSession(rec, req.WithContext(reqCtx), session.ID, GetSessionParams{})
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	resp := decodeJSONBody[Session](t, rec)
-	assert.Equal(t, session.ID, resp.Id)
 }
 
 func TestGetSessionNarrative_MissingSessionReturns404(t *testing.T) {

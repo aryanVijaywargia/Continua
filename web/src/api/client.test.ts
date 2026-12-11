@@ -5,7 +5,6 @@ import {
   clearApiKey,
   deleteProject,
   fetchAPI,
-  fetchRuntimeAuthConfig,
   forgetProjectApiKey,
   getFallbackProjectApiKey,
   getKnownProjectApiKey,
@@ -180,46 +179,6 @@ describe('client', () => {
       dry_run: true,
       limit: 50,
       engine_projection_state: 'summary_only',
-    });
-  });
-
-  it('loads runtime auth config from the public endpoint without debugger auth', async () => {
-    fetchMock.mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          local_mode_enabled: true,
-        }),
-        {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/json',
-          },
-        }
-      )
-    );
-
-    const config = await fetchRuntimeAuthConfig();
-
-    expect(config).toEqual({
-      local_mode_enabled: true,
-    });
-    expect(fetchMock).toHaveBeenCalledWith('/api/auth/config');
-  });
-
-  it('treats an HTML auth config response as a static landing deployment', async () => {
-    fetchMock.mockResolvedValue(
-      new Response('<!DOCTYPE html><html></html>', {
-        status: 200,
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-        },
-      })
-    );
-
-    const config = await fetchRuntimeAuthConfig();
-
-    expect(config).toEqual({
-      console_available: false,
     });
   });
 

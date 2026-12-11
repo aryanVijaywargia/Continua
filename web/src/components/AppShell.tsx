@@ -171,8 +171,7 @@ export function AppShell() {
     }
 
     const authenticatedProjectId =
-      projectsQuery.data.authenticated_project_id ??
-      (projects.length === 1 ? projects[0]?.id : undefined);
+      projects.length === 1 ? projects[0]?.id : undefined;
     if (
       !authenticatedProjectId ||
       getKnownProjectApiKey(authenticatedProjectId) === currentLocalKey
@@ -180,11 +179,8 @@ export function AppShell() {
       return;
     }
 
-    // The API identifies the project that owns the active local key. The
-    // single-project fallback covers older servers that do not expose that
-    // metadata yet.
     rememberProjectApiKey(authenticatedProjectId, currentLocalKey);
-  }, [isPublicDemo, projects, projectsQuery.data, projectsQuery.isSuccess]);
+  }, [isPublicDemo, projects, projectsQuery.isSuccess]);
 
   useEffect(() => {
     if (isPublicDemo) {

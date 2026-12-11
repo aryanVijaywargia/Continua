@@ -71,10 +71,7 @@ func testDatabaseURL() string {
 func CreateTestProject(t *testing.T, ctx context.Context, q *platform.Queries) uuid.UUID {
 	t.Helper()
 
-	project, err := q.CreateProject(ctx, platform.CreateProjectParams{
-		Name:       "test-project-" + uuid.New().String()[:8],
-		ApiKeyHash: "test-api-key-" + uuid.New().String(),
-	})
+	project, err := q.CreateProject(ctx, "test-project-"+uuid.NewString())
 	require.NoError(t, err)
 
 	t.Cleanup(func() {

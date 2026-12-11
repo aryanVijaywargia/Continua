@@ -20,19 +20,14 @@ instance and registers an `atexit` handler that flushes the batch queue on shutd
 from continua import Continua
 
 Continua.init(
-    api_key="your-api-key",
-    endpoint="https://api.your-continua-host.com",
-)
-```
-
-For a local or self-hosted server:
-
-```python
-Continua.init(
-    api_key="dev-api-key",
+    api_key="local",
     endpoint="http://localhost:8080",
 )
 ```
+
+The server ignores `api_key`, so any non-empty string works. Traces land in the
+`default` project, because the SDK does not send an `X-Continua-Project` header. The SDK
+also cannot send the bearer token that a server on a non-loopback address requires.
 
 After init, use `Continua.get_instance()` anywhere in your process to retrieve the singleton.
 
@@ -40,7 +35,7 @@ After init, use `Continua.get_instance()` anywhere in your process to retrieve t
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `api_key` | `str` | _required_ | Project API key for authentication |
+| `api_key` | `str` | _required_ | Sent as `X-API-Key`. The server ignores it; any non-empty string works |
 | `endpoint` | `str` | `"http://localhost:8080"` | Continua server URL |
 | `batch_size` | `int` | `100` | Items in the batch queue before auto-flush |
 | `flush_interval` | `float` | `5.0` | Seconds between auto-flushes |
@@ -85,7 +80,7 @@ This flushes the batch queue and closes the underlying `httpx.Client`.
 ```python
 from continua import Continua, span, trace
 
-Continua.init(api_key="<project-api-key>", endpoint="http://localhost:8080")
+Continua.init(api_key="local", endpoint="http://localhost:8080")
 
 @trace(name="connectivity_check")
 def ping():

@@ -48,7 +48,7 @@ func TestScopedReadsEnforceProjectScope(t *testing.T) {
 	_, err = s.GetTrace(ctx, store.BoundScope(projectAID), traceB.ID)
 	assert.True(t, store.IsNotFound(err))
 
-	trace, err = s.GetTrace(ctx, store.UnboundedScope(), traceB.ID)
+	trace, err = s.GetTrace(ctx, store.BoundScope(projectBID), traceB.ID)
 	require.NoError(t, err)
 	assert.Equal(t, traceB.ID, trace.ID)
 
@@ -59,7 +59,7 @@ func TestScopedReadsEnforceProjectScope(t *testing.T) {
 	_, err = s.GetSessionWithTraceCount(ctx, store.BoundScope(projectAID), sessionB.ID)
 	assert.True(t, store.IsNotFound(err))
 
-	session, err = s.GetSessionWithTraceCount(ctx, store.UnboundedScope(), sessionB.ID)
+	session, err = s.GetSessionWithTraceCount(ctx, store.BoundScope(projectBID), sessionB.ID)
 	require.NoError(t, err)
 	assert.Equal(t, sessionB.ID, session.ID)
 
@@ -72,7 +72,7 @@ func TestScopedReadsEnforceProjectScope(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, spans)
 
-	spans, err = s.ListSpanSummariesByTrace(ctx, store.UnboundedScope(), traceB.ID)
+	spans, err = s.ListSpanSummariesByTrace(ctx, store.BoundScope(projectBID), traceB.ID)
 	require.NoError(t, err)
 	require.Len(t, spans, 1)
 	assert.Equal(t, spanB.ID, spans[0].ID)
@@ -86,7 +86,7 @@ func TestScopedReadsEnforceProjectScope(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, events)
 
-	events, err = s.ListSpanEventsByTrace(ctx, store.UnboundedScope(), traceB.ID)
+	events, err = s.ListSpanEventsByTrace(ctx, store.BoundScope(projectBID), traceB.ID)
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	assert.Equal(t, "scope-event-b", events[0].EventType)
@@ -123,29 +123,18 @@ func TestListReadsEnforceProjectScope(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{traceA.ID}, traceReadIDs(boundTraces))
 
-	// ListTraces: an unbounded scope lists across projects. Shared test
-	// databases accumulate older rows that sort ahead of this run's rows,
-	// so look the seeded traces up across the whole listing instead of
-	// assuming they land on the first page.
-	var unboundedTraceIDs []uuid.UUID
-	for offset := int32(0); ; offset += scopedListWalkPage {
-		page, err := s.ListTraces(ctx, store.UnboundedScope(), scopedListWalkPage, offset, store.SortDirectionDesc)
-		require.NoError(t, err)
-		unboundedTraceIDs = append(unboundedTraceIDs, traceReadIDs(page)...)
-		if len(page) < scopedListWalkPage {
-			break
-		}
-	}
-	assert.Subset(t, unboundedTraceIDs, []uuid.UUID{traceA.ID, traceB.ID})
+	otherTraces, err := s.ListTraces(ctx, store.BoundScope(projectBID), 10, 0, store.SortDirectionDesc)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{traceB.ID}, traceReadIDs(otherTraces))
 
-	// Counts follow the same scope semantics.
+	// Counts follow the same scope.
 	boundCount, err := s.CountTraces(ctx, store.BoundScope(projectAID))
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), boundCount)
 
-	unboundedCount, err := s.CountTraces(ctx, store.UnboundedScope())
+	otherCount, err := s.CountTraces(ctx, store.BoundScope(projectBID))
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, unboundedCount, int64(2))
+	assert.Equal(t, int64(1), otherCount)
 
 	// ListTracesBySession: a bound scope cannot see another project's session traces.
 	crossSessionTraces, err := s.ListTracesBySession(ctx, store.BoundScope(projectAID), sessionB.ID, 10, 0, store.SortDirectionDesc)
@@ -156,9 +145,9 @@ func TestListReadsEnforceProjectScope(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, crossSessionCount)
 
-	unboundedSessionTraces, err := s.ListTracesBySession(ctx, store.UnboundedScope(), sessionB.ID, 10, 0, store.SortDirectionDesc)
+	ownSessionTraces, err := s.ListTracesBySession(ctx, store.BoundScope(projectBID), sessionB.ID, 10, 0, store.SortDirectionDesc)
 	require.NoError(t, err)
-	assert.Equal(t, []uuid.UUID{traceB.ID}, traceReadIDs(unboundedSessionTraces))
+	assert.Equal(t, []uuid.UUID{traceB.ID}, traceReadIDs(ownSessionTraces))
 
 	// ListSessionsWithTraceCount: a bound scope sees exactly its own sessions.
 	boundSessions, err := s.ListSessionsWithTraceCount(ctx, store.BoundScope(projectAID), 10, 0)
@@ -171,9 +160,9 @@ func TestListReadsEnforceProjectScope(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), boundSessionCount)
 
-	unboundedSessionCount, err := s.CountSessions(ctx, store.UnboundedScope())
+	otherSessionCount, err := s.CountSessions(ctx, store.BoundScope(projectBID))
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, unboundedSessionCount, int64(2))
+	assert.Equal(t, int64(1), otherSessionCount)
 }
 
 func TestFilteredListReadsEnforceProjectScope(t *testing.T) {
@@ -215,15 +204,14 @@ func TestFilteredListReadsEnforceProjectScope(t *testing.T) {
 	require.Len(t, boundResult.Traces, 1)
 	assert.Equal(t, traceA.ID, boundResult.Traces[0].ID)
 
-	// Trace search: unbounded scope matches across projects.
-	unboundedResult, err := s.ListTracesFiltered(ctx, store.TraceFilter{
-		Scope: store.UnboundedScope(),
+	otherResult, err := s.ListTracesFiltered(ctx, store.TraceFilter{
+		Scope: store.BoundScope(projectBID),
 		Query: token,
 		Limit: 10,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), unboundedResult.Total)
-	assert.ElementsMatch(t, []uuid.UUID{traceA.ID, traceB.ID}, traceReadIDs(unboundedResult.Traces))
+	assert.Equal(t, int64(1), otherResult.Total)
+	assert.Equal(t, []uuid.UUID{traceB.ID}, traceReadIDs(otherResult.Traces))
 
 	// Session search: bound scope only matches its own project's rows.
 	boundSessions, err := s.ListSessionsFiltered(ctx, store.SessionFilter{
@@ -236,25 +224,18 @@ func TestFilteredListReadsEnforceProjectScope(t *testing.T) {
 	require.Len(t, boundSessions.Sessions, 1)
 	assert.Equal(t, sessionA.ID, boundSessions.Sessions[0].ID)
 
-	// Session search: unbounded scope matches across projects, and the
-	// per-session trace counts stay project-correct.
-	unboundedSessions, err := s.ListSessionsFiltered(ctx, store.SessionFilter{
-		Scope: store.UnboundedScope(),
+	// The per-session trace count stays project-correct.
+	otherSessions, err := s.ListSessionsFiltered(ctx, store.SessionFilter{
+		Scope: store.BoundScope(projectBID),
 		Query: token,
 		Limit: 10,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), unboundedSessions.Total)
-	require.Len(t, unboundedSessions.Sessions, 2)
-	for _, sess := range unboundedSessions.Sessions {
-		assert.Contains(t, []uuid.UUID{sessionA.ID, sessionB.ID}, sess.ID)
-		assert.Equal(t, int64(1), sess.TraceCount)
-	}
+	assert.Equal(t, int64(1), otherSessions.Total)
+	require.Len(t, otherSessions.Sessions, 1)
+	assert.Equal(t, sessionB.ID, otherSessions.Sessions[0].ID)
+	assert.Equal(t, int64(1), otherSessions.Sessions[0].TraceCount)
 }
-
-// scopedListWalkPage is the page size used to walk the full unbounded trace
-// listing when asserting membership by identity.
-const scopedListWalkPage = 500
 
 func traceReadIDs(traces []store.TraceRead) []uuid.UUID {
 	ids := make([]uuid.UUID, len(traces))

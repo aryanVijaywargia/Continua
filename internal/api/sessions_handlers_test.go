@@ -74,8 +74,9 @@ func TestSessionDetail_Returns404ForUnknownSession(t *testing.T) {
 	ctx := context.Background()
 	s := store.New(pool)
 
+	projectID := createTestProject(t, ctx, s.Queries())
 	unknownID := uuid.New()
-	_, err := s.GetSessionWithTraceCount(ctx, store.UnboundedScope(), unknownID)
+	_, err := s.GetSessionWithTraceCount(ctx, store.BoundScope(projectID), unknownID)
 
 	// Should return not found
 	assert.Error(t, err)

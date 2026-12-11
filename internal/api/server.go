@@ -27,12 +27,13 @@ type Server struct {
 	enginePublicAPIEnabled bool
 	// otlpIngestEnabled gates the preview OTLP/HTTP trace ingestion surface the same way
 	// enginePublicAPIEnabled gates /v1/engine: the route 404s while the flag is off.
-	otlpIngestEnabled   bool
-	publicDemoConfig    config.PublicDemoConfig
-	localSingleUserMode bool
+	otlpIngestEnabled bool
 	// allowedHosts are the hosts, beyond loopback, that a request may name in its
 	// Host or Origin header: the bind host plus CONTINUA_ALLOWED_HOSTS.
 	allowedHosts []string
+	// authToken is CONTINUA_AUTH_TOKEN: when set, every request but the health
+	// probe must send it as a bearer token.
+	authToken string
 }
 
 // NewServer creates a new API server with the given dependencies.
@@ -64,9 +65,8 @@ func newConfiguredServer(
 		server.enginePublicAPIEnabled = cfg.Engine.PublicAPIEnabled
 		server.otlpIngestEnabled = cfg.Ingest.OTLPEnabled
 		server.engineControl.completionGrace = cfg.Engine.LeaseCompletionGrace
-		server.publicDemoConfig = cfg.PublicDemo
-		server.localSingleUserMode = cfg.LocalSingleUserMode
 		server.allowedHosts = append([]string{cfg.Server.Host}, cfg.Server.AllowedHosts...)
+		server.authToken = cfg.Server.AuthToken
 	}
 	return server
 }

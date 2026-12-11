@@ -9,7 +9,7 @@ import {
   setApiKey,
 } from '../api/client';
 import { ProjectsPage } from './ProjectsPage';
-import { jsonResponse, mockClipboard, type RequestInput } from './testUtils';
+import { jsonResponse, type RequestInput } from './testUtils';
 
 const EXISTING_PROJECT = {
   id: '00000000-0000-0000-0000-000000000001',
@@ -68,9 +68,8 @@ describe('ProjectsPage', () => {
     expect(screen.getByText('chatbot')).toBeInTheDocument();
   });
 
-  it('creates a project and reveals the api_key once', async () => {
+  it('creates a project and lists it', async () => {
     const user = userEvent.setup();
-    mockClipboard();
 
     let listCalls = 0;
     const fetchMock = vi.fn(async (input: RequestInput, init?: RequestInit) => {
@@ -99,7 +98,6 @@ describe('ProjectsPage', () => {
             name: 'new-bot',
             created_at: '2026-05-03T00:00:00.000Z',
             updated_at: '2026-05-03T00:00:00.000Z',
-            api_key: 'pk_revealedkey123',
           },
           201
         );
@@ -117,70 +115,11 @@ describe('ProjectsPage', () => {
     await user.type(within(createDialog).getByLabelText(/project name/i), 'new-bot');
     await user.click(within(createDialog).getByRole('button', { name: /^create project$/i }));
 
-    expect(await screen.findByTestId('revealed-api-key')).toHaveTextContent(
-      'pk_revealedkey123'
-    );
-  });
-
-  it('stores the first project key for local first-run onboarding', async () => {
-    const user = userEvent.setup();
-    mockClipboard();
-    clearApiKey();
-
-    let listCalls = 0;
-    const fetchMock = vi.fn(async (input: RequestInput, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/api/projects') && (!init?.method || init.method === 'GET')) {
-        listCalls += 1;
-        if (listCalls === 1) {
-          return jsonResponse({ projects: [] });
-        }
-        return jsonResponse({
-          projects: [
-            {
-              id: 'first-id',
-              name: 'first-project',
-              created_at: '2026-05-03T00:00:00.000Z',
-              updated_at: '2026-05-03T00:00:00.000Z',
-            },
-          ],
-        });
-      }
-      if (url.includes('/api/projects') && init?.method === 'POST') {
-        return jsonResponse(
-          {
-            id: 'first-id',
-            name: 'first-project',
-            created_at: '2026-05-03T00:00:00.000Z',
-            updated_at: '2026-05-03T00:00:00.000Z',
-            api_key: 'pk_first_project_key',
-          },
-          201
-        );
-      }
-      throw new Error(`unexpected ${url}`);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
     });
-    vi.stubGlobal('fetch', fetchMock);
-
-    renderProjectsPage();
-
-    expect(await screen.findByTestId('projects-first-run-hero')).toBeInTheDocument();
-    await user.click(screen.getAllByRole('button', { name: /create project/i })[0]);
-    const createDialog = await screen.findByRole('dialog', { name: /create project/i });
-    await user.type(within(createDialog).getByLabelText(/project name/i), 'first-project');
-    await user.click(within(createDialog).getByRole('button', { name: /^create project$/i }));
-
-    expect(await screen.findByTestId('revealed-api-key')).toHaveTextContent(
-      'pk_first_project_key'
-    );
-    expect(window.localStorage.getItem('continua_api_key')).toBeNull();
-
-    const revealDialog = screen.getByRole('dialog', { name: /api key for/i });
-    await user.click(within(revealDialog).getByRole('button', { name: /done/i }));
-
-    expect(window.localStorage.getItem('continua_api_key')).toBe(
-      'pk_first_project_key'
-    );
+    expect(await screen.findByText('new-bot')).toBeInTheDocument();
+    expect(screen.queryByText(/api key/i)).toBeNull();
   });
 
   it('shows the first-run welcome hero when no key and no projects exist', async () => {
@@ -197,9 +136,7 @@ describe('ProjectsPage', () => {
     renderProjectsPage();
 
     expect(await screen.findByTestId('projects-first-run-hero')).toBeInTheDocument();
-    expect(
-      screen.getByText(/create your first project to mint an api key/i)
-    ).toBeInTheDocument();
+    expect(screen.getByText(/create your first project/i)).toBeInTheDocument();
     expect(screen.queryByText(/no projects yet/i)).toBeNull();
   });
 
@@ -335,6 +272,7 @@ describe('ProjectsPage', () => {
     };
 
     setApiKey('pk_current_project');
+    rememberProjectApiKey(currentKeyProject.id, 'pk_current_project');
     rememberProjectApiKey(fallbackProject.id, 'pk_fallback_project');
 
     let listCalls = 0;
@@ -343,7 +281,6 @@ describe('ProjectsPage', () => {
       if (url.includes('/api/projects') && (!init?.method || init.method === 'GET')) {
         listCalls += 1;
         return jsonResponse({
-          authenticated_project_id: currentKeyProject.id,
           projects:
             listCalls === 1
               ? [currentKeyProject, fallbackProject]
@@ -450,96 +387,7 @@ describe('ProjectsPage', () => {
     );
   });
 
-  it('clears the revealed key when the reveal dialog is closed', async () => {
-    const user = userEvent.setup();
-    mockClipboard();
-
-    const fetchMock = vi.fn(async (input: RequestInput, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/api/projects') && (!init?.method || init.method === 'GET')) {
-        return jsonResponse({ projects: [EXISTING_PROJECT] });
-      }
-      if (url.includes('/api/projects') && init?.method === 'POST') {
-        return jsonResponse(
-          {
-            id: 'new-id',
-            name: 'closer-bot',
-            created_at: '2026-05-06T00:00:00.000Z',
-            updated_at: '2026-05-06T00:00:00.000Z',
-            api_key: 'pk_sensitive_value',
-          },
-          201
-        );
-      }
-      throw new Error(`unexpected ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    renderProjectsPage();
-
-    await screen.findByText('Existing Project');
-    await user.click(screen.getAllByRole('button', { name: /create project/i })[0]);
-    const createDialog = await screen.findByRole('dialog', { name: /create project/i });
-    await user.type(within(createDialog).getByLabelText(/project name/i), 'closer-bot');
-    await user.click(within(createDialog).getByRole('button', { name: /^create project$/i }));
-
-    const reveal = await screen.findByTestId('revealed-api-key');
-    expect(reveal).toHaveTextContent('pk_sensitive_value');
-
-    const revealDialog = screen.getByRole('dialog', { name: /api key for/i });
-    await user.click(within(revealDialog).getByRole('button', { name: /done/i }));
-
-    await waitFor(() => {
-      expect(screen.queryByTestId('revealed-api-key')).toBeNull();
-    });
-  });
-
-  it('rotates the key and reveals the new plaintext value', async () => {
-    const user = userEvent.setup();
-    mockClipboard();
-
-    const target = {
-      id: 'rotate-id',
-      name: 'rotate-bot',
-      created_at: '2026-05-04T00:00:00.000Z',
-      updated_at: '2026-05-04T00:00:00.000Z',
-    };
-
-    const fetchMock = vi.fn(async (input: RequestInput, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.endsWith('/api/projects') || url.includes('/api/projects?')) {
-        return jsonResponse({ projects: [EXISTING_PROJECT, target] });
-      }
-      if (url.includes('/rotate') && init?.method === 'POST') {
-        return jsonResponse({
-          ...target,
-          api_key: 'pk_newkey789',
-        });
-      }
-      throw new Error(`unexpected ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    renderProjectsPage();
-
-    await screen.findByText('rotate-bot');
-    const row = screen.getByTestId(`project-row-${target.id}`);
-    await user.click(within(row).getByRole('button', { name: /rotate key/i }));
-
-    const rotateDialog = await screen.findByRole('dialog', { name: /rotate key for/i });
-    await user.click(within(rotateDialog).getByRole('button', { name: /^rotate key$/i }));
-
-    expect(await screen.findByTestId('revealed-api-key')).toHaveTextContent(
-      'pk_newkey789'
-    );
-
-    const revealDialog = screen.getByRole('dialog', { name: /api key for/i });
-    await user.click(within(revealDialog).getByRole('button', { name: /done/i }));
-
-    expect(window.localStorage.getItem('continua_api_key')).toBe('pk_newkey789');
-  });
-
-  it('explains a failed rotate as a missing project API key in local mode', async () => {
+  it('keeps rename and delete protected when no project API key is available', async () => {
     const user = userEvent.setup();
     clearApiKey();
 
@@ -548,29 +396,7 @@ describe('ProjectsPage', () => {
 
     renderProjectsPage();
 
-    await openRotateDialogAndSubmit(user);
-
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/project api key/i);
-    expect(screen.queryByText(/sign in required/i)).toBeNull();
-    expect(mutationRequests(fetchMock)).toEqual([]);
-  });
-
-  it('keeps rotate, rename, and delete protected when no project API key is available', async () => {
-    const user = userEvent.setup();
-    clearApiKey();
-
-    const fetchMock = mockProjectListOnly();
-    vi.stubGlobal('fetch', fetchMock);
-
-    renderProjectsPage();
-
-    await openRotateDialogAndSubmit(user);
-    const rotateDialog = screen.getByRole('dialog', { name: /rotate key for/i });
-    expect(await within(rotateDialog).findByRole('alert')).toBeInTheDocument();
-    expect(screen.queryByTestId('revealed-api-key')).toBeNull();
-    await user.click(within(rotateDialog).getByRole('button', { name: /cancel/i }));
-
+    await screen.findByText(EXISTING_PROJECT.name);
     const row = screen.getByTestId(`project-row-${EXISTING_PROJECT.id}`);
     await user.click(within(row).getByRole('button', { name: /^rename$/i }));
     const renameDialog = await screen.findByRole('dialog', { name: /rename/i });
@@ -614,14 +440,4 @@ function mutationRequests(fetchMock: ReturnType<typeof vi.fn>): string[] {
       return `${method} ${url}`;
     })
     .filter((call) => !call.startsWith('GET '));
-}
-
-async function openRotateDialogAndSubmit(
-  user: ReturnType<typeof userEvent.setup>
-): Promise<void> {
-  await screen.findByText(EXISTING_PROJECT.name);
-  const row = screen.getByTestId(`project-row-${EXISTING_PROJECT.id}`);
-  await user.click(within(row).getByRole('button', { name: /rotate key/i }));
-  const rotateDialog = await screen.findByRole('dialog', { name: /rotate key for/i });
-  await user.click(within(rotateDialog).getByRole('button', { name: /^rotate key$/i }));
 }

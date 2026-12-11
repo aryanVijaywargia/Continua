@@ -1,23 +1,12 @@
 ---
 title: "Settings & theming"
-description: "Manage the local API key and switch theme on the Settings page."
+description: "Switch theme on the Settings page."
 ---
 
-The Settings page at `/settings` adapts to the runtime auth mode of your deployment.
+The Settings page at `/settings` holds the console's theme controls.
 
-## Modes
-
-**Local self-host (no public demo)**
-
-- A **General** card explains the mode.
-- An **API keys** card lets you paste, save, and clear the project API key the UI uses
-  for read calls. Stored in `localStorage`.
-- An **Appearance** card lets you pick System / Light / Dark theme.
-
-**Public demo mode** (`PUBLIC_DEMO_ENABLED=true`)
-
-- The Settings page redirects to `/dashboard`. Demo mode is read-only and has no user
-  preferences to manage.
+The page still shows a **Local API key** card. The console does not send that key, and
+the server needs none, so the card has no effect.
 
 ## Theme
 
@@ -27,20 +16,7 @@ via `prefers-color-scheme` and re-evaluates when the OS preference changes.
 Theme state is stored in `localStorage` and applied as a class on `<html>`. Tailwind's
 dark mode classes (`dark:`) drive the actual styling.
 
-## Managing the local API key
-
-When the deployment runs in local self-host mode, the API keys card is where you wire
-up read access:
-
-1. Create a project from the [Projects page](/guides/managing-projects). The UI shows
-   the plaintext key **once**.
-2. Copy the key into the Settings → API keys card and save.
-3. The UI sends the saved key as `Authorization: Bearer <key>` on every API call.
-
-Clear the key with the **Clear local key** button. This signs the local UI out, but it does
-not revoke the key server-side. To revoke, use the project rotate-key flow.
-
 ## What lives elsewhere
 
-- **Creating / rotating / deleting projects**: [Projects](/guides/managing-projects).
+- **Creating / renaming / deleting projects**: [Projects](/guides/managing-projects).
 - **Server-side settings** (env vars, retention, queue sizes): [Self-hosting](/guides/self-hosting).

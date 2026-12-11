@@ -272,12 +272,7 @@ export interface Project {
 }
 
 export interface ProjectList {
-  authenticated_project_id?: string;
   projects: Project[];
-}
-
-export interface ProjectWithKey extends Project {
-  api_key: string;
 }
 
 /**
@@ -950,29 +945,6 @@ export interface SessionCompareResponse {
   span_diffs: SpanDiffRow[];
 }
 
-export async function fetchRuntimeAuthConfig(): Promise<RuntimeAuthConfig> {
-  const response = await fetch('/api/auth/config');
-  if (!response.ok) {
-    const error = await response
-      .json()
-      .catch(() => ({ message: 'Failed to load auth configuration' }));
-    throw new ApiError(
-      response.status,
-      error.code || 'error',
-      error.message || 'Failed to load auth configuration'
-    );
-  }
-
-  const contentType = response.headers.get('Content-Type') ?? '';
-  if (!contentType.toLowerCase().includes('application/json')) {
-    return {
-      console_available: false,
-    };
-  }
-
-  return response.json();
-}
-
 export async function fetchProjects(): Promise<ProjectList> {
   return fetchAPI<ProjectList>('/api/projects', { allowUnauthenticated: true });
 }
@@ -1021,8 +993,8 @@ async function fetchAPIEmpty(
   }
 }
 
-export async function createProject(name: string): Promise<ProjectWithKey> {
-  return fetchAPI<ProjectWithKey>('/api/projects', {
+export async function createProject(name: string): Promise<Project> {
+  return fetchAPI<Project>('/api/projects', {
     allowUnauthenticated: true,
     method: 'POST',
     body: JSON.stringify({ name }),
@@ -1033,12 +1005,6 @@ export async function renameProject(id: string, name: string): Promise<Project> 
   return fetchAPI<Project>(`/api/projects/${id}`, {
     method: 'PATCH',
     body: JSON.stringify({ name }),
-  });
-}
-
-export async function rotateProjectApiKey(id: string): Promise<ProjectWithKey> {
-  return fetchAPI<ProjectWithKey>(`/api/projects/${id}/rotate`, {
-    method: 'POST',
   });
 }
 

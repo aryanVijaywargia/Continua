@@ -10,7 +10,6 @@ import {
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   fetchProjects,
-  fetchRuntimeAuthConfig,
   getApiKey,
   LOCAL_API_KEY_CHANGED_EVENT,
   setAccessTokenProvider,
@@ -47,64 +46,15 @@ export interface OperatorAuth {
   user?: { email: string };
 }
 
-function isLocalBrowserOrigin(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-
-  return ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
-}
+// The server has no auth configuration to fetch: a loopback server takes every
+// request without a credential, so the console always runs in local mode.
+const localRuntimeAuthState: RuntimeAuthState = {
+  status: 'ready',
+  local_mode_enabled: true,
+};
 
 export function useRuntimeAuthState(): RuntimeAuthState {
-  const [state, setState] = useState<RuntimeAuthState>({
-    ...defaultRuntimeAuthState,
-  });
-
-  useEffect(() => {
-    let cancelled = false;
-
-    void fetchRuntimeAuthConfig()
-      .then((config) => {
-        if (cancelled) {
-          return;
-        }
-
-        setState({
-          status: 'ready',
-          ...config,
-        });
-      })
-      .catch((error) => {
-        if (cancelled) {
-          return;
-        }
-
-        if (isLocalBrowserOrigin()) {
-          setState({
-            status: 'ready',
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Failed to load authentication configuration',
-          });
-          return;
-        }
-
-        setState({
-          status: 'error',
-          error:
-            error instanceof Error
-              ? error.message
-              : 'Failed to load authentication configuration',
-        });
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  return state;
+  return localRuntimeAuthState;
 }
 
 export function RuntimeAuthStateProvider({

@@ -208,8 +208,7 @@
   "api": {
     "baseUrl": "http://localhost:8080",
     "auth": {
-      "method": "key",
-      "name": "X-API-Key"
+      "method": "bearer"
     },
     "playground": {
       "display": "interactive"

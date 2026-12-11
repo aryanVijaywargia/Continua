@@ -1,83 +1,62 @@
 ---
 title: "Projects & auth"
-description: "How projects, API keys, local single-user mode, and demo mode fit together."
+description: "How a request picks its project, and when the server asks for a bearer token."
 ---
 
-A **project** is the unit of multi-tenancy in Continua. Every trace, span, session, and
-ingest batch is scoped to exactly one project. Authentication determines which project a
-read is bound to.
+A **project** separates trace data in Continua. Every trace, span, session, and
+ingest batch belongs to exactly one project. Each request resolves to one project, and
+every read and write in that request stays inside it.
 
-## The three ways a request gets authenticated
+## Auth: loopback or token
 
-| Mechanism | Used by | How project_id is resolved |
+The server has two states, chosen by its bind address (`HOST`):
+
+| Bind | Credential | Notes |
 | --- | --- | --- |
-| **API key** (`X-API-Key` or `Authorization: Bearer`) | SDKs, ingest, the debugger UI, REST integrators | Server hashes the key (SHA-256), looks it up in `projects`, injects the owning project into context |
-| **Local single-user mode** (no credentials, loopback only) | Debugger UI on the machine that runs the server, when `LOCAL_SINGLE_USER_MODE=true` | No project is bound. The `project_id` query parameter selects the project, and reads require it |
-| **Public demo** (no credentials) | Read-only landing on the demo deployment | Project id is hard-coded in `PUBLIC_DEMO_PROJECT_ID` |
+| Loopback (default `HOST=127.0.0.1`) | None | Every route is open to programs on the machine |
+| Any other address (for example `HOST=0.0.0.0`) | `Authorization: Bearer <token>` | The server refuses to start unless `CONTINUA_AUTH_TOKEN` is set |
 
-Both credential-free modes are opt-in via env vars, and the server refuses to start with
-both on. Public demo mode serves a single read-only project to anyone. Ingest
-(`/v1/ingest`) always needs an API key.
+With `CONTINUA_AUTH_TOKEN` set, every route needs the bearer token, except
+`GET` and `HEAD /api/health`, which stay open for probes. A missing or wrong token gets
+`401 unauthorized` with `WWW-Authenticate: Bearer`. No other environment variable changes
+auth. The server ignores an `X-API-Key` header.
 
-On a loopback connection, `GET /api/projects` and `POST /api/projects` work without
-credentials while public demo mode is off, so a fresh install can create its first
-project and receive its key.
+The debugger UI does not send a bearer token. To use the UI on a remote host, keep the
+loopback bind and reach it through an SSH tunnel.
 
 Loopback trust covers programs on the machine, not web pages in its browser. The server
 rejects a `Host` or `Origin` header that names a host it does not answer, so a page on
-another site, or a DNS rebinding page, cannot use these credential-free paths. See
-[Host and Origin checks](/guides/self-hosting#host-and-origin-checks).
+another site, or a DNS rebinding page, cannot use the open loopback routes. This check runs
+before the token check. See [Host and Origin checks](/guides/self-hosting#host-and-origin-checks).
+
+## How a request picks its project
+
+The resolver in
+[`internal/api/middleware/project.go`](https://github.com/aryanVijaywargia/Continua/blob/main/internal/api/middleware/project.go)
+checks, in order:
+
+1. A `project_id` query parameter (a UUID). It selects an existing project. An invalid
+   UUID returns `400 invalid_project_id`; an unknown id returns `404 project_not_found`.
+2. An `X-Continua-Project: <name>` header. The server trims the name and creates the
+   project on first use. A name over 100 characters, with a control character such as a
+   tab, or not valid UTF-8 returns `400 invalid_project_name`. `POST /api/projects` and
+   `PATCH /api/projects/{id}` apply the same rules and return `400 invalid_name`.
+3. Neither: the `default` project, which the server creates at start.
+
+Requesting a trace, session, or engine run that belongs to another project returns `404`.
 
 ## Lifecycle of a project
 
-1. **Create**: `POST /api/projects` returns the project record plus the plaintext API
-   key. **This is the only time the key is returned in plaintext.** Store it; the server
-   only keeps the hash.
-2. **Use**: clients send `X-API-Key: <key>`. The middleware in
-   [`internal/api/middleware/auth.go`](https://github.com/aryanVijaywargia/Continua/blob/main/internal/api/middleware/auth.go)
-   resolves the key on every request.
-3. **Rotate**: `POST /api/projects/{id}/rotate` invalidates the old key and returns a
-   new plaintext key (also returned once). Rotation is the right tool for suspected key
-   compromise.
-4. **Update metadata**: `PATCH /api/projects/{id}` for renames, description changes.
-5. **Delete**: `DELETE /api/projects/{id}` soft-deletes the project.
+1. **Create**: send data with a new `X-Continua-Project` name, or call
+   `POST /api/projects`. Project names are unique; a taken name returns
+   `409 project_name_taken`.
+2. **Update metadata**: `PATCH /api/projects/{id}` renames a project.
+3. **Delete**: `DELETE /api/projects/{id}` deletes the project and its traces, sessions,
+   spans, and events.
 
 See the [Managing projects guide](/guides/managing-projects) for end-to-end how-to.
 
-## Project scoping on reads
-
-These rules apply to the trace, session, and engine data endpoints. The project-management
-endpoints under `/api/projects` do not take or check `project_id`.
-
-API-key and public-demo requests are always **Bound** to their project. Every data read,
-including all `/v1/engine/*` reads, is filtered to that project. Requesting an id that
-belongs to another project returns `404`.
-
-On an API-key request, a `project_id` query parameter must match the key's project.
-A mismatch returns `403 project_scope_mismatch`.
-
-Local single-user requests carry no bound project. Every data read names its project with
-`project_id`, and a data read without it returns `400 missing_project_id`. The UI keeps the
-selected project in URL query params, so links remain shareable and the box owner can
-switch projects without a new key.
-
-The `/v1/engine/activities/*` worker surface is API-key-bound only. Credential-free
-requests are rejected as unauthenticated.
-
-## Demo mode in detail
-
-When `PUBLIC_DEMO_ENABLED=true`:
-
-- The server bootstraps a `PublicDemoConfig` with the configured `PUBLIC_DEMO_PROJECT_ID`
-  and `PUBLIC_DEMO_LABEL`.
-- The UI loads without prompting for an API key.
-- Mutations are blocked: the demo is read-only.
-- The Settings page redirects to `/dashboard`.
-
-`make demo` boots a deployment with demo mode on, an idempotent demo project, and seeded
-traces, which is useful for evaluating Continua without standing up your own ingest pipeline.
-
 ## See also
 
-- [Managing projects guide](/guides/managing-projects) for create / rotate / delete.
-- [Self-hosting](/guides/self-hosting) for the env vars behind all three modes.
+- [Managing projects guide](/guides/managing-projects) for create / rename / delete.
+- [Self-hosting](/guides/self-hosting) for `HOST`, `CONTINUA_AUTH_TOKEN`, and the Host and Origin checks.

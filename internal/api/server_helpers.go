@@ -135,117 +135,26 @@ func normalizeLimit(limitParam *int, defaultLimit, maxLimit int32) int32 {
 	return limit
 }
 
-type requestScopePolicy int
-
-const (
-	scopePolicyRequireProject requestScopePolicy = iota
-	scopePolicyAllowUnbounded
-)
-
-func projectIDOrUnauthorized(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
-	return boundProjectIDFromRequest(w, r)
-}
-
-func boundProjectIDFromRequest(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
-	scope, ok := scopeFromRequest(w, r, scopePolicyRequireProject)
+// requestProjectID returns the project middleware.ResolveProject stored for the
+// request. The router runs ResolveProject before every handler that calls this,
+// so a missing project is a server bug and answers 500.
+func requestProjectID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	projectID, ok := middleware.GetProjectID(r.Context())
 	if !ok {
-		return uuid.Nil, false
-	}
-	projectID, bound := scope.ProjectID()
-	if !bound {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Expected a bound project scope")
+		slog.ErrorContext(r.Context(), "handler reached without a resolved project", "path", r.URL.Path)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Missing project context")
 		return uuid.Nil, false
 	}
 	return projectID, true
 }
 
-func scopeFromRequest(w http.ResponseWriter, r *http.Request, policy requestScopePolicy) (store.Scope, bool) {
-	if projectID, ok := middleware.GetProjectID(r.Context()); ok {
-		if authMode, _ := middleware.GetAuthMode(r.Context()); authMode == middleware.AuthModeAPIKey {
-			selectedProjectID, selected, valid := projectIDSelectionFromRequest(w, r, false)
-			if !valid {
-				return store.Scope{}, false
-			}
-			if selected && selectedProjectID != projectID {
-				writeError(
-					w,
-					http.StatusForbidden,
-					"project_scope_mismatch",
-					"The API key is scoped to a different project",
-				)
-				return store.Scope{}, false
-			}
-		}
-		return store.BoundScope(projectID), true
-	}
-
-	// Local single-user mode is unbound just like operator auth: the caller may see
-	// every project, and project_id selects which one this request reads.
-	authMode, ok := middleware.GetAuthMode(r.Context())
-	if !ok || (authMode != middleware.AuthModeOperator && authMode != middleware.AuthModeLocalSingleUser) {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "Missing project context")
-		return store.Scope{}, false
-	}
-
-	// Local single-user mode has no cross-project aggregate view: the selected
-	// project_id is the only thing that scopes the read, so it is always required.
-	requireProject := policy == scopePolicyRequireProject ||
-		authMode == middleware.AuthModeLocalSingleUser
-
-	projectID, selected, ok := projectIDSelectionFromRequest(w, r, requireProject)
+// scopeFromRequest returns the read scope of the request's project.
+func scopeFromRequest(w http.ResponseWriter, r *http.Request) (store.Scope, bool) {
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return store.Scope{}, false
 	}
-	if selected {
-		return store.BoundScope(projectID), true
-	}
-	if policy == scopePolicyAllowUnbounded {
-		return store.UnboundedScope(), true
-	}
-
-	return store.Scope{}, false
-}
-
-func projectIDSelectionFromRequest(
-	w http.ResponseWriter,
-	r *http.Request,
-	required bool,
-) (uuid.UUID, bool, bool) {
-	values, present := r.URL.Query()["project_id"]
-	if !present {
-		if required {
-			writeError(
-				w,
-				http.StatusBadRequest,
-				"missing_project_id",
-				"project_id is required for operator requests",
-			)
-			return uuid.Nil, false, false
-		}
-		return uuid.Nil, false, true
-	}
-
-	rawProjectID := ""
-	if len(values) > 0 {
-		rawProjectID = strings.TrimSpace(values[0])
-	}
-	if rawProjectID == "" {
-		writeError(
-			w,
-			http.StatusBadRequest,
-			"missing_project_id",
-			"project_id is required for operator requests",
-		)
-		return uuid.Nil, false, false
-	}
-
-	projectID, err := uuid.Parse(rawProjectID)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_project_id", "project_id must be a valid UUID")
-		return uuid.Nil, false, false
-	}
-
-	return projectID, true, true
+	return store.BoundScope(projectID), true
 }
 
 func traceSortDirectionFromParams(params *ListTracesParams) store.SortDirection {

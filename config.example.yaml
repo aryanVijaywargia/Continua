@@ -4,7 +4,6 @@
 #
 # Typical usage:
 #   export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-#   export HOST="0.0.0.0"
 #   export PORT="8080"
 #   go run ./cmd/continua serve
 
@@ -12,9 +11,12 @@ environment:
   # Required
   DATABASE_URL: "postgres://continua:continua@localhost:5432/continua?sslmode=disable"
 
-  # HTTP server
-  HOST: "0.0.0.0"
+  # HTTP server. A loopback HOST needs no credential. Any other HOST refuses to
+  # start unless CONTINUA_AUTH_TOKEN is set; every route except GET /api/health
+  # then needs `Authorization: Bearer <token>`.
+  HOST: "127.0.0.1"
   PORT: "8080"
+  CONTINUA_AUTH_TOKEN: ""
 
   # Async ingest behavior
   INGEST_TRUE_ASYNC_DEFAULT: "false"

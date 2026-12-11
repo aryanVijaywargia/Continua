@@ -76,7 +76,7 @@ func otlpRouteAvailabilityMiddleware(server *Server) func(http.Handler) http.Han
 // converted to a native ingest batch and written through the shared ingest path, so OTLP
 // producers and native clients share one validation and persistence surface.
 func (s *Server) OTLPTraces(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := projectIDOrUnauthorized(w, r)
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
 	}

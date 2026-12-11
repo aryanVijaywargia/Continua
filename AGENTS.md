@@ -18,7 +18,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 
 ## Current Repo Baseline
 - Treat the checked-in code as the primary truth. Historical phase docs and some older architecture docs drift from the current implementation.
-- Continua has two runtimes. (1) Observability platform (production-shaped): authenticated REST ingest -> Postgres persistence -> River background jobs -> REST read APIs -> embedded React debugger operator console. (2) Durable execution engine (preview): the `continua-engine` worker runtime executes Go-defined workflows end-to-end (activities, timers, signals, child workflows, cancellation, continue-as-new) with event-sourced history and crash-recovery replay, projecting run state into the platform tables.
+- Continua has two runtimes. (1) Observability platform (production-shaped): REST ingest -> Postgres persistence -> River background jobs -> REST read APIs -> embedded React debugger operator console. (2) Durable execution engine (preview): the `continua-engine` worker runtime executes Go-defined workflows end-to-end (activities, timers, signals, child workflows, cancellation, continue-as-new) with event-sourced history and crash-recovery replay, projecting run state into the platform tables.
 - For current-state architecture, start with [`docs-site/concepts/`](./docs-site/concepts/) (overview, data-model, traces-spans-sessions, events, ingest-lifecycle).
 - Use the checked-in code, contracts, and migrations as the authoritative current-state baseline.
 - `docs/DEBUGGER_PLATFORM_BASELINE.md` and `docs/PHASE5_CURRENT_STATE_REPORT.md` are gitignored historical context. Use them only if present locally.
@@ -69,7 +69,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - Keep background concerns in `internal/jobs/`, not in handlers.
 - Keep store wrappers thin. Use sqlc queries first; use handwritten SQL only where dynamic filtering genuinely requires it, as in `internal/store/search.go`.
 - Never leak sqlc/model types directly to API responses. Always map through `internal/api/mapper.go`.
-- Project scoping is enforced through `internal/api/middleware/auth.go`; protected handlers should pull `project_id` from request context, not from request bodies.
+- Project scoping is resolved by `internal/api/middleware/project.go`; handlers should pull `project_id` from request context, not from request bodies.
 
 ## Contracts, Generation, And Generated Files
 - Run `make generate` after changing:
@@ -99,13 +99,13 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 ## Config Reality
 - The live server config is env-only via `internal/config/config.go`.
 - Required env var: `DATABASE_URL`.
-- Important optional env vars include `HOST`, `PORT`, `CONTINUA_ALLOWED_HOSTS`, `INGEST_TRUE_ASYNC_DEFAULT`, `INGEST_DEPENDENCY_RETRY_WINDOW`, `INGEST_FAILED_PAYLOAD_RETENTION`, and the `RIVER_QUEUE_*` worker counts.
+- Important optional env vars include `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`, `INGEST_TRUE_ASYNC_DEFAULT`, `INGEST_DEPENDENCY_RETRY_WINDOW`, `INGEST_FAILED_PAYLOAD_RETENTION`, and the `RIVER_QUEUE_*` worker counts.
 - `config.example.yaml` is not the runtime config source and currently describes capabilities the server does not fully implement. Do not use it as the implementation contract.
 
 ## Frontend Reality
 - The web UI is a Vite SPA embedded into the Go binary through `internal/web/static`.
 - Current routes are `/`, `/traces`, `/traces/:id`, `/sessions`, `/sessions/:id`, `/sessions/:id/compare`, and `/settings`.
-- The app uses a shared `AppShell` with primary navigation, route-aware shell chrome, API-key status, theme controls, and command palette access.
+- The app uses a shared `AppShell` with primary navigation, route-aware shell chrome, theme controls, and command palette access.
 - The overview route is frontend-only and derives its snapshot from existing trace and session list endpoints.
 - The traces page is URL-driven and exposes current backend filters.
 - Trace detail is failure-first and uses polling of `/api/traces/{id}/events`, not a live WebSocket subscription.

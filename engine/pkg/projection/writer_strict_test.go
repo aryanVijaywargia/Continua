@@ -63,9 +63,9 @@ func TestEnsureStartShellWritesShellUnderRunProject(t *testing.T) {
 		t.Fatalf("delete seeded projects: %v", err)
 	}
 	if _, err := db.Pool.Exec(ctx, `
-		INSERT INTO public.projects (id, name, api_key_hash)
-		VALUES ($1, $2, $3)
-	`, projectID, "Real Engine Project", "real-engine-project-key"); err != nil {
+		INSERT INTO public.projects (id, name)
+		VALUES ($1, $2)
+	`, projectID, "Real Engine Project"); err != nil {
 		t.Fatalf("insert real project: %v", err)
 	}
 

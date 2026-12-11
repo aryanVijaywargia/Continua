@@ -199,18 +199,10 @@ func (s *engineControlService) getRunForScope(
 	scope store.Scope,
 	runID uuid.UUID,
 ) (enginedb.EngineRun, error) {
-	if projectID, bound := scope.ProjectID(); bound {
-		run, err := s.engine.GetRunByProjectAndID(ctx, enginedb.GetRunByProjectAndIDParams{
-			ProjectID: projectID,
-			ID:        runID,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return enginedb.EngineRun{}, engineNotFoundError("engine run not found")
-		}
-		return run, err
-	}
-
-	run, err := s.engine.GetRun(ctx, runID)
+	run, err := s.engine.GetRunByProjectAndID(ctx, enginedb.GetRunByProjectAndIDParams{
+		ProjectID: scope.ProjectID(),
+		ID:        runID,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return enginedb.EngineRun{}, engineNotFoundError("engine run not found")
 	}
@@ -222,33 +214,14 @@ func (s *engineControlService) getInstanceForScopeAndKey(
 	scope store.Scope,
 	instanceKey string,
 ) (enginedb.EngineInstance, error) {
-	if projectID, bound := scope.ProjectID(); bound {
-		instance, err := s.engine.GetInstanceByProjectAndKey(ctx, enginedb.GetInstanceByProjectAndKeyParams{
-			ProjectID:   projectID,
-			InstanceKey: instanceKey,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return enginedb.EngineInstance{}, engineNotFoundError("engine instance not found")
-		}
-		return instance, err
-	}
-
-	instances, err := s.engine.ListInstancesByKey(ctx, instanceKey)
-	if err != nil {
-		return enginedb.EngineInstance{}, err
-	}
-	switch len(instances) {
-	case 0:
+	instance, err := s.engine.GetInstanceByProjectAndKey(ctx, enginedb.GetInstanceByProjectAndKeyParams{
+		ProjectID:   scope.ProjectID(),
+		InstanceKey: instanceKey,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return enginedb.EngineInstance{}, engineNotFoundError("engine instance not found")
-	case 1:
-		return instances[0], nil
-	default:
-		return enginedb.EngineInstance{}, &engineAPIError{
-			Code:       "ambiguous_instance_key",
-			Message:    "project_id is required when instance_key matches multiple projects",
-			HTTPStatus: 400,
-		}
 	}
+	return instance, err
 }
 
 func (s *engineControlService) StartRun(

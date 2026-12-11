@@ -9,6 +9,7 @@ import (
 	engineworkflow "github.com/continua-ai/continua/engine/internal/workflow"
 	publicworkflow "github.com/continua-ai/continua/engine/pkg/workflow"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -105,5 +106,50 @@ func TestEnsureDarkLaunchProjectProvisionsProjectInTransaction(t *testing.T) {
 	}
 	if err := secondTx.Commit(ctx); err != nil {
 		t.Fatalf("Commit() second error = %v", err)
+	}
+}
+
+// A user can name a project "Engine Dark Launch" through X-Continua-Project
+// before the first `continua-engine start`. start must still create the fixed
+// dark-launch project, and must leave the user's project alone.
+func TestEnsureDarkLaunchProjectWhenAnotherProjectHasItsName(t *testing.T) {
+	db := enginetest.NewTestDatabase(t)
+	store := enginestore.New(db.Pool)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, `DELETE FROM public.projects WHERE id = $1`, darkLaunchProjectID); err != nil {
+		t.Fatalf("delete seeded dark-launch project: %v", err)
+	}
+	userProjectID := uuid.New()
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO public.projects (id, name) VALUES ($1, $2)`, userProjectID, darkLaunchProjectName); err != nil {
+		t.Fatalf("insert user project: %v", err)
+	}
+
+	for attempt := range 2 {
+		tx, err := store.BeginTx(ctx, pgx.TxOptions{})
+		if err != nil {
+			t.Fatalf("BeginTx() error = %v", err)
+		}
+		if err := ensureDarkLaunchProject(ctx, tx); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("ensureDarkLaunchProject() attempt %d error = %v", attempt, err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("Commit() attempt %d error = %v", attempt, err)
+		}
+	}
+
+	exists, err := store.PlatformProjectExists(ctx, darkLaunchProjectID)
+	if err != nil {
+		t.Fatalf("PlatformProjectExists() error = %v", err)
+	}
+	if !exists {
+		t.Fatal("dark-launch project should exist")
+	}
+	var userProjectName string
+	if err := db.Pool.QueryRow(ctx, `SELECT name FROM public.projects WHERE id = $1`, userProjectID).Scan(&userProjectName); err != nil {
+		t.Fatalf("read user project: %v", err)
+	}
+	if userProjectName != darkLaunchProjectName {
+		t.Fatalf("user project name = %q, want %q", userProjectName, darkLaunchProjectName)
 	}
 }

@@ -8,11 +8,9 @@ services:
     environment:
       - DATABASE_URL=postgres://continua:continua@postgres:5432/continua?sslmode=disable
       - HOST=0.0.0.0
-      # demo-seed reaches the server as http://continua:8080.
-      - CONTINUA_ALLOWED_HOSTS=continua
-      - PUBLIC_DEMO_ENABLED=1
-      - PUBLIC_DEMO_PROJECT_ID=11111111-1111-4111-8111-111111111111
-      - PUBLIC_DEMO_LABEL=Sample data
+      # A non-loopback bind refuses to start without a token: export
+      # CONTINUA_AUTH_TOKEN before `make docker-up`.
+      - CONTINUA_AUTH_TOKEN
     depends_on:
       postgres:
         condition: service_healthy
@@ -21,35 +19,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
-
-  demo-seed:
-    image: python:3.12-slim
-    profiles:
-      - seed
-    working_dir: /app
-    volumes:
-      - ../..:/app
-    environment:
-      - DATABASE_URL=postgres://continua:continua@postgres:5432/continua?sslmode=disable
-      - CONTINUA_API_URL=http://continua:8080
-      - CONTINUA_APP_URL=http://localhost:8080
-      - PUBLIC_DEMO_PROJECT_ID=11111111-1111-4111-8111-111111111111
-      - CONTINUA_DEMO_PROJECT_ID=11111111-1111-4111-8111-111111111111
-      - CONTINUA_DEMO_PROJECT_NAME=Public Demo Project
-      - CONTINUA_DEMO_API_KEY=continua-demo-local
-      - CONTINUA_DEMO_RUN_ID=public-demo
-      - UV_PROJECT_ENVIRONMENT=/tmp/continua-seed-venv
-    command:
-      - sh
-      - -c
-      - |
-        apt-get update
-        apt-get install -y --no-install-recommends postgresql-client openssl ca-certificates
-        pip install --no-cache-dir uv
-        ./scripts/seed-demo.sh
-    depends_on:
-      continua:
-        condition: service_healthy
 
   postgres:
     image: postgres:16-alpine

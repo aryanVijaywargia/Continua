@@ -6,7 +6,7 @@ description: "How POST /v1/ingest works: sync vs. true-async, batch idempotency,
 ```mermaid
 flowchart LR
   client["SDK / REST client"]
-  auth["API key auth"]
+  auth["Resolve project"]
   validate["Validate payload"]
   batch["Claim idempotent batch"]
   sync["Sync write path"]

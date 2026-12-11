@@ -30,8 +30,8 @@
     <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#94A3B8">
       <text x="24" y="98">id  (uuid, pk)</text>
       <text x="24" y="130">name</text>
-      <text x="24" y="162">api_key  (project scope)</text>
-      <text x="24" y="194">created_at</text>
+      <text x="24" y="162">created_at</text>
+      <text x="24" y="194">updated_at</text>
     </g>
   </g>
 

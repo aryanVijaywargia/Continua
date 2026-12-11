@@ -20,7 +20,6 @@
 
   <p>
     <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-0EA5E9?style=flat-square"></a>
-    <img alt="Docker demo" src="https://img.shields.io/badge/demo-Docker%20Compose-2496ED?style=flat-square&logo=docker&logoColor=white">
     <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-F59E0B?style=flat-square">
     <a href="https://www.continua.in/docs"><img alt="Docs" src="https://img.shields.io/badge/docs-Mintlify-22D3EE?style=flat-square"></a>
   </p>
@@ -33,44 +32,38 @@ Continua is a self-hosted **durable execution engine for AI agents, with built-i
 
 Two pillars, one Postgres. The **observability** path (REST ingest, Postgres storage, read APIs, the failure-first debugger, and the Python SDK) is production-shaped: trace runs, inspect spans and payloads, compare session attempts, and keep enough durable state to understand why an agent failed, stalled, retried, or diverged. The **durable engine** runs Go-defined workflows end-to-end today (preview); see the [roadmap & status](./docs-site/roadmap.mdx) for exactly what's shippable versus preview.
 
-> [!NOTE]
-> Public demo mode uses seeded sample traces only. Use the private local console path when you want to ingest and inspect your own traces.
-
 <p align="center">
   <img src="./assets/screenshots/debugger-hero.png" alt="Continua debugger: failure-first trace view with execution waterfall and span detail" />
 </p>
 
 ## Quickstart
 
-The recommended first run is Docker Compose. It does not require local Go, Node, pnpm, Python, or uv.
+You need Go, Node with pnpm, and Docker for the development database.
 
 ```bash
 git clone https://github.com/aryanVijaywargia/Continua.git
-cd continua
-make demo
+cd Continua
+pnpm install --frozen-lockfile
+make dev     # Postgres 16 in Docker on localhost:5432
+make build   # builds the web UI, then bin/continua with the UI embedded
+DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable" ./bin/continua
 ```
 
-Open:
+`continua` applies migrations at start and serves the console and the API at:
 
 ```text
-http://localhost:8080
+http://127.0.0.1:8080
 ```
 
-Check the server:
+The server binds `127.0.0.1` by default and needs no credential there. Requests without an `X-Continua-Project` header go to the `default` project, which the server creates at start.
+
+Send sample traces (needs Python and uv; the SDK still requires an API key argument, but the server ignores its value):
 
 ```bash
-curl http://localhost:8080/api/health
+CONTINUA_API_URL=http://127.0.0.1:8080 CONTINUA_API_KEY=local make e2e
 ```
 
-Useful demo commands:
-
-```bash
-make docker-logs      # follow service logs
-make reset-demo       # reset demo data and reseed
-make docker-down      # stop the Docker stack
-```
-
-`make demo` builds the Continua image, starts Postgres, runs migrations, starts the Go server with the embedded web UI, and seeds deterministic sample traces and sessions.
+To listen on another address, set `HOST` and `CONTINUA_AUTH_TOKEN`. The server refuses to start on a non-loopback address without a token, and then every route except `GET /api/health` needs `Authorization: Bearer <token>`.
 
 ## Why Continua
 
@@ -85,10 +78,10 @@ It's most useful when you need to answer: what failed first, what changed during
 - **Durable execution engine (preview)**: run Go-defined agent workflows that survive restarts and crashes: event-sourced history + replay, activities with retries/backoff, timers, signals, child workflows, cancellation, and continue-as-new. Driven by the `continua-engine` worker runtime and projected into the debugger. See [Roadmap](./docs-site/roadmap.mdx) for preview scope.
 - **Trace debugger**: span tree, execution waterfall, selected spans, payload inspection, breadcrumbs, truncation banners, and merged timeline events.
 - **Session workflows**: browse sessions, open session detail, read the experimental narrative summary, and compare baseline vs. candidate traces from the same workflow.
-- **Durable ingest path**: project-scoped API key auth, idempotent batches via `batch_key`, sync ingest, opt-in async ingest (`X-Continua-Async-Version: 2`), and batch polling.
+- **Durable ingest path**: per-project ingest selected by the `X-Continua-Project` header, idempotent batches via `batch_key`, sync ingest, opt-in async ingest (`X-Continua-Async-Version: 2`), and batch polling.
 - **Background processing**: River workers handle async ingest and payload cleanup. Trace totals are written in the ingest transaction.
 - **Embedded operator console**: the Vite React app is built into `internal/web/static/` and served by the Go binary. Includes a `⌘K` command palette, dark/light/system theming, and URL-driven filter state.
-- **Project & API-key auth**: first-class `POST /api/projects` with rotate/delete/list endpoints, project-scoped API keys, and an opt-in API-key-free local single-user mode for loopback callers (see [projects & auth](./docs-site/concepts/projects-and-auth.mdx)).
+- **Projects and auth**: projects are created on first use by name (`X-Continua-Project`) or through `POST /api/projects`, with list, rename and delete endpoints. On a loopback bind the server needs no credential; on any other bind it requires one bearer token from `CONTINUA_AUTH_TOKEN` (see [projects & auth](./docs-site/concepts/projects-and-auth.mdx)).
 - **Engine runs console**: `/engine/runs` lists durable engine runs, surfaces pending activity and inbox work, and exposes signal / suspend / resume / cancel / terminate against the engine control endpoints (preview).
 - **Python SDK**: `trace`, `span`, `session`, `event`, batching, retries, and async polling live under `sdks/python`. SDK also exports engine-control helpers for the preview engine surface; see [Roadmap](./docs-site/roadmap.mdx) before relying on them in production.
 - **Typed events**: Continua emits 11 event kinds (`log`, `error`, `exception`, `message`, `metric`, `custom`, `state_change`, `decision`, `effect`, `wait`, `snapshot_marker`); see the [events concept guide](./docs-site/concepts/events.mdx).
@@ -102,7 +95,7 @@ It's most useful when you need to answer: what failed first, what changed during
 ```mermaid
 flowchart LR
   client["Python SDK or custom client"]
-  ingest["Authenticated REST ingest"]
+  ingest["REST ingest"]
   postgres[("Postgres")]
   jobs["River background jobs"]
   readapi["REST read APIs"]
@@ -113,7 +106,7 @@ flowchart LR
   postgres --> readapi --> ui
 ```
 
-A request hits the authenticated ingest API, gets validated and batched (sync or async), and lands in Postgres. Each ingest transaction also writes the trace totals. River workers process async batches and run cleanup. The debugger reads everything back through REST and polls `GET /api/traces/{id}/events` for live trace detail. There is no live WebSocket runtime in the current checkout.
+A request hits the ingest API, gets validated and batched (sync or async), and lands in Postgres. Each ingest transaction also writes the trace totals. River workers process async batches and run cleanup. The debugger reads everything back through REST and polls `GET /api/traces/{id}/events` for live trace detail. There is no live WebSocket runtime in the current checkout.
 
 Alongside the platform server, the **`continua-engine` worker runtime** executes durable workflows: it claims runs, drives activities / timers / signals, and replays event-sourced history to recover across restarts, then projects run state back into the same Postgres so the debugger's engine-runs console can read it. Workflow execution is preview: Go-defined workflows, with the public `/v1/engine/*` control plane gated behind a preview flag. See the [engine concept guide](./docs-site/concepts/engine-foundation.mdx).
 
@@ -164,7 +157,7 @@ See [`sdks/python/README.md`](./sdks/python/README.md) for SDK-specific usage an
 
 ## REST API
 
-The full REST contract lives in [`contracts/openapi/openapi.yaml`](./contracts/openapi/openapi.yaml). All protected routes require a project-scoped API key; the 5 MB request-body cap applies to `/v1/ingest`.
+The full REST contract lives in [`contracts/openapi/openapi.yaml`](./contracts/openapi/openapi.yaml). On a loopback bind no route needs a credential; with `CONTINUA_AUTH_TOKEN` set, every route except `GET /api/health` needs `Authorization: Bearer <token>`. The 5 MB request-body cap applies to `/v1/ingest`.
 
 ## Configuration & development
 
@@ -176,7 +169,7 @@ After changing OpenAPI, sqlc queries, WebSocket schemas, or migrations that affe
 
 Continua is in alpha. The authoritative status breakdown of what's shippable, what's preview, and what's coming next lives at [`docs-site/roadmap.mdx`](./docs-site/roadmap.mdx).
 
-Shippable today: authenticated REST ingest, Postgres persistence, River background jobs, trace/session/timeline/compare read APIs, the embedded React debugger (incl. engine runs console), project & API-key management, and the Python SDK.
+Shippable today: REST ingest, Postgres persistence, River background jobs, trace/session/timeline/compare read APIs, the embedded React debugger (incl. engine runs console), project management, and the Python SDK.
 
 Preview: durable engine workflow execution: the `continua-engine` worker runtime runs Go-defined workflows end-to-end with crash-recovery (event-sourced history + replay, activities, timers, signals, child workflows), but the public `/v1/engine/*` REST control plane is preview-gated and authoring is Go-only. To run your own workflows, build a Go worker that embeds `engine/pkg/runtime` ([guide](./docs-site/guides/run-your-own-workflows.mdx)); `continua-engine serve` runs only the built-in demo definitions.
 

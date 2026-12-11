@@ -422,42 +422,6 @@ describe('AppShell', () => {
     });
   });
 
-  it('learns the active local key owner from project metadata when multiple projects exist', async () => {
-    setApiKey('pk_manually_pasted');
-    fetchMock.mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          authenticated_project_id: SECONDARY_PROJECT_ID,
-          projects: [
-            {
-              id: PRIMARY_PROJECT_ID,
-              name: 'Primary Project',
-              created_at: '2026-03-14T10:00:00.000Z',
-              updated_at: '2026-03-14T10:00:00.000Z',
-            },
-            {
-              id: SECONDARY_PROJECT_ID,
-              name: 'Secondary Project',
-              created_at: '2026-03-15T10:00:00.000Z',
-              updated_at: '2026-03-15T10:00:00.000Z',
-            },
-          ],
-        }),
-        {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }
-      )
-    );
-
-    await renderShell('/dashboard');
-
-    expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(getKnownProjectApiKey(SECONDARY_PROJECT_ID)).toBe('pk_manually_pasted');
-    });
-  });
-
   it('auto-clears a stale local API key when a project-list refetch returns 401', async () => {
     fetchMock
       .mockResolvedValueOnce(

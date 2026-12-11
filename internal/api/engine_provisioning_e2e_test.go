@@ -39,13 +39,6 @@ func TestEngineServeUnderProvisionedProjectE2E(t *testing.T) {
 	}
 
 	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
-	apiKey := "engine-provisioned-" + uuid.NewString()
-	_, err := platformStore.Pool().Exec(ctx, `
-		UPDATE public.projects
-		SET api_key_hash = $2
-		WHERE id = $1
-	`, projectID, hashTestAPIKey(apiKey))
-	require.NoError(t, err)
 	require.NoError(t, publishEngineDefinition(ctx, engineQueries, "darklaunch.demo"))
 
 	engineServe := startExternalEngineServeProcessWithEnv(
@@ -58,8 +51,8 @@ func TestEngineServeUnderProvisionedProjectE2E(t *testing.T) {
 	)
 	defer engineServe.stop(t)
 
-	router := newAuthenticatedRouter(t, server, platformStore)
-	start := startEngineRunThroughRouter(t, router, apiKey, EngineStartRunRequest{
+	router := newProjectRouter(server, platformStore)
+	start := startEngineRunThroughRouter(t, router, projectID, EngineStartRunRequest{
 		DefinitionName:    "darklaunch.demo",
 		DefinitionVersion: "v1",
 		InstanceKey:       "provisioned-e2e-instance",
@@ -106,7 +99,7 @@ func TestEngineServeUnderProvisionedProjectE2E(t *testing.T) {
 	}
 
 	var sentinelCount int
-	err = platformStore.Pool().QueryRow(ctx, `
+	err := platformStore.Pool().QueryRow(ctx, `
 		SELECT COUNT(*)
 		FROM public.projects
 		WHERE id = '00000000-0000-0000-0000-000000000001'
@@ -121,15 +114,14 @@ func TestEngineServeUnderProvisionedProjectE2E(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func startEngineRunThroughRouter(t *testing.T, router http.Handler, apiKey string, reqBody EngineStartRunRequest) EngineStartRunResponse {
+func startEngineRunThroughRouter(t *testing.T, router http.Handler, projectID uuid.UUID, reqBody EngineStartRunRequest) EngineStartRunResponse {
 	t.Helper()
 
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs?project_id="+projectID.String(), bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-API-Key", apiKey)
 	req.Header.Set(enginePreviewHeader, "1")
 	rec := httptest.NewRecorder()
 

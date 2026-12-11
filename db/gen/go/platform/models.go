@@ -103,11 +103,10 @@ type Payload struct {
 }
 
 type Project struct {
-	ID         uuid.UUID `json:"id"`
-	Name       string    `json:"name"`
-	ApiKeyHash string    `json:"api_key_hash"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type RiverClient struct {

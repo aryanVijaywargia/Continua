@@ -10,32 +10,19 @@ fit on individual endpoint pages.
 
 ## Authentication
 
-Continua has one credential: the project API key.
+The server's bind address (`HOST`) decides whether requests need a credential:
 
-### API key (`apiKey`)
+- **Loopback bind** (default `HOST=127.0.0.1`): no route needs a credential.
+- **Any other bind**: the server refuses to start unless `CONTINUA_AUTH_TOKEN` is set.
+  Every request then needs `Authorization: Bearer <token>` (the `bearerAuth` scheme),
+  except `GET` and `HEAD /api/health`.
 
-- Header: `X-API-Key: <project-api-key>`, or `Authorization: Bearer <project-api-key>`.
-- Used by SDKs, ingest, the debugger UI, and REST integrators.
-- The server hashes the key, looks it up in `projects`, and injects the owning
-  `project_id` into request context.
-- API keys are project-scoped. There is no cross-project API-key access.
-
-### Credential-free modes
-
-The debugger can also run without a key in two opt-in modes:
-
-- **Public demo** (`PUBLIC_DEMO_ENABLED=true`): a fixed set of read endpoints serves one
-  read-only project to anyone.
-- **Local single-user mode** (`LOCAL_SINGLE_USER_MODE=true`): requests from a loopback
-  peer need no key on `/api/*` and the engine console routes. `/v1/ingest` and the
-  engine worker routes still need an API key.
-
-On a loopback connection, `GET /api/projects` and `POST /api/projects` also work without
-a key while public demo mode is off. This lets a fresh install create its first project.
+A missing or wrong token gets `401` with code `unauthorized` and a
+`WWW-Authenticate: Bearer` header. The server ignores an `X-API-Key` header.
 
 ## Host, Origin, and Content-Type
 
-Before auth, the server checks every request except `GET` and `HEAD /api/health`:
+Before the token check, the server checks every request except `GET` and `HEAD /api/health`:
 
 - `Host` and `Origin` must name `localhost`, a loopback address, the `HOST` bind value
   (not `0.0.0.0` or `::`), or a host in `CONTINUA_ALLOWED_HOSTS`. Any port matches.
@@ -50,18 +37,17 @@ The server sends no CORS headers. See
 
 ## Health checks
 
-`GET /api/health` and `GET /api/auth/config` are public: no auth required. Everything
-else is authenticated.
+`GET /api/health` is public: it needs no token, even when `CONTINUA_AUTH_TOKEN` is set.
 
 ## Scoping requests
 
 | Header / query | Purpose |
 | --- | --- |
-| `X-API-Key` or `Authorization: Bearer` | Resolves to a single project; that becomes the request's `project_id` |
-| `project_id` (query) | With an API key, it must match the key's project, or the server returns `403 project_scope_mismatch`. In local single-user mode it selects the project, and reads require it |
+| `project_id` (query) | Selects an existing project by UUID. An invalid UUID returns `400 invalid_project_id`; an unknown id returns `404 project_not_found` |
+| `X-Continua-Project` | Selects a project by name and creates it on first use. A name over 100 characters, with a control character, or not valid UTF-8 returns `400 invalid_project_name` |
 
-When both `X-API-Key` and `Authorization` are present, `X-API-Key` wins. There is no
-cross-project read endpoint today.
+`project_id` wins over the header. A request with neither uses the `default` project.
+There is no cross-project read endpoint today.
 
 ## Preview headers
 
@@ -191,10 +177,10 @@ Continua follows standard REST semantics:
 | `202` | Accepted (durable async ingest; result available later via batch polling) |
 | `204` | Success without response body |
 | `400` | Validation failure. Body includes a structured error |
-| `401` | Missing or invalid auth |
-| `403` | Authenticated but not authorised for the resource (e.g. `project_id` does not match the API key's project), or a `Host` or `Origin` that the server does not answer |
+| `401` | Missing or wrong bearer token (only when `CONTINUA_AUTH_TOKEN` is set) |
+| `403` | A `Host` or `Origin` that the server does not answer |
 | `404` | Resource doesn't exist or isn't visible to this caller |
-| `409` | Idempotency / conflict (e.g. `batch_key` mismatch) |
+| `409` | Idempotency / conflict (e.g. `batch_key` mismatch, or a taken project name) |
 | `413` | Payload too large (5MB limit on `POST /v1/ingest`) |
 | `415` | A write to `/api/*` or `/v1/engine/*` with a body that is not `application/json` |
 | `429` | Rate-limited |
@@ -219,15 +205,15 @@ underlying query supports it.
 ## How to call from the playground
 
 The OpenAPI playground in this docs site is pre-configured to call
-`http://localhost:8080` with an `X-API-Key` header. Drop your project API key into the
-auth box at the top right and every endpoint becomes interactive.
+`http://localhost:8080`. A server on a loopback bind needs no credential, so every
+endpoint is interactive as is.
 
-For a production deployment, change the base URL in the playground to your host and use
-a long-lived API key created specifically for docs / debugging.
+For a deployment with `CONTINUA_AUTH_TOKEN` set, change the base URL in the playground to
+your host and put the token into the auth box at the top right.
 
 ## See also
 
 - [Projects & auth](/concepts/projects-and-auth): auth model.
-- [Managing projects](/guides/managing-projects): issue and rotate API keys.
+- [Managing projects](/guides/managing-projects): create, rename, and delete projects.
 - [Ingest lifecycle](/concepts/ingest-lifecycle): what `POST /v1/ingest` actually does.
 - [Engine foundation](/concepts/engine-foundation): what the engine preview covers.

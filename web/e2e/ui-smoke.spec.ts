@@ -20,12 +20,8 @@ import {
   RUNNING_SESSION_NARRATIVE,
 } from '../src/test/traceFixtures';
 
-const E2E_OPERATOR_TOKEN = 'e2e-operator-token';
 const PRIMARY_PROJECT_ID = '11111111-1111-1111-1111-111111111111';
 const SECONDARY_PROJECT_ID = '22222222-2222-2222-2222-222222222222';
-const PRIMARY_PROJECT_API_KEY = 'pk_primary';
-const SECONDARY_PROJECT_API_KEY = 'pk_secondary';
-const RUN_LOCALLY_DOCS_URL = 'https://www.continua.in/docs/guides/installation';
 const ENGINE_RUN_ID = '123e4567-e89b-12d3-a456-426614174100';
 const ENGINE_TRACE_ID = 'engine-trace-1';
 const QUARANTINED_ENGINE_RUN_ID = '123e4567-e89b-12d3-a456-426614174101';
@@ -76,39 +72,6 @@ const ENGINE_TRACE = {
     completed_at: '2026-03-14T10:00:03.000Z',
   },
 };
-
-const PUBLIC_DEMO_ENGINE_TRACES = [
-  {
-    ...ENGINE_TRACE,
-    id: '7b1e7c28-8f55-4f8f-a9b1-d37d0e3aa202',
-    name: 'darklaunch.sleep-demo',
-    status: 'RUNNING',
-    ended_at: undefined,
-    engine: {
-      ...ENGINE_TRACE.engine,
-      run_id: '6c4e79af-4bc4-47b1-a6cf-2d3c44b2a202',
-      definition_name: 'darklaunch.sleep-demo',
-      instance_key: 'demo-approval-gate',
-      status: 'WAITING',
-      completed_at: undefined,
-      wait_state: {
-        kind: 'signal',
-        signal_name: 'approval',
-      },
-    },
-  },
-  {
-    ...ENGINE_TRACE,
-    id: '7b1e7c28-8f55-4f8f-a9b1-d37d0e3aa201',
-    name: 'darklaunch.demo',
-    engine: {
-      ...ENGINE_TRACE.engine,
-      run_id: '6c4e79af-4bc4-47b1-a6cf-2d3c44b2a201',
-      definition_name: 'darklaunch.demo',
-      instance_key: 'demo-greeting-completed',
-    },
-  },
-];
 
 const ENGINE_TRACE_DETAIL = {
   ...TRACE_DETAIL,
@@ -233,35 +196,6 @@ const TRACE_TIMELINE = {
   has_more: false,
 };
 
-async function bootstrapOperatorSession(page: Page) {
-  await page.addInitScript((operatorToken) => {
-    window.localStorage.setItem('continua_api_key', operatorToken);
-    window.localStorage.setItem('continua_theme_mode', 'light');
-  }, E2E_OPERATOR_TOKEN);
-}
-
-async function bootstrapLocalApiKeySession(page: Page) {
-  await page.addInitScript(
-    ({ primaryProjectId, primaryKey, secondaryProjectId, secondaryKey }) => {
-      window.localStorage.setItem('continua_api_key', primaryKey);
-      window.localStorage.setItem(
-        'continua_project_api_keys',
-        JSON.stringify({
-          [primaryProjectId]: primaryKey,
-          [secondaryProjectId]: secondaryKey,
-        })
-      );
-      window.localStorage.setItem('continua_theme_mode', 'light');
-    },
-    {
-      primaryProjectId: PRIMARY_PROJECT_ID,
-      primaryKey: PRIMARY_PROJECT_API_KEY,
-      secondaryProjectId: SECONDARY_PROJECT_ID,
-      secondaryKey: SECONDARY_PROJECT_API_KEY,
-    }
-  );
-}
-
 // Local single-user mode owns no credential at all: nothing is written to
 // localStorage, so a second browser profile sees exactly the same console.
 async function bootstrapLocalSingleUserSession(page: Page) {
@@ -273,10 +207,6 @@ async function bootstrapLocalSingleUserSession(page: Page) {
 async function mockLocalSingleUserRoutes(page: Page) {
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
-
-    if (url.pathname === '/api/auth/config') {
-      return fulfillJson(route, { local_mode_enabled: true });
-    }
 
     // The whole point of the mode: no credential ever leaves the browser.
     expect(route.request().headers().authorization).toBeUndefined();
@@ -330,10 +260,9 @@ async function fulfillJson(route: Route, data: unknown, status = 200) {
   });
 }
 
-function expectOperatorAuthHeader(route: Route) {
-  expect(route.request().headers().authorization).toBe(
-    `Bearer ${E2E_OPERATOR_TOKEN}`
-  );
+// The console runs in local mode, so no credential ever leaves the browser.
+function expectNoCredential(route: Route) {
+  expect(route.request().headers().authorization).toBeUndefined();
 }
 
 function filterTraces(url: URL) {
@@ -421,30 +350,12 @@ function filterSessions(url: URL) {
   };
 }
 
-async function mockApiRoutes(page: Page, mode: 'operator' | 'public-demo' = 'operator') {
+async function mockApiRoutes(page: Page) {
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
-
-    if (url.pathname === '/api/auth/config') {
-      if (mode === 'public-demo') {
-        return fulfillJson(route, {
-          public_demo_enabled: true,
-          public_demo_label: 'Sample data',
-        });
-      }
-
-      return fulfillJson(route, {});
-    }
-
-    if (mode === 'operator') {
-      expectOperatorAuthHeader(route);
-    }
+    expectNoCredential(route);
 
     if (url.pathname === '/api/projects') {
-      if (mode === 'public-demo') {
-        return fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404);
-      }
-
       return fulfillJson(route, {
         projects: [
           {
@@ -472,10 +383,7 @@ async function mockApiRoutes(page: Page, mode: 'operator' | 'public-demo' = 'ope
           });
         }
         const status = url.searchParams.get('engine_run_status');
-        const engineTraces =
-          mode === 'public-demo'
-            ? PUBLIC_DEMO_ENGINE_TRACES
-            : [ENGINE_TRACE, QUARANTINED_ENGINE_TRACE];
+        const engineTraces = [ENGINE_TRACE, QUARANTINED_ENGINE_TRACE];
         const traces = engineTraces.filter(
           (trace) => !status || trace.engine.status.toLowerCase() === status
         );
@@ -531,58 +439,11 @@ async function mockApiRoutes(page: Page, mode: 'operator' | 'public-demo' = 'ope
   });
 }
 
-async function mockLocalProjectRoutes(page: Page) {
-  await page.route('**/api/**', async (route) => {
-    const url = new URL(route.request().url());
-
-    if (url.pathname === '/api/auth/config') {
-      return fulfillJson(route, {});
-    }
-
-    if (url.pathname === '/api/projects') {
-      expect(route.request().headers().authorization).toBe(
-        `Bearer ${PRIMARY_PROJECT_API_KEY}`
-      );
-      return fulfillJson(route, {
-        authenticated_project_id: PRIMARY_PROJECT_ID,
-        projects: [
-          {
-            id: PRIMARY_PROJECT_ID,
-            name: 'Primary Project',
-            created_at: '2026-03-14T10:00:00.000Z',
-            updated_at: '2026-03-14T10:00:00.000Z',
-          },
-          {
-            id: SECONDARY_PROJECT_ID,
-            name: 'Secondary Project',
-            created_at: '2026-03-15T10:00:00.000Z',
-            updated_at: '2026-03-15T10:00:00.000Z',
-          },
-        ],
-      });
-    }
-
-    if (url.pathname === '/api/traces') {
-      const projectId = url.searchParams.get('project_id');
-      const isSecondary = projectId === SECONDARY_PROJECT_ID;
-      expect(route.request().headers().authorization).toBe(
-        `Bearer ${isSecondary ? SECONDARY_PROJECT_API_KEY : PRIMARY_PROJECT_API_KEY}`
-      );
-      const trace = isSecondary
-        ? { ...TRACE_TWO, name: 'Secondary project trace' }
-        : { ...TRACE_ONE, name: 'Primary project trace' };
-      return fulfillJson(route, { traces: [trace], total: 1 });
-    }
-
-    return fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404);
-  });
-}
-
 async function mockEngineRoutes(page: Page) {
   await page.route('**/v1/engine/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    expectOperatorAuthHeader(route);
+    expectNoCredential(route);
 
     if (url.pathname === '/v1/engine/definitions' && request.method() === 'GET') {
       return fulfillJson(route, {
@@ -746,8 +607,8 @@ test('opens a protected route and switches the selected project', async ({ page 
   if (!isMobile) {
     await page.setViewportSize({ width: 1024, height: 900 });
   }
-  await bootstrapOperatorSession(page);
-  await mockApiRoutes(page, 'operator');
+  await bootstrapLocalSingleUserSession(page);
+  await mockApiRoutes(page);
   await page.goto('/traces');
 
   await expect(page.getByRole('heading', { name: 'Traces' })).toBeVisible();
@@ -773,40 +634,6 @@ test('opens a protected route and switches the selected project', async ({ page 
   await projectSwitcher.selectOption(SECONDARY_PROJECT_ID);
   await expect(page).toHaveURL(new RegExp(`project_id=${SECONDARY_PROJECT_ID}`));
   await expect(projectSwitcher).toHaveValue(SECONDARY_PROJECT_ID);
-});
-
-test('switches displayed traces with the selected project API key in local mode', async ({
-  page,
-}, testInfo) => {
-  await bootstrapLocalApiKeySession(page);
-  await mockLocalProjectRoutes(page);
-  await page.goto('/traces');
-
-  await expect(
-    page.getByRole('row').filter({ hasText: 'Primary project trace' })
-  ).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`project_id=${PRIMARY_PROJECT_ID}`));
-
-  if (testInfo.project.name === 'mobile-chromium') {
-    await page.getByRole('button', { name: 'Open navigation' }).click();
-    await page.getByRole('combobox', { name: 'Project' }).selectOption(
-      SECONDARY_PROJECT_ID
-    );
-  } else {
-    await page.getByLabel('Active project').selectOption(SECONDARY_PROJECT_ID);
-  }
-
-  await expect(page).toHaveURL(new RegExp(`project_id=${SECONDARY_PROJECT_ID}`));
-  await expect(
-    page.getByRole('row').filter({ hasText: 'Secondary project trace' })
-  ).toBeVisible();
-  await expect(
-    page.getByRole('row').filter({ hasText: 'Primary project trace' })
-  ).toHaveCount(0);
-  await testInfo.attach(`${testInfo.project.name}-local-project-switch`, {
-    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
-    contentType: 'image/png',
-  });
 });
 
 test('opens the console with no API key and switches projects in local single-user mode', async ({
@@ -848,115 +675,10 @@ test('opens the console with no API key and switches projects in local single-us
   });
 });
 
-// No project API key in the browser: the rotate failure has to name the missing
-// project API key instead of pointing at a sign-in flow the console does not have.
-test('explains a failed rotate as a missing project API key in local mode', async ({
-  page,
-}, testInfo) => {
-  const mutationRequests: string[] = [];
-  await bootstrapLocalSingleUserSession(page);
-  await page.route('**/api/**', async (route) => {
-    const url = new URL(route.request().url());
-    const method = route.request().method();
-    if (method !== 'GET') {
-      mutationRequests.push(`${method} ${url.pathname}`);
-    }
-
-    if (url.pathname === '/api/auth/config') {
-      return fulfillJson(route, {});
-    }
-
-    if (method === 'GET' && url.pathname === '/api/projects') {
-      return fulfillJson(route, {
-        projects: [
-          {
-            id: PRIMARY_PROJECT_ID,
-            name: 'Primary Project',
-            created_at: '2026-03-14T10:00:00.000Z',
-            updated_at: '2026-03-14T10:00:00.000Z',
-          },
-        ],
-      });
-    }
-
-    return fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404);
-  });
-
-  await page.goto('/projects');
-
-  await page
-    .getByTestId(`project-row-${PRIMARY_PROJECT_ID}`)
-    .getByRole('button', { name: 'Rotate key' })
-    .click();
-  const rotateDialog = page.getByRole('dialog', { name: /Rotate key for/ });
-  await rotateDialog.getByRole('button', { name: 'Rotate key', exact: true }).click();
-
-  await expect(rotateDialog.getByRole('alert')).toContainText(
-    /project api key required/i
-  );
-  await expect(page.getByText(/sign in required/i)).toHaveCount(0);
-  // The wording change must not loosen the guard: no rotate ever left the browser.
-  expect(mutationRequests).toEqual([]);
-
-  await testInfo.attach(`${testInfo.project.name}-local-rotate-missing-key`, {
-    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
-    contentType: 'image/png',
-  });
-});
-
-// Regression guard for the wording change: with a project API key present the
-// rotate still reaches the server and reveals the new key.
-test('rotates a project key in local mode when an API key is present', async ({
-  page,
-}) => {
-  await bootstrapLocalApiKeySession(page);
-  await page.route('**/api/**', async (route) => {
-    const url = new URL(route.request().url());
-
-    if (url.pathname === '/api/auth/config') {
-      return fulfillJson(route, {});
-    }
-
-    const project = {
-      id: PRIMARY_PROJECT_ID,
-      name: 'Primary Project',
-      created_at: '2026-03-14T10:00:00.000Z',
-      updated_at: '2026-03-14T10:00:00.000Z',
-    };
-
-    if (url.pathname === `/api/projects/${PRIMARY_PROJECT_ID}/rotate`) {
-      expect(route.request().headers().authorization).toBe(
-        `Bearer ${PRIMARY_PROJECT_API_KEY}`
-      );
-      return fulfillJson(route, { ...project, api_key: 'pk_rotated' });
-    }
-
-    if (url.pathname === '/api/projects') {
-      return fulfillJson(route, {
-        authenticated_project_id: PRIMARY_PROJECT_ID,
-        projects: [project],
-      });
-    }
-
-    return fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404);
-  });
-
-  await page.goto('/projects');
-
-  await page
-    .getByTestId(`project-row-${PRIMARY_PROJECT_ID}`)
-    .getByRole('button', { name: 'Rotate key' })
-    .click();
-  const rotateDialog = page.getByRole('dialog', { name: /Rotate key for/ });
-  await rotateDialog.getByRole('button', { name: 'Rotate key', exact: true }).click();
-
-  await expect(page.getByTestId('revealed-api-key')).toHaveText('pk_rotated');
-});
-
 test('captures overview, traces, sessions, and settings shells', async ({ page }, testInfo) => {
   const prefix = testInfo.project.name;
-  await bootstrapOperatorSession(page);
-  await mockApiRoutes(page, 'operator');
+  await bootstrapLocalSingleUserSession(page);
+  await mockApiRoutes(page);
 
   await gotoAndCapture(
     page,
@@ -994,8 +716,8 @@ test('captures overview, traces, sessions, and settings shells', async ({ page }
 test('captures trace, session, and compare workspaces', async ({ page }, testInfo) => {
   const prefix = testInfo.project.name;
   const isMobile = testInfo.project.name === 'mobile-chromium';
-  await bootstrapOperatorSession(page);
-  await mockApiRoutes(page, 'operator');
+  await bootstrapLocalSingleUserSession(page);
+  await mockApiRoutes(page);
 
   await gotoAndCapture(
     page,
@@ -1034,8 +756,8 @@ test('captures trace, session, and compare workspaces', async ({ page }, testInf
 
 test('covers the engine runs console smoke flows', async ({ page }, testInfo) => {
   const isMobile = testInfo.project.name === 'mobile-chromium';
-  await bootstrapOperatorSession(page);
-  await mockApiRoutes(page, 'operator');
+  await bootstrapLocalSingleUserSession(page);
+  await mockApiRoutes(page);
   await mockEngineRoutes(page);
   await page.goto(`/traces?project_id=${PRIMARY_PROJECT_ID}`);
 
@@ -1219,8 +941,8 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
 });
 
 test('starts an engine run from the live definition picker', async ({ page }, testInfo) => {
-  await bootstrapOperatorSession(page);
-  await mockApiRoutes(page, 'operator');
+  await bootstrapLocalSingleUserSession(page);
+  await mockApiRoutes(page);
   await mockEngineRoutes(page);
   await page.goto(`/engine/runs?project_id=${PRIMARY_PROJECT_ID}`);
 
@@ -1259,81 +981,14 @@ test('starts an engine run from the live definition picker', async ({ page }, te
   );
 });
 
-test('walks the public demo flow from landing through debugger reads', async ({ page }, testInfo) => {
-  const isMobile = testInfo.project.name === 'mobile-chromium';
-  if (!isMobile) {
-    await page.setViewportSize({ width: 1024, height: 900 });
-  }
-  await page.addInitScript(() => {
-    window.localStorage.setItem('continua_theme_mode', 'dark');
-  });
-
-  await mockApiRoutes(page, 'public-demo');
-
-  await page.goto('/');
-  await expect(page.getByRole('link', { name: 'Open Demo' }).first()).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Run Locally' }).first()).toHaveAttribute(
-    'href',
-    RUN_LOCALLY_DOCS_URL
-  );
-
-  await page.getByRole('link', { name: 'Open Demo' }).first().click();
-  await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByText(/read-only demo/i)).toBeVisible();
-  await expect(page.getByText(/sample traces/i)).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Run locally' })).toBeVisible();
-
-  await page.goto('/traces');
-  await expect(page.getByRole('heading', { name: 'Traces' })).toBeVisible();
-  await expect(page.getByLabel('Active project')).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0);
-  await page.goto('/engine/runs');
-  await expect(page.getByRole('heading', { name: 'Engine runs' })).toBeVisible();
-  await expect(
-    page.getByRole('row').filter({ hasText: 'demo-greeting-completed' }).getByRole('rowheader')
-  ).toContainText('darklaunch.demo v1');
-  await expect(
-    page.getByRole('row').filter({ hasText: 'demo-approval-gate' }).getByRole('rowheader')
-  ).toContainText('darklaunch.sleep-demo v1');
-  await expect(page.getByText(/read-only captured runs/i)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Start run' })).toHaveCount(0);
-
-  await page.goto(`/traces/${TRACE_ONE.id}`);
-  await expect(
-    isMobile
-      ? page
-          .getByRole('tablist', { name: 'Trace detail sections' })
-          .getByRole('tab', { name: 'Steps', exact: true })
-      : page.getByRole('region', { name: 'Execution steps' })
-  ).toBeVisible();
-  if (!isMobile) {
-    const executionSteps = page.getByRole('region', { name: 'Execution steps' });
-    await expect(executionSteps).toBeVisible();
-    await expect(executionSteps).not.toHaveCSS(
-      'background-color',
-      'rgb(255, 255, 255)'
-    );
-  }
-
-  await page.goto(`/sessions/${SESSION_ID}`);
-  await expect(page.getByRole('heading', { level: 1, name: SESSION_ONE.name })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Conversation thread' })).toBeVisible();
-
-  await page.goto(
-    `/sessions/${SESSION_ID}/compare?baseline_trace_id=${SESSION_COMPARE.baseline.id}&candidate_trace_id=${SESSION_COMPARE.candidate.id}`
-  );
-  await expect(page.getByRole('heading', { name: 'Step comparison' })).toBeVisible();
-});
-
-
 test('preserves the chosen theme from landing into the console', async ({
   page,
 }, testInfo) => {
   await page.emulateMedia({ colorScheme: 'light' });
-  await mockApiRoutes(page, 'public-demo');
+  await mockApiRoutes(page);
   await page.goto('/');
   await expect(
-    page.getByRole('link', { name: 'Open Demo' }).first(),
+    page.getByRole('link', { name: 'Open the console' }).first(),
   ).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.evaluate(() => document.fonts.ready);
@@ -1360,7 +1015,7 @@ test('preserves the chosen theme from landing into the console', async ({
     body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
     contentType: 'image/png',
   });
-  await page.getByRole('link', { name: 'Open Demo' }).first().click();
+  await page.getByRole('link', { name: 'Open the console' }).first().click();
   await expect(
     page.getByRole('heading', { name: 'Overview' }),
   ).toBeVisible();

@@ -64,7 +64,7 @@ func (s *Server) Ingest(w http.ResponseWriter, r *http.Request, params IngestPar
 		return
 	}
 
-	projectID, ok := projectIDOrUnauthorized(w, r)
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
 	}
@@ -130,7 +130,7 @@ func (s *Server) Ingest(w http.ResponseWriter, r *http.Request, params IngestPar
 
 // GetBatchStatus returns the processing status for a previously accepted batch.
 func (s *Server) GetBatchStatus(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
-	projectID, ok := projectIDOrUnauthorized(w, r)
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
 	}
