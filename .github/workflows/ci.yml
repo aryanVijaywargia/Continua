@@ -168,9 +168,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
-      - name: Build contracts
-        run: pnpm --filter @continua/contracts build
-
       - name: Run tests
         run: pnpm test
 
@@ -193,9 +190,6 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install
-
-      - name: Build contracts
-        run: pnpm --filter @continua/contracts build
 
       - name: Install Chromium
         run: pnpm --filter web exec playwright install --with-deps chromium
@@ -267,9 +261,6 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install
-
-      - name: Build contracts
-        run: pnpm --filter @continua/contracts build
 
       - name: Build web UI and server
         run: make build

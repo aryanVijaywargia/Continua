@@ -119,11 +119,6 @@ optionally gzipped, 5MB max. Metrics and logs are not supported: `POST /v1/metri
 `POST /v1/logs` always return `501` with a `google.rpc.Status` in the request's encoding,
 JSON or protobuf.
 
-<Warning>
-  Do not use `config.example.yaml` as the runtime contract. It is forward-looking and not
-  the active config source. Env vars are authoritative.
-</Warning>
-
 ## Migrations
 
 `continua` (or `continua serve`) applies the pending platform migrations before it
@@ -286,11 +281,11 @@ for that case.
 
 ## What is not in scope today
 
-Per the current [architecture baseline](/concepts/overview), these surfaces are preview, stubbed, or
-planned and **should not** be relied on in production:
+Per the current [architecture baseline](/concepts/overview), these surfaces are preview or
+not implemented and **should not** be relied on in production:
 
 - Durable engine workflow execution (preview: Go-only authoring)
-- Live WebSocket runtime (planned)
-- Proxy capture runtime (planned)
-- Platform trace-replay execution (planned; engine crash-recovery workflow replay is implemented)
-- The TypeScript SDK (early stub with real files)
+- Live WebSocket runtime (not implemented)
+- Proxy capture runtime (not implemented)
+- Platform trace-replay execution (not implemented; engine crash-recovery workflow replay is implemented)
+- A TypeScript SDK (not implemented)

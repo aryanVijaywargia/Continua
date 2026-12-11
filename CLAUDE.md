@@ -20,12 +20,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Current Baseline
 
-Continua is a Go/React monorepo with two runtimes:
+Continua is a Go/React monorepo for a single-user local tool: one `continua` binary serves the API and the embedded console. It still needs a Postgres `DATABASE_URL`; SQLite replaces Postgres in Phase 2. It has two runtimes:
 
 1. **Observability platform** (production-shaped): synchronous REST ingest → Postgres storage → REST read APIs → embedded React debugger UI for traces, sessions, span trees, payload inspection, and merged timelines.
 2. **Durable execution engine** (preview): the `continua-engine` worker runtime executes Go-defined workflows end-to-end — activities, timers, signals, child workflows, cancellation, continue-as-new — with event-sourced history and crash-recovery replay. It projects run state into the platform's tables for the engine-runs console.
 
-Engine caveats (keep these accurate): workflow authoring is Go-only; the supported way to run user workflows is a Go program that embeds `engine/pkg/runtime` and loads config with `runtime.OptionsFromEnv` (template `engine/examples/worker-template`, guide `docs-site/guides/run-your-own-workflows.mdx`); there is no dynamic definition loading; `continua-engine serve` and `start` use only the built-in dark-launch demo definitions (`start` on a fixed demo project); and the public `/v1/engine/*` REST control plane is always on, with no setting or preview header, but its contract is not frozen. Engine crash-recovery workflow replay is implemented in `engine/internal/workflow/replay.go`. Not implemented anywhere in this tree: platform trace-replay execution (re-running recorded traces against new code or model versions), a live WebSocket runtime, and proxy capture. The TypeScript SDK is a stub.
+Engine caveats (keep these accurate): workflow authoring is Go-only; the supported way to run user workflows is a Go program that embeds `engine/pkg/runtime` and loads config with `runtime.OptionsFromEnv` (template `engine/examples/worker-template`, guide `docs-site/guides/run-your-own-workflows.mdx`); there is no dynamic definition loading; `continua-engine serve` and `start` use only the built-in dark-launch demo definitions (`start` on a fixed demo project); and the public `/v1/engine/*` REST control plane is always on, with no setting or preview header, but its contract is not frozen. Engine crash-recovery workflow replay is implemented in `engine/internal/workflow/replay.go`. Not implemented anywhere in this tree: platform trace-replay execution (re-running recorded traces against new code or model versions), a live WebSocket runtime, proxy capture, and a TypeScript SDK.
 
 Start discovery from:
 - `AGENTS.md`
@@ -48,10 +48,7 @@ Use the checked-in code, contracts, and migrations as the authoritative current-
 - `sdks/python`: real SDK with batching, retries, trace/span/session helpers
 - `engine/`: durable execution runtime (preview) — workflow/activity workers, event-sourced history, replay, projector; `continua-engine` CLI (`serve`, `start`, `signal`, `cancel`, `inspect`)
 
-### Mostly scaffolded
-- `sdks/typescript`: early stub package, not a feature-complete SDK
-
-There are no placeholder platform packages. Former scaffolds (`internal/proxy`, `internal/ws`, `internal/replay`, and the other empty `.gitkeep` directories) were deleted; if one of those capabilities is built later, create the package with real code.
+There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal/ws`, `internal/replay`, the TypeScript SDK stub, the SQLite migration scaffold, and the WebSocket event contract) were deleted; if one of those capabilities is built later, create the package with real code.
 
 ## Discovery Rules
 
@@ -65,7 +62,7 @@ There are no placeholder platform packages. Former scaffolds (`internal/proxy`, 
 - `continua-backend-dev`: backend, REST/API, store, migrations, engine retention timer
 - `continua-debugger-ui`: debugger frontend, trace workspace, traces/sessions pages, settings, theming
 - `continua-observability`: trace/span/session/event semantics, ingest lifecycle, rollups, timeline semantics
-- `continua-integrations`: Python SDK, TypeScript SDK stub, contract-driven SDK generation, proxy boundary
+- `continua-integrations`: Python SDK, contract-driven SDK generation, proxy boundary
 - `continua-testing`: test selection and verification strategy
 
 ## Core Architecture
@@ -102,13 +99,11 @@ There are no placeholder platform packages. Former scaffolds (`internal/proxy`, 
 
 ### Sources of truth
 - REST: `contracts/openapi/openapi.yaml`
-- WebSocket schema: `contracts/websocket/events.ts`
 - SQLC inputs: `db/platform/queries/*.sql`
 
 ### Required generation step
 Run `make generate` after changing:
 - OpenAPI
-- WebSocket event schemas
 - SQLC queries or config
 - migrations that affect generated code expectations
 
@@ -119,14 +114,15 @@ Never hand-edit:
 - `contracts/generated/typescript/api.ts`
 - `internal/api/server_gen.go`
 - `db/gen/go/platform/*`
-- `contracts/websocket/events.schema.json`
 
 Note: `make generate` copies the generated Go server code into `internal/api/server_gen.go`.
 
 ## Current API Surface
 
 OpenAPI currently defines:
-- `POST /v1/ingest`
+- `POST /v1/ingest` (synchronous: a 2xx means the data is committed; there is no batch status endpoint)
+- `POST /v1/traces` (OTLP/HTTP trace export)
+- `GET /api/projects`, `POST /api/projects`, `PATCH /api/projects/{id}`, `DELETE /api/projects/{id}`
 - `GET /api/traces`
 - `GET /api/traces/{id}`
 - `GET /api/traces/{id}/spans` (no payloads)
@@ -134,6 +130,9 @@ OpenAPI currently defines:
 - `GET /api/traces/{id}/events`
 - `GET /api/sessions`
 - `GET /api/sessions/{id}`
+- `GET /api/sessions/{id}/narrative`
+- `GET /api/sessions/{id}/compare`
+- `/v1/engine/*`: engine control (always on; the contract is not frozen)
 
 If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints, or replay endpoints already exist, verify first. They do not today.
 
@@ -141,13 +140,12 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 
 - Live config is env-only through `internal/config/config.go`.
 - Required: `DATABASE_URL`
-- Common optional vars: `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`
-- `config.example.yaml` is not the runtime source of truth and contains future-state drift.
+- Common optional vars: `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`, `LOG_LEVEL`, and the `ENGINE_*` retention and lease settings
+- There is no API key. On a loopback bind no request needs a credential; with `CONTINUA_AUTH_TOKEN` set, every API route except `GET /api/health` needs `Authorization: Bearer <token>`.
 
 ## Database Rules
 
-- Postgres is the actual runtime DB.
-- SQLite under `db/platform/migrations/sqlite/` is an early bootstrap scaffold, not full parity.
+- Postgres is the only runtime DB until Phase 2, which moves the platform to SQLite (#475).
 - Existing migrations are immutable.
 - Create new migrations with `make migrate-create name=<description>`.
 
@@ -187,10 +185,6 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 3. Keep batching/retry behavior in `client.py` and `batch.py`
 4. Keep context logic in `trace.py`, `span.py`, `session.py`
 5. Run `cd sdks/python && uv run pytest`
-
-### TypeScript SDK change
-- Treat `sdks/typescript` as a stub package unless the task is explicitly to build it out.
-- A real TS SDK expansion is substantial enough that it should usually start with OpenSpec.
 
 ## Testing
 

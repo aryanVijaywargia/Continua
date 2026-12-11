@@ -4,9 +4,8 @@ description: "What's shippable today, what's preview, and what we'd reach for ne
 ---
 
 This page is the honest line between the parts of Continua you can rely on today, the
-parts that work but are still **preview**, the parts that exist as **stubs** with real
-files in the repo, and the parts that are only **planned**. Nothing in the planned section
-has an implementation package in the repo yet.
+parts that work but are still **preview**, and the parts that are not implemented. Nothing
+in the last section has an implementation package in the repo.
 
 ## Shippable today
 
@@ -44,7 +43,7 @@ The `continua-engine` worker runtime executes **Go-defined** workflows end-to-en
 
 Preview caveats:
 
-- **Go-only authoring**: no TypeScript/Python SDK for authoring workflows yet.
+- **Go-only authoring**: no SDK for authoring workflows in another language yet.
 - **Workflows compile into a worker**: you run your own workflows in a Go program that
   embeds `engine/pkg/runtime` (see [Run your own workflows](/guides/run-your-own-workflows)). There's no dynamic
   definition loading, and `continua-engine serve` runs only the built-in demo
@@ -53,41 +52,25 @@ Preview caveats:
 
 See [Engine foundation](/concepts/engine-foundation) for the full picture.
 
-## Stubbed: real files, not yet a supported product path
-
-These have real files in the repo, but they are not feature-complete. Don't depend on
-them; the surface may change before they ship.
-
-### TypeScript SDK
-
-[`sdks/typescript/`](https://github.com/aryanVijaywargia/Continua/tree/main/sdks/typescript)
-has real build scaffolding: `package.json`, `tsconfig.json`, `.eslintrc.json`,
-`tsup.config.ts`, and one test file. The only source file is a placeholder
-[`src/index.ts`](https://github.com/aryanVijaywargia/Continua/tree/main/sdks/typescript/src/index.ts):
-it exports `VERSION` and a `ContinuaClient` whose only member is a `baseUrl` getter,
-preceded by a TODO comment. There are no generated OpenAPI types, no fetch calls, no batching,
-no decorators, and no ingest helpers yet.
-
-**Use the Python SDK** if you need real instrumentation today. TypeScript instrumentation
-is on the roadmap; tracking the work in the repo is the most reliable signal.
-
-## Planned: not implemented yet
+## Not implemented
 
 There is no implementation package for these capabilities in the repository. Tracking work
 on GitHub is the most reliable signal.
 
+### TypeScript SDK
+
+There is no TypeScript or JavaScript SDK. Instrument with the Python SDK, or send traces
+from any OpenTelemetry SDK to `POST /v1/traces`.
+
 ### Live WebSocket runtime
 
-The contract under [`contracts/websocket/events.ts`](https://github.com/aryanVijaywargia/Continua/tree/main/contracts/websocket)
-defines a live-update event schema. The debugger UI does **not** consume it today: trace
-detail is polling-based via `GET /api/traces/{id}/events`. There is no server-side
-WebSocket implementation yet.
+There is no WebSocket implementation. Trace detail polls `GET /api/traces/{id}/events`.
 
 ### Proxy capture
 
-An HTTP-proxy capture mode that records LLM / tool calls without code changes to the agent
-is planned. It has no implementation in the repository today. Instrument with the Python
-SDK instead.
+There is no HTTP-proxy capture mode, and none is planned: a proxy sees only the LLM calls,
+not the tool loop and workflow steps between them. Instrument with the Python SDK or an
+OpenTelemetry SDK instead.
 
 ### Trace-replay execution
 
@@ -99,11 +82,9 @@ This is distinct from engine crash-recovery workflow replay, which is implemente
 
 Rough ordering, subject to change as feedback comes in:
 
-1. Finish the TypeScript SDK to parity with Python for trace / span / session instrumentation.
-2. WebSocket runtime so the trace detail page can drop polling.
-3. Graduate the durable engine from preview: multi-tenant workflow definition loading, non-Go (TypeScript/Python) workflow authoring, and a frozen `/v1/engine/*` contract.
-4. Proxy capture for zero-code instrumentation.
-5. Platform trace-replay execution as a layer on top of durable engine workflows.
+1. SQLite storage, so Continua runs without a Postgres server.
+2. Graduate the durable engine from preview: multi-tenant workflow definition loading, non-Go (TypeScript/Python) workflow authoring, and a frozen `/v1/engine/*` contract.
+3. Platform trace-replay execution as a layer on top of durable engine workflows.
 
 If you have a strong opinion on the order, open an issue on
 [GitHub](https://github.com/aryanVijaywargia/Continua/issues): we read every one.
