@@ -40,7 +40,7 @@ func startWorker(lc fx.Lifecycle, client *river.Client[pgx.Tx]) {
 	})
 }
 
-// NewClient creates a new River client with the ingest, rollup, and cleanup workers registered.
+// NewClient creates a new River client with the ingest and cleanup workers registered.
 func NewClient(
 	pool *pgxpool.Pool,
 	s *store.Store,
@@ -51,13 +51,11 @@ func NewClient(
 	workers := river.NewWorkers()
 
 	ingestWorker := &IngestBatchWorker{store: s, processor: processor}
-	rollupWorker := &TraceRollupWorker{store: s}
 	cleanupWorker := &CleanupWorker{
 		store:            s,
 		payloadRetention: failedPayloadRetention(cfg),
 	}
 	river.AddWorker(workers, ingestWorker)
-	river.AddWorker(workers, rollupWorker)
 	river.AddWorker(workers, cleanupWorker)
 
 	retentionPeriod := 7 * 24 * time.Hour
@@ -101,7 +99,6 @@ func NewClient(
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Queues: map[string]river.QueueConfig{
 			jobargs.QueueIngest:      {MaxWorkers: queueWorkers(cfg, func(c *config.Config) int { return c.Jobs.IngestWorkers }, 4)},
-			jobargs.QueueRollup:      {MaxWorkers: queueWorkers(cfg, func(c *config.Config) int { return c.Jobs.RollupWorkers }, 10)},
 			jobargs.QueueMaintenance: {MaxWorkers: queueWorkers(cfg, func(c *config.Config) int { return c.Jobs.MaintenanceWorkers }, 1)},
 			river.QueueDefault:       {MaxWorkers: queueWorkers(cfg, func(c *config.Config) int { return c.Jobs.DefaultWorkers }, 1)},
 		},
@@ -118,7 +115,6 @@ func NewClient(
 		return nil, fmt.Errorf("create river client: %w", err)
 	}
 
-	ingestWorker.client = client
 	return client, nil
 }
 

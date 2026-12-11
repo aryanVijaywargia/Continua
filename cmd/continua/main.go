@@ -68,6 +68,11 @@ func serveCmd() *cobra.Command {
 }
 
 func runServer() error {
+	level, err := config.LogLevel()
+	if err != nil {
+		return err
+	}
+	slog.SetLogLoggerLevel(level)
 	app := newServerApp()
 	if err := app.Err(); err != nil {
 		// Drop Fx's chain of constructor names: the cause is what to fix.
@@ -79,8 +84,13 @@ func runServer() error {
 
 func newServerApp(opts ...fx.Option) *fx.App {
 	return fx.New(
+		// Fx lifecycle events log at Debug, so they show only with LOG_LEVEL=debug;
+		// Fx errors always log at Error. constructionErrorFilter drops the
+		// duplicate construction error that runServer returns itself.
 		fx.WithLogger(func() fxevent.Logger {
-			return constructionErrorFilter{&fxevent.ConsoleLogger{W: os.Stderr}}
+			logger := &fxevent.SlogLogger{Logger: slog.Default()}
+			logger.UseLogLevel(slog.LevelDebug)
+			return constructionErrorFilter{logger}
 		}),
 
 		// Provide configuration
@@ -246,7 +256,7 @@ func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, handler http.Handler) 
 				return fmt.Errorf("listen on %s: %w", cfg.Server.Address(), err)
 			}
 
-			fmt.Printf("Starting Continua server on %s\n", cfg.Server.Address())
+			fmt.Printf("Continua is running at %s\n", serverURL(listener.Addr().(*net.TCPAddr)))
 			go func() {
 				if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					slog.Error("http server stopped unexpectedly", "err", err)
@@ -260,6 +270,16 @@ func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, handler http.Handler) 
 			return server.Shutdown(ctx)
 		},
 	})
+}
+
+// serverURL returns the URL to open for the listener address. A wildcard bind
+// (0.0.0.0 or ::) is reachable as localhost.
+func serverURL(addr *net.TCPAddr) string {
+	host := addr.IP.String()
+	if addr.IP.IsUnspecified() {
+		host = "localhost"
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(addr.Port))
 }
 
 func versionCmd() *cobra.Command {

@@ -1,0 +1,2 @@
+-- The repaired totals and token counts stay, and the deleted rollup jobs had nothing
+-- left to do.

@@ -712,12 +712,14 @@ class IngestSpanInput(BaseModel):
     )
     model: str | None = None
     provider: str | None = None
-    prompt_tokens: int | None = None
-    completion_tokens: int | None = None
+    prompt_tokens: int | None = Field(None, ge=0, le=1000000000000)
+    completion_tokens: int | None = Field(None, ge=0, le=1000000000000)
     total_tokens: int | None = Field(
         None,
         deprecated=True,
         description="Deprecated compatibility field. total_tokens-only payloads are rejected; provide prompt_tokens and/or completion_tokens for supported rollups.",
+        ge=0,
+        le=1000000000000,
     )
     total_cost: float | None = None
     metadata: dict[str, Any] | None = None

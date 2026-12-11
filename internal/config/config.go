@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -55,16 +56,15 @@ type IngestConfig struct {
 // workers / FetchCooldown even when each job takes a few milliseconds.
 type JobsConfig struct {
 	IngestWorkers      int
-	RollupWorkers      int
 	MaintenanceWorkers int
 	DefaultWorkers     int
 	FetchCooldown      time.Duration
 }
 
 // DefaultRiverFetchCooldown is the RIVER_FETCH_COOLDOWN default. River's own
-// 100ms default caps a 10-worker queue at 100 jobs/s. Rollup jobs take ~1.5ms
-// and ingest jobs ~4ms, so at 2ms job cost and database capacity set the drain
-// rate. An idle queue still fetches only on insert notification or the 1s poll.
+// 100ms default caps a 4-worker queue at 40 jobs/s. Ingest jobs take ~4ms, so at
+// 2ms job cost and database capacity set the drain rate. An idle queue still
+// fetches only on insert notification or the 1s poll.
 const DefaultRiverFetchCooldown = 2 * time.Millisecond
 
 // EngineConfig holds public engine API rollout settings.
@@ -90,6 +90,20 @@ type PublicDemoConfig struct {
 // Address returns the server address in host:port format.
 func (s ServerConfig) Address() string {
 	return s.Host + ":" + s.Port
+}
+
+// LogLevel reads LOG_LEVEL: debug, info, warn or error. The default is info.
+// serve applies it before Fx starts, so LOG_LEVEL=debug also shows the Fx events.
+func LogLevel() (slog.Level, error) {
+	level := slog.LevelInfo
+	value := strings.TrimSpace(os.Getenv("LOG_LEVEL"))
+	if value == "" {
+		return level, nil
+	}
+	if err := level.UnmarshalText([]byte(value)); err != nil {
+		return 0, fmt.Errorf("LOG_LEVEL must be one of debug, info, warn, error: %w", err)
+	}
+	return level, nil
 }
 
 // Load loads configuration from environment variables.
@@ -210,10 +224,6 @@ func loadJobsConfig() (JobsConfig, error) {
 	if err != nil {
 		return JobsConfig{}, err
 	}
-	rollupWorkers, err := loadInt("RIVER_QUEUE_ROLLUP_WORKERS", 10)
-	if err != nil {
-		return JobsConfig{}, err
-	}
 	maintenanceWorkers, err := loadInt("RIVER_QUEUE_MAINTENANCE_WORKERS", 1)
 	if err != nil {
 		return JobsConfig{}, err
@@ -234,7 +244,6 @@ func loadJobsConfig() (JobsConfig, error) {
 
 	return JobsConfig{
 		IngestWorkers:      ingestWorkers,
-		RollupWorkers:      rollupWorkers,
 		MaintenanceWorkers: maintenanceWorkers,
 		DefaultWorkers:     defaultWorkers,
 		FetchCooldown:      fetchCooldown,

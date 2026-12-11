@@ -48,7 +48,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - `cmd/continua`: Cobra entrypoint for `serve` (also the default with no subcommand; applies the platform migrations at start), the hidden maintenance command `migrate`, and `version`.
 - `internal/api`: OpenAPI-backed handlers, auth middleware, mappers, router, timeline helpers.
 - `internal/ingest`: ingest request DTOs, validation, sync/async orchestration, shared write path.
-- `internal/jobs`: River workers for async ingest, rollups, and payload cleanup.
+- `internal/jobs`: River workers for async ingest and payload cleanup.
 - `internal/store`: sqlc-backed store wrappers plus custom trace search SQL.
 - `db/platform`: Postgres migrations, SQLite bootstrap migration, SQLC query inputs.
 - `contracts`: OpenAPI, WebSocket schemas, and generated client/server types.

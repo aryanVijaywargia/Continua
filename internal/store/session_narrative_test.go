@@ -53,6 +53,28 @@ func TestBuildSessionNarrative_SummaryAggregatesAcrossMultipleTraces(t *testing.
 	assert.True(t, narrative.Summary.LastActivityAt.Equal(base.Add(10*time.Minute)))
 }
 
+func TestBuildSessionNarrative_SummaryCostCanPassOneMillionDollars(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	q := s.Queries()
+
+	projectID := testutil.CreateTestProject(t, ctx, q)
+	session := createNarrativeSession(ctx, t, q, projectID, "session-large-cost")
+	base := time.Date(2026, 3, 20, 9, 0, 0, 0, time.UTC)
+
+	// A trace total has no upper bound, so one trace or the session sum can pass $1M.
+	createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-big", "Big", "ok", base, timePtr(base.Add(time.Minute)), nil, 0, 0, 1_200_000.5, 0)
+	createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-small", "Small", "ok", base.Add(2*time.Minute), timePtr(base.Add(3*time.Minute)), nil, 0, 0, 0.25, 0)
+
+	narrative, err := s.BuildSessionNarrative(ctx, projectID, session.ID, 100)
+	require.NoError(t, err)
+
+	assert.InDelta(t, 1_200_000.75, numericToFloat64(t, narrative.Summary.TotalCostUsd), 0.0001)
+	require.Len(t, narrative.Traces, 2)
+	assert.InDelta(t, 1_200_000.5, numericToFloat64(t, narrative.Traces[0].TotalCostUsd), 0.0001)
+}
+
 func TestBuildSessionNarrative_UnknownStatusCountsAsRunning(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
@@ -377,16 +399,11 @@ func createNarrativeTrace(
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, q.UpdateTraceRollups(ctx, platform.UpdateTraceRollupsParams{
-		ID:             trace.ID,
-		TotalSpans:     testutil.Int32Ptr(0),
-		TotalTokensIn:  totalTokensIn,
-		TotalTokensOut: totalTokensOut,
-		TotalCost:      testutil.PgtypeNumericFromFloat64(totalCost),
-		ErrorCount:     testutil.Int32Ptr(errorCount),
-	}))
-
-	_, err = pool.Exec(ctx, "UPDATE traces SET server_received_at = $2 WHERE id = $1", trace.ID, startedAt)
+	_, err = pool.Exec(ctx, `
+		UPDATE traces
+		SET server_received_at = $2, total_tokens_in = $3, total_tokens_out = $4, total_cost = $5, error_count = $6
+		WHERE id = $1`,
+		trace.ID, startedAt, totalTokensIn, totalTokensOut, totalCost, errorCount)
 	require.NoError(t, err)
 
 	return trace

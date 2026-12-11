@@ -673,6 +673,35 @@ func TestOTLPTraces_TraceSettlesFromItsRootSpanAcrossExports(t *testing.T) {
 	}
 }
 
+// An OTel SimpleSpanProcessor sends one export per span, back to back. The trace totals
+// used to stay at the first export's values (#309); each export now lands in them
+// before the handler returns.
+func TestOTLPTraces_EachExportLandsInTheTraceTotals(t *testing.T) {
+	server, _, q, projectID := newOTLPServer(t)
+	traceIDHex, rootIDHex := newTraceIDHex(), newSpanIDHex()
+	start := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+
+	failed := otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "tool", start, 2*time.Second, 3*time.Second)
+	failed.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_ERROR}
+	exports := []struct {
+		span       *tracepb.Span
+		wantSpans  int32
+		wantErrors int32
+	}{
+		{otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "plan", start, time.Second, 2*time.Second), 1, 0},
+		{failed, 2, 1},
+		{otlpSpan(t, traceIDHex, rootIDHex, "", "agent", start, 0, 5*time.Second), 3, 1},
+	}
+	for i, export := range exports {
+		rec := postOTLPExport(t, server, projectID, export.span)
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+		trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
+		assert.Equal(t, &export.wantSpans, trace.TotalSpans, "export %d", i)
+		assert.Equal(t, &export.wantErrors, trace.ErrorCount, "export %d", i)
+	}
+}
+
 // The workflow name came first only within one export: a root span exported later, with
 // no workflow attribute, renamed a trace that an earlier export named after its workflow.
 func TestOTLPTraces_RootSpanNameKeepsAnEarlierWorkflowName(t *testing.T) {

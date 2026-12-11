@@ -199,6 +199,47 @@ func TestIngest_NonEngineTraceLeavesEngineColumnsNull(t *testing.T) {
 	assert.Nil(t, trace.EnginePendingInboxItems)
 }
 
+// A 2xx from sync ingest means the batch is in the trace totals: they used to wait for a
+// River rollup job after the commit (#309, #441). The River client here never starts, so
+// only the ingest transaction can have written them.
+func TestIngest_SyncResponseMeansTraceTotalsIncludeTheBatch(t *testing.T) {
+	server, _, q, projectID := newAsyncIngestServer(t)
+	traceID := "trace-" + uuid.NewString()[:8]
+	sync := true
+	start := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+	ingestSpan := func(batchKey, span string) {
+		t.Helper()
+		rec := invokeIngest(t, server, projectID,
+			`{"batch_key":"`+batchKey+`","traces":[{"trace_id":"`+traceID+`","name":"totals"}],"spans":[`+span+`]}`,
+			IngestParams{Sync: &sync}, nil)
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	}
+	readDetail := func() TraceDetail {
+		t.Helper()
+		trace, err := q.GetTraceByExternalID(context.Background(), platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
+		require.NoError(t, err)
+		rec := invokeGetTrace(t, server, projectID, trace.ID)
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+		return decodeJSONBody[TraceDetail](t, rec)
+	}
+
+	ingestSpan(traceID+"-1", `{"trace_id":"`+traceID+`","span_id":"a","name":"llm","start_time":"`+start+`",`+
+		`"status":"completed","prompt_tokens":10,"completion_tokens":5,"total_cost":0.25}`)
+	detail := readDetail()
+	assert.Equal(t, testutil.Ptr(0), detail.ErrorCount)
+	assert.Equal(t, testutil.Ptr(10), detail.TotalTokensIn)
+	assert.Equal(t, testutil.Ptr(5), detail.TotalTokensOut)
+	assert.Equal(t, testutil.Ptr(float32(0.25)), detail.TotalCostUsd)
+
+	ingestSpan(traceID+"-2", `{"trace_id":"`+traceID+`","span_id":"b","name":"tool","start_time":"`+start+`",`+
+		`"status":"failed","prompt_tokens":20,"completion_tokens":10,"total_cost":0.5}`)
+	detail = readDetail()
+	assert.Equal(t, testutil.Ptr(1), detail.ErrorCount)
+	assert.Equal(t, testutil.Ptr(30), detail.TotalTokensIn)
+	assert.Equal(t, testutil.Ptr(15), detail.TotalTokensOut)
+	assert.Equal(t, testutil.Ptr(float32(0.75)), detail.TotalCostUsd)
+}
+
 func TestIngest_SyncTrueAcceptsUnknownExplicitEventType(t *testing.T) {
 	server, _, q, projectID := newAsyncIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]

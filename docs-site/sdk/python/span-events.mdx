@@ -43,7 +43,9 @@ s.set_model("gpt-4.1-mini", provider="openai")
 ### `set_tokens(*, prompt=None, completion=None, total=None)`
 
 Record token counts. Keyword-only. At least one of `prompt` or `completion` must be
-provided: `total` alone raises `ValueError`.
+provided: `total` alone raises `ValueError`. Each count must be between 0 and
+1,000,000,000,000; a count outside that range raises `ValueError`, because the server
+rejects the whole batch.
 
 ```python
 s.set_tokens(prompt=120, completion=48)
@@ -80,7 +82,8 @@ These set multiple fields at once and emit an implicit `effect` event by default
 ### `set_llm_response(model, messages, response, tokens_in=None, tokens_out=None, *, provider=None, cost=None, emit_effect=True)`
 
 Capture an LLM call. Sets `model`, `provider`, `input`, `output`, and token counts in one
-call, and emits an implicit `effect` event with `effect_kind="model_call"`.
+call, and emits an implicit `effect` event with `effect_kind="model_call"`. Token counts
+follow the same 0 to 1,000,000,000,000 range as `set_tokens`.
 
 ```python
 with span("draft_reply", kind="llm") as s:
