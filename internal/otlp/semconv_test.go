@@ -206,14 +206,14 @@ func TestNormalizeMapsTokenCounts(t *testing.T) {
 		{name: "a count sent as text is not a count", attrs: []*commonpb.KeyValue{stringKV(attrGenAIInputTokens, "24")}},
 		{name: "a negative count is not a count", attrs: []*commonpb.KeyValue{intKV(attrGenAIInputTokens, -1)}},
 		{
-			name:  "a count above maxTokenCount is not a count",
-			attrs: []*commonpb.KeyValue{intKV(attrGenAIInputTokens, maxTokenCount+1), intKV(attrGenAIOutputTokens, 5)},
+			name:  "a count above ingest.MaxTokenCount is not a count",
+			attrs: []*commonpb.KeyValue{intKV(attrGenAIInputTokens, ingest.MaxTokenCount+1), intKV(attrGenAIOutputTokens, 5)},
 			want:  []int64{0, 5, 5},
 		},
 		{
-			name:  "maxTokenCount is a count",
-			attrs: []*commonpb.KeyValue{intKV(attrGenAIInputTokens, maxTokenCount), intKV(attrGenAIOutputTokens, maxTokenCount)},
-			want:  []int64{maxTokenCount, maxTokenCount, 2 * maxTokenCount},
+			name:  "ingest.MaxTokenCount is a count",
+			attrs: []*commonpb.KeyValue{intKV(attrGenAIInputTokens, ingest.MaxTokenCount), intKV(attrGenAIOutputTokens, ingest.MaxTokenCount)},
+			want:  []int64{ingest.MaxTokenCount, ingest.MaxTokenCount, 2 * ingest.MaxTokenCount},
 		},
 		{
 			// Counts this large overflowed the sum, and the trace rollup's bigint SUM.
