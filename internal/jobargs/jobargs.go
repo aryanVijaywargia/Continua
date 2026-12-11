@@ -10,7 +10,6 @@ import (
 
 const (
 	QueueIngest      = "ingest"
-	QueueRollup      = "rollup"
 	QueueMaintenance = "maintenance"
 )
 
@@ -41,27 +40,6 @@ func (IngestBatchArgs) Kind() string {
 func (IngestBatchArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
 		Queue: QueueIngest,
-		UniqueOpts: river.UniqueOpts{
-			ByArgs:  true,
-			ByState: ActiveUniqueStates(),
-		},
-	}
-}
-
-// TraceRollupArgs contains the arguments for a trace rollup job.
-type TraceRollupArgs struct {
-	TraceID uuid.UUID `json:"trace_id"`
-}
-
-// Kind returns the River job kind.
-func (TraceRollupArgs) Kind() string {
-	return "trace_rollup"
-}
-
-// InsertOpts routes trace rollups to the rollup queue with active-state uniqueness.
-func (TraceRollupArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{
-		Queue: QueueRollup,
 		UniqueOpts: river.UniqueOpts{
 			ByArgs:  true,
 			ByState: ActiveUniqueStates(),

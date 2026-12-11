@@ -107,6 +107,23 @@ func (t *Tx) GetTraceByExternalID(ctx context.Context, projectID uuid.UUID, trac
 	return trace, err
 }
 
+// TraceSessionExternalIDs maps each of the given external trace ids that is filed under a
+// session to that session's external id. It takes no lock.
+func (t *Tx) TraceSessionExternalIDs(ctx context.Context, projectID uuid.UUID, traceIDs []string) (map[string]string, error) {
+	rows, err := t.q.ListTraceSessionExternalIDs(ctx, platform.ListTraceSessionExternalIDsParams{
+		ProjectID: projectID,
+		TraceIds:  traceIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	sessions := make(map[string]string, len(rows))
+	for _, row := range rows {
+		sessions[row.TraceID] = row.SessionExternalID
+	}
+	return sessions, nil
+}
+
 // GetTraceUUID retrieves just the internal UUID for a trace by external ID.
 // This is useful for mapping external trace IDs to internal UUIDs during ingestion.
 func (s *Store) GetTraceUUID(ctx context.Context, projectID uuid.UUID, traceID string) (uuid.UUID, error) {
@@ -207,9 +224,9 @@ func (t *Tx) UpdateTraceStatus(ctx context.Context, params platform.UpdateTraceS
 	return t.q.UpdateTraceStatus(ctx, params)
 }
 
-// UpdateTraceRollupsTx updates trace rollups within a transaction.
-func (t *Tx) UpdateTraceRollups(ctx context.Context, params platform.UpdateTraceRollupsParams) error {
-	return t.q.UpdateTraceRollups(ctx, params)
+// RollupTrace recomputes a trace's totals from its spans within a transaction.
+func (t *Tx) RollupTrace(ctx context.Context, traceID uuid.UUID) error {
+	return t.q.RollupTrace(ctx, traceID)
 }
 
 // UpsertTraceTx upserts a trace within a transaction.

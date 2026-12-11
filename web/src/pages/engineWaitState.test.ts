@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeEngineWaitState } from './engineWaitState';
+import { describeEngineWaitState, summarizeEngineWait } from './engineWaitState';
 
 describe('describeEngineWaitState', () => {
   it('describes replay mismatch waits with expected and actual event detail', () => {
@@ -35,5 +35,52 @@ describe('describeEngineWaitState', () => {
       heading: 'Waiting on engine state',
       detail: 'mystery',
     });
+  });
+});
+
+describe('summarizeEngineWait', () => {
+  const now = new Date(2026, 11, 11, 12, 0, 0);
+
+  it('names what a signal, activity, or child workflow wait is for', () => {
+    expect(summarizeEngineWait({ kind: 'signal', signal_name: 'payment.captured' }, now)).toEqual({
+      text: 'signal payment.captured',
+      failed: false,
+    });
+    expect(
+      summarizeEngineWait(
+        { kind: 'activity', activity_type: 'reserve_stock', activity_key: 'reserve-1' },
+        now
+      )?.text
+    ).toBe('activity reserve_stock');
+    expect(summarizeEngineWait({ kind: 'activity', activity_key: 'reserve-1' }, now)?.text).toBe(
+      'activity reserve-1'
+    );
+    expect(
+      summarizeEngineWait({ kind: 'child_workflow', child_key: 'provision_workspace' }, now)?.text
+    ).toBe('child provision_workspace');
+  });
+
+  it('gives a timer its local due time and how far off it is', () => {
+    const dueAt = new Date(2026, 11, 11, 13, 30, 0).toISOString();
+
+    expect(summarizeEngineWait({ kind: 'timer', timer_key: 'reminder', due_at: dueAt }, now)).toEqual({
+      text: 'timer until Today 13:30:00',
+      suffix: 'in 1h',
+      failed: false,
+    });
+    expect(summarizeEngineWait({ kind: 'timer', timer_key: 'reminder' }, now)?.text).toBe(
+      'timer reminder'
+    );
+  });
+
+  it('marks quarantine waits as failed and keeps their detail', () => {
+    const line = summarizeEngineWait({ kind: 'engine_invariant', detail: 'sequence gap detected' }, now);
+
+    expect(line).toEqual({ text: 'Engine invariant: sequence gap detected', failed: true });
+  });
+
+  it('returns null when the run waits on nothing', () => {
+    expect(summarizeEngineWait(undefined, now)).toBeNull();
+    expect(summarizeEngineWait({}, now)).toBeNull();
   });
 });

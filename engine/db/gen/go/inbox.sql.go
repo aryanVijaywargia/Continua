@@ -362,10 +362,12 @@ SELECT id, project_id, instance_id, run_id, history_id, kind, payload, status, a
 FROM engine.inbox
 WHERE run_id = $1
   AND status = 'pending'
-  AND available_at <= NOW()
+  AND (kind <> 'timer' OR available_at <= NOW())
 ORDER BY available_at ASC, ordinal ASC
 `
 
+// Only a timer waits for available_at. Signal and cancel rows take available_at from the
+// writer's clock, which NOW() (the start of this transaction) can trail.
 func (q *Queries) ListPendingInboxByRun(ctx context.Context, runID pgtype.UUID) ([]EngineInbox, error) {
 	rows, err := q.db.Query(ctx, listPendingInboxByRun, runID)
 	if err != nil {
@@ -479,26 +481,66 @@ func (q *Queries) MarkInboxProcessed(ctx context.Context, id uuid.UUID) (EngineI
 	return i, err
 }
 
-const movePendingSignalsToRun = `-- name: MovePendingSignalsToRun :execrows
+const movePendingSignalsAndCancelsToRun = `-- name: MovePendingSignalsAndCancelsToRun :execrows
 UPDATE engine.inbox
 SET run_id = $1::uuid,
     updated_at = NOW()
 WHERE run_id = $2::uuid
-  AND kind = 'signal'
+  AND kind IN ('signal', 'cancel')
   AND status = 'pending'
 `
 
-type MovePendingSignalsToRunParams struct {
+type MovePendingSignalsAndCancelsToRunParams struct {
 	NextRunID uuid.UUID `json:"next_run_id"`
 	RunID     uuid.UUID `json:"run_id"`
 }
 
-// Continue-as-new hands the signals that a run did not take to the next run of its
-// instance. Their available_at and ordinal keep their order.
-func (q *Queries) MovePendingSignalsToRun(ctx context.Context, arg MovePendingSignalsToRunParams) (int64, error) {
-	result, err := q.db.Exec(ctx, movePendingSignalsToRun, arg.NextRunID, arg.RunID)
+// Continue-as-new hands the signals and cancel requests that a run did not take to the
+// next run of its instance. Their available_at and ordinal keep their order. A cancel the
+// run took is not handed on: that run's code saw it and chose to continue as new.
+func (q *Queries) MovePendingSignalsAndCancelsToRun(ctx context.Context, arg MovePendingSignalsAndCancelsToRunParams) (int64, error) {
+	result, err := q.db.Exec(ctx, movePendingSignalsAndCancelsToRun, arg.NextRunID, arg.RunID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const nextTimerDelayMS = `-- name: NextTimerDelayMS :one
+SELECT CEIL(EXTRACT(EPOCH FROM available_at - NOW()) * 1000)::bigint AS delay_ms
+FROM engine.inbox
+WHERE kind = 'timer'
+  AND run_id IS NOT NULL
+  AND status = 'pending'
+  AND available_at > NOW()
+ORDER BY available_at ASC
+LIMIT 1
+`
+
+// Milliseconds until the earliest pending timer that is not due yet. The
+// database clock measures both ends, so clock skew cannot make it negative.
+func (q *Queries) NextTimerDelayMS(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, nextTimerDelayMS)
+	var delay_ms int64
+	err := row.Scan(&delay_ms)
+	return delay_ms, err
+}
+
+const nextTimerDelayMSByProject = `-- name: NextTimerDelayMSByProject :one
+SELECT CEIL(EXTRACT(EPOCH FROM available_at - NOW()) * 1000)::bigint AS delay_ms
+FROM engine.inbox
+WHERE project_id = $1
+  AND kind = 'timer'
+  AND run_id IS NOT NULL
+  AND status = 'pending'
+  AND available_at > NOW()
+ORDER BY available_at ASC
+LIMIT 1
+`
+
+func (q *Queries) NextTimerDelayMSByProject(ctx context.Context, projectID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, nextTimerDelayMSByProject, projectID)
+	var delay_ms int64
+	err := row.Scan(&delay_ms)
+	return delay_ms, err
 }

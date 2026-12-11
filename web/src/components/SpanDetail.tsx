@@ -1,26 +1,23 @@
 import { type ReactNode } from 'react';
 import { Span, SpanWithPayload, TimelineEvent } from '../api/client';
-import { CopyButton } from './CopyButton';
 import { DecisionValuePill } from './DecisionValuePill';
-import { StatusBadge } from './StatusBadge';
 import { JsonViewer } from './JsonViewer';
+import { CopyIconButton } from './trace/CopyIconButton';
 import {
   formatCost,
   formatDuration,
-  formatTimestamp,
   formatTokens,
 } from '../utils/format';
+import { DateTime } from './ui/DateTime';
+import { SpanKindTag } from './ui/SpanKindTag';
+import { StatusPill } from './ui/StatusPill';
 import type { BreadcrumbSegment } from '../utils/failureAnalysis';
 import {
   formatInlineSemanticValue,
   getDecisionDetails,
 } from '../utils/eventSemantics';
-import {
-  getAccessibleSummary,
-  getReasonExplanation,
-  type RetrySafetyAssessment,
-} from '../utils/retrySafety';
-import { RetrySafetyBadge } from './RetrySafetyBadge';
+import type { RetrySafetyAssessment } from '../utils/retrySafety';
+import { RetrySafetyDetail } from './RetrySafetyBadge';
 import { SpanBreadcrumb } from './SpanBreadcrumb';
 import { TruncationBanner } from './TruncationBanner';
 
@@ -33,14 +30,16 @@ interface SpanDetailProps {
   events?: TimelineEvent[];
   retrySafety?: RetrySafetyAssessment | null;
   /**
-   * `full` renders the whole card. `details` omits the title, metric cards,
+   * `full` renders the whole card. `details` omits the title, metrics,
    * error, and input/output payloads, for hosts that show those elsewhere.
    */
   variant?: 'full' | 'details';
 }
 
 /**
- * Panel showing detailed information about a selected span.
+ * A step's attributes (identifiers, parent, kind, status, times, model,
+ * usage), metadata, and decisions. The `full` variant adds the title,
+ * metrics, error, and payloads.
  */
 export function SpanDetail({
   span,
@@ -53,17 +52,14 @@ export function SpanDetail({
 }: SpanDetailProps) {
   if (!span) {
     return (
-      <div className="flex h-full items-center justify-center text-[var(--c-text-muted)]">
+      <div className="flex h-full items-center justify-center text-fg-3">
         Select a span to view details
       </div>
     );
   }
 
-  const totalTokens = (span.tokens_in ?? 0) + (span.tokens_out ?? 0);
   const isFull = variant === 'full';
-  const showLLMContext =
-    span.kind === 'LLM' &&
-    (span.model !== undefined || span.provider !== undefined);
+  const totalTokens = (span.tokens_in ?? 0) + (span.tokens_out ?? 0);
   const parentSpan = span.parent_span_id
     ? spanIndex.get(span.parent_span_id) ?? null
     : null;
@@ -77,231 +73,44 @@ export function SpanDetail({
   });
 
   return (
-    <div
-      className={
-        isFull
-          ? 'h-full overflow-y-auto bg-[var(--c-app-bg)] p-4'
-          : 'bg-[var(--c-app-bg)]'
-      }
-    >
-      {/* Header */}
-      <div className="mb-4">
-        <SpanBreadcrumb
-          path={breadcrumbPath}
-          onSelectSpan={onSelectSpan}
-          className={isFull ? 'mb-3' : ''}
-        />
-        {isFull ? (
-          <>
-            <h2 className="text-lg font-semibold text-[var(--c-text-primary)]">
-              {span.name}
-            </h2>
-            <div className="mt-2 flex items-center gap-2">
-              <span className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--c-text-secondary)]">
-                {span.kind}
-              </span>
-              <StatusBadge status={span.status} />
-            </div>
-          </>
-        ) : null}
-      </div>
+    <div className={`flex flex-col gap-4 ${isFull ? 'h-full overflow-y-auto bg-ground p-4' : ''}`}>
+      <SpanBreadcrumb path={breadcrumbPath} onSelectSpan={onSelectSpan} />
 
-      {/* Metrics */}
       {isFull ? (
-        <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <MetricCard label="Duration" value={formatDuration(span.latency_ms)} />
-          <MetricCard label="Tokens" value={formatTokens(totalTokens)} />
-          <MetricCard label="Cost" value={formatCost(span.cost_usd)} />
+        <div className="flex flex-col gap-2">
+          <h2 className="font-mono text-sm font-medium text-fg">{span.name}</h2>
+          <div className="flex items-center gap-2">
+            <SpanKindTag boxed kind={span.kind} />
+            <StatusPill status={span.status} className="text-xs" />
+          </div>
+          <dl className="m-0 flex flex-wrap gap-x-7 gap-y-2">
+            <Metric label="Duration" value={formatDuration(span.latency_ms)} />
+            <Metric label="Tokens" value={formatTokens(totalTokens)} />
+            <Metric label="Cost" value={formatCost(span.cost_usd)} />
+          </dl>
         </div>
       ) : null}
 
-      {/* Token breakdown */}
-      {totalTokens > 0 && (
-        <div className="mb-6">
-          <h3 className="mb-2 text-sm font-medium text-[var(--c-text-secondary)]">Token Breakdown</h3>
-          <div className="app-surface-muted p-3 text-sm">
-            <div className="flex justify-between">
-              <span className="text-[var(--c-text-secondary)]">Input tokens:</span>
-              <span className="font-mono">{span.tokens_in ?? 0}</span>
-            </div>
-            <div className="flex justify-between mt-1">
-              <span className="text-[var(--c-text-secondary)]">Output tokens:</span>
-              <span className="font-mono">{span.tokens_out ?? 0}</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Error message */}
-      {isFull && span.error_message && (
-        <div className="mb-6">
-          <h3 className="mb-2 text-sm font-medium text-[var(--c-red-text)]">Error</h3>
-          <div className="whitespace-pre-wrap rounded border border-[var(--c-red-border)] bg-[var(--c-red-faint)] p-3 font-mono text-sm text-[var(--c-red-text)]">
+      {isFull && span.error_message ? (
+        <Section title="Error">
+          <pre className="whitespace-pre-wrap break-words rounded-[3px] border border-err-line bg-err-bg px-3 py-2 font-mono text-xs leading-5 text-err">
             {span.error_message}
-          </div>
-        </div>
-      )}
-
-      {/* LLM context */}
-      {showLLMContext && (
-        <div className="mb-6">
-          <h3 className="mb-2 text-sm font-medium text-[var(--c-text-secondary)]">LLM Context</h3>
-          <div className="app-surface-muted p-3 text-sm">
-            <DetailRow label="Model" value={span.model} />
-            <DetailRow label="Provider" value={span.provider} className="mt-1" />
-          </div>
-        </div>
-      )}
-
-      {/* Input */}
-      {isFull && span.input !== undefined && (
-        <div className="mb-6">
-          <h3 className="mb-2 text-sm font-medium text-[var(--c-text-secondary)]">Input</h3>
-          <TruncationBanner
-            title="Input payload"
-            truncated={span.input_truncated}
-            originalSizeBytes={span.input_original_size_bytes}
-            reason={span.input_truncation_reason}
-          />
-          <JsonViewer data={span.input} />
-        </div>
-      )}
-
-      {/* Output */}
-      {isFull && span.output !== undefined && (
-        <div className="mb-6">
-          <h3 className="mb-2 text-sm font-medium text-[var(--c-text-secondary)]">Output</h3>
-          <TruncationBanner
-            title="Output payload"
-            truncated={span.output_truncated}
-            originalSizeBytes={span.output_original_size_bytes}
-            reason={span.output_truncation_reason}
-          />
-          <JsonViewer data={span.output} />
-        </div>
-      )}
-
-      {/* Metadata */}
-      {span.metadata && Object.keys(span.metadata).length > 0 && (
-        <div className="mb-6">
-          <h3 className="mb-2 text-sm font-medium text-[var(--c-text-secondary)]">Metadata</h3>
-          <JsonViewer data={span.metadata} />
-        </div>
-      )}
-
-      {decisions.length > 0 && (
-        <div className="mb-6">
-          <h3 className="mb-2 text-sm font-medium text-[var(--c-text-secondary)]">Decisions</h3>
-          <div className="space-y-3">
-            {decisions.map((decision) => (
-              <div
-                key={decision.event.id}
-                className="rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-3"
-              >
-                <div className="text-sm font-semibold text-[var(--c-text-primary)]">
-                  {decision.question}
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-[var(--c-text-secondary)]">
-                  <span>Chosen</span>
-                  <DecisionValuePill tone="accent">
-                    {formatInlineSemanticValue(decision.chosen)}
-                  </DecisionValuePill>
-                </div>
-                {decision.reasoning ? (
-                  <p className="mt-2 text-sm text-[var(--c-text-secondary)]">{decision.reasoning}</p>
-                ) : null}
-                {decision.alternatives && decision.alternatives.length > 0 ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--c-text-muted)]">
-                    <span>Alternatives</span>
-                    {decision.alternatives.map((alternative, index) => (
-                      <DecisionValuePill
-                        key={`${decision.event.id}-alternative-${index}`}
-                      >
-                        {formatInlineSemanticValue(alternative)}
-                      </DecisionValuePill>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {span.status === 'FAILED' && retrySafety ? (
-        <div className="mb-6">
-          <h3 className="mb-2 text-sm font-medium text-[var(--c-text-secondary)]">
-            Retry Safety
-          </h3>
-          <div className="app-surface-muted p-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <RetrySafetyBadge
-                classification={retrySafety.classification}
-                variant="full"
-                aria-label={getAccessibleSummary(retrySafety.classification)}
-              />
-              <span className="text-sm text-[var(--c-text-secondary)]">
-                Advisory only. Retry safety is inferred from recorded effect metadata.
-              </span>
-            </div>
-            <p className="mt-3 text-sm text-[var(--c-text-secondary)]">
-              {getReasonExplanation(retrySafety.reason)}
-            </p>
-            {(retrySafety.effectKind !== undefined ||
-              retrySafety.hasExternalSideEffect !== undefined ||
-              retrySafety.idempotent !== undefined ||
-              retrySafety.idempotencyKey !== undefined) ? (
-              <div className="mt-4 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-3 text-sm">
-                <DetailRow label="effect_kind" value={retrySafety.effectKind} mono />
-                {retrySafety.hasExternalSideEffect !== undefined ? (
-                  <DetailRow
-                    label="has_external_side_effect"
-                    value={formatInlineSemanticValue(retrySafety.hasExternalSideEffect)}
-                    mono
-                    className="mt-1"
-                  />
-                ) : null}
-                {retrySafety.idempotent !== undefined ? (
-                  <DetailRow
-                    label="idempotent"
-                    value={formatInlineSemanticValue(retrySafety.idempotent)}
-                    mono
-                    className="mt-1"
-                  />
-                ) : null}
-                {retrySafety.idempotencyKey !== undefined ? (
-                  <DetailRow
-                    label="idempotency_key"
-                    value={retrySafety.idempotencyKey}
-                    mono
-                    className="mt-1"
-                  />
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        </div>
+          </pre>
+        </Section>
       ) : null}
 
-      {/* IDs */}
-      <div className="mb-6">
-          <h3 className="mb-2 text-sm font-medium text-[var(--c-text-secondary)]">Identifiers</h3>
-          <div className="app-surface-muted p-3 text-sm">
-          <DetailRow label="Span UUID" value={span.id} mono />
+      <Section title="Attributes">
+        <dl className="m-0 grid grid-cols-[minmax(6.5rem,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 font-mono text-xs">
           <DetailRow
             label="Span ID"
             value={span.span_id}
-            mono
-            className="mt-1"
             action={
-              <CopyButton
-                aria-label="Copy span ID"
-                value={span.span_id}
-              />
+              <CopyIconButton aria-label="Copy span ID" getValue={() => span.span_id} />
             }
           />
-          <DetailRow label="Trace ID" value={span.trace_id} mono className="mt-1" />
-          {span.parent_span_id && (
+          <DetailRow label="Span UUID" value={span.id} />
+          <DetailRow label="Trace ID" value={span.trace_id} />
+          {span.parent_span_id ? (
             <DetailRow
               label="Parent Span ID"
               value={
@@ -309,7 +118,7 @@ export function SpanDetail({
                   <button
                     type="button"
                     aria-label={`Select parent span ${span.parent_span_id}`}
-                    className="rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1 text-xs font-medium text-[var(--c-text-secondary)] transition hover:border-[var(--c-border-strong)] hover:text-[var(--c-accent-text)] focus:outline-none focus:ring-2 focus:ring-[var(--c-accent-faint)]"
+                    className="break-all text-left text-accent hover:underline"
                     onClick={() => onSelectSpan(parentSpan.span_id)}
                   >
                     {span.parent_span_id}
@@ -318,86 +127,135 @@ export function SpanDetail({
                   span.parent_span_id
                 )
               }
-              mono
-              className="mt-1"
               action={
-                <CopyButton
+                <CopyIconButton
                   aria-label="Copy parent span ID"
-                  value={span.parent_span_id}
+                  getValue={() => span.parent_span_id ?? ''}
                 />
               }
             />
-          )}
-        </div>
-      </div>
+          ) : null}
+          <DetailRow label="Kind" value={span.kind} />
+          <DetailRow label="Status" value={span.status} />
+          <DetailRow label="Started" value={<DateTime value={span.started_at} />} />
+          {span.ended_at ? <DetailRow label="Ended" value={<DateTime value={span.ended_at} />} /> : null}
+          {span.model ? <DetailRow label="Model" value={span.model} /> : null}
+          {span.provider ? <DetailRow label="Provider" value={span.provider} /> : null}
+          {totalTokens > 0 ? (
+            <>
+              <DetailRow label="Input tokens" value={String(span.tokens_in ?? 0)} />
+              <DetailRow label="Output tokens" value={String(span.tokens_out ?? 0)} />
+            </>
+          ) : null}
+          {(span.cost_usd ?? 0) > 0 ? <DetailRow label="Cost" value={formatCost(span.cost_usd)} /> : null}
+        </dl>
+      </Section>
 
-      {/* Timestamps */}
-      <div>
-        <h3 className="mb-2 text-sm font-medium text-[var(--c-text-secondary)]">Timestamps</h3>
-        <div className="app-surface-muted p-3 text-sm text-[var(--c-text-primary)]">
-          <DetailRow
-            label="Started"
-            value={formatTimestamp(span.started_at)}
-            mono
+      {isFull && span.input !== undefined ? (
+        <Section title="Input">
+          <TruncationBanner
+            title="Input payload"
+            truncated={span.input_truncated}
+            originalSizeBytes={span.input_original_size_bytes}
+            reason={span.input_truncation_reason}
           />
-          {span.ended_at && (
-            <DetailRow
-              label="Ended"
-              value={formatTimestamp(span.ended_at)}
-              mono
-              className="mt-1"
-            />
-          )}
-        </div>
-      </div>
+          <JsonViewer data={span.input} />
+        </Section>
+      ) : null}
+
+      {isFull && span.output !== undefined ? (
+        <Section title="Output">
+          <TruncationBanner
+            title="Output payload"
+            truncated={span.output_truncated}
+            originalSizeBytes={span.output_original_size_bytes}
+            reason={span.output_truncation_reason}
+          />
+          <JsonViewer data={span.output} />
+        </Section>
+      ) : null}
+
+      {span.metadata && Object.keys(span.metadata).length > 0 ? (
+        <Section title="Metadata">
+          <JsonViewer data={span.metadata} />
+        </Section>
+      ) : null}
+
+      {decisions.length > 0 ? (
+        <Section title="Decisions">
+          <div className="flex flex-col gap-2">
+            {decisions.map((decision) => (
+              <div
+                key={decision.event.id}
+                className="rounded-[3px] border border-line bg-panel px-3 py-2"
+              >
+                <div className="text-[13px] font-medium text-fg">{decision.question}</div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-fg-2">
+                  <span>Chosen</span>
+                  <DecisionValuePill tone="accent">
+                    {formatInlineSemanticValue(decision.chosen)}
+                  </DecisionValuePill>
+                </div>
+                {decision.reasoning ? (
+                  <p className="mt-1.5 text-xs text-fg-2">{decision.reasoning}</p>
+                ) : null}
+                {decision.alternatives && decision.alternatives.length > 0 ? (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-fg-3">
+                    <span>Alternatives</span>
+                    {decision.alternatives.map((alternative, index) => (
+                      <DecisionValuePill key={`${decision.event.id}-alternative-${index}`}>
+                        {formatInlineSemanticValue(alternative)}
+                      </DecisionValuePill>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </Section>
+      ) : null}
+
+      {span.status === 'FAILED' && retrySafety ? (
+        <RetrySafetyDetail assessment={retrySafety} title="Retry Safety" />
+      ) : null}
     </div>
   );
 }
 
-interface MetricCardProps {
-  label: string;
-  value: string;
-}
-
-function MetricCard({ label, value }: MetricCardProps) {
+function Section({ children, title }: { children: ReactNode; title: string }) {
   return (
-    <div className="app-surface-muted p-3 text-center">
-      <div className="text-lg font-semibold text-[var(--c-text-primary)]">{value}</div>
-      <div className="mt-1 text-xs text-[var(--c-text-muted)]">{label}</div>
-    </div>
+    <section className="flex flex-col gap-1.5">
+      <h3 className="text-[11px] uppercase tracking-[0.04em] text-fg-3">{title}</h3>
+      {children}
+    </section>
   );
 }
 
-interface DetailRowProps {
-  label: string;
-  value?: ReactNode;
-  mono?: boolean;
-  className?: string;
-  action?: ReactNode;
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-[11px] text-fg-3">{label}</dt>
+      <dd className="m-0 font-mono text-[13px] text-fg">{value}</dd>
+    </div>
+  );
 }
 
 function DetailRow({
+  action,
   label,
   value,
-  mono = false,
-  className = '',
-  action,
-}: DetailRowProps) {
-  const hasValue = value !== undefined && value !== null && value !== '';
-
+}: {
+  action?: ReactNode;
+  label: string;
+  value: ReactNode;
+}) {
   return (
-    <div className={`flex justify-between gap-4 ${className}`.trim()}>
-      <span className="text-[var(--c-text-secondary)]">{label}:</span>
-      {hasValue ? (
-        <span className="flex min-w-0 items-center justify-end gap-2">
-          <span className={mono ? 'text-right font-mono text-xs text-[var(--c-text-primary)]' : 'text-right text-[var(--c-text-primary)]'}>
-            {value}
-          </span>
-          {action}
-        </span>
-      ) : (
-        <span className="text-[var(--c-text-muted)]">-</span>
-      )}
+    <div className="contents">
+      <dt className="py-0.5 text-fg-3">{label}:</dt>
+      <dd className="m-0 flex min-w-0 items-center gap-1 py-0.5 text-fg">
+        <span className="min-w-0 [overflow-wrap:anywhere]">{value}</span>
+        {action}
+      </dd>
     </div>
   );
 }

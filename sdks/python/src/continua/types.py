@@ -712,12 +712,14 @@ class IngestSpanInput(BaseModel):
     )
     model: str | None = None
     provider: str | None = None
-    prompt_tokens: int | None = None
-    completion_tokens: int | None = None
+    prompt_tokens: int | None = Field(None, ge=0, le=1000000000000)
+    completion_tokens: int | None = Field(None, ge=0, le=1000000000000)
     total_tokens: int | None = Field(
         None,
         deprecated=True,
         description="Deprecated compatibility field. total_tokens-only payloads are rejected; provide prompt_tokens and/or completion_tokens for supported rollups.",
+        ge=0,
+        le=1000000000000,
     )
     total_cost: float | None = None
     metadata: dict[str, Any] | None = None
@@ -1046,7 +1048,7 @@ class IngestTraceInput(BaseModel):
     trace_id: str = Field(..., description="External trace identifier")
     session_id: str | None = Field(
         None,
-        description="External session key. The server resolves/creates the internal session UUID from this value.",
+        description="External session key. The server resolves/creates the internal session UUID from this value. A trace keeps the first session it is stored with: a later record that names a different session for the same trace_id does not move it, and the server logs a warning. A trace stored without a session takes the first session a later record names.",
     )
     session: IngestSessionContext | None = None
     name: str | None = None

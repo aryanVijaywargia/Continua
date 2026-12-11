@@ -171,10 +171,6 @@ func (s *Service) ingestOnce(ctx context.Context, projectID uuid.UUID, req *Inge
 		return nil, err
 	}
 
-	if err := s.enqueueRollupsInTx(ctx, tx.Tx(), result.TraceIDs); err != nil {
-		return nil, fmt.Errorf("failed to enqueue rollups: %w", err)
-	}
-
 	if err := tx.MarkBatchCompleted(ctx, platform.MarkBatchCompletedParams{
 		ID:            claim.Batch.ID,
 		TraceCount:    &result.TraceCount,
@@ -333,20 +329,6 @@ func (s *Service) GetBatchStatus(ctx context.Context, projectID, batchID uuid.UU
 	}
 
 	return batchStatusFromModel(&batch)
-}
-
-func (s *Service) enqueueRollupsInTx(ctx context.Context, tx pgx.Tx, traceIDs []uuid.UUID) error {
-	if s.riverClient == nil {
-		return nil
-	}
-
-	for _, traceID := range traceIDs {
-		if _, err := s.riverClient.InsertTx(ctx, tx, jobargs.TraceRollupArgs{TraceID: traceID}, nil); err != nil {
-			return err
-		}
-	}
-
-	return nil
 }
 
 func (s *Service) enqueueAsyncBatchInTx(ctx context.Context, tx pgx.Tx, batchID uuid.UUID) error {

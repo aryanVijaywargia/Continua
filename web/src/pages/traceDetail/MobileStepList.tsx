@@ -5,6 +5,7 @@ import {
   isSlowStep,
 } from '../../components/trace/traceSteps';
 import type { StepDurations } from '../../components/trace/useStepDurations';
+import { SpanKindTag } from '../../components/ui/SpanKindTag';
 import { formatDerivedDuration, getTraceTiming } from '../../utils/format';
 import { TraceStatePanels } from './TraceStatePanels';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
@@ -45,12 +46,12 @@ export function MobileStepList({
       <div className="p-4 empty:hidden">
         <TraceStatePanels />
       </div>
-      <p className="border-b border-[var(--c-border)] px-4 py-2 text-[11px] text-[var(--c-text-muted)]">
+      <p className="border-b border-line px-4 py-2 text-[11px] text-fg-3">
         {durations.anyDerived ? 'Sorted by derived duration' : 'Sorted by duration'} ·{' '}
         {spans.length} {spans.length === 1 ? 'step' : 'steps'}
       </p>
       {spans.length === 0 ? (
-        <p className="px-4 py-6 text-sm text-[var(--c-text-muted)]">No steps were recorded for this trace.</p>
+        <p className="px-4 py-6 text-sm text-fg-3">No steps were recorded for this trace.</p>
       ) : null}
       <ul>
         {shown.map((span) => {
@@ -58,28 +59,31 @@ export function MobileStepList({
           const share = formatShareOfTrace(duration?.ms ?? null, traceMs);
           const isSelected = span.span_id === selectedSpanId;
           return (
-            <li key={span.id} className="border-b border-[var(--c-border-subtle)]">
+            <li key={span.id} className="border-b border-line">
               <button
                 type="button"
                 aria-label={`Select step ${span.name}`}
                 aria-current={isSelected ? 'true' : undefined}
                 onClick={() => onOpenStep(span.span_id)}
-                className={`flex w-full items-center gap-3 border-l-2 px-4 py-2.5 text-left ${
-                  isSelected
-                    ? 'border-[var(--c-accent)] bg-[var(--c-row-selected-bg)]'
-                    : 'border-transparent hover:bg-[var(--c-row-hover-bg)]'
+                className={`flex w-full items-center gap-3 px-4 py-2.5 text-left ${
+                  isSelected ? 'bg-sel shadow-[inset_3px_0_0_var(--mark)]' : 'hover:bg-hover'
                 }`}
               >
+                <SpanKindTag kind={span.kind} className="w-10 shrink-0" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-mono text-[12.5px] text-[var(--c-text-primary)]">
+                  <span
+                    className={`block truncate font-mono text-[12.5px] ${
+                      span.status === 'FAILED' ? 'text-err' : 'text-fg'
+                    }`}
+                  >
                     {span.name}
                   </span>
-                  <span className="mt-0.5 block text-[11px] text-[var(--c-text-muted)]">
+                  <span className="mt-0.5 block text-[11px] text-fg-3">
                     {span.status === 'FAILED' ? 'Failed · ' : ''}
                     {share ? `${share} of the trace` : span.kind.toLowerCase()}
                   </span>
                 </span>
-                <span className="shrink-0 font-mono text-xs tabular-nums text-[var(--c-text-secondary)]">
+                <span className="shrink-0 font-mono text-xs tabular-nums text-fg-2">
                   {formatDerivedDuration(duration?.ms ?? null)}
                 </span>
               </button>
@@ -92,7 +96,7 @@ export function MobileStepList({
           type="button"
           aria-expanded={showFast}
           onClick={() => setShowFast((value) => !value)}
-          className="w-full px-4 py-3 text-left text-xs font-medium text-[var(--c-accent-text)] hover:underline"
+          className="w-full px-4 py-3 text-left text-xs font-medium text-accent hover:underline"
         >
           {showFast
             ? `Hide the ${fast.length} steps under ${SLOW_STEP_THRESHOLD_MS} ms`

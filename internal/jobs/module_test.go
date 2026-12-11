@@ -50,7 +50,6 @@ func TestNewClient_WithRetentionConfig_RegistersRetentionWorker(t *testing.T) {
 		},
 		Jobs: config.JobsConfig{
 			IngestWorkers:      1,
-			RollupWorkers:      1,
 			MaintenanceWorkers: 1,
 			DefaultWorkers:     1,
 		},
@@ -70,7 +69,6 @@ func TestNewClient_WithRetentionConfig_DoesNotRunRetentionOnStart(t *testing.T) 
 		},
 		Jobs: config.JobsConfig{
 			IngestWorkers:      1,
-			RollupWorkers:      1,
 			MaintenanceWorkers: 1,
 			DefaultWorkers:     1,
 		},
@@ -86,25 +84,23 @@ func TestNewClient_WithRetentionConfig_DoesNotRunRetentionOnStart(t *testing.T) 
 	assertJobKindCount(t, client, jobargs.RetentionArgs{}.Kind(), 0)
 }
 
-// River's 100ms default fetch cooldown capped a 10-worker queue at 100 jobs/s
-// no matter how cheap each job was (#316).
-func TestNewClient_DefaultsDrainRollupBurstFasterThanFetchCadence(t *testing.T) {
+// River's 100ms default fetch cooldown capped a queue at MaxWorkers jobs per 100ms no
+// matter how cheap each job was (#316). An ingest job for a batch that does not exist
+// returns at once, so only the fetch cadence bounds the drain.
+func TestNewClient_DefaultsDrainIngestBurstFasterThanFetchCadence(t *testing.T) {
 	const (
-		jobCount       = 500
-		rollupWorkers  = 10
+		jobCount       = 200
+		ingestWorkers  = 4
 		riverCooldown  = 100 * time.Millisecond
-		cadenceMinimum = (jobCount/rollupWorkers - 1) * riverCooldown
+		cadenceMinimum = (jobCount/ingestWorkers - 1) * riverCooldown
 	)
 	client := newRetentionModuleTestClient(t, nil)
 	ctx := context.Background()
 	pool := testutil.TestDB(t)
-	q := store.New(pool).Queries()
-	projectID := testutil.CreateTestProject(t, ctx, q)
 
 	params := make([]river.InsertManyParams, jobCount)
 	for i := range params {
-		traceID := testutil.CreateTestTrace(t, ctx, q, projectID, "drain-"+uuid.NewString())
-		params[i] = river.InsertManyParams{Args: jobargs.TraceRollupArgs{TraceID: traceID}}
+		params[i] = river.InsertManyParams{Args: jobargs.IngestBatchArgs{BatchID: uuid.New()}}
 	}
 	inserted, err := client.InsertMany(ctx, params)
 	require.NoError(t, err)
@@ -124,9 +120,6 @@ func TestNewClient_DefaultsDrainRollupBurstFasterThanFetchCadence(t *testing.T) 
 		require.NoError(t, client.Stop(ctx))
 		_, err := pool.Exec(ctx, `DELETE FROM river_job WHERE id = ANY($1)`, jobIDs)
 		require.NoError(t, err)
-		// Traces cascade from the project.
-		_, err = pool.Exec(ctx, `DELETE FROM projects WHERE id = $1`, projectID)
-		require.NoError(t, err)
 	})
 
 	deadline := time.After(cadenceMinimum / 2)
@@ -135,7 +128,7 @@ func TestNewClient_DefaultsDrainRollupBurstFasterThanFetchCadence(t *testing.T) 
 		case event := <-completed:
 			delete(pending, event.Job.ID)
 		case <-deadline:
-			t.Fatalf("%d of %d rollup jobs still pending after %s; the queue drains at fetch cadence, not job cost",
+			t.Fatalf("%d of %d ingest jobs still pending after %s; the queue drains at fetch cadence, not job cost",
 				len(pending), jobCount, cadenceMinimum/2)
 		}
 	}

@@ -10,7 +10,7 @@ import {
   SkipForward,
 } from 'lucide-react';
 import { Btn } from '../../components/DebuggerKit';
-import { formatTimestamp } from '../../utils/format';
+import { formatDateTime } from '../../utils/format';
 import {
   buildReplaySteps,
   type ReplayStep,
@@ -105,7 +105,7 @@ export function TraceReplaySection() {
             >
               {checkpoints.map((checkpoint, index) => (
                 <option key={checkpoint.id} value={checkpoint.id}>
-                  cp-{index + 1} · {formatTimestamp(checkpoint.timestamp)}
+                  cp-{index + 1} · {formatDateTime(checkpoint.timestamp)}
                 </option>
               ))}
             </select>

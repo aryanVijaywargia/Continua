@@ -21,6 +21,15 @@ SpanKind = Literal[
     "llm", "tool", "agent", "chain", "retrieval", "embedding", "generation", "default"
 ]
 _MAX_EVENT_SEQUENCE = 2_147_483_647
+# The server rejects the whole batch when a span carries a token count outside
+# 0..1e12, so a bad count is refused where it is set.
+_MAX_TOKEN_COUNT = 1_000_000_000_000
+
+
+def _check_token_counts(**counts: int | None) -> None:
+    for name, value in counts.items():
+        if value is not None and not 0 <= value <= _MAX_TOKEN_COUNT:
+            raise ValueError(f"{name} must be between 0 and {_MAX_TOKEN_COUNT}, got {value}")
 
 
 def get_current_span() -> SpanContext | None:
@@ -117,6 +126,7 @@ class SpanContext:
                 "set_tokens(total=...) without prompt/completion is unsupported; "
                 "provide prompt and/or completion tokens",
             )
+        _check_token_counts(prompt=prompt, completion=completion, total=total)
         self._prompt_tokens = prompt
         self._completion_tokens = completion
         self._total_tokens = total or ((prompt or 0) + (completion or 0))
@@ -159,6 +169,7 @@ class SpanContext:
             emit_effect: Emit an implicit effect event the first time this
                 helper is used on the span
         """
+        _check_token_counts(tokens_in=tokens_in, tokens_out=tokens_out)
         self._model = model
         self._provider = provider
         self._input = messages

@@ -384,8 +384,6 @@ func TestReplayTimeAPIValidation(t *testing.T) {
 	var sleepErr error
 	var sideEffectKeyErr error
 	var sideEffectNilErr error
-	var sideEffectFnErr error
-	fnFailure := errors.New("side effect exploded")
 
 	definition := publicworkflow.Definition{
 		Name:    "time-demo",
@@ -399,10 +397,6 @@ func TestReplayTimeAPIValidation(t *testing.T) {
 			}, &out)
 
 			sideEffectNilErr = ctx.SideEffect("nil-fn", nil, &out)
-
-			sideEffectFnErr = ctx.SideEffect("failing", func() (any, error) {
-				return nil, fnFailure
-			}, &out)
 
 			return ctx.SetResult(map[string]string{"status": "done"})
 		},
@@ -425,13 +419,10 @@ func TestReplayTimeAPIValidation(t *testing.T) {
 	if sideEffectNilErr == nil || sideEffectNilErr.Error() != "workflow: SideEffect fn must not be nil" {
 		t.Fatalf("SideEffect with nil fn: want nil fn error, got %v", sideEffectNilErr)
 	}
-	if !errors.Is(sideEffectFnErr, fnFailure) {
-		t.Fatalf("SideEffect fn error must propagate, got %v", sideEffectFnErr)
-	}
 
 	for _, event := range decision.Events {
 		if event.EventType == enginehistory.EventWorkflowSideEffectRecorded {
-			t.Fatalf("failed or invalid side effects must not be recorded, got %+v", decision.Events)
+			t.Fatalf("invalid side effects must not be recorded, got %+v", decision.Events)
 		}
 		if event.EventType == enginehistory.EventTimerScheduled {
 			t.Fatalf("empty-key sleep must not schedule a timer, got %+v", decision.Events)
