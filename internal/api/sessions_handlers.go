@@ -70,7 +70,7 @@ func (s *Server) GetSession(w http.ResponseWriter, r *http.Request, id openapi_t
 	}
 
 	sessionWithCount, err := s.store.GetSessionWithTraceCount(r.Context(), scope, id)
-	if store.IsNotFound(err) {
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "Session not found")
 		return
 	}
@@ -91,7 +91,7 @@ func (s *Server) GetSessionNarrative(w http.ResponseWriter, r *http.Request, id 
 	}
 
 	sessionWithCount, err := s.store.GetSessionWithTraceCount(r.Context(), scope, id)
-	if store.IsNotFound(err) {
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "Session not found")
 		return
 	}
@@ -100,13 +100,14 @@ func (s *Server) GetSessionNarrative(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 
-	narrative, err := s.store.BuildSessionNarrative(
+	narrative, err := store.BuildSessionNarrative(
 		r.Context(),
+		s.store,
 		sessionWithCount.ProjectID,
 		id,
 		sessionNarrativeTraceLimit,
 	)
-	if store.IsNotFound(err) {
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "Session not found")
 		return
 	}
@@ -126,7 +127,7 @@ func (s *Server) GetSessionCompare(w http.ResponseWriter, r *http.Request, id op
 	}
 
 	sessionWithCount, err := s.store.GetSessionWithTraceCount(r.Context(), scope, id)
-	if store.IsNotFound(err) {
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "Session or trace not found")
 		return
 	}
@@ -135,14 +136,15 @@ func (s *Server) GetSessionCompare(w http.ResponseWriter, r *http.Request, id op
 		return
 	}
 
-	comparison, err := s.store.BuildSessionComparison(
+	comparison, err := store.BuildSessionComparison(
 		r.Context(),
+		s.store,
 		sessionWithCount.ProjectID,
 		id,
 		params.BaselineTraceId,
 		params.CandidateTraceId,
 	)
-	if store.IsNotFound(err) {
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "Session or trace not found")
 		return
 	}

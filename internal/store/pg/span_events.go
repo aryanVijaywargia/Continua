@@ -1,4 +1,4 @@
-package store
+package pg
 
 import (
 	"context"
@@ -8,11 +8,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
+	"github.com/continua-ai/continua/internal/store"
 )
 
-// InsertSpanEvent stores an event within a transaction and returns its id. It returns
-// uuid.Nil when an event with the same idempotency key is already stored.
-func (t *Tx) InsertSpanEvent(ctx context.Context, params *InsertSpanEventParams) (uuid.UUID, error) {
+// InsertSpanEvent implements store.Tx.
+func (t *Tx) InsertSpanEvent(ctx context.Context, params *store.InsertSpanEventParams) (uuid.UUID, error) {
 	id, err := t.q.InsertSpanEvent(ctx, platform.InsertSpanEventParams{
 		ProjectID:         params.ProjectID,
 		TraceID:           params.TraceID,
@@ -35,23 +35,23 @@ func (t *Tx) InsertSpanEvent(ctx context.Context, params *InsertSpanEventParams)
 }
 
 // ListSpanEventsByTrace returns all events for a trace within the supplied scope.
-func (s *Store) ListSpanEventsByTrace(ctx context.Context, scope Scope, traceUUID uuid.UUID) ([]SpanEvent, error) {
+func (s *Store) ListSpanEventsByTrace(ctx context.Context, scope store.Scope, traceUUID uuid.UUID) ([]store.SpanEvent, error) {
 	rows, err := s.q.ListSpanEventsByTrace(ctx, platform.ListSpanEventsByTraceParams{
 		TraceID:         traceUUID,
-		ProjectFilterID: scope.nullableProjectFilter(),
+		ProjectFilterID: projectFilter(scope),
 	})
 	if err != nil {
 		return nil, err
 	}
-	events := make([]SpanEvent, len(rows))
+	events := make([]store.SpanEvent, len(rows))
 	for i := range rows {
 		events[i] = spanEventFromRow(&rows[i])
 	}
 	return events, nil
 }
 
-func spanEventFromRow(row *platform.SpanEvent) SpanEvent {
-	return SpanEvent{
+func spanEventFromRow(row *platform.SpanEvent) store.SpanEvent {
+	return store.SpanEvent{
 		ID:                row.ID,
 		ProjectID:         row.ProjectID,
 		TraceID:           row.TraceID,

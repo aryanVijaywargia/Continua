@@ -1,4 +1,4 @@
-package store_test
+package pg_test
 
 import (
 	"context"
@@ -12,13 +12,14 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func TestListTraces_SortDirectionAndSessionIdentity(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -81,7 +82,7 @@ func TestListTraces_SortDirectionAndSessionIdentity(t *testing.T) {
 func TestTraceReads_ConvertEveryColumn(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -212,7 +213,7 @@ func TestTraceReads_ConvertEveryColumn(t *testing.T) {
 func TestListTracesFiltered_SearchIncludesSessionIdentityAndUsesRanking(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -285,7 +286,7 @@ func TestListTracesFiltered_SearchIncludesSessionIdentityAndUsesRanking(t *testi
 func TestListTraces_PaginationRemainsStableWhenTimestampsTie(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -344,7 +345,7 @@ func TestListTraces_PaginationRemainsStableWhenTimestampsTie(t *testing.T) {
 func TestListTracesFiltered_SearchPaginationRemainsStableWhenSortKeysTie(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)

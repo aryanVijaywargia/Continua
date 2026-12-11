@@ -1,4 +1,4 @@
-package store_test
+package pg_test
 
 import (
 	"context"
@@ -6,11 +6,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -19,7 +19,7 @@ import (
 func TestSpanEventReadsAndWrites_ConvertEveryColumn(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -41,7 +41,7 @@ func TestSpanEventReadsAndWrites_ConvertEveryColumn(t *testing.T) {
 		TruncationReason:  testutil.StrPtr("size_limit"),
 		IdempotencyKey:    testutil.StrPtr("event-1"),
 	}
-	tx, err := s.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.Begin(ctx)
 	require.NoError(t, err)
 	fullID, err := tx.InsertSpanEvent(ctx, &full)
 	require.NoError(t, err)

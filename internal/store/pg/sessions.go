@@ -1,4 +1,4 @@
-package store
+package pg
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
+	"github.com/continua-ai/continua/internal/store"
 )
 
 // sessionWithCountRow is a session read row with its trace count. The row types have
@@ -19,9 +20,9 @@ type sessionWithCountRow interface {
 	platform.GetSessionWithTraceCountRow | platform.ListSessionsWithTraceCountRow
 }
 
-func sessionWithCountFromRow[R sessionWithCountRow](r R) SessionWithCount {
+func sessionWithCountFromRow[R sessionWithCountRow](r R) store.SessionWithCount {
 	row := platform.GetSessionWithTraceCountRow(r)
-	return SessionWithCount{
+	return store.SessionWithCount{
 		Session: sessionFromRow(&platform.Session{
 			ID:         row.ID,
 			ProjectID:  row.ProjectID,
@@ -36,8 +37,8 @@ func sessionWithCountFromRow[R sessionWithCountRow](r R) SessionWithCount {
 	}
 }
 
-func sessionFromRow(row *platform.Session) Session {
-	return Session{
+func sessionFromRow(row *platform.Session) store.Session {
+	return store.Session{
 		ID:         row.ID,
 		ProjectID:  row.ProjectID,
 		ExternalID: row.ExternalID,
@@ -50,24 +51,24 @@ func sessionFromRow(row *platform.Session) Session {
 }
 
 // GetSessionWithTraceCount retrieves a session with its trace count within the supplied scope.
-func (s *Store) GetSessionWithTraceCount(ctx context.Context, scope Scope, id uuid.UUID) (SessionWithCount, error) {
+func (s *Store) GetSessionWithTraceCount(ctx context.Context, scope store.Scope, id uuid.UUID) (store.SessionWithCount, error) {
 	row, err := s.q.GetSessionWithTraceCount(ctx, platform.GetSessionWithTraceCountParams{
 		ID:              id,
-		ProjectFilterID: scope.nullableProjectFilter(),
+		ProjectFilterID: projectFilter(scope),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return SessionWithCount{}, ErrNotFound
+		return store.SessionWithCount{}, store.ErrNotFound
 	}
 	if err != nil {
-		return SessionWithCount{}, err
+		return store.SessionWithCount{}, err
 	}
 	return sessionWithCountFromRow(row), nil
 }
 
 // ListSessionsWithTraceCount returns paginated sessions with trace counts within the supplied scope.
-func (s *Store) ListSessionsWithTraceCount(ctx context.Context, scope Scope, limit, offset int32) ([]SessionWithCount, error) {
+func (s *Store) ListSessionsWithTraceCount(ctx context.Context, scope store.Scope, limit, offset int32) ([]store.SessionWithCount, error) {
 	rows, err := s.q.ListSessionsWithTraceCount(ctx, platform.ListSessionsWithTraceCountParams{
-		ProjectFilterID: scope.nullableProjectFilter(),
+		ProjectFilterID: projectFilter(scope),
 		Limit:           limit,
 		Offset:          offset,
 	})
@@ -75,7 +76,7 @@ func (s *Store) ListSessionsWithTraceCount(ctx context.Context, scope Scope, lim
 		return nil, err
 	}
 
-	result := make([]SessionWithCount, len(rows))
+	result := make([]store.SessionWithCount, len(rows))
 	for i := range rows {
 		result[i] = sessionWithCountFromRow(rows[i])
 	}
@@ -83,17 +84,8 @@ func (s *Store) ListSessionsWithTraceCount(ctx context.Context, scope Scope, lim
 }
 
 // CountSessions returns the total number of sessions within the supplied scope.
-func (s *Store) CountSessions(ctx context.Context, scope Scope) (int64, error) {
-	return s.q.CountSessions(ctx, scope.nullableProjectFilter())
-}
-
-// SessionContextParams carries the session fields an ingestion adapter resolved for a
-// trace. Empty values must be passed as nil: they mean "the producer did not emit this".
-type SessionContextParams struct {
-	Name     *string
-	UserID   *string
-	UserName *string
-	Metadata map[string]any
+func (s *Store) CountSessions(ctx context.Context, scope store.Scope) (int64, error) {
+	return s.q.CountSessions(ctx, projectFilter(scope))
 }
 
 // sessionUserNameKey is where a session's display user name lives inside sessions.metadata.
@@ -106,8 +98,8 @@ func (t *Tx) UpsertSessionContext(
 	ctx context.Context,
 	projectID uuid.UUID,
 	externalID string,
-	params SessionContextParams,
-) (Session, error) {
+	params store.SessionContextParams,
+) (store.Session, error) {
 	metadata := maps.Clone(params.Metadata)
 	if metadata == nil {
 		metadata = map[string]any{}
@@ -117,7 +109,7 @@ func (t *Tx) UpsertSessionContext(
 	}
 	encoded, err := json.Marshal(metadata)
 	if err != nil {
-		return Session{}, fmt.Errorf("encode session metadata: %w", err)
+		return store.Session{}, fmt.Errorf("encode session metadata: %w", err)
 	}
 
 	return sessionOrErr(t.q.UpsertSessionContext(ctx, platform.UpsertSessionContextParams{
@@ -131,7 +123,7 @@ func (t *Tx) UpsertSessionContext(
 
 // GetOrCreateSessionByExternalID returns the session with externalID in the project,
 // and creates it when there is none, within a transaction.
-func (t *Tx) GetOrCreateSessionByExternalID(ctx context.Context, projectID uuid.UUID, externalID string) (Session, error) {
+func (t *Tx) GetOrCreateSessionByExternalID(ctx context.Context, projectID uuid.UUID, externalID string) (store.Session, error) {
 	return sessionOrErr(t.q.GetOrCreateSessionByExternalID(ctx, platform.GetOrCreateSessionByExternalIDParams{
 		ProjectID:  projectID,
 		ExternalID: externalID,
@@ -139,12 +131,12 @@ func (t *Tx) GetOrCreateSessionByExternalID(ctx context.Context, projectID uuid.
 }
 
 // GetSession returns a session by its internal id within a transaction.
-func (t *Tx) GetSession(ctx context.Context, id uuid.UUID) (Session, error) {
+func (t *Tx) GetSession(ctx context.Context, id uuid.UUID) (store.Session, error) {
 	return sessionOrErr(t.q.GetSession(ctx, id))
 }
 
 // UpdateSession sets the name and metadata of a session within a transaction.
-func (t *Tx) UpdateSession(ctx context.Context, params *UpdateSessionParams) (Session, error) {
+func (t *Tx) UpdateSession(ctx context.Context, params *store.UpdateSessionParams) (store.Session, error) {
 	return sessionOrErr(t.q.UpdateSession(ctx, platform.UpdateSessionParams{
 		ID:       params.ID,
 		Name:     params.Name,
@@ -152,13 +144,16 @@ func (t *Tx) UpdateSession(ctx context.Context, params *UpdateSessionParams) (Se
 	}))
 }
 
-// sessionOrErr converts a sessions row. It takes the row by value so that a sqlc call's
-// two results pass straight in.
+// sessionOrErr converts a sessions row, and pgx.ErrNoRows to store.ErrNotFound. It
+// takes the row by value so that a sqlc call's two results pass straight in.
 //
 //nolint:gocritic // hugeParam: see above.
-func sessionOrErr(row platform.Session, err error) (Session, error) {
+func sessionOrErr(row platform.Session, err error) (store.Session, error) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return store.Session{}, store.ErrNotFound
+	}
 	if err != nil {
-		return Session{}, err
+		return store.Session{}, err
 	}
 	return sessionFromRow(&row), nil
 }

@@ -30,7 +30,7 @@ var Module = fx.Module("maintenance", fx.Invoke(startTimer))
 // startTimer starts the maintenance goroutine when engine retention is
 // configured. Without it there is no work, so the server sends no maintenance
 // SQL. Stop cancels the run in progress and waits for the goroutine to end.
-func startTimer(lc fx.Lifecycle, cfg *config.Config, s *store.Store, control *enginecontrol.Service) {
+func startTimer(lc fx.Lifecycle, cfg *config.Config, s store.Store, control *enginecontrol.Service) {
 	if !cfg.Engine.RetentionEnabled() {
 		return
 	}

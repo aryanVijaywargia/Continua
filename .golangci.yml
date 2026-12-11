@@ -15,29 +15,39 @@ linters:
   settings:
     depguard:
       rules:
-        # The API and ingest code reach the database only through internal/store, which
-        # returns domain structs (#448). That keeps them free of the Postgres driver and
-        # the sqlc rows, so a SQLite store can sit behind the same calls. Tests seed rows
-        # through sqlc and pgtype, so the rule skips them.
+        # Platform code reaches the database only through the store.Store interface in
+        # internal/store, which speaks in domain types (#448, #449). Outside the engine
+        # exception below, only cmd/continua's wiring, the test helpers in
+        # internal/testutil and the Postgres implementation in internal/store/pg know
+        # the Postgres types, so a SQLite store can sit behind the same interface. Tests
+        # seed rows through internal/store/pg, sqlc and pgtype, so the rule skips them.
         store-boundary:
           list-mode: lax
           files:
             - "**/internal/api/**"
             - "**/internal/ingest/**"
+            - "**/internal/maintenance/**"
+            - "**/internal/otlp/**"
+            - "**/internal/store/*.go"
             - "!$test"
-            # These engine handler files use the engine's own Postgres store and
-            # transactions. They keep pgx until the engine moves off Postgres in Phase 3;
-            # the store interface story (#449) does not change them. The other engine
-            # files stay under the rule.
+            # The engine module has its own internal/store, on Postgres.
+            - "!**/engine/internal/store/*.go"
+            # The engine control plane stays on the concrete Postgres store until the
+            # engine moves to its own store in Phase 3 (#475): these files run the
+            # engine's queries and their own statements in the store's transactions.
+            # internal/enginecontrol is outside the rule for the same reason.
             - "!**/internal/api/engine_activities.go"
             - "!**/internal/api/engine_control.go"
             - "!**/internal/api/engine_control_helpers.go"
+            - "!**/internal/api/engine_health.go"
             - "!**/internal/api/engine_mapper.go"
           deny:
             - pkg: github.com/jackc/pgx
-              desc: use the domain types and methods of internal/store
+              desc: use the store.Store interface and the domain types of internal/store
             - pkg: github.com/continua-ai/continua/db/gen/go/platform
-              desc: use the domain types and methods of internal/store
+              desc: use the store.Store interface and the domain types of internal/store
+            - pkg: github.com/continua-ai/continua/internal/store/pg
+              desc: use the store.Store interface; only cmd/continua wires the Postgres store
     gocritic:
       enabled-tags:
         - diagnostic

@@ -28,7 +28,7 @@ The Go server in `cmd/continua` is wired with Fx in `cmd/continua/main.go` and p
 - REST APIs defined in `contracts/openapi/openapi.yaml`
 - Ingest handling in `internal/api` and `internal/ingest`
 - The engine retention timer in `internal/maintenance`
-- Postgres-backed store/query access in `internal/store`
+- The store interface in `internal/store`, with its Postgres implementation in `internal/store/pg`
 - The embedded web UI from `internal/web`
 
 The HTTP router is Chi-based (`internal/api/router.go`).

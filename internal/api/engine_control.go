@@ -18,6 +18,7 @@ import (
 	publicnotify "github.com/continua-ai/continua/engine/pkg/notify"
 	publicprojection "github.com/continua-ai/continua/engine/pkg/projection"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 const (
@@ -32,7 +33,7 @@ const (
 )
 
 type engineControlService struct {
-	platform        *store.Store
+	platform        *pg.Store
 	engine          *enginedb.Queries
 	completionGrace time.Duration
 }
@@ -168,7 +169,10 @@ func (e *engineAPIError) Error() string {
 	return e.Code + ": " + e.Message
 }
 
-func newEngineControlService(platformStore *store.Store) *engineControlService {
+// newEngineControlService builds the engine control plane on the Postgres store: it runs
+// the engine's own queries, and its own statements in the store's transactions. The
+// engine stays on Postgres until it moves to its own store in Phase 3 (#475).
+func newEngineControlService(platformStore *pg.Store) *engineControlService {
 	if platformStore == nil {
 		return nil
 	}
@@ -177,6 +181,11 @@ func newEngineControlService(platformStore *store.Store) *engineControlService {
 		platform: platformStore,
 		engine:   enginedb.New(platformStore.Pool()),
 	}
+}
+
+// migrateSchema applies the engine migrations to the database the store talks to.
+func (s *engineControlService) migrateSchema(ctx context.Context) error {
+	return pg.MigrateEngine(ctx, s.platform.Pool().Config().ConnString())
 }
 
 func engineNotFoundError(message string) *engineAPIError {
@@ -250,7 +259,7 @@ func (s *engineControlService) StartRun(
 		return engineStartRunResult{}, err
 	}
 
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return engineStartRunResult{}, err
 	}
@@ -531,7 +540,7 @@ func (s *engineControlService) GetRun(
 }
 
 func (s *engineControlService) ListDefinitions(ctx context.Context) ([]engineDefinitionCatalogResult, error) {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -733,7 +742,7 @@ func (s *engineControlService) SignalRun(
 		}
 	}
 
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return engineControlResult{}, err
 	}
@@ -820,7 +829,7 @@ func (s *engineControlService) TerminateRun(
 	projectID uuid.UUID,
 	runID uuid.UUID,
 ) (engineRunSummary, error) {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return engineRunSummary{}, err
 	}
@@ -1050,7 +1059,7 @@ func (s *engineControlService) SuspendRun(
 	projectID uuid.UUID,
 	runID uuid.UUID,
 ) (engineRunSummary, error) {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return engineRunSummary{}, err
 	}
@@ -1136,7 +1145,7 @@ func (s *engineControlService) SuspendRun(
 
 func terminateLockedRun(
 	ctx context.Context,
-	tx *store.Tx,
+	tx *pg.Tx,
 	engineTx *enginedb.Queries,
 	run *enginedb.EngineRun,
 	wakeParent bool,
@@ -1187,7 +1196,7 @@ func terminateLockedRun(
 
 func terminateChildRelationship(
 	ctx context.Context,
-	tx *store.Tx,
+	tx *pg.Tx,
 	engineTx *enginedb.Queries,
 	run *enginedb.EngineRun,
 	wakeParent bool,
@@ -1227,7 +1236,7 @@ func (s *engineControlService) ResumeRun(
 	projectID uuid.UUID,
 	runID uuid.UUID,
 ) (engineRunSummary, error) {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return engineRunSummary{}, err
 	}
@@ -1315,7 +1324,7 @@ func (s *engineControlService) CancelRun(
 	projectID uuid.UUID,
 	runID uuid.UUID,
 ) (engineControlResult, error) {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return engineControlResult{}, err
 	}
@@ -1675,7 +1684,7 @@ func wakeRunIfWaiting(
 
 func syncProjectedTraceSummary(
 	ctx context.Context,
-	tx *store.Tx,
+	tx *pg.Tx,
 	engineTx *enginedb.Queries,
 	run *enginedb.EngineRun,
 ) error {

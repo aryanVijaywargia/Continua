@@ -18,7 +18,7 @@ import (
 	publichistory "github.com/continua-ai/continua/engine/pkg/history"
 	publicnotify "github.com/continua-ai/continua/engine/pkg/notify"
 	publicworkflow "github.com/continua-ai/continua/engine/pkg/workflow"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 const (
@@ -241,7 +241,7 @@ func (s *engineControlService) CompleteRemoteActivityTask(
 	workerID string,
 	output []byte,
 ) error {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -274,7 +274,7 @@ func (s *engineControlService) FailRemoteActivityTask(
 	taskID uuid.UUID,
 	req remoteActivityFailRequest,
 ) error {
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -592,7 +592,7 @@ func lockRemoteActivityRun(
 
 func wakeAndSyncRemoteActivityRun(
 	ctx context.Context,
-	tx *store.Tx,
+	tx *pg.Tx,
 	engineTx *enginedb.Queries,
 	runID uuid.UUID,
 ) error {

@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 // DefaultTestDBURL is the default database URL for integration tests.
@@ -219,8 +219,8 @@ func PgtypeNumericFromFloat64(f float64) pgtype.Numeric {
 // applyRepoMigrations applies the platform and engine migrations the way the
 // server does. ctx bounds only the wait for the migration lock.
 func applyRepoMigrations(ctx context.Context, databaseURL string) error {
-	if err := store.MigratePlatform(ctx, databaseURL); err != nil {
+	if err := pg.MigratePlatform(ctx, databaseURL); err != nil {
 		return err
 	}
-	return store.MigrateEngine(ctx, databaseURL)
+	return pg.MigrateEngine(ctx, databaseURL)
 }

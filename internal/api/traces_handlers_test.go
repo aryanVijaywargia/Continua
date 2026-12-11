@@ -14,14 +14,14 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func TestGetTraceEvents_MergesOrdersAndIncludesOrphans(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -94,7 +94,7 @@ func TestGetTraceEvents_MergesOrdersAndIncludesOrphans(t *testing.T) {
 func TestGetTraceEvents_CursorPaginationDoesNotDuplicate(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -188,7 +188,7 @@ func TestGetTraceEvents_CursorPaginationDoesNotDuplicate(t *testing.T) {
 func TestGetTraceEvents_PollDeliversLateTerminalStateChanges(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -235,7 +235,7 @@ func TestGetTraceEvents_PollDeliversLateTerminalStateChanges(t *testing.T) {
 func TestGetTraceEvents_PaginationHandlesMixedKnownAndUnknownEventTypes(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -343,7 +343,7 @@ func TestGetTraceEvents_PaginationHandlesMixedKnownAndUnknownEventTypes(t *testi
 func TestGetTraceEvents_EngineProjectedSemanticEventsUseExistingTimelineContract(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -427,7 +427,7 @@ func TestGetTraceEvents_EngineProjectedSemanticEventsUseExistingTimelineContract
 func TestGetTraceEvents_InvalidCursorReturns400(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -454,7 +454,7 @@ func TestGetTraceEvents_InvalidCursorReturns400(t *testing.T) {
 func TestGetTraceEvents_EmptyTimeline(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -484,7 +484,7 @@ func TestGetTraceEvents_EmptyTimeline(t *testing.T) {
 func TestGetTraceEvents_ProjectScopingReturns404(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -511,7 +511,7 @@ func TestGetTraceEvents_ProjectScopingReturns404(t *testing.T) {
 func TestGetTrace_ReturnsTraceDetailFields(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -558,7 +558,7 @@ func TestGetTrace_ReturnsTraceDetailFields(t *testing.T) {
 func TestGetTrace_JSONIsFlat(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -585,7 +585,7 @@ func TestGetTrace_JSONIsFlat(t *testing.T) {
 func TestListSpansByTrace_ReturnsLLMContextAndTruncationFields(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -656,7 +656,7 @@ func TestListSpansByTrace_ReturnsLLMContextAndTruncationFields(t *testing.T) {
 func TestSpanPayloads_ListOmitsThemAndPayloadEndpointReturnsThem(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -740,7 +740,7 @@ func TestSpanPayloads_ListOmitsThemAndPayloadEndpointReturnsThem(t *testing.T) {
 func TestListTraces_OmitsDetailFields(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -780,7 +780,7 @@ func TestListTraces_OmitsDetailFields(t *testing.T) {
 func TestListTracesAndGetTrace_IncludeSessionExternalID(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -830,7 +830,7 @@ func TestListTracesAndGetTrace_IncludeSessionExternalID(t *testing.T) {
 func TestListTraces_SortDirectionAndDefaultOrdering(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -882,7 +882,7 @@ func TestListTraces_SortDirectionAndDefaultOrdering(t *testing.T) {
 func TestListTraces_SearchOverridesSortParams(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -932,7 +932,7 @@ func TestListTraces_SearchOverridesSortParams(t *testing.T) {
 func TestListTraces_InvalidEngineFiltersReturn400(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
@@ -955,7 +955,7 @@ func TestListTraces_InvalidEngineFiltersReturn400(t *testing.T) {
 func TestListTraces_FilterByContinuedAsNewRunStatus(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -1026,7 +1026,7 @@ func TestListTraces_FilterByContinuedAsNewRunStatus(t *testing.T) {
 func TestGetTrace_ProjectScopingReturns404(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -1051,7 +1051,7 @@ func TestGetTrace_ProjectScopingReturns404(t *testing.T) {
 func TestListTraces_SelectedProjectReturnsOnlyThatProject(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	router := newProjectRouter(NewServer(s, nil), s)
 	q := s.Queries()
 
@@ -1086,7 +1086,7 @@ func TestListTraces_SelectedProjectReturnsOnlyThatProject(t *testing.T) {
 func TestGetTrace_ProjectIDQueryParamSelectsDetailProject(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	router := newProjectRouter(NewServer(s, nil), s)
 	q := s.Queries()
 
@@ -1118,7 +1118,7 @@ func TestGetTrace_ProjectIDQueryParamSelectsDetailProject(t *testing.T) {
 func TestListSpansByTrace_ProjectScopingReturns404(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 

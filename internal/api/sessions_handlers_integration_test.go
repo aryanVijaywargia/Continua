@@ -13,14 +13,14 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func TestListSessions_FiltersAndSortsByTraceCount(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -54,7 +54,7 @@ func TestListSessions_FiltersAndSortsByTraceCount(t *testing.T) {
 func TestListSessions_SearchOverridesSortAndKeepsFilteredTotal(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -85,7 +85,7 @@ func TestListSessions_SearchOverridesSortAndKeepsFilteredTotal(t *testing.T) {
 func TestGetSession_ProjectScopingReturns404(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -113,7 +113,7 @@ func TestGetSession_ProjectScopingReturns404(t *testing.T) {
 func TestListSessions_SelectedProjectReturnsOnlyThatProject(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	router := newProjectRouter(NewServer(s, nil), s)
 	q := s.Queries()
 
@@ -136,7 +136,7 @@ func TestListSessions_SelectedProjectReturnsOnlyThatProject(t *testing.T) {
 
 func TestGetSessionNarrative_MissingSessionReturns404(t *testing.T) {
 	pool := testutil.TestDB(t)
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 
 	rec := invokeGetSessionNarrative(t, server, uuid.New(), uuid.New())
@@ -150,7 +150,7 @@ func TestGetSessionNarrative_MissingSessionReturns404(t *testing.T) {
 func TestGetSessionNarrative_ProjectScopingReturns404(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -178,7 +178,7 @@ func TestGetSessionNarrative_ProjectScopingReturns404(t *testing.T) {
 func TestGetSessionNarrative_ZeroTraceSessionReturnsEmptyNarrative(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -246,7 +246,7 @@ func invokeGetSessionNarrative(t *testing.T, server *Server, projectID, sessionI
 func createSessionRecord(
 	t *testing.T,
 	ctx context.Context,
-	s *store.Store,
+	s *pg.Store,
 	projectID uuid.UUID,
 	externalID string,
 	name string,

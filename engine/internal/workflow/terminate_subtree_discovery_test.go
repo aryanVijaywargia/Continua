@@ -20,6 +20,7 @@ import (
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
 	platformstore "github.com/continua-ai/continua/internal/store"
+	platformpg "github.com/continua-ai/continua/internal/store/pg"
 )
 
 // TerminateRun terminates a run and its active subtree. A grandchild's activation holds
@@ -110,12 +111,12 @@ func TestTerminateRunTerminatesRunsAddedWhileItWaits(t *testing.T) {
 // TerminateRun, over the engine test database.
 func newEngineControlAPI(t *testing.T, pool *pgxpool.Pool) http.Handler {
 	t.Helper()
-	platform := platformstore.New(pool)
+	platform := platformpg.New(pool)
 	var handler http.Handler
 	app := fx.New(
 		fx.NopLogger,
-		fx.Supply(platform, (*ingest.Service)(nil), enginecontrol.NewService(platform),
-			&config.Config{}),
+		fx.Supply(platform, fx.Annotate(platform, fx.As(new(platformstore.Store))), (*ingest.Service)(nil),
+			enginecontrol.NewService(platform), &config.Config{}),
 		api.Module,
 		fx.Populate(&handler),
 	)

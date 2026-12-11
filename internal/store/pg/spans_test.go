@@ -1,4 +1,4 @@
-package store_test
+package pg_test
 
 import (
 	"context"
@@ -6,12 +6,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -30,7 +30,7 @@ func TestUpsertSpan_EndTimeArriveBeforeStartTime(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -78,7 +78,7 @@ func TestUpsertSpan_StartTimeArriveBeforeEndTime(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -125,7 +125,7 @@ func TestUpsertSpan_EarlierStartTimeReplacesLater(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -173,7 +173,7 @@ func TestUpsertSpan_LaterEndTimeReplacesEarlier(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -220,7 +220,7 @@ func TestUpsertSpan_NullTimestampDoesNotOverwrite(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -262,7 +262,7 @@ func TestUpsertSpan_NullTimestampDoesNotOverwrite(t *testing.T) {
 func TestUpsertSpan_DurationRecomputedWhenEarlierStartArrives(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -313,7 +313,7 @@ func TestUpsertSpan_DurationRecomputedWhenEarlierStartArrives(t *testing.T) {
 func TestSpanReadsAndWrites_ConvertEveryColumn(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -349,7 +349,7 @@ func TestSpanReadsAndWrites_ConvertEveryColumn(t *testing.T) {
 		Sequence:               testutil.Int32Ptr(3),
 		Depth:                  testutil.Int32Ptr(1),
 	}
-	tx, err := s.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.Begin(ctx)
 	require.NoError(t, err)
 	require.NoError(t, tx.UpsertSpan(ctx, &record))
 	require.NoError(t, tx.UpsertSpan(ctx, &record))

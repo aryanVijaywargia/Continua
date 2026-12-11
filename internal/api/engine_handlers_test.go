@@ -32,6 +32,7 @@ import (
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -1005,7 +1006,7 @@ func TestTerminateEngineRun_LocksSubtreeTracesInIngestOrder(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	writer, err := platformStore.BeginTx(ctx, pgx.TxOptions{})
+	writer, err := platformStore.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = writer.Rollback(ctx) }()
 	var writerPID int32
@@ -1238,7 +1239,7 @@ func TestStartEngineRun_RouterIgnoresThePreviewHeader(t *testing.T) {
 
 func TestTerminateEngineRun_RouterAcceptsHeaderless(t *testing.T) {
 	ctx := context.Background()
-	platformStore := store.New(testutil.TestDB(t))
+	platformStore := pg.New(testutil.TestDB(t))
 	engineQueries := enginedb.New(platformStore.Pool())
 
 	projectName := "engine-terminate-" + uuid.NewString()[:8]
@@ -1572,7 +1573,7 @@ func TestEngineRunTerminateQuarantinedRun(t *testing.T) {
 
 func TestSuspendResumeEngineRun_RouterAcceptsHeaderless(t *testing.T) {
 	ctx := context.Background()
-	platformStore := store.New(testutil.TestDB(t))
+	platformStore := pg.New(testutil.TestDB(t))
 	engineQueries := enginedb.New(platformStore.Pool())
 
 	projectName := "engine-suspend-" + uuid.NewString()[:8]
@@ -3248,12 +3249,12 @@ func TestGetTrace_LiveFallbackFailureReturns500(t *testing.T) {
 	assert.Equal(t, "Failed to read engine summary", resp.Message)
 }
 
-func setupEngineHandlerTest(t *testing.T) (context.Context, *store.Store, *enginedb.Queries, *Server, uuid.UUID) {
+func setupEngineHandlerTest(t *testing.T) (context.Context, *pg.Store, *enginedb.Queries, *Server, uuid.UUID) {
 	t.Helper()
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	platformStore := store.New(pool)
+	platformStore := pg.New(pool)
 	server := NewServer(platformStore, nil)
 	server.engineControl = newEngineControlService(platformStore)
 	server.engineSharedControl = enginecontrol.NewService(platformStore)
@@ -3369,7 +3370,7 @@ type engineProjectRowCounts struct {
 	runs      int
 }
 
-func countEngineRowsForProject(ctx context.Context, t *testing.T, platformStore *store.Store, projectID uuid.UUID) engineProjectRowCounts {
+func countEngineRowsForProject(ctx context.Context, t *testing.T, platformStore *pg.Store, projectID uuid.UUID) engineProjectRowCounts {
 	t.Helper()
 
 	var counts engineProjectRowCounts
@@ -3616,7 +3617,7 @@ func appendEngineHistoryEvent(
 func seedEngineChildRun(
 	t *testing.T,
 	ctx context.Context,
-	platformStore *store.Store,
+	platformStore *pg.Store,
 	engineQueries *enginedb.Queries,
 	parentInstance enginedb.EngineInstance,
 	parentRun enginedb.EngineRun,
@@ -3691,7 +3692,7 @@ func seedEngineChildRun(
 func createEngineProjectedTraceShell(
 	t *testing.T,
 	ctx context.Context,
-	platformStore *store.Store,
+	platformStore *pg.Store,
 	instance enginedb.EngineInstance,
 	run enginedb.EngineRun,
 	latestHistoryID int64,
@@ -3764,7 +3765,7 @@ func assertTerminatedRunState(
 func setEngineRunWaiting(
 	t *testing.T,
 	ctx context.Context,
-	platformStore *store.Store,
+	platformStore *pg.Store,
 	runID uuid.UUID,
 	customStatus map[string]any,
 ) {
@@ -3798,7 +3799,7 @@ type projectedEngineSummaryUpdate struct {
 func setProjectedEngineSummary(
 	t *testing.T,
 	ctx context.Context,
-	platformStore *store.Store,
+	platformStore *pg.Store,
 	traceID uuid.UUID,
 	update projectedEngineSummaryUpdate,
 ) {
@@ -3821,7 +3822,7 @@ func setProjectedEngineSummary(
 func markEngineRunCompleted(
 	t *testing.T,
 	ctx context.Context,
-	platformStore *store.Store,
+	platformStore *pg.Store,
 	runID uuid.UUID,
 	traceID uuid.UUID,
 ) {
@@ -3869,7 +3870,7 @@ func markEngineRunCompleted(
 func markEngineRunCompletedEngineOnly(
 	t *testing.T,
 	ctx context.Context,
-	platformStore *store.Store,
+	platformStore *pg.Store,
 	runID uuid.UUID,
 ) {
 	t.Helper()
@@ -3950,7 +3951,7 @@ func createPendingWorkForRun(
 func setEngineProjectionCheckpoint(
 	t *testing.T,
 	ctx context.Context,
-	platformStore *store.Store,
+	platformStore *pg.Store,
 	traceID uuid.UUID,
 	projectionState string,
 	latestHistoryID int64,
@@ -3974,7 +3975,7 @@ func setEngineProjectionCheckpoint(
 func setEngineProjectionCheckpointAt(
 	t *testing.T,
 	ctx context.Context,
-	platformStore *store.Store,
+	platformStore *pg.Store,
 	traceID uuid.UUID,
 	projectionState string,
 	latestHistoryID int64,
@@ -3995,7 +3996,7 @@ func setEngineProjectionCheckpointAt(
 	require.NoError(t, err)
 }
 
-func setTraceProjectionState(ctx context.Context, t *testing.T, platformStore *store.Store, traceID uuid.UUID, projectionState string) {
+func setTraceProjectionState(ctx context.Context, t *testing.T, platformStore *pg.Store, traceID uuid.UUID, projectionState string) {
 	t.Helper()
 
 	_, err := platformStore.Pool().Exec(ctx, `

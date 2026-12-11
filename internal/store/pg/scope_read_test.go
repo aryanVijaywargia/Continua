@@ -1,4 +1,4 @@
-package store_test
+package pg_test
 
 import (
 	"context"
@@ -11,13 +11,14 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func TestScopedReadsEnforceProjectScope(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectAID := testutil.CreateTestProject(t, ctx, q)
@@ -46,7 +47,7 @@ func TestScopedReadsEnforceProjectScope(t *testing.T) {
 	assert.Equal(t, traceA.ID, trace.ID)
 
 	_, err = s.GetTrace(ctx, store.BoundScope(projectAID), traceB.ID)
-	assert.True(t, store.IsNotFound(err))
+	assert.ErrorIs(t, err, store.ErrNotFound)
 
 	trace, err = s.GetTrace(ctx, store.BoundScope(projectBID), traceB.ID)
 	require.NoError(t, err)
@@ -57,7 +58,7 @@ func TestScopedReadsEnforceProjectScope(t *testing.T) {
 	assert.Equal(t, sessionA.ID, session.ID)
 
 	_, err = s.GetSessionWithTraceCount(ctx, store.BoundScope(projectAID), sessionB.ID)
-	assert.True(t, store.IsNotFound(err))
+	assert.ErrorIs(t, err, store.ErrNotFound)
 
 	session, err = s.GetSessionWithTraceCount(ctx, store.BoundScope(projectBID), sessionB.ID)
 	require.NoError(t, err)
@@ -95,7 +96,7 @@ func TestScopedReadsEnforceProjectScope(t *testing.T) {
 func TestListReadsEnforceProjectScope(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectAID := testutil.CreateTestProject(t, ctx, q)
@@ -168,7 +169,7 @@ func TestListReadsEnforceProjectScope(t *testing.T) {
 func TestFilteredListReadsEnforceProjectScope(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectAID := testutil.CreateTestProject(t, ctx, q)

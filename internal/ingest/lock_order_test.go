@@ -7,14 +7,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -26,7 +25,7 @@ import (
 func TestProcessBatch_OppositeOrderBatchesDoNotDeadlock(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	processor := ingest.NewProcessor(s)
 
 	span := func(traceID string) ingest.SpanInput {
@@ -156,7 +155,7 @@ func TestProcessBatch_ManyConcurrentBatchesDoNotDeadlock(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	// Each waiting batch holds a connection, more than the default pool size allows.
-	s := store.New(newTestPool(t, pool, batches+1))
+	s := pg.New(newTestPool(t, pool, batches+1))
 	processor := ingest.NewProcessor(s)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
 	p := "many-" + uuid.NewString()[:8] + "-"
@@ -215,7 +214,7 @@ func TestProcessBatch_ManyConcurrentBatchesDoNotDeadlock(t *testing.T) {
 func TestServiceIngest_RetriesAfterLosingADeadlock(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	service := ingest.NewService(s, ingest.NewProcessor(s))
 
 	for _, sqlState := range []string{"40P01", "40001"} {
@@ -243,7 +242,7 @@ func TestServiceIngest_CommitsOnceWhicheverSideLosesADeadlock(t *testing.T) {
 	defer cancel()
 	// One connection, so the backend pid read below is the one Ingest runs on.
 	ingestPool := newTestPool(t, pool, 1)
-	s := store.New(ingestPool)
+	s := pg.New(ingestPool)
 	processor := ingest.NewProcessor(s)
 	service := ingest.NewService(s, processor)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
@@ -337,7 +336,7 @@ func newTestPool(t *testing.T, pool *pgxpool.Pool, maxConns int32) *pgxpool.Pool
 // transaction's backend pid is known, so the caller can watch that backend for a lock wait.
 func startBatch(
 	ctx context.Context,
-	s *store.Store,
+	s *pg.Store,
 	processor *ingest.Processor,
 	projectID uuid.UUID,
 	req *ingest.IngestRequest,
@@ -358,13 +357,13 @@ func startBatch(
 // the backend pid before any batch write runs.
 func runBatch(
 	ctx context.Context,
-	s *store.Store,
+	s *pg.Store,
 	processor *ingest.Processor,
 	projectID uuid.UUID,
 	req *ingest.IngestRequest,
 	pids chan<- int32,
 ) (int32, error) {
-	tx, err := s.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -404,7 +403,7 @@ func waitForLockWait(t *testing.T, pool *pgxpool.Pool, pid int32) {
 func TestProcessBatch_LaterCommitSortsAfterPolledRows(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
 	processor := ingest.NewProcessor(s)
 	traceID := "trace-" + uuid.NewString()[:8]
@@ -417,7 +416,7 @@ func TestProcessBatch_LaterCommitSortsAfterPolledRows(t *testing.T) {
 		}
 	}
 
-	txA, err := s.BeginTx(ctx, pgx.TxOptions{})
+	txA, err := s.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = txA.Rollback(ctx) }()
 	_, err = txA.Tx().Exec(ctx, "SELECT 1")

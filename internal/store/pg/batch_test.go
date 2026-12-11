@@ -1,4 +1,4 @@
-package store_test
+package pg_test
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -19,7 +19,7 @@ import (
 func TestBatch_ClaimBatch(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	q := store.New(pool).Queries()
+	q := pg.New(pool).Queries()
 	projectID := testutil.CreateTestProject(t, ctx, q)
 	otherProjectID := testutil.CreateTestProject(t, ctx, q)
 	batchKey := "batch-" + uuid.NewString()[:8]
@@ -45,7 +45,7 @@ func TestBatch_ClaimBatch(t *testing.T) {
 func TestBatch_ClaimBatchConcurrentDuplicate(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	q := store.New(pool).Queries()
+	q := pg.New(pool).Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
 	batchKey := "batch-race-" + uuid.NewString()[:8]
@@ -95,7 +95,7 @@ func TestDataModel_TracesDualIDSystem(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -128,7 +128,7 @@ func TestDataModel_UniqueConstraintProjectTraceID(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -160,7 +160,7 @@ func TestDataModel_SpanParentSpanIDIsText(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)

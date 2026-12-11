@@ -25,7 +25,7 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
@@ -34,7 +34,7 @@ import (
 // Those exports must fail visibly with a google.rpc.Status in the request's encoding,
 // never as a 200 SPA page.
 func TestOTLPUnsupportedSignalsAreRejected(t *testing.T) {
-	s := store.New(testutil.TestDB(t))
+	s := pg.New(testutil.TestDB(t))
 	encodings := []struct {
 		contentType string
 		unmarshal   func([]byte, proto.Message) error

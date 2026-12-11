@@ -1,4 +1,4 @@
-package store
+package pg
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
+	"github.com/continua-ai/continua/internal/store"
 )
 
 // CreateSpanTx creates a new span within a transaction.
@@ -18,23 +19,23 @@ func (t *Tx) CreateSpan(ctx context.Context, params *platform.CreateSpanParams) 
 
 // ListSpanSummariesByTrace returns all spans for a trace within the supplied
 // scope, without their payload columns.
-func (s *Store) ListSpanSummariesByTrace(ctx context.Context, scope Scope, traceUUID uuid.UUID) ([]SpanSummary, error) {
+func (s *Store) ListSpanSummariesByTrace(ctx context.Context, scope store.Scope, traceUUID uuid.UUID) ([]store.SpanSummary, error) {
 	rows, err := s.q.ListSpanSummariesByTrace(ctx, platform.ListSpanSummariesByTraceParams{
 		TraceID:         traceUUID,
-		ProjectFilterID: scope.nullableProjectFilter(),
+		ProjectFilterID: projectFilter(scope),
 	})
 	if err != nil {
 		return nil, err
 	}
-	spans := make([]SpanSummary, len(rows))
+	spans := make([]store.SpanSummary, len(rows))
 	for i := range rows {
 		spans[i] = spanSummaryFromRow(&rows[i])
 	}
 	return spans, nil
 }
 
-func spanSummaryFromRow(row *platform.ListSpanSummariesByTraceRow) SpanSummary {
-	return SpanSummary{
+func spanSummaryFromRow(row *platform.ListSpanSummariesByTraceRow) store.SpanSummary {
+	return store.SpanSummary{
 		ID:                      row.ID,
 		TraceID:                 row.TraceID,
 		SpanID:                  row.SpanID,
@@ -65,23 +66,23 @@ func spanSummaryFromRow(row *platform.ListSpanSummariesByTraceRow) SpanSummary {
 }
 
 // GetSpanPayload returns the input, output, and metadata of one span of a trace.
-func (s *Store) GetSpanPayload(ctx context.Context, scope Scope, traceUUID, spanUUID uuid.UUID) (SpanPayload, error) {
+func (s *Store) GetSpanPayload(ctx context.Context, scope store.Scope, traceUUID, spanUUID uuid.UUID) (store.SpanPayload, error) {
 	payload, err := s.q.GetSpanPayload(ctx, platform.GetSpanPayloadParams{
 		ID:              spanUUID,
 		TraceID:         traceUUID,
-		ProjectFilterID: scope.nullableProjectFilter(),
+		ProjectFilterID: projectFilter(scope),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return SpanPayload{}, ErrNotFound
+		return store.SpanPayload{}, store.ErrNotFound
 	}
 	if err != nil {
-		return SpanPayload{}, err
+		return store.SpanPayload{}, err
 	}
-	return SpanPayload{Input: payload.Input, Output: payload.Output, Metadata: payload.Metadata}, nil
+	return store.SpanPayload{Input: payload.Input, Output: payload.Output, Metadata: payload.Metadata}, nil
 }
 
 // UpsertSpan inserts a span or merges params into the stored one within a transaction.
-func (t *Tx) UpsertSpan(ctx context.Context, params *UpsertSpanParams) error {
+func (t *Tx) UpsertSpan(ctx context.Context, params *store.UpsertSpanParams) error {
 	totalCost, err := pgNumericOrNull(params.TotalCost)
 	if err != nil {
 		return fmt.Errorf("span total_cost: %w", err)

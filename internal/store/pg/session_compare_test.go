@@ -1,4 +1,4 @@
-package store_test
+package pg_test
 
 import (
 	"context"
@@ -17,13 +17,14 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func TestBuildSessionComparison_ZeroSpanAndSemanticEventTraces(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -33,7 +34,7 @@ func TestBuildSessionComparison_ZeroSpanAndSemanticEventTraces(t *testing.T) {
 	baseline := createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-baseline", "Baseline", "completed", base, timePtr(base.Add(time.Minute)), nil, 10, 5, 0.01, 0)
 	candidate := createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-candidate", "Candidate", "completed", base.Add(2*time.Minute), timePtr(base.Add(4*time.Minute)), nil, 12, 6, 0.02, 0)
 
-	comparison, err := s.BuildSessionComparison(ctx, projectID, session.ID, baseline.ID, candidate.ID)
+	comparison, err := store.BuildSessionComparison(ctx, s, projectID, session.ID, baseline.ID, candidate.ID)
 	require.NoError(t, err)
 
 	assert.Equal(t, 0, comparison.Summary.TotalSpansBaseline)
@@ -50,7 +51,7 @@ func TestBuildSessionComparison_ZeroSpanAndSemanticEventTraces(t *testing.T) {
 func TestBuildSessionComparison_MatchesExactSpanIDsAndComputesChangedFields(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -63,7 +64,7 @@ func TestBuildSessionComparison_MatchesExactSpanIDsAndComputesChangedFields(t *t
 	createCompareSpan(ctx, t, q, projectID, baseline.ID, "root", nil, "Plan", "agent", base, timePtr(base.Add(20*time.Second)), int32Ptr(1), 10, 5, 0.01)
 	createCompareSpan(ctx, t, q, projectID, candidate.ID, "root", nil, "Plan", "agent", base.Add(3*time.Minute), timePtr(base.Add(3*time.Minute+30*time.Second)), int32Ptr(1), 12, 8, 0.02)
 
-	comparison, err := s.BuildSessionComparison(ctx, projectID, session.ID, baseline.ID, candidate.ID)
+	comparison, err := store.BuildSessionComparison(ctx, s, projectID, session.ID, baseline.ID, candidate.ID)
 	require.NoError(t, err)
 	require.Len(t, comparison.SpanDiffs, 1)
 
@@ -83,7 +84,7 @@ func TestBuildSessionComparison_MatchesExactSpanIDsAndComputesChangedFields(t *t
 func TestBuildSessionComparison_HeuristicMatchesRepeatedSiblingsByOrdinal(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -103,7 +104,7 @@ func TestBuildSessionComparison_HeuristicMatchesRepeatedSiblingsByOrdinal(t *tes
 	createCompareSpan(ctx, t, q, projectID, candidate.ID, "candidate-ambiguous-a", strPtr("root-shared"), "Lookup", "tool", base.Add(2*time.Minute+21*time.Second), timePtr(base.Add(2*time.Minute+30*time.Second)), int32Ptr(3), 0, 0, 0)
 	createCompareSpan(ctx, t, q, projectID, candidate.ID, "candidate-ambiguous-b", strPtr("root-shared"), "Lookup", "tool", base.Add(2*time.Minute+31*time.Second), timePtr(base.Add(2*time.Minute+40*time.Second)), int32Ptr(4), 0, 0, 0)
 
-	comparison, err := s.BuildSessionComparison(ctx, projectID, session.ID, baseline.ID, candidate.ID)
+	comparison, err := store.BuildSessionComparison(ctx, s, projectID, session.ID, baseline.ID, candidate.ID)
 	require.NoError(t, err)
 	require.Len(t, comparison.SpanDiffs, 4)
 
@@ -128,7 +129,7 @@ func TestBuildSessionComparison_HeuristicMatchesRepeatedSiblingsByOrdinal(t *tes
 func TestBuildSessionComparison_DoesNotHeuristicallyMatchAcrossUnmatchedParentBranches(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -147,7 +148,7 @@ func TestBuildSessionComparison_DoesNotHeuristicallyMatchAcrossUnmatchedParentBr
 	createCompareSpan(ctx, t, q, projectID, baseline.ID, "baseline-grandchild", strPtr("baseline-branch"), "Lookup", "tool", base.Add(21*time.Second), timePtr(base.Add(30*time.Second)), int32Ptr(3), 0, 0, 0)
 	createCompareSpan(ctx, t, q, projectID, candidate.ID, "candidate-grandchild", strPtr("candidate-branch"), "Lookup", "tool", base.Add(2*time.Minute+21*time.Second), timePtr(base.Add(2*time.Minute+30*time.Second)), int32Ptr(3), 0, 0, 0)
 
-	comparison, err := s.BuildSessionComparison(ctx, projectID, session.ID, baseline.ID, candidate.ID)
+	comparison, err := store.BuildSessionComparison(ctx, s, projectID, session.ID, baseline.ID, candidate.ID)
 	require.NoError(t, err)
 	require.Len(t, comparison.SpanDiffs, 5)
 
@@ -173,7 +174,7 @@ func TestBuildSessionComparison_DoesNotHeuristicallyMatchAcrossUnmatchedParentBr
 func TestBuildSessionComparison_DecisionPairingLeavesChangedAndInvalidQuestionsUnpaired(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -197,7 +198,7 @@ func TestBuildSessionComparison_DecisionPairingLeavesChangedAndInvalidQuestionsU
 	createCompareEvent(ctx, t, pool, q, projectID, candidate.ID, "decision", base.Add(2*time.Minute+4*time.Second), int32Ptr(4), "candidate duplicate one", map[string]any{"question": "duplicate"})
 	createCompareEvent(ctx, t, pool, q, projectID, candidate.ID, "decision", base.Add(2*time.Minute+5*time.Second), int32Ptr(5), "candidate duplicate two", map[string]any{"question": "duplicate"})
 
-	comparison, err := s.BuildSessionComparison(ctx, projectID, session.ID, baseline.ID, candidate.ID)
+	comparison, err := store.BuildSessionComparison(ctx, s, projectID, session.ID, baseline.ID, candidate.ID)
 	require.NoError(t, err)
 	require.Len(t, comparison.SpanDiffs, 1)
 
@@ -221,7 +222,7 @@ func TestBuildSessionComparison_DecisionPairingLeavesChangedAndInvalidQuestionsU
 func TestBuildSessionComparison_EffectPairingLeavesDuplicateAndMissingIDsUnpaired(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -242,7 +243,7 @@ func TestBuildSessionComparison_EffectPairingLeavesDuplicateAndMissingIDsUnpaire
 	createCompareEvent(ctx, t, pool, q, projectID, candidate.ID, "effect", base.Add(2*time.Minute+3*time.Second), int32Ptr(3), "candidate duplicate effect one", map[string]any{"effect_id": "effect-dup"})
 	createCompareEvent(ctx, t, pool, q, projectID, candidate.ID, "effect", base.Add(2*time.Minute+4*time.Second), int32Ptr(4), "candidate duplicate effect two", map[string]any{"effect_id": "effect-dup"})
 
-	comparison, err := s.BuildSessionComparison(ctx, projectID, session.ID, baseline.ID, candidate.ID)
+	comparison, err := store.BuildSessionComparison(ctx, s, projectID, session.ID, baseline.ID, candidate.ID)
 	require.NoError(t, err)
 
 	groups := comparison.SpanDiffs[0].SemanticGroups
@@ -260,7 +261,7 @@ func TestBuildSessionComparison_EffectPairingLeavesDuplicateAndMissingIDsUnpaire
 func TestBuildSessionComparison_WaitPairingLeavesDuplicateAndMissingIDsUnpaired(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -281,7 +282,7 @@ func TestBuildSessionComparison_WaitPairingLeavesDuplicateAndMissingIDsUnpaired(
 	createCompareEvent(ctx, t, pool, q, projectID, candidate.ID, "wait", base.Add(2*time.Minute+3*time.Second), int32Ptr(3), "candidate duplicate wait one", map[string]any{"wait_id": "wait-dup"})
 	createCompareEvent(ctx, t, pool, q, projectID, candidate.ID, "wait", base.Add(2*time.Minute+4*time.Second), int32Ptr(4), "candidate duplicate wait two", map[string]any{"wait_id": "wait-dup"})
 
-	comparison, err := s.BuildSessionComparison(ctx, projectID, session.ID, baseline.ID, candidate.ID)
+	comparison, err := store.BuildSessionComparison(ctx, s, projectID, session.ID, baseline.ID, candidate.ID)
 	require.NoError(t, err)
 
 	groups := comparison.SpanDiffs[0].SemanticGroups
@@ -299,7 +300,7 @@ func TestBuildSessionComparison_WaitPairingLeavesDuplicateAndMissingIDsUnpaired(
 func TestBuildSessionComparison_EffectAndWaitPairingRequireExactVerbatimIDs(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -317,7 +318,7 @@ func TestBuildSessionComparison_EffectAndWaitPairingRequireExactVerbatimIDs(t *t
 	createCompareEvent(ctx, t, pool, q, projectID, baseline.ID, "wait", base.Add(2*time.Second), int32Ptr(2), "baseline exact wait", map[string]any{"wait_id": "wait-1", "resolution": "pending"})
 	createCompareEvent(ctx, t, pool, q, projectID, candidate.ID, "wait", base.Add(2*time.Minute+2*time.Second), int32Ptr(2), "candidate padded wait", map[string]any{"wait_id": " wait-1 ", "resolution": "pending"})
 
-	comparison, err := s.BuildSessionComparison(ctx, projectID, session.ID, baseline.ID, candidate.ID)
+	comparison, err := store.BuildSessionComparison(ctx, s, projectID, session.ID, baseline.ID, candidate.ID)
 	require.NoError(t, err)
 
 	groups := comparison.SpanDiffs[0].SemanticGroups
@@ -330,7 +331,7 @@ func TestBuildSessionComparison_EffectAndWaitPairingRequireExactVerbatimIDs(t *t
 func TestBuildSessionComparison_PairsDecisionsEffectsAndWaits(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -356,7 +357,7 @@ func TestBuildSessionComparison_PairsDecisionsEffectsAndWaits(t *testing.T) {
 	createCompareEvent(ctx, t, pool, q, projectID, baseline.ID, "wait", base.Add(6*time.Second), int32Ptr(6), "wait baseline", map[string]any{"wait_id": "wait-1", "wait_kind": "poll", "resolution": "timeout"})
 	createCompareEvent(ctx, t, pool, q, projectID, candidate.ID, "wait", base.Add(2*time.Minute+6*time.Second), int32Ptr(5), "wait candidate", map[string]any{"wait_id": "wait-1", "wait_kind": "poll", "resolution": "completed"})
 
-	comparison, err := s.BuildSessionComparison(ctx, projectID, session.ID, baseline.ID, candidate.ID)
+	comparison, err := store.BuildSessionComparison(ctx, s, projectID, session.ID, baseline.ID, candidate.ID)
 	require.NoError(t, err)
 	require.Len(t, comparison.SpanDiffs, 1)
 	require.Len(t, comparison.SpanDiffs[0].SemanticGroups, 7)
@@ -390,7 +391,7 @@ func TestBuildSessionComparison_PairsDecisionsEffectsAndWaits(t *testing.T) {
 func TestBuildSessionComparison_AppendsCandidateOnlyRootBranchesAfterBaselineTree(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -406,7 +407,7 @@ func TestBuildSessionComparison_AppendsCandidateOnlyRootBranchesAfterBaselineTre
 	createCompareSpan(ctx, t, q, projectID, candidate.ID, "candidate-root", nil, "Candidate Root", "tool", base.Add(2*time.Minute+11*time.Second), timePtr(base.Add(2*time.Minute+20*time.Second)), int32Ptr(2), 0, 0, 0)
 	createCompareSpan(ctx, t, q, projectID, candidate.ID, "candidate-child", strPtr("candidate-root"), "Candidate Child", "tool", base.Add(2*time.Minute+21*time.Second), timePtr(base.Add(2*time.Minute+30*time.Second)), int32Ptr(3), 0, 0, 0)
 
-	comparison, err := s.BuildSessionComparison(ctx, projectID, session.ID, baseline.ID, candidate.ID)
+	comparison, err := store.BuildSessionComparison(ctx, s, projectID, session.ID, baseline.ID, candidate.ID)
 	require.NoError(t, err)
 	require.Len(t, comparison.SpanDiffs, 4)
 
@@ -512,7 +513,7 @@ func TestBuildSessionComparison_GoldenSnapshots(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := testutil.TestDB(t)
 			ctx := context.Background()
-			s := store.New(pool)
+			s := pg.New(pool)
 			q := s.Queries()
 
 			projectID := testutil.CreateTestProject(t, ctx, q)
@@ -533,7 +534,7 @@ func TestBuildSessionComparison_GoldenSnapshots(t *testing.T) {
 				base:             base,
 			})
 
-			comparison, err := s.BuildSessionComparison(ctx, projectID, session.ID, baseline.ID, candidate.ID)
+			comparison, err := store.BuildSessionComparison(ctx, s, projectID, session.ID, baseline.ID, candidate.ID)
 			require.NoError(t, err)
 			assertCompareGoldenSnapshot(t, tc.name, comparison)
 		})
