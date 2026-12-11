@@ -16,7 +16,7 @@ const PROJECT: Project = {
   created_at: '2026-05-01T00:00:00.000Z',
   updated_at: '2026-05-01T00:00:00.000Z',
 };
-// The server's key format: pk_ and 52 lowercase base32 characters.
+// A generated key: pk_ and 52 lowercase base32 characters.
 const VALID_KEY = `pk_${'k'.repeat(48)}w4xy`;
 
 function stubProjects(body: { authenticated_project_id?: string; projects: Project[] }) {
@@ -129,7 +129,7 @@ describe('SettingsPage', () => {
     );
   });
 
-  it('saves only a key in the server format, then clears it', async () => {
+  it('saves a seeded key with a format note, then a generated key, then clears it', async () => {
     const user = userEvent.setup();
     renderSettings();
 
@@ -139,28 +139,25 @@ describe('SettingsPage', () => {
     expect(within(access).getByText('No key saved in this browser.')).toBeInTheDocument();
     expect(save).toBeDisabled();
 
-    await user.type(input, 'pk_settings_key');
+    // The server accepts any key that a project stores, so an unusual format
+    // is saved and only noted.
+    await user.type(input, 'continua-demo-local');
     await user.click(save);
 
-    expect(within(access).getByRole('alert')).toHaveTextContent(
-      /not a full project API key/
+    expect(window.localStorage.getItem('continua_api_key')).toBe('continua-demo-local');
+    expect(within(access).getByText(/Saved in this browser/)).toHaveTextContent(
+      'Saved in this browser: …ocal'
     );
-    expect(input).toHaveAttribute('aria-invalid', 'true');
-    expect(input).toHaveAccessibleDescription(/not a full project API key/);
-    expect(window.localStorage.getItem('continua_api_key')).toBeNull();
+    expect(within(access).getByTestId('api-key-format-warning')).toHaveTextContent(
+      /not in the format that Continua generates/
+    );
 
     await user.clear(input);
-    await user.type(input, 'any string');
-    await user.click(save);
-    expect(within(access).getByRole('alert')).toHaveTextContent(/no spaces/);
-
-    await user.clear(input);
-    expect(within(access).queryByRole('alert')).toBeNull();
     await user.type(input, `  ${VALID_KEY} `);
     await user.click(save);
 
     expect(window.localStorage.getItem('continua_api_key')).toBe(VALID_KEY);
-    expect(within(access).queryByRole('alert')).toBeNull();
+    expect(within(access).queryByTestId('api-key-format-warning')).toBeNull();
     expect(within(access).getByText(/Saved in this browser/)).toHaveTextContent(
       'Saved in this browser: pk_…w4xy'
     );

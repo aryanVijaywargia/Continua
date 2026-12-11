@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   clearApiKey,
@@ -8,7 +8,7 @@ import {
 } from '../../api/client';
 import { useRuntimeAuth } from '../../auth/runtime';
 import { Btn } from '../../components/DebuggerKit';
-import { apiKeyFormatError, maskApiKey } from '../../utils/apiKey';
+import { apiKeyFormatWarning, maskApiKey } from '../../utils/apiKey';
 import { projectsQuery } from './projectsQuery';
 import { TextField } from './TextField';
 
@@ -27,17 +27,15 @@ export function AccessSection() {
   const savedKey = useSyncExternalStore(subscribeToApiKey, getApiKey);
   const { data } = useQuery(projectsQuery);
   const [draft, setDraft] = useState(savedKey ?? '');
-  const [error, setError] = useState<string | null>(null);
-  const errorId = useId();
 
   useEffect(() => {
     setDraft(savedKey ?? '');
-    setError(null);
   }, [savedKey]);
 
   const keyProject = data?.projects.find(
     (project) => project.id === data.authenticated_project_id
   );
+  const formatWarning = savedKey ? apiKeyFormatWarning(savedKey) : null;
 
   return (
     <div className="flex flex-col gap-3">
@@ -51,31 +49,34 @@ export function AccessSection() {
         </p>
       ) : null}
 
-      <p className="m-0 text-xs text-fg-2" aria-live="polite">
-        {savedKey ? (
-          <>
-            Saved in this browser:{' '}
-            <span className="font-mono text-fg">{maskApiKey(savedKey)}</span>
-            {keyProject ? ` (${keyProject.name})` : null}
-            {localMode ? '. Not used in local mode.' : null}
-          </>
-        ) : (
-          'No key saved in this browser.'
-        )}
-      </p>
+      <div aria-live="polite" className="flex flex-col gap-1 text-xs">
+        <p className="m-0 text-fg-2">
+          {savedKey ? (
+            <>
+              Saved in this browser:{' '}
+              <span className="font-mono text-fg">{maskApiKey(savedKey)}</span>
+              {keyProject ? ` (${keyProject.name})` : null}
+              {localMode ? '. Not used in local mode.' : null}
+            </>
+          ) : (
+            'No key saved in this browser.'
+          )}
+        </p>
+        {formatWarning ? (
+          <p data-testid="api-key-format-warning" className="m-0 text-warn">
+            {formatWarning}
+          </p>
+        ) : null}
+      </div>
 
       <form
-        noValidate
         className="flex flex-wrap items-end gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           const key = draft.trim();
-          const formatError = apiKeyFormatError(key);
-          if (formatError) {
-            setError(formatError);
-            return;
+          if (key) {
+            setApiKey(key);
           }
-          setApiKey(key);
         }}
       >
         <TextField
@@ -85,12 +86,7 @@ export function AccessSection() {
           spellCheck={false}
           placeholder="pk_..."
           value={draft}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            setError(null);
-          }}
+          onChange={(event) => setDraft(event.target.value)}
         />
         <Btn kind="secondary" type="submit" disabled={draft.trim() === ''}>
           Save key
@@ -99,12 +95,6 @@ export function AccessSection() {
           Clear key
         </Btn>
       </form>
-
-      {error ? (
-        <p id={errorId} role="alert" className="m-0 text-xs text-err">
-          {error}
-        </p>
-      ) : null}
     </div>
   );
 }

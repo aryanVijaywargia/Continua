@@ -606,6 +606,7 @@ describe('ProjectsSection', () => {
 
     expect(mutationRequests(fetchMock)).toEqual([]);
   });
+
   it('closes the new-key dialog on Escape and still keeps the key', async () => {
     const user = userEvent.setup();
     mockClipboard();
