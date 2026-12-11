@@ -39,6 +39,7 @@ func TestTryLock_HoldsTheLockUntilUnlock(t *testing.T) {
 	assert.False(t, tryOther(), "another session must not get the lock")
 
 	unlock()
+	unlock() // A second call does nothing: the connection is already back in the pool.
 
 	require.True(t, tryOther(), "unlock must free the lock")
 	var unlocked bool

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -93,12 +94,15 @@ func (s *Store) TryLock(ctx context.Context, key int64) (unlock func(), ok bool,
 		}
 		return nil, false, nil
 	}
+	var once sync.Once
 	return func() {
-		var unlocked bool
-		if err := conn.QueryRow(context.Background(), "SELECT pg_advisory_unlock($1)", key).Scan(&unlocked); err != nil {
-			slog.Warn("store_unlock_failed", "key", key, "err", err)
-		}
-		conn.Release()
+		once.Do(func() {
+			var unlocked bool
+			if err := conn.QueryRow(context.Background(), "SELECT pg_advisory_unlock($1)", key).Scan(&unlocked); err != nil {
+				slog.Warn("store_unlock_failed", "key", key, "err", err)
+			}
+			conn.Release()
+		})
 	}, true, nil
 }
 
