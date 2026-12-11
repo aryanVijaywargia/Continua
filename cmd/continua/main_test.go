@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -106,6 +107,30 @@ func TestNewServerApp_RejectsInvalidRetentionConfiguration(t *testing.T) {
 			app := newServerApp()
 			require.Error(t, app.Err())
 			assert.Contains(t, app.Err().Error(), tc.wantErr)
+		})
+	}
+}
+
+func TestServerURL(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		addr string
+		want string
+	}{
+		{addr: "0.0.0.0:8080", want: "http://localhost:8080"},
+		{addr: "[::]:8080", want: "http://localhost:8080"},
+		{addr: "127.0.0.1:8080", want: "http://127.0.0.1:8080"},
+		{addr: "[::1]:9000", want: "http://[::1]:9000"},
+		{addr: "192.168.1.5:80", want: "http://192.168.1.5:80"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.addr, func(t *testing.T) {
+			t.Parallel()
+			addr, err := net.ResolveTCPAddr("tcp", tc.addr)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, serverURL(addr))
 		})
 	}
 }
