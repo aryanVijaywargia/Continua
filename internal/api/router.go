@@ -11,9 +11,10 @@ import (
 )
 
 // NewRouter creates the main HTTP router with all handlers mounted. With
-// CONTINUA_AUTH_TOKEN set, every route but the health probe needs the bearer
-// token. Every OpenAPI route runs for the project that resolver picks. The SPA
-// is served at "/" for production builds.
+// CONTINUA_AUTH_TOKEN set, every API route but the health probe needs the
+// bearer token; API routes live under /api/ and /v1/. Every OpenAPI route runs
+// for the project that resolver picks. The SPA is served at "/" for
+// production builds, and its pages load without the token.
 func NewRouter(server *Server, resolver middleware.ProjectResolver) http.Handler {
 	r := chi.NewRouter()
 
