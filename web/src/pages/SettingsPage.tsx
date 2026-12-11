@@ -5,9 +5,10 @@ import { useTheme } from '../hooks/useTheme';
 import { useRuntimeAuth } from '../auth/runtime';
 import { PageHeader } from '../components/ui/PageHeader';
 import {
-  buildProjectPath,
+  buildProjectOnlySearch,
   getProjectIdFromSearchParams,
 } from '../utils/projectSearchParams';
+import { PROJECTION_REPAIR_ID } from './EngineProjectionRepair';
 
 const THEME_OPTIONS = [
   { id: 'light', label: 'Light' },
@@ -97,7 +98,11 @@ export function SettingsPage() {
         >
           <Link
             className="block rounded-[3px] border border-line-strong bg-panel px-3.5 py-2.5 hover:bg-hover"
-            to={buildProjectPath('/tools/engine-projections', projectId)}
+            to={{
+              pathname: '/tools/engine-health',
+              search: buildProjectOnlySearch(projectId),
+              hash: PROJECTION_REPAIR_ID,
+            }}
           >
             <span className="block font-medium text-fg">Engine projection repair</span>
             <span className="mt-0.5 block text-xs text-fg-2">

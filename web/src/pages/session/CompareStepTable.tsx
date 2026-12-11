@@ -9,6 +9,7 @@ import type {
 } from '../../api/client';
 import { HonestyNote, NotAvailableCard } from '../../components/DataState';
 import { Chip } from '../../components/DebuggerKit';
+import { SegmentedToggle } from '../../components/trace/SegmentedToggle';
 import { DateTime } from '../../components/ui/DateTime';
 import { StatusPill } from '../../components/ui/StatusPill';
 import {
@@ -89,22 +90,23 @@ export function CompareStepTable({
   return (
     <div>
       <div className="flex flex-wrap items-center gap-3 pb-3">
-        <div className="flex gap-0.5 rounded-md border border-[var(--c-border)] bg-[var(--c-surface-muted)] p-0.5">
-          <FilterButton active={filter === 'changed'} onClick={() => setFilter('changed')}>
-            Changed only · {changedRows.length}
-          </FilterButton>
-          <FilterButton active={filter === 'all'} onClick={() => setFilter('all')}>
-            Show all {rows.length}
-          </FilterButton>
-        </div>
-        <span className="text-[11.5px] text-[var(--c-text-muted)]">
+        <SegmentedToggle
+          label="Steps shown"
+          options={[
+            ['changed', `Changed only · ${changedRows.length}`],
+            ['all', `Show all ${rows.length}`],
+          ]}
+          value={filter}
+          onChange={setFilter}
+        />
+        <span className="text-[11.5px] text-fg-3">
           aligned by span ID
           {heuristicRows > 0 ? ` · ${heuristicRows} by name + kind` : ''} · {matchedRows} of{' '}
           {rows.length} matched
         </span>
       </div>
 
-      <div className="overflow-x-auto rounded-md border border-[var(--c-border)]">
+      <div className="overflow-x-auto rounded-[3px] border border-line">
         <table className="w-full min-w-[560px] border-separate border-spacing-0 text-[13px]">
           <colgroup>
             <col />
@@ -125,7 +127,7 @@ export function CompareStepTable({
               <tr>
                 <td
                   colSpan={4}
-                  className="px-4 py-4 text-center text-[12.5px] text-[var(--c-text-muted)]"
+                  className="px-4 py-4 text-center text-[12.5px] text-fg-3"
                 >
                   No step changed between these traces.
                 </td>
@@ -145,7 +147,7 @@ export function CompareStepTable({
                     <tr>
                       <td
                         colSpan={4}
-                        className="border-b border-[var(--c-border)] bg-[var(--c-accent-faint)] px-4 py-1.5 text-[11.5px] font-semibold text-[var(--c-accent-text)]"
+                        className="border-b border-line bg-accent-bg px-4 py-1.5 text-[11.5px] font-semibold text-accent"
                       >
                         Candidate-only branches
                       </td>
@@ -163,7 +165,7 @@ export function CompareStepTable({
                     <tr>
                       <td
                         colSpan={4}
-                        className="border-b border-[var(--c-border)] bg-[var(--c-surface-muted)] px-4 py-3"
+                        className="border-b border-line bg-code px-4 py-3"
                       >
                         <StepDetails
                           comparison={comparison}
@@ -182,10 +184,10 @@ export function CompareStepTable({
       </div>
 
       {filter === 'changed' && unchangedRows.length > 0 ? (
-        <p className="mt-3 text-[12.5px] text-[var(--c-text-secondary)]">
+        <p className="mt-3 text-[12.5px] text-fg-2">
           {unchangedRows.length} {unchangedRows.length === 1 ? 'step' : 'steps'} unchanged — same
           status, timing, and usage —{' '}
-          <span className="font-mono text-[var(--c-text-primary)]">
+          <span className="font-mono text-fg">
             {unchangedRows
               .slice(0, 5)
               .map(({ row }) => stepName(row))
@@ -195,7 +197,7 @@ export function CompareStepTable({
           <button
             type="button"
             onClick={() => setFilter('all')}
-            className="font-medium text-[var(--c-accent-text)] hover:underline"
+            className="font-medium text-accent hover:underline"
           >
             Show them
           </button>
@@ -210,31 +212,6 @@ export function CompareStepTable({
   );
 }
 
-function FilterButton({
-  active,
-  children,
-  onClick,
-}: {
-  active: boolean;
-  children: React.ReactNode;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={`rounded px-2.5 py-1 text-[11.5px] font-medium ${
-        active
-          ? 'border border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text-primary)]'
-          : 'border border-transparent text-[var(--c-text-secondary)] hover:text-[var(--c-text-primary)]'
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
-
 function HeadCell({
   align = 'left',
   children,
@@ -244,7 +221,7 @@ function HeadCell({
 }) {
   return (
     <th
-      className={`border-b border-[var(--c-border)] bg-[var(--c-table-head-bg)] px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--c-text-muted)] ${
+      className={`border-b border-line bg-ground px-4 py-1.5 text-[11px] font-medium text-fg-3 ${
         align === 'right' ? 'text-right' : 'text-left'
       }`}
     >
@@ -281,8 +258,8 @@ function StepRow({
   const Chevron = expanded ? ChevronDown : ChevronRight;
 
   return (
-    <tr className="hover:bg-[var(--c-row-hover-bg)]">
-      <td className="border-b border-[var(--c-border-subtle)] px-4 py-2 align-middle">
+    <tr className="hover:bg-hover">
+      <td className="border-b border-line px-4 py-2 align-middle">
         <div
           className="flex min-w-0 flex-wrap items-center gap-2"
           style={{ paddingLeft: `${row.depth * 14}px` }}
@@ -292,15 +269,15 @@ function StepRow({
             aria-expanded={expanded}
             aria-label={`${expanded ? 'Hide' : 'Show'} details for ${name}`}
             onClick={onToggle}
-            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--c-text-muted)] hover:bg-[var(--c-surface-muted)] hover:text-[var(--c-text-primary)]"
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-3 hover:bg-code hover:text-fg"
           >
             <Chevron className="h-3.5 w-3.5" />
           </button>
-          <span className="min-w-0 truncate font-mono text-[12.5px] font-medium text-[var(--c-text-primary)]">
+          <span className="min-w-0 truncate font-mono text-[12.5px] font-medium text-fg">
             {name}
           </span>
           {isFirstChange ? (
-            <span className="rounded border border-[var(--c-text-primary)] px-1 text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--c-text-primary)]">
+            <span className="rounded border border-fg px-1 text-[10px] font-semibold uppercase tracking-[0.05em] text-fg">
               first change
             </span>
           ) : null}
@@ -309,13 +286,13 @@ function StepRow({
           </Chip>
         </div>
       </td>
-      <td className="border-b border-[var(--c-border-subtle)] px-4 py-2 text-right font-mono tabular-nums text-[var(--c-text-secondary)]">
+      <td className="border-b border-line px-4 py-2 text-right font-mono tabular-nums text-fg-2">
         {row.baseline_span ? formatDerivedDuration(baselineMs) : '—'}
       </td>
-      <td className="border-b border-[var(--c-border-subtle)] px-4 py-2 text-right font-mono tabular-nums text-[var(--c-text-primary)]">
+      <td className="border-b border-line px-4 py-2 text-right font-mono tabular-nums text-fg">
         {row.candidate_span ? formatDerivedDuration(candidateMs) : '—'}
       </td>
-      <td className="border-b border-[var(--c-border-subtle)] px-4 py-2 text-right font-mono tabular-nums">
+      <td className="border-b border-line px-4 py-2 text-right font-mono tabular-nums">
         <DeltaValue
           baselineMs={row.baseline_span ? baselineMs : undefined}
           candidateMs={row.candidate_span ? candidateMs : undefined}
@@ -336,22 +313,22 @@ function DeltaValue({
   diffStatus: SpanDiffRow['diff_status'];
 }) {
   if (diffStatus === 'candidate_only') {
-    return <span className="text-[var(--c-text-muted)]">only in candidate</span>;
+    return <span className="text-fg-3">only in candidate</span>;
   }
   if (diffStatus === 'baseline_only') {
-    return <span className="text-[var(--c-text-muted)]">only in baseline</span>;
+    return <span className="text-fg-3">only in baseline</span>;
   }
   if (baselineMs == null || candidateMs == null) {
-    return <span className="text-[var(--c-text-muted)]">no timing</span>;
+    return <span className="text-fg-3">no timing</span>;
   }
   const delta = candidateMs - baselineMs;
   const percent = formatSignedPercent(delta, baselineMs);
   const toneClass =
     delta > 0
-      ? 'text-[var(--c-red-text)]'
+      ? 'text-err'
       : delta < 0
-        ? 'text-[var(--c-green-text)]'
-        : 'text-[var(--c-text-muted)]';
+        ? 'text-ok'
+        : 'text-fg-3';
   return (
     <span
       className={toneClass}
@@ -397,7 +374,7 @@ function StepDetails({
       </div>
 
       {row.match_source || changedFields.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--c-text-muted)]">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-fg-3">
           {row.match_source ? (
             <MatchSourcePill matchReason={row.match_reason} matchSource={row.match_source} />
           ) : null}
@@ -447,7 +424,7 @@ function SpanTimingCard({
 }) {
   if (!span) {
     return (
-      <div className="rounded-md border border-dashed border-[var(--c-border-strong)] px-3 py-2.5 text-[12px] text-[var(--c-text-muted)]">
+      <div className="rounded-[3px] border border-dashed border-line-strong px-3 py-2.5 text-[12px] text-fg-3">
         {label}: no matching span
       </div>
     );
@@ -456,38 +433,38 @@ function SpanTimingCard({
   const usageVerified = !isUsageUnverified([span.tokens_in, span.tokens_out, span.cost_usd]);
 
   return (
-    <div className="rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-2.5">
+    <div className="rounded-[3px] border border-line bg-panel px-3 py-2.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--c-text-muted)]">
+        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-fg-3">
           {label} timing
         </span>
         <StatusPill className="text-[11px]" status={span.status} />
       </div>
-      <p className="mt-1 font-mono text-[12px] tabular-nums text-[var(--c-text-primary)]">
+      <p className="mt-1 font-mono text-[12px] tabular-nums text-fg">
         {formatClockTime(span.started_at)} → {formatClockTime(span.ended_at)}
       </p>
       <dl className="mt-1.5 grid grid-cols-[72px_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-[11.5px]">
-        <dt className="text-[var(--c-text-muted)]">Span ID</dt>
-        <dd className="truncate font-mono text-[var(--c-text-secondary)]">{span.span_id}</dd>
-        <dt className="text-[var(--c-text-muted)]">Kind</dt>
-        <dd className="font-mono text-[var(--c-text-secondary)]">{span.kind}</dd>
+        <dt className="text-fg-3">Span ID</dt>
+        <dd className="truncate font-mono text-fg-2">{span.span_id}</dd>
+        <dt className="text-fg-3">Kind</dt>
+        <dd className="font-mono text-fg-2">{span.kind}</dd>
         {span.model ? (
           <>
-            <dt className="text-[var(--c-text-muted)]">Model</dt>
-            <dd className="truncate font-mono text-[var(--c-text-secondary)]">{span.model}</dd>
+            <dt className="text-fg-3">Model</dt>
+            <dd className="truncate font-mono text-fg-2">{span.model}</dd>
           </>
         ) : null}
-        <dt className="text-[var(--c-text-muted)]">Usage</dt>
-        <dd className="font-mono text-[var(--c-text-secondary)]">
+        <dt className="text-fg-3">Usage</dt>
+        <dd className="font-mono text-fg-2">
           {usageVerified ? (
             `${formatTokens(span.tokens_in)} in · ${formatTokens(span.tokens_out)} out · ${formatCost(span.cost_usd)}`
           ) : (
-            <span className="font-sans text-[var(--c-amber-text)]">not verified</span>
+            <span className="font-sans text-warn">not verified</span>
           )}
         </dd>
       </dl>
       {span.error_message ? (
-        <p className="mt-1.5 rounded border border-[var(--c-red-border)] bg-[var(--c-red-faint)] px-2 py-1 text-[11.5px] text-[var(--c-red-text)]">
+        <p className="mt-1.5 rounded border border-err-line bg-err-bg px-2 py-1 text-[11.5px] text-err">
           {span.error_message}
         </p>
       ) : null}
@@ -497,7 +474,7 @@ function SpanTimingCard({
           projectId
         )}
         state={{ returnTo: currentCompareUrl }}
-        className="mt-2 inline-block text-[12px] font-medium text-[var(--c-accent-text)] hover:underline"
+        className="mt-2 inline-block text-[12px] font-medium text-accent hover:underline"
       >
         Open {label.toLowerCase()} span
       </Link>
@@ -508,7 +485,7 @@ function SpanTimingCard({
 function SemanticGroup({ group }: { group: SpanDiffRow['semantic_groups'][number] }) {
   const diffLabel = DIFF_LABELS[group.diff_status];
   return (
-    <div className="rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-2.5">
+    <div className="rounded-[3px] border border-line bg-panel px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-1.5">
         <Chip tone="muted" className="font-mono">
           {group.event_type}
@@ -542,23 +519,23 @@ function SemanticSide({
 }) {
   if (!event) {
     return (
-      <div className="rounded border border-dashed border-[var(--c-border-strong)] px-2.5 py-2 text-[12px] text-[var(--c-text-muted)]">
+      <div className="rounded border border-dashed border-line-strong px-2.5 py-2 text-[12px] text-fg-3">
         {label}: no matching event
       </div>
     );
   }
 
   return (
-    <div className="min-w-0 rounded border border-[var(--c-border)] bg-[var(--c-app-bg)] px-2.5 py-2">
-      <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--c-text-muted)]">
+    <div className="min-w-0 rounded border border-line bg-ground px-2.5 py-2">
+      <div className="flex items-center justify-between gap-2 text-[10.5px] text-fg-3">
         <span className="font-semibold uppercase tracking-[0.06em]">{label}</span>
         <DateTime value={event.timestamp} />
       </div>
-      <p className="mt-1 text-[12.5px] font-medium text-[var(--c-text-primary)]">
+      <p className="mt-1 text-[12.5px] font-medium text-fg">
         {event.message ?? '(no message)'}
       </p>
       {event.payload ? (
-        <pre className="mt-1.5 max-h-48 overflow-auto rounded bg-[var(--c-surface-muted)] px-2 py-1.5 font-mono text-[11px] text-[var(--c-text-secondary)]">
+        <pre className="mt-1.5 max-h-48 overflow-auto rounded bg-code px-2 py-1.5 font-mono text-[11px] text-fg-2">
           {JSON.stringify(event.payload, null, 2)}
         </pre>
       ) : null}
@@ -576,7 +553,7 @@ function MatchSourcePill({
   return (
     <span
       title={matchReason ?? undefined}
-      className="inline-flex h-5 items-center rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] px-2 text-[11px] font-medium text-[var(--c-text-secondary)]"
+      className="inline-flex h-5 items-center rounded-full border border-line bg-panel px-2 text-[11px] font-medium text-fg-2"
     >
       {matchSource === 'stable_id' ? 'Stable ID' : 'Heuristic'}
     </span>
