@@ -8,6 +8,7 @@ Building blocks for the debugger redesign. Use these before you add a page-local
 - `Tabs` / `TabPanel` — accessible tablist (`role="tab"`, `aria-selected`, arrow/Home/End keys); pair them with the same `idPrefix`.
 - `StatusPill` — run and span status (OK, Failed, Running, Waiting, Cancelled, Completed); `boxed` for header use.
 - `SpanKindTag` — mono span-kind label (AGENT, LLM, TOOL, RETR, EMBED, STATE) in its kind color.
+- `Dialog` — modal dialog (`role="dialog"`, `aria-modal`, titled by its heading); Escape or a backdrop click closes it, focus moves in, Tab stays inside, and focus returns to the opener.
 - `PageHeader` / `PageHeaderStats` — breadcrumb, title row (status, title, description, actions), and a stats strip.
 - `EngineStatusPill` + `describeEngineStatus` (`engineStatus.ts`) — shell engine health ("Engine healthy · lag 0"); `short` is the label without "Engine" ("Healthy").
 - `engineHealthQueryOptions` (`engineStatus.ts`) — the engine health query key, fetch, and stop-polling rule; pass your poll interval.

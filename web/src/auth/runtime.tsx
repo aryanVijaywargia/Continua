@@ -20,6 +20,7 @@ import {
   setPublicDemoMode,
   type RuntimeAuthConfig,
 } from '../api/client';
+import { apiKeyFormatError } from '../utils/apiKey';
 
 const RUN_LOCALLY_DOCS_URL =
   'https://www.continua.in/docs/guides/installation';
@@ -326,6 +327,11 @@ function LocalApiKeyProtectedOutlet({
               setError('API key is required.');
               return;
             }
+            const formatError = apiKeyFormatError(normalizedKey);
+            if (formatError) {
+              setError(formatError);
+              return;
+            }
             setApiKey(normalizedKey);
             setStoredKey(normalizedKey);
             setError(null);
@@ -348,7 +354,9 @@ function LocalApiKeyProtectedOutlet({
               autoComplete="off"
             />
             {error ? (
-              <p className="mt-2 text-sm text-red-600">{error}</p>
+              <p role="alert" className="mt-2 text-sm text-red-600">
+                {error}
+              </p>
             ) : null}
           </div>
           <div className="flex flex-col gap-3 sm:flex-row">

@@ -19,6 +19,8 @@ import {
 } from './runtime';
 
 const PROJECT_ID = '11111111-1111-1111-1111-111111111111';
+// The server's key format: pk_ and 52 lowercase base32 characters.
+const RUNTIME_API_KEY = `pk_${'r'.repeat(52)}`;
 const RUN_LOCALLY_DOCS_URL =
   'https://www.continua.in/docs/guides/installation';
 
@@ -250,8 +252,16 @@ describe('runtime auth', () => {
     await user.type(screen.getByLabelText('Project API key'), 'pk_runtime_key');
     await user.click(screen.getByRole('button', { name: 'Open local console' }));
 
+    expect(screen.getByRole('alert')).toHaveTextContent(/not a full project API key/);
+    expect(screen.queryByText('Local traces')).not.toBeInTheDocument();
+    expect(window.localStorage.getItem('continua_api_key')).toBeNull();
+
+    await user.clear(screen.getByLabelText('Project API key'));
+    await user.type(screen.getByLabelText('Project API key'), RUNTIME_API_KEY);
+    await user.click(screen.getByRole('button', { name: 'Open local console' }));
+
     expect(screen.getByText('Local traces')).toBeInTheDocument();
-    expect(window.localStorage.getItem('continua_api_key')).toBe('pk_runtime_key');
+    expect(window.localStorage.getItem('continua_api_key')).toBe(RUNTIME_API_KEY);
   });
 
   it('renders the console without an API key prompt when local mode is enabled', async () => {

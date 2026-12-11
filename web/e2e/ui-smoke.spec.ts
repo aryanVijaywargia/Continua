@@ -935,6 +935,10 @@ test('rotates a project key in local mode when an API key is present', async ({
   });
 
   await page.goto('/projects');
+  // The old Projects route now opens the Projects section of Settings.
+  await expect(page).toHaveURL(
+    new RegExp(`/settings\\?project_id=${PRIMARY_PROJECT_ID}#projects$`)
+  );
 
   await page
     .getByTestId(`project-row-${PRIMARY_PROJECT_ID}`)
@@ -944,6 +948,8 @@ test('rotates a project key in local mode when an API key is present', async ({
   await rotateDialog.getByRole('button', { name: 'Rotate key', exact: true }).click();
 
   await expect(page.getByTestId('revealed-api-key')).toHaveText('pk_rotated');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('captures overview, traces, sessions, and settings shells', async ({ page }, testInfo) => {
