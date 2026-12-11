@@ -52,6 +52,22 @@ func TestRollupTrace(t *testing.T) {
 			want: totals{spans: 4, tokensIn: 11, tokensOut: 7, errors: 2, cost: 0.75, durationMs: i64(2500)},
 		},
 		{name: "no spans", status: "running", want: totals{}},
+		// The cost sum is rounded to the 6 decimals of Postgres NUMERIC(12,6). The REAL
+		// sum of 0.1 and 0.2 is 0.30000000000000004.
+		{
+			name: "rounds the cost sum", status: "completed",
+			spans: []span{{"completed", nil, nil, cost(0.1)}, {"completed", nil, nil, cost(0.2)}},
+			want:  totals{spans: 2, cost: 0.3},
+		},
+		{
+			name: "rounds the sum, not each span (#373)", status: "completed",
+			spans: []span{
+				{"completed", nil, nil, cost(0.0000002)}, {"completed", nil, nil, cost(0.0000002)},
+				{"completed", nil, nil, cost(0.0000002)}, {"completed", nil, nil, cost(0.0000002)},
+				{"completed", nil, nil, cost(0.0000002)},
+			},
+			want: totals{spans: 5, cost: 0.000001},
+		},
 		{
 			name: "a failed trace counts one error with no failed span", status: "failed",
 			spans: []span{{"completed", nil, nil, nil}}, want: totals{spans: 1, errors: 1},

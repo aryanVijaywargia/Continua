@@ -35,8 +35,8 @@ func newFile(t *testing.T) *sql.DB {
 	return db
 }
 
-// newQueries returns the queries on a new file, and the file for rows that no ported
-// query writes yet.
+// newQueries returns the queries on a new file, and the file for the raw reads and
+// writes of a test.
 func newQueries(t *testing.T) (*platformsqlite.Queries, *sql.DB) {
 	t.Helper()
 	db := newFile(t)
