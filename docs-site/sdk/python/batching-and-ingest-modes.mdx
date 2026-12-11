@@ -15,7 +15,11 @@ how that queue works, the three ingest modes, and when to poll for completion.
    comes first.
 3. Sends each flush as one or more `POST /v1/ingest` requests. Each request stays under
    4 MiB, because the server rejects a body over 5 MiB with `413`. If the server still
-   answers `413`, the SDK splits that request in half and sends each half.
+   answers `413`, the SDK splits that request in half and sends each half. A single item
+   over 4 MiB has its large fields cut before it is sent: `input`, `output`, and an
+   event's `message` to a 128 KiB prefix, and `metadata` and an event's `payload` to an
+   object of at most 256 KiB that keeps the entries that fit. The server keeps only
+   64 KiB of a payload, so it still marks the cut payload truncated.
 4. Retries transient failures with exponential backoff (`max_retries`, `base_delay`,
    `max_delay`).
 5. Drains on process exit via an `atexit` handler.

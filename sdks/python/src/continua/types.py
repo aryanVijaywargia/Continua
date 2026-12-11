@@ -1046,7 +1046,7 @@ class IngestTraceInput(BaseModel):
     trace_id: str = Field(..., description="External trace identifier")
     session_id: str | None = Field(
         None,
-        description="External session key. The server resolves/creates the internal session UUID from this value.",
+        description="External session key. The server resolves/creates the internal session UUID from this value. A trace keeps the first session it is stored with: a later record that names a different session for the same trace_id does not move it, and the server logs a warning. A trace stored without a session takes the first session a later record names.",
     )
     session: IngestSessionContext | None = None
     name: str | None = None

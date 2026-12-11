@@ -78,6 +78,10 @@ with session("user-conversation-42") as sess:
     # both traces are grouped under session external_id "user-conversation-42"
 ```
 
+A trace belongs to one session: the first one it is sent with. A later batch that names
+another session for the same trace does not move it (see
+[Ingest lifecycle](/concepts/ingest-lifecycle#a-trace-keeps-its-first-session)).
+
 ## How the debugger surfaces these
 
 - **Sessions list** (`/sessions`) shows every session in the project with its trace count

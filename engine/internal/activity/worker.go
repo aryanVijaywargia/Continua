@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,7 +29,7 @@ const maxLostLeaseReruns = 2
 
 var (
 	errHandlerPanic        = errors.New("activity handler panicked")
-	errInvalidOutput       = errors.New("activity handler returned output that is not valid JSON")
+	errInvalidOutput       = errors.New("activity handler returned output that cannot be stored as JSON")
 	errStartToCloseTimeout = errors.New("activity start-to-close timeout exceeded")
 )
 
@@ -156,29 +157,38 @@ func (w *Worker) run(ctx context.Context, task *enginedb.EngineActivityTask, wor
 	if task.AttemptCount > task.MaxAttempts+maxLostLeaseReruns {
 		code := "activity_lease_expired"
 		message := fmt.Sprintf("activity task was claimed %d times for %d attempts; its lease kept expiring", task.AttemptCount, task.MaxAttempts)
-		return w.failTask(ctx, task.ID, task.RunID, workerID, &code, &message)
+		return w.failTask(ctx, task, workerID, &code, &message)
 	}
 
 	handler, ok := w.registry.Get(task.ActivityType)
 	if !ok {
 		code := "activity_not_registered"
 		message := "no handler registered for activity type " + task.ActivityType
-		return w.failTask(ctx, task.ID, task.RunID, workerID, &code, &message)
+		return w.failTask(ctx, task, workerID, &code, &message)
 	}
 
 	output, handlerErr := w.runHandlerWithHeartbeat(ctx, handler, task, workerID)
 	if handlerErr == nil && len(output) > 0 && !json.Valid(output) {
 		handlerErr = errInvalidOutput
 	}
-	if handlerErr != nil {
-		if w.shouldRetryTask(task, handlerErr) {
-			return w.retryTask(ctx, task, workerID, handlerErr)
+	if handlerErr == nil {
+		err := w.completeTask(ctx, task, workerID, output)
+		if !errors.Is(err, errInvalidOutput) {
+			return err
 		}
-		code := activityErrorCode(handlerErr)
-		message := handlerErr.Error()
-		return w.failTask(ctx, task.ID, task.RunID, workerID, &code, &message)
+		handlerErr = err
 	}
+	code := activityErrorCode(handlerErr)
+	message := storableText(handlerErr.Error())
+	if w.shouldRetryTask(task, handlerErr) {
+		return w.retryTask(ctx, task, workerID, code, message)
+	}
+	return w.failTask(ctx, task, workerID, &code, &message)
+}
 
+// completeTask records the attempt's output. Output that is valid JSON but that
+// jsonb rejects, such as a \u0000 escape, returns an errInvalidOutput error.
+func (w *Worker) completeTask(ctx context.Context, task *enginedb.EngineActivityTask, workerID string, output json.RawMessage) error {
 	tx, err := w.store.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return err
@@ -190,7 +200,10 @@ func (w *Worker) run(ctx context.Context, task *enginedb.EngineActivityTask, wor
 	if _, err := tx.GetRunForUpdate(ctx, task.RunID); err != nil {
 		return err
 	}
-	_, err = tx.CompleteActivityTask(ctx, task.ID, workerID, output)
+	_, err = tx.CompleteActivityTask(ctx, task.ID, workerID, task.AttemptCount, output)
+	if store.IsDataException(err) {
+		return fmt.Errorf("%w: %w", errInvalidOutput, err)
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrStaleClaim) {
 			w.store.Metrics().IncClaim("activity_task", "stale")
@@ -276,7 +289,6 @@ func (w *Worker) runHandlerWithHeartbeat(
 	ticker := time.NewTicker(heartbeatInterval)
 	defer ticker.Stop()
 	heartbeatC := ticker.C
-	handlerDone := handlerCtx.Done()
 
 	for {
 		select {
@@ -285,15 +297,16 @@ func (w *Worker) runHandlerWithHeartbeat(
 				return nil, cause
 			}
 			return result.output, result.err
-		case <-handlerDone:
+		case <-handlerCtx.Done():
 			// Shutdown, a lost lease, or the start-to-close timeout cancelled the
-			// handler. Stop heartbeating and wait for it to return.
-			ticker.Stop()
-			heartbeatC = nil
-			handlerDone = nil
+			// handler, so its result no longer counts. Do not wait for it: a handler
+			// that ignores its context would hold a pool slot, outlive its lease, and
+			// block shutdown. Such a handler's goroutine leaks until it returns, then
+			// exits because results is buffered. Handlers must honour ctx.
+			return nil, context.Cause(handlerCtx)
 		case <-heartbeatC:
 			heartbeatCtx, heartbeatCancel := context.WithTimeout(ctx, heartbeatTimeout)
-			_, err := w.store.HeartbeatLocalActivityTask(heartbeatCtx, task.ID, workerID)
+			_, err := w.store.HeartbeatLocalActivityTask(heartbeatCtx, task.ID, workerID, task.AttemptCount)
 			heartbeatCancel()
 			if err != nil {
 				if errors.Is(err, store.ErrStaleClaim) || errors.Is(err, store.ErrNotFound) {
@@ -328,7 +341,8 @@ func (w *Worker) retryTask(
 	ctx context.Context,
 	task *enginedb.EngineActivityTask,
 	workerID string,
-	handlerErr error,
+	errorCode string,
+	errorMessage string,
 ) error {
 	if task == nil {
 		return errors.New("activity task is required")
@@ -350,7 +364,7 @@ func (w *Worker) retryTask(
 		return err
 	}
 
-	retriedTask, err := tx.RetryActivityTask(ctx, task.ID, workerID, retryDelayMS)
+	retriedTask, err := tx.RetryActivityTask(ctx, task.ID, workerID, task.AttemptCount, retryDelayMS)
 	if err != nil {
 		if errors.Is(err, store.ErrStaleClaim) {
 			w.store.Metrics().IncClaim("activity_task", "stale")
@@ -377,8 +391,8 @@ func (w *Worker) retryTask(
 		ActivityType:    retriedTask.ActivityType,
 		FailedAttempt:   retriedTask.AttemptCount,
 		NextAvailableAt: retriedTask.AvailableAt,
-		ErrorCode:       activityErrorCode(handlerErr),
-		ErrorMessage:    handlerErr.Error(),
+		ErrorCode:       errorCode,
+		ErrorMessage:    errorMessage,
 	})
 	if err != nil {
 		return err
@@ -448,6 +462,12 @@ func activityErrorCode(err error) string {
 	}
 }
 
+// storableText drops what a TEXT column or a jsonb string cannot hold: NUL
+// bytes, and in TEXT, invalid UTF-8.
+func storableText(s string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
+}
+
 func computeRetryDelayMS(task *enginedb.EngineActivityTask) (int64, error) {
 	if task == nil {
 		return 0, errors.New("activity task is required")
@@ -466,8 +486,7 @@ func computeRetryDelayMS(task *enginedb.EngineActivityTask) (int64, error) {
 
 func (w *Worker) failTask(
 	ctx context.Context,
-	taskID uuid.UUID,
-	runID uuid.UUID,
+	task *enginedb.EngineActivityTask,
 	workerID string,
 	errorCode *string,
 	errorMessage *string,
@@ -478,19 +497,19 @@ func (w *Worker) failTask(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Run before task, as in PollOnce.
-	if _, err := tx.GetRunForUpdate(ctx, runID); err != nil {
+	// Run before task, as in completeTask.
+	if _, err := tx.GetRunForUpdate(ctx, task.RunID); err != nil {
 		return err
 	}
-	_, err = tx.FailActivityTask(ctx, taskID, workerID, errorCode, errorMessage)
+	_, err = tx.FailActivityTask(ctx, task.ID, workerID, task.AttemptCount, errorCode, errorMessage)
 	if err != nil {
 		if errors.Is(err, store.ErrStaleClaim) {
 			w.store.Metrics().IncClaim("activity_task", "stale")
 			w.logger.Warn("activity worker stale failure",
 				"worker", "activity",
 				"worker_id", workerID,
-				"run_id", runID,
-				"task_id", taskID,
+				"run_id", task.RunID,
+				"task_id", task.ID,
 				"event", "stale_failure",
 			)
 			return nil
@@ -498,7 +517,7 @@ func (w *Worker) failTask(
 		return err
 	}
 
-	wake, err := tx.WakeWaitingRun(ctx, runID)
+	wake, err := tx.WakeWaitingRun(ctx, task.RunID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}

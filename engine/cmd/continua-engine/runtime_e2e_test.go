@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
@@ -569,6 +570,70 @@ func TestSignalAndCancelRejectContinuedAsNewRun(t *testing.T) {
 	}
 }
 
+func TestControlCommandsUseEngineProjectID(t *testing.T) {
+	db := enginetest.NewTestDatabase(t)
+	configureRuntimeEnv(t, db.DatabaseURL)
+
+	ctx := context.Background()
+	projectID := uuid.New()
+	enginetest.EnsurePlatformProject(t, db.Pool, projectID)
+	store := enginestore.New(db.Pool)
+	instance, err := store.CreateInstance(ctx, enginedb.CreateInstanceParams{
+		ProjectID:      projectID,
+		InstanceKey:    "user-project-run",
+		DefinitionName: "user.workflow",
+	})
+	if err != nil {
+		t.Fatalf("CreateInstance() error = %v", err)
+	}
+	run, err := store.CreateRun(ctx, enginedb.CreateRunParams{
+		ProjectID:         projectID,
+		InstanceID:        instance.ID,
+		RunNumber:         1,
+		DefinitionVersion: "v1",
+		ReadyAt:           time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("CreateRun() error = %v", err)
+	}
+	enginetest.SeedProjectionShell(t, db.Pool, &instance, &run, instance.DefinitionName, run.DefinitionVersion, nil, 1)
+	t.Setenv("ENGINE_PROJECT_ID", projectID.String())
+
+	state := inspectInstance(t, instance.InstanceKey)
+	if state.InstanceID != instance.ID.String() || state.RunID != run.ID.String() {
+		t.Fatalf("inspect returned instance %s run %s, want %s %s", state.InstanceID, state.RunID, instance.ID, run.ID)
+	}
+
+	for _, args := range [][]string{
+		{"signal", "--instance-key", instance.InstanceKey, "--signal-name", "go"},
+		{"cancel", "--instance-key", instance.InstanceKey},
+	} {
+		stdout, stderr, err := executeCommand(t, args...)
+		if err != nil {
+			t.Fatalf("%s command error = %v stdout=%q stderr=%q", args[0], err, stdout, stderr)
+		}
+		var response controlResponse
+		if err := json.Unmarshal([]byte(stdout), &response); err != nil {
+			t.Fatalf("Unmarshal(%s stdout) error = %v", args[0], err)
+		}
+		if !response.Accepted || response.RunID != run.ID.String() {
+			t.Fatalf("%s response = %+v, want accepted for run %s", args[0], response, run.ID)
+		}
+	}
+
+	rows, err := db.Pool.Query(ctx, `SELECT kind FROM engine.inbox WHERE project_id = $1 AND run_id = $2 ORDER BY kind`, projectID, run.ID)
+	if err != nil {
+		t.Fatalf("query inbox: %v", err)
+	}
+	inboxKinds, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("collect inbox rows: %v", err)
+	}
+	if !equalStrings(inboxKinds, []string{"cancel", "signal"}) {
+		t.Fatalf("inbox kinds = %v, want [cancel signal]", inboxKinds)
+	}
+}
+
 func TestEngineRuntimeRunReclaimedAfterRestartBeforeActivationCompletes(t *testing.T) {
 	db := enginetest.NewTestDatabase(t)
 	configureRuntimeEnv(t, db.DatabaseURL)
@@ -947,7 +1012,7 @@ func assertConcurrentTerminalizationRejectsControlCommand(
 	}
 
 	ctx := context.Background()
-	_, run, err := loadLatestRun(ctx, store, instanceKey)
+	_, run, err := loadLatestRun(ctx, store, darkLaunchProjectID, instanceKey)
 	if err != nil {
 		t.Fatalf("loadLatestRun() error = %v", err)
 	}

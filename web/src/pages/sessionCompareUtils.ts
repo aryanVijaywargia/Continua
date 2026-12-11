@@ -1,3 +1,4 @@
+import type { SessionNarrativeTrace, Trace, TraceDetail } from '../api/client';
 import { normalizeProjectId } from '../utils/projectSearchParams';
 
 const UUID_PATTERN =
@@ -59,4 +60,28 @@ export function getCompareReturnToDestination(
   const query = params.toString();
 
   return query ? `/sessions/${sessionId}?${query}` : `/sessions/${sessionId}`;
+}
+
+/** The fields the compare selection shows for a picked baseline or candidate trace. */
+export interface CompareSelectedTrace {
+  id: string;
+  name: string;
+  status: Trace['status'];
+  trace_id?: string;
+}
+
+/** Only finished traces can be compared. */
+export function isTerminalTraceStatus(status: Trace['status']): boolean {
+  return status === 'COMPLETED' || status === 'FAILED';
+}
+
+export function toCompareSelectedTrace(
+  trace: SessionNarrativeTrace | Trace | TraceDetail
+): CompareSelectedTrace {
+  return {
+    id: trace.id,
+    name: trace.name,
+    status: trace.status,
+    trace_id: 'trace_id' in trace ? trace.trace_id : undefined,
+  };
 }

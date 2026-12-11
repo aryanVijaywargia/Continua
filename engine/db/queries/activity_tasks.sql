@@ -187,6 +187,7 @@ WHERE id = sqlc.arg(id)
   AND execution_target = 'local'
   AND status = 'claimed'
   AND claimed_by = sqlc.arg(claimed_by)
+  AND attempt_count = sqlc.arg(attempt_count)
   AND lease_duration_ms IS NOT NULL
   AND lease_duration_ms > 0
   AND lease_expires_at IS NOT NULL
@@ -253,6 +254,8 @@ WHERE id = sqlc.arg(id)
 RETURNING *;
 
 -- name: CompleteActivityTask :one
+-- A local claim is its worker id plus its attempt: one runtime claims every task
+-- under one worker id, so the attempt tells an expired claim from a later one.
 UPDATE engine.activity_tasks
 SET status = 'completed',
     output = $3,
@@ -264,6 +267,7 @@ SET status = 'completed',
 WHERE id = $1
   AND status = 'claimed'
   AND claimed_by = $2
+  AND attempt_count = $4
 RETURNING *;
 
 -- name: FailActivityTask :one
@@ -279,6 +283,7 @@ SET status = 'failed',
 WHERE id = $1
   AND status = 'claimed'
   AND claimed_by = $2
+  AND attempt_count = $5
 RETURNING *;
 
 -- name: RetryActivityTask :one
@@ -292,6 +297,7 @@ SET status = 'queued',
 WHERE id = sqlc.arg(id)
   AND status = 'claimed'
   AND claimed_by = sqlc.arg(claimed_by)
+  AND attempt_count = sqlc.arg(attempt_count)
 RETURNING *;
 
 -- name: CancelOpenActivityTasksByRun :many

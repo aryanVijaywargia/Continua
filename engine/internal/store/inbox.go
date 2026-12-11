@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -71,6 +72,24 @@ func (o *storeOps) ListDueTimerRunIDs(ctx context.Context) ([]uuid.UUID, error) 
 	return runIDs, nil
 }
 
+// NextTimerDelay returns the time until the earliest pending timer that is not
+// due yet, or ErrNotFound when there is none.
+func (o *storeOps) NextTimerDelay(ctx context.Context) (time.Duration, error) {
+	var (
+		delayMS int64
+		err     error
+	)
+	if o.projectFilter != nil {
+		delayMS, err = o.q.NextTimerDelayMSByProject(ctx, *o.projectFilter)
+	} else {
+		delayMS, err = o.q.NextTimerDelayMS(ctx)
+	}
+	if err != nil {
+		return 0, normalizeError(err)
+	}
+	return time.Duration(delayMS) * time.Millisecond, nil
+}
+
 func (o *storeOps) MarkInboxProcessed(ctx context.Context, id uuid.UUID) (enginedb.EngineInbox, error) {
 	return mapResult(o.q.MarkInboxProcessed(ctx, id))
 }
@@ -86,8 +105,8 @@ func (o *storeOps) DiscardOpenInboxItemsByRun(
 	return o.q.DiscardOpenInboxItemsByRun(ctx, pgtype.UUID{Bytes: runID, Valid: true})
 }
 
-func (o *storeOps) MovePendingSignalsToRun(ctx context.Context, runID, nextRunID uuid.UUID) (int64, error) {
-	return o.q.MovePendingSignalsToRun(ctx, enginedb.MovePendingSignalsToRunParams{RunID: runID, NextRunID: nextRunID})
+func (o *storeOps) MovePendingSignalsAndCancelsToRun(ctx context.Context, runID, nextRunID uuid.UUID) (int64, error) {
+	return o.q.MovePendingSignalsAndCancelsToRun(ctx, enginedb.MovePendingSignalsAndCancelsToRunParams{RunID: runID, NextRunID: nextRunID})
 }
 
 func (o *storeOps) DiscardOpenTimerInboxItem(ctx context.Context, runID uuid.UUID, timerKey string) (int64, error) {

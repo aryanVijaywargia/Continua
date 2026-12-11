@@ -146,6 +146,11 @@ func (t *Tx) GetOrCreateSessionByExternalID(ctx context.Context, projectID uuid.
 	})
 }
 
+// GetSession returns a session by its internal id within a transaction.
+func (t *Tx) GetSession(ctx context.Context, id uuid.UUID) (platform.Session, error) {
+	return t.q.GetSession(ctx, id)
+}
+
 // UpdateSession updates session mutable fields within a transaction.
 func (t *Tx) UpdateSession(ctx context.Context, params platform.UpdateSessionParams) (platform.Session, error) {
 	return t.q.UpdateSession(ctx, params)

@@ -8,6 +8,7 @@ import {
   localDateToISOStart,
   parseTracesParams,
   serializeTracesParams,
+  toTracesFetchParams,
 } from './tracesSearchParams';
 
 describe('tracesSearchParams', () => {
@@ -365,5 +366,50 @@ describe('tracesSearchParams', () => {
 
     expect(parsed.session_id).toBe('123e4567-e89b-12d3-a456-426614174000');
     expect(isoToLocalDateInputValue(parsed.start_time_from)).toBe('2026-03-14');
+  });
+
+  it('keeps a rolling time range in the URL and drops explicit dates beside it', () => {
+    const parsed = parseTracesParams(
+      new URLSearchParams({
+        range: '24h',
+        start_time_from: '2026-03-14T00:00:00.000Z',
+        q: 'checkout',
+      })
+    );
+
+    expect(parsed).toMatchObject({ range: '24h', start_time_from: undefined, q: 'checkout' });
+    expect(serializeTracesParams(parsed).toString()).toBe('q=checkout&range=24h');
+    expect(
+      serializeTracesParams({ ...parsed, start_time_to: '2026-03-15T00:00:00.000Z' }).toString()
+    ).toBe('q=checkout&range=24h');
+    expect(parseTracesParams(new URLSearchParams({ range: '2w' })).range).toBeUndefined();
+    expect(deriveActiveChips(parsed)).toContainEqual({
+      key: 'range',
+      label: 'Time',
+      value: 'Last 24 hours',
+    });
+    expect(clearChip(parsed, 'range').range).toBeUndefined();
+  });
+
+  it('resolves the rolling range against the fetch time and leaves the query key without it', () => {
+    const now = Date.parse('2026-12-11T12:00:00.000Z');
+    const filters = parseTracesParams(new URLSearchParams({ range: '1h', status: 'failed' }));
+
+    expect(toTracesFetchParams(filters, now)).toMatchObject({
+      status: 'failed',
+      start_time_from: '2026-12-11T11:00:00.000Z',
+      start_time_to: undefined,
+    });
+    expect(toTracesFetchParams(filters, now)).not.toHaveProperty('range');
+    expect(buildCanonicalQueryString(filters)).toBe('limit=20&status=failed');
+  });
+
+  it('snaps URL page sizes to the UI options but sends a caller limit as given', () => {
+    expect(parseTracesParams(new URLSearchParams({ limit: '999' })).limit).toBe(100);
+    expect(parseTracesParams(new URLSearchParams({ limit: 'abc' })).limit).toBe(20);
+    expect(buildCanonicalQueryString({ limit: 1, status: 'failed' })).toBe(
+      'limit=1&status=failed'
+    );
+    expect(buildCanonicalQueryString({ limit: 200 })).toBe('limit=200');
   });
 });
