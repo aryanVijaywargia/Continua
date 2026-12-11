@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log"
+	"log/slog"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
@@ -19,15 +22,18 @@ import (
 
 // continua demo migrates an empty database and loads the sample traces into
 // project demo, where the console's trace and session lists show them. A
-// second run adds no rows.
+// second run adds no rows. demo logs no INFO line unless LOG_LEVEL asks for it.
 func TestDemoLoadsTheSampleTracesOnce(t *testing.T) {
 	databaseURL := newEmptyTestDatabase(t)
 	setServeTestEnv(t, databaseURL)
 	t.Setenv("PORT", "8080")
+	t.Setenv("LOG_LEVEL", "")
+	logs := captureDefaultLog(t)
 	ctx := context.Background()
 
 	started := time.Now()
 	out := runDemoCommand(t)
+	assert.NotContains(t, logs.String(), "batch_processing_completed", "demo logs only warnings by default")
 
 	pool, err := pgxpool.New(ctx, databaseURL)
 	require.NoError(t, err)
@@ -62,17 +68,54 @@ func TestDemoLoadsTheSampleTracesOnce(t *testing.T) {
 		require.NotNil(t, session.TraceCount)
 		traceCounts[session.ExternalId] = *session.TraceCount
 	}
-	assert.Equal(t, map[string]int{"demo-research": 2, "demo-incident": 1}, traceCounts)
+	assert.Equal(t, map[string]int{"demo-research": 1, "demo-code-review": 1, "demo-incident": 1}, traceCounts)
 
 	before := countDemoRows(t, pool)
+	t.Setenv("LOG_LEVEL", "info")
 	out = runDemoCommand(t)
 	assert.Contains(t, out, `The sample traces are already in project "demo".`)
 	assert.Equal(t, before, countDemoRows(t, pool), "a second continua demo must add no rows")
+	assert.Contains(t, logs.String(), "batch_duplicate", "LOG_LEVEL=info shows the ingest log lines")
 }
 
-// runDemoCommand runs continua demo and returns what it printed.
+// demo serves no requests: it needs no token for a non-loopback HOST, and it
+// builds the console link from HOST and PORT with no DNS lookup.
+func TestDemoRunsWithAnyHost(t *testing.T) {
+	databaseURL := newEmptyTestDatabase(t)
+	setServeTestEnv(t, databaseURL)
+	t.Setenv("PORT", "8080")
+
+	testCases := []struct {
+		host string
+		link string
+	}{
+		{host: "0.0.0.0", link: "http://localhost:8080/traces?project_id="},
+		{host: "::", link: "http://localhost:8080/traces?project_id="},
+		{host: "nonexistent.invalid", link: "http://nonexistent.invalid:8080/traces?project_id="},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.host, func(t *testing.T) {
+			t.Setenv("HOST", tc.host)
+			assert.Contains(t, runDemoCommand(t), tc.link)
+		})
+	}
+}
+
+// captureDefaultLog sends the default logger's output, which slog's default
+// handler writes to, into the returned buffer until the test ends.
+func captureDefaultLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return &buf
+}
+
+// runDemoCommand runs continua demo and returns what it printed. The default
+// log level that demo sets returns to info when the test ends.
 func runDemoCommand(t *testing.T) string {
 	t.Helper()
+	t.Cleanup(func() { slog.SetLogLoggerLevel(slog.LevelInfo) })
 	var out bytes.Buffer
 	cmd := newRootCmd()
 	cmd.SetArgs([]string{"demo"})

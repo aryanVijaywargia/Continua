@@ -64,6 +64,9 @@ docker run -p 8080:8080 \
 
 As above, the UI does not send the token, so with this image only the API is usable.
 
+`continua migrate` and `continua demo` serve no requests, so they need no token, for
+example `docker run -e DATABASE_URL=... continua demo`.
+
 ### Host and Origin checks
 
 The server rejects requests that a web page on another site can send. This stops DNS

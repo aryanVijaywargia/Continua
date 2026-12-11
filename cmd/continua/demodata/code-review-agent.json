@@ -3,9 +3,9 @@
   "traces": [
     {
       "trace_id": "demo-code-review-agent",
-      "session_id": "demo-research",
+      "session_id": "demo-code-review",
       "session": {
-        "name": "Research assistant",
+        "name": "Code review",
         "user_id": "demo-user",
         "metadata": {"source": "continua demo"}
       },

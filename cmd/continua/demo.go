@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
+	"log/slog"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -33,7 +33,9 @@ func demoCmd() *cobra.Command {
 		Short: "Load sample traces into the demo project",
 		Long: `Load sample agent traces into the project named "demo", through the same ingest
 path that the API uses. demo opens the database itself and applies the migrations
-first, so the server does not need to run. A second run adds nothing.`,
+first, so the server does not need to run. A second run adds nothing.
+
+demo logs only warnings and errors unless LOG_LEVEL is set.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDemo(cmd.Context(), cmd.OutOrStdout())
@@ -42,16 +44,13 @@ first, so the server does not need to run. A second run adds nothing.`,
 }
 
 func runDemo(ctx context.Context, out io.Writer) error {
-	if err := applyLogLevel(); err != nil {
+	if err := applyLogLevel(slog.LevelWarn); err != nil {
 		return err
 	}
+	// demo serves no requests, so it needs no token for a non-loopback HOST.
 	cfg, err := config.Load()
 	if err != nil {
 		return err
-	}
-	addr, err := net.ResolveTCPAddr("tcp", cfg.Server.Address())
-	if err != nil {
-		return fmt.Errorf("resolve the server address %s: %w", cfg.Server.Address(), err)
 	}
 	batches, err := loadDemoBatches(time.Now())
 	if err != nil {
@@ -87,7 +86,8 @@ func runDemo(ctx context.Context, out io.Writer) error {
 	} else {
 		fmt.Fprintf(out, "Loaded %d sample traces into project %q.\n", added, demoProjectName)
 	}
-	fmt.Fprintf(out, "With the server running (`continua`), open %s/traces?project_id=%s\n", serverURL(addr), project.ID)
+	fmt.Fprintf(out, "With the server running (`continua`), open %s/traces?project_id=%s\n",
+		serverURL(cfg.Server.Host, cfg.Server.Port), project.ID)
 	return nil
 }
 
