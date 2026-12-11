@@ -9,11 +9,13 @@
 // rows it read. That is why LockTraceUUID needs no lock of its own. The file is in WAL
 // mode, so readers never wait for the writer.
 //
-// Durability. synchronous=NORMAL syncs the file at each checkpoint, not at each commit.
-// A crash of the process loses no commit that the store acknowledged; a crash of the OS
-// or a power loss can roll back the commits since the last checkpoint. On macOS, fsync
-// does not flush the drive's cache, so checkpoint_fullfsync makes each checkpoint use
-// F_FULLFSYNC: one full flush per checkpoint, not per commit (#447).
+// Durability. No acknowledged data is lost: synchronous=FULL syncs the WAL at each
+// commit, so a commit that the store acknowledged survives a crash of the process or of
+// the OS. On Linux it also survives a power loss. On macOS, fsync does not flush the
+// drive's cache, so a power loss can still lose the commits since the last checkpoint,
+// unless fullfsync is on. fullfsync at each commit costs 8.4 ms a batch against 4.8 ms
+// (#453), so checkpoint_fullfsync makes each checkpoint use F_FULLFSYNC instead: one
+// full flush per checkpoint, not per commit (#447).
 //
 // Write gate. Before BEGIN IMMEDIATE, a writer takes a flock on <file>.write.lock.
 // SQLite's busy handler polls with sleeps and keeps no queue, so a writer in one
@@ -51,6 +53,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/url"
 	"os"
@@ -70,7 +73,7 @@ import (
 const (
 	// writePragmas configure the write connection. analysis_limit bounds the rows
 	// that PRAGMA optimize reads per index.
-	writePragmas = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)" +
+	writePragmas = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)" +
 		"&_pragma=checkpoint_fullfsync(1)&_pragma=foreign_keys(1)&_pragma=analysis_limit(1000)&_txlock=immediate"
 	// readPragmas configure the read connections. Open has switched the file to WAL
 	// before the first of them opens.
@@ -105,9 +108,12 @@ var _ store.Store = (*Store)(nil)
 // SQLITE_BUSY after 5 s when another program holds the file's write lock (see the
 // package comment). Close releases the store.
 func Open(ctx context.Context, path string) (*Store, error) {
-	// The file holds the user's traces: the directory is the owner's only.
+	// The file holds the user's traces: the directory and the file are the owner's only.
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create the directory of %s: %w", path, err)
+	}
+	if err := createOwnerOnly(path); err != nil {
+		return nil, err
 	}
 	s := &Store{path: path, stopOptimize: make(chan struct{}), optimizeDone: make(chan struct{})}
 	if err := s.open(ctx); err != nil {
@@ -148,6 +154,21 @@ func (s *Store) open(ctx context.Context) error {
 	s.read.SetMaxIdleConns(readConns)
 	s.q = platformsqlite.New(s.read)
 	return nil
+}
+
+// createOwnerOnly creates an empty file at path, with mode 0600, when there is none: an
+// empty file is an empty database. SQLite gives the WAL and shared-memory files the mode
+// of the database file, so they are the owner's only too. A file that exists keeps its
+// mode.
+func createOwnerOnly(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("create %s: %w", path, err)
+	}
+	return f.Close()
 }
 
 // fileURI returns the file: URI of path. The URI form lets a path hold '?', '#' or '%',

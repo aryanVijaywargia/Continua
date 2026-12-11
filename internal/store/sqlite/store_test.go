@@ -92,6 +92,35 @@ func TestOpenCreatesTheDirectory(t *testing.T) {
 	}
 }
 
+// The file and its WAL and shared-memory files hold the user's traces: only the owner may
+// read them, also in a home that other users can list, such as a Docker volume (#453).
+// A file that exists keeps its mode.
+func TestOpenCreatesTheFilesForTheOwnerOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix file modes")
+	}
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o755))
+	path := filepath.Join(dir, "continua.db")
+	s := openStore(t, path)
+	testutil.CreateProject(t, s) // a write, so the WAL holds a commit
+
+	for _, file := range []string{path, path + "-wal", path + "-shm"} {
+		info, err := os.Stat(file)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), file)
+	}
+
+	shared := filepath.Join(dir, "shared.db")
+	require.NoError(t, os.WriteFile(shared, nil, 0o640))
+	require.NoError(t, os.Chmod(shared, 0o640))
+	openStore(t, shared)
+	info, err := os.Stat(shared)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o640), info.Mode().Perm())
+}
+
 // RepairTraceTotals recomputes, from the spans, the totals of every trace that a write
 // outside the span triggers left wrong, and then each trace's rollup (#522).
 func TestRepairTraceTotals(t *testing.T) {

@@ -55,7 +55,7 @@ func TestOpenConfiguresTheConnections(t *testing.T) {
 		want   string
 	}{
 		{s.write, "journal_mode", "wal"},
-		{s.write, "synchronous", "1"}, // NORMAL
+		{s.write, "synchronous", "2"}, // FULL: an acknowledged commit survives an OS crash
 		{s.write, "checkpoint_fullfsync", "1"},
 		{s.write, "foreign_keys", "1"},
 		{s.write, "busy_timeout", "5000"},
