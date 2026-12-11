@@ -446,14 +446,14 @@ describe('EngineRunsPage', () => {
           .getAllByRole('tab')
           .map((tab) => tab.textContent)
       ).toEqual([
-        'All4',
-        'Running1',
-        'Waiting0',
-        'Failed1',
-        'Completed0',
-        'Cancelled0',
-        'Queued1',
-        'Quarantined1',
+        'All 4',
+        'Running 1',
+        'Waiting 0',
+        'Failed 1',
+        'Completed 0',
+        'Cancelled 0',
+        'Queued 1',
+        'Quarantined 1',
       ]);
     });
     expect(within(tablist).getByText('1', { selector: '#engine-runs-tab-failed span' })).toHaveClass(
@@ -495,7 +495,7 @@ describe('EngineRunsPage', () => {
         within(screen.getByRole('tablist', { name: 'Run status' })).getByRole('tab', {
           selected: true,
         })
-      ).toHaveTextContent('Running1');
+      ).toHaveTextContent('Running 1');
       fetchMock.mockClear();
 
       await act(async () => {

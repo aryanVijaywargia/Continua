@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearApiKey } from '../api/client';
 import { RuntimeAuthStateProvider } from '../auth/runtime';
 import { ThemeProvider } from '../hooks/ThemeProvider';
-import { buildProjectPath } from '../utils/projectSearchParams';
 import { renderTraceRoutes } from './testUtils';
 import { SettingsPage } from './SettingsPage';
 
@@ -87,7 +86,7 @@ describe('SettingsPage', () => {
     expect(screen.getByText('Demo dashboard')).toBeInTheDocument();
   });
 
-  it('links to engine projection repair while preserving project scope', () => {
+  it('links to the engine health repair section while preserving project scope', () => {
     const projectId = '123e4567-e89b-12d3-a456-426614174000';
 
     render(
@@ -112,7 +111,7 @@ describe('SettingsPage', () => {
 
     expect(link).toHaveAttribute(
       'href',
-      buildProjectPath('/tools/engine-projections', projectId)
+      `/tools/engine-health?project_id=${projectId}#projection-repair`
     );
   });
 
