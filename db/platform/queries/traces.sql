@@ -8,13 +8,6 @@ WHERE t.id = sqlc.arg(id)
 -- name: GetTraceByExternalID :one
 SELECT * FROM traces WHERE project_id = $1 AND trace_id = $2;
 
--- name: GetTraceByProjectAndEngineRunIDForUpdate :one
-SELECT *
-FROM traces
-WHERE project_id = $1
-  AND engine_run_id = $2
-FOR UPDATE;
-
 -- name: ListTraceSessionExternalIDs :many
 -- The session each of the given traces is filed under, read without a lock. Ingest reads
 -- it before its session upserts, so a session that a trace will not take is not created.

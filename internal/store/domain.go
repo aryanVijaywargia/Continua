@@ -99,3 +99,82 @@ type UpsertTraceParams struct {
 	StartTime   *time.Time
 	EndTime     *time.Time
 }
+
+// SpanSummary is a span without its payload columns (input, output, thinking,
+// metadata), as ListSpanSummariesByTrace returns it. HasInput and HasOutput say whether
+// the span has a payload; GetSpanPayload reads it.
+type SpanSummary struct {
+	ID uuid.UUID
+	// TraceID is the internal id of the span's trace (traces.id).
+	TraceID uuid.UUID
+	// SpanID and ParentSpanID are the external ids the producer sent.
+	SpanID        string
+	ParentSpanID  *string
+	Name          string
+	Type          string
+	Status        string
+	StatusMessage *string
+	StartTime     time.Time
+	EndTime       *time.Time
+	DurationMs    *int64
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+
+	HasInput                bool
+	InputTruncated          *bool
+	InputOriginalSizeBytes  *int64
+	InputTruncationReason   *string
+	HasOutput               bool
+	OutputTruncated         *bool
+	OutputOriginalSizeBytes *int64
+	OutputTruncationReason  *string
+
+	Model            *string
+	Provider         *string
+	PromptTokens     *int64
+	CompletionTokens *int64
+	TotalCost        *float64
+}
+
+// SpanPayload is the payload of one span. Each field is nil when the span has none.
+type SpanPayload struct {
+	Input    json.RawMessage
+	Output   json.RawMessage
+	Metadata json.RawMessage
+}
+
+// UpsertSpanParams is one span record for Tx.UpsertSpan. A nil field keeps the stored
+// value; db/platform/queries/spans.sql (UpsertSpan) holds the merge rules.
+type UpsertSpanParams struct {
+	ProjectID uuid.UUID
+	// TraceID is the internal id of the span's trace (traces.id).
+	TraceID       uuid.UUID
+	SpanID        string
+	ParentSpanID  *string
+	Name          string
+	Type          string
+	Status        string
+	StatusMessage *string
+	Level         string
+	StartTime     time.Time
+	EndTime       *time.Time
+
+	Input                   json.RawMessage
+	InputTruncated          *bool
+	InputOriginalSizeBytes  *int64
+	InputTruncationReason   *string
+	Output                  json.RawMessage
+	OutputTruncated         *bool
+	OutputOriginalSizeBytes *int64
+	OutputTruncationReason  *string
+	Metadata                json.RawMessage
+
+	Model            *string
+	Provider         *string
+	PromptTokens     *int64
+	CompletionTokens *int64
+	TotalTokens      *int64
+	TotalCost        *float64
+	Sequence         *int32
+	Depth            *int32
+}

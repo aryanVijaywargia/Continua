@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
 	publicprojection "github.com/continua-ai/continua/engine/pkg/projection"
 	"github.com/continua-ai/continua/internal/store"
@@ -326,7 +325,7 @@ func TestSpanToAPI_MapsLLMContextAndTruncationFields(t *testing.T) {
 		inputSize := int64(524288)
 		outputSize := int64(1048576)
 
-		span := platform.ListSpanSummariesByTraceRow{
+		span := store.SpanSummary{
 			ID:                      uuid.New(),
 			TraceID:                 uuid.New(),
 			SpanID:                  "span-1",
@@ -368,7 +367,7 @@ func TestSpanToAPI_MapsLLMContextAndTruncationFields(t *testing.T) {
 		inputTruncated := false
 		outputTruncated := false
 
-		span := platform.ListSpanSummariesByTraceRow{
+		span := store.SpanSummary{
 			ID:              uuid.New(),
 			TraceID:         uuid.New(),
 			SpanID:          "span-2",

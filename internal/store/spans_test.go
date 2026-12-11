@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -304,4 +305,92 @@ func TestUpsertSpan_DurationRecomputedWhenEarlierStartArrives(t *testing.T) {
 	expected := t3.Sub(t1).Milliseconds()
 	assert.InDelta(t, float64(expected), float64(*spanFinal.DurationMs), 1,
 		"duration_ms should be recomputed using merged (earliest start, latest end)")
+}
+
+// A span written through Tx.UpsertSpan reads back field for field through
+// ListSpanSummariesByTrace and GetSpanPayload. The span is written twice, as a retried
+// record is, because UpsertSpan computes duration_ms only when it merges.
+func TestSpanReadsAndWrites_ConvertEveryColumn(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	q := s.Queries()
+
+	projectID := testutil.CreateTestProject(t, ctx, q)
+	trace := testutil.CreateTestTrace(t, ctx, q, projectID, "trace-span-columns")
+	start := time.Date(2026, 3, 12, 9, 0, 0, 0, time.UTC)
+	end := start.Add(1500 * time.Millisecond)
+
+	record := store.UpsertSpanParams{
+		ProjectID:              projectID,
+		TraceID:                trace,
+		SpanID:                 "span-1",
+		ParentSpanID:           testutil.StrPtr("root"),
+		Name:                   "charge",
+		Type:                   "llm",
+		Status:                 "failed",
+		StatusMessage:          testutil.StrPtr("card declined"),
+		Level:                  "error",
+		StartTime:              start,
+		EndTime:                &end,
+		Input:                  []byte(`{"amount":12}`),
+		InputTruncated:         testutil.BoolPtr(true),
+		InputOriginalSizeBytes: testutil.Int64Ptr(2048),
+		InputTruncationReason:  testutil.StrPtr("size_limit"),
+		Output:                 []byte(`null`),
+		OutputTruncated:        testutil.BoolPtr(false),
+		Metadata:               []byte(`{"attempt":2}`),
+		Model:                  testutil.StrPtr("gpt-4o"),
+		Provider:               testutil.StrPtr("openai"),
+		PromptTokens:           testutil.Int64Ptr(10),
+		CompletionTokens:       testutil.Int64Ptr(20),
+		TotalTokens:            testutil.Int64Ptr(30),
+		TotalCost:              testutil.Ptr(0.123456),
+		Sequence:               testutil.Int32Ptr(3),
+		Depth:                  testutil.Int32Ptr(1),
+	}
+	tx, err := s.BeginTx(ctx, pgx.TxOptions{})
+	require.NoError(t, err)
+	require.NoError(t, tx.UpsertSpan(ctx, &record))
+	require.NoError(t, tx.UpsertSpan(ctx, &record))
+	require.NoError(t, tx.Commit(ctx))
+
+	spans, err := s.ListSpanSummariesByTrace(ctx, store.BoundScope(projectID), trace)
+	require.NoError(t, err)
+	require.Len(t, spans, 1)
+	got := spans[0]
+
+	assert.NotEqual(t, uuid.Nil, got.ID)
+	assert.Equal(t, trace, got.TraceID)
+	assert.Equal(t, "span-1", got.SpanID)
+	assert.Equal(t, testutil.StrPtr("root"), got.ParentSpanID)
+	assert.Equal(t, "charge", got.Name)
+	assert.Equal(t, "llm", got.Type)
+	assert.Equal(t, "failed", got.Status)
+	assert.Equal(t, testutil.StrPtr("card declined"), got.StatusMessage)
+	assert.True(t, got.StartTime.Equal(start))
+	require.NotNil(t, got.EndTime)
+	assert.True(t, got.EndTime.Equal(end))
+	assert.Equal(t, testutil.Int64Ptr(1500), got.DurationMs)
+	assert.False(t, got.CreatedAt.IsZero())
+	assert.False(t, got.UpdatedAt.IsZero())
+	assert.True(t, got.HasInput)
+	assert.Equal(t, testutil.BoolPtr(true), got.InputTruncated)
+	assert.Equal(t, testutil.Int64Ptr(2048), got.InputOriginalSizeBytes)
+	assert.Equal(t, testutil.StrPtr("size_limit"), got.InputTruncationReason)
+	assert.True(t, got.HasOutput, "a JSON null output is a payload")
+	assert.Equal(t, testutil.BoolPtr(false), got.OutputTruncated)
+	assert.Nil(t, got.OutputOriginalSizeBytes)
+	assert.Nil(t, got.OutputTruncationReason)
+	assert.Equal(t, testutil.StrPtr("gpt-4o"), got.Model)
+	assert.Equal(t, testutil.StrPtr("openai"), got.Provider)
+	assert.Equal(t, testutil.Int64Ptr(10), got.PromptTokens)
+	assert.Equal(t, testutil.Int64Ptr(20), got.CompletionTokens)
+	assert.Equal(t, testutil.Ptr(0.123456), got.TotalCost)
+
+	payload, err := s.GetSpanPayload(ctx, store.BoundScope(projectID), trace, got.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"amount":12}`, string(payload.Input))
+	assert.Equal(t, "null", string(payload.Output))
+	assert.JSONEq(t, `{"attempt":2}`, string(payload.Metadata))
 }
