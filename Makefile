@@ -23,7 +23,9 @@ MIGRATE := $(call GO_TOOL,migrate)
 # through go.work), so build it with `go tool -n` and run the binary directly.
 GOLANGCI_LINT = $(shell GOWORK=off go tool -n -modfile=$(CURDIR)/tools/golangci-lint.mod golangci-lint)
 GO_BUILD_CACHE ?= /tmp/continua-go-build
-GOLANGCI_LINT_CACHE ?= /tmp/continua-golangci-cache
+# One golangci-lint cache per checkout: a cache shared by several worktrees reports
+# issues with paths from the other worktrees.
+GOLANGCI_LINT_CACHE ?= $(CURDIR)/.cache/golangci-lint
 LINT_ENV := GOCACHE=$(GO_BUILD_CACHE) GOLANGCI_LINT_CACHE=$(GOLANGCI_LINT_CACHE)
 
 .PHONY: all setup generate build build-engine test test-go test-js lint lint-go lint-js \
