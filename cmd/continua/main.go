@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/spf13/cobra"
 	"go.uber.org/dig"
 	"go.uber.org/fx"
@@ -45,7 +46,8 @@ func newRootCmd() *cobra.Command {
 	rootCmd := &cobra.Command{
 		Use:   "continua",
 		Short: "Continua - AI Agent Observability Platform",
-		Long:  `Continua helps you debug AI agents by capturing and replaying their execution traces.`,
+		Long: "Continua helps you debug AI agents by capturing and replaying their execution traces.\n" +
+			"With no subcommand it starts the server, as `continua serve` does.\n\n" + storageHelp,
 		// continua with no subcommand starts the server.
 		RunE: serve.RunE,
 		// main prints the error once, and a failed start is not a usage mistake.
@@ -65,11 +67,23 @@ func serveCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "serve",
 		Short: "Start the Continua server",
+		Long: "Start the server: the REST API, OTLP ingest and the embedded console. It applies\n" +
+			"the migrations first.\n\n" + storageHelp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runServer()
 		},
 	}
 }
+
+// storageHelp says where the server stores its data, and the address settings.
+const storageHelp = `Storage:
+  DATABASE_URL not set  SQLite at $CONTINUA_HOME/continua.db (CONTINUA_HOME defaults to
+                        ~/.continua). The engine is not available: /v1/engine answers 501.
+  DATABASE_URL set      Postgres at that URL. The durable engine needs it until the next
+                        release.
+
+Address: HOST (default 127.0.0.1) and PORT (default 8080). A HOST that is not a loopback
+address needs CONTINUA_AUTH_TOKEN.`
 
 func runServer() error {
 	if err := applyLogLevel(slog.LevelInfo); err != nil {
@@ -141,6 +155,19 @@ func storeModule(cfg *config.Config) fx.Option {
 		return sqlite.Module
 	}
 	return fx.Options(pg.Module, enginecontrol.Module, maintenance.Module, api.EngineModule)
+}
+
+// dataLine names the store that the server writes to, so that a user who forgot
+// DATABASE_URL sees that the server runs on SQLite. It never shows the password.
+func dataLine(db config.DatabaseConfig) string {
+	if db.URL == "" {
+		return "Data: " + db.Path
+	}
+	pgCfg, err := pgconn.ParseConfig(db.URL)
+	if err != nil {
+		return "Data: Postgres (DATABASE_URL)"
+	}
+	return fmt.Sprintf("Data: Postgres database %s on %s:%d (DATABASE_URL)", pgCfg.Database, pgCfg.Host, pgCfg.Port)
 }
 
 // constructionErrorFilter drops Fx's reports of a failed constructor or
@@ -297,9 +324,7 @@ func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, handler http.Handler) 
 
 			addr := listener.Addr().(*net.TCPAddr)
 			fmt.Printf("Continua is running at %s\n", serverURL(addr.IP.String(), strconv.Itoa(addr.Port)))
-			if cfg.Database.URL == "" {
-				fmt.Printf("Data: %s\n", cfg.Database.Path)
-			}
+			fmt.Println(dataLine(cfg.Database))
 			go func() {
 				if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					slog.Error("http server stopped unexpectedly", "err", err)

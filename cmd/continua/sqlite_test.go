@@ -18,6 +18,7 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/continua-ai/continua/internal/api"
+	"github.com/continua-ai/continua/internal/config"
 )
 
 // TestMain points CONTINUA_HOME at a temp dir, so that no test writes to the real
@@ -190,6 +191,30 @@ func TestRepairTotals(t *testing.T) {
 	err = cmd.Execute()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "DATABASE_URL is set")
+}
+
+// The start names the store, so a user who forgot DATABASE_URL sees that the server runs
+// on SQLite. The Postgres line never shows the password.
+func TestDataLineNamesTheStore(t *testing.T) {
+	assert.Equal(t, "Data: /home/me/.continua/continua.db",
+		dataLine(config.DatabaseConfig{Path: "/home/me/.continua/continua.db"}))
+	line := dataLine(config.DatabaseConfig{URL: "postgres://continua:secret@db.example:5433/traces?sslmode=disable"})
+	assert.Equal(t, "Data: Postgres database traces on db.example:5433 (DATABASE_URL)", line)
+	assert.NotContains(t, line, "secret")
+}
+
+// serve --help, and continua --help, say where the data goes.
+func TestServeHelpNamesTheStorageVariables(t *testing.T) {
+	for _, args := range [][]string{{"serve", "--help"}, {"--help"}} {
+		var out bytes.Buffer
+		cmd := newRootCmd()
+		cmd.SetArgs(args)
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Execute())
+		for _, want := range []string{"DATABASE_URL", "CONTINUA_HOME", "$CONTINUA_HOME/continua.db"} {
+			assert.Contains(t, out.String(), want, strings.Join(args, " "))
+		}
+	}
 }
 
 // serveLoopback sends a request with Host 127.0.0.1 and a JSON body.
