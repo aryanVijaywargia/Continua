@@ -4,6 +4,7 @@ run:
 linters:
   enable:
     - copyloopvar
+    - depguard
     - gocritic
     - misspell
     - nakedret
@@ -12,6 +13,31 @@ linters:
     - unconvert
     - unparam
   settings:
+    depguard:
+      rules:
+        # The API and ingest code reach the database only through internal/store, which
+        # returns domain structs (#448). That keeps them free of the Postgres driver and
+        # the sqlc rows, so a SQLite store can sit behind the same calls. Tests seed rows
+        # through sqlc and pgtype, so the rule skips them.
+        store-boundary:
+          list-mode: lax
+          files:
+            - "**/internal/api/**"
+            - "**/internal/ingest/**"
+            - "!$test"
+            # These engine handler files use the engine's own Postgres store and
+            # transactions. They keep pgx until the engine moves off Postgres in Phase 3;
+            # the store interface story (#449) does not change them. The other engine
+            # files stay under the rule.
+            - "!**/internal/api/engine_activities.go"
+            - "!**/internal/api/engine_control.go"
+            - "!**/internal/api/engine_control_helpers.go"
+            - "!**/internal/api/engine_mapper.go"
+          deny:
+            - pkg: github.com/jackc/pgx
+              desc: use the domain types and methods of internal/store
+            - pkg: github.com/continua-ai/continua/db/gen/go/platform
+              desc: use the domain types and methods of internal/store
     gocritic:
       enabled-tags:
         - diagnostic

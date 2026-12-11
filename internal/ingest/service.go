@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/continua-ai/continua/internal/store"
 )
@@ -20,9 +18,6 @@ const (
 	// conflictBackoff is the backoff step between conflict retries. Retry n waits n
 	// steps plus up to one step of jitter.
 	conflictBackoff = 20 * time.Millisecond
-
-	sqlStateDeadlock             = "40P01"
-	sqlStateSerializationFailure = "40001"
 )
 
 // ErrWriteConflict reports that a batch lost a lock conflict with concurrent
@@ -74,7 +69,7 @@ func (s *Service) Ingest(ctx context.Context, projectID uuid.UUID, req *IngestRe
 // back its claim along with every other write, so the next attempt claims afresh and
 // reports a duplicate only if another request committed the same batch key meanwhile.
 func (s *Service) ingestOnce(ctx context.Context, projectID uuid.UUID, req *IngestRequest) (*IngestResponse, error) {
-	tx, err := s.store.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.store.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
@@ -134,7 +129,7 @@ func (s *Service) ingestOnce(ctx context.Context, projectID uuid.UUID, req *Inge
 func retryOnConflict(ctx context.Context, projectID uuid.UUID, batchKey string, op func() error) error {
 	for attempt := 1; ; attempt++ {
 		err := op()
-		code := conflictSQLState(err)
+		code := store.ConflictCode(err)
 		if code == "" {
 			return err
 		}
@@ -157,16 +152,6 @@ func retryOnConflict(ctx context.Context, projectID uuid.UUID, batchKey string, 
 		case <-backoff.C:
 		}
 	}
-}
-
-// conflictSQLState returns the SQLSTATE of the deadlock or serialization failure in
-// err's chain, or "" when err is not one.
-func conflictSQLState(err error) string {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && (pgErr.Code == sqlStateDeadlock || pgErr.Code == sqlStateSerializationFailure) {
-		return pgErr.Code
-	}
-	return ""
 }
 
 // IsValidationError reports whether err, or any error it wraps, is a

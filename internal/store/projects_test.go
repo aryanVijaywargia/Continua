@@ -113,3 +113,21 @@ func TestNormalizeProjectName(t *testing.T) {
 		})
 	}
 }
+
+// A name that another project has gives ErrProjectNameTaken, on create and on rename.
+func TestProjectWritesReportTakenName(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	taken := testutil.UniqueID("taken")
+	_, err := s.CreateProject(ctx, taken)
+	require.NoError(t, err)
+
+	_, err = s.CreateProject(ctx, taken)
+	require.ErrorIs(t, err, store.ErrProjectNameTaken)
+
+	other, err := s.CreateProject(ctx, testutil.UniqueID("other"))
+	require.NoError(t, err)
+	_, err = s.UpdateProject(ctx, other.ID, taken)
+	require.ErrorIs(t, err, store.ErrProjectNameTaken)
+}

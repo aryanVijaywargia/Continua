@@ -397,7 +397,7 @@ func (s *engineControlService) StartRun(
 			return engineStartRunResult{}, mergeErr
 		}
 		if mergedSession != nil {
-			session, err = tx.UpdateSession(ctx, *mergedSession)
+			session, err = tx.UpdateSession(ctx, mergedSession)
 			if err != nil {
 				return engineStartRunResult{}, err
 			}
@@ -1579,9 +1579,9 @@ func (req *engineStartRunRequest) TraceRelease() string {
 }
 
 func mergeSessionUpdate(
-	session *platformdb.Session,
+	session *store.Session,
 	input *engineStartSession,
-) (*platformdb.UpdateSessionParams, error) {
+) (*store.UpdateSessionParams, error) {
 	if input == nil || session == nil {
 		return nil, nil
 	}
@@ -1611,7 +1611,7 @@ func mergeSessionUpdate(
 		return nil, nil
 	}
 
-	return &platformdb.UpdateSessionParams{
+	return &store.UpdateSessionParams{
 		ID:       session.ID,
 		Name:     name,
 		Metadata: metadataBytes,

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/continua-ai/continua/db/gen/go/platform"
 )
 
 // SessionSortBy controls session list sorting.
@@ -154,21 +156,22 @@ func (s *Store) ListSessionsFiltered(ctx context.Context, filter SessionFilter) 
 	defer rows.Close()
 
 	for rows.Next() {
-		var session SessionWithCount
+		var row platform.Session
+		var traceCount int64
 		if err := rows.Scan(
-			&session.ID,
-			&session.ProjectID,
-			&session.Name,
-			&session.UserID,
-			&session.Metadata,
-			&session.CreatedAt,
-			&session.UpdatedAt,
-			&session.ExternalID,
-			&session.TraceCount,
+			&row.ID,
+			&row.ProjectID,
+			&row.Name,
+			&row.UserID,
+			&row.Metadata,
+			&row.CreatedAt,
+			&row.UpdatedAt,
+			&row.ExternalID,
+			&traceCount,
 		); err != nil {
 			return result, fmt.Errorf("scan session: %w", err)
 		}
-		result.Sessions = append(result.Sessions, session)
+		result.Sessions = append(result.Sessions, SessionWithCount{Session: sessionFromRow(&row), TraceCount: traceCount})
 	}
 
 	if err := rows.Err(); err != nil {

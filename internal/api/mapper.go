@@ -4,9 +4,6 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
-
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
 )
 
@@ -54,7 +51,7 @@ func traceToAPI(t *store.TraceRead) Trace {
 	return trace
 }
 
-func projectToAPI(project *platform.Project) Project {
+func projectToAPI(project *store.Project) Project {
 	return Project{
 		Id:        project.ID,
 		Name:      project.Name,
@@ -269,8 +266,8 @@ func syntheticTimelineEventToAPI(sp *store.SpanSummary, eventType TimelineEventT
 	}
 }
 
-// sessionToAPI converts a database session to an API session.
-func sessionToAPI(s *platform.Session) Session {
+// sessionToAPI converts a stored session to an API session.
+func sessionToAPI(s *store.Session) Session {
 	session := Session{
 		Id:         s.ID,
 		ExternalId: s.ExternalID,
@@ -296,7 +293,7 @@ func sessionToAPI(s *platform.Session) Session {
 }
 
 // sessionWithCountToAPI converts a session with trace count to an API session.
-func sessionWithCountToAPI(s *platform.Session, traceCount int64) Session {
+func sessionWithCountToAPI(s *store.Session, traceCount int64) Session {
 	session := sessionToAPI(s)
 	tc := int(traceCount)
 	session.TraceCount = &tc
@@ -574,8 +571,8 @@ func sessionNarrativeSummaryToAPI(summary *store.SessionNarrativeSummary) sessio
 	// Keep this mapper aligned with the summary query's status normalization semantics.
 	// Summary last_activity_at is intentionally trace-level approximate; per-trace
 	// latest_activity_at remains the authoritative activity timestamp.
-	if totalCostUsd, err := numericToFloat32(summary.TotalCostUsd); err == nil {
-		apiSummary.TotalCostUsd = totalCostUsd
+	if summary.TotalCostUsd != nil {
+		apiSummary.TotalCostUsd = float32(*summary.TotalCostUsd)
 	}
 
 	return apiSummary
@@ -609,9 +606,12 @@ func sessionNarrativeTraceToAPI(trace *store.SessionNarrativeTrace) SessionNarra
 	if trace.DurationMs != nil {
 		apiTrace.DurationMs = trace.DurationMs
 	}
-	if totalCostUsd, err := numericToFloat32(trace.TotalCostUsd); err == nil {
-		apiTrace.TotalCostUsd = &totalCostUsd
+	// A trace without a cost reports 0, not an absent field.
+	var totalCostUsd float32
+	if trace.TotalCostUsd != nil {
+		totalCostUsd = float32(*trace.TotalCostUsd)
 	}
+	apiTrace.TotalCostUsd = &totalCostUsd
 
 	return apiTrace
 }
@@ -768,17 +768,4 @@ type jsonNull struct{}
 
 func (jsonNull) MarshalJSON() ([]byte, error) {
 	return []byte("null"), nil
-}
-
-// numericToFloat32 converts a pgtype.Numeric to float32.
-func numericToFloat32(n pgtype.Numeric) (float32, error) {
-	// Get the numeric as a float64 first
-	f64, err := n.Float64Value()
-	if err != nil {
-		return 0, err
-	}
-	if !f64.Valid {
-		return 0, nil
-	}
-	return float32(f64.Float64), nil
 }

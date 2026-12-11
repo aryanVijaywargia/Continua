@@ -49,7 +49,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - `internal/api`: OpenAPI-backed handlers, auth middleware, mappers, router, timeline helpers.
 - `internal/ingest`: ingest request DTOs, validation, synchronous orchestration, shared write path.
 - `internal/maintenance`: the engine retention timer, once at start and then every 24 h; it starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
-- `internal/store`: sqlc-backed store wrappers plus custom trace search SQL.
+- `internal/store`: the data-access layer. Its methods run sqlc queries (plus custom trace and session search SQL) and return the domain structs in `internal/store/domain.go`.
 - `db/platform`: Postgres migrations and SQLC query inputs.
 - `contracts`: OpenAPI and generated client/server types.
 - `web`: Vite React debugger UI.
@@ -66,8 +66,9 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - Keep ingest orchestration in `internal/ingest/service.go`.
 - Keep shared ingest validation and DB write-path logic in `internal/ingest/processor.go`.
 - Keep background concerns in `internal/maintenance/`, not in handlers.
-- Keep store wrappers thin. Use sqlc queries first; use handwritten SQL only where dynamic filtering genuinely requires it, as in `internal/store/search.go`.
-- Never leak sqlc/model types directly to API responses. Always map through `internal/api/mapper.go`.
+- Keep store methods thin: run a sqlc query and convert its row to a domain struct. Use handwritten SQL only where dynamic filtering genuinely requires it, as in `internal/store/search.go`.
+- Production code in `internal/api` and `internal/ingest` must not import pgx (`pgtype`, `pgconn` included) or the sqlc package `db/gen/go/platform`; the depguard rule `store-boundary` in `.golangci.yml` fails `make lint` if it does. Tests may use them to seed rows. Four engine handler files that use the engine's own Postgres store (`engine_activities.go`, `engine_control.go`, `engine_control_helpers.go`, `engine_mapper.go`) are excepted until the engine moves off Postgres.
+- Never leak store types directly to API responses. Always map through `internal/api/mapper.go`.
 - Project scoping is resolved by `internal/api/middleware/project.go`; handlers should pull `project_id` from request context, not from request bodies.
 
 ## Contracts, Generation, And Generated Files

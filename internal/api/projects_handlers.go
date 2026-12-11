@@ -97,7 +97,7 @@ func writeProjectMutationError(w http.ResponseWriter, err error, fallbackMessage
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "Project not found")
-	case isUniqueViolation(err):
+	case errors.Is(err, store.ErrProjectNameTaken):
 		writeError(w, http.StatusConflict, "project_name_taken", "Another project already has this name")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", fallbackMessage)

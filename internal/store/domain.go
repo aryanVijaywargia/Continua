@@ -221,3 +221,45 @@ type InsertSpanEventParams struct {
 	TruncationReason  *string
 	IdempotencyKey    *string
 }
+
+// Project is one row of the projects table.
+type Project struct {
+	ID        uuid.UUID
+	Name      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// Session is one row of the sessions table.
+type Session struct {
+	ID        uuid.UUID
+	ProjectID uuid.UUID
+	// ExternalID is the session id the producer sent.
+	ExternalID string
+	Name       *string
+	UserID     *string
+	Metadata   json.RawMessage
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+// SessionWithCount is a session with the number of traces in it.
+type SessionWithCount struct {
+	Session
+	TraceCount int64
+}
+
+// UpdateSessionParams sets the name and metadata of the session with id ID. The
+// metadata replaces the stored metadata.
+type UpdateSessionParams struct {
+	ID       uuid.UUID
+	Name     *string
+	Metadata json.RawMessage
+}
+
+// BatchClaim is the ingest batch that holds a batch key. Inserted is false when an
+// earlier request claimed the key.
+type BatchClaim struct {
+	ID       uuid.UUID
+	Inserted bool
+}
