@@ -1,33 +1,27 @@
-package pg_test
+package store_test
 
 import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func TestListSessionsFiltered_CreatedAtSortAndTotal(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
+	projectID := testutil.CreateProject(t, s).ID
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	base := time.Date(2026, 3, 10, 9, 0, 0, 0, time.UTC)
-
-	older := createSessionAt(t, ctx, s, projectID, "sess-older", "Older", "user-1", base)
-	middle := createSessionAt(t, ctx, s, projectID, "sess-middle", "Middle", "user-1", base.Add(time.Hour))
-	newer := createSessionAt(t, ctx, s, projectID, "sess-newer", "Newer", "user-1", base.Add(2*time.Hour))
+	older := createSession(t, s, projectID, "sess-older", "Older", "user-1")
+	middle := createSession(t, s, projectID, "sess-middle", "Middle", "user-1")
+	newer := createSession(t, s, projectID, "sess-newer", "Newer", "user-1")
+	require.True(t, older.CreatedAt.Before(middle.CreatedAt) && middle.CreatedAt.Before(newer.CreatedAt))
 
 	defaultResult, err := s.ListSessionsFiltered(ctx, store.SessionFilter{
 		Scope:  store.BoundScope(projectID),
@@ -50,20 +44,16 @@ func TestListSessionsFiltered_CreatedAtSortAndTotal(t *testing.T) {
 }
 
 func TestListSessionsFiltered_TraceCountSort(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
+	projectID := testutil.CreateProject(t, s).ID
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	base := time.Date(2026, 3, 11, 9, 0, 0, 0, time.UTC)
+	zero := createSession(t, s, projectID, "sess-zero", "Zero", "user-1")
+	one := createSession(t, s, projectID, "sess-one", "One", "user-1")
+	two := createSession(t, s, projectID, "sess-two", "Two", "user-1")
 
-	zero := createSessionAt(t, ctx, s, projectID, "sess-zero", "Zero", "user-1", base)
-	one := createSessionAt(t, ctx, s, projectID, "sess-one", "One", "user-1", base.Add(time.Hour))
-	two := createSessionAt(t, ctx, s, projectID, "sess-two", "Two", "user-1", base.Add(2*time.Hour))
-
-	createSessionTraces(t, ctx, q, projectID, one.ID, 1)
-	createSessionTraces(t, ctx, q, projectID, two.ID, 2)
+	createSessionTraces(t, s, projectID, one.ID, 1)
+	createSessionTraces(t, s, projectID, two.ID, 2)
 
 	descending, err := s.ListSessionsFiltered(ctx, store.SessionFilter{
 		Scope:   store.BoundScope(projectID),
@@ -87,18 +77,14 @@ func TestListSessionsFiltered_TraceCountSort(t *testing.T) {
 }
 
 func TestListSessionsFiltered_SearchRankingAndUserFilter(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
+	projectID := testutil.CreateProject(t, s).ID
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	base := time.Date(2026, 3, 12, 9, 0, 0, 0, time.UTC)
-
-	exact := createSessionAt(t, ctx, s, projectID, "conv-123", "Exact", "user-42", base)
-	prefix := createSessionAt(t, ctx, s, projectID, "conv-1234", "Prefix", "user-42", base.Add(time.Hour))
-	nameOnly := createSessionAt(t, ctx, s, projectID, "sess-001", "conv-123 discussion", "user-42", base.Add(2*time.Hour))
-	_ = createSessionAt(t, ctx, s, projectID, "conv-1239", "Filtered Out", "user-99", base.Add(3*time.Hour))
+	exact := createSession(t, s, projectID, "conv-123", "Exact", "user-42")
+	prefix := createSession(t, s, projectID, "conv-1234", "Prefix", "user-42")
+	nameOnly := createSession(t, s, projectID, "sess-001", "conv-123 discussion", "user-42")
+	_ = createSession(t, s, projectID, "conv-1239", "Filtered Out", "user-99")
 
 	result, err := s.ListSessionsFiltered(ctx, store.SessionFilter{
 		Scope:   store.BoundScope(projectID),
@@ -115,16 +101,12 @@ func TestListSessionsFiltered_SearchRankingAndUserFilter(t *testing.T) {
 }
 
 func TestListSessionsFiltered_SearchMatchesUserID(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
+	projectID := testutil.CreateProject(t, s).ID
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	base := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
-
-	matching := createSessionAt(t, ctx, s, projectID, "sess-alpha", "Alpha", "demo-user-42", base)
-	_ = createSessionAt(t, ctx, s, projectID, "sess-beta", "Beta", "demo-user-99", base.Add(time.Hour))
+	matching := createSession(t, s, projectID, "sess-alpha", "Alpha", "demo-user-42")
+	_ = createSession(t, s, projectID, "sess-beta", "Beta", "demo-user-99")
 
 	result, err := s.ListSessionsFiltered(ctx, store.SessionFilter{
 		Scope:  store.BoundScope(projectID),
@@ -140,16 +122,12 @@ func TestListSessionsFiltered_SearchMatchesUserID(t *testing.T) {
 }
 
 func TestListSessionsFiltered_SearchMatchesSessionID(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
+	projectID := testutil.CreateProject(t, s).ID
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	base := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
-
-	matching := createSessionAt(t, ctx, s, projectID, "sess-alpha", "Alpha", "demo-user-42", base)
-	_ = createSessionAt(t, ctx, s, projectID, "sess-beta", "Beta", "demo-user-99", base.Add(time.Hour))
+	matching := createSession(t, s, projectID, "sess-alpha", "Alpha", "demo-user-42")
+	_ = createSession(t, s, projectID, "sess-beta", "Beta", "demo-user-99")
 
 	result, err := s.ListSessionsFiltered(ctx, store.SessionFilter{
 		Scope:  store.BoundScope(projectID),
@@ -166,16 +144,12 @@ func TestListSessionsFiltered_SearchMatchesSessionID(t *testing.T) {
 
 // LIKE wildcards in the query match only themselves (#381).
 func TestListSessionsFiltered_SearchWildcardsMatchLiterally(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
+	projectID := testutil.CreateProject(t, s).ID
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	base := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
-
-	literal := createSessionAt(t, ctx, s, projectID, "sess_1", "50% done", "", base)
-	_ = createSessionAt(t, ctx, s, projectID, "sessx1", "500 done", "", base.Add(time.Hour))
+	literal := createSession(t, s, projectID, "sess_1", "50% done", "")
+	_ = createSession(t, s, projectID, "sessx1", "500 done", "")
 
 	for _, query := range []string{"_", "%", "sess_1", "50%"} {
 		t.Run(query, func(t *testing.T) {
@@ -192,33 +166,21 @@ func TestListSessionsFiltered_SearchWildcardsMatchLiterally(t *testing.T) {
 }
 
 func TestListSessionsFiltered_ProjectScopingAndStablePagination(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
 
-	projectAID := testutil.CreateTestProject(t, ctx, q)
-	projectBID := testutil.CreateTestProject(t, ctx, q)
-	stableTimestamp := time.Date(2026, 3, 13, 9, 0, 0, 0, time.UTC)
+	projectAID := testutil.CreateProject(t, s).ID
+	projectBID := testutil.CreateProject(t, s).ID
 
 	projectASessionIDs := make([]uuid.UUID, 0, 5)
 	for i := 0; i < 5; i++ {
-		session := createSessionAt(
-			t,
-			ctx,
-			s,
-			projectAID,
-			fmt.Sprintf("stable-%d", i),
-			fmt.Sprintf("Stable %d", i),
-			"user-a",
-			stableTimestamp,
-		)
+		session := createSession(t, s, projectAID, fmt.Sprintf("stable-%d", i), fmt.Sprintf("Stable %d", i), "user-a")
 		projectASessionIDs = append(projectASessionIDs, session.ID)
-		createSessionTraces(t, ctx, q, projectAID, session.ID, 1)
+		createSessionTraces(t, s, projectAID, session.ID, 1)
 	}
 
-	otherProjectSession := createSessionAt(t, ctx, s, projectBID, "other-project", "Other", "user-b", stableTimestamp)
-	createSessionTraces(t, ctx, q, projectBID, otherProjectSession.ID, 3)
+	otherProjectSession := createSession(t, s, projectBID, "other-project", "Other", "user-b")
+	createSessionTraces(t, s, projectBID, otherProjectSession.ID, 3)
 
 	pageOne, err := s.ListSessionsFiltered(ctx, store.SessionFilter{
 		Scope:   store.BoundScope(projectAID),
@@ -252,54 +214,25 @@ func TestListSessionsFiltered_ProjectScopingAndStablePagination(t *testing.T) {
 	}
 }
 
-//nolint:revive // Keep testing.T first in shared test helper signatures.
-func createSessionAt(
-	t *testing.T,
-	ctx context.Context,
-	s *pg.Store,
-	projectID uuid.UUID,
-	externalID string,
-	name string,
-	userID string,
-	createdAt time.Time,
-) platform.Session {
+// createSession creates a session. The store stamps created_at with the time of the
+// write, so sessions created one after another have increasing created_at.
+func createSession(t *testing.T, s store.Store, projectID uuid.UUID, externalID, name, userID string) store.Session {
 	t.Helper()
-
-	session, err := s.Queries().CreateSession(ctx, platform.CreateSessionParams{
-		ProjectID:  projectID,
-		ExternalID: externalID,
-		Name:       optionalString(name),
-		UserID:     optionalString(userID),
+	return testutil.UpsertSession(t, s, projectID, externalID, store.SessionContextParams{
+		Name:   optionalString(name),
+		UserID: optionalString(userID),
 	})
-	require.NoError(t, err)
-
-	_, err = s.Pool().Exec(ctx, "UPDATE sessions SET created_at = $2, updated_at = $2 WHERE id = $1", session.ID, createdAt)
-	require.NoError(t, err)
-
-	session.CreatedAt = createdAt
-	session.UpdatedAt = createdAt
-	return session
 }
 
-//nolint:revive // Keep testing.T first in shared test helper signatures.
-func createSessionTraces(
-	t *testing.T,
-	ctx context.Context,
-	q *platform.Queries,
-	projectID uuid.UUID,
-	sessionID uuid.UUID,
-	count int,
-) {
+func createSessionTraces(t *testing.T, s store.Store, projectID, sessionID uuid.UUID, count int) {
 	t.Helper()
-
-	for i := 0; i < count; i++ {
-		_, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
+	for i := range count {
+		testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 			ProjectID: projectID,
-			SessionID: testutil.PgtypeUUID(sessionID),
-			TraceID:   fmt.Sprintf("trace-%s-%d", sessionID.String()[:8], i),
+			SessionID: &sessionID,
+			TraceID:   fmt.Sprintf("trace-%s-%d", sessionID, i),
 			Name:      testutil.StrPtr(fmt.Sprintf("Trace %d", i)),
 		})
-		require.NoError(t, err)
 	}
 }
 
@@ -308,12 +241,4 @@ func optionalString(value string) *string {
 		return nil
 	}
 	return &value
-}
-
-func sessionIDs(sessions []store.SessionWithCount) []uuid.UUID {
-	ids := make([]uuid.UUID, len(sessions))
-	for i := range sessions {
-		ids[i] = sessions[i].ID
-	}
-	return ids
 }

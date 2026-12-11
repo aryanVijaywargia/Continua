@@ -11,15 +11,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
-	"github.com/continua-ai/continua/internal/store/pg"
+	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
 
 type semanticHarness struct {
 	ctx       context.Context
-	q         *platform.Queries
+	store     store.Store
 	service   *Service
 	projectID uuid.UUID
 	traceID   string
@@ -30,15 +29,12 @@ type semanticHarness struct {
 func newSemanticHarness(t *testing.T) *semanticHarness {
 	t.Helper()
 
-	pool := testutil.TestDB(t)
-	s := pg.New(pool)
-	ctx := context.Background()
-
+	s := testutil.NewStore(t)
 	return &semanticHarness{
-		ctx:       ctx,
-		q:         s.Queries(),
+		ctx:       context.Background(),
+		store:     s,
 		service:   NewService(s, NewProcessor(s)),
-		projectID: testutil.CreateTestProject(t, ctx, s.Queries()),
+		projectID: testutil.CreateProject(t, s).ID,
 		traceID:   testutil.UniqueID("semantic-trace"),
 		spanID:    testutil.UniqueID("semantic-span"),
 		startTime: time.Now().UTC().Truncate(time.Microsecond),
@@ -75,16 +71,12 @@ func (h *semanticHarness) ingestWithTraceAndSpan(t *testing.T, events ...EventIn
 
 func (h *semanticHarness) createTraceOnly(t *testing.T) uuid.UUID {
 	t.Helper()
-
-	trace, err := h.q.UpsertTrace(h.ctx, platform.UpsertTraceParams{
+	return testutil.UpsertTrace(t, h.store, &store.UpsertTraceParams{
 		ProjectID: h.projectID,
 		TraceID:   h.traceID,
 		Name:      testutil.StrPtr("semantic trace"),
-		StartTime: testutil.PgtypeTimestamptz(h.startTime),
-	})
-	require.NoError(t, err)
-
-	return trace.ID
+		StartTime: &h.startTime,
+	}).ID
 }
 
 func (h *semanticHarness) ingestEventsOnly(t *testing.T, events ...EventInput) *IngestResponse {
@@ -100,25 +92,15 @@ func (h *semanticHarness) ingestEventsOnly(t *testing.T, events ...EventInput) *
 	return resp
 }
 
-func (h *semanticHarness) listEvents(t *testing.T) []platform.SpanEvent {
+func (h *semanticHarness) listEvents(t *testing.T) []store.SpanEvent {
 	t.Helper()
-
-	trace, err := h.q.GetTraceByExternalID(h.ctx, platform.GetTraceByExternalIDParams{
-		ProjectID: h.projectID,
-		TraceID:   h.traceID,
-	})
+	trace := testutil.TraceByExternalID(t, h.store, h.projectID, h.traceID)
+	events, err := h.store.ListSpanEventsByTrace(h.ctx, store.BoundScope(h.projectID), trace.ID)
 	require.NoError(t, err)
-
-	events, err := h.q.ListSpanEventsByTrace(h.ctx, platform.ListSpanEventsByTraceParams{
-		TraceID:         trace.ID,
-		ProjectFilterID: testutil.PgtypeUUID(h.projectID),
-	})
-	require.NoError(t, err)
-
 	return events
 }
 
-func decodeEventPayload(t *testing.T, event platform.SpanEvent) map[string]any {
+func decodeEventPayload(t *testing.T, event store.SpanEvent) map[string]any {
 	t.Helper()
 
 	if len(event.Payload) == 0 {
@@ -130,7 +112,7 @@ func decodeEventPayload(t *testing.T, event platform.SpanEvent) map[string]any {
 	return payload
 }
 
-func payloadsByEventType(t *testing.T, events []platform.SpanEvent) map[string][]map[string]any {
+func payloadsByEventType(t *testing.T, events []store.SpanEvent) map[string][]map[string]any {
 	t.Helper()
 
 	grouped := make(map[string][]map[string]any, len(events))

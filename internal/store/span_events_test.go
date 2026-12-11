@@ -1,4 +1,4 @@
-package pg_test
+package store_test
 
 import (
 	"context"
@@ -10,20 +10,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 // An event written through Tx.InsertSpanEvent reads back field for field through
 // ListSpanEventsByTrace, and an unset column reads back as nil.
 func TestSpanEventReadsAndWrites_ConvertEveryColumn(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	trace := testutil.CreateTestTrace(t, ctx, q, projectID, "trace-event-columns")
+	projectID := testutil.CreateProject(t, s).ID
+	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{ProjectID: projectID, TraceID: "trace-event-columns"}).ID
 	eventTs := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
 
 	full := store.InsertSpanEventParams{
@@ -41,21 +38,23 @@ func TestSpanEventReadsAndWrites_ConvertEveryColumn(t *testing.T) {
 		TruncationReason:  testutil.StrPtr("size_limit"),
 		IdempotencyKey:    testutil.StrPtr("event-1"),
 	}
-	tx, err := s.Begin(ctx)
-	require.NoError(t, err)
-	fullID, err := tx.InsertSpanEvent(ctx, &full)
-	require.NoError(t, err)
-	minimalID, err := tx.InsertSpanEvent(ctx, &store.InsertSpanEventParams{
-		ProjectID: projectID,
-		TraceID:   trace,
-		SpanID:    "span-1",
-		EventType: "log",
-		Level:     "info",
-	})
-	require.NoError(t, err)
-	duplicateID, err := tx.InsertSpanEvent(ctx, &full)
-	require.NoError(t, err)
-	require.NoError(t, tx.Commit(ctx))
+	var fullID, minimalID, duplicateID uuid.UUID
+	require.NoError(t, s.WithTx(ctx, func(tx store.Tx) (err error) {
+		if fullID, err = tx.InsertSpanEvent(ctx, &full); err != nil {
+			return err
+		}
+		if minimalID, err = tx.InsertSpanEvent(ctx, &store.InsertSpanEventParams{
+			ProjectID: projectID,
+			TraceID:   trace,
+			SpanID:    "span-1",
+			EventType: "log",
+			Level:     "info",
+		}); err != nil {
+			return err
+		}
+		duplicateID, err = tx.InsertSpanEvent(ctx, &full)
+		return err
+	}))
 	assert.Equal(t, uuid.Nil, duplicateID, "a repeated idempotency key stores nothing")
 
 	events, err := s.ListSpanEventsByTrace(ctx, store.BoundScope(projectID), trace)
