@@ -113,7 +113,7 @@ func TestLogLevel(t *testing.T) {
 		want    slog.Level
 		wantErr bool
 	}{
-		{raw: "", want: slog.LevelInfo},
+		{raw: "", want: slog.LevelWarn},
 		{raw: "debug", want: slog.LevelDebug},
 		{raw: "info", want: slog.LevelInfo},
 		{raw: "WARN", want: slog.LevelWarn},
@@ -124,7 +124,7 @@ func TestLogLevel(t *testing.T) {
 		t.Run(tt.raw, func(t *testing.T) {
 			t.Setenv("LOG_LEVEL", tt.raw)
 
-			level, err := config.LogLevel()
+			level, err := config.LogLevel(slog.LevelWarn)
 			if tt.wantErr {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), "LOG_LEVEL")
@@ -213,8 +213,9 @@ func TestLoad_LeaseCompletionGrace(t *testing.T) {
 }
 
 // A loopback bind is open. Any other bind must set CONTINUA_AUTH_TOKEN, and the
-// token then applies on every bind (#282).
-func TestLoad_AuthToken(t *testing.T) {
+// token then applies on every bind (#282). Only the server checks the bind:
+// Load, for commands that serve no requests, accepts every HOST.
+func TestLoadServer_AuthToken(t *testing.T) {
 	tests := []struct {
 		name      string
 		host      string
@@ -240,7 +241,11 @@ func TestLoad_AuthToken(t *testing.T) {
 			t.Setenv("HOST", tt.host)
 			t.Setenv("CONTINUA_AUTH_TOKEN", tt.token)
 
-			cfg, err := config.Load()
+			loaded, err := config.Load()
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantToken, loaded.Server.AuthToken)
+
+			cfg, err := config.LoadServer()
 			if tt.wantErr {
 				require.Error(t, err)
 				assert.Nil(t, cfg)

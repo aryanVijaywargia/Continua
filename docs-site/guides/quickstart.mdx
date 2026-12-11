@@ -9,7 +9,8 @@ This guide gets you from zero to a trace visible in the debugger in under five m
 
 - Git
 - Go 1.25+, Node.js 20+ and pnpm 9+
-- Docker (for Postgres), or your own Postgres 16
+- A Postgres 16 database. The `DATABASE_URL` below assumes a `continua` user with
+  password `continua` and a `continua` database
 - A free local port `8080`
 
 ## 1. Start Continua
@@ -18,11 +19,16 @@ This guide gets you from zero to a trace visible in the debugger in under five m
 git clone https://github.com/aryanVijaywargia/Continua.git
 cd Continua
 pnpm install --frozen-lockfile
-make dev     # Postgres 16 in Docker on localhost:5432
 make build   # builds the web UI, then bin/continua with the UI embedded
 
-DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable" ./bin/continua
+export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
+./bin/continua demo   # loads sample traces into the "demo" project
+./bin/continua
 ```
+
+`continua demo` loads three sample agent traces into the `demo` project and prints the
+link to them, so you can explore the debugger before you send your own. A second run
+adds nothing.
 
 The server applies migrations, creates the `default` project, and listens on
 `http://127.0.0.1:8080`. On this loopback bind, the debugger and the API need no

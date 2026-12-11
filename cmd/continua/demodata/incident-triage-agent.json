@@ -1,0 +1,164 @@
+{
+  "batch_key": "continua-demo/incident-triage-agent",
+  "traces": [
+    {
+      "trace_id": "demo-incident-triage-agent",
+      "session_id": "demo-incident",
+      "session": {
+        "name": "Incident triage",
+        "user_id": "demo-user",
+        "metadata": {"source": "continua demo"}
+      },
+      "name": "incident_triage_agent",
+      "user_id": "demo-user",
+      "tags": ["demo", "incident"],
+      "environment": "demo",
+      "metadata": {"agent": "incident_triage", "source": "continua demo"},
+      "input": {"alert": "Agent workflow stalled: no step completed in 10 minutes"},
+      "status": "failed",
+      "start_time": "2026-01-01T09:01:00.000Z",
+      "end_time": "2026-01-01T09:01:04.700Z"
+    }
+  ],
+  "spans": [
+    {
+      "trace_id": "demo-incident-triage-agent",
+      "span_id": "demo-incident-plan",
+      "name": "plan_first_check",
+      "type": "llm",
+      "status": "completed",
+      "start_time": "2026-01-01T09:01:00.020Z",
+      "end_time": "2026-01-01T09:01:02.900Z",
+      "model": "gpt-4.1-mini",
+      "provider": "openai",
+      "prompt_tokens": 47,
+      "completion_tokens": 52,
+      "total_cost": 0.000102,
+      "input": [
+        {
+          "role": "system",
+          "content": "You are an incident triage agent. Return JSON with first_check and rationale."
+        },
+        {
+          "role": "user",
+          "content": "Plan the first dependency check for a stalled agent workflow."
+        }
+      ],
+      "output": {
+        "first_check": "health_probe",
+        "rationale": "A stalled workflow most often waits on a dependency that stopped answering. Probe the dependency health endpoint before you read logs."
+      }
+    },
+    {
+      "trace_id": "demo-incident-triage-agent",
+      "span_id": "demo-incident-probe",
+      "name": "dependency_health_probe",
+      "type": "tool",
+      "status": "failed",
+      "status_message": "Dependency health check failed",
+      "start_time": "2026-01-01T09:01:02.920Z",
+      "end_time": "2026-01-01T09:01:04.680Z",
+      "input": {"target": "http://127.0.0.1:9/health"},
+      "output": {
+        "target": "http://127.0.0.1:9/health",
+        "status": "failed",
+        "error_type": "ConnectTimeout",
+        "error": "timed out",
+        "duration_ms": 1500.4
+      }
+    }
+  ],
+  "events": [
+    {
+      "trace_id": "demo-incident-triage-agent",
+      "span_id": "demo-incident-plan",
+      "event_type": "state_change",
+      "level": "info",
+      "event_ts": "2026-01-01T09:01:00.025Z",
+      "sequence": 1,
+      "message": "Incident moved to investigating",
+      "payload": {"key": "status", "old_value": "open", "new_value": "investigating", "namespace": "incident"}
+    },
+    {
+      "trace_id": "demo-incident-triage-agent",
+      "span_id": "demo-incident-plan",
+      "event_type": "effect",
+      "level": "info",
+      "event_ts": "2026-01-01T09:01:02.890Z",
+      "sequence": 2,
+      "message": "Model call: gpt-4.1-mini",
+      "payload": {"effect_kind": "model_call", "has_external_side_effect": false}
+    },
+    {
+      "trace_id": "demo-incident-triage-agent",
+      "span_id": "demo-incident-plan",
+      "event_type": "decision",
+      "level": "info",
+      "event_ts": "2026-01-01T09:01:02.895Z",
+      "sequence": 3,
+      "message": "Planned dependency probe",
+      "payload": {
+        "question": "Which dependency check should run first?",
+        "chosen": "health_probe",
+        "reasoning": "A stalled workflow most often waits on a dependency that stopped answering. Probe the dependency health endpoint before you read logs."
+      }
+    },
+    {
+      "trace_id": "demo-incident-triage-agent",
+      "span_id": "demo-incident-probe",
+      "event_type": "effect",
+      "level": "info",
+      "event_ts": "2026-01-01T09:01:04.660Z",
+      "sequence": 1,
+      "message": "Tool call: dependency_health_probe",
+      "payload": {"effect_kind": "tool_call", "has_external_side_effect": false}
+    },
+    {
+      "trace_id": "demo-incident-triage-agent",
+      "span_id": "demo-incident-probe",
+      "event_type": "wait",
+      "level": "info",
+      "event_ts": "2026-01-01T09:01:04.662Z",
+      "sequence": 2,
+      "message": "Resolved wait: dependency health",
+      "payload": {
+        "target": "http://127.0.0.1:9/health",
+        "duration_ms": 1500.4,
+        "wait_kind": "dependency_health",
+        "phase": "resolved",
+        "wait_id": "dependency-probe-1",
+        "resolution": "failed"
+      }
+    },
+    {
+      "trace_id": "demo-incident-triage-agent",
+      "span_id": "demo-incident-probe",
+      "event_type": "error",
+      "level": "error",
+      "event_ts": "2026-01-01T09:01:04.665Z",
+      "sequence": 3,
+      "message": "Dependency health check failed",
+      "payload": {
+        "target": "http://127.0.0.1:9/health",
+        "status": "failed",
+        "error_type": "ConnectTimeout",
+        "error": "timed out"
+      }
+    },
+    {
+      "trace_id": "demo-incident-triage-agent",
+      "span_id": "demo-incident-probe",
+      "event_type": "exception",
+      "level": "error",
+      "event_ts": "2026-01-01T09:01:04.668Z",
+      "sequence": 4,
+      "message": "Dependency health check failed",
+      "payload": {
+        "target": "http://127.0.0.1:9/health",
+        "exception_type": "TimeoutError",
+        "exception_message": "Dependency health check failed",
+        "traceback": "Traceback (most recent call last):\n  File \"incident_agent.py\", line 88, in probe_dependency\n    raise TimeoutError(\"Dependency health check failed\")\nTimeoutError: Dependency health check failed\n"
+      }
+    }
+  ]
+}

@@ -5,10 +5,9 @@ CONTINUA_ENDPOINT or else http://localhost:8081. They are skipped when the serve
 is not available.
 
 To run these tests:
-1. Start PostgreSQL: make dev
-2. Run migrations: make migrate
-3. Start the server: DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable" PORT=8081 go run ./cmd/continua serve
-4. Run tests: cd sdks/python && uv run pytest tests/test_integration.py -v
+1. Start PostgreSQL 16 with a continua user, password and database.
+2. Start the server, which applies the migrations: DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable" PORT=8081 go run ./cmd/continua serve
+3. Run tests: cd sdks/python && uv run pytest tests/test_integration.py -v
 """
 
 from __future__ import annotations

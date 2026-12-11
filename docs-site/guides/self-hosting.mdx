@@ -51,7 +51,21 @@ route without a credential. Add auth at the proxy, or bind a non-loopback addres
 `CONTINUA_AUTH_TOKEN`.
 
 The Docker image (`deploy/docker/Dockerfile`) sets `HOST=0.0.0.0`, so a container needs
-`CONTINUA_AUTH_TOKEN`.
+`CONTINUA_AUTH_TOKEN`: without it the server refuses to start. Build the image from a
+clone of the repository and pass the token when you run it:
+
+```bash
+docker build -f deploy/docker/Dockerfile -t continua .
+docker run -p 8080:8080 \
+  -e DATABASE_URL="postgres://continua:continua@host.docker.internal:5432/continua?sslmode=disable" \
+  -e CONTINUA_AUTH_TOKEN="<token>" \
+  continua
+```
+
+As above, the UI does not send the token, so with this image only the API is usable.
+
+`continua migrate` and `continua demo` serve no requests, so they need no token, for
+example `docker run -e DATABASE_URL=... continua demo`.
 
 ### Host and Origin checks
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -469,22 +468,24 @@ func TestServerURL(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
-		addr string
+		host string
+		port string
 		want string
 	}{
-		{addr: "0.0.0.0:8080", want: "http://localhost:8080"},
-		{addr: "[::]:8080", want: "http://localhost:8080"},
-		{addr: "127.0.0.1:8080", want: "http://127.0.0.1:8080"},
-		{addr: "[::1]:9000", want: "http://[::1]:9000"},
-		{addr: "192.168.1.5:80", want: "http://192.168.1.5:80"},
+		{host: "0.0.0.0", port: "8080", want: "http://localhost:8080"},
+		{host: "::", port: "8080", want: "http://localhost:8080"},
+		{host: "[::]", port: "8080", want: "http://localhost:8080"},
+		{host: "127.0.0.1", port: "8080", want: "http://127.0.0.1:8080"},
+		{host: "::1", port: "9000", want: "http://[::1]:9000"},
+		{host: "[::1]", port: "9000", want: "http://[::1]:9000"},
+		{host: "192.168.1.5", port: "80", want: "http://192.168.1.5:80"},
+		{host: "nonexistent.invalid", port: "8080", want: "http://nonexistent.invalid:8080"},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.addr, func(t *testing.T) {
+		t.Run(tc.host, func(t *testing.T) {
 			t.Parallel()
-			addr, err := net.ResolveTCPAddr("tcp", tc.addr)
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, serverURL(addr))
+			assert.Equal(t, tc.want, serverURL(tc.host, tc.port))
 		})
 	}
 }

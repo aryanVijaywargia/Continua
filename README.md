@@ -38,18 +38,20 @@ Two pillars, one Postgres. The **observability** path (REST ingest, Postgres sto
 
 ## Quickstart
 
-You need Go, Node with pnpm, and Docker for the development database.
+You need Go, Node with pnpm, and a Postgres 16 database. The `DATABASE_URL` below assumes a `continua` user with password `continua` and a `continua` database.
 
 ```bash
 git clone https://github.com/aryanVijaywargia/Continua.git
 cd Continua
 pnpm install --frozen-lockfile
-make dev     # Postgres 16 in Docker on localhost:5432
 make build   # builds the web UI, then bin/continua with the UI embedded
-DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable" ./bin/continua
+
+export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
+./bin/continua demo   # loads sample traces into the "demo" project
+./bin/continua
 ```
 
-`continua` applies migrations at start and serves the console and the API at:
+`continua demo` loads three sample agent traces into the `demo` project and prints the link to them. A second run adds nothing. `continua` applies migrations at start and serves the console and the API at:
 
 ```text
 http://127.0.0.1:8080

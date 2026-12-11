@@ -82,10 +82,11 @@ func (s ServerConfig) Address() string {
 	return s.Host + ":" + s.Port
 }
 
-// LogLevel reads LOG_LEVEL: debug, info, warn or error. The default is info.
-// serve applies it before Fx starts, so LOG_LEVEL=debug also shows the Fx events.
-func LogLevel() (slog.Level, error) {
-	level := slog.LevelInfo
+// LogLevel reads LOG_LEVEL: debug, info, warn or error. An unset LOG_LEVEL gives
+// fallback. serve applies it before Fx starts, so LOG_LEVEL=debug also shows the Fx
+// events.
+func LogLevel(fallback slog.Level) (slog.Level, error) {
+	level := fallback
 	value := strings.TrimSpace(os.Getenv("LOG_LEVEL"))
 	if value == "" {
 		return level, nil
@@ -99,7 +100,10 @@ func LogLevel() (slog.Level, error) {
 // Load loads configuration from environment variables.
 // Required: DATABASE_URL
 // Optional: HOST (default: 127.0.0.1), PORT (default: 8080), CONTINUA_ALLOWED_HOSTS,
-// CONTINUA_AUTH_TOKEN (required when HOST is not a loopback address)
+// CONTINUA_AUTH_TOKEN
+//
+// Load does not check the bind, so commands that serve no requests, such as
+// migrate and demo, run with any HOST. The server loads with LoadServer.
 func Load() (*Config, error) {
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
@@ -121,13 +125,7 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	// A server reachable from other machines must not be open: either bind
-	// loopback or make every request carry the token.
 	authToken := strings.TrimSpace(os.Getenv("CONTINUA_AUTH_TOKEN"))
-	if authToken == "" && !isLoopbackHost(host) {
-		return nil, fmt.Errorf("HOST=%s is not a loopback address: set CONTINUA_AUTH_TOKEN to require "+
-			"`Authorization: Bearer <token>` on every request, or bind HOST=127.0.0.1", host)
-	}
 
 	trueAsyncDefault, err := loadBool("INGEST_TRUE_ASYNC_DEFAULT")
 	if err != nil {
@@ -168,6 +166,21 @@ func Load() (*Config, error) {
 		Engine: engineConfig,
 		Jobs:   jobsConfig,
 	}, nil
+}
+
+// LoadServer loads the configuration of the process that serves requests. A server
+// reachable from other machines must not be open, so a HOST that is not a loopback
+// address needs CONTINUA_AUTH_TOKEN, and every request must then carry the token.
+func LoadServer() (*Config, error) {
+	cfg, err := Load()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Server.AuthToken == "" && !isLoopbackHost(cfg.Server.Host) {
+		return nil, fmt.Errorf("HOST=%s is not a loopback address: set CONTINUA_AUTH_TOKEN to require "+
+			"`Authorization: Bearer <token>` on every request, or bind HOST=127.0.0.1", cfg.Server.Host)
+	}
+	return cfg, nil
 }
 
 // isLoopbackHost reports whether a HOST value binds only the loopback

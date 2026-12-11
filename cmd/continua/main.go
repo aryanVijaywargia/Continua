@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -52,6 +53,7 @@ func newRootCmd() *cobra.Command {
 	}
 
 	rootCmd.AddCommand(serve)
+	rootCmd.AddCommand(demoCmd())
 	rootCmd.AddCommand(migrateCmd())
 	rootCmd.AddCommand(versionCmd())
 	return rootCmd
@@ -68,17 +70,26 @@ func serveCmd() *cobra.Command {
 }
 
 func runServer() error {
-	level, err := config.LogLevel()
-	if err != nil {
+	if err := applyLogLevel(slog.LevelInfo); err != nil {
 		return err
 	}
-	slog.SetLogLoggerLevel(level)
 	app := newServerApp()
 	if err := app.Err(); err != nil {
 		// Drop Fx's chain of constructor names: the cause is what to fix.
 		return dig.RootCause(err)
 	}
 	app.Run()
+	return nil
+}
+
+// applyLogLevel sets the default logger's level from LOG_LEVEL, or to fallback
+// when LOG_LEVEL is unset.
+func applyLogLevel(fallback slog.Level) error {
+	level, err := config.LogLevel(fallback)
+	if err != nil {
+		return err
+	}
+	slog.SetLogLoggerLevel(level)
 	return nil
 }
 
@@ -256,7 +267,8 @@ func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, handler http.Handler) 
 				return fmt.Errorf("listen on %s: %w", cfg.Server.Address(), err)
 			}
 
-			fmt.Printf("Continua is running at %s\n", serverURL(listener.Addr().(*net.TCPAddr)))
+			addr := listener.Addr().(*net.TCPAddr)
+			fmt.Printf("Continua is running at %s\n", serverURL(addr.IP.String(), strconv.Itoa(addr.Port)))
 			go func() {
 				if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					slog.Error("http server stopped unexpectedly", "err", err)
@@ -272,14 +284,14 @@ func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, handler http.Handler) 
 	})
 }
 
-// serverURL returns the URL to open for the listener address. A wildcard bind
-// (0.0.0.0 or ::) is reachable as localhost.
-func serverURL(addr *net.TCPAddr) string {
-	host := addr.IP.String()
-	if addr.IP.IsUnspecified() {
+// serverURL returns the URL to open for a server on host and port, with no DNS
+// lookup. A wildcard bind (0.0.0.0 or ::) is reachable as localhost.
+func serverURL(host, port string) string {
+	host = strings.Trim(host, "[]")
+	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
 		host = "localhost"
 	}
-	return "http://" + net.JoinHostPort(host, strconv.Itoa(addr.Port))
+	return "http://" + net.JoinHostPort(host, port)
 }
 
 func versionCmd() *cobra.Command {
