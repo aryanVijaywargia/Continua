@@ -1,5 +1,5 @@
 import { type EngineWaitState } from '../api/client';
-import { formatDateTime } from '../utils/format';
+import { formatDateTime, formatRelativeTime } from '../utils/format';
 
 export interface EngineWaitStateSummary {
   heading: string;
@@ -71,4 +71,65 @@ export function describeEngineWaitState(
         detail: waitState.kind,
       };
   }
+}
+
+export interface EngineWaitLine {
+  /** "signal payment.captured", "timer until Today 09:00:00". */
+  text: string;
+  /** How far off a timer's due time is: "in 18h". */
+  suffix?: string;
+  /** A quarantine wait: replay mismatch or engine invariant. */
+  failed: boolean;
+}
+
+const WAIT_KIND_WORDS: Record<string, string> = {
+  activity: 'activity',
+  child_workflow: 'child',
+  signal: 'signal',
+  timer: 'timer',
+};
+
+/** Quarantine waits stop the run until someone repairs or resumes it. */
+export function isQuarantineWait(waitState: EngineWaitState): boolean {
+  return waitState.kind === 'replay_mismatch' || waitState.kind === 'engine_invariant';
+}
+
+/** What the run waits on: the signal name, activity type, timer key, or child key. */
+export function engineWaitTargetName(waitState: EngineWaitState): string | undefined {
+  switch (waitState.kind) {
+    case 'signal':
+      return waitState.signal_name;
+    case 'activity':
+      return waitState.activity_type ?? waitState.activity_key;
+    case 'timer':
+      return waitState.timer_key;
+    case 'child_workflow':
+      return waitState.child_key;
+    default:
+      return undefined;
+  }
+}
+
+/** One line for a run row: "signal payment.captured", "timer until Today 09:00:00 · in 18h". */
+export function summarizeEngineWait(
+  waitState?: EngineWaitState | null,
+  now: Date = new Date()
+): EngineWaitLine | null {
+  const summary = describeEngineWaitState(waitState);
+  if (!waitState || !summary) {
+    return null;
+  }
+  if (waitState.kind === 'timer' && waitState.due_at) {
+    return {
+      text: `timer until ${formatDateTime(waitState.due_at, now)}`,
+      suffix: formatRelativeTime(waitState.due_at, now),
+      failed: false,
+    };
+  }
+  const word = WAIT_KIND_WORDS[waitState.kind ?? ''];
+  if (word) {
+    const name = engineWaitTargetName(waitState);
+    return { text: name ? `${word} ${name}` : word, failed: false };
+  }
+  return { text: `${summary.heading}: ${summary.detail}`, failed: isQuarantineWait(waitState) };
 }
