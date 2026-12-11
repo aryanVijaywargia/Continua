@@ -728,13 +728,13 @@ describe('TraceDetailPage', () => {
     expect((await screen.findAllByText('checkout')).length).toBeGreaterThan(0);
     await user.click(screen.getByRole('tab', { name: 'Engine' }));
 
-    expect(screen.getByRole('button', { name: 'Overview 0' })).toHaveAttribute(
-      'aria-pressed',
+    expect(screen.getByRole('tab', { name: 'Overview 0' })).toHaveAttribute(
+      'aria-selected',
       'true'
     );
-    expect(screen.getByRole('button', { name: 'Pending 0' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Engine history 0' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Result 0' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Pending 0' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Engine history 0' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Result 0' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Summary retained' })).toBeInTheDocument();
     expect(screen.getByText('Waiting on signal')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Signal' })).toBeInTheDocument();
@@ -742,7 +742,7 @@ describe('TraceDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Suspend' })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Signal' })).toHaveLength(1);
 
-    await user.click(screen.getByRole('button', { name: 'Pending 0' }));
+    await user.click(screen.getByRole('tab', { name: 'Pending 0' }));
     expect(screen.getAllByRole('button', { name: 'Signal' })).toHaveLength(1);
   });
 
@@ -766,15 +766,9 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('tab', { name: 'Engine' }));
-    const runHeader = screen
-      .getAllByText('Version')
-      .map((label) => label.closest('.rounded-lg'))
-      .find(
-        (card) =>
-          card && within(card as HTMLElement).queryByText(base.engine!.run_id)
-      );
-    expect(runHeader).toBeDefined();
-    expect(within(runHeader as HTMLElement).getByText('v3')).toBeInTheDocument();
+    const runHeader = screen.getByRole('region', { name: 'Engine run' });
+    expect(within(runHeader).getByText(base.engine!.run_id)).toBeInTheDocument();
+    expect(within(runHeader).getByText('v3')).toBeInTheDocument();
   });
 
   it('renders workflow.version_marker history events legibly', async () => {
@@ -802,7 +796,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('tab', { name: 'Engine' }));
-    await user.click(await screen.findByRole('button', { name: 'Engine history 1' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine history 1' }));
 
     const eventType = await screen.findByText('workflow.version_marker');
     const historyRow = eventType.closest('.grid');
@@ -898,7 +892,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('tab', { name: 'Engine' }));
-    expect(screen.getByRole('button', { name: 'Result 1' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Result 1' })).toBeInTheDocument();
     expect(screen.getAllByText('Closed').length).toBeGreaterThan(0);
     expect(screen.queryAllByText('Closing')).toHaveLength(0);
   });
@@ -926,7 +920,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('tab', { name: 'Engine' }));
-    expect(await screen.findByRole('button', { name: 'Engine history 3+' })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Engine history 3+' })).toBeInTheDocument();
   });
 
   it('renders expired engine history in the Engine history tab', async () => {
@@ -944,7 +938,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('tab', { name: 'Engine' }));
-    await user.click(await screen.findByRole('button', { name: 'Engine history 0' }));
+    await user.click(await screen.findByRole('tab', { name: 'Engine history 0' }));
 
     expect(
       await screen.findByText(
@@ -983,7 +977,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('tab', { name: 'Engine' }));
-    await user.click(screen.getByRole('button', { name: 'Result 1' }));
+    await user.click(screen.getByRole('tab', { name: 'Result 1' }));
 
     expect(await screen.findByText('Completed result')).toBeInTheDocument();
     expect(screen.getByText('"output"')).toBeInTheDocument();
@@ -1018,7 +1012,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('tab', { name: 'Engine' }));
-    await user.click(screen.getByRole('button', { name: 'Result 1' }));
+    await user.click(screen.getByRole('tab', { name: 'Result 1' }));
 
     expect(await screen.findByText('FAILED result shell')).toBeInTheDocument();
     expect(screen.getByText('boom')).toBeInTheDocument();
@@ -1037,7 +1031,7 @@ describe('TraceDetailPage', () => {
     renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
 
     await user.click(await screen.findByRole('tab', { name: 'Engine' }));
-    await user.click(screen.getByRole('button', { name: 'Result 0' }));
+    await user.click(screen.getByRole('tab', { name: 'Result 0' }));
 
     expect(
       screen.getByText(
