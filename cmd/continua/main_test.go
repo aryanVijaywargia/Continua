@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/google/uuid"
@@ -307,6 +308,111 @@ func TestMigration27SQLBackstopRefusesWithoutTheMigrationSQL(t *testing.T) {
 		err.Error())
 	assert.Contains(t, err.Error(), "Run `continua migrate force 26`, then start the previous release")
 	assert.NotContains(t, err.Error(), "DROP TABLE")
+}
+
+// A wrong `migrate force 27` on a version 26 database marks migration 27 applied but
+// keeps the version 26 schema, which later migrations and the 27 down migration do not
+// expect. Serve refuses until `force 26` lets migration 27 run, with or without pending
+// batches (#442).
+func TestMigration27RefusesAForcedVersionThatSkippedIt(t *testing.T) {
+	db := newIsolatedPlatformTestDatabase(t)
+	setServeTestEnv(t, db.databaseURL)
+	ctx := context.Background()
+	var version int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT version FROM schema_migrations").Scan(&version))
+	require.NoError(t, runMigrationsDown(version-26))
+	execute := func(args ...string) error {
+		t.Helper()
+		cmd := newRootCmd()
+		cmd.SetArgs(args)
+		var err error
+		captureStderr(t, func() { err = cmd.Execute() })
+		return err
+	}
+
+	require.NoError(t, execute("migrate", "force", "27"))
+	for _, args := range [][]string{{"migrate", "up"}, {"serve"}} {
+		err := execute(args...)
+		require.Error(t, err, args)
+		assert.Equal(t, "apply platform migrations: the database is marked as version 27, but migration 27 "+
+			"did not complete: the async ingest tables are still there. Run `continua migrate force 26`, then start again",
+			err.Error())
+	}
+
+	require.NoError(t, execute("migrate", "force", "26"))
+	require.NoError(t, runMigrationsUp())
+	requirePlatformSchemaCurrent(t, db.databaseURL)
+}
+
+// An older server can accept a batch while the upgrade runs. Its transaction is still
+// open when the Go check and the SQL check read the payload table, so neither sees the
+// batch. Migration 27 locks both tables first: it waits for that transaction, sees the
+// committed batch, and refuses. AcceptAsync writes the batch row, then the payload, and
+// the upgrade can start before or between the two writes; neither order deadlocks.
+// Without the lock, DROP TABLE waited for the commit and then dropped the acknowledged
+// payload (#442).
+func TestMigration27WaitsForAnOpenAsyncAcceptBeforeItChecks(t *testing.T) {
+	for _, payloadBeforeUpgrade := range []bool{true, false} {
+		t.Run(fmt.Sprintf("payload written before the upgrade starts=%t", payloadBeforeUpgrade), func(t *testing.T) {
+			db := newIsolatedPlatformTestDatabase(t)
+			t.Setenv("DATABASE_URL", db.databaseURL)
+			ctx := context.Background()
+			var version int
+			require.NoError(t, db.pool.QueryRow(ctx, "SELECT version FROM schema_migrations").Scan(&version))
+			require.NoError(t, runMigrationsDown(version-26))
+
+			projectID, batchID := uuid.New(), uuid.New()
+			_, err := db.pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, 'open accept')`, projectID)
+			require.NoError(t, err)
+			accept, err := db.pool.Begin(ctx)
+			require.NoError(t, err)
+			defer func() { _ = accept.Rollback(ctx) }()
+			_, err = accept.Exec(ctx,
+				`INSERT INTO ingest_batches (id, project_id, batch_key, status) VALUES ($1, $2, 'in-flight', 'queued')`,
+				batchID, projectID)
+			require.NoError(t, err)
+			writePayload := func() {
+				t.Helper()
+				_, err := accept.Exec(ctx,
+					`INSERT INTO ingest_batch_payloads (batch_id, payload_bytes, byte_size) VALUES ($1, '\x00', 1)`,
+					batchID)
+				require.NoError(t, err)
+			}
+			if payloadBeforeUpgrade {
+				writePayload()
+			}
+
+			migrated := make(chan error, 1)
+			go func() { migrated <- store.MigratePlatform(ctx, db.databaseURL) }()
+			require.Eventually(t, func() bool {
+				var waiting bool
+				require.NoError(t, db.pool.QueryRow(ctx, `
+					SELECT EXISTS (
+					    SELECT 1 FROM pg_locks
+					    WHERE NOT granted
+					      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+					      AND relation IN ('ingest_batches'::regclass, 'ingest_batch_payloads'::regclass)
+					)`).Scan(&waiting))
+				return waiting
+			}, 10*time.Second, 10*time.Millisecond, "migration 27 never waited for the open transaction")
+			if !payloadBeforeUpgrade {
+				writePayload()
+			}
+			require.NoError(t, accept.Commit(ctx))
+
+			select {
+			case err = <-migrated:
+			case <-time.After(30 * time.Second):
+				t.Fatal("migration did not finish after the accept committed")
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "batch_id="+batchID.String()+" batch_key=in-flight")
+			var payloads int
+			require.NoError(t, db.pool.QueryRow(ctx,
+				"SELECT COUNT(*) FROM ingest_batch_payloads WHERE batch_id = $1", batchID).Scan(&payloads))
+			assert.Equal(t, 1, payloads, "the refused migration keeps the acknowledged payload")
+		})
+	}
 }
 
 // The self-hosting guide re-queues the batches that an older server stopped retrying

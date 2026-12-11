@@ -179,8 +179,8 @@ lists those batches, and the database version does not change. To finish the bat
 
 If the error says to run `continua migrate force 26` first, do that before step 1. This
 happens only when a batch arrived during the upgrade and migration 27 stopped with version
-27 dirty. Do not force version 27: that skips migration 27, and the server still refuses
-until the batches are ingested.
+27 dirty. Do not force version 27: that skips migration 27, and the server refuses to start
+until you force version 26 and let migration 27 run.
 
 To discard a pending batch instead, delete its `ingest_batches` row. The migration deletes
 the rows of failed async batches, so a client can resend those batches with the same

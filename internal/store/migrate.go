@@ -40,9 +40,9 @@ func NewPlatformMigrator(databaseURL string) (*migrate.Migrate, error) {
 }
 
 // MigratePlatform applies the pending platform migrations. It changes nothing
-// while an async ingest batch is not ingested yet (checkAsyncBatchesIngested).
+// while migration 27 cannot run safely (checkSyncIngestUpgrade).
 func MigratePlatform(ctx context.Context, databaseURL string) error {
-	return migrateUp(ctx, "platform", databaseURL, pgmigrations.Migrations, &postgres.Config{}, checkAsyncBatchesIngested)
+	return migrateUp(ctx, "platform", databaseURL, pgmigrations.Migrations, &postgres.Config{}, checkSyncIngestUpgrade)
 }
 
 // MigrateEngine applies the pending engine migrations.
@@ -88,32 +88,43 @@ func migrateUp(
 		}
 	}
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("apply %s migrations: %w", name, withoutMigrationSQL(err))
+		return fmt.Errorf("apply %s migrations: %w", name, withoutMigrationSQL(m, err))
 	}
 	return nil
 }
 
-// withoutMigrationSQL drops the SQL that golang-migrate puts in the error of a
-// failed migration. That SQL is the whole migration file, and it hides the
-// database's own message.
-func withoutMigrationSQL(err error) error {
+// withoutMigrationSQL drops the SQL that golang-migrate puts in a database
+// error. For a failed migration that SQL is the whole migration file, and it
+// hides the database's own message, so the version that failed takes its place.
+// An error with no message or no cause of its own is returned as it is.
+func withoutMigrationSQL(m interface{ Version() (uint, bool, error) }, err error) error {
 	var dbErr database.Error
-	if errors.As(err, &dbErr) {
-		return fmt.Errorf("migration failed: %w", dbErr.OrigErr)
+	if !errors.As(err, &dbErr) {
+		var dbErrPtr *database.Error
+		if !errors.As(err, &dbErrPtr) || dbErrPtr == nil {
+			return err
+		}
+		dbErr = *dbErrPtr
 	}
-	var dbErrPtr *database.Error
-	if errors.As(err, &dbErrPtr) {
-		return fmt.Errorf("migration failed: %w", dbErrPtr.OrigErr)
+	if dbErr.Err == "" || dbErr.OrigErr == nil {
+		return err
 	}
-	return err
+	if version, dirty, versionErr := m.Version(); versionErr == nil && dirty {
+		return fmt.Errorf("version %d: %s: %w", version, dbErr.Err, dbErr.OrigErr)
+	}
+	return fmt.Errorf("%s: %w", dbErr.Err, dbErr.OrigErr)
 }
 
-// checkAsyncBatchesIngested refuses to migrate while a batch that an older
-// server accepted with 202 is not ingested yet, because migration 27 drops the
-// table that holds it. It runs before m.Up, so the version stays clean. It also
-// catches a database that `migrate force 27` moved past migration 27 without
-// running it. Migration 27 makes the same check in SQL as a backstop.
-func checkAsyncBatchesIngested(ctx context.Context, conn *pgx.Conn, m *migrate.Migrate) error {
+// checkSyncIngestUpgrade refuses to migrate when migration 27 cannot run
+// safely. It runs before m.Up, so a refusal changes nothing.
+//
+// Migration 27 drops the table that holds the batches an older server accepted
+// with 202, so it must wait until each of them is ingested. And a database
+// marked as version 27 that still has that table never ran migration 27, after
+// a wrong `migrate force 27`: later migrations and the 27 down migration do not
+// expect its schema. Migration 27 checks the pending batches again in SQL, as a
+// backstop.
+func checkSyncIngestUpgrade(ctx context.Context, conn *pgx.Conn, m *migrate.Migrate) error {
 	version, dirty, err := m.Version()
 	if errors.Is(err, migrate.ErrNilVersion) {
 		return nil
@@ -154,7 +165,11 @@ func checkAsyncBatchesIngested(ctx context.Context, conn *pgx.Conn, m *migrate.M
 		return fmt.Errorf("list async batches: %w", err)
 	}
 	if len(pending) == 0 {
-		return nil
+		if version != syncIngestMigration {
+			return nil
+		}
+		return errors.New("the database is marked as version 27, but migration 27 did not complete: " +
+			"the async ingest tables are still there. Run `continua migrate force 26`, then start again")
 	}
 
 	labels := make([]string, len(pending))

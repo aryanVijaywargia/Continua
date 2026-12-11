@@ -8,9 +8,13 @@
 -- migration no worker ingests such a batch, and dropping the table would lose data the
 -- server acknowledged. So the server refuses to migrate while any batch that is not
 -- failed still has a payload, and names those batches. It checks in Go before it runs
--- any migration (store.checkAsyncBatchesIngested), so the version does not change.
--- The check below is a backstop for a batch accepted after that check; it leaves
--- version 27 dirty, and the fix starts with `continua migrate force 26`.
+-- any migration (store.checkSyncIngestUpgrade), so the version does not change.
+-- The check below is a backstop for a batch that an older server accepts during the
+-- upgrade. It first locks both tables in the order that the older server writes them,
+-- so it waits for an accept transaction that is still open and then sees its batch.
+-- Without the lock, the check missed an uncommitted batch, DROP TABLE waited for the
+-- commit, and the acknowledged payload was dropped. A refusal here leaves version 27
+-- dirty, and the fix starts with `continua migrate force 26`.
 --
 -- To finish the batches, start the previous release until GET /v1/ingest/batches/{id}
 -- reports each batch completed or failed, then start this release again. A batch whose
@@ -21,6 +25,8 @@
 -- A failed async batch stored nothing: its payload was kept only until the cleanup
 -- job deleted it. Its row goes too, so a client can resend the batch with the same
 -- batch_key, the same as for a batch rejected with 400 (#379).
+LOCK TABLE ingest_batches, ingest_batch_payloads IN ACCESS EXCLUSIVE MODE;
+
 DO $$
 DECLARE
     pending_count INTEGER;
