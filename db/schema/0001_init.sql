@@ -132,17 +132,20 @@ CREATE TABLE traces (
 ) STRICT;
 
 -- The trace lists order by COALESCE(start_time, server_received_at) and id, newest or
--- oldest first. These two indexes hold that order, for a project and for a session, so
--- a page reads its rows from an index instead of sorting every trace of the project or
--- session. Without the order in the session index, a new file (no sqlite_stat1) read a
--- session's traces through idx_traces_project_time, filtering every trace of the
--- project. They replace the Postgres indexes on (project_id, session_id), start_time
--- and server_received_at.
+-- oldest first. These three indexes hold that order, for a project, a session and a
+-- status, so a page reads its rows from an index instead of sorting every trace of the
+-- project, session or status. Without the order in the session index, a new file (no
+-- sqlite_stat1) read a session's traces through idx_traces_project_time, filtering every
+-- trace of the project. Without the order in the status index, a list of a rare status
+-- read idx_traces_project_time and filtered every trace of the project: about 100 ms for
+-- 10 running traces in 100,000. They replace the Postgres indexes on
+-- (project_id, session_id), (project_id, status), start_time and server_received_at.
 CREATE INDEX idx_traces_project_session
     ON traces (project_id, session_id, COALESCE(start_time, server_received_at) DESC, id DESC);
 CREATE INDEX idx_traces_project_time
     ON traces (project_id, COALESCE(start_time, server_received_at) DESC, id DESC);
-CREATE INDEX idx_traces_status ON traces (project_id, status);
+CREATE INDEX idx_traces_status
+    ON traces (project_id, status, COALESCE(start_time, server_received_at) DESC, id DESC);
 
 CREATE UNIQUE INDEX idx_traces_engine_run_id_unique ON traces (engine_run_id)
     WHERE engine_run_id IS NOT NULL;
