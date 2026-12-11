@@ -106,10 +106,7 @@ jobs:
           cd sdks/python
           uv run python examples/e2e_demo.py
         env:
-          CONTINUA_API_URL: http://localhost:8081
-          # The server ignores API keys and writes to the default project. The
-          # Python SDK still needs a key value until #440.
-          CONTINUA_API_KEY: ignored-by-the-server
+          CONTINUA_ENDPOINT: http://localhost:8081
 
       - name: Run Python worker E2E
         run: |

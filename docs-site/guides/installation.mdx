@@ -44,12 +44,11 @@ curl http://127.0.0.1:8080/api/health
 
 ### Send sample traces
 
-This needs Python 3.10+ and [`uv`](https://github.com/astral-sh/uv). The Python SDK
-still requires an API key argument, but the server ignores its value, and the traces
-land in the `default` project:
+This needs Python 3.10+ and [`uv`](https://github.com/astral-sh/uv). The traces land in
+the `default` project:
 
 ```bash
-CONTINUA_API_URL=http://127.0.0.1:8080 CONTINUA_API_KEY=local make e2e
+make e2e
 ```
 
 ## Native dev console
@@ -91,8 +90,6 @@ Open `http://localhost:3000`. The console needs no key. Data sent without an
 
 ```bash
 cd sdks/python
-CONTINUA_API_URL="http://localhost:8080" \
-CONTINUA_API_KEY="local" \
 uv run python examples/e2e_demo.py
 ```
 

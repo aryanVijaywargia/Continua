@@ -7,11 +7,12 @@ server. It runs complex agent-like flows through the Python SDK, calls OpenAI
 through raw REST, then verifies traces and sessions through Continua read APIs.
 
 Required for live execution:
-    CONTINUA_API_URL=http://localhost:8080
-    CONTINUA_API_KEY=<project-api-key>
     OPENAI_API_KEY=...
 
 Optional:
+    CONTINUA_ENDPOINT=http://localhost:8080
+    CONTINUA_PROJECT=<project name; the server's "default" project when unset>
+    CONTINUA_AUTH_TOKEN=<bearer token, for a server with CONTINUA_AUTH_TOKEN set>
     OPENAI_MODEL=gpt-5.4-nano
     CONTINUA_INGEST_MODE=sync|async_v2|server_default
     CONTINUA_STRESS_RUN_ID=...
@@ -40,14 +41,13 @@ if str(SDK_SRC) not in sys.path:
     sys.path.insert(0, str(SDK_SRC))
 
 from continua import Continua, session, span  # noqa: E402
+from continua._connection import resolve_connection  # noqa: E402
 from continua.trace import TraceContext  # noqa: E402
 
 
 LOGGER = logging.getLogger("continua.agentic_flow_stress")
 
-DEFAULT_CONTINUA_API_URL = "http://localhost:8080"
 DEFAULT_CONTINUA_APP_URL = "http://localhost:3000"
-DEFAULT_CONTINUA_API_KEY = ""
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_OPENAI_MODEL = "gpt-5.4-nano"
 DEFAULT_INGEST_MODE = "sync"
@@ -80,8 +80,6 @@ class StressConfig:
 
     continua_api_url: str
     continua_app_url: str
-    continua_api_key: str
-    continua_project_id: str | None
     openai_api_key: str
     openai_base_url: str
     openai_model: str
@@ -102,22 +100,14 @@ class StressConfig:
         run_id = os.environ.get("CONTINUA_STRESS_RUN_ID")
         if not run_id:
             run_id = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        continua_api_url, _ = resolve_connection()
 
         return cls(
-            continua_api_url=(
-                os.environ.get("CONTINUA_API_URL")
-                or os.environ.get("CONTINUA_ENDPOINT")
-                or DEFAULT_CONTINUA_API_URL
-            ).rstrip("/"),
+            continua_api_url=continua_api_url,
             continua_app_url=os.environ.get(
                 "CONTINUA_APP_URL",
                 DEFAULT_CONTINUA_APP_URL,
             ).rstrip("/"),
-            continua_api_key=os.environ.get(
-                "CONTINUA_API_KEY",
-                DEFAULT_CONTINUA_API_KEY,
-            ),
-            continua_project_id=os.environ.get("CONTINUA_PROJECT_ID"),
             openai_api_key=os.environ.get("OPENAI_API_KEY", ""),
             openai_base_url=os.environ.get(
                 "OPENAI_BASE_URL",
@@ -137,7 +127,6 @@ class StressConfig:
     def redacted(self) -> dict[str, Any]:
         """Return config safe for reports."""
         data = asdict(self)
-        data["continua_api_key"] = "<redacted>" if self.continua_api_key else "<unset>"
         data["openai_api_key"] = "<redacted>" if self.openai_api_key else "<unset>"
         return data
 
@@ -279,21 +268,17 @@ class OpenAIResponsesClient:
 
 
 class ContinuaReadClient:
-    """Readback client for debugger REST APIs."""
+    """Readback client for debugger REST APIs.
 
-    def __init__(
-        self,
-        *,
-        api_url: str,
-        api_key: str,
-        project_id: str | None = None,
-        timeout: float = 10.0,
-    ) -> None:
-        self.api_url = api_url.rstrip("/")
-        self.project_id = project_id
+    It sends the project and token headers that the SDK sends, so it reads the
+    project that the flows write to.
+    """
+
+    def __init__(self, *, api_url: str, timeout: float = 10.0) -> None:
+        self.api_url, headers = resolve_connection(api_url)
         self._client = httpx.Client(
             base_url=self.api_url,
-            headers={"X-API-Key": api_key},
+            headers=headers,
             timeout=timeout,
         )
 
@@ -308,10 +293,7 @@ class ContinuaReadClient:
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """GET a JSON object from the Continua API."""
-        request_params = dict(params or {})
-        if self.project_id:
-            request_params.setdefault("project_id", self.project_id)
-        response = self._client.get(path, params=request_params)
+        response = self._client.get(path, params=params)
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, dict):
@@ -1233,12 +1215,6 @@ def main(argv: list[str] | None = None) -> int:
     if not config.openai_api_key:
         print("OPENAI_API_KEY is required to run live agentic flow stress tests.", file=sys.stderr)
         return 2
-    if not config.continua_api_key:
-        print(
-            "CONTINUA_API_KEY is required. Create a project in the debugger UI and use the generated project API key.",
-            file=sys.stderr,
-        )
-        return 2
 
     selected_flows = tuple(args.flow) if args.flow else ALL_FLOWS
     LOGGER.info("Starting Continua SDK stress run %s", config.run_id)
@@ -1247,17 +1223,12 @@ def main(argv: list[str] | None = None) -> int:
     LOGGER.info("Ingest mode: %s", config.continua_ingest_mode)
 
     sdk_client = Continua.init(
-        api_key=config.continua_api_key,
         endpoint=config.continua_api_url,
         batch_size=1000,
         flush_interval=60.0,
         ingest_mode=config.continua_ingest_mode,
     )
-    read_client = ContinuaReadClient(
-        api_url=config.continua_api_url,
-        api_key=config.continua_api_key,
-        project_id=config.continua_project_id,
-    )
+    read_client = ContinuaReadClient(api_url=config.continua_api_url)
     llm = OpenAIResponsesClient(
         api_key=config.openai_api_key,
         model=config.openai_model,

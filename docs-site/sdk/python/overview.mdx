@@ -73,11 +73,8 @@ The full public surface from `continua/__init__.py`:
 ```python
 from continua import Continua, span, trace
 
-# The server ignores api_key; any non-empty string works.
-Continua.init(
-    api_key="local",
-    endpoint="http://localhost:8080",
-)
+# Sends to http://localhost:8080. The server writes to its "default" project.
+Continua.init()
 
 
 @trace(name="answer_question")

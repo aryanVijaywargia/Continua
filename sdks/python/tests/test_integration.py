@@ -1,7 +1,8 @@
 """Integration tests for the Continua Python SDK.
 
-These tests require a running Continua server at http://localhost:8081.
-They are skipped when the server is not available.
+These tests require a running Continua server on a loopback address, at
+CONTINUA_ENDPOINT or else http://localhost:8081. They are skipped when the server
+is not available.
 
 To run these tests:
 1. Start PostgreSQL: make dev
@@ -27,7 +28,6 @@ from tests.support import parse_rfc3339_timestamp
 
 # Server configuration
 CONTINUA_ENDPOINT = os.environ.get("CONTINUA_ENDPOINT", "http://localhost:8081")
-CONTINUA_API_KEY = os.environ.get("CONTINUA_API_KEY", "test-api-key-12345")
 
 
 def server_available() -> bool:
@@ -65,26 +65,36 @@ def reset_client():
         Continua._instance = None
 
 
-def api_headers() -> dict[str, str]:
-    """Build auth headers for debugger API calls."""
-    return {"X-API-Key": CONTINUA_API_KEY}
+def project_id_named(name: str) -> str:
+    """Return the id of the project with this name."""
+    response = httpx.get(f"{CONTINUA_ENDPOINT}/api/projects", timeout=5.0)
+    response.raise_for_status()
+    return next(
+        project["id"] for project in response.json()["projects"] if project["name"] == name
+    )
 
 
-def wait_for_trace_record(trace_name: str, timeout: float = 5.0) -> dict[str, Any]:
+def wait_for_trace_record(
+    trace_name: str,
+    timeout: float = 5.0,
+    *,
+    project_id: str | None = None,
+) -> dict[str, Any]:
     """Poll the traces list until a trace with the requested name appears."""
     deadline = time.monotonic() + timeout
-    params = {
+    params: dict[str, Any] = {
         "limit": 50,
         "offset": 0,
         "sort_by": "started_at",
         "sort_dir": "desc",
     }
+    if project_id is not None:
+        params["project_id"] = project_id
 
     while True:
         response = httpx.get(
             f"{CONTINUA_ENDPOINT}/api/traces",
             params=params,
-            headers=api_headers(),
             timeout=5.0,
         )
         response.raise_for_status()
@@ -103,7 +113,6 @@ def fetch_timeline(trace_db_id: str) -> dict[str, Any]:
     response = httpx.get(
         f"{CONTINUA_ENDPOINT}/api/traces/{trace_db_id}/events",
         params={"limit": 100},
-        headers=api_headers(),
         timeout=5.0,
     )
     response.raise_for_status()
@@ -138,7 +147,6 @@ class TestIntegration:
     def test_init_and_shutdown(self):
         """Test basic client initialization and shutdown."""
         client = Continua.init(
-            api_key=CONTINUA_API_KEY,
             endpoint=CONTINUA_ENDPOINT,
         )
 
@@ -150,7 +158,6 @@ class TestIntegration:
     def test_trace_decorator_creates_trace(self):
         """Test that @trace decorator creates and sends a trace."""
         Continua.init(
-            api_key=CONTINUA_API_KEY,
             endpoint=CONTINUA_ENDPOINT,
             batch_size=1,  # Flush immediately
             flush_interval=0.1,
@@ -172,7 +179,6 @@ class TestIntegration:
     def test_span_context_manager(self):
         """Test span context manager creates spans."""
         Continua.init(
-            api_key=CONTINUA_API_KEY,
             endpoint=CONTINUA_ENDPOINT,
             batch_size=1,
             flush_interval=0.1,
@@ -198,7 +204,6 @@ class TestIntegration:
     def test_nested_spans(self):
         """Test nested span hierarchy."""
         Continua.init(
-            api_key=CONTINUA_API_KEY,
             endpoint=CONTINUA_ENDPOINT,
             batch_size=10,
             flush_interval=0.1,
@@ -223,7 +228,6 @@ class TestIntegration:
     def test_manual_trace_and_span(self):
         """Test manual trace and span creation via add_trace/add_span."""
         client = Continua.init(
-            api_key=CONTINUA_API_KEY,
             endpoint=CONTINUA_ENDPOINT,
         )
 
@@ -248,7 +252,6 @@ class TestIntegration:
     def test_ingest_method(self):
         """Test the ingest() method with flush=True for immediate send."""
         client = Continua.init(
-            api_key=CONTINUA_API_KEY,
             endpoint=CONTINUA_ENDPOINT,
         )
 
@@ -306,7 +309,6 @@ class TestIntegration:
         response = httpx.post(
             f"{CONTINUA_ENDPOINT}/v1/ingest",
             json=payload,
-            headers={"X-API-Key": CONTINUA_API_KEY},
         )
 
         assert response.status_code in (200, 202)
@@ -319,7 +321,6 @@ class TestIntegration:
         response = httpx.get(
             f"{CONTINUA_ENDPOINT}/api/traces",
             params={"limit": 10, "offset": 0},
-            headers={"X-API-Key": CONTINUA_API_KEY},
         )
 
         assert response.status_code == 200
@@ -346,7 +347,6 @@ class TestIntegration:
         response1 = httpx.post(
             f"{CONTINUA_ENDPOINT}/v1/ingest",
             json=payload,
-            headers={"X-API-Key": CONTINUA_API_KEY},
         )
         assert response1.status_code in (200, 202)
 
@@ -354,24 +354,42 @@ class TestIntegration:
         response2 = httpx.post(
             f"{CONTINUA_ENDPOINT}/v1/ingest",
             json=payload,
-            headers={"X-API-Key": CONTINUA_API_KEY},
         )
         assert response2.status_code in (200, 202)
         data2 = response2.json()
         assert data2["status"] == "duplicate"
 
-    def test_auth_required(self):
-        """Test that requests without API key are rejected."""
-        response = httpx.get(f"{CONTINUA_ENDPOINT}/api/traces")
-        assert response.status_code == 401
+    def test_init_without_arguments_writes_to_default_project(self, monkeypatch):
+        """Continua.init() with no argument needs no credential and writes to "default"."""
+        monkeypatch.setenv("CONTINUA_ENDPOINT", CONTINUA_ENDPOINT)
+        monkeypatch.delenv("CONTINUA_PROJECT", raising=False)
+        monkeypatch.delenv("CONTINUA_AUTH_TOKEN", raising=False)
+        client = Continua.init()
+        trace_name = f"sdk-default-project-{uuid.uuid4()}"
 
-    def test_invalid_api_key_rejected(self):
-        """Test that invalid API keys are rejected."""
-        response = httpx.get(
-            f"{CONTINUA_ENDPOINT}/api/traces",
-            headers={"X-API-Key": "invalid-key"},
+        client.ingest(
+            traces=[{"trace_id": trace_name, "name": trace_name, "status": "completed"}],
+            flush=True,
         )
-        assert response.status_code == 401
+
+        wait_for_trace_record(trace_name, project_id=project_id_named("default"))
+
+    def test_project_argument_writes_to_named_project(self):
+        """project= names the project, which the server creates on first use."""
+        project = f"sdk-project-{uuid.uuid4()}"
+        client = Continua.init(endpoint=CONTINUA_ENDPOINT, project=project)
+        trace_name = f"sdk-named-project-{uuid.uuid4()}"
+
+        client.ingest(
+            traces=[{"trace_id": trace_name, "name": trace_name, "status": "completed"}],
+            flush=True,
+        )
+
+        project_id = project_id_named(project)
+        try:
+            wait_for_trace_record(trace_name, project_id=project_id)
+        finally:
+            httpx.delete(f"{CONTINUA_ENDPOINT}/api/projects/{project_id}", timeout=5.0)
 
     def test_health_endpoint_public(self):
         """Test that health endpoint is publicly accessible."""
@@ -383,7 +401,6 @@ class TestIntegration:
     def test_sync_llm_effect_round_trip(self):
         """Implicit LLM effect events round-trip through the timeline API."""
         client = Continua.init(
-            api_key=CONTINUA_API_KEY,
             endpoint=CONTINUA_ENDPOINT,
             batch_size=100,
             flush_interval=60.0,
@@ -428,7 +445,6 @@ class TestIntegration:
     def test_sync_tool_effect_round_trip(self):
         """Implicit tool effects round-trip with ordering preserved."""
         client = Continua.init(
-            api_key=CONTINUA_API_KEY,
             endpoint=CONTINUA_ENDPOINT,
             batch_size=100,
             flush_interval=60.0,
@@ -472,7 +488,6 @@ class TestIntegration:
     def test_sync_explicit_wait_and_effect_round_trip(self):
         """Explicit wait/effect helpers should preserve IDs, ordering, and metadata."""
         client = Continua.init(
-            api_key=CONTINUA_API_KEY,
             endpoint=CONTINUA_ENDPOINT,
             batch_size=100,
             flush_interval=60.0,
@@ -545,7 +560,6 @@ class TestIntegration:
     def test_sync_snapshot_marker_round_trip(self):
         """Snapshot marker helpers should round-trip through the timeline API."""
         client = Continua.init(
-            api_key=CONTINUA_API_KEY,
             endpoint=CONTINUA_ENDPOINT,
             batch_size=100,
             flush_interval=60.0,

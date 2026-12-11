@@ -19,13 +19,13 @@ class TestCustomExceptions:
         """Scenario: Authentication error
         WHEN the API returns 401 Unauthorized
         THEN AuthenticationError is raised
-        AND the error message indicates invalid API key
+        AND the error message names the bearer token
         """
         with patch("continua.client.httpx.Client") as mock_client_class:
             mock_client = MagicMock()
             mock_response = MagicMock()
             mock_response.status_code = 401
-            mock_response.text = "Invalid API key"
+            mock_response.text = "A valid bearer token is required"
             mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
                 "401 Unauthorized",
                 request=MagicMock(),
@@ -38,7 +38,7 @@ class TestCustomExceptions:
             from continua.exceptions import AuthenticationError
 
             Continua._instance = None
-            client = Continua(api_key="invalid-key", endpoint="http://localhost:8080")
+            client = Continua(endpoint="http://localhost:8080")
 
             with pytest.raises(AuthenticationError) as exc_info:
                 client._send_with_retry(
@@ -46,7 +46,7 @@ class TestCustomExceptions:
                     {"batch_key": "test", "traces": [{"trace_id": "t1", "name": "test"}]},
                 )
 
-            assert "invalid" in str(exc_info.value).lower() or "api key" in str(exc_info.value).lower()
+            assert "bearer token" in str(exc_info.value)
             client._batch.shutdown()
 
     def test_rate_limit_error_on_429(self):
@@ -72,7 +72,7 @@ class TestCustomExceptions:
             from continua.exceptions import RateLimitError
 
             Continua._instance = None
-            client = Continua(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua(endpoint="http://localhost:8080")
 
             with pytest.raises(RateLimitError) as exc_info:
                 client._send_with_retry(
@@ -111,7 +111,7 @@ class TestCustomExceptions:
             from continua.exceptions import ValidationError
 
             Continua._instance = None
-            client = Continua(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua(endpoint="http://localhost:8080")
 
             with pytest.raises(ValidationError) as exc_info:
                 client._send_with_retry(
@@ -138,7 +138,7 @@ class TestCustomExceptions:
                 from continua.exceptions import NetworkError
 
                 Continua._instance = None
-                client = Continua(api_key="test-key", endpoint="http://localhost:8080")
+                client = Continua(endpoint="http://localhost:8080")
 
                 with pytest.raises(NetworkError) as exc_info:
                     client._send_with_retry(
@@ -176,7 +176,7 @@ class TestRetryWithBackoff:
                 from continua import Continua
 
                 Continua._instance = None
-                client = Continua(api_key="test-key", endpoint="http://localhost:8080")
+                client = Continua(endpoint="http://localhost:8080")
 
                 # This should succeed after 2 retries
                 client._send_batch(
@@ -218,7 +218,7 @@ class TestRetryWithBackoff:
                 from continua import Continua
 
                 Continua._instance = None
-                client = Continua(api_key="test-key", endpoint="http://localhost:8080")
+                client = Continua(endpoint="http://localhost:8080")
 
                 client._send_batch(
                     traces=[{"trace_id": "t1", "name": "test"}],
@@ -252,7 +252,7 @@ class TestRetryWithBackoff:
                 from continua.exceptions import AuthenticationError
 
                 Continua._instance = None
-                client = Continua(api_key="test-key", endpoint="http://localhost:8080")
+                client = Continua(endpoint="http://localhost:8080")
 
                 with pytest.raises(AuthenticationError):
                     client._send_with_retry(
@@ -282,7 +282,7 @@ class TestRetryWithBackoff:
                 from continua.exceptions import NetworkError
 
                 Continua._instance = None
-                client = Continua(api_key="test-key", endpoint="http://localhost:8080")
+                client = Continua(endpoint="http://localhost:8080")
 
                 with pytest.raises(NetworkError) as exc_info:
                     client._send_with_retry(
@@ -314,7 +314,7 @@ class TestSessionContextManager:
 
             # Reset and create instance via init() so get_instance() finds it
             Continua._instance = None
-            client = Continua.init(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua.init(endpoint="http://localhost:8080")
 
             with session("sess_123"):
 
@@ -342,7 +342,7 @@ class TestSessionContextManager:
             from continua import Continua, TraceContext, session
 
             Continua._instance = None
-            client = Continua.init(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua.init(endpoint="http://localhost:8080")
 
             with session("sess_123", user_id="user-1", metadata={"tier": "gold"}):
                 with TraceContext(name="inside"):
@@ -369,7 +369,7 @@ class TestSessionContextManager:
             from continua import Continua, session, trace
 
             Continua._instance = None
-            client = Continua.init(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua.init(endpoint="http://localhost:8080")
 
             with session() as sess:
                 assert sess.session_id is None
@@ -397,7 +397,7 @@ class TestSessionContextManager:
             from continua import Continua, session, trace
 
             Continua._instance = None
-            client = Continua.init(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua.init(endpoint="http://localhost:8080")
 
             # Create trace inside session
             with session("sess_123"):
@@ -441,7 +441,7 @@ class TestSpanHelperMethods:
             from continua.span import span
 
             Continua._instance = None
-            client = Continua.init(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua.init(endpoint="http://localhost:8080")
 
             @trace()
             def my_agent():
@@ -492,7 +492,7 @@ class TestSpanHelperMethods:
             from continua.span import span
 
             Continua._instance = None
-            client = Continua.init(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua.init(endpoint="http://localhost:8080")
 
             @trace()
             def my_agent():
@@ -529,7 +529,7 @@ class TestSpanHelperMethods:
             from continua.span import span
 
             Continua._instance = None
-            client = Continua.init(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua.init(endpoint="http://localhost:8080")
 
             @trace()
             def my_agent():
@@ -571,7 +571,7 @@ class TestSpanHelperMethods:
             from continua.span import span
 
             Continua._instance = None
-            client = Continua.init(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua.init(endpoint="http://localhost:8080")
 
             @trace()
             def my_agent():
@@ -612,7 +612,7 @@ class TestSpanHelperMethods:
             from continua.span import span
 
             Continua._instance = None
-            client = Continua.init(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua.init(endpoint="http://localhost:8080")
 
             @trace()
             def my_agent():
@@ -654,7 +654,7 @@ class TestSpanHelperMethods:
             from continua.span import span
 
             Continua._instance = None
-            client = Continua.init(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua.init(endpoint="http://localhost:8080")
 
             @trace()
             def my_agent():
@@ -688,7 +688,7 @@ class TestSpanHelperMethods:
             from continua.span import span
 
             Continua._instance = None
-            client = Continua.init(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua.init(endpoint="http://localhost:8080")
 
             @trace()
             def my_agent():
@@ -727,7 +727,7 @@ class TestSpanHelperMethods:
             from continua.span import span
 
             Continua._instance = None
-            client = Continua.init(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua.init(endpoint="http://localhost:8080")
 
             @trace()
             def my_agent():

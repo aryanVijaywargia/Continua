@@ -10,6 +10,7 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel
 
+from ._connection import resolve_connection
 from .exceptions import (
     AuthenticationError,
     EngineRunContinuationDepthError,
@@ -45,23 +46,27 @@ ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
 class EngineControlClient:
-    """Client for the engine control and read API surface."""
+    """Client for the engine control and read API surface.
+
+    ``endpoint``, ``project``, and ``token`` follow the same rules as ``Continua``:
+    each defaults to CONTINUA_ENDPOINT, CONTINUA_PROJECT, or CONTINUA_AUTH_TOKEN.
+    """
 
     def __init__(
         self,
         *,
-        endpoint: str = "http://localhost:8080",
-        api_key: str,
+        endpoint: str | None = None,
+        project: str | None = None,
+        token: str | None = None,
         timeout: float = 30.0,
         client: httpx.Client | None = None,
     ) -> None:
-        self.endpoint = endpoint.rstrip("/")
-        self.api_key = api_key
+        self.endpoint, headers = resolve_connection(endpoint, project, token)
         self.timeout = timeout
         self._owns_client = client is None
         self._client = client or httpx.Client(
             base_url=self.endpoint,
-            headers={"X-API-Key": api_key},
+            headers=headers,
             timeout=timeout,
         )
 

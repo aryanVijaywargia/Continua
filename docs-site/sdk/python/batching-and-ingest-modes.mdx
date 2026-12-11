@@ -28,7 +28,6 @@ Tune the queue at init time:
 
 ```python
 Continua.init(
-    api_key="...",
     endpoint="...",
     batch_size=100,        # default 100
     flush_interval=5.0,    # default 5s
@@ -51,7 +50,6 @@ The server supports three ways to accept a batch. The SDK picks one via the
 
 ```python
 Continua.init(
-    api_key="...",
     endpoint="...",
     ingest_mode="async_v2",
 )

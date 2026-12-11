@@ -12,6 +12,9 @@ This script demonstrates:
 Usage:
     cd sdks/python
     uv run python examples/e2e_demo.py
+
+CONTINUA_ENDPOINT, CONTINUA_PROJECT, and CONTINUA_AUTH_TOKEN pick the server,
+the project, and the bearer token, as they do for the SDK.
 """
 
 import json
@@ -34,22 +37,13 @@ if str(SDK_SRC) not in sys.path:
 
 # Import the SDK
 from continua import Continua, session, span, trace
+from continua._connection import resolve_connection
 from continua.engine_control import EngineControlClient
 
 
-# Configuration
-API_URL = (
-    os.environ.get("CONTINUA_API_URL")
-    or os.environ.get("CONTINUA_ENDPOINT")
-    or "http://localhost:8080"
-).rstrip("/")
+# Configuration: verification reads the server and project the SDK writes to.
+API_URL, API_HEADERS = resolve_connection()
 APP_URL = os.environ.get("CONTINUA_APP_URL", "http://localhost:3000").rstrip("/")
-API_KEY = os.environ.get("CONTINUA_API_KEY", "")
-PRINT_API_KEY = os.environ.get("CONTINUA_PRINT_API_KEY", "").lower() in {
-    "1",
-    "true",
-    "yes",
-}
 DEMO_RUN_ID = os.environ.get(
     "CONTINUA_DEMO_RUN_ID",
     datetime.now().strftime("%Y%m%d%H%M%S"),
@@ -490,90 +484,6 @@ def run_failing_agent():
     raise TimeoutError(error_message)
 
 
-def api_headers() -> dict[str, str]:
-    """Build API headers for verification requests."""
-    return {"X-API-Key": API_KEY}
-
-
-def resolve_api_key() -> str:
-    """Resolve a working local demo API key.
-
-    If CONTINUA_API_KEY is unset, bootstrap a local project through the
-    loopback-only project bootstrap of a local development server. Remote
-    deployments should pass CONTINUA_API_KEY explicitly.
-    """
-    candidates = [API_KEY]
-
-    seen = set()
-    deduped_candidates = []
-    for candidate in candidates:
-        if candidate and candidate not in seen:
-            deduped_candidates.append(candidate)
-            seen.add(candidate)
-
-    with httpx.Client(timeout=5.0) as client:
-        if not deduped_candidates:
-            response = client.post(
-                f"{API_URL}/api/projects",
-                json={"name": f"e2e-demo-{DEMO_RUN_ID}"},
-            )
-            if response.status_code != 201:
-                raise RuntimeError(
-                    "CONTINUA_API_KEY is required. Create a project in the debugger UI "
-                    "and use the generated project API key."
-                )
-            try:
-                payload = response.json()
-            except ValueError as exc:
-                raise RuntimeError("Project creation response did not contain JSON") from exc
-            created_key = str(payload.get("api_key", "")).strip()
-            if not created_key:
-                raise RuntimeError("Project creation response did not include api_key")
-            return created_key
-
-        for candidate in deduped_candidates:
-            try:
-                response = client.get(
-                    f"{API_URL}/api/projects",
-                    headers={"X-API-Key": candidate},
-                )
-            except httpx.RequestError:
-                continue
-
-            if response.status_code != 200:
-                continue
-
-            expected_project_id = (
-                os.environ.get("CONTINUA_DEMO_PROJECT_ID")
-                or os.environ.get("PUBLIC_DEMO_PROJECT_ID")
-                or ""
-            ).strip()
-            if expected_project_id:
-                try:
-                    payload = response.json()
-                except ValueError:
-                    continue
-                project_ids = {
-                    str(project.get("id", ""))
-                    for project in payload.get("projects", [])
-                    if isinstance(project, dict)
-                }
-                if expected_project_id not in project_ids:
-                    continue
-
-            return candidate
-
-    raise RuntimeError("CONTINUA_API_KEY was provided but did not validate against the API server")
-
-
-def printable_api_key(api_key: str) -> str:
-    if PRINT_API_KEY:
-        return api_key
-    if not api_key:
-        return "<unset>"
-    return "<redacted>"
-
-
 def fetch_json(
     client: httpx.Client,
     path: str,
@@ -581,7 +491,7 @@ def fetch_json(
     params: dict[str, str | int] | None = None,
 ) -> dict:
     """Fetch and decode a JSON document from the Continua API."""
-    response = client.get(f"{API_URL}{path}", headers=api_headers(), params=params)
+    response = client.get(f"{API_URL}{path}", headers=API_HEADERS, params=params)
     response.raise_for_status()
     return response.json()
 
@@ -673,7 +583,7 @@ def seed_engine_demo_run(
     input_payload: dict[str, Any],
 ) -> str:
     """Create an engine-projected trace through the public preview API."""
-    engine = EngineControlClient(endpoint=API_URL, api_key=API_KEY)
+    engine = EngineControlClient()
     try:
         response = engine.start(
             {
@@ -712,16 +622,13 @@ def seed_engine_demo_run(
 
 def main():
     """Run the E2E demo."""
-    global API_KEY
-
     require_real_agent_backend()
-    API_KEY = resolve_api_key()
 
     print("=" * 60)
     print("Continua SDK End-to-End Demo")
     print("=" * 60)
     print(f"API URL: {API_URL}")
-    print(f"API key: {printable_api_key(API_KEY)}")
+    print(f"Project: {API_HEADERS.get('X-Continua-Project', 'default')}")
     print(f"Demo run ID: {DEMO_RUN_ID}")
     print(f"Agent mode: {AGENT_MODE}")
     print(f"Time: {datetime.now().isoformat()}")
@@ -730,8 +637,6 @@ def main():
     # Initialize SDK
     print("1. Initializing SDK...")
     client = Continua.init(
-        api_key=API_KEY,
-        endpoint=API_URL,
         flush_interval=1.0,  # Flush every second for demo
         batch_size=10,
     )
@@ -815,9 +720,8 @@ def main():
         print("SUCCESS: E2E demo completed!")
         print("\nNext steps:")
         print(f"  1. Open {APP_URL}/traces in your browser")
-        print("  2. Enter your local project API key")
-        print("  3. Open /sessions to see the new session groups")
-        print(f"  4. Look for session IDs starting with demo-sdk-{DEMO_RUN_ID}")
+        print("  2. Open /sessions to see the new session groups")
+        print(f"  3. Look for session IDs starting with demo-sdk-{DEMO_RUN_ID}")
     else:
         print("WARNING: Demo completed but verification failed")
         print(f"Check that the server is running on {API_URL}")
