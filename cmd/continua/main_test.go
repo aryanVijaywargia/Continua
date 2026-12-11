@@ -343,6 +343,7 @@ func setServeTestEnv(t *testing.T, databaseURL string) {
 func serveLoopbackRequest(handler http.Handler, target string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, target, http.NoBody)
 	req.RemoteAddr = "127.0.0.1:54321"
+	req.Host = "127.0.0.1"
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	return rec
