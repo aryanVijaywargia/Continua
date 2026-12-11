@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -135,4 +136,49 @@ func TestRollupTraceKeepsDuration(t *testing.T) {
 	var spans, duration int64
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT total_spans, duration_ms FROM traces WHERE id = ?", trace.ID).Scan(&spans, &duration))
 	assert.Equal(t, []int64{0, 7}, []int64{spans, duration})
+}
+
+// TestSpanTriggersKeepTheSpanTotals checks the totals that the span triggers keep
+// against the full re-aggregate, after each span write of an ingest that inserts spans,
+// replays them, and changes their status, tokens and cost (#522).
+func TestSpanTriggersKeepTheSpanTotals(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	q, db := newQueries(t)
+	projectID, trace := newTrace(t, q)
+	i64, cost := testutil.Ptr[int64], testutil.Ptr[float64]
+	write := func(spanID, status string, in, out *int64, spanCost *float64) platformsqlite.UpsertSpanParams {
+		params := spanParams(projectID, trace.ID, spanID, t0)
+		params.Status, params.PromptTokens, params.CompletionTokens, params.TotalCost = status, in, out, spanCost
+		return params
+	}
+	readTotals := func() []any {
+		var spans, in, out, failed int64
+		var costSum float64
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT total_spans, total_tokens_in, total_tokens_out,
+			span_cost_sum, failed_spans FROM traces WHERE id = ?`, trace.ID).Scan(&spans, &in, &out, &costSum, &failed))
+		return []any{spans, in, out, costSum, failed}
+	}
+
+	writes := []struct {
+		name   string
+		params platformsqlite.UpsertSpanParams
+		want   []any // total_spans, tokens in, tokens out, span_cost_sum, failed_spans
+	}{
+		{"insert a", write("a", "running", i64(10), i64(5), cost(0.25)), []any{int64(1), int64(10), int64(5), 0.25, int64(0)}},
+		{"insert a failed b", write("b", "failed", nil, nil, cost(0.5)), []any{int64(2), int64(10), int64(5), 0.75, int64(1)}},
+		{"a changes tokens and cost", write("a", "completed", i64(12), i64(6), cost(0.125)), []any{int64(2), int64(12), int64(6), 0.625, int64(1)}},
+		// A failed span stays failed, and a write without a cost keeps the stored one.
+		{"b stays failed", write("b", "completed", nil, nil, nil), []any{int64(2), int64(12), int64(6), 0.625, int64(1)}},
+		{"insert c", write("c", "running", i64(1), nil, nil), []any{int64(3), int64(13), int64(6), 0.625, int64(1)}},
+		{"c fails", write("c", "error", nil, nil, nil), []any{int64(3), int64(13), int64(6), 0.625, int64(2)}},
+		{"replay a", write("a", "completed", i64(12), i64(6), cost(0.125)), []any{int64(3), int64(13), int64(6), 0.625, int64(2)}},
+	}
+	for _, w := range writes {
+		upsertSpan(t, q, w.params)
+		got := readTotals()
+		assert.Equal(t, w.want, got, w.name)
+		require.NoError(t, q.RecomputeTraceSpanTotals(ctx, trace.ID))
+		assert.Equal(t, got, readTotals(), "%s: the triggers and the re-aggregate differ", w.name)
+	}
 }

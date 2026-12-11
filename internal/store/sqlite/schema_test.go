@@ -67,12 +67,14 @@ var pgOnly = map[string]string{
 	"index span_events (project_id)": "only the project-delete cascade needs it, and the planner picks it over the trace index",
 }
 
-// sqliteOnly lists the indexes of the baseline that Postgres does not have, with the
-// reason. pragma_index_xinfo names no column for an expression, so sqliteSchema writes
-// "expression" in its place.
+// sqliteOnly lists the columns and indexes of the baseline that Postgres does not
+// have, with the reason. pragma_index_xinfo names no column for an expression, so
+// sqliteSchema writes "expression" in its place.
 var sqliteOnly = map[string]string{
 	"index traces (project_id, expression DESC, id DESC)":             "the order of the trace lists of a project (#450)",
 	"index traces (project_id, session_id, expression DESC, id DESC)": "the order of the trace lists of a session (#450)",
+	"column traces.span_cost_sum":                                     "the span triggers keep the totals incremental (#522)",
+	"column traces.failed_spans":                                      "the span triggers keep the totals incremental (#522)",
 }
 
 // TestBaselineMatchesPostgres compares the columns, indexes and foreign keys of the

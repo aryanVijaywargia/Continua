@@ -1,0 +1,223 @@
+package sqlite_test
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/ingest"
+	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/continua-ai/continua/internal/testutil"
+)
+
+// The tests of the store on SQLite that the store.Store contract tests in
+// internal/store do not cover: the file, the locks, and the write load.
+
+func openStore(t *testing.T, path string) *sqlite.Store {
+	t.Helper()
+	s, err := sqlite.Open(context.Background(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	return s
+}
+
+// ingestBatch runs one ingest batch on s as the ingest service does, without its
+// retries, so that a lock conflict fails the test.
+func ingestBatch(ctx context.Context, s store.Store, projectID uuid.UUID, req *ingest.IngestRequest) error {
+	processor := ingest.NewProcessor(s)
+	if err := processor.Validate(req); err != nil {
+		return err
+	}
+	return s.WithTx(ctx, func(tx store.Tx) error {
+		if _, err := tx.ClaimBatch(ctx, projectID, req.BatchKey); err != nil {
+			return err
+		}
+		_, err := processor.ProcessBatch(ctx, tx, projectID, req)
+		return err
+	})
+}
+
+// A path may hold the characters of a URI, and a second store opens the file that the
+// first one migrated. The write connection enforces the foreign keys: deleting a
+// project deletes its rows.
+func TestOpenSharesTheFileAndCascades(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "a?b#c%d e.db")
+	first := openStore(t, path)
+	second := openStore(t, path)
+	_, err := os.Stat(path)
+	require.NoError(t, err)
+
+	project, err := first.CreateProject(ctx, "p")
+	require.NoError(t, err)
+	var traceID uuid.UUID
+	require.NoError(t, second.WithTx(ctx, func(tx store.Tx) error {
+		trace, err := tx.UpsertTrace(ctx, &store.UpsertTraceParams{ProjectID: project.ID, TraceID: "t", Status: "running"})
+		traceID = trace.ID
+		return err
+	}))
+	_, err = first.GetTrace(ctx, store.BoundScope(project.ID), traceID)
+	require.NoError(t, err)
+
+	require.NoError(t, second.DeleteProject(ctx, project.ID))
+	_, err = first.GetTrace(ctx, store.BoundScope(project.ID), traceID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, first.DeleteProject(ctx, project.ID), store.ErrNotFound)
+}
+
+// TryLock has one holder across the stores, as across processes, that open one file.
+func TestTryLockHasOneHolderAcrossStores(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	first, second := openStore(t, path), openStore(t, path)
+
+	unlock, locked, err := first.TryLock(ctx, 1)
+	require.NoError(t, err)
+	require.True(t, locked)
+	_, locked, err = second.TryLock(ctx, 1)
+	require.NoError(t, err)
+	assert.False(t, locked)
+	otherKey, locked, err := second.TryLock(ctx, 2)
+	require.NoError(t, err)
+	assert.True(t, locked, "another key is free")
+	otherKey()
+
+	unlock()
+	unlock, locked, err = second.TryLock(ctx, 1)
+	require.NoError(t, err)
+	assert.True(t, locked)
+	unlock()
+}
+
+// Writers in several processes (here, stores) that share a file take turns at the
+// write gate: none waits out busy_timeout or gets SQLITE_BUSY, though half of the
+// batches write to one trace.
+func TestConcurrentIngestFromManyStoresHasNoConflict(t *testing.T) {
+	t.Parallel()
+	const stores, clientsPerStore, batches = 4, 4, 10
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	project, err := openStore(t, path).CreateProject(ctx, "p")
+	require.NoError(t, err)
+	start := t0Time()
+
+	var wg sync.WaitGroup
+	errs := make(chan error, stores*clientsPerStore*batches)
+	for i := range stores {
+		s := openStore(t, path)
+		for c := range clientsPerStore {
+			wg.Go(func() {
+				for b := range batches {
+					traceID := "shared"
+					if b%2 == 1 {
+						traceID = fmt.Sprintf("own-%d-%d", i, c)
+					}
+					spanID := fmt.Sprintf("%d-%d-%d", i, c, b)
+					errs <- ingestBatch(ctx, s, project.ID, &ingest.IngestRequest{
+						BatchKey: spanID,
+						Traces:   []ingest.TraceInput{{TraceID: traceID, StartTime: &start}},
+						Spans: []ingest.SpanInput{{
+							TraceID: traceID, SpanID: spanID, Name: "s", StartTime: start, PromptTokens: testutil.Ptr[int64](1),
+						}},
+					})
+				}
+			})
+		}
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	s := openStore(t, path)
+	traces, err := s.ListTracesFiltered(ctx, store.TraceFilter{Scope: store.BoundScope(project.ID), Query: "shared", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, traces.Traces, 1)
+	shared := traces.Traces[0]
+	const sharedSpans = stores * clientsPerStore * batches / 2
+	assert.Equal(t, testutil.Ptr[int32](sharedSpans), shared.TotalSpans)
+	assert.Equal(t, int64(sharedSpans), shared.TotalTokensIn)
+}
+
+// A trace that grows to 50,000 spans, one span per batch, as an OTLP simple span
+// processor sends them: a batch's rollup does not slow down as the trace grows, and the
+// totals stay exact (#522). Spans 500 to 49,499 go in with one INSERT, which fires the
+// same span triggers, so that the test runs in seconds under the race detector, which
+// CI uses: 50,000 batches there take minutes.
+func TestRollupCostDoesNotGrowWithTheTrace(t *testing.T) {
+	t.Parallel()
+	const spans, window = 50_000, 500
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	s := openStore(t, path)
+	project, err := s.CreateProject(ctx, "p")
+	require.NoError(t, err)
+	start := t0Time()
+
+	// ingestSpans sends the spans from, up to but not including to, one per batch, and
+	// returns the median time of a batch: a GC pause or a slow fsync does not move it.
+	ingestSpans := func(from, to int) time.Duration {
+		durations := make([]time.Duration, 0, to-from)
+		for i := from; i < to; i++ {
+			req := &ingest.IngestRequest{
+				BatchKey: fmt.Sprint(i),
+				Spans: []ingest.SpanInput{{
+					TraceID: "big", SpanID: fmt.Sprint(i), Name: "s", StartTime: start,
+					PromptTokens: testutil.Ptr[int64](3), CompletionTokens: testutil.Ptr[int64](2), TotalCost: testutil.Ptr(0.25),
+				}},
+			}
+			if i == 0 {
+				req.Traces = []ingest.TraceInput{{TraceID: "big", StartTime: &start}}
+			}
+			began := time.Now()
+			require.NoError(t, ingestBatch(ctx, s, project.ID, req))
+			durations = append(durations, time.Since(began))
+		}
+		slices.Sort(durations)
+		return durations[len(durations)/2]
+	}
+
+	early := ingestSpans(0, window)
+
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.Close()) }()
+	_, err = db.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT ? UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?)
+		INSERT INTO spans (id, project_id, trace_id, span_id, name, start_time, server_received_at, created_at, updated_at,
+			prompt_tokens, completion_tokens, total_cost)
+		SELECT 'bulk-' || i, ?, (SELECT id FROM traces WHERE trace_id = 'big'), CAST(i AS TEXT), 's', ?, ?, ?, ?, 3, 2, 0.25
+		FROM n`, window, spans-window, project.ID, t0, t0, t0, t0)
+	require.NoError(t, err)
+
+	// A rollup that read every span would take about 25 times as long here as near the
+	// start.
+	late := ingestSpans(spans-window, spans)
+	assert.Less(t, late, 3*early, "a batch took %v near the start and %v at 50,000 spans", early, late)
+
+	traces, err := s.ListTraces(ctx, store.BoundScope(project.ID), 1, 0, store.SortDirectionDesc)
+	require.NoError(t, err)
+	require.Len(t, traces, 1)
+	trace := traces[0]
+	assert.Equal(t, testutil.Ptr[int32](spans), trace.TotalSpans)
+	assert.Equal(t, int64(3*spans), trace.TotalTokensIn)
+	assert.Equal(t, int64(2*spans), trace.TotalTokensOut)
+	assert.Equal(t, testutil.Ptr(0.25*spans), trace.TotalCost)
+}
+
+func t0Time() time.Time {
+	return time.UnixMicro(t0).UTC()
+}

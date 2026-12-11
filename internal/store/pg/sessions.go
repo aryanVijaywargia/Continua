@@ -2,10 +2,8 @@ package pg
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -88,9 +86,6 @@ func (s *Store) CountSessions(ctx context.Context, scope store.Scope) (int64, er
 	return s.q.CountSessions(ctx, projectFilter(scope))
 }
 
-// sessionUserNameKey is where a session's display user name lives inside sessions.metadata.
-const sessionUserNameKey = "user_name"
-
 // UpsertSessionContext resolves a session by (project_id, external_id) and materializes
 // the supplied context with first-non-empty-wins semantics: stored non-empty values are
 // never replaced, missing fields are filled, and metadata merges additively.
@@ -100,14 +95,7 @@ func (t *Tx) UpsertSessionContext(
 	externalID string,
 	params store.SessionContextParams,
 ) (store.Session, error) {
-	metadata := maps.Clone(params.Metadata)
-	if metadata == nil {
-		metadata = map[string]any{}
-	}
-	if params.UserName != nil {
-		metadata[sessionUserNameKey] = *params.UserName
-	}
-	encoded, err := json.Marshal(metadata)
+	encoded, err := params.MetadataJSON()
 	if err != nil {
 		return store.Session{}, fmt.Errorf("encode session metadata: %w", err)
 	}

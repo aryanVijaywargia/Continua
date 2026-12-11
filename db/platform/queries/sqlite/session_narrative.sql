@@ -69,10 +69,13 @@ SELECT
             WHERE se.trace_id = t.id
         ), 0)
     ) AS INTEGER) AS latest_activity_at,
-    CASE
+    -- Milliseconds rounded half away from zero, as Postgres rounds a numeric to a
+    -- bigint, in integer arithmetic (a REAL quotient loses digits past 2^53).
+    CAST(CASE
         WHEN t.end_time IS NULL THEN -1
-        ELSE CAST(round((t.end_time - COALESCE(t.start_time, t.server_received_at)) / 1000.0) AS INTEGER)
-    END AS duration_ms
+        ELSE (t.end_time - COALESCE(t.start_time, t.server_received_at)
+            + CASE WHEN t.end_time >= COALESCE(t.start_time, t.server_received_at) THEN 500 ELSE -500 END) / 1000
+    END AS INTEGER) AS duration_ms
 FROM traces t
 WHERE t.session_id = sqlc.arg(session_id)
   AND t.project_id = sqlc.arg(project_id)

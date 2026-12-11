@@ -22,7 +22,8 @@
 -- internal/store/sqlite lists each difference. spans and span_events have no index on
 -- project_id alone: a new file has no sqlite_stat1, and the planner then read a trace
 -- through that index. A project delete scans the two tables instead. The two trace
--- indexes that serve the trace-list order are SQLite's own (#450).
+-- indexes that serve the trace-list order are SQLite's own (#450), and so are the two
+-- trace columns that keep the span totals incremental (#522).
 --
 -- Pragmas: Migrate sets auto_vacuum=INCREMENTAL when it creates the file (#471). Each
 -- connection sets journal_mode=WAL, foreign_keys=ON, busy_timeout and synchronous
@@ -85,13 +86,22 @@ CREATE TABLE traces (
     -- Bumped by every trace upsert and, through the triggers below, every span write.
     version            INTEGER DEFAULT 1,
 
-    -- Totals over the trace's spans, written by the rollup.
+    -- Totals over the trace's spans. The span triggers below keep total_spans, the
+    -- token totals, span_cost_sum and failed_spans: each span write adds its change
+    -- (#522). RollupTrace derives total_cost, error_count and duration_ms from them
+    -- and from the trace's own columns.
     duration_ms      INTEGER,
     total_spans      INTEGER DEFAULT 0,
     total_cost       REAL    DEFAULT 0,
     total_tokens_in  INTEGER NOT NULL DEFAULT 0,
     total_tokens_out INTEGER NOT NULL DEFAULT 0,
     error_count      INTEGER DEFAULT 0,
+    -- The sum of the spans' costs, unrounded: rounding each change would drop a cost
+    -- below 0.0000005 (#373). total_cost is this sum rounded to 6 decimals.
+    span_cost_sum    REAL    NOT NULL DEFAULT 0,
+    -- The spans with status failed or error. error_count is this count, or 1 for a
+    -- failed trace without a failed span.
+    failed_spans     INTEGER NOT NULL DEFAULT 0,
 
     -- The engine run this trace projects; all NULL on a trace that ingest wrote. The
     -- engine projector writes these (engine/pkg/projection).
@@ -198,19 +208,43 @@ CREATE TABLE spans (
     UNIQUE (trace_id, span_id)
 ) STRICT;
 
--- A span write bumps its trace's version, so a reader can tell that the trace changed.
--- An upsert that updates fires the UPDATE trigger only.
-CREATE TRIGGER spans_bump_trace_version_insert AFTER INSERT ON spans
+-- A span write bumps its trace's version, so a reader can tell that the trace changed,
+-- and adds its change to the trace's span totals, so a batch's rollup does not read
+-- every span of the trace (#522). An upsert that updates fires the UPDATE trigger only.
+-- A span's trace_id never changes (the upsert's conflict key holds it). There is no
+-- DELETE trigger: in this store only the project cascade deletes spans, and it deletes
+-- their trace too. The engine's projection purge deletes the child spans of a trace on
+-- Postgres; Phase 3 (#475) decides whether a purge subtracts them (an AFTER DELETE
+-- trigger) or keeps the totals from before it. The UPDATE trigger computes each change
+-- before it adds it, so an unchanged cost adds exactly 0 and the REAL sum does not
+-- drift. db/platform/queries/sqlite/rollups.sql has the full re-aggregate that repairs
+-- the totals.
+CREATE TRIGGER spans_update_trace_insert AFTER INSERT ON spans
 BEGIN
     UPDATE traces
-    SET version = version + 1, updated_at = max(updated_at, NEW.updated_at)
+    SET version = version + 1,
+        updated_at = max(updated_at, NEW.updated_at),
+        total_spans = COALESCE(total_spans, 0) + 1,
+        total_tokens_in = total_tokens_in + COALESCE(NEW.prompt_tokens, 0),
+        total_tokens_out = total_tokens_out + COALESCE(NEW.completion_tokens, 0),
+        span_cost_sum = span_cost_sum + COALESCE(NEW.total_cost, 0),
+        failed_spans = failed_spans + (NEW.status IN ('failed', 'error'))
     WHERE id = NEW.trace_id;
 END;
 
-CREATE TRIGGER spans_bump_trace_version_update AFTER UPDATE ON spans
+CREATE TRIGGER spans_update_trace_update AFTER UPDATE ON spans
 BEGIN
     UPDATE traces
-    SET version = version + 1, updated_at = max(updated_at, NEW.updated_at)
+    SET version = version + 1,
+        updated_at = max(updated_at, NEW.updated_at),
+        total_tokens_in = total_tokens_in
+            + (COALESCE(NEW.prompt_tokens, 0) - COALESCE(OLD.prompt_tokens, 0)),
+        total_tokens_out = total_tokens_out
+            + (COALESCE(NEW.completion_tokens, 0) - COALESCE(OLD.completion_tokens, 0)),
+        span_cost_sum = span_cost_sum
+            + (COALESCE(NEW.total_cost, 0) - COALESCE(OLD.total_cost, 0)),
+        failed_spans = failed_spans
+            + ((NEW.status IN ('failed', 'error')) - (OLD.status IN ('failed', 'error')))
     WHERE id = NEW.trace_id;
 END;
 
