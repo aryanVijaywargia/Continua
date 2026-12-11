@@ -1332,6 +1332,9 @@ type UpdateProjectRequest struct {
 // SelectedProjectId defines model for SelectedProjectId.
 type SelectedProjectId = openapi_types.UUID
 
+// EngineUnavailable defines model for EngineUnavailable.
+type EngineUnavailable = Error
+
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.

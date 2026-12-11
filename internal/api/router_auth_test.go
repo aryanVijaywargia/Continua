@@ -23,7 +23,7 @@ import (
 
 // newIngestRouter builds the production router. The OTLP and engine routes need no
 // setting to answer (#336). The engine control plane runs only on Postgres: on
-// SQLite the engine routes answer 404.
+// SQLite the engine routes answer 501 engine_unavailable (#453).
 func newIngestRouter(t *testing.T, token string) (http.Handler, store.Store) {
 	t.Helper()
 
@@ -104,7 +104,7 @@ func TestNewRouter_TokenGuardsEveryRouteGroup(t *testing.T) {
 	router, platformStore := newIngestRouter(t, token)
 	engineRead, engineWrite := http.StatusOK, http.StatusBadRequest
 	if _, ok := platformStore.(*pg.Store); !ok {
-		engineRead, engineWrite = http.StatusNotFound, http.StatusNotFound
+		engineRead, engineWrite = http.StatusNotImplemented, http.StatusNotImplemented
 	}
 
 	routes := []struct {

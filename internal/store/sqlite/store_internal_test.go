@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -68,4 +70,23 @@ func TestOpenConfiguresTheConnections(t *testing.T) {
 
 	require.NoError(t, s.Close())
 	require.NoError(t, s.Close())
+}
+
+// fileURI escapes the characters that a file: URI gives a meaning ('?', '#', '%') and a
+// Windows path's backslashes; SQLite decodes each %HH back to its byte. The URI of a
+// Windows path is the same on every OS, so this runs everywhere.
+func TestFileURI(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ path, want string }{
+		{`C:\Users\me\.continua\continua.db`, `file:C:%5CUsers%5Cme%5C.continua%5Ccontinua.db`},
+		{`C:\Users\Jo Doe\a?b#c%d.db`, `file:C:%5CUsers%5CJo%20Doe%5Ca%3Fb%23c%25d.db`},
+		{"/home/me/.continua/continua.db", "file:/home/me/.continua/continua.db"},
+	}
+	for _, tt := range tests {
+		got := fileURI(tt.path)
+		assert.Equal(t, tt.want, got)
+		decoded, err := url.PathUnescape(strings.TrimPrefix(got, "file:"))
+		require.NoError(t, err)
+		assert.Equal(t, tt.path, decoded)
+	}
 }

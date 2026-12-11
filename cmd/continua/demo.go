@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 // demoProjectName is the project that continua demo writes to.
@@ -32,8 +32,9 @@ func demoCmd() *cobra.Command {
 		Use:   "demo",
 		Short: "Load sample traces into the demo project",
 		Long: `Load sample agent traces into the project named "demo", through the same ingest
-path that the API uses. demo opens the database itself and applies the migrations
-first, so the server does not need to run. A second run adds nothing.
+path that the API uses. demo opens the database itself (the SQLite file in
+$CONTINUA_HOME, or DATABASE_URL) and applies the migrations first, so the server does
+not need to run. A second run adds nothing.
 
 demo logs only warnings and errors unless LOG_LEVEL is set.`,
 		Args: cobra.NoArgs,
@@ -43,7 +44,7 @@ demo logs only warnings and errors unless LOG_LEVEL is set.`,
 	}
 }
 
-func runDemo(ctx context.Context, out io.Writer) error {
+func runDemo(ctx context.Context, out io.Writer) (err error) {
 	if err := applyLogLevel(slog.LevelWarn); err != nil {
 		return err
 	}
@@ -57,15 +58,11 @@ func runDemo(ctx context.Context, out io.Writer) error {
 		return err
 	}
 
-	if err := pg.MigratePlatform(ctx, cfg.Database.URL); err != nil {
+	st, closeStore, err := openStore(ctx, cfg)
+	if err != nil {
 		return err
 	}
-	pool, err := pg.NewPool(ctx, cfg)
-	if err != nil {
-		return fmt.Errorf("open the database: %w", err)
-	}
-	defer pool.Close()
-	st := pg.New(pool)
+	defer func() { err = errors.Join(err, closeStore()) }()
 
 	project, err := st.GetOrCreateProjectByName(ctx, demoProjectName)
 	if err != nil {

@@ -6,12 +6,12 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
-// Config holds the application configuration.
-// For Phase 2, configuration is loaded from environment variables only.
+// Config holds the application configuration, loaded from environment variables only.
 type Config struct {
 	Server   ServerConfig
 	Database DatabaseConfig
@@ -32,9 +32,14 @@ type ServerConfig struct {
 	AuthToken string
 }
 
-// DatabaseConfig holds database connection configuration.
+// DatabaseConfig names the platform database. Exactly one field is set.
 type DatabaseConfig struct {
+	// URL is DATABASE_URL: the platform uses Postgres there. The engine needs it until
+	// it moves to SQLite (#462).
 	URL string
+	// Path is the SQLite file $CONTINUA_HOME/continua.db, used when DATABASE_URL is
+	// not set. The default home is ~/.continua.
+	Path string
 }
 
 // EngineConfig holds the engine retention and lease settings.
@@ -69,17 +74,21 @@ func LogLevel(fallback slog.Level) (slog.Level, error) {
 	return level, nil
 }
 
-// Load loads configuration from environment variables.
-// Required: DATABASE_URL
-// Optional: HOST (default: 127.0.0.1), PORT (default: 8080), CONTINUA_ALLOWED_HOSTS,
-// CONTINUA_AUTH_TOKEN
+// Load loads configuration from environment variables, all optional: DATABASE_URL
+// (unset: SQLite at $CONTINUA_HOME/continua.db), CONTINUA_HOME (default ~/.continua),
+// HOST (default 127.0.0.1), PORT (default 8080), CONTINUA_ALLOWED_HOSTS,
+// CONTINUA_AUTH_TOKEN, and the engine settings.
 //
 // Load does not check the bind, so commands that serve no requests, such as
 // migrate and demo, run with any HOST. The server loads with LoadServer.
 func Load() (*Config, error) {
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		return nil, errors.New("DATABASE_URL environment variable is required")
+	database := DatabaseConfig{URL: os.Getenv("DATABASE_URL")}
+	if database.URL == "" {
+		home, err := continuaHome()
+		if err != nil {
+			return nil, err
+		}
+		database.Path = filepath.Join(home, "continua.db")
 	}
 
 	host := os.Getenv("HOST")
@@ -111,11 +120,26 @@ func Load() (*Config, error) {
 			AllowedHosts: allowedHosts,
 			AuthToken:    authToken,
 		},
-		Database: DatabaseConfig{
-			URL: dbURL,
-		},
-		Engine: engineConfig,
+		Database: database,
+		Engine:   engineConfig,
 	}, nil
+}
+
+// continuaHome returns CONTINUA_HOME as an absolute path, or ~/.continua when it is
+// not set.
+func continuaHome() (string, error) {
+	if home := os.Getenv("CONTINUA_HOME"); home != "" {
+		abs, err := filepath.Abs(home)
+		if err != nil {
+			return "", fmt.Errorf("CONTINUA_HOME: %w", err)
+		}
+		return abs, nil
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("set CONTINUA_HOME or DATABASE_URL: %w", err)
+	}
+	return filepath.Join(userHome, ".continua"), nil
 }
 
 // LoadServer loads the configuration of the process that serves requests. A server

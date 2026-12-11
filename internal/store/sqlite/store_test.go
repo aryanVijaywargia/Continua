@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -75,6 +76,63 @@ func TestOpenSharesTheFileAndCascades(t *testing.T) {
 	_, err = first.GetTrace(ctx, store.BoundScope(project.ID), traceID)
 	require.ErrorIs(t, err, store.ErrNotFound)
 	require.ErrorIs(t, first.DeleteProject(ctx, project.ID), store.ErrNotFound)
+}
+
+// Open creates the file's directory, as $CONTINUA_HOME on the first start, readable by
+// its owner only (#453).
+func TestOpenCreatesTheDirectory(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "home", "nested")
+	openStore(t, filepath.Join(dir, "continua.db"))
+	info, err := os.Stat(dir)
+	require.NoError(t, err)
+	assert.True(t, info.IsDir())
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+	}
+}
+
+// RepairTraceTotals recomputes, from the spans, the totals of every trace that a write
+// outside the span triggers left wrong, and then each trace's rollup (#522).
+func TestRepairTraceTotals(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	s := openStore(t, path)
+	projectID := testutil.CreateProject(t, s).ID
+	start := t0Time()
+	for i, status := range []string{"completed", "failed", "running"} {
+		traceID := fmt.Sprint("trace-", i)
+		require.NoError(t, ingestBatch(ctx, s, projectID, &ingest.IngestRequest{
+			BatchKey: traceID,
+			Traces:   []ingest.TraceInput{{TraceID: traceID, StartTime: &start}},
+			Spans: []ingest.SpanInput{
+				{TraceID: traceID, SpanID: "a", Name: "a", StartTime: start, Status: &status,
+					PromptTokens: testutil.Ptr[int64](3), CompletionTokens: testutil.Ptr[int64](2), TotalCost: testutil.Ptr(0.25)},
+				{TraceID: traceID, SpanID: "b", Name: "b", StartTime: start, TotalCost: testutil.Ptr(0.5)},
+			},
+		}))
+	}
+	listTraces := func() []store.TraceRead {
+		traces, err := s.ListTraces(ctx, store.BoundScope(projectID), 10, 0, store.SortDirectionAsc)
+		require.NoError(t, err)
+		return traces
+	}
+	want := listTraces()
+	require.Len(t, want, 3)
+
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.Close()) }()
+	_, err = db.ExecContext(ctx, `UPDATE traces SET total_spans = 99, total_tokens_in = 0, total_tokens_out = 0,
+		span_cost_sum = 7, failed_spans = 5, total_cost = 7, error_count = 5`)
+	require.NoError(t, err)
+	require.NotEqual(t, want, listTraces())
+
+	repaired, err := s.RepairTraceTotals(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 3, repaired)
+	assert.Equal(t, want, listTraces())
 }
 
 // TryLock has one holder across the stores, as across processes, that open one file.

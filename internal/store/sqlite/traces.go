@@ -221,3 +221,40 @@ func (t *Tx) UpsertTrace(ctx context.Context, params *store.UpsertTraceParams) (
 func (t *Tx) RollupTrace(ctx context.Context, traceID uuid.UUID) error {
 	return t.q.RollupTrace(ctx, traceID)
 }
+
+// repairBatch is the number of traces that RepairTraceTotals repairs in one transaction.
+const repairBatch = 500
+
+// RepairTraceTotals recomputes the span totals of every trace from its spans, and then
+// the trace's rollup: the repair for totals that a write outside the span triggers left
+// wrong (#522). It returns the number of traces. Each batch of traces commits on its
+// own, so a writer waits for one batch at most.
+func (s *Store) RepairTraceTotals(ctx context.Context) (int, error) {
+	repaired := 0
+	after := uuid.Nil
+	for {
+		ids, err := s.q.ListTraceIDsAfter(ctx, platformsqlite.ListTraceIDsAfterParams{After: after, PageSize: repairBatch})
+		if err != nil {
+			return repaired, fmt.Errorf("list traces: %w", err)
+		}
+		if len(ids) == 0 {
+			return repaired, nil
+		}
+		err = s.writeTx(ctx, func(tx *Tx) error {
+			for _, id := range ids {
+				if err := tx.q.RecomputeTraceSpanTotals(ctx, id); err != nil {
+					return fmt.Errorf("recompute the span totals of trace %s: %w", id, err)
+				}
+				if err := tx.RollupTrace(ctx, id); err != nil {
+					return fmt.Errorf("roll up trace %s: %w", id, err)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return repaired, err
+		}
+		repaired += len(ids)
+		after = ids[len(ids)-1]
+	}
+}

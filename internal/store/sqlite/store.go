@@ -22,6 +22,10 @@
 // process that writes the file must take the gate. Open also holds it while it opens
 // the first connection and migrates, because two connections that switch a new file to
 // WAL at the same moment can fail with SQLITE_BUSY without waiting for busy_timeout.
+// A writer outside the gate, such as a sqlite3 shell in a transaction or a backup tool,
+// still holds SQLite's write lock: Open, which migrates in a BEGIN IMMEDIATE
+// transaction, and every write fail with SQLITE_BUSY after busy_timeout (5 s) while it
+// does.
 //
 // Differences from the Postgres store (internal/store/pg):
 //   - Times are microseconds since the Unix epoch, and read back as UTC.
@@ -50,6 +54,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -95,9 +100,15 @@ type Store struct {
 
 var _ store.Store = (*Store)(nil)
 
-// Open opens the SQLite file at path, and creates it when it does not exist. It applies
-// the platform migrations before it returns. Close releases the store.
+// Open opens the SQLite file at path, and creates it and its directory when they do not
+// exist. It applies the platform migrations before it returns, so it fails with
+// SQLITE_BUSY after 5 s when another program holds the file's write lock (see the
+// package comment). Close releases the store.
 func Open(ctx context.Context, path string) (*Store, error) {
+	// The file holds the user's traces: the directory is the owner's only.
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("create the directory of %s: %w", path, err)
+	}
 	s := &Store{path: path, stopOptimize: make(chan struct{}), optimizeDone: make(chan struct{})}
 	if err := s.open(ctx); err != nil {
 		return nil, errors.Join(err, s.closeDBs())
@@ -116,8 +127,7 @@ func (s *Store) open(ctx context.Context) error {
 	}
 	defer releaseLock(gate)
 
-	// The URI form lets a path hold '?', '#' or '%': EscapedPath escapes them.
-	file := "file:" + (&url.URL{Path: s.path}).EscapedPath() + "?"
+	file := fileURI(s.path) + "?"
 	if s.write, err = sql.Open("sqlite", file+writePragmas); err != nil {
 		return fmt.Errorf("open %s: %w", s.path, err)
 	}
@@ -138,6 +148,13 @@ func (s *Store) open(ctx context.Context) error {
 	s.read.SetMaxIdleConns(readConns)
 	s.q = platformsqlite.New(s.read)
 	return nil
+}
+
+// fileURI returns the file: URI of path. The URI form lets a path hold '?', '#' or '%',
+// and EscapedPath escapes them, and a Windows path's backslashes, as %HH, which SQLite
+// decodes.
+func fileURI(path string) string {
+	return "file:" + (&url.URL{Path: path}).EscapedPath()
 }
 
 // Close stops the store's background work, refreshes the planner's statistics, and
