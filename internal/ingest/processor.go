@@ -13,9 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
@@ -597,22 +595,17 @@ func (p *Processor) upsertSpan(ctx context.Context, tx *store.Tx, projectID, tra
 }
 
 func (p *Processor) insertEvent(ctx context.Context, tx *store.Tx, projectID, traceUUID uuid.UUID, input *EventInput) (bool, error) {
-	var eventTs pgtype.Timestamptz
-	if input.EventTs != nil {
-		eventTs = pgtype.Timestamptz{Time: *input.EventTs, Valid: true}
-	}
-
 	eventType := defaultString(input.EventType, "log")
 	level := defaultString(input.Level, "info")
 	payloadData, truncated, origSize, truncReason := processEventPayload(eventType, input, truncation.DefaultMaxBytes)
 
-	id, err := tx.InsertSpanEvent(ctx, &platform.InsertSpanEventParams{
+	id, err := tx.InsertSpanEvent(ctx, &store.InsertSpanEventParams{
 		ProjectID:         projectID,
 		TraceID:           traceUUID,
 		SpanID:            input.SpanID,
 		EventType:         eventType,
 		Level:             level,
-		EventTs:           eventTs,
+		EventTs:           input.EventTs,
 		Sequence:          input.Sequence,
 		Message:           input.Message,
 		Payload:           payloadData,

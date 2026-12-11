@@ -388,6 +388,14 @@ func TestSpanReadsAndWrites_ConvertEveryColumn(t *testing.T) {
 	assert.Equal(t, testutil.Int64Ptr(20), got.CompletionTokens)
 	assert.Equal(t, testutil.Ptr(0.123456), got.TotalCost)
 
+	// No domain read returns these columns, so the test reads them through sqlc.
+	row, err := q.GetSpanByExternalID(ctx, platform.GetSpanByExternalIDParams{TraceID: trace, SpanID: "span-1"})
+	require.NoError(t, err)
+	assert.Equal(t, "error", row.Level)
+	assert.Equal(t, testutil.Int64Ptr(30), row.TotalTokens)
+	assert.Equal(t, testutil.Int32Ptr(3), row.Sequence)
+	assert.Equal(t, testutil.Int32Ptr(1), row.Depth)
+
 	payload, err := s.GetSpanPayload(ctx, store.BoundScope(projectID), trace, got.ID)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"amount":12}`, string(payload.Input))

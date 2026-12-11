@@ -63,7 +63,7 @@ type SessionNarrativeTrace struct {
 
 // SessionNarrativeSemanticEvent is an explicit semantic timeline event with optional span name context.
 type SessionNarrativeSemanticEvent struct {
-	platform.SpanEvent
+	SpanEvent
 	SpanName *string
 }
 
@@ -146,7 +146,7 @@ func (s *Store) BuildSessionNarrative(ctx context.Context, projectID, sessionID 
 				continue
 			}
 			trace.SemanticEvents = append(trace.SemanticEvents, SessionNarrativeSemanticEvent{
-				SpanEvent: eventRows[i].SpanEvent,
+				SpanEvent: spanEventFromRow(&eventRows[i].SpanEvent),
 				SpanName:  eventRows[i].SpanName,
 			})
 		}

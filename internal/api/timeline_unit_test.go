@@ -5,11 +5,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
 )
 
@@ -25,14 +23,14 @@ func TestBuildTimelineEntries_MixedSources(t *testing.T) {
 	message := "alpha log"
 
 	entries := buildTimelineEntries(
-		[]platform.SpanEvent{
+		[]store.SpanEvent{
 			{
 				ID:               uuid.New(),
 				TraceID:          traceID,
 				SpanID:           "alpha",
 				EventType:        "log",
 				Level:            "info",
-				EventTs:          pgtype.Timestamptz{Time: base, Valid: true},
+				EventTs:          &base,
 				ServerIngestedAt: base.Add(10 * time.Millisecond),
 				Sequence:         &sequence,
 				Message:          &message,

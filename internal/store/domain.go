@@ -178,3 +178,46 @@ type UpsertSpanParams struct {
 	Sequence         *int32
 	Depth            *int32
 }
+
+// SpanEvent is one row of the span_events table: an explicit event a producer sent
+// for a span.
+type SpanEvent struct {
+	ID        uuid.UUID
+	ProjectID uuid.UUID
+	// TraceID is the internal id of the event's trace (traces.id). SpanID is the
+	// external id of its span.
+	TraceID   uuid.UUID
+	SpanID    string
+	EventType string
+	Level     string
+	// EventTs is the time the producer sent. It is nil when the producer sent none;
+	// readers then use ServerIngestedAt.
+	EventTs           *time.Time
+	ServerIngestedAt  time.Time
+	Sequence          *int32
+	Message           *string
+	Payload           json.RawMessage
+	Truncated         *bool
+	OriginalSizeBytes *int64
+	TruncationReason  *string
+	IdempotencyKey    *string
+	CreatedAt         time.Time
+}
+
+// InsertSpanEventParams is one event record for Tx.InsertSpanEvent.
+type InsertSpanEventParams struct {
+	ProjectID uuid.UUID
+	// TraceID is the internal id of the event's trace (traces.id).
+	TraceID           uuid.UUID
+	SpanID            string
+	EventType         string
+	Level             string
+	EventTs           *time.Time
+	Sequence          *int32
+	Message           *string
+	Payload           json.RawMessage
+	Truncated         *bool
+	OriginalSizeBytes *int64
+	TruncationReason  *string
+	IdempotencyKey    *string
+}
