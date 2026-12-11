@@ -71,7 +71,6 @@ crash-recovery across restarts. Preview: Go-only authoring. See
 | SDK | State |
 | --- | --- |
 | Python (`sdks/python/`) | **Implemented** and usable in production |
-| TypeScript (`sdks/typescript/`) | Stub package only |
 
 ## Read path
 
@@ -109,18 +108,17 @@ derived from spans.
 Source-of-truth files:
 
 - REST: `contracts/openapi/openapi.yaml`
-- WebSocket schemas: `contracts/websocket/events.ts`
 - SQLC inputs: `db/platform/queries/*.sql`
 
 Run `make generate` after changing any of the above.
 
 ## What is not implemented yet
 
-These surfaces are planned, not implemented. See [Roadmap & status](/roadmap) for the full
+These surfaces are not implemented. See [Roadmap & status](/roadmap) for the full
 breakdown.
 
 - **Live WebSocket runtime**: trace detail is polling-based today.
 - **Proxy capture runtime**.
+- **TypeScript SDK**.
 - **Trace-replay execution**: re-running recorded traces against new code or model versions.
   This is distinct from engine crash-recovery workflow replay, which is implemented.
-- **Feature-complete TypeScript SDK**: the package has build scaffolding and a placeholder client class whose only member is a `baseUrl` getter.

@@ -10,7 +10,7 @@ Before making changes, skim:
 
 ## Development workflow
 
-1. Run `make generate` after changing OpenAPI, sqlc queries, WebSocket schemas, or migrations
+1. Run `make generate` after changing OpenAPI, sqlc queries, or migrations
 2. Run `make lint` before committing
 3. Run `make test` before pushing
 4. For docs changes: `make docs-dev` to preview locally (requires `npm i -g mint`)

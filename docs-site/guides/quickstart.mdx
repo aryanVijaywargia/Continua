@@ -9,8 +9,9 @@ This guide gets you from zero to a trace visible in the debugger in under five m
 
 - Git
 - Go 1.25+, Node.js 20+ and pnpm 9+
-- A Postgres 16 database. The `DATABASE_URL` below assumes a `continua` user with
-  password `continua` and a `continua` database
+- A Postgres 16 database. For now Continua stores its data in Postgres, so it needs a
+  `DATABASE_URL`; SQLite storage is planned. The `DATABASE_URL` below assumes a `continua`
+  user with password `continua` and a `continua` database
 - A free local port `8080`
 
 ## 1. Start Continua
@@ -30,9 +31,9 @@ export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmod
 link to them, so you can explore the debugger before you send your own. A second run
 adds nothing.
 
-The server applies migrations, creates the `default` project, and listens on
-`http://127.0.0.1:8080`. On this loopback bind, the debugger and the API need no
-credential.
+`continua` is the one binary: it applies migrations, creates the `default` project, and
+listens on `http://127.0.0.1:8080`. On this loopback bind, the debugger and the API need no
+credential, and there is no API key.
 
 Open the debugger:
 
@@ -46,11 +47,14 @@ http://127.0.0.1:8080
 
 ## 2. Send your first trace
 
-In a second terminal, install the Python SDK and emit a trace:
+In a second terminal, from the `Continua` checkout, install the Python SDK and emit a trace:
 
 ```bash
-pip install continua-sdk
+pip install ./sdks/python
 ```
+
+This installs `continua-sdk` 0.2.0, which the code below uses. PyPI still has only 0.1.0,
+which takes an API key.
 
 ```python
 from continua import Continua, span, trace

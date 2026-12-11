@@ -105,16 +105,6 @@ build-web: ## Build web UI
 	@touch internal/web/static/.gitkeep
 	@echo "✅ Web UI built"
 
-build-sdk: ## Build TypeScript SDK
-	@echo "==> Building TypeScript SDK..."
-	pnpm --filter @continua/sdk build
-	@echo "✅ SDK built"
-
-build-contracts: ## Build contracts package
-	@echo "==> Building contracts..."
-	pnpm --filter @continua/contracts build
-	@echo "✅ Contracts built"
-
 # ============================================================================
 # Testing
 # ============================================================================
@@ -213,7 +203,6 @@ clean-all: clean ## Clean everything including dependencies
 	rm -rf node_modules/
 	rm -rf contracts/node_modules/
 	rm -rf web/node_modules/
-	rm -rf sdks/typescript/node_modules/
 	rm -rf sdks/python/.venv/
 
 # ============================================================================

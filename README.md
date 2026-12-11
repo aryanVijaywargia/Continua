@@ -38,7 +38,7 @@ Two pillars, one Postgres. The **observability** path (REST ingest, Postgres sto
 
 ## Quickstart
 
-You need Go, Node with pnpm, and a Postgres 16 database. The `DATABASE_URL` below assumes a `continua` user with password `continua` and a `continua` database.
+You need Go, Node with pnpm, and a Postgres 16 database. For now Continua stores its data in Postgres, so it needs a `DATABASE_URL`; SQLite storage is planned. The `DATABASE_URL` below assumes a `continua` user with password `continua` and a `continua` database.
 
 ```bash
 git clone https://github.com/aryanVijaywargia/Continua.git
@@ -57,7 +57,7 @@ export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmod
 http://127.0.0.1:8080
 ```
 
-The server binds `127.0.0.1` by default and needs no credential there. Requests without an `X-Continua-Project` header go to the `default` project, which the server creates at start.
+The server binds `127.0.0.1` by default and needs no credential there: there is no API key. A request picks its project with the `project_id` query parameter or the `X-Continua-Project` header (a new name creates the project). A request that names no project goes to the `default` project, which the server creates at start.
 
 Send sample traces (needs Python and uv):
 
@@ -122,10 +122,10 @@ See the [architecture overview](./docs-site/concepts/overview.mdx) for the full 
 
 ## Python SDK
 
-Install:
+Install from the checkout (PyPI still has only 0.1.0, which takes an API key):
 
 ```bash
-pip install continua-sdk
+pip install ./sdks/python
 ```
 
 Create a trace:
@@ -146,6 +146,8 @@ def run() -> None:
 run()
 ```
 
+`Continua.init()` reads `CONTINUA_ENDPOINT` (default `http://localhost:8080`), `CONTINUA_PROJECT`, and `CONTINUA_AUTH_TOKEN`. Pass `project=` or `token=` to override them. The SDK needs no API key.
+
 > [!NOTE]
 > The server stores each batch before it answers, so data from a finished `flush()` can be read back at once.
 
@@ -157,9 +159,9 @@ The full REST contract lives in [`contracts/openapi/openapi.yaml`](./contracts/o
 
 ## Configuration & development
 
-The platform server is configured via environment variables read by [`internal/config/config.go`](./internal/config/config.go). `DATABASE_URL` is required. See the [installation guide](./docs-site/guides/installation.mdx) for the full list, the native development path (Go / React / SDK), and operational tunables. Note: `config.example.yaml` is not the live runtime contract.
+The platform server is configured via environment variables read by [`internal/config/config.go`](./internal/config/config.go). `DATABASE_URL` is required. See the [installation guide](./docs-site/guides/installation.mdx) for the full list, the native development path (Go / React / SDK), and operational tunables.
 
-After changing OpenAPI, sqlc queries, WebSocket schemas, or migrations that affect generated types, run `make generate`.
+After changing OpenAPI, sqlc queries, or migrations that affect generated types, run `make generate`.
 
 ## Roadmap
 
@@ -169,9 +171,7 @@ Shippable today: REST ingest, Postgres persistence, trace/session/timeline/compa
 
 Preview: durable engine workflow execution: the `continua-engine` worker runtime runs Go-defined workflows end-to-end with crash-recovery (event-sourced history + replay, activities, timers, signals, child workflows), but authoring is Go-only and the `/v1/engine/*` REST contract is not frozen. To run your own workflows, build a Go worker that embeds `engine/pkg/runtime` ([guide](./docs-site/guides/run-your-own-workflows.mdx)); `continua-engine serve` runs only the built-in demo definitions.
 
-Planned (no implementation in the tree yet): live WebSocket runtime, proxy capture, and platform trace-replay execution against new code or model versions.
-
-Early stub (don't rely on yet): the TypeScript SDK (`sdks/typescript`) has real files but no batching, decorators, or ingest helpers.
+Not implemented: a TypeScript SDK, a live WebSocket runtime, proxy capture, and platform trace-replay execution against new code or model versions.
 
 ## Documentation
 
@@ -182,7 +182,7 @@ The full documentation site lives under [`docs-site/`](./docs-site/) (Mintlify) 
 - **Debugger**: [tour of the UI](./docs-site/debugger/overview.mdx) plus per-page references for traces, trace detail, sessions, session compare, engine runs, command palette, and settings.
 - **Python SDK**: [overview](./docs-site/sdk/python/overview.mdx), tracing, sessions, span events, batching & ingest, exceptions.
 - **API Reference**: [auth & headers](./docs-site/api-reference/auth-and-headers.mdx) intro plus the auto-rendered OpenAPI playground.
-- **Roadmap**: [shippable, preview, stubbed, and planned status](./docs-site/roadmap.mdx).
+- **Roadmap**: [shippable, preview, and not-implemented status](./docs-site/roadmap.mdx).
 
 Related: [`engine/README.md`](./engine/README.md) for the engine binary's CLI commands, and [`sdks/python/README.md`](./sdks/python/README.md) for SDK-local development.
 

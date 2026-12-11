@@ -9,8 +9,6 @@ COPY web/package.json web/
 RUN pnpm install --frozen-lockfile
 
 COPY contracts/ contracts/
-RUN pnpm --filter @continua/contracts build
-
 COPY web/ web/
 RUN pnpm --filter web build
 

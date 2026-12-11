@@ -144,9 +144,6 @@ Engine surface (preview: see [Roadmap](/roadmap) for status):
 `/v1/engine/*` and OTLP trace ingestion (`POST /v1/traces`) need no setting: they are
 always on.
 
-`config.example.yaml` is a reference template only. The server does not read YAML
-configuration at runtime.
-
 ## Troubleshooting
 
 Port `8080` is already in use:
@@ -186,5 +183,5 @@ Python SDK / custom client
   -> embedded React debugger operator console
 ```
 
-The TypeScript SDK, live WebSocket runtime, proxy capture, replay runtime, and durable
-engine execution are not the main local setup path today.
+Durable engine execution (preview) is not the main local setup path today. There is no
+TypeScript SDK, live WebSocket runtime, proxy capture, or replay runtime.
