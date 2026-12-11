@@ -24,7 +24,7 @@ def run(task_id):
     code: `# call_llm is supplied by your application
 from continua import Continua, span, trace
 
-Continua.init(api_key="<project-api-key>", endpoint="http://localhost:8080")
+Continua.init()
 
 @trace(name="research_agent")
 def run(query):

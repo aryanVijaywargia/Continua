@@ -16,9 +16,9 @@ from typing import Any, cast
 
 import httpx
 
+from ._connection import resolve_connection
 from .exceptions import AuthenticationError, NetworkError, ValidationError
 
-_DEFAULT_ENDPOINT = "http://localhost:8080"
 _DEFAULT_POLL_INTERVAL = 1.0
 _DEFAULT_CONCURRENCY_LIMIT = 5
 _DEFAULT_LEASE_DURATION = "60s"
@@ -87,13 +87,19 @@ class _InFlightTask:
 
 
 class ActivityWorker:
-    """Short-polling remote activity worker for synchronous Python handlers."""
+    """Short-polling remote activity worker for synchronous Python handlers.
+
+    ``endpoint``, ``project``, and ``token`` follow the same rules as ``Continua``:
+    each defaults to CONTINUA_ENDPOINT, CONTINUA_PROJECT, or CONTINUA_AUTH_TOKEN.
+    An injected ``client`` must carry its own base URL, project, and token headers.
+    """
 
     def __init__(
         self,
         *,
-        api_key: str,
-        endpoint: str = _DEFAULT_ENDPOINT,
+        endpoint: str | None = None,
+        project: str | None = None,
+        token: str | None = None,
         worker_id: str | None = None,
         poll_interval: float = _DEFAULT_POLL_INTERVAL,
         concurrency_limit: int = _DEFAULT_CONCURRENCY_LIMIT,
@@ -116,8 +122,7 @@ class ActivityWorker:
         if not generated_worker_id.strip() or len(generated_worker_id) > 128:
             raise ValueError("worker_id must be non-empty and at most 128 characters")
 
-        self.api_key = api_key
-        self.endpoint = endpoint.rstrip("/")
+        self.endpoint, headers = resolve_connection(endpoint, project, token)
         self.worker_id = generated_worker_id
         self.poll_interval = poll_interval
         self.concurrency_limit = concurrency_limit
@@ -133,7 +138,7 @@ class ActivityWorker:
         self._owns_client = client is None
         self._client = client or httpx.Client(
             base_url=self.endpoint,
-            headers={"X-API-Key": api_key},
+            headers=headers,
             timeout=30.0,
         )
 

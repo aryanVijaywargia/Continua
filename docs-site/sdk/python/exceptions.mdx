@@ -41,14 +41,15 @@ Base class. Catch this when you want a single handler for all SDK errors.
 ### `AuthenticationError`
 
 Raised on `401 Unauthorized` from the server. The server returns `401` only when it has
-`CONTINUA_AUTH_TOKEN` set, and this SDK version does not send that bearer token.
+`CONTINUA_AUTH_TOKEN` set and the request sends no bearer token or a wrong one. Pass the
+same value as `token=`, or set `CONTINUA_AUTH_TOKEN` where the SDK runs.
 
 ```python
-from continua import AuthenticationError
+from continua import AuthenticationError, EngineControlClient
 
+client = EngineControlClient(endpoint="...", token="wrong-token")
 try:
-    Continua.init(api_key="bad", endpoint="...")
-    Continua.get_instance().flush()
+    client.get_run(run_id)
 except AuthenticationError:
     log.error("The server requires a bearer token")
 ```
@@ -146,7 +147,6 @@ Tune the retry policy at init time:
 
 ```python
 Continua.init(
-    api_key="...",
     endpoint="...",
     max_retries=5,
     base_delay=1.0,

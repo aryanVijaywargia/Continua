@@ -1,7 +1,6 @@
 """Live integration tests for the Python engine control client.
 
 These tests require a running Continua server with:
-- a project using CONTINUA_API_KEY
 - a published engine definition checkout/v1
 - for continuation coverage, a published continue-as-new-capable definition
   (defaults: continue-demo/v1) that starts with `{"cursor": 1}`, continues
@@ -31,7 +30,6 @@ from continua.types import (
 )
 
 CONTINUA_ENDPOINT = os.environ.get("CONTINUA_ENDPOINT", "http://localhost:8081")
-CONTINUA_API_KEY = os.environ.get("CONTINUA_API_KEY", "test-api-key-12345")
 CONTINUA_CONTINUATION_DEFINITION_NAME = os.environ.get(
     "CONTINUA_CONTINUATION_DEFINITION_NAME",
     "continue-demo",
@@ -58,7 +56,6 @@ pytestmark = pytest.mark.skipif(
 
 def _client() -> EngineControlClient:
     return EngineControlClient(
-        api_key=CONTINUA_API_KEY,
         endpoint=CONTINUA_ENDPOINT,
         timeout=10.0,
     )

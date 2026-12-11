@@ -119,7 +119,7 @@ def test_handler_registration_decorator_dispatch_and_context() -> None:
     client = RecordingClient(
         claims=[[task("task-1", "process_image", input_value={"value": 41})]]
     )
-    worker = ActivityWorker(api_key="test-key", worker_id="worker-1", client=client)
+    worker = ActivityWorker(worker_id="worker-1", client=client)
     seen_contexts: list[ActivityTaskContext] = []
 
     @worker.activity("process_image")
@@ -150,7 +150,6 @@ def test_concurrency_limit_sets_slot_based_max_tasks_and_avoids_backlog() -> Non
         ]
     )
     worker = ActivityWorker(
-        api_key="test-key",
         worker_id="worker-1",
         client=client,
         concurrency_limit=1,
@@ -186,7 +185,6 @@ def test_heartbeat_uses_half_effective_lease_and_successfully_renews() -> None:
         heartbeat_statuses=[200],
     )
     worker = ActivityWorker(
-        api_key="test-key",
         worker_id="worker-1",
         client=client,
         concurrency_limit=1,
@@ -220,7 +218,6 @@ def test_heartbeat_lost_lease_status_marks_context_lost_and_suppresses_terminal_
         heartbeat_statuses=[heartbeat_status],
     )
     worker = ActivityWorker(
-        api_key="test-key",
         worker_id="worker-1",
         client=client,
         concurrency_limit=1,
@@ -263,7 +260,6 @@ def test_error_mapping_for_non_retryable_and_unhandled_exceptions() -> None:
         ]
     )
     worker = ActivityWorker(
-        api_key="test-key",
         worker_id="stable-worker",
         client=client,
         concurrency_limit=3,
@@ -311,7 +307,7 @@ def test_error_mapping_for_non_retryable_and_unhandled_exceptions() -> None:
 )
 def test_output_that_is_not_json_fails_the_attempt(output: Any, message: str) -> None:
     client = RecordingClient(claims=[[task("task-1", "bad_output")]])
-    worker = ActivityWorker(api_key="test-key", worker_id="worker-1", client=client)
+    worker = ActivityWorker(worker_id="worker-1", client=client)
     worker.register("bad_output", lambda _payload: output)
     try:
         assert worker.poll_once() == 1
@@ -328,7 +324,7 @@ def test_output_that_is_not_json_fails_the_attempt(output: Any, message: str) ->
 
 def test_nul_is_removed_from_error_messages() -> None:
     client = RecordingClient(claims=[[task("task-1", "bad")]])
-    worker = ActivityWorker(api_key="test-key", worker_id="worker-1", client=client)
+    worker = ActivityWorker(worker_id="worker-1", client=client)
 
     def bad(_payload: dict[str, Any]) -> None:
         raise NonRetryableError("bad\x00input")
@@ -348,9 +344,7 @@ def test_run_keeps_polling_after_network_errors_and_server_errors() -> None:
         claims=[[task("task-1", "echo")]],
         failures={"/claim": [httpx.ConnectError("connection refused"), 503]},
     )
-    worker = ActivityWorker(
-        api_key="test-key", worker_id="worker-1", client=client, poll_interval=0.01
-    )
+    worker = ActivityWorker(worker_id="worker-1", client=client, poll_interval=0.01)
     completed = threading.Event()
 
     def echo(payload: dict[str, Any]) -> dict[str, Any]:
@@ -377,7 +371,7 @@ def test_outcome_is_reported_again_after_a_failed_report() -> None:
         claims=[[task("task-1", "echo")]],
         failures={"/complete": [httpx.ReadTimeout("timed out")]},
     )
-    worker = ActivityWorker(api_key="test-key", worker_id="worker-1", client=client)
+    worker = ActivityWorker(worker_id="worker-1", client=client)
     worker.register("echo", lambda payload: payload)
     try:
         assert worker.poll_once() == 1
@@ -398,7 +392,7 @@ def test_outcome_is_dropped_once_the_lease_has_passed(caplog: pytest.LogCaptureF
         claims=[[task("task-1", "echo", effective_lease_duration_ms=500)]],
         failures={"/complete": [503] * 10},
     )
-    worker = ActivityWorker(api_key="test-key", worker_id="worker-1", client=client)
+    worker = ActivityWorker(worker_id="worker-1", client=client)
     worker.register("echo", lambda payload: payload)
     try:
         assert worker.poll_once() == 1
@@ -419,7 +413,6 @@ def test_graceful_shutdown_waits_or_marks_unfinished_tasks_lost() -> None:
     release = threading.Event()
     client = RecordingClient(claims=[[task("task-1", "slow")]])
     worker = ActivityWorker(
-        api_key="test-key",
         worker_id="worker-1",
         client=client,
         concurrency_limit=1,
@@ -447,7 +440,7 @@ def test_graceful_shutdown_waits_or_marks_unfinished_tasks_lost() -> None:
 
 
 def test_coroutine_handlers_are_rejected() -> None:
-    worker = ActivityWorker(api_key="test-key", worker_id="worker-1", client=RecordingClient())
+    worker = ActivityWorker(worker_id="worker-1", client=RecordingClient())
 
     async def async_handler(_payload: dict[str, Any]) -> None:
         return None
@@ -461,7 +454,7 @@ def test_coroutine_handlers_are_rejected() -> None:
 
 def test_worker_id_generated_once_and_reused() -> None:
     client = RecordingClient(claims=[[task("task-1", "echo")]])
-    worker = ActivityWorker(api_key="test-key", client=client)
+    worker = ActivityWorker(client=client)
 
     def echo(payload: dict[str, Any]) -> dict[str, Any]:
         return payload

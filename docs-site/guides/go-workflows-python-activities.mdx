@@ -79,13 +79,13 @@ register the same definition.
 
 ## 3. Run the Python activity worker
 
-Install the Python SDK, then configure the platform endpoint. The SDK still requires an
-API key argument, but the server ignores its value:
+Install the Python SDK, then configure the platform endpoint. The worker and the control
+client read `CONTINUA_ENDPOINT` (default `http://localhost:8080`), and `CONTINUA_AUTH_TOKEN`
+when the server has a token set:
 
 ```bash
 pip install continua-sdk
 export CONTINUA_ENDPOINT="http://localhost:8080"
-export CONTINUA_API_KEY="local"
 python sdks/python/examples/remote_greeting_worker.py
 ```
 
@@ -100,9 +100,9 @@ def compose_greeting(input: dict[str, object]) -> dict[str, str]:
     return {"greeting": f"hello, {name}"}
 
 
-def build_worker(*, api_key: str, endpoint: str) -> ActivityWorker:
+def build_worker() -> ActivityWorker:
     """Build a worker registered for the remote greeter activity."""
-    worker = ActivityWorker(api_key=api_key, endpoint=endpoint)
+    worker = ActivityWorker()
     worker.register("examples.compose-greeting", compose_greeting)
     return worker
 ```
@@ -122,16 +122,12 @@ Use the Python control client to start the runtime-published workflow in the `de
 project:
 
 ```python
-import os
 import uuid
 
 from continua import EngineControlClient
 
 run_key = f"remote-greeter-ada-{uuid.uuid4()}"
-client = EngineControlClient(
-    api_key=os.environ["CONTINUA_API_KEY"],
-    endpoint=os.environ["CONTINUA_ENDPOINT"],
-)
+client = EngineControlClient()
 try:
     started = client.start(
         {

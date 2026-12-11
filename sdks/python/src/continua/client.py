@@ -13,6 +13,7 @@ from typing import Any, cast
 
 import httpx
 
+from ._connection import resolve_connection
 from .batch import BatchQueue
 from .exceptions import (
     AuthenticationError,
@@ -78,7 +79,7 @@ class Continua:
 
     Example:
         # Initialize once at application startup
-        Continua.init(api_key="your_api_key")
+        Continua.init()
 
         # Use decorators and context managers throughout your code
         @trace
@@ -92,9 +93,10 @@ class Continua:
 
     def __init__(
         self,
-        api_key: str,
-        endpoint: str = "http://localhost:8080",
+        endpoint: str | None = None,
         *,
+        project: str | None = None,
+        token: str | None = None,
         batch_size: int = 100,
         flush_interval: float = 5.0,
         max_retries: int = DEFAULT_MAX_RETRIES,
@@ -105,8 +107,12 @@ class Continua:
         """Create a new Continua client.
 
         Args:
-            api_key: API key for authentication
-            endpoint: Server endpoint URL
+            endpoint: Server URL. Defaults to CONTINUA_ENDPOINT, else
+                http://localhost:8080
+            project: Project name, sent as X-Continua-Project. Defaults to
+                CONTINUA_PROJECT, else the server's "default" project
+            token: Bearer token for a server with CONTINUA_AUTH_TOKEN set.
+                Defaults to CONTINUA_AUTH_TOKEN
             batch_size: Maximum items before auto-flush
             flush_interval: Seconds between auto-flushes
             max_retries: Maximum retry attempts for transient errors
@@ -124,8 +130,7 @@ class Continua:
             )
             raise ValueError(msg)
 
-        self.api_key = api_key
-        self.endpoint = endpoint.rstrip("/")
+        self.endpoint, headers = resolve_connection(endpoint, project, token)
         self.max_retries = max_retries
         self.base_delay = base_delay
         self.max_delay = max_delay
@@ -133,7 +138,7 @@ class Continua:
 
         self._client = httpx.Client(
             base_url=self.endpoint,
-            headers={"X-API-Key": api_key},
+            headers=headers,
             timeout=30.0,
         )
         self._batch = BatchQueue(
@@ -150,25 +155,20 @@ class Continua:
             _atexit_registered = True
 
     @classmethod
-    def init(
-        cls,
-        api_key: str,
-        endpoint: str = "http://localhost:8080",
-        **kwargs: Any,
-    ) -> Continua:
+    def init(cls, endpoint: str | None = None, **kwargs: Any) -> Continua:
         """Initialize the global Continua client.
 
         Args:
-            api_key: API key for authentication
-            endpoint: Server endpoint URL
-            **kwargs: Additional arguments passed to __init__
+            endpoint: Server URL. Defaults to CONTINUA_ENDPOINT, else
+                http://localhost:8080
+            **kwargs: Additional arguments passed to __init__, such as project and token
 
         Returns:
             The global Continua instance
         """
         if cls._instance is not None:
             cls._instance.shutdown()
-        cls._instance = cls(api_key, endpoint, **kwargs)
+        cls._instance = cls(endpoint, **kwargs)
         return cls._instance
 
     @classmethod
@@ -390,7 +390,7 @@ class Continua:
 
                 # Handle specific HTTP error codes
                 if response.status_code == 401:
-                    raise AuthenticationError("Invalid or missing API key")
+                    raise AuthenticationError()
 
                 if response.status_code == 429:
                     retry_after = response.headers.get("Retry-After")
