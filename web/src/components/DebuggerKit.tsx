@@ -82,7 +82,7 @@ export function Kbd({ children }: { children: ReactNode }) {
   );
 }
 
-type ButtonKind = 'primary' | 'secondary' | 'ghost' | 'accent';
+type ButtonKind = 'primary' | 'secondary' | 'ghost' | 'accent' | 'danger';
 type ButtonSize = 'sm' | 'md' | 'lg';
 
 const buttonKindClasses: Record<ButtonKind, string> = {
@@ -90,6 +90,7 @@ const buttonKindClasses: Record<ButtonKind, string> = {
   secondary: 'border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text-primary)] font-medium',
   ghost: 'border-transparent bg-transparent text-[var(--c-text-secondary)] font-medium hover:bg-[var(--c-nav-hover-bg)]',
   accent: 'border-transparent bg-[var(--c-accent)] text-[var(--continua-accent-contrast)] font-semibold',
+  danger: 'border-err-line bg-err-bg text-err font-semibold',
 };
 
 const buttonSizeClasses: Record<ButtonSize, string> = {

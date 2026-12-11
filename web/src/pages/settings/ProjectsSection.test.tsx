@@ -1,15 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearApiKey,
   rememberProjectApiKey,
   setApiKey,
-} from '../api/client';
-import { ProjectsPage } from './ProjectsPage';
-import { jsonResponse, mockClipboard, type RequestInput } from './testUtils';
+} from '../../api/client';
+import { RuntimeAuthStateProvider, type RuntimeAuthState } from '../../auth/runtime';
+import { jsonResponse, mockClipboard, type RequestInput } from '../testUtils';
+import { ProjectsSection } from './ProjectsSection';
 
 const EXISTING_PROJECT = {
   id: '00000000-0000-0000-0000-000000000001',
@@ -18,17 +19,36 @@ const EXISTING_PROJECT = {
   updated_at: '2026-05-01T00:00:00.000Z',
 };
 
-function renderProjectsPage() {
+function renderProjectsPage({
+  auth = { status: 'ready' },
+  initialEntry = '/settings',
+}: { auth?: RuntimeAuthState; initialEntry?: string } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
-  return render(
+  const router = createMemoryRouter(
+    [
+      { path: '/settings', element: <ProjectsSection /> },
+      { path: '/dashboard', element: <div>Dashboard</div> },
+    ],
+    { initialEntries: [initialEntry] }
+  );
+  render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <ProjectsPage />
-      </MemoryRouter>
+      <RuntimeAuthStateProvider auth={auth}>
+        <RouterProvider router={router} />
+      </RuntimeAuthStateProvider>
     </QueryClientProvider>
   );
+  return router;
+}
+
+async function createProjectInline(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string
+): Promise<void> {
+  await user.type(screen.getByLabelText('New project name'), name);
+  await user.click(screen.getByRole('button', { name: 'Create project' }));
 }
 
 beforeEach(() => {
@@ -41,7 +61,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('ProjectsPage', () => {
+describe('ProjectsSection', () => {
   it('lists projects from the API', async () => {
     const fetchMock = vi.fn(async (input: RequestInput) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -112,10 +132,7 @@ describe('ProjectsPage', () => {
 
     await screen.findByText('Existing Project');
 
-    await user.click(screen.getAllByRole('button', { name: /create project/i })[0]);
-    const createDialog = await screen.findByRole('dialog', { name: /create project/i });
-    await user.type(within(createDialog).getByLabelText(/project name/i), 'new-bot');
-    await user.click(within(createDialog).getByRole('button', { name: /^create project$/i }));
+    await createProjectInline(user, 'new-bot');
 
     expect(await screen.findByTestId('revealed-api-key')).toHaveTextContent(
       'pk_revealedkey123'
@@ -162,13 +179,10 @@ describe('ProjectsPage', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    renderProjectsPage();
+    const router = renderProjectsPage();
 
     expect(await screen.findByTestId('projects-first-run-hero')).toBeInTheDocument();
-    await user.click(screen.getAllByRole('button', { name: /create project/i })[0]);
-    const createDialog = await screen.findByRole('dialog', { name: /create project/i });
-    await user.type(within(createDialog).getByLabelText(/project name/i), 'first-project');
-    await user.click(within(createDialog).getByRole('button', { name: /^create project$/i }));
+    await createProjectInline(user, 'first-project');
 
     expect(await screen.findByTestId('revealed-api-key')).toHaveTextContent(
       'pk_first_project_key'
@@ -181,6 +195,8 @@ describe('ProjectsPage', () => {
     expect(window.localStorage.getItem('continua_api_key')).toBe(
       'pk_first_project_key'
     );
+    expect(router.state.location.pathname).toBe('/dashboard');
+    expect(router.state.location.search).toBe('?project_id=first-id');
   });
 
   it('shows the first-run welcome hero when no key and no projects exist', async () => {
@@ -478,10 +494,7 @@ describe('ProjectsPage', () => {
     renderProjectsPage();
 
     await screen.findByText('Existing Project');
-    await user.click(screen.getAllByRole('button', { name: /create project/i })[0]);
-    const createDialog = await screen.findByRole('dialog', { name: /create project/i });
-    await user.type(within(createDialog).getByLabelText(/project name/i), 'closer-bot');
-    await user.click(within(createDialog).getByRole('button', { name: /^create project$/i }));
+    await createProjectInline(user, 'closer-bot');
 
     const reveal = await screen.findByTestId('revealed-api-key');
     expect(reveal).toHaveTextContent('pk_sensitive_value');
@@ -592,6 +605,154 @@ describe('ProjectsPage', () => {
     expect(await within(deleteDialog).findByRole('alert')).toBeInTheDocument();
 
     expect(mutationRequests(fetchMock)).toEqual([]);
+  });
+
+  it('closes the new-key dialog on Escape and still keeps the key', async () => {
+    const user = userEvent.setup();
+    mockClipboard();
+    clearApiKey();
+
+    const fetchMock = vi.fn(async (input: RequestInput, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/projects') && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({ projects: [EXISTING_PROJECT] });
+      }
+      if (url.includes('/api/projects') && init?.method === 'POST') {
+        return jsonResponse(
+          {
+            id: 'escape-id',
+            name: 'escape-bot',
+            created_at: '2026-05-06T00:00:00.000Z',
+            updated_at: '2026-05-06T00:00:00.000Z',
+            api_key: 'pk_escape_value',
+          },
+          201
+        );
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderProjectsPage();
+
+    await screen.findByText('Existing Project');
+    await createProjectInline(user, 'escape-bot');
+
+    const revealDialog = await screen.findByRole('dialog', { name: 'API key for "escape-bot"' });
+    expect(revealDialog).toHaveAttribute('aria-modal', 'true');
+    expect(revealDialog).toContainElement(document.activeElement as HTMLElement);
+
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(window.localStorage.getItem('continua_api_key')).toBe('pk_escape_value');
+    expect(
+      JSON.parse(window.localStorage.getItem('continua_project_api_keys') ?? '{}')
+    ).toMatchObject({ 'escape-id': 'pk_escape_value' });
+  });
+
+  it('closes the row dialogs on Escape and returns focus to the row button', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', mockProjectListOnly());
+
+    renderProjectsPage();
+
+    const row = await screen.findByTestId(`project-row-${EXISTING_PROJECT.id}`);
+    const renameButton = within(row).getByRole('button', { name: 'Rename' });
+    await user.click(renameButton);
+
+    const renameDialog = await screen.findByRole('dialog', { name: /rename/i });
+    expect(within(renameDialog).getByLabelText('New name')).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(renameButton).toHaveFocus();
+  });
+
+  it('shows the masked key this browser holds for each project', async () => {
+    const otherProject = {
+      id: 'other-id',
+      name: 'chatbot-v2',
+      created_at: '2026-05-02T00:00:00.000Z',
+      updated_at: '2026-05-02T00:00:00.000Z',
+    };
+    rememberProjectApiKey(EXISTING_PROJECT.id, `pk_${'a'.repeat(48)}4f2a`);
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ projects: [EXISTING_PROJECT, otherProject] })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderProjectsPage();
+
+    const knownRow = await screen.findByTestId(`project-row-${EXISTING_PROJECT.id}`);
+    expect(within(knownRow).getByText('pk_…4f2a')).toBeInTheDocument();
+    expect(knownRow).not.toHaveTextContent('a'.repeat(48));
+    const unknownRow = screen.getByTestId(`project-row-${otherProject.id}`);
+    expect(within(unknownRow).getByText('Not in this browser')).toBeInTheDocument();
+  });
+
+  it('marks the current project and switches to another project with a known key', async () => {
+    const user = userEvent.setup();
+    const currentProject = { ...EXISTING_PROJECT, id: '11111111-1111-4111-8111-111111111111' };
+    const knownProject = {
+      ...EXISTING_PROJECT,
+      id: '22222222-2222-4222-8222-222222222222',
+      name: 'chatbot-v2',
+    };
+    const lockedProject = {
+      ...EXISTING_PROJECT,
+      id: '33333333-3333-4333-8333-333333333333',
+      name: 'internal-evals',
+    };
+    rememberProjectApiKey(currentProject.id, 'pk_current_project');
+    rememberProjectApiKey(knownProject.id, 'pk_known_project');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({ projects: [currentProject, knownProject, lockedProject] })
+      )
+    );
+
+    const router = renderProjectsPage({
+      initialEntry: `/settings?project_id=${currentProject.id}#projects`,
+    });
+
+    const currentRow = await screen.findByTestId(`project-row-${currentProject.id}`);
+    expect(currentRow).toHaveAttribute('aria-current', 'true');
+    expect(within(currentRow).getByText('Current project')).toBeInTheDocument();
+    expect(within(currentRow).queryByRole('button', { name: 'Switch' })).toBeNull();
+
+    const lockedRow = screen.getByTestId(`project-row-${lockedProject.id}`);
+    expect(within(lockedRow).getByText('Key needed')).toBeInTheDocument();
+    expect(within(lockedRow).queryByRole('button', { name: 'Switch' })).toBeNull();
+
+    const knownRow = screen.getByTestId(`project-row-${knownProject.id}`);
+    await user.click(within(knownRow).getByRole('button', { name: 'Switch' }));
+
+    expect(router.state.location.search).toBe(`?project_id=${knownProject.id}`);
+    expect(router.state.location.hash).toBe('#projects');
+    expect(await within(knownRow).findByText('Current project')).toBeInTheDocument();
+    expect(within(currentRow).getByRole('button', { name: 'Switch' })).toBeInTheDocument();
+  });
+
+  it('lets local mode switch to any project without a stored key', async () => {
+    const otherProject = {
+      ...EXISTING_PROJECT,
+      id: '22222222-2222-4222-8222-222222222222',
+      name: 'chatbot-v2',
+    };
+    clearApiKey();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ projects: [EXISTING_PROJECT, otherProject] }))
+    );
+
+    renderProjectsPage({ auth: { status: 'ready', local_mode_enabled: true } });
+
+    const row = await screen.findByTestId(`project-row-${otherProject.id}`);
+    expect(within(row).getByRole('button', { name: 'Switch' })).toBeInTheDocument();
+    expect(screen.queryByText('Key needed')).toBeNull();
   });
 });
 

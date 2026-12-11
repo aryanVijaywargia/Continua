@@ -247,11 +247,15 @@ describe('runtime auth', () => {
 
     expect(await screen.findByText('Enter a local project API key.')).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText('Project API key'), 'pk_runtime_key');
+    await user.click(screen.getByRole('button', { name: 'Open local console' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('API key is required.');
+
+    // A seeded key is not in the generated pk_ format, but the server accepts it.
+    await user.type(screen.getByLabelText('Project API key'), ' continua-demo-local ');
     await user.click(screen.getByRole('button', { name: 'Open local console' }));
 
     expect(screen.getByText('Local traces')).toBeInTheDocument();
-    expect(window.localStorage.getItem('continua_api_key')).toBe('pk_runtime_key');
+    expect(window.localStorage.getItem('continua_api_key')).toBe('continua-demo-local');
   });
 
   it('renders the console without an API key prompt when local mode is enabled', async () => {

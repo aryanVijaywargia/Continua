@@ -348,7 +348,9 @@ function LocalApiKeyProtectedOutlet({
               autoComplete="off"
             />
             {error ? (
-              <p className="mt-2 text-sm text-red-600">{error}</p>
+              <p role="alert" className="mt-2 text-sm text-red-600">
+                {error}
+              </p>
             ) : null}
           </div>
           <div className="flex flex-col gap-3 sm:flex-row">
