@@ -1,4 +1,11 @@
-import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Page,
+  type Request,
+  type Route,
+  type TestInfo,
+} from '@playwright/test';
 import {
   OTHER_SESSION_ID,
   SESSION_COMPARE,
@@ -994,9 +1001,9 @@ test('captures trace, session, and compare workspaces', async ({ page }, testInf
       isMobile
         ? expect(
             page
-              .getByRole('navigation', { name: 'Trace detail sections' })
-              .getByRole('button', { name: 'Steps' })
-          ).toBeVisible()
+              .getByRole('tablist', { name: 'Trace detail sections' })
+              .getByRole('tab', { name: 'Steps', exact: true })
+          ).toHaveAttribute('aria-selected', 'true')
         : expect(page.getByRole('region', { name: 'Execution steps' })).toBeVisible(),
     `${prefix}-trace-detail`
   );
@@ -1005,7 +1012,10 @@ test('captures trace, session, and compare workspaces', async ({ page }, testInf
     page,
     testInfo,
     `/sessions/${SESSION_ID}?project_id=${PRIMARY_PROJECT_ID}`,
-    () => expect(page.getByRole('heading', { name: 'Session journey' })).toBeVisible(),
+    async () => {
+      await expect(page.getByRole('heading', { level: 1, name: SESSION_ONE.name })).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Conversation thread' })).toBeVisible();
+    },
     `${prefix}-session-detail`
   );
 
@@ -1032,19 +1042,34 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
     name: isMobile ? 'Mobile primary' : 'Primary',
     exact: true,
   });
-  expect((await navigation.getByRole('link').allTextContents()).map((text) => text.trim()))
-    .toEqual(['Overview', 'Traces', 'Sessions', 'RunsPreview', 'Health', 'Projects', 'Settings']);
+  // The engine link shows the shell's engine status once the health read lands.
+  await expect(navigation.getByRole('link')).toHaveText([
+    'Overview',
+    'Traces',
+    'Sessions',
+    'Runs',
+    /^Engine lagging\s*lag 7$/,
+    'Settings',
+  ]);
 
-  const engineRunsRequest = page.waitForRequest((request) => {
+  const isEngineRunsListRequest = (request: Request, status?: string) => {
     const url = new URL(request.url());
-    return url.pathname === '/api/traces' && url.searchParams.get('engine_only') === 'true';
-  });
-  await navigation.getByRole('link', { name: 'Runs Preview', exact: true }).click();
+    return (
+      url.pathname === '/api/traces' &&
+      url.searchParams.get('engine_only') === 'true' &&
+      // Each status tab count is a limit=1 read; the list asks for a full page.
+      url.searchParams.get('limit') !== '1' &&
+      (status === undefined || url.searchParams.get('engine_run_status') === status)
+    );
+  };
+  const engineRunsRequest = page.waitForRequest((request) => isEngineRunsListRequest(request));
+  await navigation.getByRole('link', { name: 'Runs', exact: true }).click();
   expect(new URL((await engineRunsRequest).url()).searchParams.get('engine_only')).toBe('true');
   await expect(page).toHaveURL(
     `/engine/runs?project_id=${PRIMARY_PROJECT_ID}`
   );
-  const engineRunRow = page.getByRole('row').filter({ hasText: 'checkout · v1' });
+  const engineRunRow = page.getByRole('row').filter({ hasText: 'checkout-42' });
+  await expect(engineRunRow.getByRole('rowheader')).toContainText('checkout v1');
   await expect(engineRunRow.getByText('Completed', { exact: true })).toBeVisible();
   const quarantinedRow = page
     .getByRole('row')
@@ -1052,24 +1077,28 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
   await expect(quarantinedRow.getByText('Quarantined', { exact: true })).toBeVisible();
   await expect(quarantinedRow.getByText(/Replay mismatch/)).toBeVisible();
 
-  const statusFilter = page.getByRole('combobox', { name: 'Engine run status' });
-  const quarantinedRequest = page.waitForRequest((request) => {
-    const url = new URL(request.url());
-    return (
-      url.pathname === '/api/traces' &&
-      url.searchParams.get('engine_run_status') === 'quarantined'
-    );
-  });
-  await statusFilter.selectOption('quarantined');
+  const statusTabs = page.getByRole('tablist', { name: 'Run status' });
+  const quarantinedTab = statusTabs.getByRole('tab', { name: /^Quarantined/ });
+  const quarantinedRequest = page.waitForRequest((request) =>
+    isEngineRunsListRequest(request, 'quarantined')
+  );
+  await quarantinedTab.click();
   expect(
     new URL((await quarantinedRequest).url()).searchParams.get('engine_run_status')
   ).toBe('quarantined');
   await expect(page).toHaveURL(/engine_run_status=quarantined/);
+  await expect(quarantinedTab).toHaveAttribute('aria-selected', 'true');
+  await expect(engineRunRow).toHaveCount(0);
 
-  await quarantinedRow
-    .getByRole('link', { name: `Open ${QUARANTINED_ENGINE_TRACE_ID}` })
-    .click();
-  await page.getByRole('button', { name: 'Engine state', exact: true }).click();
+  await quarantinedRow.getByRole('link', { name: /checkout-quarantined/ }).click();
+  await expect(page).toHaveURL(new RegExp(`trace=${QUARANTINED_ENGINE_TRACE_ID}`));
+  const runPanel = page.getByRole('complementary', { name: 'Selected run' });
+  await expect(runPanel.getByText('Quarantined', { exact: true })).toBeVisible();
+  await runPanel.getByRole('link', { name: 'Open trace', exact: true }).click();
+  await expect(page).toHaveURL(
+    new RegExp(String.raw`/traces/${QUARANTINED_ENGINE_TRACE_ID}\?project_id=${PRIMARY_PROJECT_ID}`)
+  );
+  await page.getByRole('tab', { name: 'Engine', exact: true }).click();
   const quarantineBanner = page
     .getByRole('heading', { name: 'Run quarantined' })
     .locator('xpath=ancestor::section[1]');
@@ -1093,7 +1122,7 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
   });
 
   await page.goto(`/engine/runs?project_id=${PRIMARY_PROJECT_ID}`);
-  await expect(page.getByRole('heading', { name: 'Engine Runs' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Engine runs' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Start run', exact: true }).click();
   const startForm = page
@@ -1114,13 +1143,13 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
     new RegExp(String.raw`/traces/${STARTED_ENGINE_TRACE_ID}\?project_id=${PRIMARY_PROJECT_ID}`)
   );
 
-  await page.getByRole('button', { name: 'Engine state', exact: true }).click();
-  await expect(page.getByRole('button', { name: /^Overview \d+$/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Pending \d+$/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Engine history \d+$/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Result \d+$/ })).toBeVisible();
+  await page.getByRole('tab', { name: 'Engine', exact: true }).click();
+  await expect(page.getByRole('tab', { name: /^Overview \d+$/ })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^Pending \d+$/ })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^Engine history \d+$/ })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^Result \d+$/ })).toBeVisible();
 
-  await page.getByRole('button', { name: /^Pending \d+$/ }).click();
+  await page.getByRole('tab', { name: /^Pending \d+$/ }).click();
   const pendingActivity = page
     .getByText('payments.charge · charge-card')
     .locator('xpath=ancestor::article[1]');
@@ -1131,7 +1160,7 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
     contentType: 'image/png',
   });
 
-  await page.getByRole('button', { name: /^Engine history \d+$/ }).click();
+  await page.getByRole('tab', { name: /^Engine history \d+$/ }).click();
   const versionMarkerRow = page
     .getByText('Version marker: new-pricing → v2')
     .locator('xpath=ancestor::div[contains(@class, "grid")][1]');
@@ -1255,18 +1284,22 @@ test('walks the public demo flow from landing through debugger reads', async ({ 
   await expect(page.getByText(/Active project/)).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0);
   await page.goto('/engine/runs');
-  await expect(page.getByRole('heading', { name: 'Engine Runs' })).toBeVisible();
-  await expect(page.getByText('darklaunch.demo · v1')).toBeVisible();
-  await expect(page.getByText('darklaunch.sleep-demo · v1')).toBeVisible();
-  await expect(page.getByText(/read-only captured runs/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Engine runs' })).toBeVisible();
+  await expect(
+    page.getByRole('row').filter({ hasText: 'demo-greeting-completed' }).getByRole('rowheader')
+  ).toContainText('darklaunch.demo v1');
+  await expect(
+    page.getByRole('row').filter({ hasText: 'demo-approval-gate' }).getByRole('rowheader')
+  ).toContainText('darklaunch.sleep-demo v1');
+  await expect(page.getByText(/read-only captured runs/i)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Start run' })).toHaveCount(0);
 
   await page.goto(`/traces/${TRACE_ONE.id}`);
   await expect(
     isMobile
       ? page
-          .getByRole('navigation', { name: 'Trace detail sections' })
-          .getByRole('button', { name: 'Steps' })
+          .getByRole('tablist', { name: 'Trace detail sections' })
+          .getByRole('tab', { name: 'Steps', exact: true })
       : page.getByRole('region', { name: 'Execution steps' })
   ).toBeVisible();
   if (!isMobile) {
@@ -1279,7 +1312,8 @@ test('walks the public demo flow from landing through debugger reads', async ({ 
   }
 
   await page.goto(`/sessions/${SESSION_ID}`);
-  await expect(page.getByRole('heading', { name: 'Session journey' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: SESSION_ONE.name })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Conversation thread' })).toBeVisible();
 
   await page.goto(
     `/sessions/${SESSION_ID}/compare?baseline_trace_id=${SESSION_COMPARE.baseline.id}&candidate_trace_id=${SESSION_COMPARE.candidate.id}`
