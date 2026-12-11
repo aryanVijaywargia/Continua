@@ -598,8 +598,8 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
                     active ? 'bg-sel font-semibold text-fg' : 'text-fg-2 hover:bg-hover'
                   }`}
                 >
-                  {option.label}
-                  <span className="ml-1.5 font-mono text-[11px] font-normal text-fg-3">
+                  {option.label}{' '}
+                  <span className="ml-0.5 font-mono text-[11px] font-normal text-fg-3">
                     {option.count(summary)}
                   </span>
                 </button>
