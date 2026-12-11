@@ -1,5 +1,5 @@
 import { useQueries } from '@tanstack/react-query';
-import { fetchEngineRunTotal } from '../../api/client';
+import { fetchTraces } from '../../api/client';
 import {
   ENGINE_RUN_COUNTS_POLL_MS,
   PRIMARY_STATUS_TABS,
@@ -29,7 +29,14 @@ export function useEngineRunCounts({
 }): Partial<Record<EngineRunsTab, number>> {
   const countQuery = (tab: EngineRunsTab, enabled = true) => ({
     queryKey: ['engine-runs', projectId ?? null, 'count', tab],
-    queryFn: () => fetchEngineRunTotal(tab === 'all' ? undefined : tab),
+    queryFn: async () => {
+      const page = await fetchTraces({
+        engine_only: true,
+        engine_run_status: tab === 'all' ? undefined : tab,
+        limit: 1,
+      });
+      return page.total;
+    },
     enabled,
     refetchInterval: poll ? ENGINE_RUN_COUNTS_POLL_MS : (false as const),
   });
