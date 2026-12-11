@@ -1,22 +1,26 @@
 ---
 title: "Architecture overview"
-description: "How the Go server, Postgres, the engine retention timer, and embedded debugger fit together."
+description: "How the Go server, its SQLite or Postgres store, the engine retention timer, and embedded debugger fit together."
 ---
 
 Continua has two runtimes: a **platform server** (REST ingest, reads, engine retention, and
 the embedded React debugger) and a **durable engine worker runtime** (`continua-engine`)
-that executes workflows. They share one Postgres. The platform's active request path is:
+that executes workflows. The platform stores its data in SQLite at
+`$CONTINUA_HOME/continua.db` by default, or in Postgres when `DATABASE_URL` is set. The
+engine needs Postgres until the next release: it shares the platform's Postgres, and
+without `DATABASE_URL` every `/v1/engine/*` request answers `501 engine_unavailable`. The
+platform's active request path is:
 
 ```mermaid
 flowchart LR
   client["Python SDK or custom client"]
   ingest["REST ingest"]
-  postgres[("Postgres")]
+  store[("SQLite (default) or Postgres")]
   readapi["REST read APIs"]
   ui["Embedded React debugger"]
 
-  client --> ingest --> postgres
-  postgres --> readapi --> ui
+  client --> ingest --> store
+  store --> readapi --> ui
 ```
 
 ## Runtime components
@@ -27,8 +31,8 @@ The Go server in `cmd/continua` is wired with Fx in `cmd/continua/main.go` and p
 
 - REST APIs defined in `contracts/openapi/openapi.yaml`
 - Ingest handling in `internal/api` and `internal/ingest`
-- The engine retention timer in `internal/maintenance`
-- The store interface in `internal/store`, with its Postgres implementation in `internal/store/pg`
+- The engine retention timer in `internal/maintenance` (with `DATABASE_URL` only)
+- The store interface in `internal/store`, with its SQLite implementation in `internal/store/sqlite` and its Postgres implementation in `internal/store/pg`
 - The embedded web UI from `internal/web`
 
 The HTTP router is Chi-based (`internal/api/router.go`).

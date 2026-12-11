@@ -186,6 +186,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/definitions:
     get:
       operationId: listEngineDefinitions
@@ -205,6 +207,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/runs:
     post:
       operationId: startEngineRun
@@ -242,6 +246,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/activities/claim:
     post:
       operationId: claimRemoteActivityTasks
@@ -273,6 +279,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/activities/{id}/heartbeat:
     post:
       operationId: heartbeatRemoteActivityTask
@@ -323,6 +331,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/activities/{id}/complete:
     post:
       operationId: completeRemoteActivityTask
@@ -369,6 +379,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/activities/{id}/fail:
     post:
       operationId: failRemoteActivityTask
@@ -415,6 +427,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/instances/{instance_key}:
     get:
       operationId: getEngineInstance
@@ -446,6 +460,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/runs/{run_id}:
     get:
       operationId: getEngineRun
@@ -478,6 +494,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/runs/{run_id}/result:
     get:
       operationId: getEngineRunResult
@@ -522,6 +540,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/runs/{run_id}/pending-work:
     get:
       operationId: getEngineRunPendingWork
@@ -554,6 +574,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/runs/{run_id}/history:
     get:
       operationId: getEngineRunHistory
@@ -601,6 +623,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/runs/{run_id}/purge:
     post:
       operationId: purgeEngineRun
@@ -651,6 +675,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/runs/{run_id}/repair:
     post:
       operationId: repairEngineRun
@@ -693,6 +719,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/projections/backfill:
     post:
       operationId: backfillEngineProjections
@@ -731,6 +759,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/runs/{run_id}/signal:
     post:
       operationId: signalEngineRun
@@ -781,6 +811,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/runs/{run_id}/suspend:
     post:
       operationId: suspendEngineRun
@@ -825,6 +857,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/runs/{run_id}/resume:
     post:
       operationId: resumeEngineRun
@@ -869,6 +903,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/runs/{run_id}/cancel:
     post:
       operationId: cancelEngineRun
@@ -917,6 +953,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /v1/engine/runs/{run_id}/terminate:
     post:
       operationId: terminateEngineRun
@@ -955,6 +993,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
   /api/projects:
     get:
       operationId: listProjects
@@ -1590,6 +1630,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/ComparisonTooLargeError'
 components:
+  responses:
+    EngineUnavailable:
+      description: |
+        The engine is not available on this server: it stores its data in SQLite (no
+        `DATABASE_URL`), and the engine needs Postgres until the next release. Every
+        `/v1/engine` request gets this answer, with code `engine_unavailable`. Start the
+        server with `DATABASE_URL` set to a Postgres database to use the engine.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
   parameters:
     SelectedProjectId:
       name: project_id

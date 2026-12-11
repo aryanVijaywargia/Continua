@@ -21,9 +21,9 @@
 -- leading columns, or that no query uses. TestBaselineMatchesPostgres in
 -- internal/store/sqlite lists each difference. spans and span_events have no index on
 -- project_id alone: a new file has no sqlite_stat1, and the planner then read a trace
--- through that index. A project delete scans the two tables instead. The two trace
--- indexes that serve the trace-list order are SQLite's own (#450), and so are the two
--- trace columns that keep the span totals incremental (#522).
+-- through that index. A project delete scans the two tables instead. The three trace
+-- indexes that serve the trace-list order are SQLite's own (#450, #451), and so are the
+-- two trace columns that keep the span totals incremental (#522).
 --
 -- Pragmas: Migrate sets auto_vacuum=INCREMENTAL when it creates the file (#471). Each
 -- connection sets journal_mode=WAL, foreign_keys=ON, busy_timeout and synchronous

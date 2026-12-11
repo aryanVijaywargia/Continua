@@ -12,7 +12,6 @@ import (
 
 // Module provides API handlers for the application.
 var Module = fx.Module("api",
-	fx.Provide(newEngineControlService),
 	fx.Provide(newConfiguredServer),
 	fx.Provide(newProjectResolver),
 	fx.Provide(NewRouter),

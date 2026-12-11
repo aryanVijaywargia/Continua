@@ -5,6 +5,7 @@ import {
   type EnginePendingWorkResponse,
   type EngineRunStatus,
 } from '../api/client';
+import { isEngineUnavailable } from '../components/ui/engineStatus';
 import { TIMELINE_POLL_INTERVAL_MS } from './useTraceTimeline';
 
 const ENGINE_PENDING_WORK_POLL_STATUSES: ReadonlySet<EngineRunStatus> = new Set([
@@ -24,12 +25,16 @@ export function shouldPollEnginePendingWork(
 }
 
 /**
- * A missing run (404) will not appear on the next poll, and a server that
- * refuses this console (403, a Host or Origin it does not answer) will refuse
- * the next poll too.
+ * A missing run (404) will not appear on the next poll, a server that refuses
+ * this console (403, a Host or Origin it does not answer) will refuse the next
+ * poll too, and a server without the engine (501 engine_unavailable) will not
+ * get one.
  */
 export function stopsEnginePolling(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 404 || error.status === 403);
+  return (
+    (error instanceof ApiError && (error.status === 404 || error.status === 403)) ||
+    isEngineUnavailable(error)
+  );
 }
 
 export function useEnginePendingWork(

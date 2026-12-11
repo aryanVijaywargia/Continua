@@ -3,22 +3,19 @@ title: "Self-hosting"
 description: "Environment variables, ports, and troubleshooting for running Continua on your own infrastructure."
 ---
 
-Continua is designed to be self-hosted. The server is a single Go binary backed by
-Postgres. There is no required SaaS dependency.
+Continua is designed to be self-hosted. The server is a single Go binary. It stores its
+data in SQLite at `$CONTINUA_HOME/continua.db`, or in Postgres when `DATABASE_URL` is set.
+There is no required SaaS dependency.
 
-## Required configuration
+## Configuration
 
 The server reads configuration from environment variables (see
-`internal/config/config.go`).
-
-| Variable | Purpose |
-| --- | --- |
-| `DATABASE_URL` | Postgres connection string. **Required.** |
-
-## Common optional variables
+`internal/config/config.go`). No variable is required.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
+| `CONTINUA_HOME` | `~/.continua` | Directory of the SQLite file `continua.db`, which holds the data when `DATABASE_URL` is not set. The server creates the directory with mode `0700` and the file with mode `0600` |
+| `DATABASE_URL` | unset | Postgres connection string. When it is set, the server stores its data in Postgres and serves the durable engine, which needs Postgres until the next release. Without it, every `/v1/engine/*` request answers `501 engine_unavailable` |
 | `HOST` | `127.0.0.1` | Server bind host |
 | `CONTINUA_AUTH_TOKEN` | unset | Bearer token every API request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. See [Auth](#auth) |
 | `PORT` | `8080` | Server bind port |
@@ -51,15 +48,19 @@ clone of the repository and pass the token when you run it:
 ```bash
 docker build -f deploy/docker/Dockerfile -t continua .
 docker run -p 8080:8080 \
-  -e DATABASE_URL="postgres://continua:continua@host.docker.internal:5432/continua?sslmode=disable" \
+  -v continua-data:/data \
   -e CONTINUA_AUTH_TOKEN="<token>" \
   continua
 ```
 
+The image sets `CONTINUA_HOME=/data`, so the data is in `/data/continua.db`: mount a volume
+there to keep it. To store the data in Postgres instead, add
+`-e DATABASE_URL="postgres://continua:continua@host.docker.internal:5432/continua?sslmode=disable"`.
+
 As above, the UI does not send the token, so with this image only the API is usable.
 
 `continua migrate` and `continua demo` serve no requests, so they need no token, for
-example `docker run -e DATABASE_URL=... continua demo`.
+example `docker run -v continua-data:/data continua demo`.
 
 ### Host and Origin checks
 
@@ -123,11 +124,11 @@ JSON or protobuf.
 
 `continua` (or `continua serve`) applies the pending platform migrations before it
 listens. A migration that fails stops the start with an error and a non-zero exit code.
-Servers that start together on one database take a Postgres advisory lock, so each
-migration runs once. A restart on a current database applies nothing.
+Servers that start together on one database migrate one at a time (a Postgres advisory
+lock, or the SQLite write gate), so each migration runs once. A restart on a current database applies nothing.
 
-The engine schema is not created at start. The server creates it on the first
-`/v1/engine/*` request, or at start when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
+The engine schema is Postgres only, and it is not created at start. With `DATABASE_URL`
+the server creates it on the first `/v1/engine/*` request, or at start when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
 `continua-engine migrate up` still applies it, for a worker that starts before the server
 gets an engine request.
 
@@ -214,7 +215,7 @@ make migrate-create name=<short_description>
 
 The platform server has no job queue and no separate worker binary. Its only background
 work is engine retention, which runs in one goroutine of the server process. That goroutine
-starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set. It runs once at start and
+starts only when `DATABASE_URL` and `ENGINE_PROJECTION_RETENTION_AFTER` are set. It runs once at start and
 then every 24 hours. A run purges, in batches of 100, every engine run that completed
 before a retention window. A run that stops partway keeps what it purged, and the next run
 purges the rest. A Postgres advisory lock lets only one server on a database purge at a time.
@@ -222,7 +223,7 @@ purges the rest. A Postgres advisory lock lets only one server on a database pur
 Ingest needs no queue. Trace totals (span and error counts, duration, cost, token counts)
 are written in the same transaction as the spans.
 
-Retention and API requests share one Postgres pool, which is fixed at 25 connections (a
+With `DATABASE_URL`, retention and API requests share one Postgres pool, which is fixed at 25 connections (a
 `pool_max_conns` in `DATABASE_URL` is ignored). No part of the pool is reserved for API traffic.
 A retention run holds one pool connection for its advisory lock, and borrows another for each
 database operation.
@@ -233,7 +234,7 @@ database operation.
 curl https://your-continua-host/api/health
 ```
 
-Returns `{"status":"ok"}` when the server is up and Postgres is reachable. It needs no
+Returns `{"status":"ok"}` when the server is up. It needs no
 token, even when `CONTINUA_AUTH_TOKEN` is set.
 
 ## Troubleshooting
@@ -256,12 +257,10 @@ Check that the UI shows the project you sent data to.
 For the Python SDK, pass `token=` or set `CONTINUA_AUTH_TOKEN` where it runs. In the
 debugger console, enter the same value on the **Enter access token** screen.
 
-### Native server fails with `DATABASE_URL environment variable is required`
+### Requests fail with `501 engine_unavailable`
 
-```bash
-export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-make dev-server
-```
+The server stores its data in SQLite, and the durable engine needs Postgres until the next
+release. Start the server with `DATABASE_URL` set to a Postgres database to use the engine.
 
 ### Requests fail with `403 host_not_allowed` or `403 origin_not_allowed`
 

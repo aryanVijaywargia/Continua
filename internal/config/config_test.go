@@ -2,6 +2,8 @@ package config_test
 
 import (
 	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -19,6 +21,39 @@ func TestLoad_DefaultsHostToLoopback(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, cfg)
 	assert.Equal(t, "127.0.0.1", cfg.Server.Host)
+}
+
+// Without DATABASE_URL the platform stores its data in the SQLite file
+// $CONTINUA_HOME/continua.db, and the home is ~/.continua by default. With
+// DATABASE_URL it uses Postgres and no file (#453).
+func TestLoad_PicksTheDatabase(t *testing.T) {
+	userHome := t.TempDir()
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	tests := []struct {
+		name         string
+		databaseURL  string
+		continuaHome string
+		wantPath     string
+	}{
+		{name: "default home", wantPath: filepath.Join(userHome, ".continua", "continua.db")},
+		{name: "CONTINUA_HOME", continuaHome: "/tmp/x", wantPath: filepath.FromSlash("/tmp/x/continua.db")},
+		{name: "relative CONTINUA_HOME", continuaHome: "data", wantPath: filepath.Join(cwd, "data", "continua.db")},
+		{name: "DATABASE_URL", databaseURL: "postgres://example", continuaHome: "/tmp/x"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("HOME", userHome)
+			t.Setenv("USERPROFILE", userHome)
+			t.Setenv("DATABASE_URL", tt.databaseURL)
+			t.Setenv("CONTINUA_HOME", tt.continuaHome)
+
+			cfg, err := config.Load()
+			require.NoError(t, err)
+			assert.Equal(t, tt.databaseURL, cfg.Database.URL)
+			assert.Equal(t, tt.wantPath, cfg.Database.Path)
+		})
+	}
 }
 
 func TestLoad_AllowedHosts(t *testing.T) {

@@ -22,7 +22,7 @@ shape. Everything in the rest of this docs site assumes they exist.
 | **Debugger UI** | Traces list, trace detail (waterfall, span tree, timeline, payload inspector), sessions list / detail / compare, settings, command palette, theming |
 | **Engine schema + control + console** | Postgres engine schema with reversible migrations, `/v1/engine/*` control endpoints (always on), and the runs console UI. The execution runtime is **preview**, see below |
 | **Background work** | Engine retention on a timer in the server process (at start, then every 24 h), run only when engine retention is configured |
-| **Self-hosting** | Single Go binary + Postgres, env-only config, embedded SPA, platform migrations applied at start, engine schema created on first use |
+| **Self-hosting** | Single Go binary that stores its data in SQLite at `~/.continua/continua.db`, or in Postgres with `DATABASE_URL`; env-only config, embedded SPA, platform migrations applied at start, engine schema created on first use (Postgres only) |
 
 ## Preview: works, but not production-hardened
 
@@ -82,7 +82,7 @@ This is distinct from engine crash-recovery workflow replay, which is implemente
 
 Rough ordering, subject to change as feedback comes in:
 
-1. SQLite storage, so Continua runs without a Postgres server.
+1. The durable engine on SQLite, so the engine also runs without a Postgres server. Until then the engine needs `DATABASE_URL`.
 2. Graduate the durable engine from preview: multi-tenant workflow definition loading, non-Go (TypeScript/Python) workflow authoring, and a frozen `/v1/engine/*` contract.
 3. Platform trace-replay execution as a layer on top of durable engine workflows.
 

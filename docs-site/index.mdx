@@ -14,23 +14,23 @@ description: "Self-hosted observability for AI agent runs, with a durable workfl
 ## Observe every agent run
 
 Continua is self-hosted observability for AI agents. Instrument your application, store
-traces, spans, sessions, and events in Postgres, and inspect failures in the embedded
-React debugger.
+traces, spans, sessions, and events in SQLite (the default, no database server) or in
+Postgres (with `DATABASE_URL`), and inspect failures in the embedded React debugger.
 
 The observability path is production-shaped:
 
 ```
 Python SDK / custom client
   → REST ingest
-  → Postgres persistence
+  → SQLite or Postgres persistence
   → REST read APIs
   → embedded React debugger
 ```
 
 The **durable engine** is preview: the `continua-engine` worker runtime executes
 Go-defined workflows end-to-end (activities, timers, signals, child workflows) with
-crash-recovery, and projects run state into the same Postgres for the debugger's
-engine-runs console. See [Engine foundation](/concepts/engine-foundation) and
+crash-recovery, and projects run state into the platform's Postgres for the debugger's
+engine-runs console. The engine needs `DATABASE_URL` until the next release. See [Engine foundation](/concepts/engine-foundation) and
 [Roadmap & status](/roadmap).
 
 ## Get started in 60 seconds
@@ -55,7 +55,8 @@ engine-runs console. See [Engine foundation](/concepts/engine-foundation) and
 - **Durable by construction.** Agent workflows run on an event-sourced engine that replays
   history to recover across restarts and crashes: activities, retries, timers, signals, and
   child workflows included (preview).
-- **Self-hosted by default.** Postgres + a single Go binary. No vendor lock-in.
+- **Self-hosted by default.** A single Go binary that stores its data in SQLite, or in
+  Postgres when `DATABASE_URL` is set. No vendor lock-in.
 - **Failure-first debugger.** Trace detail opens on the failure path: span tree, payloads,
   state, and timeline in one workspace.
 - **Semantic events.** First-class `state_change`, `decision`, `effect`, and `wait` so the

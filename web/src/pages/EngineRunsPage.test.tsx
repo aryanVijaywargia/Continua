@@ -371,6 +371,27 @@ afterEach(() => {
 });
 
 describe('EngineRunsPage', () => {
+  it('shows the next-release notice on a server without the engine (SQLite mode)', async () => {
+    fetchMock.mockImplementation((input: RequestInput) => {
+      const url = new URL(readRequestUrl(input), 'http://localhost');
+      if (url.pathname.startsWith('/v1/engine')) {
+        return jsonResponse(
+          { code: 'engine_unavailable', message: 'The engine is available in the next release.' },
+          501
+        );
+      }
+      return jsonResponse({ traces: [], total: 0 });
+    });
+
+    renderEngineRunsPage();
+
+    expect(
+      await screen.findByRole('heading', { name: 'The engine is available in the next release' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start run' })).not.toBeInTheDocument();
+  });
+
   it('requests engine-only traces and renders engine status labels', async () => {
     mockEngineRequests();
 

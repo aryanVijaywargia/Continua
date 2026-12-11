@@ -1,9 +1,11 @@
 //go:build unix
 
 // Command measure records the local cost of running the Continua server:
-// startup time, idle memory, CPU and SQL load, and a 5,000-span ingest. Run it
-// with `make measure`. It builds the server into a temp dir, and it creates and
-// drops its own database on the Postgres server at MEASURE_POSTGRES_URL.
+// startup time, idle memory, CPU and database writes, and a 5,000-span ingest.
+// Run it with `make measure`. It builds the server into a temp dir. By default
+// the server stores its data in SQLite in a temp CONTINUA_HOME, as a user's
+// server does; with MEASURE_STORE=postgres it creates and drops its own
+// database on the Postgres server at MEASURE_POSTGRES_URL.
 package main
 
 import (
@@ -58,20 +60,6 @@ func main() {
 }
 
 func run(ctx context.Context) error {
-	adminURL := os.Getenv("MEASURE_POSTGRES_URL")
-	if adminURL == "" {
-		adminURL = "postgres://continua:continua@localhost:5432/postgres?sslmode=disable"
-	}
-	admin, err := pgxpool.New(ctx, adminURL)
-	if err != nil {
-		return fmt.Errorf("connect to postgres: %w", err)
-	}
-	defer admin.Close()
-	var pgVersion string
-	if err := admin.QueryRow(ctx, "SHOW server_version").Scan(&pgVersion); err != nil {
-		return fmt.Errorf("connect to postgres: %w", err)
-	}
-
 	tmp, err := os.MkdirTemp("", "continua-measure-")
 	if err != nil {
 		return err
@@ -82,21 +70,20 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("build server: %w\n%s", err, out)
 	}
 
-	dbName := fmt.Sprintf("continua_measure_%d", time.Now().UnixNano())
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{dbName}.Sanitize()); err != nil {
-		return fmt.Errorf("create database: %w", err)
+	var db database
+	switch name := os.Getenv("MEASURE_STORE"); name {
+	case "", "sqlite":
+		db, err = newSQLiteDatabase(ctx, filepath.Join(tmp, "home"))
+	case "postgres":
+		db, err = newPostgresDatabase(ctx)
+	default:
+		err = fmt.Errorf("MEASURE_STORE=%q: want sqlite or postgres", name)
 	}
-	defer func() {
-		if _, err := admin.Exec(context.WithoutCancel(ctx), "DROP DATABASE "+pgx.Identifier{dbName}.Sanitize()+" WITH (FORCE)"); err != nil {
-			slog.Warn("drop measure database", "database", dbName, "err", err)
-		}
-	}()
-	dbURL, err := url.Parse(adminURL)
 	if err != nil {
 		return err
 	}
-	dbURL.Path = "/" + dbName
-	env := append(os.Environ(), "DATABASE_URL="+dbURL.String(), "HOST=127.0.0.1")
+	defer db.close()
+	env := append(os.Environ(), append(db.env(), "HOST=127.0.0.1")...)
 
 	migrate := exec.CommandContext(ctx, bin, "migrate", "up")
 	migrate.Env = env
@@ -129,7 +116,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	txBefore, err := transactions(ctx, admin, dbName)
+	writesBefore, err := db.writes(ctx)
 	if err != nil {
 		return err
 	}
@@ -140,7 +127,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	txAfter, err := transactions(ctx, admin, dbName)
+	writesAfter, err := db.writes(ctx)
 	if err != nil {
 		return err
 	}
@@ -159,13 +146,13 @@ func run(ctx context.Context) error {
 		commit = strings.TrimSpace(string(out))
 	}
 	spans := ingestBatches * spansPerBatch
-	fmt.Printf("Commit %s, %s/%s, %s, PostgreSQL %s\n\n", commit, runtime.GOOS, runtime.GOARCH, runtime.Version(), pgVersion)
+	fmt.Printf("Commit %s, %s/%s, %s, %s\n\n", commit, runtime.GOOS, runtime.GOARCH, runtime.Version(), db.name())
 	fmt.Println("| Metric | Value |")
 	fmt.Println("|---|---|")
 	fmt.Printf("| Startup to healthy (median of %d) | %d ms |\n", startupRuns, startups[len(startups)/2].Milliseconds())
 	fmt.Printf("| Idle RSS | %.1f MB |\n", megabytes(idleRSS))
 	fmt.Printf("| Idle CPU (%s) | %.2f %% of one core |\n", idleWindow, 100*(cpuAfter-cpuBefore).Seconds()/idleWindow.Seconds())
-	fmt.Printf("| Idle SQL transactions | %.1f per second |\n", float64(txAfter-txBefore)/idleWindow.Seconds())
+	fmt.Printf("| %s | %s |\n", db.writesLabel(), db.idleWrites(writesBefore, writesAfter))
 	fmt.Printf("| Ingest %d spans (%d batches, %d clients, sync) | %.2f s, %.0f spans/s |\n", spans, ingestBatches, ingestClients, ingestTime.Seconds(), float64(spans)/ingestTime.Seconds())
 	fmt.Printf("| Peak RSS (whole run, includes ingest) | %.1f MB |\n", megabytes(peakRSS(state)))
 	return nil
@@ -238,13 +225,130 @@ func pause(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func transactions(ctx context.Context, admin *pgxpool.Pool, dbName string) (int64, error) {
+// database is the store that the measured server writes to.
+type database interface {
+	// name names the database in the report header.
+	name() string
+	// env selects the database for the server.
+	env() []string
+	// writes counts the writes to the database so far. idleWrites reports the
+	// writes between two counts, in the row that writesLabel names.
+	writes(ctx context.Context) (int64, error)
+	writesLabel() string
+	idleWrites(before, after int64) string
+	close()
+}
+
+// sqliteDatabase is the SQLite file in a CONTINUA_HOME, the default store.
+type sqliteDatabase struct {
+	home    string
+	version string
+}
+
+func newSQLiteDatabase(ctx context.Context, home string) (*sqliteDatabase, error) {
+	out, err := exec.CommandContext(ctx, "go", "list", "-m", "-f", "{{.Version}}", "modernc.org/sqlite").Output()
+	if err != nil {
+		return nil, fmt.Errorf("read the SQLite driver version: %w", err)
+	}
+	return &sqliteDatabase{home: home, version: strings.TrimSpace(string(out))}, nil
+}
+
+func (d *sqliteDatabase) name() string {
+	return "SQLite (modernc.org/sqlite " + d.version + ")"
+}
+
+func (d *sqliteDatabase) env() []string {
+	return []string{"DATABASE_URL=", "CONTINUA_HOME=" + d.home}
+}
+
+// writes returns the bytes of the database file and its WAL. A commit appends
+// its pages to the WAL, so an idle server that writes grows the WAL, until a
+// checkpoint, which needs 1,000 pages of commits.
+func (d *sqliteDatabase) writes(context.Context) (int64, error) {
+	var size int64
+	for _, file := range []string{"continua.db", "continua.db-wal"} {
+		info, err := os.Stat(filepath.Join(d.home, file))
+		if err != nil {
+			return 0, err
+		}
+		size += info.Size()
+	}
+	return size, nil
+}
+
+func (d *sqliteDatabase) writesLabel() string { return "Idle growth of continua.db and its WAL" }
+
+func (d *sqliteDatabase) idleWrites(before, after int64) string {
+	return fmt.Sprintf("%d bytes", after-before)
+}
+
+func (d *sqliteDatabase) close() {}
+
+// postgresDatabase is a database that measure creates on the Postgres server at
+// MEASURE_POSTGRES_URL, and drops at close.
+type postgresDatabase struct {
+	admin   *pgxpool.Pool
+	dbName  string
+	url     string
+	version string
+}
+
+func newPostgresDatabase(ctx context.Context) (_ *postgresDatabase, err error) {
+	adminURL := os.Getenv("MEASURE_POSTGRES_URL")
+	if adminURL == "" {
+		adminURL = "postgres://continua:continua@localhost:5432/postgres?sslmode=disable"
+	}
+	admin, err := pgxpool.New(ctx, adminURL)
+	if err != nil {
+		return nil, fmt.Errorf("connect to postgres: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			admin.Close()
+		}
+	}()
+	d := &postgresDatabase{admin: admin, dbName: fmt.Sprintf("continua_measure_%d", time.Now().UnixNano())}
+	if err := admin.QueryRow(ctx, "SHOW server_version").Scan(&d.version); err != nil {
+		return nil, fmt.Errorf("connect to postgres: %w", err)
+	}
+	dbURL, err := url.Parse(adminURL)
+	if err != nil {
+		return nil, err
+	}
+	dbURL.Path = "/" + d.dbName
+	d.url = dbURL.String()
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{d.dbName}.Sanitize()); err != nil {
+		return nil, fmt.Errorf("create database: %w", err)
+	}
+	return d, nil
+}
+
+func (d *postgresDatabase) name() string { return "PostgreSQL " + d.version }
+
+func (d *postgresDatabase) env() []string { return []string{"DATABASE_URL=" + d.url} }
+
+// writes returns the transactions of the database in pg_stat_database.
+func (d *postgresDatabase) writes(ctx context.Context) (int64, error) {
 	var n int64
-	err := admin.QueryRow(ctx, "SELECT xact_commit + xact_rollback FROM pg_stat_database WHERE datname = $1", dbName).Scan(&n)
+	err := d.admin.QueryRow(ctx, "SELECT xact_commit + xact_rollback FROM pg_stat_database WHERE datname = $1", d.dbName).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("read pg_stat_database: %w", err)
 	}
 	return n, nil
+}
+
+func (d *postgresDatabase) writesLabel() string { return "Idle SQL transactions" }
+
+func (d *postgresDatabase) idleWrites(before, after int64) string {
+	return fmt.Sprintf("%.1f per second", float64(after-before)/idleWindow.Seconds())
+}
+
+// close drops the database, also after a cancelled run.
+func (d *postgresDatabase) close() {
+	if _, err := d.admin.Exec(context.Background(), "DROP DATABASE "+pgx.Identifier{d.dbName}.Sanitize()+" WITH (FORCE)"); err != nil {
+		slog.Warn("drop measure database", "database", d.dbName, "err", err)
+	}
+	d.admin.Close()
 }
 
 // ingest posts ingestBatches synchronous batches from ingestClients clients.

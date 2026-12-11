@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/spf13/cobra"
 	"go.uber.org/dig"
 	"go.uber.org/fx"
@@ -24,6 +25,7 @@ import (
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/maintenance"
 	"github.com/continua-ai/continua/internal/store/pg"
+	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
 var (
@@ -44,7 +46,8 @@ func newRootCmd() *cobra.Command {
 	rootCmd := &cobra.Command{
 		Use:   "continua",
 		Short: "Continua - AI Agent Observability Platform",
-		Long:  `Continua helps you debug AI agents by capturing and replaying their execution traces.`,
+		Long: "Continua helps you debug AI agents by capturing and replaying their execution traces.\n" +
+			"With no subcommand it starts the server, as `continua serve` does.\n\n" + storageHelp,
 		// continua with no subcommand starts the server.
 		RunE: serve.RunE,
 		// main prints the error once, and a failed start is not a usage mistake.
@@ -55,6 +58,7 @@ func newRootCmd() *cobra.Command {
 	rootCmd.AddCommand(serve)
 	rootCmd.AddCommand(demoCmd())
 	rootCmd.AddCommand(migrateCmd())
+	rootCmd.AddCommand(repairTotalsCmd())
 	rootCmd.AddCommand(versionCmd())
 	return rootCmd
 }
@@ -63,11 +67,23 @@ func serveCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "serve",
 		Short: "Start the Continua server",
+		Long: "Start the server: the REST API, OTLP ingest and the embedded console. It applies\n" +
+			"the migrations first.\n\n" + storageHelp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runServer()
 		},
 	}
 }
+
+// storageHelp says where the server stores its data, and the address settings.
+const storageHelp = `Storage:
+  DATABASE_URL not set  SQLite at $CONTINUA_HOME/continua.db (CONTINUA_HOME defaults to
+                        ~/.continua). The engine is not available: /v1/engine answers 501.
+  DATABASE_URL set      Postgres at that URL. The durable engine needs it until the next
+                        release.
+
+Address: HOST (default 127.0.0.1) and PORT (default 8080). A HOST that is not a loopback
+address needs CONTINUA_AUTH_TOKEN.`
 
 func runServer() error {
 	if err := applyLogLevel(slog.LevelInfo); err != nil {
@@ -94,27 +110,27 @@ func applyLogLevel(fallback slog.Level) error {
 }
 
 func newServerApp(opts ...fx.Option) *fx.App {
+	// Fx lifecycle events log at Debug, so they show only with LOG_LEVEL=debug;
+	// Fx errors always log at Error. constructionErrorFilter drops the
+	// duplicate construction error that runServer returns itself.
+	logger := fx.WithLogger(func() fxevent.Logger {
+		l := &fxevent.SlogLogger{Logger: slog.Default()}
+		l.UseLogLevel(slog.LevelDebug)
+		return constructionErrorFilter{l}
+	})
+	// The configuration picks the modules, so it loads before the app.
+	cfg, err := config.LoadServer()
+	if err != nil {
+		// app.Err returns err, as for a constructor that failed.
+		return fx.New(logger, fx.Error(err))
+	}
+
 	return fx.New(
-		// Fx lifecycle events log at Debug, so they show only with LOG_LEVEL=debug;
-		// Fx errors always log at Error. constructionErrorFilter drops the
-		// duplicate construction error that runServer returns itself.
-		fx.WithLogger(func() fxevent.Logger {
-			logger := &fxevent.SlogLogger{Logger: slog.Default()}
-			logger.UseLogLevel(slog.LevelDebug)
-			return constructionErrorFilter{logger}
-		}),
+		logger,
+		fx.Supply(cfg),
 
-		// Provide configuration
-		config.Module,
-
-		// Provide database access
-		pg.Module,
-
-		// Provide shared engine control orchestration
-		enginecontrol.Module,
-
-		// Run engine retention at start and every 24 h, when it is configured
-		maintenance.Module,
+		// Provide the platform store, and the engine control plane on Postgres
+		storeModule(cfg),
 
 		// Provide ingest service
 		ingest.Module,
@@ -127,6 +143,31 @@ func newServerApp(opts ...fx.Option) *fx.App {
 
 		fx.Options(opts...),
 	)
+}
+
+// storeModule provides the platform store that cfg picks. Without DATABASE_URL it is
+// the SQLite file cfg.Database.Path, and the server has no engine control plane:
+// every /v1/engine request answers 501 engine_unavailable. With DATABASE_URL it is
+// Postgres, which also serves the engine control plane and the engine retention
+// timer, until the engine moves to SQLite (#462).
+func storeModule(cfg *config.Config) fx.Option {
+	if cfg.Database.URL == "" {
+		return sqlite.Module
+	}
+	return fx.Options(pg.Module, enginecontrol.Module, maintenance.Module, api.EngineModule)
+}
+
+// dataLine names the store that the server writes to, so that a user who forgot
+// DATABASE_URL sees that the server runs on SQLite. It never shows the password.
+func dataLine(db config.DatabaseConfig) string {
+	if db.URL == "" {
+		return "Data: " + db.Path
+	}
+	pgCfg, err := pgconn.ParseConfig(db.URL)
+	if err != nil {
+		return "Data: Postgres (DATABASE_URL)"
+	}
+	return fmt.Sprintf("Data: Postgres database %s on %s:%d (DATABASE_URL)", pgCfg.Database, pgCfg.Host, pgCfg.Port)
 }
 
 // constructionErrorFilter drops Fx's reports of a failed constructor or
@@ -208,7 +249,17 @@ func runMigrationsUp() error {
 		return err
 	}
 
-	if err := pg.MigratePlatform(context.Background(), cfg.Database.URL); err != nil {
+	ctx := context.Background()
+	if cfg.Database.URL == "" {
+		// Open applies the SQLite migrations, as every start does.
+		s, err := sqlite.Open(ctx, cfg.Database.Path)
+		if err != nil {
+			return err
+		}
+		if err := s.Close(); err != nil {
+			return err
+		}
+	} else if err := pg.MigratePlatform(ctx, cfg.Database.URL); err != nil {
 		return err
 	}
 
@@ -230,6 +281,10 @@ func withPlatformMigrator(fn func(*migrate.Migrate) error) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
+	}
+	if cfg.Database.URL == "" {
+		return errors.New("migrate down and migrate force need DATABASE_URL: " +
+			"the SQLite schema has no down migrations and no version to force")
 	}
 
 	m, err := pg.NewPlatformMigrator(cfg.Database.URL)
@@ -269,6 +324,7 @@ func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, handler http.Handler) 
 
 			addr := listener.Addr().(*net.TCPAddr)
 			fmt.Printf("Continua is running at %s\n", serverURL(addr.IP.String(), strconv.Itoa(addr.Port)))
+			fmt.Println(dataLine(cfg.Database))
 			go func() {
 				if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					slog.Error("http server stopped unexpectedly", "err", err)

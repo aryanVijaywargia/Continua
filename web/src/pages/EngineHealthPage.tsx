@@ -13,11 +13,13 @@ import {
 import { ApiError, type EngineHealthResponse } from '../api/client';
 import { StaleNotice } from '../components/DataState';
 import { Btn } from '../components/DebuggerKit';
+import { EngineUnavailableNotice } from '../components/EngineUnavailableNotice';
 import { DateTime } from '../components/ui/DateTime';
 import { PageHeader } from '../components/ui/PageHeader';
 import {
   describeEngineStatus,
   engineHealthQueryOptions,
+  isEngineUnavailable,
   type EngineStatus,
   type EngineStatusTone,
 } from '../components/ui/engineStatus';
@@ -285,6 +287,15 @@ export function EngineHealthPage() {
       document.getElementById(PROJECTION_REPAIR_ID)?.scrollIntoView({ block: 'start' });
     }
   }, [scrollToRepair, healthSettled]);
+
+  if (isEngineUnavailable(error)) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <PageHeader description="Preview." title="Engine health" />
+        <EngineUnavailableNotice />
+      </div>
+    );
+  }
 
   let body: ReactNode = null;
   if (error) {

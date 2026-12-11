@@ -1,7 +1,7 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type EngineHealthResponse } from '../../api/client';
-import { describeEngineStatus, engineHealthQueryOptions } from './engineStatus';
+import { describeEngineStatus, engineHealthQueryOptions, isEngineUnavailable } from './engineStatus';
 
 function health(overrides: Partial<EngineHealthResponse> = {}): EngineHealthResponse {
   return {
@@ -58,6 +58,17 @@ describe('describeEngineStatus', () => {
       short: 'Unknown',
     });
   });
+
+  it('names a server without the engine (SQLite mode) as the next release', () => {
+    const unavailable = new ApiError(501, 'engine_unavailable', 'The engine is available in the next release.');
+    expect(isEngineUnavailable(unavailable)).toBe(true);
+    expect(isEngineUnavailable(new ApiError(501, 'error', 'Not implemented'))).toBe(false);
+    expect(describeEngineStatus(undefined, unavailable)).toEqual({
+      tone: 'off',
+      label: 'Engine in next release',
+      short: 'Next release',
+    });
+  });
 });
 
 describe('engineHealthQueryOptions', () => {
@@ -66,12 +77,12 @@ describe('engineHealthQueryOptions', () => {
     vi.unstubAllGlobals();
   });
 
-  async function pollsAfter(status: number): Promise<number> {
+  async function pollsAfter(status: number, code = 'error'): Promise<number> {
     vi.useFakeTimers();
     const fetchMock = vi.fn(async () =>
       status === 200
         ? new Response(JSON.stringify(health()), { status })
-        : new Response(JSON.stringify({ code: 'error', message: 'no' }), { status })
+        : new Response(JSON.stringify({ code, message: 'no' }), { status })
     );
     vi.stubGlobal('fetch', fetchMock);
     const observer = new QueryObserver(
@@ -92,5 +103,9 @@ describe('engineHealthQueryOptions', () => {
 
   it('stops polling once the server refuses this console (403)', async () => {
     expect(await pollsAfter(403)).toBe(1);
+  });
+
+  it('stops polling a server without the engine (501 engine_unavailable)', async () => {
+    expect(await pollsAfter(501, 'engine_unavailable')).toBe(1);
   });
 });

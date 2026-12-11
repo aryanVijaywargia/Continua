@@ -1546,7 +1546,21 @@ export interface components {
             errors?: string[];
         };
     };
-    responses: never;
+    responses: {
+        /** @description The engine is not available on this server: it stores its data in SQLite (no
+         *     `DATABASE_URL`), and the engine needs Postgres until the next release. Every
+         *     `/v1/engine` request gets this answer, with code `engine_unavailable`. Start the
+         *     server with `DATABASE_URL` set to a Postgres database to use the engine.
+         *      */
+        EngineUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+    };
     parameters: {
         /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
         SelectedProjectId: string;
@@ -1722,6 +1736,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     listEngineDefinitions: {
@@ -1751,6 +1766,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     startEngineRun: {
@@ -1802,6 +1818,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     claimRemoteActivityTasks: {
@@ -1844,6 +1861,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     heartbeatRemoteActivityTask: {
@@ -1906,6 +1924,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     completeRemoteActivityTask: {
@@ -1966,6 +1985,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     failRemoteActivityTask: {
@@ -2026,6 +2046,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     getEngineInstance: {
@@ -2066,6 +2087,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     getEngineRun: {
@@ -2106,6 +2128,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     getEngineRunResult: {
@@ -2155,6 +2178,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     getEngineRunPendingWork: {
@@ -2195,6 +2219,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     getEngineRunHistory: {
@@ -2238,6 +2263,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     purgeEngineRun: {
@@ -2300,6 +2326,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     repairEngineRun: {
@@ -2349,6 +2376,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     backfillEngineProjections: {
@@ -2391,6 +2419,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     signalEngineRun: {
@@ -2453,6 +2482,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     suspendEngineRun: {
@@ -2511,6 +2541,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     resumeEngineRun: {
@@ -2569,6 +2600,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     cancelEngineRun: {
@@ -2627,6 +2659,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     terminateEngineRun: {
@@ -2676,6 +2709,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["EngineUnavailable"];
         };
     };
     listProjects: {
