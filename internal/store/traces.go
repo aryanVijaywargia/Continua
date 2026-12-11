@@ -224,9 +224,9 @@ func (t *Tx) UpdateTraceStatus(ctx context.Context, params platform.UpdateTraceS
 	return t.q.UpdateTraceStatus(ctx, params)
 }
 
-// UpdateTraceRollupsTx updates trace rollups within a transaction.
-func (t *Tx) UpdateTraceRollups(ctx context.Context, params platform.UpdateTraceRollupsParams) error {
-	return t.q.UpdateTraceRollups(ctx, params)
+// RollupTrace recomputes a trace's totals from its spans within a transaction.
+func (t *Tx) RollupTrace(ctx context.Context, traceID uuid.UUID) error {
+	return t.q.RollupTrace(ctx, traceID)
 }
 
 // UpsertTraceTx upserts a trace within a transaction.

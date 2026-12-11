@@ -22,14 +22,14 @@ import (
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-func newIngestBatchTestDeps(t *testing.T) (*store.Store, *platform.Queries, *ingest.Processor, *IngestBatchWorker) {
+func newIngestBatchTestDeps(t *testing.T) (*store.Store, *platform.Queries, *river.Client[pgx.Tx], *IngestBatchWorker) {
 	return newIngestBatchTestDepsWithConfig(t, nil)
 }
 
 func newIngestBatchTestDepsWithConfig(
 	t *testing.T,
 	cfg *config.Config,
-) (*store.Store, *platform.Queries, *ingest.Processor, *IngestBatchWorker) {
+) (*store.Store, *platform.Queries, *river.Client[pgx.Tx], *IngestBatchWorker) {
 	t.Helper()
 
 	pool := testutil.TestDB(t)
@@ -42,16 +42,15 @@ func newIngestBatchTestDepsWithConfig(
 		_ = client.Stop(context.Background())
 	})
 
-	return s, s.Queries(), processor, &IngestBatchWorker{
+	return s, s.Queries(), client, &IngestBatchWorker{
 		store:     s,
 		processor: processor,
-		client:    client,
 	}
 }
 
 func acceptAsyncBatchForWorker(
 	t *testing.T,
-	s *store.Store,
+	client *river.Client[pgx.Tx],
 	worker *IngestBatchWorker,
 	projectID uuid.UUID,
 	req *ingest.IngestRequest,
@@ -61,7 +60,7 @@ func acceptAsyncBatchForWorker(
 	rawPayload, err := json.Marshal(req)
 	require.NoError(t, err)
 
-	svc := ingest.NewService(s, worker.client, worker.processor, nil)
+	svc := ingest.NewService(worker.store, client, worker.processor, nil)
 	resp, err := svc.AcceptAsync(
 		context.Background(),
 		projectID,
@@ -73,9 +72,9 @@ func acceptAsyncBatchForWorker(
 }
 
 func TestIngestBatchWorker_WorkCompletesQueuedBatch(t *testing.T) {
-	s, q, _, worker := newIngestBatchTestDeps(t)
+	s, q, client, worker := newIngestBatchTestDeps(t)
 	projectID := testutil.CreateTestProject(t, context.Background(), q)
-	batchID := acceptAsyncBatchForWorker(t, s, worker, projectID, &ingest.IngestRequest{
+	batchID := acceptAsyncBatchForWorker(t, client, worker, projectID, &ingest.IngestRequest{
 		BatchKey: "worker-complete-" + uuid.NewString()[:8],
 	})
 
@@ -95,10 +94,36 @@ func TestIngestBatchWorker_WorkCompletesQueuedBatch(t *testing.T) {
 	assert.True(t, store.IsNotFound(err))
 }
 
+// The async worker writes the trace totals in its batch transaction, as sync ingest does,
+// so no rollup job has to run after it (#441).
+func TestIngestBatchWorker_CommitsTraceTotalsWithTheBatch(t *testing.T) {
+	_, q, client, worker := newIngestBatchTestDeps(t)
+	ctx := context.Background()
+	projectID := testutil.CreateTestProject(t, ctx, q)
+	traceID := "trace-" + uuid.NewString()[:8]
+	tokens := int64(7)
+	batchID := acceptAsyncBatchForWorker(t, client, worker, projectID, &ingest.IngestRequest{
+		BatchKey: "worker-totals-" + uuid.NewString()[:8],
+		Traces:   []ingest.TraceInput{{TraceID: traceID}},
+		Spans: []ingest.SpanInput{
+			{TraceID: traceID, SpanID: "a", Name: "llm", StartTime: time.Now().UTC(), PromptTokens: &tokens},
+			{TraceID: traceID, SpanID: "b", Name: "tool", StartTime: time.Now().UTC(), Status: testutil.StrPtr("failed")},
+		},
+	})
+
+	require.NoError(t, worker.Work(ctx, &river.Job[jobargs.IngestBatchArgs]{Args: jobargs.IngestBatchArgs{BatchID: batchID}}))
+
+	trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
+	require.NoError(t, err)
+	assert.Equal(t, testutil.Int32Ptr(2), trace.TotalSpans)
+	assert.Equal(t, testutil.Int32Ptr(1), trace.ErrorCount)
+	assert.Equal(t, tokens, trace.TotalTokensIn)
+}
+
 // The async worker decodes the stored request body, so the native "session" object (#378)
 // must survive that decode, not only the inline handler conversion.
 func TestIngestBatchWorker_StoresNativeSessionContext(t *testing.T) {
-	s, q, _, worker := newIngestBatchTestDeps(t)
+	_, q, client, worker := newIngestBatchTestDeps(t)
 	ctx := context.Background()
 	projectID := testutil.CreateTestProject(t, ctx, q)
 	sessionID := "session-" + uuid.NewString()[:8]
@@ -108,7 +133,7 @@ func TestIngestBatchWorker_StoresNativeSessionContext(t *testing.T) {
 		"trace_id":"trace-`+sessionID+`","session_id":"`+sessionID+`",
 		"session":{"user_id":"user-1","metadata":{"tier":"gold"}}
 	}]}`), &req))
-	batchID := acceptAsyncBatchForWorker(t, s, worker, projectID, &req)
+	batchID := acceptAsyncBatchForWorker(t, client, worker, projectID, &req)
 	require.NoError(t, worker.Work(ctx, &river.Job[jobargs.IngestBatchArgs]{
 		Args: jobargs.IngestBatchArgs{BatchID: batchID},
 	}))
@@ -124,9 +149,9 @@ func TestIngestBatchWorker_StoresNativeSessionContext(t *testing.T) {
 }
 
 func TestIngestBatchWorker_ReentryAfterCompletionIsNoOp(t *testing.T) {
-	s, q, _, worker := newIngestBatchTestDeps(t)
+	s, q, client, worker := newIngestBatchTestDeps(t)
 	projectID := testutil.CreateTestProject(t, context.Background(), q)
-	batchID := acceptAsyncBatchForWorker(t, s, worker, projectID, &ingest.IngestRequest{
+	batchID := acceptAsyncBatchForWorker(t, client, worker, projectID, &ingest.IngestRequest{
 		BatchKey: "worker-idempotent-" + uuid.NewString()[:8],
 	})
 
@@ -150,9 +175,9 @@ func TestIngestBatchWorker_ReentryAfterCompletionIsNoOp(t *testing.T) {
 // retry, never mark the batch failed.
 func TestIngestBatchWorker_DeadlockRequeuesBatchForRetry(t *testing.T) {
 	ctx := context.Background()
-	s, q, _, worker := newIngestBatchTestDeps(t)
+	s, q, client, worker := newIngestBatchTestDeps(t)
 	projectID := testutil.CreateTestProject(t, ctx, q)
-	batchID := acceptAsyncBatchForWorker(t, s, worker, projectID, &ingest.IngestRequest{
+	batchID := acceptAsyncBatchForWorker(t, client, worker, projectID, &ingest.IngestRequest{
 		BatchKey: "worker-deadlock-" + uuid.NewString()[:8],
 		Traces:   []ingest.TraceInput{{TraceID: "trace-" + uuid.NewString()}},
 	})
@@ -171,12 +196,12 @@ func TestIngestBatchWorker_DeadlockRequeuesBatchForRetry(t *testing.T) {
 }
 
 func TestIngestBatchWorker_RetriesDependencyUntilTraceBatchCommits(t *testing.T) {
-	s, q, _, worker := newIngestBatchTestDeps(t)
+	s, q, client, worker := newIngestBatchTestDeps(t)
 	ctx := context.Background()
 	projectID := testutil.CreateTestProject(t, ctx, q)
 	traceID := "dep-trace-" + uuid.NewString()[:8]
 
-	dependentBatchID := acceptAsyncBatchForWorker(t, s, worker, projectID, &ingest.IngestRequest{
+	dependentBatchID := acceptAsyncBatchForWorker(t, client, worker, projectID, &ingest.IngestRequest{
 		BatchKey: "worker-dependent-" + uuid.NewString()[:8],
 		Spans: []ingest.SpanInput{
 			{
@@ -204,7 +229,7 @@ func TestIngestBatchWorker_RetriesDependencyUntilTraceBatchCommits(t *testing.T)
 	assert.Contains(t, *retryingBatch.LastErrorMessage, traceID)
 	assert.True(t, retryingBatch.LastErrorAt.Valid)
 
-	traceBatchID := acceptAsyncBatchForWorker(t, s, worker, projectID, &ingest.IngestRequest{
+	traceBatchID := acceptAsyncBatchForWorker(t, client, worker, projectID, &ingest.IngestRequest{
 		BatchKey: "worker-trace-" + uuid.NewString()[:8],
 		Traces: []ingest.TraceInput{
 			{
@@ -238,17 +263,16 @@ func TestIngestBatchWorker_DependencyRetryWindowExpires(t *testing.T) {
 		},
 		Jobs: config.JobsConfig{
 			IngestWorkers:      1,
-			RollupWorkers:      1,
 			MaintenanceWorkers: 1,
 			DefaultWorkers:     1,
 		},
 	}
-	s, q, _, worker := newIngestBatchTestDepsWithConfig(t, cfg)
+	s, q, client, worker := newIngestBatchTestDepsWithConfig(t, cfg)
 	ctx := context.Background()
 	projectID := testutil.CreateTestProject(t, ctx, q)
 	traceID := "missing-trace-" + uuid.NewString()[:8]
 
-	batchID := acceptAsyncBatchForWorker(t, s, worker, projectID, &ingest.IngestRequest{
+	batchID := acceptAsyncBatchForWorker(t, client, worker, projectID, &ingest.IngestRequest{
 		BatchKey: "worker-timeout-" + uuid.NewString()[:8],
 		Spans: []ingest.SpanInput{
 			{
@@ -352,56 +376,4 @@ func TestCleanupWorker_DeletesExpiredFailedPayloadsOnly(t *testing.T) {
 
 	_, err = s.GetBatch(ctx, expiredBatchID)
 	require.NoError(t, err)
-}
-
-func TestLegacyDefaultQueueRollupJobExecutesDuringTransition(t *testing.T) {
-	cfg := &config.Config{
-		Jobs: config.JobsConfig{
-			IngestWorkers:      1,
-			RollupWorkers:      1,
-			MaintenanceWorkers: 1,
-			DefaultWorkers:     1,
-		},
-	}
-	_, q, _, worker := newIngestBatchTestDepsWithConfig(t, cfg)
-	ctx := context.Background()
-	projectID := testutil.CreateTestProject(t, ctx, q)
-
-	trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   "legacy-default-" + uuid.NewString()[:8],
-		Name:      testutil.StrPtr("legacy queue trace"),
-	})
-	require.NoError(t, err)
-
-	promptTokens := int64(11)
-	completionTokens := int64(7)
-	_, err = q.UpsertSpan(ctx, platform.UpsertSpanParams{
-		ProjectID:        projectID,
-		TraceID:          trace.ID,
-		SpanID:           "legacy-span",
-		Name:             "legacy span",
-		PromptTokens:     &promptTokens,
-		CompletionTokens: &completionTokens,
-	})
-	require.NoError(t, err)
-
-	require.NoError(t, worker.client.Start(context.Background()))
-
-	insertRes, err := worker.client.Insert(ctx, jobargs.TraceRollupArgs{TraceID: trace.ID}, &river.InsertOpts{
-		Queue: river.QueueDefault,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, river.QueueDefault, insertRes.Job.Queue)
-
-	require.Eventually(t, func() bool {
-		updatedTrace, getErr := q.GetTrace(ctx, platform.GetTraceParams{
-			ID:              trace.ID,
-			ProjectFilterID: testutil.PgtypeUUID(projectID),
-		})
-		if getErr != nil || updatedTrace.Trace.TotalSpans == nil {
-			return false
-		}
-		return *updatedTrace.Trace.TotalSpans == 1 && updatedTrace.Trace.TotalTokensIn == 11 && updatedTrace.Trace.TotalTokensOut == 7
-	}, 5*time.Second, 100*time.Millisecond)
 }

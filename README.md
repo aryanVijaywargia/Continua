@@ -86,7 +86,7 @@ It's most useful when you need to answer: what failed first, what changed during
 - **Trace debugger**: span tree, execution waterfall, selected spans, payload inspection, breadcrumbs, truncation banners, and merged timeline events.
 - **Session workflows**: browse sessions, open session detail, read the experimental narrative summary, and compare baseline vs. candidate traces from the same workflow.
 - **Durable ingest path**: project-scoped API key auth, idempotent batches via `batch_key`, sync ingest, opt-in async ingest (`X-Continua-Async-Version: 2`), and batch polling.
-- **Background processing**: River workers handle async ingest, trace rollups, and payload cleanup.
+- **Background processing**: River workers handle async ingest and payload cleanup. Trace totals are written in the ingest transaction.
 - **Embedded operator console**: the Vite React app is built into `internal/web/static/` and served by the Go binary. Includes a `⌘K` command palette, dark/light/system theming, and URL-driven filter state.
 - **Project & API-key auth**: first-class `POST /api/projects` with rotate/delete/list endpoints, project-scoped API keys, and an opt-in API-key-free local single-user mode for loopback callers (see [projects & auth](./docs-site/concepts/projects-and-auth.mdx)).
 - **Engine runs console**: `/engine/runs` lists durable engine runs, surfaces pending activity and inbox work, and exposes signal / suspend / resume / cancel / terminate against the engine control endpoints (preview).
@@ -113,7 +113,7 @@ flowchart LR
   postgres --> readapi --> ui
 ```
 
-A request hits the authenticated ingest API, gets validated and batched (sync or async), and lands in Postgres. River workers process async batches, compute rollups, and run cleanup. The debugger reads everything back through REST and polls `GET /api/traces/{id}/events` for live trace detail. There is no live WebSocket runtime in the current checkout.
+A request hits the authenticated ingest API, gets validated and batched (sync or async), and lands in Postgres. Each ingest transaction also writes the trace totals. River workers process async batches and run cleanup. The debugger reads everything back through REST and polls `GET /api/traces/{id}/events` for live trace detail. There is no live WebSocket runtime in the current checkout.
 
 Alongside the platform server, the **`continua-engine` worker runtime** executes durable workflows: it claims runs, drives activities / timers / signals, and replays event-sourced history to recover across restarts, then projects run state back into the same Postgres so the debugger's engine-runs console can read it. Workflow execution is preview: Go-defined workflows, with the public `/v1/engine/*` control plane gated behind a preview flag. See the [engine concept guide](./docs-site/concepts/engine-foundation.mdx).
 

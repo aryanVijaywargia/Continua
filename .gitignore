@@ -35,6 +35,7 @@ venv/
 
 # Build outputs (NOT TRACKED)
 web/dist/
+web/src/data/repo-stats.json
 internal/web/static/*
 !internal/web/static/.gitkeep
 

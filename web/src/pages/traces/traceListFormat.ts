@@ -1,21 +1,8 @@
 import type { TracesFilterState } from '../../utils/tracesSearchParams';
 
-/**
- * Exact local start time with seconds, e.g. "Aug 15, 02:05:34". The traces
- * list needs seconds so runs that start minutes apart stay distinguishable.
- */
-export function formatExactTimeWithSeconds(dateStr: string | undefined | null): string {
-  if (!dateStr) return '—';
-  const date = new Date(dateStr);
-  if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
+/** A count with thousands separators, e.g. "2,184". */
+export function formatCount(count: number): string {
+  return count.toLocaleString('en-US');
 }
 
 export function shortTraceId(id: string): string {

@@ -17,22 +17,6 @@ export type DataHonesty =
   | 'not-captured'
   | 'unavailable';
 
-const HONESTY_LABELS: Record<DataHonesty, string> = {
-  recorded: 'recorded',
-  derived: 'derived',
-  unverified: 'unverified',
-  'not-captured': 'not captured',
-  unavailable: 'unavailable',
-};
-
-const HONESTY_TEXT_CLASSES: Record<DataHonesty, string> = {
-  recorded: 'text-[var(--c-green-text)]',
-  derived: 'text-[var(--c-amber-text)]',
-  unverified: 'text-[var(--c-amber-text)]',
-  'not-captured': 'text-[var(--c-amber-text)]',
-  unavailable: 'text-[var(--c-text-muted)]',
-};
-
 /** Small dashed tag that marks a computed value, e.g. a duration from timestamps. */
 export function DerivedTag({
   className = '',
@@ -75,27 +59,6 @@ export function HonestyIcon({ kind, className = 'h-4 w-4' }: { kind: DataHonesty
   }
   return (
     <AlertCircle aria-hidden="true" className={`shrink-0 text-[var(--c-amber)] ${className}`} />
-  );
-}
-
-/** One line that pairs a subject with its ladder state, e.g. in a coverage card. */
-export function HonestyRow({
-  kind,
-  label,
-  value,
-}: {
-  kind: DataHonesty;
-  label: ReactNode;
-  value?: ReactNode;
-}) {
-  return (
-    <li className="flex items-center gap-2.5 py-1.5 text-[13px] text-[var(--c-text-primary)]">
-      <HonestyIcon kind={kind} />
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      <span className={`shrink-0 text-xs font-medium ${HONESTY_TEXT_CLASSES[kind]}`}>
-        {value ?? HONESTY_LABELS[kind]}
-      </span>
-    </li>
   );
 }
 

@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"log/slog"
 	"testing"
 	"time"
 
@@ -102,6 +103,35 @@ func TestLoad_RiverFetchCooldown(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, cfg.Jobs.FetchCooldown)
+		})
+	}
+}
+
+func TestLogLevel(t *testing.T) {
+	tests := []struct {
+		raw     string
+		want    slog.Level
+		wantErr bool
+	}{
+		{raw: "", want: slog.LevelInfo},
+		{raw: "debug", want: slog.LevelDebug},
+		{raw: "info", want: slog.LevelInfo},
+		{raw: "WARN", want: slog.LevelWarn},
+		{raw: "error", want: slog.LevelError},
+		{raw: "verbose", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.raw, func(t *testing.T) {
+			t.Setenv("LOG_LEVEL", tt.raw)
+
+			level, err := config.LogLevel()
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "LOG_LEVEL")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, level)
 		})
 	}
 }

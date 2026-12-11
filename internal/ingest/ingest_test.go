@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -430,6 +431,25 @@ func TestIngest_RejectsUnstorableValues(t *testing.T) {
 			name:    "span total_cost past NUMERIC(12,6)",
 			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.TotalCost = testutil.Ptr(1e6) })},
 			wantErr: "span[0] total_cost out of range",
+		},
+		// A negative count lowered the trace totals, and two counts near MaxInt64
+		// overflowed the bigint rollup sum (#503).
+		{
+			name:    "negative prompt_tokens",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.PromptTokens = testutil.Int64Ptr(-1) })},
+			wantErr: "span[0] prompt_tokens out of range: -1",
+		},
+		{
+			name:    "completion_tokens near MaxInt64",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.CompletionTokens = testutil.Int64Ptr(math.MaxInt64) })},
+			wantErr: "span[0] completion_tokens out of range",
+		},
+		{
+			name: "total_tokens past MaxTokenCount",
+			req: ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) {
+				s.PromptTokens, s.TotalTokens = testutil.Int64Ptr(1), testutil.Int64Ptr(ingest.MaxTokenCount+1)
+			})},
+			wantErr: "span[0] total_tokens out of range",
 		},
 		// Each id below lands in a btree-indexed column, and a Postgres btree tuple caps
 		// out at 2704 bytes: past that the write failed the whole batch with a 500.

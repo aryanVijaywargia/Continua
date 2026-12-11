@@ -1,0 +1,222 @@
+package otlp
+
+import (
+	"cmp"
+	"encoding/json"
+	"strings"
+
+	"github.com/continua-ai/continua/internal/ingest"
+)
+
+// OpenTelemetry GenAI span attributes, as semantic-conventions-genai v0.1.0 defines them
+// (https://github.com/open-telemetry/semantic-conventions-genai/tree/v0.1.0). It is the
+// first release after the conventions left semantic-conventions at v1.41.0, and they are
+// still Development status. An older exporter may still send the v1.41.0 names marked
+// deprecated below; each is read only when its replacement is missing.
+const (
+	attrGenAIOperation        = "gen_ai.operation.name"
+	attrGenAIRequestModel     = "gen_ai.request.model"
+	attrGenAIResponseModel    = "gen_ai.response.model"
+	attrGenAIProvider         = "gen_ai.provider.name"
+	attrGenAISystem           = "gen_ai.system" // deprecated: gen_ai.provider.name
+	attrGenAIInputTokens      = "gen_ai.usage.input_tokens"
+	attrGenAIOutputTokens     = "gen_ai.usage.output_tokens"
+	attrGenAIPromptTokens     = "gen_ai.usage.prompt_tokens"     // deprecated: gen_ai.usage.input_tokens
+	attrGenAICompletionTokens = "gen_ai.usage.completion_tokens" // deprecated: gen_ai.usage.output_tokens
+	attrGenAIConversationID   = "gen_ai.conversation.id"
+	attrGenAIAgentName        = "gen_ai.agent.name"
+	attrGenAIToolName         = "gen_ai.tool.name"
+	attrGenAIToolCallID       = "gen_ai.tool.call.id"
+	attrGenAIInputMessages    = "gen_ai.input.messages"
+	attrGenAIOutputMessages   = "gen_ai.output.messages"
+	attrGenAIToolCallArgs     = "gen_ai.tool.call.arguments"
+	attrGenAIToolCallResult   = "gen_ai.tool.call.result"
+
+	// Before the message attributes, semantic-conventions v1.26.0 put content on span
+	// events: the prompt in a gen_ai.content.prompt event's gen_ai.prompt attribute, the
+	// completion in a gen_ai.content.completion event's gen_ai.completion attribute.
+	eventGenAIPrompt     = "gen_ai.content.prompt"
+	eventGenAICompletion = "gen_ai.content.completion"
+	attrGenAIPrompt      = "gen_ai.prompt"
+	attrGenAICompletion  = "gen_ai.completion"
+)
+
+// OpenInference span attributes
+// (https://github.com/Arize-ai/openinference/blob/main/spec/attributes/semantic-conventions.md).
+const (
+	attrOIModel            = "llm.model_name"
+	attrOIProvider         = "llm.provider"
+	attrOIPromptTokens     = "llm.token_count.prompt"
+	attrOICompletionTokens = "llm.token_count.completion"
+	attrOITotalTokens      = "llm.token_count.total"
+	attrOIInputValue       = "input.value"
+	attrOIInputMimeType    = "input.mime_type"
+	attrOIOutputValue      = "output.value"
+	attrOIOutputMimeType   = "output.mime_type"
+	attrOIToolName         = "tool.name"
+)
+
+// Keys of the agent and tool identity on spans.metadata. A span has no column for them.
+const (
+	metaAgentNameKey  = "agent_name"
+	metaToolNameKey   = "tool_name"
+	metaToolCallIDKey = "tool_call_id"
+)
+
+const mimeTypeJSON = "application/json"
+
+// maxTokenCount caps one span's token count. The trace rollup sums its spans' counts into
+// a bigint, and two counts near the int64 maximum overflow it. No model call comes near
+// the cap.
+const maxTokenCount = 1_000_000_000_000
+
+// spanTypeByGenAIOperation maps the gen_ai.operation.name values of an inference,
+// embeddings, retrieval, agent, workflow, or tool operation onto Continua span types. A
+// workflow is an orchestration step, Continua's chain, rather than an agent.
+var spanTypeByGenAIOperation = map[string]string{
+	"chat":               "llm",
+	"generate_content":   "llm",
+	"text_completion":    "llm",
+	"realtime_inference": "llm",
+	"embeddings":         "embedding",
+	"retrieval":          "retrieval",
+	"create_agent":       "agent",
+	"invoke_agent":       "agent",
+	"invoke_workflow":    "chain",
+	"execute_tool":       "tool",
+}
+
+// payloadSource lists where a span's input or output comes from, in precedence order:
+// the GenAI attributes, then the v1.26.0 content event, then the OpenInference value.
+type payloadSource struct {
+	genAI            []string
+	event, eventAttr string
+	value, mimeType  string
+}
+
+var (
+	inputSource = payloadSource{
+		genAI: []string{attrGenAIInputMessages, attrGenAIToolCallArgs},
+		event: eventGenAIPrompt, eventAttr: attrGenAIPrompt,
+		value: attrOIInputValue, mimeType: attrOIInputMimeType,
+	}
+	outputSource = payloadSource{
+		genAI: []string{attrGenAIOutputMessages, attrGenAIToolCallResult},
+		event: eventGenAICompletion, eventAttr: attrGenAICompletion,
+		value: attrOIOutputValue, mimeType: attrOIOutputMimeType,
+	}
+)
+
+// take returns the payload with the highest precedence and deletes every payload
+// attribute: the winner moves to the span's input or output, where the normal truncation
+// applies, and a loser, usually the same content from another convention, is dropped. A
+// content event stays a span event, attribute included, so its payload is a copy.
+func (s *payloadSource) take(attrs map[string]any, events []ingest.EventInput) any {
+	var payload any
+	for _, key := range s.genAI {
+		if value := attrs[key]; isPayload(value) {
+			delete(attrs, key)
+			if payload == nil {
+				payload = decodeJSONText(value)
+			}
+		}
+	}
+	if payload == nil {
+		for _, event := range events {
+			if event.Message != nil && *event.Message == s.event && isPayload(event.Payload[s.eventAttr]) {
+				payload = decodeJSONText(event.Payload[s.eventAttr])
+				break
+			}
+		}
+	}
+	if value := attrs[s.value]; isPayload(value) {
+		delete(attrs, s.value)
+		if payload == nil {
+			payload = value
+			if stringAttr(attrs, s.mimeType) == mimeTypeJSON {
+				payload = decodeJSONText(value)
+			}
+		}
+	}
+	return payload
+}
+
+func isPayload(value any) bool {
+	return value != nil && value != ""
+}
+
+// decodeJSONText decodes a payload sent as JSON text: a GenAI content attribute from an
+// exporter older than v0.1.0, which made them structured values, or an OpenInference
+// value whose mime type is JSON. Anything but one JSON object or array stays as it was
+// sent, and so does JSON that escapes a NUL character, which Postgres cannot store.
+func decodeJSONText(value any) any {
+	text, ok := value.(string)
+	if !ok || strings.Contains(text, `\u0000`) {
+		return value
+	}
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.UseNumber()
+	var decoded any
+	if decoder.Decode(&decoded) != nil || strings.Trim(text[decoder.InputOffset():], " \t\r\n") != "" {
+		return value
+	}
+	switch decoded.(type) {
+	case map[string]any, []any:
+		return decoded
+	default:
+		return value
+	}
+}
+
+// tokenUsage returns a span's input, output, and total token counts, all from one family:
+// GenAI when it sends either count, else OpenInference. llm.token_count.total counts the
+// OpenInference tokens only, so GenAI counts are totalled by adding them. Native ingest
+// rejects a total without either count, so a span with neither gets no total.
+func tokenUsage(attrs map[string]any) (input, output, total *int64) {
+	input = tokenCount(attrs, attrGenAIInputTokens, attrGenAIPromptTokens)
+	output = tokenCount(attrs, attrGenAIOutputTokens, attrGenAICompletionTokens)
+	if input == nil && output == nil {
+		input = tokenCount(attrs, attrOIPromptTokens)
+		output = tokenCount(attrs, attrOICompletionTokens)
+		total = tokenCount(attrs, attrOITotalTokens)
+	}
+	if input == nil && output == nil {
+		return nil, nil, nil
+	}
+	if total == nil {
+		var sum int64 // each count is at most maxTokenCount, so the sum cannot overflow
+		for _, count := range []*int64{input, output} {
+			if count != nil {
+				sum += *count
+			}
+		}
+		total = &sum
+	}
+	return input, output, total
+}
+
+// tokenCount reads the first of keys that holds an integer from 0 to maxTokenCount. Any
+// other value or type reads as absent; the attribute stays in metadata either way.
+func tokenCount(attrs map[string]any, keys ...string) *int64 {
+	for _, key := range keys {
+		if value, ok := attrs[key].(int64); ok && value >= 0 && value <= maxTokenCount {
+			return &value
+		}
+	}
+	return nil
+}
+
+// spanMetadata is the raw otel envelope plus the agent and tool identity.
+func spanMetadata(otel, attrs map[string]any) map[string]any {
+	metadata := map[string]any{metaOTelKey: otel}
+	for key, value := range map[string]string{
+		metaAgentNameKey:  stringAttr(attrs, attrGenAIAgentName),
+		metaToolNameKey:   cmp.Or(stringAttr(attrs, attrGenAIToolName), stringAttr(attrs, attrOIToolName)),
+		metaToolCallIDKey: stringAttr(attrs, attrGenAIToolCallID),
+	} {
+		if value != "" {
+			metadata[key] = value
+		}
+	}
+	return metadata
+}

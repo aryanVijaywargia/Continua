@@ -510,6 +510,40 @@ func TestExecuteSideEffectRunsOnce(t *testing.T) {
 	}
 }
 
+// A SideEffect error writes no history, so the run fails at once instead of
+// reaching a replay mismatch on its next activation (#507).
+func TestExecuteSideEffectErrorFailsRun(t *testing.T) {
+	env := workflowtest.NewEnvironment()
+	env.RegisterActivity("demo.fallback", func(json.RawMessage) (any, error) { return "ok", nil })
+	def := workflow.Definition{
+		Name:    "side-effect-error",
+		Version: "v1",
+		Run: func(ctx workflow.Context) error {
+			var out string
+			if err := ctx.SideEffect("gen", func() (any, error) {
+				return nil, errors.New("entropy unavailable")
+			}, &out); err != nil {
+				return ctx.Activity("fallback", "demo.fallback", nil, &out)
+			}
+			return ctx.SetResult(out)
+		},
+	}
+
+	result, err := env.Execute(def, nil)
+	if err != nil {
+		t.Fatalf("Execute returned error: %v", err)
+	}
+	if result.Status != workflowtest.StatusFailed {
+		t.Fatalf("status = %q (%s: %s), want %q", result.Status, result.ErrorCode, result.ErrorMessage, workflowtest.StatusFailed)
+	}
+	if result.ErrorCode != "side_effect_failed" {
+		t.Fatalf("ErrorCode = %q, want side_effect_failed", result.ErrorCode)
+	}
+	if want := `side effect "gen" failed: entropy unavailable`; result.ErrorMessage != want {
+		t.Fatalf("ErrorMessage = %q, want %q", result.ErrorMessage, want)
+	}
+}
+
 func TestExecuteNowStableAcrossActivations(t *testing.T) {
 	seen := make([]time.Time, 0)
 	def := workflow.Definition{

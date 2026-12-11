@@ -13,6 +13,8 @@ export interface StepDuration {
   running: boolean;
 }
 
+export const UNKNOWN_DURATION: StepDuration = { ms: null, derived: false, running: false };
+
 function parseMs(value: string | undefined | null): number | null {
   if (!value) {
     return null;
@@ -95,25 +97,6 @@ export function hasRecordedUsage(trace: TraceDetail): boolean {
   const tokens = (trace.total_tokens_in ?? 0) + (trace.total_tokens_out ?? 0);
   const cost = trace.total_cost_usd ?? 0;
   return tokens > 0 || cost > 0;
-}
-
-/** Exact time with seconds and milliseconds, e.g. "Mar 14, 2026, 10:00:00.120 UTC". */
-export function formatPreciseTime(value: string | undefined | null): string {
-  const ms = parseMs(value);
-  if (ms === null) {
-    return '—';
-  }
-  return new Date(ms).toLocaleString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    fractionalSecondDigits: 3,
-    hour12: false,
-    timeZoneName: 'short',
-  });
 }
 
 export interface ReadableField {
@@ -223,4 +206,15 @@ export function toReadablePayload(value: unknown): ReadablePayload {
   }
 
   return { text: null, fields, hiddenCount };
+}
+
+const KIND_BAR_COLORS: Partial<Record<Span['kind'], string>> = {
+  LLM: 'var(--kind-llm)',
+  TOOL: 'var(--kind-tool)',
+  AGENT: 'var(--kind-agent)',
+};
+
+/** The waterfall bar color of a span kind; CHAIN and CUSTOM use the neutral bar. */
+export function spanKindBarColor(kind: Span['kind']): string {
+  return KIND_BAR_COLORS[kind] ?? 'var(--bar)';
 }

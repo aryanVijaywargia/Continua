@@ -1,27 +1,18 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
-import { ChevronDown, ChevronRight, Filter } from 'lucide-react';
+import { useEffect, useMemo, type CSSProperties } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { Span, TimelineEvent } from '../api/client';
 import { useVirtualRows } from '../hooks/useVirtualRows';
-import { formatDerivedDuration } from '../utils/format';
-import {
-  getAccessibleSummary,
-  type RetrySafetyAssessment,
-} from '../utils/retrySafety';
+import { formatCost, formatDerivedDuration, formatTokens } from '../utils/format';
 import type { SpanTreeRow } from '../utils/spanTree';
-import { deriveWaterfallWindow } from '../utils/waterfallTime';
+import { buildWaterfallTicks, deriveWaterfallWindow } from '../utils/waterfallTime';
 import { DerivedTag, HonestyNote } from './DataState';
-import { RetrySafetyBadge } from './RetrySafetyBadge';
-import {
-  SLOW_STEP_THRESHOLD_MS,
-  getStepBarLayout,
-  isSlowStep,
-  type StepDuration,
-} from './trace/traceSteps';
+import { SpanKindTag } from './ui/SpanKindTag';
+import { getStepBarLayout, spanKindBarColor, UNKNOWN_DURATION } from './trace/traceSteps';
 import type { StepDurations } from './trace/useStepDurations';
 
 interface ExecutionWaterfallProps {
   events: TimelineEvent[];
-  /** Visible tree rows, in tree order. */
+  /** Rows to show, in tree order (already expanded and filtered). */
   rows: SpanTreeRow[];
   spans: Span[];
   durations: StepDurations;
@@ -29,42 +20,35 @@ interface ExecutionWaterfallProps {
   onSelectSpan: (spanId: string) => void;
   revealTarget: string | null;
   expandedSpanIds?: ReadonlySet<string>;
+  /** Omit to hide the expand toggles (e.g. while filters are on). */
   onToggleExpand?: (spanId: string) => void;
   traceEndedAt?: string;
   traceStartedAt?: string;
-  spanAssessments?: ReadonlyMap<string, RetrySafetyAssessment>;
 }
 
-export const WATERFALL_ROW_HEIGHT = 33;
+export const WATERFALL_ROW_HEIGHT = 30;
 const INDENT_PER_DEPTH_PX = 14;
-const MIN_BAR_WIDTH_PX = 3;
-const GRID_COLUMNS = 'grid-cols-[minmax(12rem,300px)_minmax(0,1fr)_7.5rem]';
-const EMPTY_SPAN_ASSESSMENTS = new Map<string, RetrySafetyAssessment>();
+const GRID_COLUMNS =
+  'grid-cols-[minmax(200px,290px)_minmax(160px,1fr)_66px_62px_58px]';
 const EMPTY_EXPANDED = new Set<string>();
-const UNKNOWN_DURATION: StepDuration = { ms: null, derived: false, running: false };
+const DERIVED_TITLE = 'Computed from recorded start and end timestamps.';
+const GRIDLINES: CSSProperties = {
+  background: 'linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / 25% 100%',
+};
 
 export const DERIVED_DURATION_NOTE =
   'Per-span duration was not recorded. These values are computed from recorded start and end timestamps.';
 
-function statusDotColor(status: Span['status']): string {
-  if (status === 'FAILED') return 'var(--c-red)';
-  if (status === 'STARTED' || status === 'SCHEDULED') return 'var(--c-blue)';
-  return 'var(--c-green)';
-}
-
-function barColor(status: Span['status'], selected: boolean, slow: boolean, running: boolean): string {
-  if (selected) return 'color-mix(in srgb, var(--c-accent) 55%, transparent)';
-  if (status === 'FAILED') return 'color-mix(in srgb, var(--c-red) 50%, transparent)';
-  if (running) return 'color-mix(in srgb, var(--c-blue) 42%, transparent)';
-  return slow
-    ? 'color-mix(in srgb, var(--c-green) 42%, transparent)'
-    : 'color-mix(in srgb, var(--c-green) 22%, transparent)';
+function stepBarColor(span: Span, running: boolean): string {
+  if (span.status === 'FAILED') return 'var(--err)';
+  if (running) return 'var(--accent)';
+  return spanKindBarColor(span.kind);
 }
 
 /**
- * One table that merges the span tree and the waterfall: STEP (indented tree
- * name), TIMING (a bar on the trace range), and DURATION. Durations that were
- * computed from timestamps carry a "derived" tag.
+ * The execution waterfall: one row per step with its kind, indented name, a
+ * bar on the trace's time axis, duration, tokens, and cost. The root step's
+ * bar is an outline so the child bars inside it stay readable.
  */
 export function ExecutionWaterfall({
   events,
@@ -78,36 +62,13 @@ export function ExecutionWaterfall({
   onToggleExpand,
   traceEndedAt,
   traceStartedAt,
-  spanAssessments = EMPTY_SPAN_ASSESSMENTS,
 }: ExecutionWaterfallProps) {
-  const [focusSlow, setFocusSlow] = useState(false);
   const range = useMemo(
     () => deriveWaterfallWindow({ traceStartedAt, traceEndedAt, spans, events }),
     [events, spans, traceEndedAt, traceStartedAt]
   );
-
-  const shownRows = useMemo(() => {
-    if (!focusSlow) {
-      return rows;
-    }
-    const parentById = new Map(spans.map((span) => [span.span_id, span.parent_span_id]));
-    const keep = new Set<string>();
-    for (const span of spans) {
-      const duration = durations.byId.get(span.span_id) ?? UNKNOWN_DURATION;
-      if (!isSlowStep(duration) && span.span_id !== selectedSpanId) {
-        continue;
-      }
-      let current: string | undefined = span.span_id;
-      while (current && !keep.has(current)) {
-        keep.add(current);
-        current = parentById.get(current);
-      }
-    }
-    return rows.filter((row) => keep.has(row.span.span_id));
-  }, [durations, focusSlow, rows, selectedSpanId, spans]);
-
-  const hiddenCount = rows.length - shownRows.length;
-  const perRowDerivedTag = durations.anyDerived && !durations.allDerived;
+  const ticks = useMemo(() => (range ? buildWaterfallTicks(range) : []), [range]);
+  const perRowDerived = durations.anyDerived && !durations.allDerived;
 
   const {
     containerRef,
@@ -116,203 +77,156 @@ export function ExecutionWaterfall({
     paddingTop,
     scrollToIndex,
     virtualRows,
-  } = useVirtualRows({ estimatedRowHeight: WATERFALL_ROW_HEIGHT, rows: shownRows });
+  } = useVirtualRows({ estimatedRowHeight: WATERFALL_ROW_HEIGHT, rows });
 
   useEffect(() => {
     if (!revealTarget) {
       return;
     }
-    const rowIndex = shownRows.findIndex((row) => row.span.span_id === revealTarget);
+    const rowIndex = rows.findIndex((row) => row.span.span_id === revealTarget);
     if (rowIndex !== -1) {
       scrollToIndex(rowIndex);
     }
-  }, [revealTarget, shownRows, scrollToIndex]);
+  }, [revealTarget, rows, scrollToIndex]);
 
-  if (rows.length === 0 || !range) {
-    return (
-      <section className="flex h-full items-center justify-center bg-[var(--c-app-bg)]">
-        <div className="text-sm text-[var(--c-text-muted)]">No steps were recorded for this trace.</div>
-      </section>
-    );
+  if (spans.length === 0 || !range) {
+    return <WaterfallEmptyState>No steps were recorded for this trace.</WaterfallEmptyState>;
+  }
+  if (rows.length === 0) {
+    return <WaterfallEmptyState>No steps match these filters.</WaterfallEmptyState>;
   }
 
   return (
-    <section
-      aria-label="Execution steps"
-      className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--c-app-bg)]"
-    >
-      <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--c-border)] px-4 py-1.5">
-        <button
-          type="button"
-          aria-pressed={focusSlow}
-          onClick={() => setFocusSlow((value) => !value)}
-          className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition ${
-            focusSlow
-              ? 'border-[var(--c-accent-border)] bg-[var(--c-accent-faint)] text-[var(--c-accent-text)]'
-              : 'border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text-secondary)] hover:border-[var(--c-border-strong)] hover:text-[var(--c-text-primary)]'
-          }`}
+    <section aria-label="Execution steps" className="flex h-full min-h-0 flex-col overflow-x-auto">
+      <div className="flex min-h-0 min-w-[640px] flex-1 flex-col">
+        <div
+          className={`grid h-7 shrink-0 items-center ${GRID_COLUMNS} border-b border-line pl-5 pr-3 font-mono text-[11px] text-fg-3`}
         >
-          <Filter aria-hidden="true" className="h-3.5 w-3.5" />
-          Focus slow steps
-        </button>
-        <span className="text-xs text-[var(--c-text-muted)]">
-          {focusSlow
-            ? `${shownRows.length} of ${rows.length} steps`
-            : `All ${spans.length} steps`}
-        </span>
-        <div className="ml-auto flex items-center gap-3 text-[11px] text-[var(--c-text-muted)]">
-          <LegendSwatch color="color-mix(in srgb, var(--c-green) 42%, transparent)" label="completed" />
-          <LegendSwatch color="color-mix(in srgb, var(--c-accent) 55%, transparent)" label="selected" />
-          <span className="font-mono tabular-nums">
-            0 – {formatDerivedDuration(range.durationMs)}
+          <span>Step</span>
+          <span aria-hidden="true" className="mx-3 flex justify-between">
+            {ticks.map((tick) => (
+              <span key={tick.leftPercent}>{tick.label}</span>
+            ))}
           </span>
+          <span className="flex items-center justify-end gap-1">
+            {durations.allDerived ? <DerivedTag /> : null}
+            Duration
+          </span>
+          <span className="text-right">Tokens</span>
+          <span className="text-right">Cost</span>
         </div>
-      </div>
 
-      <div
-        className={`grid h-7 shrink-0 items-center ${GRID_COLUMNS} border-b border-[var(--c-border)] bg-[var(--c-table-head-bg)] text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--c-text-muted)]`}
-      >
-        <div className="px-4">Step</div>
-        <div className="px-3">Timing</div>
-        <div className="flex items-center justify-end gap-1.5 px-4">
-          Duration
-          {durations.allDerived ? <DerivedTag className="normal-case tracking-normal" /> : null}
-        </div>
-      </div>
+        <div ref={containerRef} className="min-h-0 flex-1 overflow-y-auto" onScroll={onScroll}>
+          <div style={{ paddingBottom: `${paddingBottom}px`, paddingTop: `${paddingTop}px` }}>
+            {virtualRows.map(({ row }) => {
+              const { span } = row;
+              const duration = durations.byId.get(span.span_id) ?? UNKNOWN_DURATION;
+              const isSelected = span.span_id === selectedSpanId;
+              const isFailed = span.status === 'FAILED';
+              const bar = getStepBarLayout(span, duration, range);
+              const isExpanded = expandedSpanIds.has(span.span_id);
+              const tokens = (span.tokens_in ?? 0) + (span.tokens_out ?? 0);
+              const barStyle: CSSProperties = {
+                left: `${bar.leftPercent}%`,
+                width: `${bar.widthPercent}%`,
+                ...(row.depth === 0
+                  ? { border: `1.5px solid ${isFailed ? 'var(--err)' : 'var(--fg)'}` }
+                  : { background: stepBarColor(span, duration.running) }),
+              };
 
-      <div ref={containerRef} className="min-h-0 flex-1 overflow-y-auto" onScroll={onScroll}>
-        <div style={{ paddingBottom: `${paddingBottom}px`, paddingTop: `${paddingTop}px` }}>
-          {virtualRows.map(({ row }) => {
-            const { span } = row;
-            const duration = durations.byId.get(span.span_id) ?? UNKNOWN_DURATION;
-            const isSelected = span.span_id === selectedSpanId;
-            const slow = isSlowStep(duration);
-            const bar = getStepBarLayout(span, duration, range);
-            const retrySafety = spanAssessments.get(span.span_id) ?? null;
-            const isExpanded = expandedSpanIds.has(span.span_id);
-            const rowStyle: CSSProperties = {
-              height: `${WATERFALL_ROW_HEIGHT}px`,
-              boxShadow: isSelected ? 'inset 2px 0 0 var(--c-accent)' : undefined,
-            };
-
-            return (
-              <div
-                key={span.id}
-                data-selected={isSelected ? 'true' : undefined}
-                className={`group relative grid ${GRID_COLUMNS} border-b border-[var(--c-border-subtle)] ${
-                  isSelected ? 'bg-[var(--c-row-selected-bg)]' : ''
-                }`}
-                style={rowStyle}
-              >
-                <button
-                  type="button"
-                  aria-label={`Select step ${span.name}`}
-                  aria-current={isSelected ? 'true' : undefined}
-                  onClick={() => onSelectSpan(span.span_id)}
-                  className={`absolute inset-0 z-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--c-accent)] ${
-                    isSelected ? '' : 'hover:bg-[var(--c-row-hover-bg)]'
-                  }`}
-                />
+              return (
                 <div
-                  className="pointer-events-none relative z-10 flex min-w-0 items-center gap-1.5 pr-3"
-                  style={{ paddingLeft: `${10 + row.depth * INDENT_PER_DEPTH_PX}px` }}
+                  key={span.id}
+                  data-selected={isSelected ? 'true' : undefined}
+                  className={`group relative grid ${GRID_COLUMNS} items-center border-b border-line pl-5 pr-3 ${
+                    isSelected ? 'bg-sel shadow-[inset_3px_0_0_var(--mark)]' : ''
+                  }`}
+                  style={{ height: `${WATERFALL_ROW_HEIGHT}px` }}
                 >
-                  {row.hasChildren && onToggleExpand ? (
-                    <button
-                      type="button"
-                      aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${span.name}`}
-                      aria-expanded={isExpanded}
-                      onClick={() => onToggleExpand(span.span_id)}
-                      className="pointer-events-auto inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--c-text-muted)] hover:text-[var(--c-text-primary)]"
-                    >
-                      {isExpanded ? (
-                        <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  ) : (
-                    <span aria-hidden="true" className="w-4 shrink-0" />
-                  )}
-                  <span
-                    aria-hidden="true"
-                    className="h-1.5 w-1.5 shrink-0 rounded-full"
-                    style={{ background: statusDotColor(span.status) }}
+                  <button
+                    type="button"
+                    aria-label={`Select step ${span.name}`}
+                    aria-current={isSelected ? 'true' : undefined}
+                    onClick={() => onSelectSpan(span.span_id)}
+                    className={`absolute inset-0 z-0 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
+                      isSelected ? '' : 'hover:bg-hover'
+                    }`}
                   />
                   <span
-                    className={`min-w-0 truncate font-mono text-xs ${
-                      slow || isSelected
-                        ? 'text-[var(--c-text-primary)]'
-                        : 'text-[var(--c-text-secondary)]'
-                    }`}
+                    className="pointer-events-none relative z-10 flex min-w-0 items-center gap-1.5"
+                    style={{ paddingLeft: `${row.depth * INDENT_PER_DEPTH_PX}px` }}
                   >
-                    {span.name}
+                    {row.hasChildren && onToggleExpand ? (
+                      <button
+                        type="button"
+                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${span.name}`}
+                        aria-expanded={isExpanded}
+                        onClick={() => onToggleExpand(span.span_id)}
+                        className="pointer-events-auto -ml-[18px] inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] text-fg-3 hover:text-fg"
+                      >
+                        {isExpanded ? (
+                          <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    ) : null}
+                    <SpanKindTag kind={span.kind} className="w-10 shrink-0" />
+                    <span
+                      className={`min-w-0 truncate font-mono text-xs ${isFailed ? 'text-err' : 'text-fg'}`}
+                    >
+                      {span.name}
+                    </span>
                   </span>
-                  <span className="shrink-0 rounded-[3px] border border-[var(--c-border)] px-1 text-[9.5px] font-semibold uppercase leading-4 tracking-[0.04em] text-[var(--c-text-muted)]">
-                    {span.kind}
-                  </span>
-                  {span.status === 'FAILED' && retrySafety ? (
-                    <RetrySafetyBadge
-                      classification={retrySafety.classification}
-                      variant="compact"
-                      aria-label={getAccessibleSummary(retrySafety.classification)}
-                    />
-                  ) : null}
-                </div>
 
-                <div className="pointer-events-none relative z-10 flex items-center px-3">
-                  <div className="relative h-3.5 w-full">
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none relative z-10 mx-3 h-full"
+                    style={GRIDLINES}
+                  >
                     <span
                       data-testid="step-bar"
-                      className="absolute inset-y-0 rounded-[2px]"
-                      style={{
-                        left: `${bar.leftPercent}%`,
-                        width: `${bar.widthPercent}%`,
-                        minWidth: `${MIN_BAR_WIDTH_PX}px`,
-                        background: barColor(span.status, isSelected, slow, duration.running),
-                      }}
+                      className="absolute top-[10px] box-border h-[10px] min-w-[3px] rounded-[2px]"
+                      style={barStyle}
                     />
-                  </div>
-                </div>
+                  </span>
 
-                <div className="pointer-events-none relative z-10 flex items-center justify-end gap-1.5 whitespace-nowrap px-4 font-mono text-[11.5px] tabular-nums text-[var(--c-text-secondary)]">
-                  {perRowDerivedTag && duration.derived ? <DerivedTag /> : null}
-                  <span>{formatDerivedDuration(duration.ms)}</span>
+                  <span className="pointer-events-none relative z-10 text-right font-mono text-xs tabular-nums text-fg-2">
+                    {perRowDerived && duration.derived ? (
+                      <span title={DERIVED_TITLE} className="underline decoration-dotted underline-offset-2">
+                        {formatDerivedDuration(duration.ms)}
+                      </span>
+                    ) : (
+                      formatDerivedDuration(duration.ms)
+                    )}
+                  </span>
+                  <span className="pointer-events-none relative z-10 text-right font-mono text-xs tabular-nums text-fg-2">
+                    {tokens > 0 ? formatTokens(tokens) : '—'}
+                  </span>
+                  <span className="pointer-events-none relative z-10 text-right font-mono text-xs tabular-nums text-fg-2">
+                    {(span.cost_usd ?? 0) > 0 ? formatCost(span.cost_usd) : '—'}
+                  </span>
                 </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {focusSlow && hiddenCount > 0 ? (
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--c-border-subtle)] px-4 py-2 text-xs text-[var(--c-text-muted)]">
-            <span>
-              {hiddenCount} {hiddenCount === 1 ? 'step' : 'steps'} under {SLOW_STEP_THRESHOLD_MS} ms{' '}
-              {hiddenCount === 1 ? 'is' : 'are'} hidden.
-            </span>
-            <button
-              type="button"
-              onClick={() => setFocusSlow(false)}
-              className="font-medium text-[var(--c-accent-text)] hover:underline"
-            >
-              Show all {rows.length}
-            </button>
+              );
+            })}
           </div>
-        ) : null}
 
-        {durations.anyDerived ? (
-          <HonestyNote className="px-4 py-3">{DERIVED_DURATION_NOTE}</HonestyNote>
-        ) : null}
+          {durations.anyDerived ? (
+            <HonestyNote className="px-5 py-3">{DERIVED_DURATION_NOTE}</HonestyNote>
+          ) : null}
+        </div>
       </div>
     </section>
   );
 }
 
-function LegendSwatch({ color, label }: { color: string; label: string }) {
+function WaterfallEmptyState({ children }: { children: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5">
-      <span aria-hidden="true" className="h-2 w-3 rounded-[2px]" style={{ background: color }} />
-      {label}
-    </span>
+    <section
+      aria-label="Execution steps"
+      className="flex h-full min-h-[8rem] items-center justify-center text-sm text-fg-3"
+    >
+      {children}
+    </section>
   );
 }
