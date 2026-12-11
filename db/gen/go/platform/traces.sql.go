@@ -186,60 +186,6 @@ func (q *Queries) CreateEngineTraceShell(ctx context.Context, arg CreateEngineTr
 	return i, err
 }
 
-const flipProjectionStateToCatchingUp = `-- name: FlipProjectionStateToCatchingUp :execrows
-UPDATE traces
-SET engine_projection_state = 'catching_up',
-    engine_projection_updated_at = NOW(),
-    updated_at = NOW(),
-    version = COALESCE(version, 1) + 1
-WHERE engine_run_id = $1
-  AND COALESCE(engine_projection_state, 'up_to_date') = 'summary_only'
-`
-
-func (q *Queries) FlipProjectionStateToCatchingUp(ctx context.Context, engineRunID pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, flipProjectionStateToCatchingUp, engineRunID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const flipProjectionStateToJournalExpired = `-- name: FlipProjectionStateToJournalExpired :execrows
-UPDATE traces
-SET engine_projection_state = 'journal_expired',
-    engine_projection_updated_at = NOW(),
-    updated_at = NOW(),
-    version = COALESCE(version, 1) + 1
-WHERE engine_run_id = $1
-  AND COALESCE(engine_projection_state, 'up_to_date') IN ('up_to_date', 'catching_up', 'summary_only')
-`
-
-func (q *Queries) FlipProjectionStateToJournalExpired(ctx context.Context, engineRunID pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, flipProjectionStateToJournalExpired, engineRunID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const flipProjectionStateToSummaryOnly = `-- name: FlipProjectionStateToSummaryOnly :execrows
-UPDATE traces
-SET engine_projection_state = 'summary_only',
-    engine_projection_updated_at = NOW(),
-    updated_at = NOW(),
-    version = COALESCE(version, 1) + 1
-WHERE engine_run_id = $1
-  AND COALESCE(engine_projection_state, 'up_to_date') IN ('up_to_date', 'catching_up')
-`
-
-func (q *Queries) FlipProjectionStateToSummaryOnly(ctx context.Context, engineRunID pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, flipProjectionStateToSummaryOnly, engineRunID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const getTrace = `-- name: GetTrace :one
 SELECT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.user_id, t.tags, t.environment, t.release, t.metadata, t.input, t.output, t.status, t.start_time, t.end_time, t.server_received_at, t.duration_ms, t.total_spans, t.total_cost, t.error_count, t.version, t.created_at, t.updated_at, t.search_vector, t.total_tokens_in, t.total_tokens_out, t.engine_run_id, t.engine_definition_name, t.engine_definition_version, t.engine_projection_state, t.engine_latest_history_id, t.engine_last_projected_history_id, t.engine_projection_updated_at, t.engine_instance_key, t.engine_run_status, t.engine_custom_status, t.engine_wait_state, t.engine_pending_activity_tasks, t.engine_pending_inbox_items, t.engine_parent_run_id, t.engine_root_run_id, t.engine_child_key, t.engine_child_depth, t.name_source, s.external_id AS session_external_id
 FROM traces t

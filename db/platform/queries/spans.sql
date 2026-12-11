@@ -191,12 +191,3 @@ ON CONFLICT (trace_id, span_id) DO UPDATE SET
     updated_at = clock_timestamp(),
     version = spans.version + 1
 RETURNING *;
-
--- name: DeleteSpanEventsByTrace :exec
-DELETE FROM span_events
-WHERE trace_id = $1;
-
--- name: DeleteNonRootSpansByTrace :exec
-DELETE FROM spans
-WHERE trace_id = $1
-  AND parent_span_id IS NOT NULL;
