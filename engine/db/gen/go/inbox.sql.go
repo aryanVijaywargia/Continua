@@ -362,10 +362,12 @@ SELECT id, project_id, instance_id, run_id, history_id, kind, payload, status, a
 FROM engine.inbox
 WHERE run_id = $1
   AND status = 'pending'
-  AND available_at <= NOW()
+  AND (kind <> 'timer' OR available_at <= NOW())
 ORDER BY available_at ASC, ordinal ASC
 `
 
+// Only a timer waits for available_at. Signal and cancel rows take available_at from the
+// writer's clock, which NOW() (the start of this transaction) can trail.
 func (q *Queries) ListPendingInboxByRun(ctx context.Context, runID pgtype.UUID) ([]EngineInbox, error) {
 	rows, err := q.db.Query(ctx, listPendingInboxByRun, runID)
 	if err != nil {

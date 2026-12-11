@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,6 +15,7 @@ beforeEach(() => {
 
 afterEach(() => {
   clearApiKey();
+  window.localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -37,6 +38,30 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('button', { name: /^Light\b/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Dark\b/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
+  });
+
+  it('switches the theme from the appearance group', async () => {
+    const user = userEvent.setup();
+    renderTraceRoutes(['/settings']);
+
+    const group = await screen.findByRole('group', { name: 'Theme' });
+    const button = (name: string) => within(group).getByRole('button', { name });
+
+    await user.click(button('Light'));
+    expect(button('Light')).toHaveAttribute('aria-pressed', 'true');
+    expect(document.documentElement).not.toHaveClass('dark');
+    expect(screen.queryByText(/Follows this device/)).not.toBeInTheDocument();
+
+    await user.click(button('Dark'));
+    expect(button('Dark')).toHaveAttribute('aria-pressed', 'true');
+    expect(button('Light')).toHaveAttribute('aria-pressed', 'false');
+    expect(document.documentElement).toHaveClass('dark');
+
+    await user.click(button('System'));
+    expect(button('System')).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      screen.getByText('Follows this device. The dark theme is in use now.')
+    ).toBeInTheDocument();
   });
 
   it('redirects the settings route back to the dashboard in public demo mode', () => {

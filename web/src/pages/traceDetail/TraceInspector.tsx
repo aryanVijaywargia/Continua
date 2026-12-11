@@ -1,35 +1,41 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Braces, ChevronDown, ChevronRight, Info, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Braces, ChevronDown, ChevronRight, X } from 'lucide-react';
 import { fetchSpanPayload, type Span, type SpanWithPayload } from '../../api/client';
-import { CopyButton } from '../../components/CopyButton';
 import { DerivedTag } from '../../components/DataState';
-import { Chip, StatusDot } from '../../components/DebuggerKit';
+import { Chip } from '../../components/DebuggerKit';
 import { PayloadInspector } from '../../components/PayloadInspector';
+import { RetrySafetyDetail } from '../../components/RetrySafetyBadge';
 import { SpanDetail } from '../../components/SpanDetail';
 import { StateDiffViewer } from '../../components/StateDiffViewer';
 import { TruncationBanner } from '../../components/TruncationBanner';
-import { TabPanel, Tabs, type TabItem } from '../../components/ui/Tabs';
+import { ChatMessagesView } from '../../components/trace/ChatMessagesView';
+import { CopyIconButton } from '../../components/trace/CopyIconButton';
+import { toChatMessages } from '../../components/trace/chatMessages';
 import { ReadablePayloadView } from '../../components/trace/ReadablePayloadView';
-import { formatPreciseTime } from '../../components/trace/traceSteps';
-import type { StepDuration } from '../../components/trace/traceSteps';
+import { UNKNOWN_DURATION, type StepDuration } from '../../components/trace/traceSteps';
+import { countAttempts, formatStartOffset } from '../../components/trace/traceSummary';
 import type { StepDurations } from '../../components/trace/useStepDurations';
+import { DateTime } from '../../components/ui/DateTime';
+import { SpanKindTag } from '../../components/ui/SpanKindTag';
+import { StatusPill } from '../../components/ui/StatusPill';
+import { TabPanel, Tabs, type TabItem } from '../../components/ui/Tabs';
 import { formatCost, formatDerivedDuration, formatTokens, getTraceTiming } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
+import type { RetrySafetyAssessment } from '../../utils/retrySafety';
 import { extractStateChanges } from '../../utils/stateChanges';
 import { CompactPayloadInspector, InspectorEmptyState } from './CompactPayloadInspector';
 import { TraceStatePanels } from './TraceStatePanels';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
-export const SELECT_STEP_HINT = 'Select a step to inspect its input, output, and details.';
-const PROMPTS_ABSENT_NOTE =
-  'Recorded event data, summarised. The captured prompts are not in this dataset.';
-const UNKNOWN_DURATION: StepDuration = { ms: null, derived: false, running: false };
+export const SELECT_STEP_HINT =
+  'Select a step to see its payload, attributes, events, and state changes.';
 
 /**
  * The right-hand inspector. With no step selected it summarises the trace;
- * with a step selected it shows that step's input, output, and details.
+ * with a step selected it shows that step's payload, attributes, events,
+ * state diff, and error.
  */
 export function TraceInspector({
   durations,
@@ -42,10 +48,7 @@ export function TraceInspector({
   const { selectedSpan } = useTraceDetailWorkspace();
 
   return (
-    <aside
-      aria-label="Inspector"
-      className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--c-app-bg)]"
-    >
+    <aside aria-label="Inspector" className="flex h-full min-h-0 flex-col overflow-hidden bg-panel">
       {selectedSpan ? (
         <StepInspector
           key={selectedSpan.span_id}
@@ -60,19 +63,20 @@ export function TraceInspector({
   );
 }
 
-function SectionLabel({ children }: { children: ReactNode }) {
+function SectionLabel({ action, children }: { action?: ReactNode; children: ReactNode }) {
   return (
-    <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--c-text-muted)]">
-      {children}
-    </h3>
+    <div className="mb-1.5 flex items-center gap-2">
+      <h3 className="flex-1 text-[11px] uppercase tracking-[0.04em] text-fg-3">{children}</h3>
+      {action}
+    </div>
   );
 }
 
 function KeyValueRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-3 py-1.5 text-xs">
-      <dt className="text-[var(--c-text-muted)]">{label}</dt>
-      <dd className="min-w-0 break-words text-[var(--c-text-primary)]">{children}</dd>
+    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-3 py-1 text-xs">
+      <dt className="text-fg-3">{label}</dt>
+      <dd className="m-0 min-w-0 break-words text-fg">{children}</dd>
     </div>
   );
 }
@@ -85,20 +89,15 @@ function TraceSummaryInspector() {
   const externalTraceId = trace.trace_id ?? trace.id;
 
   return (
-    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
-      <TraceStatePanels />
+    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-3.5">
+      <p className="text-xs text-fg-2">{SELECT_STEP_HINT}</p>
 
-      {!hasInput && !hasOutput ? (
-        <p className="flex items-start gap-2 rounded-md border border-[var(--c-border)] bg-[var(--c-surface-muted)] px-3 py-2.5 text-xs leading-5 text-[var(--c-text-secondary)]">
-          <Info aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--c-text-muted)]" />
-          {PROMPTS_ABSENT_NOTE}
-        </p>
-      ) : null}
+      <TraceStatePanels />
 
       <section>
         <SectionLabel>Trace request</SectionLabel>
         {hasInput ? (
-          <ReadablePayloadView value={trace.input} />
+          <PayloadValue value={trace.input} showRaw={false} />
         ) : (
           <InspectorEmptyState>No request payload was recorded for this trace.</InspectorEmptyState>
         )}
@@ -107,18 +106,18 @@ function TraceSummaryInspector() {
       <section>
         <SectionLabel>Result</SectionLabel>
         {hasOutput ? (
-          <ReadablePayloadView value={trace.output} />
+          <PayloadValue value={trace.output} showRaw={false} />
         ) : (
           <InspectorEmptyState>No result payload was recorded for this trace.</InspectorEmptyState>
         )}
       </section>
 
-      <section className="border-t border-[var(--c-border)] pt-3">
+      <section className="border-t border-line pt-3">
         <button
           type="button"
           aria-expanded={detailsOpen}
           onClick={() => setDetailsOpen((open) => !open)}
-          className="flex w-full items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--c-text-muted)] hover:text-[var(--c-text-primary)]"
+          className="flex w-full items-center gap-1.5 text-[11px] uppercase tracking-[0.04em] text-fg-3 hover:text-fg"
         >
           {detailsOpen ? (
             <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
@@ -132,13 +131,7 @@ function TraceSummaryInspector() {
             <KeyValueRow label="Trace ID">
               <span className="inline-flex max-w-full items-center gap-1">
                 <span className="truncate font-mono">{externalTraceId}</span>
-                <CopyButton
-                  aria-label="Copy trace ID"
-                  value={externalTraceId}
-                  idleLabel=""
-                  successLabel=""
-                  className="h-5 min-w-5 border-0 bg-transparent px-1 text-[var(--c-text-muted)] shadow-none hover:text-[var(--c-text-primary)]"
-                />
+                <CopyIconButton aria-label="Copy trace ID" getValue={() => externalTraceId} />
               </span>
             </KeyValueRow>
             <KeyValueRow label="Session">
@@ -146,21 +139,23 @@ function TraceSummaryInspector() {
                 <Link
                   to={appendProjectToPath(`/sessions/${trace.session_id}`, projectId)}
                   state={{ returnTo }}
-                  className="font-mono text-[var(--c-accent-text)] hover:underline"
+                  className="font-mono text-accent hover:underline"
                 >
                   {trace.session_external_id ?? trace.session_id}
                 </Link>
               ) : (
-                <span className="text-[var(--c-text-muted)]">No session</span>
+                <span className="text-fg-3">No session</span>
               )}
             </KeyValueRow>
             <KeyValueRow label="Started">
-              <span className="font-mono">{formatPreciseTime(trace.started_at)}</span>
+              <DateTime className="font-mono" value={trace.started_at} />
             </KeyValueRow>
             <KeyValueRow label="Ended">
-              <span className="font-mono">
-                {getTraceTiming(trace).running ? 'Still running' : formatPreciseTime(trace.ended_at)}
-              </span>
+              {getTraceTiming(trace).running ? (
+                <span className="font-mono">Still running</span>
+              ) : (
+                <DateTime className="font-mono" value={trace.ended_at} />
+              )}
             </KeyValueRow>
             {trace.user_id ? (
               <KeyValueRow label="User">
@@ -183,13 +178,11 @@ function TraceSummaryInspector() {
           </dl>
         ) : null}
       </section>
-
-      <p className="text-xs text-[var(--c-text-muted)]">{SELECT_STEP_HINT}</p>
     </div>
   );
 }
 
-type StepTab = 'input' | 'output' | 'details';
+type StepTab = 'payload' | 'attributes' | 'events' | 'state' | 'error';
 const STEP_TABS_ID = 'step-inspector';
 type PayloadLoadState = 'loading' | 'error' | 'ready';
 
@@ -209,7 +202,9 @@ function StepInspector({
     selectSpanAndShowDetails,
     selectedBreadcrumbPath,
     spanIndex,
+    spans,
     projectId,
+    trace,
     traceId,
   } = useTraceDetailWorkspace();
   const payloadQuery = useQuery({
@@ -234,66 +229,85 @@ function StepInspector({
     : payloadQuery.isError
       ? 'error'
       : 'loading';
-  const [activeTab, setActiveTab] = useState<StepTab>('input');
+  const isFailed = span.status === 'FAILED';
+  const hasError = isFailed || Boolean(span.error_message);
+  // A failed step opens on its events, where the error event sits in context.
+  const [activeTab, setActiveTab] = useState<StepTab>(isFailed ? 'events' : 'payload');
   const [showRaw, setShowRaw] = useState(false);
-  const spanEvents = events.filter(
-    (event) => event.span_id === span.span_id && event.source === 'explicit'
+  const spanEvents = useMemo(
+    () => events.filter((event) => event.span_id === span.span_id && event.source === 'explicit'),
+    [events, span.span_id]
   );
-  const stateChanges = extractStateChanges(spanEvents);
+  const stateChanges = useMemo(() => extractStateChanges(spanEvents), [spanEvents]);
   const totalTokens = (span.tokens_in ?? 0) + (span.tokens_out ?? 0);
   const hasCost = (span.cost_usd ?? 0) > 0;
+  const startOffset = formatStartOffset(span, trace.started_at);
   const tabs: Array<TabItem<StepTab>> = [
-    { id: 'input', label: 'Input' },
-    { id: 'output', label: 'Output' },
-    { id: 'details', label: 'Details', count: spanEvents.length || undefined },
+    { id: 'payload', label: 'Payload' },
+    { id: 'attributes', label: 'Attributes' },
+    { id: 'events', label: 'Events', count: spanEvents.length },
+    { id: 'state', label: 'State diff', count: stateChanges.length || undefined },
+    ...(hasError ? [{ id: 'error' as const, label: 'Error' }] : []),
   ];
-  const payload = activeTab === 'input' ? detail.input : detail.output;
+  const hasPayload = detail.input !== undefined || detail.output !== undefined;
 
   return (
     <>
-      <div className="border-b border-[var(--c-border)] px-4 py-3">
+      <div className="flex flex-col gap-2 border-b border-line px-4 py-3">
         {onBack ? (
           <button
             type="button"
             onClick={onBack}
-            className="mb-2 inline-flex items-center gap-1 text-xs font-medium text-[var(--c-text-secondary)] hover:text-[var(--c-accent-text)]"
+            className="inline-flex items-center gap-1 self-start text-xs text-fg-2 hover:text-accent"
           >
             <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
             Back to steps
           </button>
         ) : null}
         <div className="flex items-center gap-2">
-          <StatusDot status={span.status} withLabel={false} />
-          <h2 className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold text-[var(--c-text-primary)]">
+          <SpanKindTag boxed kind={span.kind} />
+          <h2 className="m-0 min-w-0 flex-1 truncate font-mono text-sm font-medium text-fg">
             {span.name}
           </h2>
-          <span className="shrink-0 font-mono text-xs tabular-nums text-[var(--c-text-secondary)]">
-            {formatDerivedDuration(duration.ms)}
-          </span>
+          <StatusPill
+            status={span.status}
+            label={span.status === 'COMPLETED' ? 'OK' : undefined}
+            className="text-xs"
+          />
           {onBack ? null : (
             <button
               type="button"
               aria-label="Close step"
               title="Show the trace summary"
               onClick={clearSelection}
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--c-text-muted)] hover:bg-[var(--c-row-hover-bg)] hover:text-[var(--c-text-primary)]"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[3px] text-fg-3 hover:bg-hover hover:text-fg"
             >
               <X aria-hidden="true" className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <Chip className="font-mono uppercase">{span.kind}</Chip>
-          <StatusDot status={span.status} />
-          {duration.derived ? <DerivedTag label="duration derived" /> : null}
-          {span.model ? <Chip>{span.model}</Chip> : null}
-          {totalTokens > 0 ? <Chip>{formatTokens(totalTokens)} tokens</Chip> : null}
-          {hasCost ? <Chip>{formatCost(span.cost_usd)}</Chip> : null}
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 font-mono text-xs text-fg-2">
+          <span className="inline-flex items-center gap-1.5">
+            {formatDerivedDuration(duration.ms)}
+            {duration.derived ? <DerivedTag label="duration derived" /> : null}
+          </span>
+          {startOffset ? <span>start {startOffset}</span> : null}
+          {span.model ? <span>{span.model}</span> : null}
+          {totalTokens > 0 || hasCost ? (
+            <span>
+              {[
+                totalTokens > 0 ? `${formatTokens(totalTokens)} tok` : null,
+                hasCost ? formatCost(span.cost_usd) : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          ) : null}
         </div>
         {span.error_message ? (
-          <pre className="mt-3 max-h-40 overflow-auto whitespace-pre-wrap rounded border border-[var(--c-red-border)] bg-[var(--c-red-faint)] px-3 py-2 font-mono text-xs leading-5 text-[var(--c-red-text)]">
-            {span.error_message}
-          </pre>
+          <p className="truncate font-mono text-xs text-err" title={span.error_message}>
+            {span.error_message.split('\n')[0]}
+          </p>
         ) : null}
       </div>
 
@@ -306,15 +320,13 @@ function StepInspector({
           value={activeTab}
           onChange={setActiveTab}
         />
-        {activeTab !== 'details' && payload !== undefined ? (
+        {activeTab === 'payload' && hasPayload ? (
           <button
             type="button"
             aria-pressed={showRaw}
             onClick={() => setShowRaw((value) => !value)}
-            className={`ml-auto inline-flex h-6 items-center gap-1 rounded border px-2 text-[11px] font-medium transition ${
-              showRaw
-                ? 'border-[var(--c-accent-border)] bg-[var(--c-accent-faint)] text-[var(--c-accent-text)]'
-                : 'border-[var(--c-border)] text-[var(--c-text-secondary)] hover:text-[var(--c-text-primary)]'
+            className={`ml-auto inline-flex h-6 shrink-0 items-center gap-1 rounded-[3px] border px-2 text-[11px] ${
+              showRaw ? 'border-line-strong bg-sel text-fg' : 'border-line-strong text-fg-2 hover:text-fg'
             }`}
           >
             <Braces aria-hidden="true" className="h-3 w-3" />
@@ -323,106 +335,158 @@ function StepInspector({
         ) : null}
       </div>
 
-      <TabPanel
-        className="min-h-0 flex-1 overflow-y-auto p-4"
-        id={activeTab}
-        idPrefix={STEP_TABS_ID}
-      >
-        {activeTab === 'input' ? (
-          <PayloadPane
-            emptyLabel="No input payload was recorded for this step."
-            hasPayload={span.has_input}
-            loadState={payloadLoadState}
-            showRaw={showRaw}
-            truncation={
-              <TruncationBanner
-                title="Input payload"
-                truncated={span.input_truncated}
-                originalSizeBytes={span.input_original_size_bytes}
-                reason={span.input_truncation_reason}
-              />
-            }
-            value={detail.input}
-          />
-        ) : null}
-
-        {activeTab === 'output' ? (
-          <PayloadPane
-            emptyLabel={
-              span.error_message
-                ? 'No output was recorded. The step failed with the error above.'
-                : 'No output payload was recorded for this step.'
-            }
-            hasPayload={span.has_output}
-            loadState={payloadLoadState}
-            showRaw={showRaw}
-            truncation={
-              <TruncationBanner
-                title="Output payload"
-                truncated={span.output_truncated}
-                originalSizeBytes={span.output_original_size_bytes}
-                reason={span.output_truncation_reason}
-              />
-            }
-            value={detail.output}
-          />
-        ) : null}
-
-        {activeTab === 'details' ? (
-          <div className="space-y-5">
-            <SpanDetail
-              variant="details"
-              span={detail}
-              breadcrumbPath={selectedBreadcrumbPath}
-              onSelectSpan={selectSpanAndShowDetails}
-              spanIndex={spanIndex}
-              events={events}
-              retrySafety={
-                span.status === 'FAILED' && retrySafetyAnalysis
-                  ? retrySafetyAnalysis.spanAssessments.get(span.span_id) ?? null
-                  : null
+      <TabPanel className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5" id={activeTab} idPrefix={STEP_TABS_ID}>
+        {activeTab === 'payload' ? (
+          <div className="flex flex-col gap-4">
+            <PayloadSection
+              emptyLabel="No input payload was recorded for this step."
+              hasPayload={span.has_input}
+              loadState={payloadLoadState}
+              showRaw={showRaw}
+              title="Input"
+              truncation={
+                <TruncationBanner
+                  title="Input payload"
+                  truncated={span.input_truncated}
+                  originalSizeBytes={span.input_original_size_bytes}
+                  reason={span.input_truncation_reason}
+                />
               }
+              value={detail.input}
             />
-            {stateChanges.length > 0 ? <StateDiffViewer changes={stateChanges} /> : null}
-            <section>
-              <SectionLabel>Step events</SectionLabel>
-              {spanEvents.length > 0 ? (
-                <ul className="divide-y divide-[var(--c-border-subtle)] rounded-md border border-[var(--c-border)] bg-[var(--c-surface)]">
-                  {spanEvents.map((event) => (
-                    <li key={event.id} className="px-3 py-2 text-xs">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="font-mono text-[var(--c-text-primary)]">{event.event_type}</span>
-                        <span className="font-mono text-[var(--c-text-muted)]">
-                          {formatPreciseTime(event.timestamp)}
-                        </span>
-                      </div>
-                      {event.message ? (
-                        <p className="mt-1 text-[var(--c-text-secondary)]">{event.message}</p>
-                      ) : null}
-                      {event.payload !== undefined ? (
-                        <div className="mt-2">
-                          <CompactPayloadInspector value={event.payload} />
-                        </div>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <InspectorEmptyState>No events were recorded for this step.</InspectorEmptyState>
-              )}
-            </section>
+            <PayloadSection
+              emptyLabel={
+                hasError
+                  ? 'No output was recorded. The step failed: see the Error tab.'
+                  : 'No output payload was recorded for this step.'
+              }
+              hasPayload={span.has_output}
+              loadState={payloadLoadState}
+              showRaw={showRaw}
+              title="Output"
+              truncation={
+                <TruncationBanner
+                  title="Output payload"
+                  truncated={span.output_truncated}
+                  originalSizeBytes={span.output_original_size_bytes}
+                  reason={span.output_truncation_reason}
+                />
+              }
+              value={detail.output}
+            />
           </div>
+        ) : null}
+
+        {activeTab === 'attributes' ? (
+          <SpanDetail
+            variant="details"
+            span={detail}
+            breadcrumbPath={selectedBreadcrumbPath}
+            onSelectSpan={selectSpanAndShowDetails}
+            spanIndex={spanIndex}
+            events={events}
+          />
+        ) : null}
+
+        {activeTab === 'events' ? (
+          spanEvents.length > 0 ? (
+            <ol aria-label="Step events" className="flex flex-col gap-2">
+              {spanEvents.map((event) => (
+                <li key={event.id} className="rounded-[3px] border border-line bg-ground px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between gap-3">
+                    <span
+                      className={`font-mono ${event.level === 'error' ? 'text-err' : event.level === 'warning' ? 'text-warn' : 'text-fg'}`}
+                    >
+                      {event.event_type}
+                    </span>
+                    <DateTime className="font-mono text-fg-3" value={event.timestamp} />
+                  </div>
+                  {event.message ? <p className="mt-1 whitespace-pre-wrap break-words text-fg-2">{event.message}</p> : null}
+                  {event.payload !== undefined ? (
+                    <div className="mt-1.5">
+                      <CompactPayloadInspector value={event.payload} />
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <InspectorEmptyState>
+              No events were recorded for this step.
+              {hasError ? ' The error message is on the Error tab.' : null}
+            </InspectorEmptyState>
+          )
+        ) : null}
+
+        {activeTab === 'state' ? (
+          stateChanges.length > 0 ? (
+            <StateDiffViewer changes={stateChanges} />
+          ) : (
+            <InspectorEmptyState>No state changes were recorded for this step.</InspectorEmptyState>
+          )
+        ) : null}
+
+        {activeTab === 'error' ? (
+          <StepErrorPane
+            attempts={countAttempts(spans, span)}
+            retrySafety={retrySafetyAnalysis?.spanAssessments.get(span.span_id) ?? null}
+            span={span}
+          />
         ) : null}
       </TabPanel>
     </>
   );
 }
 
-function PayloadPane({
+function StepErrorPane({
+  attempts,
+  retrySafety,
+  span,
+}: {
+  attempts: number;
+  retrySafety: RetrySafetyAssessment | null;
+  span: Span;
+}) {
+  return (
+    <div className="flex flex-col gap-3.5">
+      <div className="flex flex-col gap-1.5 rounded-[3px] border border-err-line bg-err-bg px-3 py-2.5">
+        <div className="flex items-center gap-1.5 font-medium text-err">
+          <AlertTriangle aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
+          Error
+        </div>
+        <pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-5 text-fg">
+          {span.error_message ?? 'The step failed without an error message.'}
+        </pre>
+      </div>
+      {attempts > 1 ? (
+        <p className="text-xs text-fg-2">
+          This step ran {attempts} times: back-to-back steps with the same name under the same
+          parent count as attempts when the earlier ones failed.
+        </p>
+      ) : null}
+      {retrySafety ? (
+        <RetrySafetyDetail assessment={retrySafety} title="Retry safety" />
+      ) : (
+        <p className="text-xs text-fg-3">Retry safety is assessed only when the whole trace failed.</p>
+      )}
+    </div>
+  );
+}
+
+function PayloadValue({ showRaw, value }: { showRaw: boolean; value: unknown }) {
+  const messages = useMemo(() => toChatMessages(value), [value]);
+  if (showRaw) {
+    return <PayloadInspector data={value} />;
+  }
+  return messages ? <ChatMessagesView messages={messages} /> : <ReadablePayloadView value={value} />;
+}
+
+function PayloadSection({
   emptyLabel,
   hasPayload,
   loadState,
   showRaw,
+  title,
   truncation,
   value,
 }: {
@@ -430,23 +494,41 @@ function PayloadPane({
   hasPayload: boolean;
   loadState: PayloadLoadState;
   showRaw: boolean;
+  title: string;
   truncation: ReactNode;
   value: unknown;
 }) {
-  if (value === undefined) {
-    if (hasPayload && loadState === 'loading') {
-      return <InspectorEmptyState>Loading payload...</InspectorEmptyState>;
-    }
-    if (hasPayload && loadState === 'error') {
-      return <InspectorEmptyState>Could not load this payload.</InspectorEmptyState>;
-    }
-    return <InspectorEmptyState>{emptyLabel}</InspectorEmptyState>;
+  let body: ReactNode;
+  if (value !== undefined) {
+    body = (
+      <>
+        {truncation}
+        <PayloadValue showRaw={showRaw} value={value} />
+      </>
+    );
+  } else if (hasPayload && loadState === 'loading') {
+    body = <InspectorEmptyState>Loading payload...</InspectorEmptyState>;
+  } else if (hasPayload && loadState === 'error') {
+    body = <InspectorEmptyState>Could not load this payload.</InspectorEmptyState>;
+  } else {
+    body = <InspectorEmptyState>{emptyLabel}</InspectorEmptyState>;
   }
 
   return (
-    <>
-      {truncation}
-      {showRaw ? <PayloadInspector data={value} /> : <ReadablePayloadView value={value} />}
-    </>
+    <section>
+      <SectionLabel
+        action={
+          value !== undefined ? (
+            <CopyIconButton
+              aria-label={`Copy ${title.toLowerCase()}`}
+              getValue={() => (typeof value === 'string' ? value : JSON.stringify(value, null, 2))}
+            />
+          ) : null
+        }
+      >
+        {title}
+      </SectionLabel>
+      {body}
+    </section>
   );
 }

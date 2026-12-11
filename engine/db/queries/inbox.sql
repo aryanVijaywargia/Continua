@@ -13,11 +13,13 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
 
 -- name: ListPendingInboxByRun :many
+-- Only a timer waits for available_at. Signal and cancel rows take available_at from the
+-- writer's clock, which NOW() (the start of this transaction) can trail.
 SELECT *
 FROM engine.inbox
 WHERE run_id = $1
   AND status = 'pending'
-  AND available_at <= NOW()
+  AND (kind <> 'timer' OR available_at <= NOW())
 ORDER BY available_at ASC, ordinal ASC;
 
 -- name: CountOpenInboxByRun :one

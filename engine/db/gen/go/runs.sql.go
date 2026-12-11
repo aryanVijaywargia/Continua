@@ -1101,6 +1101,7 @@ func (q *Queries) TransitionRunToQuarantined(ctx context.Context, arg Transition
 const transitionRunToQueuedFromQuarantined = `-- name: TransitionRunToQueuedFromQuarantined :one
 UPDATE engine.runs
 SET status = 'queued',
+    attempt_count = 0,
     waiting_for = NULL,
     last_error_code = NULL,
     last_error_message = NULL,
@@ -1292,6 +1293,7 @@ func (q *Queries) TransitionRunToTerminated(ctx context.Context, id uuid.UUID) (
 const transitionRunToWaiting = `-- name: TransitionRunToWaiting :one
 UPDATE engine.runs
 SET status = 'waiting',
+    attempt_count = 0,
     waiting_for = $3,
     custom_status = $4,
     result = NULL,
@@ -1315,6 +1317,8 @@ type TransitionRunToWaitingParams struct {
 	CustomStatus []byte    `json:"custom_status"`
 }
 
+// attempt_count counts claims since the last committed wait; the workflow worker
+// quarantines a run whose activation fails that many times in a row.
 func (q *Queries) TransitionRunToWaiting(ctx context.Context, arg TransitionRunToWaitingParams) (EngineRun, error) {
 	row := q.db.QueryRow(ctx, transitionRunToWaiting,
 		arg.ID,
