@@ -25,3 +25,49 @@ type Session struct {
 	CreatedAt  int64
 	UpdatedAt  int64
 }
+
+type Trace struct {
+	ID                           uuid.UUID
+	ProjectID                    uuid.UUID
+	SessionID                    *uuid.UUID
+	TraceID                      string
+	Name                         *string
+	NameSource                   int64
+	UserID                       *string
+	Tags                         *string
+	Environment                  *string
+	Release                      *string
+	Metadata                     *string
+	Input                        *string
+	Output                       *string
+	Status                       string
+	StartTime                    *int64
+	EndTime                      *int64
+	ServerReceivedAt             int64
+	CreatedAt                    int64
+	UpdatedAt                    int64
+	Version                      *int64
+	DurationMs                   *int64
+	TotalSpans                   *int64
+	TotalCost                    *float64
+	TotalTokensIn                int64
+	TotalTokensOut               int64
+	ErrorCount                   *int64
+	EngineRunID                  *uuid.UUID
+	EngineParentRunID            *uuid.UUID
+	EngineRootRunID              *uuid.UUID
+	EngineChildKey               *string
+	EngineChildDepth             *int64
+	EngineInstanceKey            *string
+	EngineDefinitionName         *string
+	EngineDefinitionVersion      *string
+	EngineRunStatus              *string
+	EngineCustomStatus           *string
+	EngineWaitState              *string
+	EnginePendingActivityTasks   *int64
+	EnginePendingInboxItems      *int64
+	EngineProjectionState        *string
+	EngineLatestHistoryID        *int64
+	EngineLastProjectedHistoryID *int64
+	EngineProjectionUpdatedAt    *int64
+}

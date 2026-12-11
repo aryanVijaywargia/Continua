@@ -1,0 +1,122 @@
+package sqlite_test
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/testutil"
+)
+
+// span is the part of a span row that RollupTrace reads.
+type span struct {
+	status           string
+	promptTokens     *int64
+	completionTokens *int64
+	cost             *float64
+}
+
+// totals is what RollupTrace writes.
+type totals struct {
+	spans, tokensIn, tokensOut, errors int64
+	cost                               float64
+	durationMs                         *int64
+}
+
+func TestRollupTrace(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	q, db := newQueries(t)
+	projectID := createProject(t, q, "p", t0).ID
+	i64, cost := testutil.Ptr[int64], testutil.Ptr[float64]
+
+	tests := []struct {
+		name               string
+		status             string
+		startTime, endTime *int64
+		spans              []span
+		want               totals
+	}{
+		{
+			name: "sums the spans", status: "completed", startTime: i64(t0), endTime: i64(t0 + 2_500_000),
+			spans: []span{
+				{"completed", i64(10), i64(5), cost(0.25)},
+				{"failed", i64(1), nil, cost(0.5)},
+				{"error", nil, i64(2), nil},
+				{"running", nil, nil, nil},
+			},
+			want: totals{spans: 4, tokensIn: 11, tokensOut: 7, errors: 2, cost: 0.75, durationMs: i64(2500)},
+		},
+		{name: "no spans", status: "running", want: totals{}},
+		{
+			name: "a failed trace counts one error with no failed span", status: "failed",
+			spans: []span{{"completed", nil, nil, nil}}, want: totals{spans: 1, errors: 1},
+		},
+		{name: "a cancelled trace with no spans", status: "cancelled", want: totals{errors: 1}},
+		{
+			name: "failed spans are the count for a failed trace", status: "error",
+			spans: []span{{"failed", nil, nil, nil}, {"failed", nil, nil, nil}}, want: totals{spans: 2, errors: 2},
+		},
+		// Postgres assigns the numeric milliseconds to a bigint, which rounds half away
+		// from zero.
+		{name: "rounds half up", status: "completed", startTime: i64(t0), endTime: i64(t0 + 1500), want: totals{durationMs: i64(2)}},
+		{name: "rounds down", status: "completed", startTime: i64(t0), endTime: i64(t0 + 1499), want: totals{durationMs: i64(1)}},
+		{name: "rounds a negative half away from zero", status: "completed", startTime: i64(t0 + 1500), endTime: i64(t0), want: totals{durationMs: i64(-2)}},
+		{name: "no end keeps no duration", status: "running", startTime: i64(t0), want: totals{}},
+	}
+	for _, tt := range tests {
+		params := traceParams(projectID, tt.name, t0)
+		params.Status, params.StartTime, params.EndTime = tt.status, tt.startTime, tt.endTime
+		trace := upsertTrace(t, q, params)
+		for i, s := range tt.spans {
+			_, err := db.ExecContext(ctx, `INSERT INTO spans (id, project_id, trace_id, span_id, name, status,
+				prompt_tokens, completion_tokens, total_cost, start_time, server_received_at, created_at, updated_at)
+				VALUES (?, ?, ?, ?, 'n', ?, ?, ?, ?, ?, ?, ?, ?)`,
+				newID(), projectID, trace.ID, fmt.Sprint(i), s.status, s.promptTokens, s.completionTokens, s.cost, t0, t0, t0, t0)
+			require.NoError(t, err, tt.name)
+		}
+		var before struct{ version, updatedAt int64 }
+		require.NoError(t, db.QueryRowContext(ctx, "SELECT version, updated_at FROM traces WHERE id = ?", trace.ID).
+			Scan(&before.version, &before.updatedAt))
+
+		require.NoError(t, q.RollupTrace(ctx, trace.ID), tt.name)
+
+		var got totals
+		var version, updatedAt int64
+		var duration sql.NullInt64
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT total_spans, total_tokens_in, total_tokens_out, error_count,
+			total_cost, duration_ms, version, updated_at FROM traces WHERE id = ?`, trace.ID).
+			Scan(&got.spans, &got.tokensIn, &got.tokensOut, &got.errors, &got.cost, &duration, &version, &updatedAt))
+		if duration.Valid {
+			got.durationMs = &duration.Int64
+		}
+		assert.Equal(t, tt.want, got, tt.name)
+		assert.Equal(t, []int64{before.version, before.updatedAt}, []int64{version, updatedAt},
+			"%s: the rollup leaves version and updated_at alone, as on Postgres", tt.name)
+	}
+}
+
+// TestRollupTraceKeepsDuration checks that a trace with no end keeps a duration an
+// earlier rollup wrote, and that the rollup reads only its own trace's spans.
+func TestRollupTraceKeepsDuration(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	q, db := newQueries(t)
+	projectID := createProject(t, q, "p", t0).ID
+	trace := upsertTrace(t, q, traceParams(projectID, "t", t0))
+	other := upsertTrace(t, q, traceParams(projectID, "other", t0))
+	_, err := db.ExecContext(ctx, `INSERT INTO spans (id, project_id, trace_id, span_id, name, start_time, server_received_at, created_at, updated_at)
+		VALUES (?, ?, ?, 's', 'n', 0, 0, 0, 0)`, newID(), projectID, other.ID)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, "UPDATE traces SET duration_ms = 7 WHERE id = ?", trace.ID)
+	require.NoError(t, err)
+
+	require.NoError(t, q.RollupTrace(ctx, trace.ID))
+	var spans, duration int64
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT total_spans, duration_ms FROM traces WHERE id = ?", trace.ID).Scan(&spans, &duration))
+	assert.Equal(t, []int64{0, 7}, []int64{spans, duration})
+}
