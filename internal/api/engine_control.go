@@ -1501,22 +1501,22 @@ func (s *engineControlService) shouldReadLiveTraceSummary(
 	if shouldReadLiveEngineSummary(trace) {
 		return true, nil
 	}
-	if trace == nil || !trace.EngineRunID.Valid {
+	if trace == nil || trace.EngineRunID == nil {
 		return false, nil
 	}
 	if normalizedProjectionState(trace.EngineProjectionState) == publicprojection.StateJournalExpired.String() {
 		return false, nil
 	}
-	return s.traceProjectionCheckpointStale(ctx, uuid.UUID(trace.EngineRunID.Bytes), trace.EngineLastProjectedHistoryID)
+	return s.traceProjectionCheckpointStale(ctx, *trace.EngineRunID, trace.EngineLastProjectedHistoryID)
 }
 
 func (s *engineControlService) projectionStateForTrace(ctx context.Context, trace *store.TraceRead) (string, error) {
-	if trace == nil || !trace.EngineRunID.Valid {
+	if trace == nil || trace.EngineRunID == nil {
 		return publicprojection.StateUpToDate.String(), nil
 	}
 	return s.effectiveProjectionState(
 		ctx,
-		uuid.UUID(trace.EngineRunID.Bytes),
+		*trace.EngineRunID,
 		normalizedProjectionState(trace.EngineProjectionState),
 		trace.EngineLastProjectedHistoryID,
 	)

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/continua-ai/continua/internal/store"
@@ -106,7 +105,7 @@ func (s *Server) GetTrace(w http.ResponseWriter, r *http.Request, id openapi_typ
 			summary, err := s.engineControl.ReadRunSummary(
 				r.Context(),
 				store.BoundScope(trace.ProjectID),
-				uuid.UUID(trace.EngineRunID.Bytes),
+				*trace.EngineRunID,
 			)
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, "internal_error", "Failed to read engine summary")
@@ -246,7 +245,7 @@ func (s *Server) normalizeTraceProjectionStates(ctx context.Context, traces []st
 }
 
 func (s *Server) normalizeTraceProjectionState(ctx context.Context, trace *store.TraceRead) error {
-	if s.engineControl == nil || trace == nil || !trace.EngineRunID.Valid {
+	if s.engineControl == nil || trace == nil || trace.EngineRunID == nil {
 		return nil
 	}
 

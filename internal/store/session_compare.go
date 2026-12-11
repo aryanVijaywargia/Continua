@@ -1069,15 +1069,6 @@ func compareTraceHeaderFromValidationRow(
 	return header
 }
 
-func uuidPtr(value pgtype.UUID) *uuid.UUID {
-	if !value.Valid {
-		return nil
-	}
-
-	id := uuid.UUID(value.Bytes)
-	return &id
-}
-
 func countCompareRows(rows []platform.GetCompareSpanCountsRow, traceID uuid.UUID) int {
 	for _, row := range rows {
 		if row.TraceID == traceID {

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/continua-ai/continua/db/gen/go/platform"
 )
 
 // TraceFilter defines filter options for trace search.
@@ -297,7 +299,8 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter TraceFilter) (Tra
 	defer rows.Close()
 
 	for rows.Next() {
-		var trace TraceRead
+		var trace platform.Trace
+		var sessionExternalID *string
 		var traceMatchPriority int
 		var combinedRank float32
 		var sortTime time.Time
@@ -312,7 +315,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter TraceFilter) (Tra
 			&trace.EngineLatestHistoryID, &trace.EngineLastProjectedHistoryID, &trace.EngineProjectionUpdatedAt, &trace.EngineInstanceKey,
 			&trace.EngineRunStatus, &trace.EngineCustomStatus, &trace.EngineWaitState, &trace.EnginePendingActivityTasks, &trace.EnginePendingInboxItems,
 			&trace.EngineParentRunID, &trace.EngineRootRunID, &trace.EngineChildKey, &trace.EngineChildDepth,
-			&trace.SessionExternalID,
+			&sessionExternalID,
 		}
 		if hasSearchQuery {
 			scanArgs = append(scanArgs, &traceMatchPriority, &combinedRank)
@@ -323,7 +326,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter TraceFilter) (Tra
 		if err != nil {
 			return result, fmt.Errorf("scan trace: %w", err)
 		}
-		result.Traces = append(result.Traces, trace)
+		result.Traces = append(result.Traces, TraceRead{Trace: traceFromRow(&trace), SessionExternalID: sessionExternalID})
 	}
 
 	if err := rows.Err(); err != nil {

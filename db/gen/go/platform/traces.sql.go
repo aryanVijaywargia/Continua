@@ -186,100 +186,6 @@ func (q *Queries) CreateEngineTraceShell(ctx context.Context, arg CreateEngineTr
 	return i, err
 }
 
-const createTrace = `-- name: CreateTrace :one
-INSERT INTO traces (
-    project_id, session_id, trace_id, name, user_id, tags,
-    environment, release, metadata, input, output,
-    status, start_time, end_time
-)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-RETURNING id, project_id, session_id, trace_id, name, user_id, tags, environment, release, metadata, input, output, status, start_time, end_time, server_received_at, duration_ms, total_spans, total_cost, error_count, version, created_at, updated_at, search_vector, total_tokens_in, total_tokens_out, engine_run_id, engine_definition_name, engine_definition_version, engine_projection_state, engine_latest_history_id, engine_last_projected_history_id, engine_projection_updated_at, engine_instance_key, engine_run_status, engine_custom_status, engine_wait_state, engine_pending_activity_tasks, engine_pending_inbox_items, engine_parent_run_id, engine_root_run_id, engine_child_key, engine_child_depth, name_source
-`
-
-type CreateTraceParams struct {
-	ProjectID   uuid.UUID          `json:"project_id"`
-	SessionID   pgtype.UUID        `json:"session_id"`
-	TraceID     string             `json:"trace_id"`
-	Name        *string            `json:"name"`
-	UserID      *string            `json:"user_id"`
-	Tags        []string           `json:"tags"`
-	Environment *string            `json:"environment"`
-	Release     *string            `json:"release"`
-	Metadata    []byte             `json:"metadata"`
-	Input       []byte             `json:"input"`
-	Output      []byte             `json:"output"`
-	Status      string             `json:"status"`
-	StartTime   pgtype.Timestamptz `json:"start_time"`
-	EndTime     pgtype.Timestamptz `json:"end_time"`
-}
-
-func (q *Queries) CreateTrace(ctx context.Context, arg CreateTraceParams) (Trace, error) {
-	row := q.db.QueryRow(ctx, createTrace,
-		arg.ProjectID,
-		arg.SessionID,
-		arg.TraceID,
-		arg.Name,
-		arg.UserID,
-		arg.Tags,
-		arg.Environment,
-		arg.Release,
-		arg.Metadata,
-		arg.Input,
-		arg.Output,
-		arg.Status,
-		arg.StartTime,
-		arg.EndTime,
-	)
-	var i Trace
-	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.SessionID,
-		&i.TraceID,
-		&i.Name,
-		&i.UserID,
-		&i.Tags,
-		&i.Environment,
-		&i.Release,
-		&i.Metadata,
-		&i.Input,
-		&i.Output,
-		&i.Status,
-		&i.StartTime,
-		&i.EndTime,
-		&i.ServerReceivedAt,
-		&i.DurationMs,
-		&i.TotalSpans,
-		&i.TotalCost,
-		&i.ErrorCount,
-		&i.Version,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.SearchVector,
-		&i.TotalTokensIn,
-		&i.TotalTokensOut,
-		&i.EngineRunID,
-		&i.EngineDefinitionName,
-		&i.EngineDefinitionVersion,
-		&i.EngineProjectionState,
-		&i.EngineLatestHistoryID,
-		&i.EngineLastProjectedHistoryID,
-		&i.EngineProjectionUpdatedAt,
-		&i.EngineInstanceKey,
-		&i.EngineRunStatus,
-		&i.EngineCustomStatus,
-		&i.EngineWaitState,
-		&i.EnginePendingActivityTasks,
-		&i.EnginePendingInboxItems,
-		&i.EngineParentRunID,
-		&i.EngineRootRunID,
-		&i.EngineChildKey,
-		&i.EngineChildDepth,
-		&i.NameSource,
-	)
-	return i, err
-}
-
 const flipProjectionStateToCatchingUp = `-- name: FlipProjectionStateToCatchingUp :execrows
 UPDATE traces
 SET engine_projection_state = 'catching_up',
@@ -529,22 +435,6 @@ func (q *Queries) GetTraceByProjectAndEngineRunIDForUpdate(ctx context.Context, 
 		&i.NameSource,
 	)
 	return i, err
-}
-
-const getTraceUUID = `-- name: GetTraceUUID :one
-SELECT id FROM traces WHERE project_id = $1 AND trace_id = $2
-`
-
-type GetTraceUUIDParams struct {
-	ProjectID uuid.UUID `json:"project_id"`
-	TraceID   string    `json:"trace_id"`
-}
-
-func (q *Queries) GetTraceUUID(ctx context.Context, arg GetTraceUUIDParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, getTraceUUID, arg.ProjectID, arg.TraceID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
 }
 
 const listTraceSessionExternalIDs = `-- name: ListTraceSessionExternalIDs :many
@@ -1016,71 +906,6 @@ func (q *Queries) UpdateEngineTraceSummary(ctx context.Context, arg UpdateEngine
 		arg.EnginePendingActivityTasks,
 		arg.EnginePendingInboxItems,
 	)
-	var i Trace
-	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.SessionID,
-		&i.TraceID,
-		&i.Name,
-		&i.UserID,
-		&i.Tags,
-		&i.Environment,
-		&i.Release,
-		&i.Metadata,
-		&i.Input,
-		&i.Output,
-		&i.Status,
-		&i.StartTime,
-		&i.EndTime,
-		&i.ServerReceivedAt,
-		&i.DurationMs,
-		&i.TotalSpans,
-		&i.TotalCost,
-		&i.ErrorCount,
-		&i.Version,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.SearchVector,
-		&i.TotalTokensIn,
-		&i.TotalTokensOut,
-		&i.EngineRunID,
-		&i.EngineDefinitionName,
-		&i.EngineDefinitionVersion,
-		&i.EngineProjectionState,
-		&i.EngineLatestHistoryID,
-		&i.EngineLastProjectedHistoryID,
-		&i.EngineProjectionUpdatedAt,
-		&i.EngineInstanceKey,
-		&i.EngineRunStatus,
-		&i.EngineCustomStatus,
-		&i.EngineWaitState,
-		&i.EnginePendingActivityTasks,
-		&i.EnginePendingInboxItems,
-		&i.EngineParentRunID,
-		&i.EngineRootRunID,
-		&i.EngineChildKey,
-		&i.EngineChildDepth,
-		&i.NameSource,
-	)
-	return i, err
-}
-
-const updateTraceStatus = `-- name: UpdateTraceStatus :one
-UPDATE traces
-SET status = $2, end_time = $3, updated_at = NOW(), version = version + 1
-WHERE id = $1
-RETURNING id, project_id, session_id, trace_id, name, user_id, tags, environment, release, metadata, input, output, status, start_time, end_time, server_received_at, duration_ms, total_spans, total_cost, error_count, version, created_at, updated_at, search_vector, total_tokens_in, total_tokens_out, engine_run_id, engine_definition_name, engine_definition_version, engine_projection_state, engine_latest_history_id, engine_last_projected_history_id, engine_projection_updated_at, engine_instance_key, engine_run_status, engine_custom_status, engine_wait_state, engine_pending_activity_tasks, engine_pending_inbox_items, engine_parent_run_id, engine_root_run_id, engine_child_key, engine_child_depth, name_source
-`
-
-type UpdateTraceStatusParams struct {
-	ID      uuid.UUID          `json:"id"`
-	Status  string             `json:"status"`
-	EndTime pgtype.Timestamptz `json:"end_time"`
-}
-
-func (q *Queries) UpdateTraceStatus(ctx context.Context, arg UpdateTraceStatusParams) (Trace, error) {
-	row := q.db.QueryRow(ctx, updateTraceStatus, arg.ID, arg.Status, arg.EndTime)
 	var i Trace
 	err := row.Scan(
 		&i.ID,

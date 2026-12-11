@@ -941,10 +941,8 @@ func TestSearch_FilterByEngineMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, byRunID.Traces, 1)
 	assert.Equal(t, engineTrace.ID, byRunID.Traces[0].ID)
-	assert.True(t, byRunID.Traces[0].EngineParentRunID.Valid)
-	assert.Equal(t, engineParentRunID, uuid.UUID(byRunID.Traces[0].EngineParentRunID.Bytes))
-	assert.True(t, byRunID.Traces[0].EngineRootRunID.Valid)
-	assert.Equal(t, engineRootRunID, uuid.UUID(byRunID.Traces[0].EngineRootRunID.Bytes))
+	assert.Equal(t, &engineParentRunID, byRunID.Traces[0].EngineParentRunID)
+	assert.Equal(t, &engineRootRunID, byRunID.Traces[0].EngineRootRunID)
 	require.NotNil(t, byRunID.Traces[0].EngineChildKey)
 	assert.Equal(t, "charge-card", *byRunID.Traces[0].EngineChildKey)
 	require.NotNil(t, byRunID.Traces[0].EngineChildDepth)
@@ -1046,7 +1044,7 @@ func TestSearch_FilterByEngineMetadata(t *testing.T) {
 	assert.Len(t, engineOnly.Traces, 2)
 	assert.Equal(t, int64(3), engineOnly.Total)
 	for _, trace := range engineOnly.Traces {
-		assert.True(t, trace.EngineRunID.Valid)
+		assert.NotNil(t, trace.EngineRunID)
 		assert.NotEqual(t, nonEngineTrace.ID, trace.ID)
 	}
 
