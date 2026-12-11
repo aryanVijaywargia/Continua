@@ -15,8 +15,8 @@ import (
 )
 
 // Tx.UpsertSpan stores the columns that no store read returns, and a later record with
-// the default level keeps the stored level. The test reads them through sqlc, so it
-// runs on Postgres only; the SQLite query tests cover the same columns.
+// the default level keeps the stored level. The test reads them through sqlc; the
+// SQLite twin in internal/store/sqlite reads the file with SQL.
 func TestUpsertSpan_StoresTheColumnsNoReadReturns(t *testing.T) {
 	ctx := context.Background()
 	s := pg.New(testutil.TestDB(t))

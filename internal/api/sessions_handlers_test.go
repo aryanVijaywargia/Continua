@@ -5,13 +5,10 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -20,38 +17,21 @@ import (
 // =============================================================================
 // These tests verify sessions API behavior as specified in specs/sessions-ui/spec.md
 
-// testDB returns a connection pool for testing.
-func testDB(t *testing.T) *pgxpool.Pool {
-	return testutil.TestDB(t)
-}
-
-// createTestProject creates a test project and returns its ID.
-//
-//nolint:revive // Keep testing.T first in test helper signatures.
-func createTestProject(t *testing.T, ctx context.Context, q *platform.Queries) uuid.UUID {
-	return testutil.CreateTestProject(t, ctx, q)
-}
-
 func TestSessionDetail_ReturnsSession(t *testing.T) {
 	// Scenario: Session detail endpoint
 	// WHEN GET /api/sessions/{id} is called
 	// THEN the session is returned with all fields
 
-	pool := testDB(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
+	s := testutil.NewStore(t)
 
-	projectID := createTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 
 	// Create a session
-	session, err := q.CreateSession(ctx, platform.CreateSessionParams{
-		ProjectID:  projectID,
-		ExternalID: "test-session-" + uuid.New().String()[:8],
-		Name:       testutil.StrPtr("Test Session"),
-		UserID:     testutil.StrPtr("user-123"),
+	session := testutil.UpsertSession(t, s, projectID, "test-session-"+uuid.New().String()[:8], store.SessionContextParams{
+		Name:   testutil.StrPtr("Test Session"),
+		UserID: testutil.StrPtr("user-123"),
 	})
-	require.NoError(t, err)
 
 	// Verify session was created
 	assert.NotEqual(t, uuid.Nil, session.ID)
@@ -71,11 +51,10 @@ func TestSessionDetail_Returns404ForUnknownSession(t *testing.T) {
 	// WHEN GET /api/sessions/{id} is called with unknown ID
 	// THEN 404 is returned
 
-	pool := testDB(t)
 	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 
-	projectID := createTestProject(t, ctx, s.Queries())
+	projectID := testutil.CreateProject(t, s).ID
 	unknownID := uuid.New()
 	_, err := s.GetSessionWithTraceCount(ctx, store.BoundScope(projectID), unknownID)
 
@@ -89,31 +68,25 @@ func TestSessionList_IncludesTraceCounts(t *testing.T) {
 	// WHEN GET /api/sessions is called
 	// THEN each session includes id, name, user_id, trace_count, and created_at
 
-	pool := testDB(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
+	s := testutil.NewStore(t)
 
-	projectID := createTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 
 	// Create session
-	session, err := q.CreateSession(ctx, platform.CreateSessionParams{
-		ProjectID:  projectID,
-		ExternalID: "test-session-" + uuid.New().String()[:8],
-		Name:       testutil.StrPtr("Test Session"),
-		UserID:     testutil.StrPtr("user-123"),
+	session := testutil.UpsertSession(t, s, projectID, "test-session-"+uuid.New().String()[:8], store.SessionContextParams{
+		Name:   testutil.StrPtr("Test Session"),
+		UserID: testutil.StrPtr("user-123"),
 	})
-	require.NoError(t, err)
 
 	// Create traces for the session
 	for i := 0; i < 3; i++ {
-		_, err = q.UpsertTrace(ctx, platform.UpsertTraceParams{
+		testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 			ProjectID: projectID,
-			SessionID: testutil.PgtypeUUID(session.ID),
+			SessionID: &session.ID,
 			TraceID:   "trace-" + uuid.New().String()[:8],
 			Name:      testutil.StrPtr("trace " + string(rune('A'+i))),
 		})
-		require.NoError(t, err)
 	}
 
 	// Get sessions with trace count
@@ -131,48 +104,38 @@ func TestSessionTraceCount_ComputedCorrectly(t *testing.T) {
 	// WHEN a session is returned from the API
 	// THEN trace_count equals the count of traces with the same session_id and project_id
 
-	pool := testDB(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
+	s := testutil.NewStore(t)
 
-	projectID := createTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 
 	// Create two sessions
-	session1, err := q.CreateSession(ctx, platform.CreateSessionParams{
-		ProjectID:  projectID,
-		ExternalID: "session-1-" + uuid.New().String()[:8],
-		Name:       testutil.StrPtr("Session 1"),
+	session1 := testutil.UpsertSession(t, s, projectID, "session-1-"+uuid.New().String()[:8], store.SessionContextParams{
+		Name: testutil.StrPtr("Session 1"),
 	})
-	require.NoError(t, err)
 
-	session2, err := q.CreateSession(ctx, platform.CreateSessionParams{
-		ProjectID:  projectID,
-		ExternalID: "session-2-" + uuid.New().String()[:8],
-		Name:       testutil.StrPtr("Session 2"),
+	session2 := testutil.UpsertSession(t, s, projectID, "session-2-"+uuid.New().String()[:8], store.SessionContextParams{
+		Name: testutil.StrPtr("Session 2"),
 	})
-	require.NoError(t, err)
 
 	// Create 5 traces for session1
 	for i := 0; i < 5; i++ {
-		_, err = q.UpsertTrace(ctx, platform.UpsertTraceParams{
+		testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 			ProjectID: projectID,
-			SessionID: testutil.PgtypeUUID(session1.ID),
+			SessionID: &session1.ID,
 			TraceID:   "trace-s1-" + string(rune('A'+i)),
 			Name:      testutil.StrPtr("trace"),
 		})
-		require.NoError(t, err)
 	}
 
 	// Create 2 traces for session2
 	for i := 0; i < 2; i++ {
-		_, err = q.UpsertTrace(ctx, platform.UpsertTraceParams{
+		testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 			ProjectID: projectID,
-			SessionID: testutil.PgtypeUUID(session2.ID),
+			SessionID: &session2.ID,
 			TraceID:   "trace-s2-" + string(rune('A'+i)),
 			Name:      testutil.StrPtr("trace"),
 		})
-		require.NoError(t, err)
 	}
 
 	// Get sessions with trace counts
@@ -196,20 +159,15 @@ func TestSessionWithZeroTraces_AppearsInList(t *testing.T) {
 	// WHEN a session has no traces
 	// THEN it appears in the sessions list with trace_count=0
 
-	pool := testDB(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
+	s := testutil.NewStore(t)
 
-	projectID := createTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 
 	// Create session with no traces
-	session, err := q.CreateSession(ctx, platform.CreateSessionParams{
-		ProjectID:  projectID,
-		ExternalID: "empty-session-" + uuid.New().String()[:8],
-		Name:       testutil.StrPtr("Empty Session"),
+	session := testutil.UpsertSession(t, s, projectID, "empty-session-"+uuid.New().String()[:8], store.SessionContextParams{
+		Name: testutil.StrPtr("Empty Session"),
 	})
-	require.NoError(t, err)
 
 	sessions, err := s.ListSessionsWithTraceCount(ctx, store.BoundScope(projectID), 10, 0)
 	require.NoError(t, err)
@@ -224,21 +182,14 @@ func TestSessionList_Pagination(t *testing.T) {
 	// WHEN more sessions exist than page size
 	// THEN pagination controls are shown
 
-	pool := testDB(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
+	s := testutil.NewStore(t)
 
-	projectID := createTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 
 	// Create 25 sessions
 	for i := 0; i < 25; i++ {
-		_, err := q.CreateSession(ctx, platform.CreateSessionParams{
-			ProjectID:  projectID,
-			ExternalID: "session-" + uuid.New().String()[:8],
-			Name:       testutil.StrPtr("Session " + string(rune('A'+i))),
-		})
-		require.NoError(t, err)
+		testutil.UpsertSession(t, s, projectID, "session-"+uuid.New().String()[:8], store.SessionContextParams{Name: testutil.StrPtr("Session " + string(rune('A'+i)))})
 	}
 
 	// First page

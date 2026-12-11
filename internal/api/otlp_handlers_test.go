@@ -22,10 +22,9 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store/pg"
+	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
@@ -34,7 +33,7 @@ import (
 // Those exports must fail visibly with a google.rpc.Status in the request's encoding,
 // never as a 200 SPA page.
 func TestOTLPUnsupportedSignalsAreRejected(t *testing.T) {
-	s := pg.New(testutil.TestDB(t))
+	s := testutil.NewStore(t)
 	encodings := []struct {
 		contentType string
 		unmarshal   func([]byte, proto.Message) error
@@ -68,7 +67,7 @@ func TestOTLPUnsupportedSignalsAreRejected(t *testing.T) {
 // Acceptance criterion: "An OTLP trace containing session.id and user.id populates the
 // corresponding Continua session."
 func TestOTLPTraces_SessionAndUserFromStandardAttributes(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 
 	traceIDHex := newTraceIDHex()
 	externalSessionID := "conversation-" + uuid.NewString()[:8]
@@ -94,10 +93,10 @@ func TestOTLPTraces_SessionAndUserFromStandardAttributes(t *testing.T) {
 		assert.Zero(t, exportResp.GetPartialSuccess().GetRejectedSpans(), "no spans should be rejected")
 	}
 
-	trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
+	trace := requireTraceByExternalID(t, s, projectID, traceIDHex)
 	assert.Equal(t, "user-456", derefString(trace.UserID), "trace.user_id comes from the OTel user.id attribute")
 
-	session := requireSessionForTrace(t, q, trace)
+	session := requireSessionForTrace(t, s, trace)
 	assert.Equal(t, externalSessionID, session.ExternalID, "session is resolved by (project_id, external_id)")
 	assert.Equal(t, "user-456", derefString(session.UserID), "session.user_id is materialized from user.id")
 }
@@ -106,7 +105,7 @@ func TestOTLPTraces_SessionAndUserFromStandardAttributes(t *testing.T) {
 // precedence "explicit Continua native context > OTel/OpenInference standard attributes".
 func TestOTLPTraces_SessionNamePrecedence(t *testing.T) {
 	t.Run("standard_attributes_populate_name_and_user_name", func(t *testing.T) {
-		server, _, q, projectID := newOTLPServer(t)
+		server, s, projectID := newOTLPServer(t)
 
 		traceIDHex := newTraceIDHex()
 		externalSessionID := "conversation-" + uuid.NewString()[:8]
@@ -129,8 +128,8 @@ func TestOTLPTraces_SessionNamePrecedence(t *testing.T) {
 		rec := invokeOTLPTraces(t, server, projectID, body)
 		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-		trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
-		session := requireSessionForTrace(t, q, trace)
+		trace := requireTraceByExternalID(t, s, projectID, traceIDHex)
+		session := requireSessionForTrace(t, s, trace)
 
 		assert.Equal(t, externalSessionID, session.ExternalID)
 		assert.Equal(t, "Arithmetic discussion", derefString(session.Name), "continua.session.name is the session display title")
@@ -140,7 +139,7 @@ func TestOTLPTraces_SessionNamePrecedence(t *testing.T) {
 	})
 
 	t.Run("native_context_beats_standard_attributes", func(t *testing.T) {
-		server, _, q, projectID := newOTLPServer(t)
+		server, s, projectID := newOTLPServer(t)
 
 		traceIDHex := newTraceIDHex()
 		nativeSessionID := "native-" + uuid.NewString()[:8]
@@ -168,8 +167,8 @@ func TestOTLPTraces_SessionNamePrecedence(t *testing.T) {
 		rec := invokeOTLPTraces(t, server, projectID, body)
 		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-		trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
-		session := requireSessionForTrace(t, q, trace)
+		trace := requireTraceByExternalID(t, s, projectID, traceIDHex)
+		session := requireSessionForTrace(t, s, trace)
 
 		assert.Equal(t, nativeSessionID, session.ExternalID, "continua.session.id wins over session.id")
 		assert.Equal(t, "Native session title", derefString(session.Name))
@@ -182,7 +181,7 @@ func TestOTLPTraces_SessionNamePrecedence(t *testing.T) {
 // Acceptance criterion: "OpenInference agent, LLM, tool, retrieval, evaluator, and guardrail
 // spans map to the correct Continua types." The DB column is spans.type (the API/SDK calls it kind).
 func TestOTLPTraces_OpenInferenceSpanKindsMapToContinuaSpanTypes(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 
 	cases := []struct {
 		openInferenceKind string
@@ -214,8 +213,8 @@ func TestOTLPTraces_OpenInferenceSpanKindsMapToContinuaSpanTypes(t *testing.T) {
 	rec := invokeOTLPTraces(t, server, projectID, encodeOTLPExport(t, fixture))
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
-	spans := spansByExternalID(t, q, trace)
+	trace := requireTraceByExternalID(t, s, projectID, traceIDHex)
+	spans := spansByExternalID(t, s, trace)
 	require.Len(t, spans, len(cases))
 
 	for spanIDHex, expectedType := range expectedTypes {
@@ -234,18 +233,14 @@ func TestOTLPTraces_OpenInferenceSpanKindsMapToContinuaSpanTypes(t *testing.T) {
 // repeated/out-of-order ingestion of the same conversation idempotent, which the issue's
 // "never replace a non-empty value with an empty value" rule implies but does not fully specify.
 func TestOTLPTraces_SessionUpsertKeepsFirstNonEmptyValuesAndFillsGaps(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
-	ctx := context.Background()
+	server, s, projectID := newOTLPServer(t)
 
 	externalSessionID := "conversation-" + uuid.NewString()[:8]
-	seeded, err := q.CreateSession(ctx, platform.CreateSessionParams{
-		ProjectID:  projectID,
-		ExternalID: externalSessionID,
-		Name:       testutil.StrPtr("Original session title"),
-		UserID:     testutil.StrPtr("user-original"),
-		Metadata:   []byte(`{"tenant":"acme"}`),
+	seeded := testutil.UpsertSession(t, s, projectID, externalSessionID, store.SessionContextParams{
+		Name:     testutil.StrPtr("Original session title"),
+		UserID:   testutil.StrPtr("user-original"),
+		Metadata: map[string]any{"tenant": "acme"},
 	})
-	require.NoError(t, err)
 
 	traceIDHex := newTraceIDHex()
 	body := encodeOTLPExport(t, otlpExportFixture{
@@ -265,8 +260,8 @@ func TestOTLPTraces_SessionUpsertKeepsFirstNonEmptyValuesAndFillsGaps(t *testing
 	rec := invokeOTLPTraces(t, server, projectID, body)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
-	session := requireSessionForTrace(t, q, trace)
+	trace := requireTraceByExternalID(t, s, projectID, traceIDHex)
+	session := requireSessionForTrace(t, s, trace)
 	require.Equal(t, seeded.ID, session.ID, "the existing session must be reused, not duplicated")
 
 	assert.Equal(t, "Original session title", derefString(session.Name), "existing non-empty name is preserved")
@@ -279,18 +274,14 @@ func TestOTLPTraces_SessionUpsertKeepsFirstNonEmptyValuesAndFillsGaps(t *testing
 
 // Acceptance criterion: "Never replace a non-empty value with an empty value."
 func TestOTLPTraces_EmptyAttributesNeverOverwriteStoredValues(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
-	ctx := context.Background()
+	server, s, projectID := newOTLPServer(t)
 
 	externalSessionID := "conversation-" + uuid.NewString()[:8]
-	seeded, err := q.CreateSession(ctx, platform.CreateSessionParams{
-		ProjectID:  projectID,
-		ExternalID: externalSessionID,
-		Name:       testutil.StrPtr("Stored session title"),
-		UserID:     testutil.StrPtr("user-stored"),
-		Metadata:   []byte(`{"user_name":"Stored User"}`),
+	seeded := testutil.UpsertSession(t, s, projectID, externalSessionID, store.SessionContextParams{
+		Name:     testutil.StrPtr("Stored session title"),
+		UserID:   testutil.StrPtr("user-stored"),
+		Metadata: map[string]any{"user_name": "Stored User"},
 	})
-	require.NoError(t, err)
 
 	traceIDHex := newTraceIDHex()
 	body := encodeOTLPExport(t, otlpExportFixture{
@@ -310,8 +301,8 @@ func TestOTLPTraces_EmptyAttributesNeverOverwriteStoredValues(t *testing.T) {
 	rec := invokeOTLPTraces(t, server, projectID, body)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
-	session := requireSessionForTrace(t, q, trace)
+	trace := requireTraceByExternalID(t, s, projectID, traceIDHex)
+	session := requireSessionForTrace(t, s, trace)
 	require.Equal(t, seeded.ID, session.ID)
 
 	assert.Equal(t, "Stored session title", derefString(session.Name), "an empty attribute must not blank the stored name")
@@ -322,7 +313,7 @@ func TestOTLPTraces_EmptyAttributesNeverOverwriteStoredValues(t *testing.T) {
 
 // Acceptance criterion: "Unknown attributes are retained but not semantically guessed."
 func TestOTLPTraces_UnknownAttributesRetainedButNotGuessed(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 
 	traceIDHex := newTraceIDHex()
 	spanIDHex := newSpanIDHex()
@@ -349,8 +340,8 @@ func TestOTLPTraces_UnknownAttributesRetainedButNotGuessed(t *testing.T) {
 	rec := invokeOTLPTraces(t, server, projectID, body)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
-	session := requireSessionForTrace(t, q, trace)
+	trace := requireTraceByExternalID(t, s, projectID, traceIDHex)
+	session := requireSessionForTrace(t, s, trace)
 
 	assert.Equal(t, externalSessionID, session.ExternalID)
 	assert.Empty(t, derefString(session.Name), "an arbitrary `name` attribute must not become the session name")
@@ -358,7 +349,7 @@ func TestOTLPTraces_UnknownAttributesRetainedButNotGuessed(t *testing.T) {
 	assert.NotContains(t, jsonObject(t, session.Metadata), sessionMetaUserNameKey,
 		"no user name may be guessed from unmapped attributes")
 
-	spans := spansByExternalID(t, q, trace)
+	spans := spansByExternalID(t, s, trace)
 	span, ok := spans[spanIDHex]
 	require.True(t, ok)
 
@@ -373,7 +364,7 @@ func TestOTLPTraces_UnknownAttributesRetainedButNotGuessed(t *testing.T) {
 // Acceptance criterion: "Preserve trace/span IDs, parentage, resource attributes,
 // instrumentation scope, and schema URL."
 func TestOTLPTraces_PreservesIdentityParentageResourceAndScope(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 
 	traceIDHex := newTraceIDHex()
 	rootSpanIDHex := newSpanIDHex()
@@ -414,10 +405,10 @@ func TestOTLPTraces_PreservesIdentityParentageResourceAndScope(t *testing.T) {
 	rec := invokeOTLPTraces(t, server, projectID, body)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
+	trace := requireTraceByExternalID(t, s, projectID, traceIDHex)
 	assert.Equal(t, traceIDHex, trace.TraceID, "the 16-byte OTLP trace id is persisted as lowercase hex")
 
-	spans := spansByExternalID(t, q, trace)
+	spans := spansByExternalID(t, s, trace)
 	require.Len(t, spans, 2)
 
 	root, ok := spans[rootSpanIDHex]
@@ -425,8 +416,8 @@ func TestOTLPTraces_PreservesIdentityParentageResourceAndScope(t *testing.T) {
 	assert.Nil(t, root.ParentSpanID, "a root OTLP span has no parent")
 	assert.Equal(t, "workflow", root.Name)
 	assert.WithinDuration(t, start, root.StartTime, time.Millisecond)
-	require.True(t, root.EndTime.Valid)
-	assert.WithinDuration(t, start.Add(900*time.Millisecond), root.EndTime.Time, time.Millisecond)
+	require.NotNil(t, root.EndTime)
+	assert.WithinDuration(t, start.Add(900*time.Millisecond), *root.EndTime, time.Millisecond)
 
 	child, ok := spans[childSpanIDHex]
 	require.True(t, ok, "child span %s should be persisted under its OTLP span id", childSpanIDHex)
@@ -451,7 +442,7 @@ func TestOTLPTraces_PreservesIdentityParentageResourceAndScope(t *testing.T) {
 // The native payload is ingested, an OTLP export is ingested into the same project, and the
 // native rows must be untouched and still reproducible byte-for-byte by a replayed native batch.
 func TestOTLPTraces_NativeIngestRemainsBackwardCompatible(t *testing.T) {
-	server, s, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 	ctx := context.Background()
 
 	nativeTraceID := "trace-" + uuid.NewString()[:8]
@@ -464,9 +455,9 @@ func TestOTLPTraces_NativeIngestRemainsBackwardCompatible(t *testing.T) {
 	rec := invokeIngest(t, server, projectID, nativeBody)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	beforeTrace := requireTraceByExternalID(t, q, projectID, nativeTraceID)
-	beforeSession := requireSessionForTrace(t, q, beforeTrace)
-	beforeSpans := spansByExternalID(t, q, beforeTrace)
+	beforeTrace := requireTraceByExternalID(t, s, projectID, nativeTraceID)
+	beforeSession := requireSessionForTrace(t, s, beforeTrace)
+	beforeSpans := spansByExternalID(t, s, beforeTrace)
 	require.Len(t, beforeSpans, 1)
 	require.Equal(t, "llm", beforeSpans["native-span-1"].Type)
 	require.Equal(t, nativeSessionID, beforeSession.ExternalID)
@@ -488,31 +479,31 @@ func TestOTLPTraces_NativeIngestRemainsBackwardCompatible(t *testing.T) {
 	require.Equal(t, http.StatusOK, otlpRec.Code, "body: %s", otlpRec.Body.String())
 
 	// The native rows must be entirely unaffected by the OTLP surface.
-	afterTrace := requireTraceByExternalID(t, q, projectID, nativeTraceID)
+	afterTrace := requireTraceByExternalID(t, s, projectID, nativeTraceID)
 	assert.Equal(t, beforeTrace.ID, afterTrace.ID)
 	assert.Equal(t, derefString(beforeTrace.Name), derefString(afterTrace.Name))
 	assert.Equal(t, derefString(beforeTrace.UserID), derefString(afterTrace.UserID))
 	assert.Equal(t, beforeTrace.SessionID, afterTrace.SessionID)
 
-	afterSession, err := q.GetSession(ctx, beforeSession.ID)
+	afterSession, err := s.GetSessionWithTraceCount(ctx, store.BoundScope(projectID), beforeSession.ID)
 	require.NoError(t, err)
 	assert.Equal(t, nativeSessionID, afterSession.ExternalID)
 	assert.Equal(t, derefString(beforeSession.Name), derefString(afterSession.Name))
 	assert.Equal(t, derefString(beforeSession.UserID), derefString(afterSession.UserID))
 
-	afterSpans := spansByExternalID(t, q, afterTrace)
+	afterSpans := spansByExternalID(t, s, afterTrace)
 	require.Len(t, afterSpans, 1)
 	assert.Equal(t, beforeSpans["native-span-1"].ID, afterSpans["native-span-1"].ID)
 	assert.Equal(t, "llm", afterSpans["native-span-1"].Type)
 
 	// And a fresh native batch on a clean server still ingests identically.
 	replayServer := NewServer(s, ingest.NewService(s, ingest.NewProcessor(s)))
-	replayProjectID := testutil.CreateTestProject(t, ctx, s.Queries())
+	replayProjectID := testutil.CreateProject(t, s).ID
 	replayRec := invokeIngest(t, replayServer, replayProjectID, nativeBody)
 	require.Equal(t, http.StatusOK, replayRec.Code, "body: %s", replayRec.Body.String())
 
-	replayTrace := requireTraceByExternalID(t, q, replayProjectID, nativeTraceID)
-	replaySpans := spansByExternalID(t, q, replayTrace)
+	replayTrace := requireTraceByExternalID(t, s, replayProjectID, nativeTraceID)
+	replaySpans := spansByExternalID(t, s, replayTrace)
 	require.Len(t, replaySpans, 1)
 	assert.Equal(t, "llm", replaySpans["native-span-1"].Type)
 	assert.Equal(t, "native-user", derefString(replayTrace.UserID))
@@ -520,7 +511,7 @@ func TestOTLPTraces_NativeIngestRemainsBackwardCompatible(t *testing.T) {
 
 // Acceptance criterion: malformed input is rejected cleanly, not with a panic or a 500.
 func TestOTLPTraces_MalformedBodyReturnsClientError(t *testing.T) {
-	server, _, _, projectID := newOTLPServer(t)
+	server, _, projectID := newOTLPServer(t)
 
 	cases := map[string][]byte{
 		"not_protobuf": []byte("this is definitely not an OTLP protobuf export"),
@@ -595,37 +586,37 @@ func TestOTLPTraces_TraceSettlesFromItsRootSpanAcrossExports(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			server, _, q, projectID := newOTLPServer(t)
+			server, s, projectID := newOTLPServer(t)
 			traceIDHex, rootIDHex := newTraceIDHex(), newSpanIDHex()
 			start := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
-			export := func(span *tracepb.Span) platform.Trace {
+			export := func(span *tracepb.Span) store.TraceRead {
 				t.Helper()
 				rec := postOTLPExport(t, server, projectID, span)
 				require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
-				return requireTraceByExternalID(t, q, projectID, traceIDHex)
+				return requireTraceByExternalID(t, s, projectID, traceIDHex)
 			}
 
 			trace := export(otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "plan", start, time.Second, 2*time.Second))
 			assert.Equal(t, "running", trace.Status, "a child cannot settle the trace")
 			assert.Equal(t, "plan", derefString(trace.Name), "a child-only export names the trace after its earliest span")
-			require.True(t, trace.StartTime.Valid)
-			assert.WithinDuration(t, start.Add(time.Second), trace.StartTime.Time, time.Microsecond)
-			assert.False(t, trace.EndTime.Valid)
+			require.NotNil(t, trace.StartTime)
+			assert.WithinDuration(t, start.Add(time.Second), *trace.StartTime, time.Microsecond)
+			assert.Nil(t, trace.EndTime)
 
 			root := otlpSpan(t, traceIDHex, rootIDHex, "", "agent", start, 0, 5*time.Second)
 			root.Status = &tracepb.Status{Code: tt.rootStatus}
 			trace = export(root)
 			assert.Equal(t, tt.wantStatus, trace.Status, "the finished root settles the trace")
 			assert.Equal(t, "agent", derefString(trace.Name), "the root name replaces the fallback")
-			assert.WithinDuration(t, start, trace.StartTime.Time, time.Microsecond)
-			require.True(t, trace.EndTime.Valid)
-			assert.WithinDuration(t, start.Add(5*time.Second), trace.EndTime.Time, time.Microsecond)
+			assert.WithinDuration(t, start, *trace.StartTime, time.Microsecond)
+			require.NotNil(t, trace.EndTime)
+			assert.WithinDuration(t, start.Add(5*time.Second), *trace.EndTime, time.Microsecond)
 
 			trace = export(otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "late", start, 3*time.Second, 4*time.Second))
 			assert.Equal(t, tt.wantStatus, trace.Status, "a late child does not reopen the trace")
 			assert.Equal(t, "agent", derefString(trace.Name), "a fallback never replaces a real name")
-			assert.WithinDuration(t, start, trace.StartTime.Time, time.Microsecond)
-			assert.WithinDuration(t, start.Add(5*time.Second), trace.EndTime.Time, time.Microsecond)
+			assert.WithinDuration(t, start, *trace.StartTime, time.Microsecond)
+			assert.WithinDuration(t, start.Add(5*time.Second), *trace.EndTime, time.Microsecond)
 		})
 	}
 }
@@ -634,7 +625,7 @@ func TestOTLPTraces_TraceSettlesFromItsRootSpanAcrossExports(t *testing.T) {
 // used to stay at the first export's values (#309); each export now lands in them
 // before the handler returns.
 func TestOTLPTraces_EachExportLandsInTheTraceTotals(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 	traceIDHex, rootIDHex := newTraceIDHex(), newSpanIDHex()
 	start := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
 
@@ -653,7 +644,7 @@ func TestOTLPTraces_EachExportLandsInTheTraceTotals(t *testing.T) {
 		rec := postOTLPExport(t, server, projectID, export.span)
 		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-		trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
+		trace := requireTraceByExternalID(t, s, projectID, traceIDHex)
 		assert.Equal(t, &export.wantSpans, trace.TotalSpans, "export %d", i)
 		assert.Equal(t, &export.wantErrors, trace.ErrorCount, "export %d", i)
 	}
@@ -662,14 +653,14 @@ func TestOTLPTraces_EachExportLandsInTheTraceTotals(t *testing.T) {
 // The workflow name came first only within one export: a root span exported later, with
 // no workflow attribute, renamed a trace that an earlier export named after its workflow.
 func TestOTLPTraces_RootSpanNameKeepsAnEarlierWorkflowName(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 	traceIDHex, rootIDHex := newTraceIDHex(), newSpanIDHex()
 	start := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
-	export := func(span *tracepb.Span) platform.Trace {
+	export := func(span *tracepb.Span) store.TraceRead {
 		t.Helper()
 		rec := postOTLPExport(t, server, projectID, span)
 		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
-		return requireTraceByExternalID(t, q, projectID, traceIDHex)
+		return requireTraceByExternalID(t, s, projectID, traceIDHex)
 	}
 
 	child := otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "plan", start, time.Second, 2*time.Second)
@@ -683,7 +674,7 @@ func TestOTLPTraces_RootSpanNameKeepsAnEarlierWorkflowName(t *testing.T) {
 
 // A later export whose spans name another session used to move the trace there (#388).
 func TestOTLPTraces_TraceKeepsItsFirstSession(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 	traceIDHex, rootIDHex := newTraceIDHex(), newSpanIDHex()
 	start := time.Now().UTC().Add(-time.Minute)
 	firstSession := "first-" + uuid.NewString()[:8]
@@ -698,13 +689,13 @@ func TestOTLPTraces_TraceKeepsItsFirstSession(t *testing.T) {
 	rec = postOTLPExport(t, server, projectID, child)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	session := requireSessionForTrace(t, q, requireTraceByExternalID(t, q, projectID, traceIDHex))
+	session := requireSessionForTrace(t, s, requireTraceByExternalID(t, s, projectID, traceIDHex))
 	assert.Equal(t, firstSession, session.ExternalID)
 }
 
 // One bad span used to fail the whole export with a 400 the exporter never retries (#385, #387).
 func TestOTLPTraces_PartialSuccessKeepsTheGoodSpans(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 	traceIDHex, rootIDHex, unnamedIDHex := newTraceIDHex(), newSpanIDHex(), newSpanIDHex()
 	start := time.Now().UTC().Add(-time.Minute)
 
@@ -725,14 +716,14 @@ func TestOTLPTraces_PartialSuccessKeepsTheGoodSpans(t *testing.T) {
 	assert.EqualValues(t, 2, resp.GetPartialSuccess().GetRejectedSpans())
 	assert.NotEmpty(t, resp.GetPartialSuccess().GetErrorMessage())
 
-	spans := spansByExternalID(t, q, requireTraceByExternalID(t, q, projectID, traceIDHex))
+	spans := spansByExternalID(t, s, requireTraceByExternalID(t, s, projectID, traceIDHex))
 	assert.Len(t, spans, 2, "the root and the unnamed span are stored")
 	assert.NotEmpty(t, spans[unnamedIDHex].Name, "an empty OTLP span name is an unknown name, not a bad span")
 }
 
 // The OTLP spec says a request with no telemetry SHOULD succeed (#386).
 func TestOTLPTraces_EmptyExportSucceeds(t *testing.T) {
-	server, _, _, projectID := newOTLPServer(t)
+	server, _, projectID := newOTLPServer(t)
 
 	tests := []struct {
 		name        string
@@ -758,7 +749,7 @@ func TestOTLPTraces_EmptyExportSucceeds(t *testing.T) {
 
 // Span events, record_exception's stack trace included, used to be dropped (#384).
 func TestOTLPTraces_SpanEventsAreStoredOnce(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 	traceIDHex, rootIDHex := newTraceIDHex(), newSpanIDHex()
 	start := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
 
@@ -783,8 +774,8 @@ func TestOTLPTraces_SpanEventsAreStoredOnce(t *testing.T) {
 	rec = postOTLPExport(t, server, projectID, root, otlpSpan(t, traceIDHex, newSpanIDHex(), rootIDHex, "child", start, 0, time.Second))
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
-	events, err := q.ListSpanEventsByTrace(context.Background(), platform.ListSpanEventsByTraceParams{TraceID: trace.ID})
+	trace := requireTraceByExternalID(t, s, projectID, traceIDHex)
+	events, err := s.ListSpanEventsByTrace(context.Background(), store.BoundScope(projectID), trace.ID)
 	require.NoError(t, err)
 	require.Len(t, events, 2)
 
@@ -796,8 +787,8 @@ func TestOTLPTraces_SpanEventsAreStoredOnce(t *testing.T) {
 	assert.Equal(t, "exception", exception.EventType)
 	assert.Equal(t, "error", exception.Level)
 	assert.Equal(t, "ValueError: bad input", derefString(exception.Message))
-	require.True(t, exception.EventTs.Valid)
-	assert.WithinDuration(t, start.Add(2*time.Second), exception.EventTs.Time, time.Microsecond)
+	require.NotNil(t, exception.EventTs)
+	assert.WithinDuration(t, start.Add(2*time.Second), *exception.EventTs, time.Microsecond)
 	assert.Equal(t, "Traceback (most recent call last):\n  ValueError: bad input",
 		jsonObject(t, exception.Payload)["exception.stacktrace"])
 }
@@ -807,7 +798,7 @@ func TestOTLPTraces_SpanEventsAreStoredOnce(t *testing.T) {
 // ingest fills, payload truncation included, and the tokens reach the trace totals
 // through the rollup in the ingest transaction.
 func TestOTLPTraces_GenAISpansShowModelTokensAndPayloads(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 
 	traceIDHex := newTraceIDHex()
 	agentID, chatID, largeID := newSpanIDHex(), newSpanIDHex(), newSpanIDHex()
@@ -865,7 +856,7 @@ func TestOTLPTraces_GenAISpansShowModelTokensAndPayloads(t *testing.T) {
 	rec := invokeOTLPTraces(t, server, projectID, body)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
+	trace := requireTraceByExternalID(t, s, projectID, traceIDHex)
 	spans := map[string]Span{}
 	for _, span := range decodeJSONBody[SpanList](t, invokeListSpansByTrace(t, server, projectID, trace.ID)).Spans {
 		spans[span.SpanId] = span

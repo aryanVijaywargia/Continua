@@ -120,7 +120,7 @@ func TestGetEngineHealth_WorkerLivenessFromLeases(t *testing.T) {
 func TestGetEngineHealth_ScopedToProject(t *testing.T) {
 	ctx, pool, handler, projectName, projectAID := setupEngineHealthTest(t)
 	platformStore := pg.New(pool)
-	projectBID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
+	projectBID := testutil.CreateProject(t, platformStore).ID
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
 	projectAInstance := seedHealthInstance(ctx, t, pool, projectAID, "scoped-a")

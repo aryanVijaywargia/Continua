@@ -19,10 +19,9 @@ import (
 
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store/pg"
+	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -87,15 +86,12 @@ type otlpExportFixture struct {
 	Spans             []otlpSpanFixture
 }
 
-func newOTLPServer(t *testing.T) (*Server, *pg.Store, *platform.Queries, uuid.UUID) {
+func newOTLPServer(t *testing.T) (*Server, store.Store, uuid.UUID) {
 	t.Helper()
 
-	pool := testutil.TestDB(t)
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, ingest.NewService(s, ingest.NewProcessor(s)))
-	projectID := testutil.CreateTestProject(t, context.Background(), s.Queries())
-
-	return server, s, s.Queries(), projectID
+	return server, s, testutil.CreateProject(t, s).ID
 }
 
 // invokeOTLPTraces posts a raw OTLP/HTTP protobuf body at the handler, matching the
@@ -229,37 +225,40 @@ func anyValue(t *testing.T, value any) *commonpb.AnyValue {
 // Persistence assertions
 // ---------------------------------------------------------------------------
 
-func requireTraceByExternalID(t *testing.T, q *platform.Queries, projectID uuid.UUID, traceIDHex string) platform.Trace {
+func requireTraceByExternalID(t *testing.T, s store.Store, projectID uuid.UUID, traceIDHex string) store.TraceRead {
 	t.Helper()
 
-	trace, err := q.GetTraceByExternalID(context.Background(), platform.GetTraceByExternalIDParams{
-		ProjectID: projectID,
-		TraceID:   traceIDHex,
-	})
-	require.NoError(t, err, "OTLP trace %s should be persisted", traceIDHex)
-	return trace
+	return testutil.TraceByExternalID(t, s, projectID, traceIDHex)
 }
 
-func requireSessionForTrace(t *testing.T, q *platform.Queries, trace platform.Trace) platform.Session {
+func requireSessionForTrace(t *testing.T, s store.Store, trace store.TraceRead) store.Session {
 	t.Helper()
 
-	require.True(t, trace.SessionID.Valid, "trace should be linked to a materialized session")
-	session, err := q.GetSession(context.Background(), uuid.UUID(trace.SessionID.Bytes))
+	require.NotNil(t, trace.SessionID, "trace should be linked to a materialized session")
+	session, err := s.GetSessionWithTraceCount(context.Background(), store.BoundScope(trace.ProjectID), *trace.SessionID)
 	require.NoError(t, err)
-	return session
+	return session.Session
 }
 
-func spansByExternalID(t *testing.T, q *platform.Queries, trace platform.Trace) map[string]platform.Span {
+// storedSpan is a span as the store reads it: its summary and its metadata.
+type storedSpan struct {
+	store.SpanSummary
+	Metadata json.RawMessage
+}
+
+func spansByExternalID(t *testing.T, s store.Store, trace store.TraceRead) map[string]storedSpan {
 	t.Helper()
 
-	spans, err := q.ListSpansByTrace(context.Background(), platform.ListSpansByTraceParams{
-		TraceID: trace.ID,
-	})
+	ctx := context.Background()
+	scope := store.BoundScope(trace.ProjectID)
+	spans, err := s.ListSpanSummariesByTrace(ctx, scope, trace.ID)
 	require.NoError(t, err)
 
-	out := make(map[string]platform.Span, len(spans))
-	for _, span := range spans {
-		out[span.SpanID] = span
+	out := make(map[string]storedSpan, len(spans))
+	for i := range spans {
+		payload, err := s.GetSpanPayload(ctx, scope, trace.ID, spans[i].ID)
+		require.NoError(t, err)
+		out[spans[i].SpanID] = storedSpan{SpanSummary: spans[i], Metadata: payload.Metadata}
 	}
 	return out
 }
@@ -291,7 +290,7 @@ func nestedObject(t *testing.T, parent map[string]any, keys ...string) map[strin
 }
 
 // spanOTelAttributes returns the verbatim OTLP span attributes retained on a persisted span.
-func spanOTelAttributes(t *testing.T, span platform.Span) map[string]any {
+func spanOTelAttributes(t *testing.T, span storedSpan) map[string]any {
 	t.Helper()
 
 	return nestedObject(t, jsonObject(t, span.Metadata), spanMetaOTelKey, spanMetaAttributesKey)

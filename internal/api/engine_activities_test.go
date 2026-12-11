@@ -42,7 +42,7 @@ type createRemoteActivityTestTaskParams struct {
 
 func TestRemoteActivityClaimHeartbeatAndScoping(t *testing.T) {
 	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
-	otherProjectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
+	otherProjectID := testutil.CreateProject(t, platformStore).ID
 	now := time.Now().UTC()
 
 	local := createRemoteActivityTestTask(t, ctx, platformStore, engineQueries, createRemoteActivityTestTaskParams{
@@ -440,7 +440,7 @@ func TestRemoteActivityCompleteAndDuplicateConflict(t *testing.T) {
 	})
 	require.Equal(t, http.StatusConflict, failCompletedRec.Code)
 
-	otherProjectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
+	otherProjectID := testutil.CreateProject(t, platformStore).ID
 	crossProjectRec := invokeCompleteRemoteActivityTask(t, server, otherProjectID, fixture.Task.ID, EngineRemoteActivityCompleteRequest{
 		WorkerId: "worker-a",
 		Attempt:  1,
@@ -635,7 +635,7 @@ func TestRemoteActivityFailRetryAndNonRetryable(t *testing.T) {
 	})
 	require.Equal(t, http.StatusBadRequest, invalidCodeRec.Code)
 
-	otherProjectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
+	otherProjectID := testutil.CreateProject(t, platformStore).ID
 	crossProjectFailRec := invokeFailRemoteActivityTask(t, server, otherProjectID, nonRetryableFixture.Task.ID, EngineRemoteActivityFailRequest{
 		WorkerId:     "worker-c",
 		Attempt:      1,

@@ -1,8 +1,10 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -165,6 +167,9 @@ func TestListSessionsFiltered_SearchWildcardsMatchLiterally(t *testing.T) {
 	}
 }
 
+// Both stores give every row of one transaction the same created_at, so sessions
+// written together tie on trace_count and created_at. The pages then follow the s.id
+// tie-break: they neither overlap nor skip a session.
 func TestListSessionsFiltered_ProjectScopingAndStablePagination(t *testing.T) {
 	s := testutil.NewStore(t)
 	ctx := context.Background()
@@ -172,45 +177,56 @@ func TestListSessionsFiltered_ProjectScopingAndStablePagination(t *testing.T) {
 	projectAID := testutil.CreateProject(t, s).ID
 	projectBID := testutil.CreateProject(t, s).ID
 
-	projectASessionIDs := make([]uuid.UUID, 0, 5)
-	for i := 0; i < 5; i++ {
-		session := createSession(t, s, projectAID, fmt.Sprintf("stable-%d", i), fmt.Sprintf("Stable %d", i), "user-a")
-		projectASessionIDs = append(projectASessionIDs, session.ID)
-		createSessionTraces(t, s, projectAID, session.ID, 1)
+	sessions := make([]store.Session, 5)
+	require.NoError(t, s.WithTx(ctx, func(tx store.Tx) error {
+		for i := range sessions {
+			var err error
+			sessions[i], err = tx.UpsertSessionContext(ctx, projectAID, fmt.Sprintf("stable-%d", i), store.SessionContextParams{})
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	idsAsc := make([]uuid.UUID, len(sessions))
+	for i := range sessions {
+		require.Equal(t, sessions[0].CreatedAt, sessions[i].CreatedAt, "the sessions must tie on created_at")
+		createSessionTraces(t, s, projectAID, sessions[i].ID, 1)
+		idsAsc[i] = sessions[i].ID
 	}
+	slices.SortFunc(idsAsc, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	idsDesc := slices.Clone(idsAsc)
+	slices.Reverse(idsDesc)
 
 	otherProjectSession := createSession(t, s, projectBID, "other-project", "Other", "user-b")
 	createSessionTraces(t, s, projectBID, otherProjectSession.ID, 3)
 
-	pageOne, err := s.ListSessionsFiltered(ctx, store.SessionFilter{
-		Scope:   store.BoundScope(projectAID),
-		SortBy:  store.SessionSortByTraceCount,
-		SortDir: store.SortDirectionDesc,
-		Limit:   2,
-		Offset:  0,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, int64(5), pageOne.Total)
-	require.Len(t, pageOne.Sessions, 2)
-
-	pageTwo, err := s.ListSessionsFiltered(ctx, store.SessionFilter{
-		Scope:   store.BoundScope(projectAID),
-		SortBy:  store.SessionSortByTraceCount,
-		SortDir: store.SortDirectionDesc,
-		Limit:   2,
-		Offset:  2,
-	})
-	require.NoError(t, err)
-	require.Len(t, pageTwo.Sessions, 2)
-
-	pageOneIDs := sessionIDs(pageOne.Sessions)
-	pageTwoIDs := sessionIDs(pageTwo.Sessions)
-	for _, pageTwoID := range pageTwoIDs {
-		assert.NotContains(t, pageOneIDs, pageTwoID)
-	}
-	for _, id := range append(pageOneIDs, pageTwoIDs...) {
-		assert.Contains(t, projectASessionIDs, id)
-		assert.NotEqual(t, otherProjectSession.ID, id)
+	for _, tt := range []struct {
+		name    string
+		sortBy  store.SessionSortBy
+		sortDir store.SortDirection
+		want    []uuid.UUID
+	}{
+		{name: "trace count", sortBy: store.SessionSortByTraceCount, sortDir: store.SortDirectionDesc, want: idsDesc},
+		{name: "created at descending", sortBy: store.SessionSortByCreatedAt, sortDir: store.SortDirectionDesc, want: idsDesc},
+		{name: "created at ascending", sortBy: store.SessionSortByCreatedAt, sortDir: store.SortDirectionAsc, want: idsAsc},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []uuid.UUID
+			for offset := int32(0); offset < 6; offset += 2 {
+				page, err := s.ListSessionsFiltered(ctx, store.SessionFilter{
+					Scope:   store.BoundScope(projectAID),
+					SortBy:  tt.sortBy,
+					SortDir: tt.sortDir,
+					Limit:   2,
+					Offset:  offset,
+				})
+				require.NoError(t, err)
+				assert.Equal(t, int64(5), page.Total)
+				got = append(got, sessionIDs(page.Sessions)...)
+			}
+			assert.Equal(t, tt.want, got)
+		})
 	}
 }
 

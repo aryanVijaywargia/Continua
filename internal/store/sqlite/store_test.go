@@ -221,3 +221,46 @@ func TestRollupCostDoesNotGrowWithTheTrace(t *testing.T) {
 func t0Time() time.Time {
 	return time.UnixMicro(t0).UTC()
 }
+
+// Tx.UpsertSpan stores the columns that no store read returns, and a later record with
+// the default level keeps the stored level. The test reads the file with SQL; the
+// Postgres twin in internal/store/pg reads them through sqlc.
+func TestUpsertSpan_StoresTheColumnsNoReadReturns(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	s := openStore(t, path)
+	projectID := testutil.CreateProject(t, s).ID
+	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{ProjectID: projectID, TraceID: "trace-span-columns"}).ID
+	start := time.Date(2026, 3, 12, 9, 0, 0, 0, time.UTC)
+
+	testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
+		ProjectID:   projectID,
+		TraceID:     trace,
+		SpanID:      "span-1",
+		Name:        "charge",
+		Type:        "llm",
+		Status:      "completed",
+		Level:       "error",
+		StartTime:   start,
+		TotalTokens: testutil.Int64Ptr(30),
+		Sequence:    testutil.Int32Ptr(3),
+		Depth:       testutil.Int32Ptr(1),
+	})
+	testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
+		ProjectID: projectID, TraceID: trace, SpanID: "span-1", Name: "charge",
+		Type: "default", Status: "running", Level: "default", StartTime: start,
+	})
+
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.Close()) }()
+	var level string
+	var totalTokens, sequence, depth *int64
+	require.NoError(t, db.QueryRowContext(ctx,
+		"SELECT level, total_tokens, sequence, depth FROM spans WHERE trace_id = ? AND span_id = 'span-1'", trace,
+	).Scan(&level, &totalTokens, &sequence, &depth))
+	assert.Equal(t, "error", level)
+	assert.Equal(t, testutil.Int64Ptr(30), totalTokens)
+	assert.Equal(t, testutil.Int64Ptr(3), sequence)
+	assert.Equal(t, testutil.Int64Ptr(1), depth)
+}

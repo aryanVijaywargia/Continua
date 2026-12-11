@@ -49,7 +49,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - `internal/api`: OpenAPI-backed handlers, auth middleware, mappers, router, timeline helpers.
 - `internal/ingest`: ingest request DTOs, validation, synchronous orchestration, shared write path.
 - `internal/maintenance`: the engine retention timer, once at start and then every 24 h; it starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
-- `internal/store`: the data-access boundary. It defines the `store.Store` and `store.Tx` interfaces and the domain structs in `internal/store/domain.go`. `internal/store/pg` implements them on Postgres and `internal/store/sqlite` on one SQLite file (#451, not wired yet): their methods run sqlc queries (plus custom trace and session search SQL) and return those domain structs. The `internal/store` and `internal/ingest` tests run on the store that `testutil.NewStore` returns: a temp-file SQLite store by default, the Postgres store at `TEST_DATABASE_URL` with `CONTINUA_TEST_STORE=postgres`. CI runs them on both (#452).
+- `internal/store`: the data-access boundary. It defines the `store.Store` and `store.Tx` interfaces and the domain structs in `internal/store/domain.go`. `internal/store/pg` implements them on Postgres and `internal/store/sqlite` on one SQLite file (#451, not wired yet): their methods run sqlc queries (plus custom trace and session search SQL) and return those domain structs. The `internal/store`, `internal/ingest` and `internal/api` tests run on the store that `testutil.NewStore` returns: a temp-file SQLite store by default, the Postgres store at `TEST_DATABASE_URL` with `CONTINUA_TEST_STORE=postgres`. CI runs them on both (#452).
 - `db/platform`: Postgres migrations and SQLC query inputs.
 - `contracts`: OpenAPI and generated client/server types.
 - `web`: Vite React debugger UI.
@@ -116,7 +116,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 
 ## Testing Expectations
 - Add tests for new behavior.
-- Go tests live next to code. Tests that need Postgres get a pool from `testutil.TestDB`, which reads `TEST_DATABASE_URL` and skips the test when it is not set. The store and ingest suites use `testutil.NewStore` (SQLite by default, Postgres with `CONTINUA_TEST_STORE=postgres`), so `go test ./internal/...` passes with no database.
+- Go tests live next to code. Tests that need Postgres get a pool from `testutil.TestDB`, which reads `TEST_DATABASE_URL` and skips the test when it is not set. The store, ingest and API suites use `testutil.NewStore` (SQLite by default, Postgres with `CONTINUA_TEST_STORE=postgres`), so `go test ./internal/...` passes with no database. `make test-go-postgres` runs the Go tests on Postgres, the engine API tests included.
 - Useful targeted suites:
   - `go test ./internal/api/...`
   - `go test ./internal/ingest/...`

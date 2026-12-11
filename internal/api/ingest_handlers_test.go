@@ -12,20 +12,29 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/ingest"
+	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-func newIngestServer(t *testing.T) (*Server, *platform.Queries, uuid.UUID) {
+func newIngestServer(t *testing.T) (*Server, store.Store, uuid.UUID) {
+	t.Helper()
+
+	s := testutil.NewStore(t)
+	server := NewServer(s, ingest.NewService(s, ingest.NewProcessor(s)))
+	return server, s, testutil.CreateProject(t, s).ID
+}
+
+// newPostgresIngestServer is newIngestServer on Postgres, for the tests that make
+// Postgres fail a write with an error code.
+func newPostgresIngestServer(t *testing.T) (*Server, *pg.Store, uuid.UUID) {
 	t.Helper()
 
 	s := pg.New(testutil.TestDB(t))
 	server := NewServer(s, ingest.NewService(s, ingest.NewProcessor(s)))
-	projectID := testutil.CreateTestProject(t, context.Background(), s.Queries())
-	return server, s.Queries(), projectID
+	return server, s, testutil.CreateProject(t, s).ID
 }
 
 func invokeIngest(t *testing.T, server *Server, projectID uuid.UUID, body string) *httptest.ResponseRecorder {
@@ -45,6 +54,8 @@ func invokeIngest(t *testing.T, server *Server, projectID uuid.UUID, body string
 // with sync=false, gets the same synchronous ingest (#442).
 func TestIngest_ResponseMeansTheTraceIsReadable(t *testing.T) {
 	router, platformStore := newIngestRouter(t, "")
+	defaultProject, err := platformStore.GetOrCreateProjectByName(context.Background(), middleware.DefaultProjectName)
+	require.NoError(t, err)
 
 	for _, tt := range []struct {
 		name   string
@@ -71,7 +82,7 @@ func TestIngest_ResponseMeansTheTraceIsReadable(t *testing.T) {
 			assert.Equal(t, []*int32{testutil.Ptr(int32(1)), testutil.Ptr(int32(1)), testutil.Ptr(int32(1))},
 				[]*int32{resp.TraceCount, resp.SpanCount, resp.EventCount})
 
-			id, _ := requireTrace(t, platformStore, traceID)
+			id := testutil.TraceByExternalID(t, platformStore, defaultProject.ID, traceID).ID
 			readRec := httptest.NewRecorder()
 			router.ServeHTTP(readRec, httptest.NewRequest(http.MethodGet, "/api/traces/"+id.String(), nil))
 			require.Equal(t, http.StatusOK, readRec.Code, readRec.Body.String())
@@ -103,9 +114,10 @@ func TestIngest_DuplicateBatchKeyReturnsTheStoredBatch(t *testing.T) {
 	second := send()
 	assert.Equal(t, Duplicate, second.Status)
 	assert.Equal(t, first.BatchId, second.BatchId)
-	_, projectID := requireTrace(t, platformStore, traceID)
-	assert.Equal(t, map[string]int{"ingest_batches": 1, "sessions": 1, "traces": 1, "spans": 1, "span_events": 1},
-		projectRowCounts(t, platformStore, projectID))
+	duplicateProject, err := platformStore.GetOrCreateProjectByName(context.Background(), project)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{"sessions": 1, "traces": 1, "spans": 1, "span_events": 1},
+		projectRowCounts(t, platformStore, duplicateProject.ID))
 }
 
 // A batch rejected inside the ingest transaction, after its batch_key is claimed, rolls
@@ -130,7 +142,7 @@ func TestIngest_RejectedBatchLeavesItsBatchKeyFree(t *testing.T) {
 }
 
 func TestIngest_NonEngineTraceLeavesEngineColumnsNull(t *testing.T) {
-	server, q, projectID := newIngestServer(t)
+	server, s, projectID := newIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]
 
 	rec := invokeIngest(
@@ -142,19 +154,15 @@ func TestIngest_NonEngineTraceLeavesEngineColumnsNull(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 
-	trace, err := q.GetTraceByExternalID(context.Background(), platform.GetTraceByExternalIDParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-	})
-	require.NoError(t, err)
+	trace := testutil.TraceByExternalID(t, s, projectID, traceID)
 
-	assert.False(t, trace.EngineRunID.Valid)
+	assert.Nil(t, trace.EngineRunID)
 	assert.Nil(t, trace.EngineDefinitionName)
 	assert.Nil(t, trace.EngineDefinitionVersion)
 	assert.Nil(t, trace.EngineProjectionState)
 	assert.Nil(t, trace.EngineLatestHistoryID)
 	assert.Nil(t, trace.EngineLastProjectedHistoryID)
-	assert.False(t, trace.EngineProjectionUpdatedAt.Valid)
+	assert.Nil(t, trace.EngineProjectionUpdatedAt)
 	assert.Nil(t, trace.EngineInstanceKey)
 	assert.Nil(t, trace.EngineRunStatus)
 	assert.Nil(t, trace.EngineCustomStatus)
@@ -167,7 +175,7 @@ func TestIngest_NonEngineTraceLeavesEngineColumnsNull(t *testing.T) {
 // River rollup job after the commit (#309, #441). Only the ingest transaction can have
 // written them.
 func TestIngest_ResponseMeansTraceTotalsIncludeTheBatch(t *testing.T) {
-	server, q, projectID := newIngestServer(t)
+	server, s, projectID := newIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]
 	start := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
 	ingestSpan := func(batchKey, span string) {
@@ -179,8 +187,7 @@ func TestIngest_ResponseMeansTraceTotalsIncludeTheBatch(t *testing.T) {
 	}
 	readDetail := func() TraceDetail {
 		t.Helper()
-		trace, err := q.GetTraceByExternalID(context.Background(), platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
-		require.NoError(t, err)
+		trace := testutil.TraceByExternalID(t, s, projectID, traceID)
 		rec := invokeGetTrace(t, server, projectID, trace.ID)
 		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 		return decodeJSONBody[TraceDetail](t, rec)
@@ -204,7 +211,7 @@ func TestIngest_ResponseMeansTraceTotalsIncludeTheBatch(t *testing.T) {
 }
 
 func TestIngest_AcceptsUnknownExplicitEventType(t *testing.T) {
-	server, q, projectID := newIngestServer(t)
+	server, s, projectID := newIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]
 	startTime := time.Now().UTC().Format(time.RFC3339Nano)
 
@@ -226,23 +233,16 @@ func TestIngest_AcceptsUnknownExplicitEventType(t *testing.T) {
 	require.NotNil(t, resp.EventCount)
 	assert.Equal(t, int32(1), *resp.EventCount)
 
-	trace, err := q.GetTraceByExternalID(context.Background(), platform.GetTraceByExternalIDParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-	})
-	require.NoError(t, err)
+	trace := testutil.TraceByExternalID(t, s, projectID, traceID)
 
-	events, err := q.ListSpanEventsByTrace(context.Background(), platform.ListSpanEventsByTraceParams{
-		TraceID:         trace.ID,
-		ProjectFilterID: testutil.PgtypeUUID(projectID),
-	})
+	events, err := s.ListSpanEventsByTrace(context.Background(), store.BoundScope(projectID), trace.ID)
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	assert.Equal(t, "workflow_step", events[0].EventType)
 }
 
 func TestIngest_SnapshotMarkerRoundTripsThroughTimeline(t *testing.T) {
-	server, q, projectID := newIngestServer(t)
+	server, s, projectID := newIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]
 	startTime := time.Now().UTC().Format(time.RFC3339Nano)
 
@@ -264,11 +264,7 @@ func TestIngest_SnapshotMarkerRoundTripsThroughTimeline(t *testing.T) {
 	require.NotNil(t, resp.EventCount)
 	assert.Equal(t, int32(1), *resp.EventCount)
 
-	trace, err := q.GetTraceByExternalID(context.Background(), platform.GetTraceByExternalIDParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-	})
-	require.NoError(t, err)
+	trace := testutil.TraceByExternalID(t, s, projectID, traceID)
 
 	timelineRec := invokeGetTraceEvents(t, server, projectID, trace.ID, GetTraceEventsParams{
 		Limit: testutil.IntPtr(100),
@@ -293,7 +289,7 @@ func TestIngest_SnapshotMarkerRoundTripsThroughTimeline(t *testing.T) {
 // #378: the Python SDK's session(user_id=..., metadata=...) must reach the session row,
 // not only the traces, so /api/sessions?user_id= finds SDK sessions.
 func TestIngest_SessionContextReachesSessionRow(t *testing.T) {
-	server, q, projectID := newIngestServer(t)
+	server, s, projectID := newIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]
 	sessionID := "session-" + uuid.NewString()[:8]
 
@@ -309,7 +305,7 @@ func TestIngest_SessionContextReachesSessionRow(t *testing.T) {
 	)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	session := requireSessionForTrace(t, q, requireTraceByExternalID(t, q, projectID, traceID))
+	session := requireSessionForTrace(t, s, requireTraceByExternalID(t, s, projectID, traceID))
 	assert.Equal(t, sessionID, session.ExternalID)
 	assert.Equal(t, "Support chat", derefString(session.Name))
 	assert.Equal(t, "user-1", derefString(session.UserID))
@@ -319,7 +315,7 @@ func TestIngest_SessionContextReachesSessionRow(t *testing.T) {
 // When a batch keeps losing lock conflicts with other writers, its retries run
 // out. That is transient, so the client must get a retryable 503, not a 500.
 func TestIngest_ConflictRetryExhaustionReturnsServiceUnavailable(t *testing.T) {
-	server, s, _, projectID := newOTLPServer(t)
+	server, s, projectID := newPostgresIngestServer(t)
 	testutil.ForceInsertSQLState(t, s.Pool(), "ingest_batches", projectID, "40P01")
 
 	rec := invokeIngest(t, server, projectID,

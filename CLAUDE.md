@@ -207,7 +207,7 @@ cd sdks/python && uv run pytest
 ```
 
 Notes:
-- Many backend tests use a real Postgres database through `internal/testutil`, even without the `integration` build tag. They skip unless `TEST_DATABASE_URL` is set. The store and ingest suites run on SQLite by default and on Postgres with `CONTINUA_TEST_STORE=postgres`.
+- Many backend tests use a real Postgres database through `internal/testutil`, even without the `integration` build tag. They skip unless `TEST_DATABASE_URL` is set. The store, ingest and API suites run on SQLite by default and on Postgres with `CONTINUA_TEST_STORE=postgres` (`make test-go-postgres`).
 - Do not assume a package has clean unit-test isolation; read the tests first.
 
 ## Review And Safety
