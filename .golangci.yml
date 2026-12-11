@@ -18,9 +18,9 @@ linters:
         # Platform code reaches the database only through the store.Store interface in
         # internal/store, which speaks in domain types (#448, #449). Outside the engine
         # exception below, only cmd/continua's wiring, the test helpers in
-        # internal/testutil and the Postgres implementation in internal/store/pg know
-        # the Postgres types, so a SQLite store can sit behind the same interface. Tests
-        # seed rows through internal/store/pg, sqlc and pgtype, so the rule skips them.
+        # internal/testutil and the two implementations, internal/store/pg and
+        # internal/store/sqlite (#451), know a database's types. Tests seed rows through
+        # internal/store/pg, sqlc and pgtype, so the rule skips them.
         store-boundary:
           list-mode: lax
           files:
@@ -44,10 +44,15 @@ linters:
           deny:
             - pkg: github.com/jackc/pgx
               desc: use the store.Store interface and the domain types of internal/store
+            # A prefix: it also denies db/gen/go/platformsqlite.
             - pkg: github.com/continua-ai/continua/db/gen/go/platform
               desc: use the store.Store interface and the domain types of internal/store
             - pkg: github.com/continua-ai/continua/internal/store/pg
               desc: use the store.Store interface; only cmd/continua wires the Postgres store
+            - pkg: modernc.org/sqlite
+              desc: use the store.Store interface and the domain types of internal/store
+            - pkg: github.com/continua-ai/continua/internal/store/sqlite
+              desc: use the store.Store interface; only cmd/continua will wire the SQLite store (#453)
     gocritic:
       enabled-tags:
         - diagnostic

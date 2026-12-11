@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"maps"
 	"time"
 
 	"github.com/google/uuid"
@@ -265,6 +266,19 @@ type SessionContextParams struct {
 	UserID   *string
 	UserName *string
 	Metadata map[string]any
+}
+
+// MetadataJSON encodes the session metadata that p carries: Metadata, with UserName
+// under "user_name". It is always a JSON object.
+func (p SessionContextParams) MetadataJSON() ([]byte, error) {
+	metadata := maps.Clone(p.Metadata)
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	if p.UserName != nil {
+		metadata["user_name"] = *p.UserName
+	}
+	return json.Marshal(metadata)
 }
 
 // BatchClaim is the ingest batch that holds a batch key. Inserted is false when an

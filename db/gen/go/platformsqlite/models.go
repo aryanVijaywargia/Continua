@@ -109,6 +109,8 @@ type Trace struct {
 	TotalTokensIn                int64
 	TotalTokensOut               int64
 	ErrorCount                   *int64
+	SpanCostSum                  float64
+	FailedSpans                  int64
 	EngineRunID                  *uuid.UUID
 	EngineParentRunID            *uuid.UUID
 	EngineRootRunID              *uuid.UUID

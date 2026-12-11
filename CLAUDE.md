@@ -43,7 +43,7 @@ Use the checked-in code, contracts, and migrations as the authoritative current-
 - `internal/api`: auth middleware, handlers, mappers, timeline pagination
 - `internal/ingest`: synchronous ingest orchestration and shared write path
 - `internal/maintenance`: the engine retention timer (at start, then every 24 h), only when engine retention is configured
-- `internal/store`: the `store.Store` interface and the domain structs (`domain.go`) it returns, plus session comparison and narrative; `internal/store/pg` implements it on Postgres, trace and session search included
+- `internal/store`: the `store.Store` interface and the domain structs (`domain.go`) it returns, plus session comparison and narrative; `internal/store/pg` implements it on Postgres, trace and session search included; `internal/store/sqlite` implements it on one SQLite file (#451, not wired yet)
 - `web/src`: traces list, sessions list/detail, trace detail, payload inspector, failure-first UI
 - `sdks/python`: real SDK with batching, retries, trace/span/session helpers
 - `engine/`: durable execution runtime (preview) — workflow/activity workers, event-sourced history, replay, projector; `continua-engine` CLI (`serve`, `start`, `signal`, `cancel`, `inspect`)
@@ -77,7 +77,7 @@ There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal
 - `internal/ingest/service.go` owns the batch claim and the transaction retry; ingest is synchronous only.
 - `internal/ingest/processor.go` owns shared validation and DB writes, trace totals included.
 - `internal/maintenance` owns the one background goroutine: engine retention, at start and then every 24 h. It starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set. There is no job queue.
-- `internal/store` defines the `store.Store` interface (with `WithTx` for a write transaction and `TryLock` for a cross-process lock) and the domain structs in `domain.go`. `internal/store/pg` implements it: it runs sqlc queries and converts their rows, and its `search.go` and `session_search.go` build dynamic SQL for the list filters. Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp` and `internal/store` must not import pgx, the sqlc package or `internal/store/pg`: the depguard rule `store-boundary` in `.golangci.yml` checks it. Tests and the engine control plane are excepted: `internal/enginecontrol` and the five `internal/api/engine_*.go` files listed in the rule use the concrete `*pg.Store` until the engine moves to its own store in Phase 3 (#475).
+- `internal/store` defines the `store.Store` interface (with `WithTx` for a write transaction and `TryLock` for a cross-process lock) and the domain structs in `domain.go`. `internal/store/pg` implements it: it runs sqlc queries and converts their rows, and its `search.go` and `session_search.go` build dynamic SQL for the list filters. `internal/store/sqlite` is the SQLite implementation; its package comment lists how it differs from Postgres. Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp` and `internal/store` must not import pgx, modernc.org/sqlite, the sqlc packages, `internal/store/pg` or `internal/store/sqlite`: the depguard rule `store-boundary` in `.golangci.yml` checks it. Tests and the engine control plane are excepted: `internal/enginecontrol` and the five `internal/api/engine_*.go` files listed in the rule use the concrete `*pg.Store` until the engine moves to its own store in Phase 3 (#475).
 
 ### Frontend structure
 - `web/src/pages/TracesPage.tsx`: URL-driven trace filters and pagination
@@ -149,7 +149,7 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 - Postgres is the only runtime DB until Phase 2, which moves the platform to SQLite (#475).
 - Existing migrations are immutable.
 - Create new migrations with `make migrate-create name=<description>`.
-- The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Migrate` (nothing runs it yet; #451 adds the SQLite store). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
+- The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Open`. `internal/store/sqlite` implements `store.Store` on it (#451); nothing wires it into the server yet (#453). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
 
 ## Workflow Patterns
 
@@ -165,7 +165,7 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 1. Edit or add SQL under `db/platform/queries/`
 2. Add migration if schema changes
 3. Run `make generate`
-4. Add the method to the `store.Store` interface in `internal/store` and implement it in `internal/store/pg`
+4. Add the method to the `store.Store` interface in `internal/store` and implement it in `internal/store/pg` and `internal/store/sqlite`
 5. Update handlers/services
 6. Add DB-backed tests
 

@@ -49,7 +49,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - `internal/api`: OpenAPI-backed handlers, auth middleware, mappers, router, timeline helpers.
 - `internal/ingest`: ingest request DTOs, validation, synchronous orchestration, shared write path.
 - `internal/maintenance`: the engine retention timer, once at start and then every 24 h; it starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
-- `internal/store`: the data-access boundary. It defines the `store.Store` and `store.Tx` interfaces and the domain structs in `internal/store/domain.go`. `internal/store/pg` implements them on Postgres: its methods run sqlc queries (plus custom trace and session search SQL) and return those domain structs.
+- `internal/store`: the data-access boundary. It defines the `store.Store` and `store.Tx` interfaces and the domain structs in `internal/store/domain.go`. `internal/store/pg` implements them on Postgres and `internal/store/sqlite` on one SQLite file (#451, not wired yet): their methods run sqlc queries (plus custom trace and session search SQL) and return those domain structs. The tests in `internal/store` run on both stores through `testutil.EachStore`.
 - `db/platform`: Postgres migrations and SQLC query inputs.
 - `contracts`: OpenAPI and generated client/server types.
 - `web`: Vite React debugger UI.
@@ -67,7 +67,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - Keep shared ingest validation and DB write-path logic in `internal/ingest/processor.go`.
 - Keep background concerns in `internal/maintenance/`, not in handlers.
 - Keep store methods thin: run a sqlc query and convert its row to a domain struct. Use handwritten SQL only where dynamic filtering genuinely requires it, as in `internal/store/pg/search.go`.
-- Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp` and `internal/store` must not import pgx (`pgtype`, `pgconn` included), the sqlc package `db/gen/go/platform` or `internal/store/pg`; it uses the `store.Store` interface. The depguard rule `store-boundary` in `.golangci.yml` fails `make lint` if it does. Tests may use them to seed rows. Only `cmd/continua` wires the Postgres store. The engine control plane is excepted until the engine moves to its own store in Phase 3 (#475): `internal/enginecontrol` and five engine handler files (`engine_activities.go`, `engine_control.go`, `engine_control_helpers.go`, `engine_health.go`, `engine_mapper.go`) use the concrete `*pg.Store`.
+- Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp` and `internal/store` must not import pgx (`pgtype`, `pgconn` included), modernc.org/sqlite, the sqlc packages `db/gen/go/platform` and `db/gen/go/platformsqlite`, `internal/store/pg` or `internal/store/sqlite`; it uses the `store.Store` interface. The depguard rule `store-boundary` in `.golangci.yml` fails `make lint` if it does. Tests may use them to seed rows. Only `cmd/continua` wires the Postgres store. The engine control plane is excepted until the engine moves to its own store in Phase 3 (#475): `internal/enginecontrol` and five engine handler files (`engine_activities.go`, `engine_control.go`, `engine_control_helpers.go`, `engine_health.go`, `engine_mapper.go`) use the concrete `*pg.Store`.
 - Never leak store types directly to API responses. Always map through `internal/api/mapper.go`.
 - Project scoping is resolved by `internal/api/middleware/project.go`; handlers should pull `project_id` from request context, not from request bodies.
 
@@ -92,7 +92,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - After the first production release, treat existing migrations under `db/platform/migrations/` and `engine/db/migrations/` as immutable.
 - If you rewrite a pre-production migration, update any dependent down migrations, migration smoke tests, generated code, and docs that reference the old numbering or behavior.
 - Create new migrations with `make migrate-create name=<description>`.
-- The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Migrate` (nothing runs it yet; #451 adds the SQLite store). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
+- The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Open`. `internal/store/sqlite` implements `store.Store` on it (#451); nothing wires it into the server yet (#453). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
 - Current important platform tables include `projects`, `ingest_batches` (a `batch_key` dedupe table), `sessions`, `traces`, `spans`, and `span_events`.
 
 ## Config Reality

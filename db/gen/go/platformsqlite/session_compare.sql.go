@@ -123,7 +123,8 @@ SELECT
         baseline.duration_ms,
         CASE
             WHEN baseline.end_time IS NULL THEN NULL
-            ELSE CAST(round((baseline.end_time - COALESCE(baseline.start_time, baseline.server_received_at)) / 1000.0) AS INTEGER)
+            ELSE (baseline.end_time - COALESCE(baseline.start_time, baseline.server_received_at)
+                + CASE WHEN baseline.end_time >= COALESCE(baseline.start_time, baseline.server_received_at) THEN 500 ELSE -500 END) / 1000
         END
     ) AS baseline_duration_ms,
     COALESCE(baseline.error_count, 0) AS baseline_error_count,
@@ -145,7 +146,8 @@ SELECT
         candidate.duration_ms,
         CASE
             WHEN candidate.end_time IS NULL THEN NULL
-            ELSE CAST(round((candidate.end_time - COALESCE(candidate.start_time, candidate.server_received_at)) / 1000.0) AS INTEGER)
+            ELSE (candidate.end_time - COALESCE(candidate.start_time, candidate.server_received_at)
+                + CASE WHEN candidate.end_time >= COALESCE(candidate.start_time, candidate.server_received_at) THEN 500 ELSE -500 END) / 1000
         END
     ) AS candidate_duration_ms,
     COALESCE(candidate.error_count, 0) AS candidate_error_count,
@@ -215,7 +217,8 @@ type GetCompareValidationRow struct {
 }
 
 // Both traces must be in the session. A duration that the rollup has not written yet is
-// derived from the trace times, rounded as Postgres rounds a numeric to a bigint.
+// derived from the trace times, rounded as Postgres rounds a numeric to a bigint, in
+// integer arithmetic (a REAL quotient loses digits past 2^53 microseconds).
 func (q *Queries) GetCompareValidation(ctx context.Context, arg GetCompareValidationParams) (GetCompareValidationRow, error) {
 	row := q.db.QueryRowContext(ctx, getCompareValidation,
 		arg.BaselineID,

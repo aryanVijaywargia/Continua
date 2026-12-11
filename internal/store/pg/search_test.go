@@ -1106,3 +1106,11 @@ func TestSearch_RejectsInvalidEngineFilters(t *testing.T) {
 
 // Helper functions
 // (moved to internal/testutil/testutil.go to avoid redeclaration)
+
+func traceReadIDs(traces []store.TraceRead) []uuid.UUID {
+	ids := make([]uuid.UUID, len(traces))
+	for i := range traces {
+		ids[i] = traces[i].ID
+	}
+	return ids
+}

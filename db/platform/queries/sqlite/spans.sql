@@ -45,6 +45,9 @@ RETURNING *;
 -- Upsert span with patch semantics: NULL values don't overwrite existing. ../spans.sql
 -- explains each rule; this port keeps them. A start_time at or before 0001-01-01
 -- (-62135596800000000 microseconds, Go's zero time) counts as no start time, as there.
+-- A duration is in milliseconds, rounded half away from zero as Postgres rounds a
+-- numeric to a bigint, in integer arithmetic: a REAL quotient loses digits past 2^53
+-- microseconds.
 --
 -- Two fixes of #552, which Postgres does not have yet:
 -- - The INSERT writes duration_ms, so a span sent in one record gets the duration that
@@ -75,7 +78,8 @@ VALUES (
     sqlc.arg(start_time), sqlc.narg(end_time),
     CASE
         WHEN sqlc.narg(end_time) IS NOT NULL AND sqlc.arg(start_time) > -62135596800000000
-        THEN CAST(round((sqlc.narg(end_time) - sqlc.arg(start_time)) / 1000.0) AS INTEGER)
+        THEN (sqlc.narg(end_time) - sqlc.arg(start_time)
+              + CASE WHEN sqlc.narg(end_time) >= sqlc.arg(start_time) THEN 500 ELSE -500 END) / 1000
     END,
     sqlc.narg(input), sqlc.narg(input_truncated), sqlc.narg(input_original_size_bytes),
     sqlc.narg(input_truncation_reason),
@@ -108,7 +112,8 @@ ON CONFLICT (trace_id, span_id) DO UPDATE SET
             merged.end_time,
             CASE
                 WHEN merged.start_time IS NOT NULL AND merged.end_time IS NOT NULL
-                THEN CAST(round((merged.end_time - merged.start_time) / 1000.0) AS INTEGER)
+                THEN (merged.end_time - merged.start_time
+                      + CASE WHEN merged.end_time >= merged.start_time THEN 500 ELSE -500 END) / 1000
                 ELSE spans.duration_ms
             END
         FROM (

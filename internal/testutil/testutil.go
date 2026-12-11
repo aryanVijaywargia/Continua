@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,7 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
+	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/pg"
+	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
 // DefaultTestDBURL is the default database URL for integration tests.
@@ -62,6 +65,24 @@ func testDatabaseURL() string {
 		return dbURL
 	}
 	return DefaultTestDBURL
+}
+
+// NewSQLiteStore returns a SQLite store on a new file in a temp directory, which the
+// test closes.
+func NewSQLiteStore(t *testing.T) *sqlite.Store {
+	t.Helper()
+	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "continua.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	return s
+}
+
+// EachStore runs fn as a subtest on each store: Postgres on the test database, which
+// skips without one, and SQLite on a new file.
+func EachStore(t *testing.T, fn func(t *testing.T, s store.Store)) {
+	t.Helper()
+	t.Run("postgres", func(t *testing.T) { fn(t, pg.New(TestDB(t))) })
+	t.Run("sqlite", func(t *testing.T) { fn(t, NewSQLiteStore(t)) })
 }
 
 // CreateTestProject creates a test project and returns its ID.

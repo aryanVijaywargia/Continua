@@ -1,4 +1,3 @@
-// Package sqlite keeps the platform's data in one SQLite file.
 package sqlite
 
 import (
