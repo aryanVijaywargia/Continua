@@ -140,7 +140,7 @@ func (p *Processor) upsertSessions(
 	tx *store.Tx,
 	projectID uuid.UUID,
 	traces []TraceInput,
-) ([]pgtype.UUID, error) {
+) ([]*uuid.UUID, error) {
 	order := make([]int, 0, len(traces))
 	for i := range traces {
 		if traces[i].SessionID != nil && *traces[i].SessionID != "" {
@@ -172,7 +172,7 @@ func (p *Processor) upsertSessions(
 		return strings.Compare(*traces[a].SessionID, *traces[b].SessionID)
 	})
 
-	sessionIDs := make([]pgtype.UUID, len(traces))
+	sessionIDs := make([]*uuid.UUID, len(traces))
 	for _, i := range order {
 		trace := &traces[i]
 		session, err := tx.UpsertSessionContext(ctx, projectID, *trace.SessionID, store.SessionContextParams{
@@ -184,7 +184,7 @@ func (p *Processor) upsertSessions(
 		if err != nil {
 			return nil, fmt.Errorf("failed to upsert trace %s: resolve session: %w", trace.TraceID, err)
 		}
-		sessionIDs[i] = pgtype.UUID{Bytes: session.ID, Valid: true}
+		sessionIDs[i] = &session.ID
 	}
 	return sessionIDs, nil
 }
@@ -197,7 +197,7 @@ func (p *Processor) lockTraces(
 	tx *store.Tx,
 	projectID uuid.UUID,
 	req *IngestRequest,
-	sessionIDs []pgtype.UUID,
+	sessionIDs []*uuid.UUID,
 ) (map[string]uuid.UUID, error) {
 	inputs := make(map[string][]int, len(req.Traces))
 	externalIDs := make([]string, 0, len(req.Traces)+len(req.Spans)+len(req.Events))
@@ -490,7 +490,7 @@ func (p *Processor) upsertTrace(
 	tx *store.Tx,
 	projectID uuid.UUID,
 	input *TraceInput,
-	sessionID pgtype.UUID,
+	sessionID *uuid.UUID,
 ) (uuid.UUID, error) {
 	var metadata []byte
 	if input.Metadata != nil {
@@ -500,15 +500,7 @@ func (p *Processor) upsertTrace(
 	inputData, _, _, _ := processPayload(input.Input, truncation.DefaultMaxBytes)
 	outputData, _, _, _ := processPayload(input.Output, truncation.DefaultMaxBytes)
 
-	var startTime, endTime pgtype.Timestamptz
-	if input.StartTime != nil {
-		startTime = pgtype.Timestamptz{Time: *input.StartTime, Valid: true}
-	}
-	if input.EndTime != nil {
-		endTime = pgtype.Timestamptz{Time: *input.EndTime, Valid: true}
-	}
-
-	trace, err := tx.UpsertTrace(ctx, &platform.UpsertTraceParams{
+	trace, err := tx.UpsertTrace(ctx, &store.UpsertTraceParams{
 		ProjectID:   projectID,
 		SessionID:   sessionID,
 		TraceID:     input.TraceID,
@@ -522,16 +514,17 @@ func (p *Processor) upsertTrace(
 		Input:       inputData,
 		Output:      outputData,
 		Status:      defaultString(input.Status, "running"),
-		StartTime:   startTime,
-		EndTime:     endTime,
+		StartTime:   input.StartTime,
+		EndTime:     input.EndTime,
 	})
 	if err != nil {
 		return uuid.Nil, err
 	}
 
-	// Reached only when another batch filed the trace after upsertSessions read it.
-	if sessionID.Valid && trace.SessionID != sessionID {
-		kept, err := tx.GetSession(ctx, trace.SessionID.Bytes)
+	// Reached only when another batch filed the trace after upsertSessions read it. The
+	// upsert keeps a stored session, so a trace upserted with one always has one.
+	if sessionID != nil && *trace.SessionID != *sessionID {
+		kept, err := tx.GetSession(ctx, *trace.SessionID)
 		if err != nil {
 			return uuid.Nil, fmt.Errorf("resolve kept session: %w", err)
 		}

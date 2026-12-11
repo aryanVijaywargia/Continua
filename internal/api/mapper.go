@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
@@ -16,31 +15,14 @@ const originalEventTypePayloadKey = "__continua_original_event_type"
 // traceToAPI converts a database trace to an API trace.
 func traceToAPI(t *store.TraceRead) Trace {
 	trace := Trace{
-		Id:     t.ID,
-		Name:   deref(t.Name),
-		Status: TraceStatus(mapTraceStatus(t.Status)),
-		Engine: engineTraceInfoFromTrace(t),
-	}
-
-	// Session ID
-	if t.SessionID.Valid {
-		id := openapi_types.UUID(t.SessionID.Bytes)
-		trace.SessionId = &id
-	}
-	if t.SessionExternalID != nil {
-		trace.SessionExternalId = t.SessionExternalID
-	}
-
-	// Start time
-	if t.StartTime.Valid {
-		trace.StartedAt = t.StartTime.Time
-	} else {
-		trace.StartedAt = t.ServerReceivedAt
-	}
-
-	// End time
-	if t.EndTime.Valid {
-		trace.EndedAt = &t.EndTime.Time
+		Id:                t.ID,
+		Name:              deref(t.Name),
+		Status:            TraceStatus(mapTraceStatus(t.Status)),
+		Engine:            engineTraceInfoFromTrace(t),
+		SessionId:         t.SessionID,
+		SessionExternalId: t.SessionExternalID,
+		StartedAt:         traceStartedAt(t),
+		EndedAt:           t.EndTime,
 	}
 
 	// Token counts — mapped directly from DB split columns
@@ -49,11 +31,9 @@ func traceToAPI(t *store.TraceRead) Trace {
 	tokOut := int(t.TotalTokensOut)
 	trace.TotalTokensOut = &tokOut
 
-	// Cost - pgtype.Numeric needs to be converted via string
-	if t.TotalCost.Valid {
-		if f, err := numericToFloat32(t.TotalCost); err == nil {
-			trace.TotalCostUsd = &f
-		}
+	if t.TotalCost != nil {
+		cost := float32(*t.TotalCost)
+		trace.TotalCostUsd = &cost
 	}
 
 	// Metadata (returned as-is)

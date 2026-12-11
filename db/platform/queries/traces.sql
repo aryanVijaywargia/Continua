@@ -24,9 +24,6 @@ JOIN sessions s ON s.id = t.session_id
 WHERE t.project_id = sqlc.arg(project_id)
   AND t.trace_id = ANY(sqlc.arg(trace_ids)::text[]);
 
--- name: GetTraceUUID :one
-SELECT id FROM traces WHERE project_id = $1 AND trace_id = $2;
-
 -- name: LockTraceUUID :one
 -- Resolve a trace by external ID and take the same row lock an UPDATE takes, so ingest
 -- can lock every trace it writes under in one deterministic order before writing.
@@ -85,15 +82,6 @@ WHERE (sqlc.narg(project_filter_id)::uuid IS NULL OR project_id = sqlc.narg(proj
 SELECT COUNT(*) FROM traces
 WHERE session_id = sqlc.arg(session_id)
   AND (sqlc.narg(project_filter_id)::uuid IS NULL OR project_id = sqlc.narg(project_filter_id)::uuid);
-
--- name: CreateTrace :one
-INSERT INTO traces (
-    project_id, session_id, trace_id, name, user_id, tags,
-    environment, release, metadata, input, output,
-    status, start_time, end_time
-)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-RETURNING *;
 
 -- name: CreateEngineTraceShell :one
 INSERT INTO traces (
@@ -224,10 +212,4 @@ ON CONFLICT (project_id, trace_id) DO UPDATE SET
     ),
     updated_at = NOW(),
     version = traces.version + 1
-RETURNING *;
-
--- name: UpdateTraceStatus :one
-UPDATE traces
-SET status = $2, end_time = $3, updated_at = NOW(), version = version + 1
-WHERE id = $1
 RETURNING *;

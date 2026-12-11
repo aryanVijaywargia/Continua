@@ -6,17 +6,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 )
 
-// TraceRead is the unified trace read model across sqlc and handwritten search paths.
-type TraceRead struct {
-	platform.Trace
-	SessionExternalID *string
-}
-
+// traceReadRow is every sqlc trace read: the embedded trace and its session's
+// external id. The rows differ only by name, so each converts to GetTraceRow.
 type traceReadRow interface {
 	platform.GetTraceRow |
 		platform.ListTracesRow |
@@ -25,49 +20,64 @@ type traceReadRow interface {
 		platform.ListTracesBySessionAscRow
 }
 
-func mapTraceReadRow[T traceReadRow](row T) TraceRead {
-	switch row := any(row).(type) {
-	case platform.GetTraceRow:
-		return TraceRead{
-			Trace:             row.Trace,
-			SessionExternalID: row.SessionExternalID,
-		}
-	case platform.ListTracesRow:
-		return TraceRead{
-			Trace:             row.Trace,
-			SessionExternalID: row.SessionExternalID,
-		}
-	case platform.ListTracesAscRow:
-		return TraceRead{
-			Trace:             row.Trace,
-			SessionExternalID: row.SessionExternalID,
-		}
-	case platform.ListTracesBySessionRow:
-		return TraceRead{
-			Trace:             row.Trace,
-			SessionExternalID: row.SessionExternalID,
-		}
-	case platform.ListTracesBySessionAscRow:
-		return TraceRead{
-			Trace:             row.Trace,
-			SessionExternalID: row.SessionExternalID,
-		}
-	default:
-		return TraceRead{}
-	}
-}
-
-func mapTraceReadRows[T traceReadRow](rows []T) []TraceRead {
-	result := make([]TraceRead, len(rows))
+func traceReadsFromRows[R traceReadRow](rows []R) []TraceRead {
+	reads := make([]TraceRead, len(rows))
 	for i := range rows {
-		result[i] = mapTraceReadRow(rows[i])
+		row := platform.GetTraceRow(rows[i])
+		reads[i] = traceReadFromRow(&row)
 	}
-	return result
+	return reads
 }
 
-// CreateTraceTx creates a new trace within a transaction.
-func (t *Tx) CreateTrace(ctx context.Context, params *platform.CreateTraceParams) (platform.Trace, error) {
-	return t.q.CreateTrace(ctx, *params)
+func traceReadFromRow(row *platform.GetTraceRow) TraceRead {
+	return TraceRead{Trace: traceFromRow(&row.Trace), SessionExternalID: row.SessionExternalID}
+}
+
+func traceFromRow(row *platform.Trace) Trace {
+	return Trace{
+		ID:                           row.ID,
+		ProjectID:                    row.ProjectID,
+		SessionID:                    uuidPtr(row.SessionID),
+		TraceID:                      row.TraceID,
+		Name:                         row.Name,
+		UserID:                       row.UserID,
+		Tags:                         row.Tags,
+		Environment:                  row.Environment,
+		Release:                      row.Release,
+		Metadata:                     row.Metadata,
+		Input:                        row.Input,
+		Output:                       row.Output,
+		Status:                       row.Status,
+		StartTime:                    timePtr(row.StartTime),
+		EndTime:                      timePtr(row.EndTime),
+		ServerReceivedAt:             row.ServerReceivedAt,
+		CreatedAt:                    row.CreatedAt,
+		UpdatedAt:                    row.UpdatedAt,
+		Version:                      row.Version,
+		DurationMs:                   row.DurationMs,
+		TotalSpans:                   row.TotalSpans,
+		TotalCost:                    numericPtr(row.TotalCost),
+		TotalTokensIn:                row.TotalTokensIn,
+		TotalTokensOut:               row.TotalTokensOut,
+		ErrorCount:                   row.ErrorCount,
+		EngineRunID:                  uuidPtr(row.EngineRunID),
+		EngineParentRunID:            uuidPtr(row.EngineParentRunID),
+		EngineRootRunID:              uuidPtr(row.EngineRootRunID),
+		EngineChildKey:               row.EngineChildKey,
+		EngineChildDepth:             row.EngineChildDepth,
+		EngineInstanceKey:            row.EngineInstanceKey,
+		EngineDefinitionName:         row.EngineDefinitionName,
+		EngineDefinitionVersion:      row.EngineDefinitionVersion,
+		EngineRunStatus:              row.EngineRunStatus,
+		EngineCustomStatus:           row.EngineCustomStatus,
+		EngineWaitState:              row.EngineWaitState,
+		EnginePendingActivityTasks:   row.EnginePendingActivityTasks,
+		EnginePendingInboxItems:      row.EnginePendingInboxItems,
+		EngineProjectionState:        row.EngineProjectionState,
+		EngineLatestHistoryID:        row.EngineLatestHistoryID,
+		EngineLastProjectedHistoryID: row.EngineLastProjectedHistoryID,
+		EngineProjectionUpdatedAt:    timePtr(row.EngineProjectionUpdatedAt),
+	}
 }
 
 // CreateEngineTraceShell creates a projected engine trace shell within a transaction.
@@ -92,19 +102,7 @@ func (s *Store) GetTrace(ctx context.Context, scope Scope, id uuid.UUID) (TraceR
 	if err != nil {
 		return TraceRead{}, err
 	}
-	return mapTraceReadRow(trace), nil
-}
-
-// GetTraceByExternalIDTx retrieves a trace by external ID within a transaction.
-func (t *Tx) GetTraceByExternalID(ctx context.Context, projectID uuid.UUID, traceID string) (platform.Trace, error) {
-	trace, err := t.q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return platform.Trace{}, ErrNotFound
-	}
-	return trace, err
+	return traceReadFromRow(&trace), nil
 }
 
 // TraceSessionExternalIDs maps each of the given external trace ids that is filed under a
@@ -122,19 +120,6 @@ func (t *Tx) TraceSessionExternalIDs(ctx context.Context, projectID uuid.UUID, t
 		sessions[row.TraceID] = row.SessionExternalID
 	}
 	return sessions, nil
-}
-
-// GetTraceUUID retrieves just the internal UUID for a trace by external ID.
-// This is useful for mapping external trace IDs to internal UUIDs during ingestion.
-func (s *Store) GetTraceUUID(ctx context.Context, projectID uuid.UUID, traceID string) (uuid.UUID, error) {
-	id, err := s.q.GetTraceUUID(ctx, platform.GetTraceUUIDParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, ErrNotFound
-	}
-	return id, err
 }
 
 // LockTraceUUID retrieves the internal UUID and holds the trace row lock until the
@@ -161,7 +146,7 @@ func (s *Store) ListTraces(ctx context.Context, scope Scope, limit, offset int32
 		if err != nil {
 			return nil, err
 		}
-		return mapTraceReadRows(rows), nil
+		return traceReadsFromRows(rows), nil
 	}
 
 	rows, err := s.q.ListTraces(ctx, platform.ListTracesParams{
@@ -172,7 +157,7 @@ func (s *Store) ListTraces(ctx context.Context, scope Scope, limit, offset int32
 	if err != nil {
 		return nil, err
 	}
-	return mapTraceReadRows(rows), nil
+	return traceReadsFromRows(rows), nil
 }
 
 // ListTracesBySession returns paginated traces for a session within the supplied scope.
@@ -185,7 +170,7 @@ func (s *Store) ListTracesBySession(
 	sortDir SortDirection,
 ) ([]TraceRead, error) {
 	params := platform.ListTracesBySessionParams{
-		SessionID:       pgtype.UUID{Bytes: sessionID, Valid: true},
+		SessionID:       pgUUID(sessionID),
 		ProjectFilterID: scope.nullableProjectFilter(),
 		Limit:           limit,
 		Offset:          offset,
@@ -196,14 +181,14 @@ func (s *Store) ListTracesBySession(
 		if err != nil {
 			return nil, err
 		}
-		return mapTraceReadRows(rows), nil
+		return traceReadsFromRows(rows), nil
 	}
 
 	rows, err := s.q.ListTracesBySession(ctx, params)
 	if err != nil {
 		return nil, err
 	}
-	return mapTraceReadRows(rows), nil
+	return traceReadsFromRows(rows), nil
 }
 
 // CountTraces returns the total number of traces within the supplied scope.
@@ -214,14 +199,9 @@ func (s *Store) CountTraces(ctx context.Context, scope Scope) (int64, error) {
 // CountTracesBySession returns the total number of traces for a session within the supplied scope.
 func (s *Store) CountTracesBySession(ctx context.Context, scope Scope, sessionID uuid.UUID) (int64, error) {
 	return s.q.CountTracesBySession(ctx, platform.CountTracesBySessionParams{
-		SessionID:       pgtype.UUID{Bytes: sessionID, Valid: true},
+		SessionID:       pgUUID(sessionID),
 		ProjectFilterID: scope.nullableProjectFilter(),
 	})
-}
-
-// UpdateTraceStatusTx updates trace status within a transaction.
-func (t *Tx) UpdateTraceStatus(ctx context.Context, params platform.UpdateTraceStatusParams) (platform.Trace, error) {
-	return t.q.UpdateTraceStatus(ctx, params)
 }
 
 // RollupTrace recomputes a trace's totals from its spans within a transaction.
@@ -229,11 +209,28 @@ func (t *Tx) RollupTrace(ctx context.Context, traceID uuid.UUID) error {
 	return t.q.RollupTrace(ctx, traceID)
 }
 
-// UpsertTraceTx upserts a trace within a transaction.
-func (t *Tx) UpsertTrace(ctx context.Context, params *platform.UpsertTraceParams) (platform.Trace, error) {
-	return t.q.UpsertTrace(ctx, *params)
-}
-
-func pgUUID(value uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: value, Valid: true}
+// UpsertTrace inserts a trace or merges params into the stored one within a
+// transaction, and returns the stored trace.
+func (t *Tx) UpsertTrace(ctx context.Context, params *UpsertTraceParams) (Trace, error) {
+	row, err := t.q.UpsertTrace(ctx, platform.UpsertTraceParams{
+		ProjectID:   params.ProjectID,
+		SessionID:   pgUUIDOrNull(params.SessionID),
+		TraceID:     params.TraceID,
+		Name:        params.Name,
+		NameSource:  params.NameSource,
+		UserID:      params.UserID,
+		Tags:        params.Tags,
+		Environment: params.Environment,
+		Release:     params.Release,
+		Metadata:    params.Metadata,
+		Input:       params.Input,
+		Output:      params.Output,
+		Status:      params.Status,
+		StartTime:   pgTimeOrNull(params.StartTime),
+		EndTime:     pgTimeOrNull(params.EndTime),
+	})
+	if err != nil {
+		return Trace{}, err
+	}
+	return traceFromRow(&row), nil
 }
