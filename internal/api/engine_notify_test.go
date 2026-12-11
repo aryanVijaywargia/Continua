@@ -140,6 +140,7 @@ func TestEngineRemoteActivityCompletionEmitsRunsNotify(t *testing.T) {
 
 	rec := invokeCompleteRemoteActivityTask(t, server, projectID, fixture.Task.ID, EngineRemoteActivityCompleteRequest{
 		WorkerId: "notify-worker",
+		Attempt:  1,
 		Output:   map[string]any{"ok": true},
 	})
 	require.Equal(t, http.StatusNoContent, rec.Code)

@@ -28,22 +28,23 @@ func TestRemoteActivityReportsOnFinishedRunConflict(t *testing.T) {
 	nonRetryable := true
 	reports := map[string]func() int{
 		"heartbeat": func() int {
-			return invokeHeartbeatRemoteActivityTask(t, server, projectID, fixture.Task.ID, "worker-a").Code
+			return invokeHeartbeatRemoteActivityTask(t, server, projectID, fixture.Task.ID, "worker-a", 1).Code
 		},
 		"complete": func() int {
 			return invokeCompleteRemoteActivityTask(t, server, projectID, fixture.Task.ID, EngineRemoteActivityCompleteRequest{
 				WorkerId: "worker-a",
+				Attempt:  1,
 				Output:   map[string]any{"ok": true},
 			}).Code
 		},
 		"fail with retry": func() int {
 			return invokeFailRemoteActivityTask(t, server, projectID, fixture.Task.ID, EngineRemoteActivityFailRequest{
-				WorkerId: "worker-a", ErrorCode: "temporary", ErrorMessage: "try again",
+				WorkerId: "worker-a", Attempt: 1, ErrorCode: "temporary", ErrorMessage: "try again",
 			}).Code
 		},
 		"fail terminally": func() int {
 			return invokeFailRemoteActivityTask(t, server, projectID, fixture.Task.ID, EngineRemoteActivityFailRequest{
-				WorkerId: "worker-a", ErrorCode: "fatal", ErrorMessage: "gave up", NonRetryable: &nonRetryable,
+				WorkerId: "worker-a", Attempt: 1, ErrorCode: "fatal", ErrorMessage: "gave up", NonRetryable: &nonRetryable,
 			}).Code
 		},
 	}
@@ -72,7 +73,7 @@ func TestRemoteRetryReportKeepsPurgedProjection(t *testing.T) {
 			require.True(t, purge.Deleted)
 
 			rec := invokeFailRemoteActivityTask(t, server, projectID, fixture.Task.ID, EngineRemoteActivityFailRequest{
-				WorkerId: "worker-a", ErrorCode: "temporary", ErrorMessage: "try again",
+				WorkerId: "worker-a", Attempt: 1, ErrorCode: "temporary", ErrorMessage: "try again",
 			})
 			require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 

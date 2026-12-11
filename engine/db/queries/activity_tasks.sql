@@ -165,6 +165,8 @@ WHERE id = $1
 FOR UPDATE;
 
 -- name: HeartbeatRemoteActivityTask :one
+-- A remote claim is its worker id plus its attempt, which the claim returns as the
+-- claim token: a worker that claims its own expired task again gets a new attempt.
 UPDATE engine.activity_tasks
 SET lease_expires_at = NOW() + (lease_duration_ms * INTERVAL '1 millisecond'),
     updated_at = NOW()
@@ -173,6 +175,7 @@ WHERE id = sqlc.arg(id)
   AND execution_target = 'remote'
   AND status = 'claimed'
   AND claimed_by = sqlc.arg(claimed_by)
+  AND attempt_count = sqlc.arg(attempt_count)
   AND lease_duration_ms IS NOT NULL
   AND lease_duration_ms > 0
   AND lease_expires_at IS NOT NULL
@@ -195,7 +198,7 @@ WHERE id = sqlc.arg(id)
 RETURNING *;
 
 -- name: CompleteRemoteActivityTask :one
--- Completion-side fence only; grace never applies to claims; claimed_by + status = 'claimed' still guard re-claims.
+-- Completion-side fence only; grace never applies to claims; claimed_by + attempt_count still guard re-claims.
 UPDATE engine.activity_tasks
 SET status = 'completed',
     output = sqlc.arg(output),
@@ -209,12 +212,13 @@ WHERE id = sqlc.arg(id)
   AND execution_target = 'remote'
   AND status = 'claimed'
   AND claimed_by = sqlc.arg(claimed_by)
+  AND attempt_count = sqlc.arg(attempt_count)
   AND lease_expires_at IS NOT NULL
   AND lease_expires_at > NOW() - (sqlc.arg(completion_grace_ms)::bigint * INTERVAL '1 millisecond')
 RETURNING *;
 
 -- name: RetryRemoteActivityTask :one
--- Completion-side fence only; grace never applies to claims; claimed_by + status = 'claimed' still guard re-claims.
+-- Completion-side fence only; grace never applies to claims; claimed_by + attempt_count still guard re-claims.
 UPDATE engine.activity_tasks
 SET status = 'queued',
     available_at = NOW() + (sqlc.arg(retry_delay_ms)::bigint * INTERVAL '1 millisecond'),
@@ -229,12 +233,13 @@ WHERE id = sqlc.arg(id)
   AND execution_target = 'remote'
   AND status = 'claimed'
   AND claimed_by = sqlc.arg(claimed_by)
+  AND attempt_count = sqlc.arg(attempt_count)
   AND lease_expires_at IS NOT NULL
   AND lease_expires_at > NOW() - (sqlc.arg(completion_grace_ms)::bigint * INTERVAL '1 millisecond')
 RETURNING *;
 
 -- name: FailRemoteActivityTask :one
--- Completion-side fence only; grace never applies to claims; claimed_by + status = 'claimed' still guard re-claims.
+-- Completion-side fence only; grace never applies to claims; claimed_by + attempt_count still guard re-claims.
 UPDATE engine.activity_tasks
 SET status = 'failed',
     last_error_code = sqlc.arg(last_error_code),
@@ -249,6 +254,7 @@ WHERE id = sqlc.arg(id)
   AND execution_target = 'remote'
   AND status = 'claimed'
   AND claimed_by = sqlc.arg(claimed_by)
+  AND attempt_count = sqlc.arg(attempt_count)
   AND lease_expires_at IS NOT NULL
   AND lease_expires_at > NOW() - (sqlc.arg(completion_grace_ms)::bigint * INTERVAL '1 millisecond')
 RETURNING *;

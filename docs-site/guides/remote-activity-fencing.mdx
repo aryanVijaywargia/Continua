@@ -13,9 +13,21 @@ Each remote operation is fenced independently:
 
 | Operation | Required fence |
 | --- | --- |
-| Claim | The task is queued, or its existing lease has strictly expired. A claim records the worker as the owner and starts a new lease. |
-| Heartbeat | The task is still claimed by that worker and its lease has not expired. Completion grace never applies. |
-| Complete, fail, or retry | The task is still claimed by that worker and its lease is valid, optionally including the configured completion-grace window. |
+| Claim | The task is queued, or its existing lease has strictly expired. A claim records the worker as the owner, adds one to the task's `attempt`, and starts a new lease. The response returns the `attempt`. |
+| Heartbeat | The task is still claimed by that worker at that `attempt`, and its lease has not expired. Completion grace never applies. |
+| Complete, fail, or retry | The task is still claimed by that worker at that `attempt`, and its lease is valid, optionally including the configured completion-grace window. |
+
+The `attempt` is the claim token. Heartbeat, complete, and fail requests must send back
+the `attempt` from the claim response. A worker that claims its own expired task again
+gets a new `attempt`, so a report from the earlier claim gets `409` even though the
+`worker_id` is the same.
+
+## Attempt limit
+
+Each claim counts as an attempt. A lost lease allows two claims beyond the task's
+`max_attempts`. The claim after that does not return the task: it fails the task with
+`activity_lease_expired`, as a local worker does. So an activity that crashes its
+worker cannot be claimed forever.
 
 If a completion-side request loses its fence, the API returns
 `409 activity_task_conflict`. Continua discards the submitted result. The worker must
@@ -28,8 +40,8 @@ assume the task has been or can be claimed again, so the activity may re-run.
 
 Grace applies only to remote activity complete, fail, and retry fences. It does not
 extend claims or heartbeats. Only the original owner can use the grace window while the
-task remains in `claimed` status. If another worker re-claims the expired task first,
-the new `claimed_by` value wins and the stale owner's result is rejected.
+task remains in `claimed` status. If any worker re-claims the expired task first, the
+new claim wins and the stale claim's result is rejected.
 
 Use a small grace window only to tolerate expected clock skew or completion-request
 latency. It does not change the at-least-once execution model.

@@ -115,11 +115,13 @@ func (o *storeOps) HeartbeatRemoteActivityTask(
 	projectID uuid.UUID,
 	id uuid.UUID,
 	claimedBy string,
+	attempt int32,
 ) (enginedb.EngineActivityTask, error) {
 	task, err := o.q.HeartbeatRemoteActivityTask(ctx, enginedb.HeartbeatRemoteActivityTaskParams{
-		ID:        id,
-		ProjectID: projectID,
-		ClaimedBy: nullableWorkerID(claimedBy),
+		ID:           id,
+		ProjectID:    projectID,
+		ClaimedBy:    nullableWorkerID(claimedBy),
+		AttemptCount: attempt,
 	})
 	if err == nil {
 		return task, nil
@@ -127,8 +129,8 @@ func (o *storeOps) HeartbeatRemoteActivityTask(
 	return enginedb.EngineActivityTask{}, o.classifyRemoteActivityTaskCASMiss(ctx, projectID, id, err)
 }
 
-// HeartbeatLocalActivityTask, CompleteActivityTask, FailActivityTask, and
-// RetryActivityTask act only on the claim that claimedBy made at attempt.
+// The heartbeat, complete, fail, and retry methods, local and remote, act only
+// on the claim that claimedBy made at attempt.
 func (o *storeOps) HeartbeatLocalActivityTask(
 	ctx context.Context,
 	id uuid.UUID,
@@ -170,12 +172,14 @@ func (o *storeOps) CompleteRemoteActivityTask(
 	projectID uuid.UUID,
 	id uuid.UUID,
 	claimedBy string,
+	attempt int32,
 	output []byte,
 ) (enginedb.EngineActivityTask, error) {
 	task, err := o.q.CompleteRemoteActivityTask(ctx, enginedb.CompleteRemoteActivityTaskParams{
 		ID:                id,
 		ProjectID:         projectID,
 		ClaimedBy:         nullableWorkerID(claimedBy),
+		AttemptCount:      attempt,
 		Output:            output,
 		CompletionGraceMs: o.completionGrace.Milliseconds(),
 	})
@@ -211,6 +215,7 @@ func (o *storeOps) RetryRemoteActivityTask(
 	projectID uuid.UUID,
 	id uuid.UUID,
 	claimedBy string,
+	attempt int32,
 	retryDelayMS int64,
 	errorCode *string,
 	errorMessage *string,
@@ -222,6 +227,7 @@ func (o *storeOps) RetryRemoteActivityTask(
 			ID:                id,
 			ProjectID:         projectID,
 			ClaimedBy:         nullableWorkerID(claimedBy),
+			AttemptCount:      attempt,
 			RetryDelayMs:      retryDelayMS,
 			LastErrorCode:     errorCode,
 			LastErrorMessage:  errorMessage,
@@ -240,6 +246,7 @@ func (o *storeOps) FailRemoteActivityTask(
 	projectID uuid.UUID,
 	id uuid.UUID,
 	claimedBy string,
+	attempt int32,
 	errorCode *string,
 	errorMessage *string,
 ) (enginedb.EngineActivityTask, error) {
@@ -247,6 +254,7 @@ func (o *storeOps) FailRemoteActivityTask(
 		ID:                id,
 		ProjectID:         projectID,
 		ClaimedBy:         nullableWorkerID(claimedBy),
+		AttemptCount:      attempt,
 		LastErrorCode:     errorCode,
 		LastErrorMessage:  errorMessage,
 		CompletionGraceMs: o.completionGrace.Milliseconds(),

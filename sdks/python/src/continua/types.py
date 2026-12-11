@@ -144,6 +144,11 @@ class EngineRemoteActivityTask(BaseModel):
     input: Any = Field(..., description="Activity input payload (any valid JSON)")
     lease_expires_at: AwareDatetime
     effective_lease_duration_ms: int
+    attempt: int = Field(
+        ...,
+        description="The claim token. Each claim of the task adds one. Send it back on heartbeat, complete and fail.",
+        ge=1,
+    )
 
 
 class EngineRemoteActivityClaimResponse(BaseModel):
@@ -152,6 +157,11 @@ class EngineRemoteActivityClaimResponse(BaseModel):
 
 class EngineRemoteActivityHeartbeatRequest(BaseModel):
     worker_id: str = Field(..., max_length=128, min_length=1)
+    attempt: int = Field(
+        ...,
+        description="The attempt from the claim response. A report for an earlier claim of the task gets 409.",
+        ge=1,
+    )
 
 
 class EngineRemoteActivityHeartbeatResponse(BaseModel):
@@ -161,11 +171,21 @@ class EngineRemoteActivityHeartbeatResponse(BaseModel):
 
 class EngineRemoteActivityCompleteRequest(BaseModel):
     worker_id: str = Field(..., max_length=128, min_length=1)
+    attempt: int = Field(
+        ...,
+        description="The attempt from the claim response. A report for an earlier claim of the task gets 409.",
+        ge=1,
+    )
     output: Any = Field(..., description="Activity output payload (any valid JSON)")
 
 
 class EngineRemoteActivityFailRequest(BaseModel):
     worker_id: str = Field(..., max_length=128, min_length=1)
+    attempt: int = Field(
+        ...,
+        description="The attempt from the claim response. A report for an earlier claim of the task gets 409.",
+        ge=1,
+    )
     error_code: str = Field(..., max_length=128, min_length=1)
     error_message: str = Field(..., max_length=4096)
     non_retryable: bool | None = False

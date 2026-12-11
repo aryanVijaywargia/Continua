@@ -327,7 +327,7 @@ class ActivityWorker:
             response = self._request(
                 "POST",
                 f"/v1/engine/activities/{item.context.task_id}/heartbeat",
-                json={"worker_id": self.worker_id},
+                json=self._claim(item),
                 raise_for_status=False,
             )
             if response.status_code in {404, 409}:
@@ -376,7 +376,7 @@ class ActivityWorker:
         response = self._request(
             "POST",
             f"/v1/engine/activities/{item.context.task_id}/complete",
-            json={"worker_id": self.worker_id, "output": output},
+            json={**self._claim(item), "output": output},
             raise_for_status=False,
         )
         if response.status_code in {404, 409}:
@@ -389,7 +389,7 @@ class ActivityWorker:
             "POST",
             f"/v1/engine/activities/{item.context.task_id}/fail",
             json={
-                "worker_id": self.worker_id,
+                **self._claim(item),
                 "error_code": outcome.error_code,
                 "error_message": outcome.error_message,
                 "non_retryable": outcome.non_retryable,
@@ -400,6 +400,11 @@ class ActivityWorker:
             item.context._mark_lost()
             return
         self._raise_for_response(response)
+
+    def _claim(self, item: _InFlightTask) -> dict[str, Any]:
+        # The attempt is the claim token: the engine answers 409 to a report for
+        # an earlier claim of the task, even one made under this worker id.
+        return {"worker_id": self.worker_id, "attempt": item.task["attempt"]}
 
     def _request(
         self,

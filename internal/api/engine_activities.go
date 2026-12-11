@@ -49,6 +49,7 @@ type remoteActivityClaimResult struct {
 
 type remoteActivityFailRequest struct {
 	WorkerID     string
+	Attempt      int32
 	ErrorCode    string
 	ErrorMessage string
 	NonRetryable bool
@@ -113,13 +114,13 @@ func (s *Server) HeartbeatRemoteActivityTask(
 	if !decodeJSONRequest(w, r, &req) {
 		return
 	}
-	workerID, err := validateRemoteActivityWorkerID(req.WorkerId)
+	workerID, err := validateRemoteActivityClaim(req.WorkerId, req.Attempt)
 	if err != nil {
 		writeEngineError(w, err, "Failed to validate remote activity heartbeat request")
 		return
 	}
 
-	task, err := s.engineControl.HeartbeatRemoteActivityTask(r.Context(), projectID, id, workerID)
+	task, err := s.engineControl.HeartbeatRemoteActivityTask(r.Context(), projectID, id, workerID, req.Attempt)
 	if err != nil {
 		writeEngineError(w, err, "Failed to heartbeat remote activity task")
 		return
@@ -148,7 +149,7 @@ func (s *Server) CompleteRemoteActivityTask(
 	if !decodeJSONRequest(w, r, &req) {
 		return
 	}
-	workerID, err := validateRemoteActivityWorkerID(req.WorkerId)
+	workerID, err := validateRemoteActivityClaim(req.WorkerId, req.Attempt)
 	if err != nil {
 		writeEngineError(w, err, "Failed to validate remote activity complete request")
 		return
@@ -159,7 +160,7 @@ func (s *Server) CompleteRemoteActivityTask(
 		return
 	}
 
-	if err := s.engineControl.CompleteRemoteActivityTask(r.Context(), projectID, id, workerID, output); err != nil {
+	if err := s.engineControl.CompleteRemoteActivityTask(r.Context(), projectID, id, workerID, req.Attempt, output); err != nil {
 		writeEngineError(w, err, "Failed to complete remote activity task")
 		return
 	}
@@ -213,7 +214,32 @@ func (s *engineControlService) ClaimRemoteActivityTasks(
 	if err != nil {
 		return remoteActivityClaimResult{}, err
 	}
-	return remoteActivityClaimResult{Tasks: tasks}, nil
+
+	claimed := make([]enginedb.EngineActivityTask, 0, len(tasks))
+	for i := range tasks {
+		task := &tasks[i]
+		if task.AttemptCount <= task.MaxAttempts+publicworkflow.MaxLostLeaseReruns {
+			claimed = append(claimed, *task)
+			continue
+		}
+		// The claim has committed, so this fail locks the run before the task (#352).
+		err := s.FailRemoteActivityTask(ctx, projectID, task.ID, remoteActivityFailRequest{
+			WorkerID:     req.WorkerID,
+			Attempt:      task.AttemptCount,
+			ErrorCode:    publicworkflow.ActivityLeaseExpiredErrorCode,
+			ErrorMessage: fmt.Sprintf("activity task was claimed %d times for %d attempts; its lease kept expiring", task.AttemptCount, task.MaxAttempts),
+			NonRetryable: true,
+		})
+		// A conflict means the task left this claim, e.g. its run ended; nothing is left to fail.
+		var apiErr *engineAPIError
+		if errors.As(err, &apiErr) && apiErr.HTTPStatus == http.StatusConflict {
+			continue
+		}
+		if err != nil {
+			return remoteActivityClaimResult{}, err
+		}
+	}
+	return remoteActivityClaimResult{Tasks: claimed}, nil
 }
 
 func (s *engineControlService) HeartbeatRemoteActivityTask(
@@ -221,12 +247,14 @@ func (s *engineControlService) HeartbeatRemoteActivityTask(
 	projectID uuid.UUID,
 	taskID uuid.UUID,
 	workerID string,
+	attempt int32,
 ) (enginedb.EngineActivityTask, error) {
 	// A heartbeat writes only the task row, so it takes no run lock (see lockRemoteActivityRun).
 	task, err := s.engine.HeartbeatRemoteActivityTask(ctx, enginedb.HeartbeatRemoteActivityTaskParams{
-		ID:        taskID,
-		ProjectID: projectID,
-		ClaimedBy: &workerID,
+		ID:           taskID,
+		ProjectID:    projectID,
+		ClaimedBy:    &workerID,
+		AttemptCount: attempt,
 	})
 	if err == nil {
 		return task, nil
@@ -239,6 +267,7 @@ func (s *engineControlService) CompleteRemoteActivityTask(
 	projectID uuid.UUID,
 	taskID uuid.UUID,
 	workerID string,
+	attempt int32,
 	output []byte,
 ) error {
 	tx, err := s.platform.Begin(ctx)
@@ -255,6 +284,7 @@ func (s *engineControlService) CompleteRemoteActivityTask(
 		ID:                taskID,
 		ProjectID:         projectID,
 		ClaimedBy:         &workerID,
+		AttemptCount:      attempt,
 		Output:            output,
 		CompletionGraceMs: s.completionGrace.Milliseconds(),
 	})
@@ -292,7 +322,7 @@ func (s *engineControlService) FailRemoteActivityTask(
 	if err != nil {
 		return classifyRemoteActivityOwnershipMiss(ctx, engineTx, projectID, taskID, err)
 	}
-	if !remoteActivityTaskOwnedByWorker(&task, req.WorkerID, time.Now(), s.completionGrace) {
+	if !remoteActivityTaskOwnedByWorker(&task, req.WorkerID, req.Attempt, time.Now(), s.completionGrace) {
 		return remoteActivityOwnershipConflict()
 	}
 
@@ -326,6 +356,7 @@ func (s *engineControlService) FailRemoteActivityTask(
 		ID:                task.ID,
 		ProjectID:         projectID,
 		ClaimedBy:         &req.WorkerID,
+		AttemptCount:      req.Attempt,
 		LastErrorCode:     &req.ErrorCode,
 		LastErrorMessage:  &req.ErrorMessage,
 		CompletionGraceMs: s.completionGrace.Milliseconds(),
@@ -368,7 +399,7 @@ func remoteActivityFailRequestFromAPI(req *EngineRemoteActivityFailRequest) (rem
 	if req == nil {
 		return remoteActivityFailRequest{}, invalidRemoteActivityRequest("request body is required")
 	}
-	workerID, err := validateRemoteActivityWorkerID(req.WorkerId)
+	workerID, err := validateRemoteActivityClaim(req.WorkerId, req.Attempt)
 	if err != nil {
 		return remoteActivityFailRequest{}, err
 	}
@@ -378,6 +409,7 @@ func remoteActivityFailRequestFromAPI(req *EngineRemoteActivityFailRequest) (rem
 	}
 	return remoteActivityFailRequest{
 		WorkerID:     workerID,
+		Attempt:      req.Attempt,
 		ErrorCode:    errorCode,
 		ErrorMessage: truncateRunes(req.ErrorMessage, remoteActivityErrorMessageMaxLength),
 		NonRetryable: req.NonRetryable != nil && *req.NonRetryable,
@@ -386,6 +418,15 @@ func remoteActivityFailRequestFromAPI(req *EngineRemoteActivityFailRequest) (rem
 
 func validateRemoteActivityWorkerID(workerID string) (string, error) {
 	return validateBoundedTrimmedRemoteActivityField("worker_id", workerID, remoteActivityWorkerIDMaxLength)
+}
+
+// validateRemoteActivityClaim validates the worker id and attempt that a report
+// names its claim by, and returns the trimmed worker id.
+func validateRemoteActivityClaim(workerID string, attempt int32) (string, error) {
+	if attempt < 1 {
+		return "", invalidRemoteActivityRequest("attempt must be at least 1")
+	}
+	return validateRemoteActivityWorkerID(workerID)
 }
 
 func validateRemoteActivityTypes(activityTypes []string) ([]string, error) {
@@ -467,6 +508,7 @@ func remoteActivityTaskToAPI(task *enginedb.EngineActivityTask) (EngineRemoteAct
 		Input:                    input,
 		LeaseExpiresAt:           remoteActivityLeaseExpiresAt(task),
 		EffectiveLeaseDurationMs: remoteActivityLeaseDurationMS(task),
+		Attempt:                  task.AttemptCount,
 	}, nil
 }
 
@@ -513,6 +555,7 @@ func truncateRunes(value string, maxLength int) string {
 func remoteActivityTaskOwnedByWorker(
 	task *enginedb.EngineActivityTask,
 	workerID string,
+	attempt int32,
 	now time.Time,
 	completionGrace time.Duration,
 ) bool {
@@ -522,7 +565,7 @@ func remoteActivityTaskOwnedByWorker(
 	if task.Status != enginedb.EngineActivityTaskStatusClaimed {
 		return false
 	}
-	if task.ClaimedBy == nil || *task.ClaimedBy != workerID {
+	if task.ClaimedBy == nil || *task.ClaimedBy != workerID || task.AttemptCount != attempt {
 		return false
 	}
 	return task.LeaseExpiresAt.Valid && task.LeaseExpiresAt.Time.Add(completionGrace).After(now)
@@ -553,6 +596,7 @@ func retryRemoteActivityTask(
 		ID:                task.ID,
 		ProjectID:         projectID,
 		ClaimedBy:         &req.WorkerID,
+		AttemptCount:      req.Attempt,
 		RetryDelayMs:      retryDelayMS,
 		LastErrorCode:     &req.ErrorCode,
 		LastErrorMessage:  &req.ErrorMessage,

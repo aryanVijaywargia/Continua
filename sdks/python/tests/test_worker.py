@@ -104,6 +104,7 @@ def task(
     *,
     input_value: dict[str, Any] | None = None,
     effective_lease_duration_ms: int = 1000,
+    attempt: int = 1,
 ) -> dict[str, Any]:
     return {
         "task_id": task_id,
@@ -112,6 +113,7 @@ def task(
         "input": input_value or {"value": task_id},
         "lease_expires_at": "2026-04-13T12:00:00Z",
         "effective_lease_duration_ms": effective_lease_duration_ms,
+        "attempt": attempt,
     }
 
 
@@ -135,7 +137,7 @@ def test_handler_registration_decorator_dispatch_and_context() -> None:
 
     assert seen_contexts[0].task_id == "task-1"
     complete_payload = client.payloads_for("/complete")[0]
-    assert complete_payload == {"worker_id": "worker-1", "output": {"value": 42}}
+    assert complete_payload == {"worker_id": "worker-1", "attempt": 1, "output": {"value": 42}}
 
 
 def test_concurrency_limit_sets_slot_based_max_tasks_and_avoids_backlog() -> None:
@@ -206,7 +208,7 @@ def test_heartbeat_uses_half_effective_lease_and_successfully_renews() -> None:
         worker.close()
 
     heartbeat_payload = client.payloads_for("/heartbeat")[0]
-    assert heartbeat_payload == {"worker_id": "worker-1"}
+    assert heartbeat_payload == {"worker_id": "worker-1", "attempt": 1}
 
 
 @pytest.mark.parametrize("heartbeat_status", [404, 409])
@@ -296,6 +298,47 @@ def test_error_mapping_for_non_retryable_and_unhandled_exceptions() -> None:
     assert worker_ids == {"stable-worker"}
 
 
+def test_reports_send_back_the_claimed_attempt() -> None:
+    # The attempt is the claim token: the engine rejects a report for an earlier claim.
+    release = threading.Event()
+    client = RecordingClient(
+        claims=[
+            [
+                task("task-1", "slow", effective_lease_duration_ms=20, attempt=3),
+                task("task-2", "broken", attempt=2),
+            ]
+        ],
+        heartbeat_statuses=[200],
+    )
+    worker = ActivityWorker(
+        worker_id="worker-1",
+        client=client,
+        poll_interval=0.01,
+    )
+
+    def slow(payload: dict[str, Any]) -> dict[str, Any]:
+        release.wait(timeout=1.0)
+        return payload
+
+    def broken(_payload: dict[str, Any]) -> None:
+        raise RuntimeError("boom")
+
+    worker.register("slow", slow)
+    worker.register("broken", broken)
+    try:
+        assert worker.poll_once() == 2
+        time.sleep(0.02)
+        worker.poll_once()
+        release.set()
+        assert worker.wait_for_idle(timeout=1.0)
+    finally:
+        worker.close()
+
+    assert client.payloads_for("/heartbeat")[0]["attempt"] == 3
+    assert [payload["attempt"] for payload in client.payloads_for("/complete")] == [3]
+    assert [payload["attempt"] for payload in client.payloads_for("/fail")] == [2]
+
+
 @pytest.mark.parametrize(
     ("output", "message"),
     [
@@ -362,7 +405,7 @@ def test_run_keeps_polling_after_network_errors_and_server_errors() -> None:
 
     assert not runner.is_alive()
     assert client.payloads_for("/complete") == [
-        {"worker_id": "worker-1", "output": {"value": "task-1"}}
+        {"worker_id": "worker-1", "attempt": 1, "output": {"value": "task-1"}}
     ]
 
 
@@ -382,8 +425,8 @@ def test_outcome_is_reported_again_after_a_failed_report() -> None:
         worker.close()
 
     assert client.payloads_for("/complete") == [
-        {"worker_id": "worker-1", "output": {"value": "task-1"}},
-        {"worker_id": "worker-1", "output": {"value": "task-1"}},
+        {"worker_id": "worker-1", "attempt": 1, "output": {"value": "task-1"}},
+        {"worker_id": "worker-1", "attempt": 1, "output": {"value": "task-1"}},
     ]
 
 

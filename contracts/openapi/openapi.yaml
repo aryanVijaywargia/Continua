@@ -1805,6 +1805,7 @@ components:
         - input
         - lease_expires_at
         - effective_lease_duration_ms
+        - attempt
       properties:
         task_id:
           type: string
@@ -1821,6 +1822,11 @@ components:
         effective_lease_duration_ms:
           type: integer
           format: int64
+        attempt:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The claim token. Each claim of the task adds one. Send it back on heartbeat, complete and fail.
 
     EngineRemoteActivityClaimResponse:
       type: object
@@ -1833,12 +1839,17 @@ components:
 
     EngineRemoteActivityHeartbeatRequest:
       type: object
-      required: [worker_id]
+      required: [worker_id, attempt]
       properties:
         worker_id:
           type: string
           minLength: 1
           maxLength: 128
+        attempt:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The attempt from the claim response. A report for an earlier claim of the task gets 409.
 
     EngineRemoteActivityHeartbeatResponse:
       type: object
@@ -1853,23 +1864,33 @@ components:
 
     EngineRemoteActivityCompleteRequest:
       type: object
-      required: [worker_id, output]
+      required: [worker_id, attempt, output]
       properties:
         worker_id:
           type: string
           minLength: 1
           maxLength: 128
+        attempt:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The attempt from the claim response. A report for an earlier claim of the task gets 409.
         output:
           description: Activity output payload (any valid JSON)
 
     EngineRemoteActivityFailRequest:
       type: object
-      required: [worker_id, error_code, error_message]
+      required: [worker_id, attempt, error_code, error_message]
       properties:
         worker_id:
           type: string
           minLength: 1
           maxLength: 128
+        attempt:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The attempt from the claim response. A report for an earlier claim of the task gets 409.
         error_code:
           type: string
           minLength: 1

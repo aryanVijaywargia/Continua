@@ -144,7 +144,7 @@ func TestRemoteGreeterExampleCompletesViaSimulatedRemoteWorker(t *testing.T) {
 	}
 
 	output := mustJSON(t, map[string]string{"greeting": "hello, Ada"})
-	if _, err := store.CompleteRemoteActivityTask(ctx, projectID, claimed[0].ID, workerID, output); err != nil {
+	if _, err := store.CompleteRemoteActivityTask(ctx, projectID, claimed[0].ID, workerID, claimed[0].AttemptCount, output); err != nil {
 		t.Fatalf("CompleteRemoteActivityTask() error = %v", err)
 	}
 	wake, err := store.WakeWaitingRun(ctx, run.ID)
