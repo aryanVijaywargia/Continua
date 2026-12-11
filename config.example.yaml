@@ -12,8 +12,8 @@ environment:
   DATABASE_URL: "postgres://continua:continua@localhost:5432/continua?sslmode=disable"
 
   # HTTP server. A loopback HOST needs no credential. Any other HOST refuses to
-  # start unless CONTINUA_AUTH_TOKEN is set; every route except GET /api/health
-  # then needs `Authorization: Bearer <token>`.
+  # start unless CONTINUA_AUTH_TOKEN is set; every API route except GET /api/health
+  # then needs `Authorization: Bearer <token>`. Console pages load without it.
   HOST: "127.0.0.1"
   PORT: "8080"
   CONTINUA_AUTH_TOKEN: ""

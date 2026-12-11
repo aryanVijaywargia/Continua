@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 import { Zap } from 'lucide-react';
-import { isAuthError, type Trace } from '../../api/client';
-import { AuthErrorBanner } from '../../components/AuthErrorBanner';
+import { type Trace } from '../../api/client';
 import { Chip, DataTable, Td, Th, Tr } from '../../components/DebuggerKit';
 import { PaginationControls } from '../../components/PaginationControls';
 import { DateTime } from '../../components/ui/DateTime';
@@ -42,13 +41,9 @@ export function SessionTracesTable({
   traces: Trace[];
 }) {
   const errorBanner = error ? (
-    isAuthError(error) ? (
-      <AuthErrorBanner message={error instanceof Error ? error.message : 'Unknown error'} />
-    ) : (
-      <div className="mx-5 mb-3 rounded-[3px] border border-err-line bg-err-bg px-3 py-2 text-sm text-err">
-        Error loading traces: {error instanceof Error ? error.message : 'Unknown error'}
-      </div>
-    )
+    <div className="mx-5 mb-3 rounded-[3px] border border-err-line bg-err-bg px-3 py-2 text-sm text-err">
+      Error loading traces: {error instanceof Error ? error.message : 'Unknown error'}
+    </div>
   ) : null;
 
   if (isPending) {

@@ -12,7 +12,7 @@ import {
 
 export type EngineRunsTab = 'all' | EngineRunStatusFilter;
 
-/** How often the runs console refreshes a live run; the public demo does not poll. */
+/** How often the runs console refreshes a live run. */
 export const ENGINE_RUNS_POLL_MS = 5000;
 
 /** The tab counts are one request per status, so they refresh less often than the list. */

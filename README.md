@@ -65,7 +65,7 @@ Send sample traces (needs Python and uv):
 make e2e
 ```
 
-To listen on another address, set `HOST` and `CONTINUA_AUTH_TOKEN`. The server refuses to start on a non-loopback address without a token, and then every route except `GET /api/health` needs `Authorization: Bearer <token>`.
+To listen on another address, set `HOST` and `CONTINUA_AUTH_TOKEN`. The server refuses to start on a non-loopback address without a token, and then every API route except `GET /api/health` needs `Authorization: Bearer <token>`. The console pages load without the token; the console asks for it on the first `401` and keeps it for the browser tab.
 
 ## Why Continua
 
@@ -155,7 +155,7 @@ See [`sdks/python/README.md`](./sdks/python/README.md) for SDK-specific usage an
 
 ## REST API
 
-The full REST contract lives in [`contracts/openapi/openapi.yaml`](./contracts/openapi/openapi.yaml). On a loopback bind no route needs a credential; with `CONTINUA_AUTH_TOKEN` set, every route except `GET /api/health` needs `Authorization: Bearer <token>`. The 5 MB request-body cap applies to `/v1/ingest`.
+The full REST contract lives in [`contracts/openapi/openapi.yaml`](./contracts/openapi/openapi.yaml). On a loopback bind no route needs a credential; with `CONTINUA_AUTH_TOKEN` set, every route under `/api/` and `/v1/` except `GET /api/health` needs `Authorization: Bearer <token>`. The 5 MB request-body cap applies to `/v1/ingest`.
 
 ## Configuration & development
 

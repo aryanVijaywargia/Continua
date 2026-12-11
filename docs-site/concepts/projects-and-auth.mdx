@@ -16,13 +16,16 @@ The server has two states, chosen by its bind address (`HOST`):
 | Loopback (default `HOST=127.0.0.1`) | None | Every route is open to programs on the machine |
 | Any other address (for example `HOST=0.0.0.0`) | `Authorization: Bearer <token>` | The server refuses to start unless `CONTINUA_AUTH_TOKEN` is set |
 
-With `CONTINUA_AUTH_TOKEN` set, every route needs the bearer token, except
-`GET` and `HEAD /api/health`, which stay open for probes. A missing or wrong token gets
-`401 unauthorized` with `WWW-Authenticate: Bearer`. No other environment variable changes
-auth. The server ignores an `X-API-Key` header.
+With `CONTINUA_AUTH_TOKEN` set, every API route under `/api/` and `/v1/` needs the bearer
+token, except `GET` and `HEAD /api/health`, which stay open for probes. A missing or wrong
+token gets `401 unauthorized` with `WWW-Authenticate: Bearer`. No other environment
+variable changes auth. The server ignores an `X-API-Key` header.
 
-The debugger UI does not send a bearer token. To use the UI on a remote host, keep the
-loopback bind and reach it through an SSH tunnel.
+`GET` and `HEAD` requests outside `/api/` and `/v1/` load the debugger console's static
+files without the token, because a browser cannot add a header to a page load. Those
+files hold no data. The console asks for the token on the first `401`, keeps it in the
+browser tab, and sends it as a bearer on every API request. See
+[Debugger access](/debugger/overview#access).
 
 Loopback trust covers programs on the machine, not web pages in its browser. The server
 rejects a `Host` or `Origin` header that names a host it does not answer, so a page on
@@ -44,6 +47,9 @@ checks, in order:
 3. Neither: the `default` project, which the server creates at start.
 
 Requesting a trace, session, or engine run that belongs to another project returns `404`.
+
+The debugger console sends `project_id` for the project picked in its dropdown, so it
+reads only projects that exist and never creates one.
 
 ## Lifecycle of a project
 

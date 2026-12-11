@@ -2,8 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Download } from 'lucide-react';
-import { fetchSessions, isAuthError, type Session } from '../api/client';
-import { AuthErrorBanner } from '../components/AuthErrorBanner';
+import { fetchSessions, type Session } from '../api/client';
 import {
   Btn,
   Chip,
@@ -205,22 +204,9 @@ function SessionsContent() {
       </FilterBar>
 
       {sessionsQuery.error ? (
-        isAuthError(sessionsQuery.error) ? (
-          <AuthErrorBanner
-            message={
-              sessionsQuery.error instanceof Error
-                ? sessionsQuery.error.message
-                : 'Invalid or missing API key'
-            }
-          />
-        ) : (
-          <div className="border-b border-err-line bg-err-bg px-5 py-3 text-sm text-err">
-            Error loading sessions:{' '}
-            {sessionsQuery.error instanceof Error
-              ? sessionsQuery.error.message
-              : 'Unknown error'}
-          </div>
-        )
+        <div className="border-b border-err-line bg-err-bg px-5 py-3 text-sm text-err">
+          Error loading sessions: {sessionsQuery.error.message}
+        </div>
       ) : null}
 
       {sessionsQuery.isPending && !sessionsQuery.data ? (

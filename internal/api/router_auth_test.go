@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -71,8 +72,9 @@ func requireTrace(t *testing.T, s *store.Store, traceID string) (id, projectID u
 	return id, projectID
 }
 
-// With CONTINUA_AUTH_TOKEN set, every route group needs the bearer token, and
-// the right token opens each of them. Only the health probe stays open (#282).
+// With CONTINUA_AUTH_TOKEN set, every API route group needs the bearer token,
+// and the right token opens each of them. Only the health probe and the
+// console's page reads stay open (#282, #536).
 func TestNewRouter_TokenGuardsEveryRouteGroup(t *testing.T) {
 	const token = "router-auth-token"
 	router, _ := newIngestRouter(t, token)
@@ -108,8 +110,11 @@ func TestNewRouter_TokenGuardsEveryRouteGroup(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 			return req
 		}},
-		{name: "web ui", newRequest: func() *http.Request {
-			return httptest.NewRequest(http.MethodGet, "/", nil)
+		{name: "unknown api path", want: http.StatusNotFound, newRequest: func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/api/unknown", nil)
+		}},
+		{name: "page write", want: http.StatusMethodNotAllowed, newRequest: func() *http.Request {
+			return httptest.NewRequest(http.MethodPost, "/traces", nil)
 		}},
 	}
 	credentials := []struct {
@@ -150,6 +155,42 @@ func TestNewRouter_TokenGuardsEveryRouteGroup(t *testing.T) {
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
 		assert.Equal(t, http.StatusOK, rec.Code)
 	})
+}
+
+// A browser cannot send a bearer token on a page load, so with
+// CONTINUA_AUTH_TOKEN set the console's pages and assets still load without
+// it. They hold no data: the console then sends the token on every API call
+// (#536).
+func TestNewRouter_TokenLeavesConsolePagesOpen(t *testing.T) {
+	router, _ := newIngestRouter(t, "router-auth-token")
+
+	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/", nil),
+		httptest.NewRequest(http.MethodHead, "/", nil),
+		httptest.NewRequest(http.MethodGet, "/traces/"+uuid.NewString(), nil),
+		httptest.NewRequest(http.MethodGet, "/assets/index.js", nil),
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		assert.NotEqual(t, http.StatusUnauthorized, rec.Code, req.Method+" "+req.URL.Path)
+	}
+}
+
+// The page-read exemption in middleware.BearerToken holds only while every
+// API route lives under /api/ or /v1/: a route mounted anywhere else would
+// answer a GET without the token.
+func TestNewRouter_EveryAPIRouteLivesUnderAPIOrV1(t *testing.T) {
+	router, _ := newIngestRouter(t, "router-auth-token")
+	routes, ok := router.(chi.Routes)
+	require.True(t, ok)
+
+	err := chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if route != "/*" {
+			assert.Truef(t, strings.HasPrefix(route, "/api/") || strings.HasPrefix(route, "/v1/"), "%s %s", method, route)
+		}
+		return nil
+	})
+	require.NoError(t, err)
 }
 
 // Without a token the server takes every request with no credential, and the

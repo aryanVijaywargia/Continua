@@ -5,7 +5,6 @@ import {
   QueryClientProvider,
 } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearApiKey, setApiKey } from '../api/client';
 import { shouldPollEnginePendingWork, useEnginePendingWork } from './useEnginePendingWork';
 import { TIMELINE_POLL_INTERVAL_MS } from './useTraceTimeline';
 
@@ -51,11 +50,9 @@ beforeEach(() => {
     )
   );
   vi.stubGlobal('fetch', fetchMock);
-  setApiKey('test-key');
 });
 
 afterEach(() => {
-  clearApiKey();
   localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -101,7 +98,6 @@ describe('useEnginePendingWork', () => {
       (fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.headers
     ).toMatchObject({
       'Content-Type': 'application/json',
-      Authorization: 'Bearer test-key',
     });
 
     const initialCallCount = fetchMock.mock.calls.length;
@@ -136,11 +132,14 @@ describe('useEnginePendingWork', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('stops polling once the run is not found', async () => {
+  it.each([
+    [404, 'not_found', 'the run is not found'],
+    [403, 'origin_not_allowed', 'the server refuses this console'],
+  ])('stops polling after a %i (%s)', async (status, code) => {
     fetchMock.mockImplementation(() =>
       Promise.resolve(
-        new Response(JSON.stringify({ code: 'not_found', message: 'engine run not found' }), {
-          status: 404,
+        new Response(JSON.stringify({ code, message: 'no' }), {
+          status,
           headers: { 'Content-Type': 'application/json' },
         })
       )

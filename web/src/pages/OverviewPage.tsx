@@ -8,8 +8,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { RefreshCw } from 'lucide-react';
-import { fetchSpans, fetchTraces, isAuthError, type FetchTracesParams } from '../api/client';
-import { AuthErrorBanner } from '../components/AuthErrorBanner';
+import { fetchSpans, fetchTraces, type FetchTracesParams } from '../api/client';
 import { formatCost, formatDuration, formatTokens } from '../utils/format';
 import {
   appendProjectToPath,
@@ -153,10 +152,6 @@ export function OverviewPage() {
     priorQuery,
     priorFailedQuery,
   ];
-  const authError = allQueries.map((query) => query.error).find(isAuthError);
-  if (authError) {
-    return <AuthErrorBanner message={authError.message} />;
-  }
   const loadError = allQueries.find((query) => query.error)?.error;
 
   const tracesLink = (extra?: Record<string, string>) =>

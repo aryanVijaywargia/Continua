@@ -3,8 +3,8 @@ title: "Debugger overview"
 description: "A tour of the Continua debugger UI and when to reach for each page."
 ---
 
-The Continua debugger is an embedded React app served by the platform binary at `/`. It
-gives operators and engineers a failure-first view of every trace, span, session, and
+The Continua debugger is an embedded React app served by the platform binary. `/` opens
+the traces list. It gives operators and engineers a failure-first view of every trace, span, session, and
 engine run flowing through your Continua deployment.
 
 This page is a map. Each section links to a deeper page covering that surface.
@@ -20,17 +20,25 @@ This page is a map. Each section links to a deeper page covering that surface.
 | [Session compare](/debugger/session-compare) | `/sessions/:id/compare` | Diff baseline vs candidate traces in the same session |
 | [Engine runs](/debugger/engine-runs) | `/engine/runs` | Inspect durable engine workflow runs |
 | Engine health | `/tools/engine-health` | Projector, queue, worker, and retention health, plus projection repair |
-| Projects | `/projects` | Create, rename, and delete projects |
-| [Settings](/debugger/settings-and-theming) | `/settings` | Theme |
+| [Settings](/debugger/settings-and-theming) | `/settings` | Theme and access token |
 
 ## Access
 
-On a loopback bind, the console needs no credential. When more than one project exists,
-the project selector picks which project each read uses.
+On a loopback bind, the console needs no credential.
 
-The console does not send a bearer token, so it cannot load data from a server that has
-`CONTINUA_AUTH_TOKEN` set. To use the console on a remote host, keep the loopback bind and
-reach it through an SSH tunnel.
+On a server that has `CONTINUA_AUTH_TOKEN` set, the console pages load without the token,
+but every API request needs it. When the server answers `401`, the console shows one
+**Enter access token** screen and stops all requests. The console keeps the token in the
+browser tab's `sessionStorage` until the tab closes, and sends it as
+`Authorization: Bearer <token>` on every request, polls included. A wrong token shows the
+screen again. **Forget token** on the [Settings](/debugger/settings-and-theming) page
+clears it.
+
+The project dropdown in the shell picks which project each read uses. The console waits
+for the project list before it loads a page, and keeps the selected project in the URL as
+`project_id`. Switching project on a trace or session detail page opens the traces or
+sessions list of the new project. On the traces, sessions, or engine runs list, the switch
+keeps the filters but drops session and run ids, the selected trace, and the page offset.
 
 ## Productivity surfaces
 

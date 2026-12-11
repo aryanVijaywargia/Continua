@@ -2,7 +2,6 @@ import { act } from 'react';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearApiKey, setApiKey } from '../api/client';
 import { downloadJsonFile } from '../utils/downloadJson';
 import {
   OTHER_SESSION_ID,
@@ -43,11 +42,9 @@ beforeEach(() => {
   vi.mocked(downloadJsonFile).mockReset();
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
-  setApiKey('test-key');
 });
 
 afterEach(() => {
-  clearApiKey();
   localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -153,22 +150,6 @@ describe('SessionsPage', () => {
       screen.getByRole('button', { name: 'Clear User filter' })
     ).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Rows per page' })).toHaveDisplayValue('50');
-  });
-
-  it('shows the auth recovery banner when the sessions request returns 401', async () => {
-    fetchMock.mockImplementation(
-      buildFetchHandler({
-        sessionsList: () => jsonResponse({ message: 'Invalid or missing API key' }, 401),
-      })
-    );
-
-    renderTraceRoutes(['/sessions']);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid or missing API key');
-    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
-      'href',
-      '/sessions'
-    );
   });
 
   it('normalizes malformed params in the URL', async () => {

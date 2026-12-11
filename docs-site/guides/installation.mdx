@@ -121,7 +121,7 @@ Common optional variables:
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Server bind host |
-| `CONTINUA_AUTH_TOKEN` | unset | Bearer token every request must send, except `GET /api/health`. Required when `HOST` is not a loopback address |
+| `CONTINUA_AUTH_TOKEN` | unset | Bearer token every API request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. The debugger console asks for it |
 | `PORT` | `8080` | Server bind port |
 | `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |

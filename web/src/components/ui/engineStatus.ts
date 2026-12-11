@@ -1,9 +1,5 @@
 import { queryOptions } from '@tanstack/react-query';
-import {
-  fetchEngineHealth,
-  isAuthError,
-  type EngineHealthResponse,
-} from '../../api/client';
+import { ApiError, fetchEngineHealth, type EngineHealthResponse } from '../../api/client';
 
 export type EngineStatusTone = 'ok' | 'warn' | 'err' | 'off';
 
@@ -18,14 +14,15 @@ export interface EngineStatus {
 
 /**
  * The engine health query, shared by the shell pill and the Engine health
- * page so both read one cache entry per project. Polling stops once the
- * engine API answers unauthorised: a retry cannot change that.
+ * page so both read one cache entry per project. It stops polling on a 403:
+ * a server that refuses this console's Host or Origin refuses every poll.
  */
 export function engineHealthQueryOptions(projectId: string | undefined, pollMs: number) {
   return queryOptions({
     queryKey: ['engine-health', projectId ?? null],
     queryFn: fetchEngineHealth,
-    refetchInterval: (query) => (isAuthError(query.state.error) ? false : pollMs),
+    refetchInterval: (query) =>
+      query.state.error instanceof ApiError && query.state.error.status === 403 ? false : pollMs,
   });
 }
 
@@ -34,9 +31,6 @@ export function describeEngineStatus(
   health: EngineHealthResponse | undefined,
   error: unknown
 ): EngineStatus {
-  if (isAuthError(error)) {
-    return { tone: 'off', label: 'Engine: no access', short: 'No access' };
-  }
   if (error) {
     return { tone: 'err', label: 'Engine unreachable', short: 'Unreachable' };
   }

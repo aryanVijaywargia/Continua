@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query';
 import {
   ApiError,
   fetchEnginePendingWork,
-  isAuthError,
   type EnginePendingWorkResponse,
   type EngineRunStatus,
 } from '../api/client';
@@ -24,9 +23,13 @@ export function shouldPollEnginePendingWork(
   );
 }
 
-/** A missing run (404) or missing access (401, 403) will not change on the next poll. */
+/**
+ * A missing run (404) will not appear on the next poll, and a server that
+ * refuses this console (403, a Host or Origin it does not answer) will refuse
+ * the next poll too.
+ */
 export function stopsEnginePolling(error: unknown): boolean {
-  return (error instanceof ApiError && error.status === 404) || isAuthError(error);
+  return error instanceof ApiError && (error.status === 404 || error.status === 403);
 }
 
 export function useEnginePendingWork(

@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
-import { clearApiKey, setApiKey } from '../api/client';
 import { ThemeProvider } from '../hooks/ThemeProvider';
 import {
   createDeferredResponse,
@@ -78,11 +77,9 @@ beforeEach(() => {
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
-  setApiKey('test-key');
 });
 
 afterEach(() => {
-  clearApiKey();
   localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -276,20 +273,6 @@ describe('EngineProjectionRepair', () => {
     expect(instanceKey).toHaveValue('instance-400');
     expect(definitionName).toHaveValue('definition-400');
     expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it('maps backend 401 failures to the authentication banner', async () => {
-    const user = userEvent.setup();
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse({ code: 'invalid_api_key', message: 'Invalid API key' }, 401)
-    );
-    renderRepair();
-
-    await user.click(screen.getByRole('button', { name: 'Run dry run' }));
-
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Authentication required');
-    expect(alert).toHaveTextContent('Invalid API key');
   });
 
   it('maps backend 500 failures to the backend-failure state', async () => {

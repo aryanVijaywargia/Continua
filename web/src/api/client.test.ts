@@ -2,18 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
   backfillEngineProjections,
-  clearApiKey,
-  deleteProject,
   fetchAPI,
-  forgetProjectApiKey,
-  getFallbackProjectApiKey,
-  getKnownProjectApiKey,
-  rememberProjectApiKey,
-  setAccessTokenProvider,
-  setLocalApiKeyMode,
-  setLocalSingleUserMode,
-  setPublicDemoMode,
-  setSelectedProjectIdProvider,
+  fetchProjects,
+  forgetAccessToken,
+  getAccessToken,
+  onUnauthorized,
+  setAccessToken,
   shouldRetryQuery,
 } from './client';
 
@@ -21,156 +15,87 @@ const PROJECT_ID = '11111111-1111-1111-1111-111111111111';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function unauthorized(): Response {
+  return jsonResponse({ code: 'unauthorized', message: 'A valid bearer token is required' }, 401);
+}
+
+function requestUrl(call = 0): URL {
+  return new URL(String(fetchMock.mock.calls[call]?.[0]), 'http://localhost');
+}
+
+function requestHeaders(call = 0): Record<string, string> {
+  return (fetchMock.mock.calls[call]?.[1] as RequestInit).headers as Record<string, string>;
+}
+
 beforeEach(() => {
-  fetchMock = vi.fn();
+  fetchMock = vi.fn(async () => jsonResponse({}));
   vi.stubGlobal('fetch', fetchMock);
-  window.localStorage.clear();
-  clearApiKey();
-  setAccessTokenProvider(null);
-  setPublicDemoMode(false);
-  setLocalSingleUserMode(false);
-  setSelectedProjectIdProvider(null);
+  window.sessionStorage.clear();
+  window.history.replaceState(null, '', `/traces?project_id=${PROJECT_ID}`);
 });
 
 afterEach(() => {
-  clearApiKey();
-  setAccessTokenProvider(null);
-  setPublicDemoMode(false);
-  setLocalSingleUserMode(false);
-  setSelectedProjectIdProvider(null);
+  window.sessionStorage.clear();
+  window.history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
 });
 
 describe('client', () => {
-  it('sends bearer auth and the selected project_id on debugger requests', async () => {
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ traces: [], total: 0 }), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      })
-    );
-    setAccessTokenProvider(async () => 'operator-token');
-    setSelectedProjectIdProvider(() => PROJECT_ID);
-
+  it("scopes debugger and engine requests to the page URL's project", async () => {
     await fetchAPI('/api/traces');
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const requestUrl = new URL(
-      String(fetchMock.mock.calls[0]?.[0]),
-      'http://localhost'
-    );
-    expect(requestUrl.pathname).toBe('/api/traces');
-    expect(requestUrl.searchParams.get('project_id')).toBe(PROJECT_ID);
-    expect(
-      (fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.headers
-    ).toMatchObject({
-      'Content-Type': 'application/json',
-      Authorization: 'Bearer operator-token',
-    });
-  });
-
-  it('sends no Authorization header in local single-user mode', async () => {
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ traces: [], total: 0 }), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      })
-    );
-    setLocalSingleUserMode(true);
-    setSelectedProjectIdProvider(() => PROJECT_ID);
-
-    await expect(fetchAPI('/api/traces')).resolves.toBeDefined();
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const requestUrl = new URL(
-      String(fetchMock.mock.calls[0]?.[0]),
-      'http://localhost'
-    );
-    expect(requestUrl.searchParams.get('project_id')).toBe(PROJECT_ID);
-    const headers = (fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)
-      ?.headers as Record<string, string> | undefined;
-    expect(headers).toBeDefined();
-    expect(headers).not.toHaveProperty('Authorization');
-  });
-
-  it('sends the selected project_id on engine operator requests', async () => {
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ run_id: 'run-1' }), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      })
-    );
-    setAccessTokenProvider(async () => 'operator-token');
-    setSelectedProjectIdProvider(() => PROJECT_ID);
-
     await fetchAPI('/v1/engine/runs/run-1/pending-work');
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const requestUrl = new URL(
-      String(fetchMock.mock.calls[0]?.[0]),
-      'http://localhost'
-    );
-    expect(requestUrl.pathname).toBe('/v1/engine/runs/run-1/pending-work');
-    expect(requestUrl.searchParams.get('project_id')).toBe(PROJECT_ID);
+    expect(requestUrl(0).pathname).toBe('/api/traces');
+    expect(requestUrl(0).searchParams.get('project_id')).toBe(PROJECT_ID);
+    expect(requestUrl(1).pathname).toBe('/v1/engine/runs/run-1/pending-work');
+    expect(requestUrl(1).searchParams.get('project_id')).toBe(PROJECT_ID);
   });
 
-  it("scopes requests to the page URL's project until the shell selects one", async () => {
-    fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
-    setLocalSingleUserMode(true);
-    window.history.replaceState(null, '', `/tools/engine-health?project_id=${PROJECT_ID}`);
+  it('keeps a project_id the request names itself', async () => {
+    const otherProjectId = '22222222-2222-2222-2222-222222222222';
 
-    try {
-      await fetchAPI('/v1/engine/health');
-    } finally {
-      window.history.replaceState(null, '', '/');
-    }
+    await fetchAPI(`/api/traces/trace-1?project_id=${otherProjectId}`);
 
-    const requestUrl = new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost');
-    expect(requestUrl.searchParams.get('project_id')).toBe(PROJECT_ID);
+    expect(requestUrl().searchParams.getAll('project_id')).toEqual([otherProjectId]);
   });
 
-  it('posts projection backfill requests for the selected project', async () => {
-    fetchMock.mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          dry_run: true,
-          limit: 50,
-          eligible_count: 0,
-          repair_requested_count: 0,
-          skipped_count: 0,
-          results: [],
-        }),
-        {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/json',
-          },
-        }
-      )
-    );
-    setAccessTokenProvider(async () => 'operator-token');
-    setSelectedProjectIdProvider(() => PROJECT_ID);
+  it('follows the page URL when the project changes', async () => {
+    const otherProjectId = '22222222-2222-2222-2222-222222222222';
+    await fetchAPI('/v1/engine/health');
 
+    window.history.replaceState(null, '', `/traces?project_id=${otherProjectId}`);
+    await fetchAPI('/v1/engine/health');
+
+    expect(requestUrl(0).searchParams.get('project_id')).toBe(PROJECT_ID);
+    expect(requestUrl(1).searchParams.get('project_id')).toBe(otherProjectId);
+  });
+
+  it('does not scope the project list, which a deleted project_id would break', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ projects: [] }));
+
+    await fetchProjects();
+
+    expect(requestUrl().pathname).toBe('/api/projects');
+    expect(requestUrl().searchParams.has('project_id')).toBe(false);
+  });
+
+  it('posts projection backfill requests for the page project', async () => {
     await backfillEngineProjections({
       dry_run: true,
       limit: 50,
       engine_projection_state: 'summary_only',
     });
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const requestUrl = new URL(
-      String(fetchMock.mock.calls[0]?.[0]),
-      'http://localhost'
-    );
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
-    expect(requestUrl.pathname).toBe('/v1/engine/projections/backfill');
-    expect(requestUrl.searchParams.get('project_id')).toBe(PROJECT_ID);
+    expect(requestUrl().pathname).toBe('/v1/engine/projections/backfill');
+    expect(requestUrl().searchParams.get('project_id')).toBe(PROJECT_ID);
     expect(init?.method).toBe('POST');
     expect(JSON.parse(String(init?.body))).toEqual({
       dry_run: true,
@@ -179,172 +104,109 @@ describe('client', () => {
     });
   });
 
-  it('reports missing credentials as a project API-key issue', async () => {
-    const rejection = await fetchAPI('/api/traces').then(
-      () => {
-        throw new Error('expected fetchAPI to reject');
-      },
-      (error: unknown) => error
+  it('refuses a path that leaves this origin, so the token never goes off-site', async () => {
+    setAccessToken('server-token');
+
+    await expect(fetchAPI('//elsewhere.example/api/traces')).rejects.toThrow(
+      'API path leaves this origin: //elsewhere.example/api/traces'
+    );
+    await expect(fetchAPI('https://elsewhere.example/api/traces')).rejects.toThrow(
+      'API path leaves this origin'
     );
 
-    expect(rejection).toBeInstanceOf(ApiError);
-    expect(rejection).toMatchObject({
-      status: 401,
-      code: 'api_key_required',
-      message: 'Project API key required',
-    } satisfies Partial<ApiError>);
-    expect((rejection as ApiError).message).not.toContain('Sign in');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('reports an unresolved token as a project API-key issue', async () => {
-    setAccessTokenProvider(async () => null);
+  it('sends no Authorization header without an access token', async () => {
+    await fetchAPI('/api/traces');
 
-    const rejection = await fetchAPI('/api/traces').then(
-      () => {
-        throw new Error('expected fetchAPI to reject');
-      },
-      (error: unknown) => error
-    );
+    expect(requestHeaders()).toEqual({ 'Content-Type': 'application/json' });
+  });
 
-    expect(rejection).toMatchObject({
+  it('sends the access token as a bearer on every request once set', async () => {
+    setAccessToken('  server-token  ');
+
+    await fetchAPI('/api/traces');
+    await fetchAPI('/v1/engine/health');
+    await fetchProjects();
+
+    expect(getAccessToken()).toBe('server-token');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    for (const call of [0, 1, 2]) {
+      expect(requestHeaders(call)).toMatchObject({ Authorization: 'Bearer server-token' });
+    }
+  });
+
+  it('reports a 401 without a token as a missing token', async () => {
+    const listener = vi.fn();
+    const unsubscribe = onUnauthorized(listener);
+    fetchMock.mockResolvedValue(unauthorized());
+
+    await expect(fetchAPI('/api/traces')).rejects.toMatchObject({
       status: 401,
-      code: 'api_key_required',
-      message: 'Project API key required',
-    } satisfies Partial<ApiError>);
-    expect((rejection as ApiError).message).not.toContain('Sign in');
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('reports a credential-free project delete as a project API-key issue', async () => {
-    const rejection = await deleteProject('project-to-delete').then(
-      () => {
-        throw new Error('expected deleteProject to reject');
-      },
-      (error: unknown) => error
-    );
-
-    expect(rejection).toMatchObject({
-      status: 401,
-      code: 'api_key_required',
-      message: 'Project API key required',
-    } satisfies Partial<ApiError>);
-    expect((rejection as ApiError).message).not.toContain('Sign in');
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('uses a stored local API key when no token provider is installed', async () => {
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ traces: [], total: 0 }), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      })
-    );
-    window.localStorage.setItem('continua_api_key', 'stored-local-key');
-
-    await fetchAPI('/api/traces');
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(
-      (fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.headers
-    ).toMatchObject({
-      'Content-Type': 'application/json',
-      Authorization: 'Bearer stored-local-key',
+      code: 'unauthorized',
     });
+
+    expect(listener.mock.calls).toEqual([[false]]);
+    unsubscribe();
   });
 
-  it("sends the selected project's remembered API key in local API-key mode", async () => {
-    const selectedProjectId = '22222222-2222-2222-2222-222222222222';
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ traces: [], total: 0 }), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      })
-    );
-    window.localStorage.setItem('continua_api_key', 'pk_A');
-    rememberProjectApiKey(selectedProjectId, 'pk_B');
-    setSelectedProjectIdProvider(() => selectedProjectId);
-    setLocalApiKeyMode(true);
+  it('drops a token the server rejects and reports it as rejected', async () => {
+    const listener = vi.fn();
+    const unsubscribe = onUnauthorized(listener);
+    setAccessToken('wrong-token');
+    fetchMock.mockResolvedValue(unauthorized());
 
-    await fetchAPI('/api/traces');
+    await expect(fetchAPI('/api/traces')).rejects.toBeInstanceOf(ApiError);
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(
-      (fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.headers
-    ).toMatchObject({
-      Authorization: 'Bearer pk_B',
-    });
+    expect(listener.mock.calls).toEqual([[true]]);
+    expect(getAccessToken()).toBeNull();
+    unsubscribe();
   });
 
-  it('falls back to the stored API key when the selected project has no remembered key', async () => {
-    const selectedProjectId = '33333333-3333-3333-3333-333333333333';
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ traces: [], total: 0 }), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      })
-    );
-    window.localStorage.setItem('continua_api_key', 'pk_A');
-    setSelectedProjectIdProvider(() => selectedProjectId);
-    setLocalApiKeyMode(true);
+  it('ignores a 401 for a token the user has replaced since the request went out', async () => {
+    const listener = vi.fn();
+    const unsubscribe = onUnauthorized(listener);
+    setAccessToken('old-token');
+    let answer: (response: Response) => void = () => {};
+    fetchMock.mockReturnValue(new Promise<Response>((resolve) => (answer = resolve)));
 
-    await fetchAPI('/api/traces');
+    const request = fetchAPI('/api/traces');
+    setAccessToken('new-token');
+    answer(unauthorized());
+    await expect(request).rejects.toBeInstanceOf(ApiError);
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(
-      (fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.headers
-    ).toMatchObject({
-      Authorization: 'Bearer pk_A',
-    });
+    expect(listener).not.toHaveBeenCalled();
+    expect(getAccessToken()).toBe('new-token');
+    unsubscribe();
   });
 
-  it('allows unauthenticated demo reads when public demo mode is enabled', async () => {
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ traces: [], total: 0 }), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      })
-    );
-    setPublicDemoMode(true);
+  it('forgets the token and tells the listeners the console has none', () => {
+    const listener = vi.fn();
+    const unsubscribe = onUnauthorized(listener);
+    setAccessToken('server-token');
 
-    await fetchAPI('/api/traces');
+    forgetAccessToken();
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(
-      (fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.headers
-    ).toMatchObject({
-      'Content-Type': 'application/json',
-    });
-    expect(
-      (fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.headers
-    ).not.toMatchObject({
-      Authorization: expect.anything(),
-    });
+    expect(getAccessToken()).toBeNull();
+    expect(listener.mock.calls).toEqual([[false]]);
+    unsubscribe();
   });
 
-  it('remembers project API keys and exposes a surviving fallback key', () => {
-    rememberProjectApiKey('project-a', 'pk_project_a');
-    rememberProjectApiKey('project-b', 'pk_project_b');
+  it('stops calling a listener after it unsubscribes', async () => {
+    const listener = vi.fn();
+    onUnauthorized(listener)();
+    fetchMock.mockResolvedValue(unauthorized());
 
-    expect(getKnownProjectApiKey('project-a')).toBe('pk_project_a');
-    forgetProjectApiKey('project-a');
-    expect(getKnownProjectApiKey('project-a')).toBeNull();
-    expect(getFallbackProjectApiKey()).toBe('pk_project_b');
-    expect(getFallbackProjectApiKey('pk_project_b')).toBeNull();
+    await expect(fetchAPI('/api/traces')).rejects.toBeInstanceOf(ApiError);
+
+    expect(listener).not.toHaveBeenCalled();
   });
 
   it('retries server and network failures but never a 4xx answer', () => {
     expect(shouldRetryQuery(0, new ApiError(404, 'not_found', 'Resource not found'))).toBe(false);
     expect(shouldRetryQuery(0, new ApiError(400, 'invalid_request', 'Bad id'))).toBe(false);
-    expect(shouldRetryQuery(0, new ApiError(401, 'missing_api_key', 'API key required'))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiError(401, 'unauthorized', 'A valid bearer token is required'))).toBe(false);
     expect(shouldRetryQuery(0, new ApiError(503, 'error', 'Unavailable'))).toBe(true);
     expect(shouldRetryQuery(0, new TypeError('Failed to fetch'))).toBe(true);
     expect(shouldRetryQuery(3, new TypeError('Failed to fetch'))).toBe(false);

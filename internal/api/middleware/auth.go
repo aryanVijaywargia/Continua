@@ -8,8 +8,14 @@ import (
 )
 
 // BearerToken requires `Authorization: Bearer <token>` on every request when
-// token is set, and answers 401 otherwise. GET and HEAD /api/health stay open,
-// so liveness probes need no secret; the answer holds nothing but liveness.
+// token is set, and answers 401 otherwise. Two kinds of read stay open:
+//
+//   - GET and HEAD /api/health, so liveness probes need no secret; the answer
+//     holds nothing but liveness.
+//   - Page reads (see isPageRead), because a browser cannot add a header to a
+//     page load. They get the console's static build, the same for every
+//     server and holding no data. The console asks for the token on the first
+//     401 and sends it on each API call.
 //
 // An empty token checks nothing. The server is then open to anyone who can
 // reach it, so config.Load allows an empty token only on a loopback bind.
@@ -20,7 +26,7 @@ func BearerToken(token string) func(http.Handler) http.Handler {
 		}
 		want := []byte(token)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isHealthProbe(r) || subtle.ConstantTimeCompare([]byte(bearerToken(r)), want) == 1 {
+			if isHealthProbe(r) || isPageRead(r) || subtle.ConstantTimeCompare([]byte(bearerToken(r)), want) == 1 {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -41,7 +47,18 @@ func bearerToken(r *http.Request) string {
 }
 
 func isHealthProbe(r *http.Request) bool {
-	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/api/health"
+	return isRead(r) && r.URL.Path == "/api/health"
+}
+
+// isPageRead reports a GET or HEAD outside the /api/ and /v1/ namespaces. Every
+// API route lives in those namespaces, so only the embedded console answers
+// such a request (internal/web.Handler, which serves no data).
+func isPageRead(r *http.Request) bool {
+	return isRead(r) && !strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/v1/")
+}
+
+func isRead(r *http.Request) bool {
+	return r.Method == http.MethodGet || r.Method == http.MethodHead
 }
 
 // writeError writes a JSON error response in the API's {code, message} shape.

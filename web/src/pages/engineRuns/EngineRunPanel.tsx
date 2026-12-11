@@ -53,14 +53,12 @@ const TONE_CLASS: Record<EngineHistoryTone, string> = {
 export function EngineRunPanel({
   onClose,
   projectId,
-  readOnly,
   returnTo,
   row,
   traceId,
 }: {
   onClose: () => void;
   projectId?: string;
-  readOnly: boolean;
   returnTo: string;
   row?: Trace;
   traceId: string;
@@ -72,7 +70,7 @@ export function EngineRunPanel({
     queryFn: () => fetchTrace(traceId, projectId),
     refetchInterval: (query) => {
       const status = (row ?? query.state.data)?.engine?.status;
-      return !readOnly && status && !isTerminalEngineStatus(status) ? ENGINE_RUNS_POLL_MS : false;
+      return status && !isTerminalEngineStatus(status) ? ENGINE_RUNS_POLL_MS : false;
     },
   });
   const trace = row ?? detailQuery.data;
@@ -96,7 +94,6 @@ export function EngineRunPanel({
             engine={trace.engine}
             failure={detailQuery.data?.engine?.failure}
             projectId={projectId}
-            readOnly={readOnly}
             returnTo={returnTo}
             startedAt={detailQuery.data?.engine?.created_at ?? trace.started_at}
             traceId={trace.id}
@@ -137,7 +134,6 @@ function RunDetails({
   failure,
   onClose,
   projectId,
-  readOnly,
   returnTo,
   startedAt,
   traceId,
@@ -146,7 +142,6 @@ function RunDetails({
   failure?: EngineFailureSummary;
   onClose: () => void;
   projectId?: string;
-  readOnly: boolean;
   returnTo: string;
   startedAt: string;
   traceId: string;
@@ -158,7 +153,7 @@ function RunDetails({
     queryKey: ['engineRunHistory', engine.run_id, 'panel'],
     queryFn: () => fetchEngineRunHistory(engine.run_id, { limit: HISTORY_PAGE_LIMIT }),
     refetchInterval: (query) =>
-      live && !readOnly && !stopsEnginePolling(query.state.error) ? ENGINE_RUNS_POLL_MS : false,
+      live && !stopsEnginePolling(query.state.error) ? ENGINE_RUNS_POLL_MS : false,
   });
   const waitState = live ? (pendingWork.data?.current_wait ?? engine.wait_state) : undefined;
   const openTrace = (
@@ -198,7 +193,7 @@ function RunDetails({
             </>
           ) : null}
         </dl>
-        {readOnly || !status ? (
+        {!status ? (
           <div className="flex flex-wrap gap-2">{openTrace}</div>
         ) : (
           <EngineRunControls runId={engine.run_id} status={status} traceId={traceId}>

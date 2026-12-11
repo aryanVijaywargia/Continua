@@ -1,8 +1,8 @@
-import { useId, useState, type ReactNode } from 'react';
-import { Link, Navigate, useLocation } from 'react-router-dom';
-import { clearApiKey, getApiKey, setApiKey } from '../api/client';
+import { useId, type ReactNode } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { forgetAccessToken, getAccessToken } from '../api/client';
+import { Btn } from '../components/DebuggerKit';
 import { useTheme } from '../hooks/useTheme';
-import { useRuntimeAuth } from '../auth/runtime';
 import { PageHeader } from '../components/ui/PageHeader';
 import {
   buildProjectOnlySearch,
@@ -18,49 +18,17 @@ const THEME_OPTIONS = [
 
 export function SettingsPage() {
   const location = useLocation();
-  const runtimeAuth = useRuntimeAuth();
   const { mode, resolvedTheme, setMode } = useTheme();
-  const [localApiKeyDraft, setLocalApiKeyDraft] = useState(() => getApiKey() ?? '');
-  const [localApiKeySaved, setLocalApiKeySaved] = useState(() => Boolean(getApiKey()));
   const projectId = getProjectIdFromSearchParams(new URLSearchParams(location.search));
-
-  if (runtimeAuth.public_demo_enabled) {
-    return <Navigate to="/dashboard" replace />;
-  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader
-        description="Local self-host access uses a project API key. Theme controls stay here."
-        title="Settings"
-      />
+      <PageHeader description="Console preferences and operator tools." title="Settings" />
 
       <div className="flex max-w-[980px] flex-col px-5 pb-8 pt-2">
-        <section className="max-w-xl py-[22px]">
-          <LocalApiKeySettings
-            draft={localApiKeyDraft}
-            saved={localApiKeySaved}
-            onDraftChange={setLocalApiKeyDraft}
-            onSave={() => {
-              const normalizedKey = localApiKeyDraft.trim();
-              if (!normalizedKey) {
-                return;
-              }
-              setApiKey(normalizedKey);
-              setLocalApiKeyDraft(normalizedKey);
-              setLocalApiKeySaved(true);
-            }}
-            onClear={() => {
-              clearApiKey();
-              setLocalApiKeyDraft('');
-              setLocalApiKeySaved(false);
-            }}
-          />
-        </section>
-
         <SettingsSection
           title="Appearance"
-          description="The theme applies to the console and the landing page."
+          description="The theme applies to the whole console."
         >
           <div
             role="group"
@@ -91,6 +59,17 @@ export function SettingsPage() {
             </p>
           ) : null}
         </SettingsSection>
+
+        {getAccessToken() ? (
+          <SettingsSection
+            title="Access token"
+            description="This browser tab sends the server's access token with each request."
+          >
+            <Btn kind="secondary" size="sm" onClick={forgetAccessToken}>
+              Forget token
+            </Btn>
+          </SettingsSection>
+        ) : null}
 
         <SettingsSection
           title="Operations"
@@ -139,78 +118,5 @@ function SettingsSection({
       </div>
       <div className="min-w-0 flex-[3_1_480px]">{children}</div>
     </section>
-  );
-}
-
-function LocalApiKeySettings({
-  draft,
-  saved,
-  onDraftChange,
-  onSave,
-  onClear,
-}: {
-  draft: string;
-  saved: boolean;
-  onDraftChange: (value: string) => void;
-  onSave: () => void;
-  onClear: () => void;
-}) {
-  return (
-    <>
-      <div className="mb-4">
-        <h2 className="text-xl font-black tight-headline text-[var(--continua-text-primary)]">
-          Local API key
-        </h2>
-        <p className="mt-1 text-sm text-[var(--continua-text-secondary)]">
-          Store a project API key in this browser for local self-hosted debugging.
-        </p>
-      </div>
-
-      <div className="app-surface-muted p-4">
-        <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--continua-text-muted)]">
-          Current key
-        </div>
-        <div className="mt-2 text-sm text-[var(--continua-text-primary)]">
-          {saved ? 'Saved in this browser' : 'No key saved'}
-        </div>
-      </div>
-
-      <div className="mt-5">
-        <label
-          htmlFor="settings-local-api-key"
-          className="mb-2 block text-sm font-semibold text-[var(--continua-text-primary)]"
-        >
-          Project API key
-        </label>
-        <input
-          id="settings-local-api-key"
-          className="app-input w-full"
-          type="password"
-          autoComplete="off"
-          value={draft}
-          onChange={(event) => onDraftChange(event.target.value)}
-          placeholder="pk_..."
-        />
-      </div>
-
-      <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-        <button
-          type="button"
-          className="app-button-primary"
-          onClick={onSave}
-          disabled={draft.trim() === ''}
-        >
-          Save local key
-        </button>
-        <button
-          type="button"
-          className="app-button-secondary"
-          onClick={onClear}
-          disabled={!saved}
-        >
-          Clear local key
-        </button>
-      </div>
-    </>
   );
 }

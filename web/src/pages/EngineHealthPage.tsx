@@ -10,9 +10,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { ApiError, isAuthError, type EngineHealthResponse } from '../api/client';
-import { useRuntimeAuth } from '../auth/runtime';
-import { AuthErrorBanner } from '../components/AuthErrorBanner';
+import { ApiError, type EngineHealthResponse } from '../api/client';
 import { StaleNotice } from '../components/DataState';
 import { Btn } from '../components/DebuggerKit';
 import { DateTime } from '../components/ui/DateTime';
@@ -278,10 +276,7 @@ export function EngineHealthPage() {
   const healthQuery = useQuery(engineHealthQueryOptions(projectId, POLL_INTERVAL_MS));
   const health = healthQuery.data;
   const error = healthQuery.error;
-  // The public demo serves projection dry runs but not engine health, so its 401 here says nothing about repair.
-  const isPublicDemo = useRuntimeAuth().public_demo_enabled === true;
-  const showRepair = isPublicDemo || !isAuthError(error);
-  const scrollToRepair = showRepair && location.hash === `#${PROJECTION_REPAIR_ID}`;
+  const scrollToRepair = location.hash === `#${PROJECTION_REPAIR_ID}`;
   const healthSettled = !healthQuery.isPending;
 
   // Wait for the metrics above the section to render, so it does not move after the scroll.
@@ -292,9 +287,7 @@ export function EngineHealthPage() {
   }, [scrollToRepair, healthSettled]);
 
   let body: ReactNode = null;
-  if (error && isAuthError(error)) {
-    body = <AuthErrorBanner message={errorMessage(error)} />;
-  } else if (error) {
+  if (error) {
     const staleAge = health
       ? describeAge(healthQuery.dataUpdatedAt, healthQuery.errorUpdatedAt || Date.now())
       : undefined;
@@ -360,12 +353,8 @@ export function EngineHealthPage() {
         title="Engine health"
       />
       <div className="min-h-0 flex-1 overflow-auto xl:grid xl:grid-cols-[minmax(0,1fr)_380px]">
-        <div
-          className={`flex min-w-0 flex-col gap-7 px-5 pb-7 pt-[18px] ${showRepair ? '' : 'xl:col-span-2'}`}
-        >
-          {body}
-        </div>
-        {showRepair ? <EngineProjectionRepair projectId={projectId} /> : null}
+        <div className="flex min-w-0 flex-col gap-7 px-5 pb-7 pt-[18px]">{body}</div>
+        <EngineProjectionRepair projectId={projectId} />
       </div>
     </div>
   );

@@ -8,8 +8,7 @@ import {
 } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Download, ListFilter, SlidersHorizontal, X } from 'lucide-react';
-import { fetchTraces, isAuthError } from '../api/client';
-import { AuthErrorBanner } from '../components/AuthErrorBanner';
+import { fetchTraces } from '../api/client';
 import { Kbd } from '../components/DebuggerKit';
 import { PaginationControls } from '../components/PaginationControls';
 import { TabPanel, Tabs } from '../components/ui/Tabs';
@@ -596,20 +595,16 @@ export function TracesPage() {
       />
 
       {tracesQuery.error ? (
-        isAuthError(tracesQuery.error) ? (
-          <AuthErrorBanner message={getErrorMessage(tracesQuery.error)} />
-        ) : (
-          <div className="border-b border-err-line bg-err-bg px-5 py-3 text-sm text-err">
-            <span>Could not load traces</span>: {getErrorMessage(tracesQuery.error)}
-            <button
-              type="button"
-              className="ml-3 font-semibold underline underline-offset-2"
-              onClick={() => void tracesQuery.refetch()}
-            >
-              Retry
-            </button>
-          </div>
-        )
+        <div className="border-b border-err-line bg-err-bg px-5 py-3 text-sm text-err">
+          <span>Could not load traces</span>: {getErrorMessage(tracesQuery.error)}
+          <button
+            type="button"
+            className="ml-3 font-semibold underline underline-offset-2"
+            onClick={() => void tracesQuery.refetch()}
+          >
+            Retry
+          </button>
+        </div>
       ) : null}
       {dateRangeError ? (
         <div className="border-b border-err-line bg-err-bg px-5 py-3 text-sm text-err">
