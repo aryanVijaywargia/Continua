@@ -31,6 +31,9 @@ import (
 // darkLaunchProjectID is the fixed demo project used by the dark-launch CLI.
 var darkLaunchProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 
+// darkLaunchProjectName is the name start gives the dark-launch project.
+const darkLaunchProjectName = "Engine Dark Launch"
+
 type commandExitError struct {
 	code int
 }
@@ -308,15 +311,20 @@ server. See ` + runYourOwnWorkflowsDoc + `.`,
 	return cmd
 }
 
+// ensureDarkLaunchProject creates the dark-launch project once. Project names
+// are unique, and a user can take darkLaunchProjectName first through
+// X-Continua-Project. The dark-launch project then gets the name with its id
+// appended, as migration 000026 renames duplicate names.
 func ensureDarkLaunchProject(ctx context.Context, tx *enginestore.Tx) error {
-	if _, err := tx.Tx().Exec(ctx, `
+	_, err := tx.Tx().Exec(ctx, `
 		INSERT INTO public.projects (id, name)
-		VALUES ($1, $2)
-		ON CONFLICT (id) DO NOTHING
-	`, darkLaunchProjectID, "Engine Dark Launch"); err != nil {
-		return err
-	}
-	return nil
+		SELECT $1::uuid, CASE
+			WHEN EXISTS (SELECT 1 FROM public.projects WHERE name = $2::text) THEN $2::text || ' (' || $1::uuid::text || ')'
+			ELSE $2
+		END
+		ON CONFLICT DO NOTHING
+	`, darkLaunchProjectID, darkLaunchProjectName)
+	return err
 }
 
 func signalCmd() *cobra.Command {
