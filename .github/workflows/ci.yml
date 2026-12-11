@@ -176,7 +176,9 @@ jobs:
 
   test-web-smoke:
     name: Test Web Smoke
-    runs-on: ubuntu-latest
+    # Playwright 1.60 cannot install Chromium's system packages on Ubuntu 26.04,
+    # the current ubuntu-latest image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
