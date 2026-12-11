@@ -59,6 +59,7 @@ var pgOnly = map[string]string{
 	"index traces (project_id, start_time DESC)":         "the trace lists order by COALESCE(start_time, server_received_at)",
 	"index traces (project_id, server_received_at DESC)": "the trace lists order by COALESCE(start_time, server_received_at)",
 	"index traces (project_id, session_id)":              "idx_traces_project_session adds the trace-list order to it (#450)",
+	"index traces (project_id, status)":                  "idx_traces_status adds the trace-list order to it (#451)",
 	"index span_events (event_ts)":                       "no query reads events by time across traces",
 
 	// A new file has no sqlite_stat1, so the planner read a trace through these
@@ -73,6 +74,7 @@ var pgOnly = map[string]string{
 var sqliteOnly = map[string]string{
 	"index traces (project_id, expression DESC, id DESC)":             "the order of the trace lists of a project (#450)",
 	"index traces (project_id, session_id, expression DESC, id DESC)": "the order of the trace lists of a session (#450)",
+	"index traces (project_id, status, expression DESC, id DESC)":     "the order of the trace lists of a status (#451)",
 	"column traces.span_cost_sum":                                     "the span triggers keep the totals incremental (#522)",
 	"column traces.failed_spans":                                      "the span triggers keep the totals incremental (#522)",
 }
@@ -351,14 +353,15 @@ func TestBaselineReadsATraceByTraceID(t *testing.T) {
 }
 
 // TestBaselineListsTracesInIndexOrder checks the plan of the trace lists in
-// db/platform/queries/sqlite/traces.sql on a new file: each reads its page from an index
-// in list order, with no sort.
+// db/platform/queries/sqlite/traces.sql and of the status filter in search.go on a new
+// file: each reads its page from an index in list order, with no sort.
 func TestBaselineListsTracesInIndexOrder(t *testing.T) {
 	t.Parallel()
 	db := newBaseline(t)
 	tests := []struct{ where, read string }{
 		{"t.project_id = ?1", "SEARCH t USING INDEX idx_traces_project_time (project_id=?)"},
 		{"t.session_id = ?2 AND t.project_id = ?1", "SEARCH t USING INDEX idx_traces_project_session (project_id=? AND session_id=?)"},
+		{"t.project_id = ?1 AND t.status = 'running'", "SEARCH t USING INDEX idx_traces_status (project_id=? AND status=?)"},
 	}
 	for _, tt := range tests {
 		for _, direction := range []string{"DESC", "ASC"} {
