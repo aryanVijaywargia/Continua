@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,4 +51,15 @@ func numericPtr(value pgtype.Numeric) *float64 {
 		return nil
 	}
 	return &f.Float64
+}
+
+// pgNumericOrNull writes a float64 as a NUMERIC through its %f text, so the value keeps
+// six decimals, the scale of spans.total_cost. It fails only on ±Inf.
+func pgNumericOrNull(value *float64) (pgtype.Numeric, error) {
+	var n pgtype.Numeric
+	if value == nil {
+		return n, nil
+	}
+	err := n.Scan(fmt.Sprintf("%f", *value))
+	return n, err
 }

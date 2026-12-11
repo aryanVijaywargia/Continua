@@ -556,17 +556,6 @@ func (p *Processor) upsertSpan(ctx context.Context, tx *store.Tx, projectID, tra
 	inputData, inputTruncated, inputOrigSize, inputTruncReason := processPayload(input.Input, truncation.DefaultMaxBytes)
 	outputData, outputTruncated, outputOrigSize, outputTruncReason := processPayload(input.Output, truncation.DefaultMaxBytes)
 
-	var endTime pgtype.Timestamptz
-	if input.EndTime != nil {
-		endTime = pgtype.Timestamptz{Time: *input.EndTime, Valid: true}
-	}
-
-	var totalCost pgtype.Numeric
-	if input.TotalCost != nil {
-		totalCost.Valid = true
-		_ = totalCost.Scan(fmt.Sprintf("%f", *input.TotalCost))
-	}
-
 	spanType := defaultString(input.Type, "default")
 	status := defaultString(input.Status, "running")
 	level := defaultString(input.Level, "default")
@@ -575,7 +564,7 @@ func (p *Processor) upsertSpan(ctx context.Context, tx *store.Tx, projectID, tra
 		startTime = time.Now()
 	}
 
-	_, err := tx.UpsertSpan(ctx, &platform.UpsertSpanParams{
+	return tx.UpsertSpan(ctx, &store.UpsertSpanParams{
 		ProjectID:               projectID,
 		TraceID:                 traceUUID,
 		SpanID:                  input.SpanID,
@@ -586,7 +575,7 @@ func (p *Processor) upsertSpan(ctx context.Context, tx *store.Tx, projectID, tra
 		StatusMessage:           input.StatusMessage,
 		Level:                   level,
 		StartTime:               startTime,
-		EndTime:                 endTime,
+		EndTime:                 input.EndTime,
 		Input:                   inputData,
 		InputTruncated:          &inputTruncated,
 		InputOriginalSizeBytes:  inputOrigSize,
@@ -600,13 +589,11 @@ func (p *Processor) upsertSpan(ctx context.Context, tx *store.Tx, projectID, tra
 		PromptTokens:            input.PromptTokens,
 		CompletionTokens:        input.CompletionTokens,
 		TotalTokens:             input.TotalTokens,
-		TotalCost:               totalCost,
+		TotalCost:               input.TotalCost,
 		Metadata:                metadata,
 		Sequence:                input.Sequence,
 		Depth:                   input.Depth,
 	})
-
-	return err
 }
 
 func (p *Processor) insertEvent(ctx context.Context, tx *store.Tx, projectID, traceUUID uuid.UUID, input *EventInput) (bool, error) {

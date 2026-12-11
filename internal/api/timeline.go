@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
+	"github.com/continua-ai/continua/internal/store"
 )
 
 const (
@@ -57,7 +58,7 @@ type paginatedTimelineEntries struct {
 	pollCursor *string
 }
 
-func buildTimelineEntries(explicitEvents []platform.SpanEvent, spans []platform.ListSpanSummariesByTraceRow) []timelineEntry {
+func buildTimelineEntries(explicitEvents []platform.SpanEvent, spans []store.SpanSummary) []timelineEntry {
 	spanNames := make(map[string]string, len(spans))
 	entries := make([]timelineEntry, 0, len(explicitEvents)+(len(spans)*2))
 
@@ -87,7 +88,7 @@ func buildTimelineEntries(explicitEvents []platform.SpanEvent, spans []platform.
 	return entries
 }
 
-func syntheticTimelineEntriesFromSpan(sp *platform.ListSpanSummariesByTraceRow) []timelineEntry {
+func syntheticTimelineEntriesFromSpan(sp *store.SpanSummary) []timelineEntry {
 	entries := make([]timelineEntry, 0, 2)
 
 	if !sp.StartTime.IsZero() {
@@ -99,7 +100,7 @@ func syntheticTimelineEntriesFromSpan(sp *platform.ListSpanSummariesByTraceRow) 
 		})
 	}
 
-	if !sp.EndTime.Valid {
+	if sp.EndTime == nil {
 		return entries
 	}
 
@@ -109,14 +110,14 @@ func syntheticTimelineEntriesFromSpan(sp *platform.ListSpanSummariesByTraceRow) 
 	switch sp.Status {
 	case "completed":
 		entries = append(entries, timelineEntry{
-			event:           syntheticTimelineEventToAPI(sp, TimelineEventTypeSpanCompleted, sp.EndTime.Time),
+			event:           syntheticTimelineEventToAPI(sp, TimelineEventTypeSpanCompleted, *sp.EndTime),
 			cursorTimestamp: sp.UpdatedAt,
 			syntheticPhase:  timelinePhaseTerminal,
 			spanID:          sp.SpanID,
 		})
 	case "failed", "error":
 		entries = append(entries, timelineEntry{
-			event:           syntheticTimelineEventToAPI(sp, TimelineEventTypeSpanFailed, sp.EndTime.Time),
+			event:           syntheticTimelineEventToAPI(sp, TimelineEventTypeSpanFailed, *sp.EndTime),
 			cursorTimestamp: sp.UpdatedAt,
 			syntheticPhase:  timelinePhaseTerminal,
 			spanID:          sp.SpanID,

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -15,56 +16,105 @@ func (t *Tx) CreateSpan(ctx context.Context, params *platform.CreateSpanParams) 
 	return t.q.CreateSpan(ctx, *params)
 }
 
-// GetSpanByExternalIDTx retrieves a span by external ID within a transaction.
-func (t *Tx) GetSpanByExternalID(ctx context.Context, traceUUID uuid.UUID, spanID string) (platform.Span, error) {
-	span, err := t.q.GetSpanByExternalID(ctx, platform.GetSpanByExternalIDParams{
-		TraceID: traceUUID,
-		SpanID:  spanID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return platform.Span{}, ErrNotFound
-	}
-	return span, err
-}
-
 // ListSpanSummariesByTrace returns all spans for a trace within the supplied
 // scope, without their payload columns.
-func (s *Store) ListSpanSummariesByTrace(ctx context.Context, scope Scope, traceUUID uuid.UUID) ([]platform.ListSpanSummariesByTraceRow, error) {
-	return s.q.ListSpanSummariesByTrace(ctx, platform.ListSpanSummariesByTraceParams{
+func (s *Store) ListSpanSummariesByTrace(ctx context.Context, scope Scope, traceUUID uuid.UUID) ([]SpanSummary, error) {
+	rows, err := s.q.ListSpanSummariesByTrace(ctx, platform.ListSpanSummariesByTraceParams{
 		TraceID:         traceUUID,
 		ProjectFilterID: scope.nullableProjectFilter(),
 	})
+	if err != nil {
+		return nil, err
+	}
+	spans := make([]SpanSummary, len(rows))
+	for i := range rows {
+		spans[i] = spanSummaryFromRow(&rows[i])
+	}
+	return spans, nil
+}
+
+func spanSummaryFromRow(row *platform.ListSpanSummariesByTraceRow) SpanSummary {
+	return SpanSummary{
+		ID:                      row.ID,
+		TraceID:                 row.TraceID,
+		SpanID:                  row.SpanID,
+		ParentSpanID:            row.ParentSpanID,
+		Name:                    row.Name,
+		Type:                    row.Type,
+		Status:                  row.Status,
+		StatusMessage:           row.StatusMessage,
+		StartTime:               row.StartTime,
+		EndTime:                 timePtr(row.EndTime),
+		DurationMs:              row.DurationMs,
+		CreatedAt:               row.CreatedAt,
+		UpdatedAt:               row.UpdatedAt,
+		HasInput:                row.HasInput,
+		InputTruncated:          row.InputTruncated,
+		InputOriginalSizeBytes:  row.InputOriginalSizeBytes,
+		InputTruncationReason:   row.InputTruncationReason,
+		HasOutput:               row.HasOutput,
+		OutputTruncated:         row.OutputTruncated,
+		OutputOriginalSizeBytes: row.OutputOriginalSizeBytes,
+		OutputTruncationReason:  row.OutputTruncationReason,
+		Model:                   row.Model,
+		Provider:                row.Provider,
+		PromptTokens:            row.PromptTokens,
+		CompletionTokens:        row.CompletionTokens,
+		TotalCost:               numericPtr(row.TotalCost),
+	}
 }
 
 // GetSpanPayload returns the input, output, and metadata of one span of a trace.
-func (s *Store) GetSpanPayload(ctx context.Context, scope Scope, traceUUID, spanUUID uuid.UUID) (platform.GetSpanPayloadRow, error) {
+func (s *Store) GetSpanPayload(ctx context.Context, scope Scope, traceUUID, spanUUID uuid.UUID) (SpanPayload, error) {
 	payload, err := s.q.GetSpanPayload(ctx, platform.GetSpanPayloadParams{
 		ID:              spanUUID,
 		TraceID:         traceUUID,
 		ProjectFilterID: scope.nullableProjectFilter(),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return platform.GetSpanPayloadRow{}, ErrNotFound
+		return SpanPayload{}, ErrNotFound
 	}
-	return payload, err
+	if err != nil {
+		return SpanPayload{}, err
+	}
+	return SpanPayload{Input: payload.Input, Output: payload.Output, Metadata: payload.Metadata}, nil
 }
 
-// UpdateSpanStatusTx updates span status within a transaction.
-func (t *Tx) UpdateSpanStatus(ctx context.Context, params platform.UpdateSpanStatusParams) (platform.Span, error) {
-	return t.q.UpdateSpanStatus(ctx, params)
-}
-
-// UpdateSpanOutputTx updates span output within a transaction.
-func (t *Tx) UpdateSpanOutput(ctx context.Context, params platform.UpdateSpanOutputParams) (platform.Span, error) {
-	return t.q.UpdateSpanOutput(ctx, params)
-}
-
-// UpdateSpanTokensTx updates span tokens within a transaction.
-func (t *Tx) UpdateSpanTokens(ctx context.Context, params platform.UpdateSpanTokensParams) (platform.Span, error) {
-	return t.q.UpdateSpanTokens(ctx, params)
-}
-
-// UpsertSpanTx upserts a span within a transaction.
-func (t *Tx) UpsertSpan(ctx context.Context, params *platform.UpsertSpanParams) (platform.Span, error) {
-	return t.q.UpsertSpan(ctx, *params)
+// UpsertSpan inserts a span or merges params into the stored one within a transaction.
+func (t *Tx) UpsertSpan(ctx context.Context, params *UpsertSpanParams) error {
+	totalCost, err := pgNumericOrNull(params.TotalCost)
+	if err != nil {
+		return fmt.Errorf("span total_cost: %w", err)
+	}
+	_, err = t.q.UpsertSpan(ctx, platform.UpsertSpanParams{
+		ProjectID:               params.ProjectID,
+		TraceID:                 params.TraceID,
+		SpanID:                  params.SpanID,
+		ParentSpanID:            params.ParentSpanID,
+		Name:                    params.Name,
+		Type:                    params.Type,
+		Status:                  params.Status,
+		StatusMessage:           params.StatusMessage,
+		Level:                   params.Level,
+		StartTime:               params.StartTime,
+		EndTime:                 pgTimeOrNull(params.EndTime),
+		Input:                   params.Input,
+		InputTruncated:          params.InputTruncated,
+		InputOriginalSizeBytes:  params.InputOriginalSizeBytes,
+		InputTruncationReason:   params.InputTruncationReason,
+		Output:                  params.Output,
+		OutputTruncated:         params.OutputTruncated,
+		OutputOriginalSizeBytes: params.OutputOriginalSizeBytes,
+		OutputTruncationReason:  params.OutputTruncationReason,
+		Model:                   params.Model,
+		Provider:                params.Provider,
+		PromptTokens:            params.PromptTokens,
+		CompletionTokens:        params.CompletionTokens,
+		TotalTokens:             params.TotalTokens,
+		TotalCost:               totalCost,
+		Metadata:                params.Metadata,
+		Sequence:                params.Sequence,
+		Depth:                   params.Depth,
+	})
+	return err
 }

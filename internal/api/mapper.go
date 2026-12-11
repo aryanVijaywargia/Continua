@@ -119,8 +119,8 @@ func traceDetailToAPIWithEngine(t *store.TraceRead, engine *EngineRunSummary) Tr
 	return trace
 }
 
-// spanToAPI converts a database span summary row to an API span.
-func spanToAPI(sp *platform.ListSpanSummariesByTraceRow) Span {
+// spanToAPI converts a span summary to an API span.
+func spanToAPI(sp *store.SpanSummary) Span {
 	span := Span{
 		Id:        sp.ID,
 		TraceId:   sp.TraceID,
@@ -129,6 +129,7 @@ func spanToAPI(sp *platform.ListSpanSummariesByTraceRow) Span {
 		Kind:      SpanKind(mapSpanKind(sp.Type)),
 		Status:    SpanStatus(mapSpanStatus(sp.Status)),
 		StartedAt: sp.StartTime,
+		EndedAt:   sp.EndTime,
 		HasInput:  sp.HasInput,
 		HasOutput: sp.HasOutput,
 	}
@@ -136,11 +137,6 @@ func spanToAPI(sp *platform.ListSpanSummariesByTraceRow) Span {
 	// Parent span ID - direct string copy from DB
 	if sp.ParentSpanID != nil {
 		span.ParentSpanId = sp.ParentSpanID
-	}
-
-	// End time
-	if sp.EndTime.Valid {
-		span.EndedAt = &sp.EndTime.Time
 	}
 
 	// Token counts
@@ -153,11 +149,9 @@ func spanToAPI(sp *platform.ListSpanSummariesByTraceRow) Span {
 		span.TokensOut = &to
 	}
 
-	// Cost - pgtype.Numeric needs to be converted via string
-	if sp.TotalCost.Valid {
-		if f, err := numericToFloat32(sp.TotalCost); err == nil {
-			span.CostUsd = &f
-		}
+	if sp.TotalCost != nil {
+		cost := float32(*sp.TotalCost)
+		span.CostUsd = &cost
 	}
 
 	// Latency
@@ -200,7 +194,7 @@ func spanToAPI(sp *platform.ListSpanSummariesByTraceRow) Span {
 }
 
 // spanPayloadToAPI converts one span's stored payload columns to the API payload.
-func spanPayloadToAPI(p *platform.GetSpanPayloadRow) SpanPayload {
+func spanPayloadToAPI(p *store.SpanPayload) SpanPayload {
 	var payload SpanPayload
 	if input, ok := parseJSONValue(p.Input); ok {
 		payload.Input = input
@@ -257,7 +251,7 @@ func explicitTimelineEventToAPI(ev *platform.SpanEvent, spanName *string) Timeli
 }
 
 // syntheticTimelineEventToAPI converts a span lifecycle marker to a timeline event.
-func syntheticTimelineEventToAPI(sp *platform.ListSpanSummariesByTraceRow, eventType TimelineEventType, timestamp time.Time) TimelineEvent {
+func syntheticTimelineEventToAPI(sp *store.SpanSummary, eventType TimelineEventType, timestamp time.Time) TimelineEvent {
 	spanID := sp.SpanID
 	spanName := sp.Name
 

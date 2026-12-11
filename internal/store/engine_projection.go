@@ -91,21 +91,6 @@ func (s *Store) listEngineRetentionCandidates(
 	return candidates, nil
 }
 
-func (t *Tx) GetTraceByProjectAndEngineRunIDForUpdate(
-	ctx context.Context,
-	projectID uuid.UUID,
-	runID uuid.UUID,
-) (platform.Trace, error) {
-	trace, err := t.q.GetTraceByProjectAndEngineRunIDForUpdate(ctx, platform.GetTraceByProjectAndEngineRunIDForUpdateParams{
-		ProjectID:   projectID,
-		EngineRunID: pgUUID(runID),
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return platform.Trace{}, ErrNotFound
-	}
-	return trace, err
-}
-
 // LockEngineRunTraces holds the projected trace row of every listed run until the
 // transaction ends, taking the locks in platform ingest's trace lock order.
 func (t *Tx) LockEngineRunTraces(ctx context.Context, projectID uuid.UUID, runIDs []uuid.UUID) error {
