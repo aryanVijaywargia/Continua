@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, type ReactNode } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowLeftRight, ArrowRight } from 'lucide-react';
-import { AuthErrorBanner } from '../components/AuthErrorBanner';
 import { EngineBadge } from '../components/EngineBadge';
 import { formatProjectionStateLabel } from '../components/engineProjectionState';
 import { HonestyNote, ReadOnlyBadge, UnverifiedPill } from '../components/DataState';
@@ -16,7 +15,6 @@ import {
   type ComparisonTooLargeErrorDetail,
   fetchSessionComparison,
   fetchSessionNarrative,
-  isAuthError,
   isComparisonTooLargeError,
   type SessionCompareResponse,
 } from '../api/client';
@@ -128,9 +126,7 @@ function SessionCompareContent({ sessionId }: { sessionId: string }) {
   if (comparisonQuery.error) {
     return (
       <ComparePageShell returnTo={returnTo}>
-        {isAuthError(comparisonQuery.error) ? (
-          <AuthErrorBanner message={queryErrorMessage(comparisonQuery.error)} />
-        ) : isComparisonTooLargeError(comparisonQuery.error) ? (
+        {isComparisonTooLargeError(comparisonQuery.error) ? (
           <ComparisonTooLargePanel error={comparisonQuery.error} />
         ) : (
           <div className="app-alert-error">

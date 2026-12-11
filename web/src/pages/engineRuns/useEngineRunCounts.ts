@@ -17,13 +17,11 @@ const COUNTED_FIRST: readonly EngineRunsTab[] = ['all', ...PRIMARY_STATUS_TABS];
  */
 export function useEngineRunCounts({
   listTotal,
-  poll,
   projectId,
   selectedTab,
 }: {
   /** The selected list's total; undefined while it loads. */
   listTotal: number | undefined;
-  poll: boolean;
   projectId?: string;
   selectedTab: EngineRunsTab;
 }): Partial<Record<EngineRunsTab, number>> {
@@ -38,7 +36,7 @@ export function useEngineRunCounts({
       return page.total;
     },
     enabled,
-    refetchInterval: poll ? ENGINE_RUN_COUNTS_POLL_MS : (false as const),
+    refetchInterval: ENGINE_RUN_COUNTS_POLL_MS,
   });
 
   const counts: Partial<Record<EngineRunsTab, number>> = {};

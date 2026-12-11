@@ -136,21 +136,20 @@ export function useTraceTimeline(traceId: string, projectId?: string) {
     setNeedsTerminalRefresh(false);
   }, [timelineTerminalRefreshQuery.data]);
 
-  const rawError = selectTimelineError(
-    timelineSnapshot,
-    timelineBootstrapQuery.error,
-    timelinePollQuery.error,
-    timelineTerminalRefreshQuery.error
-  );
-
   return {
     events: timelineSnapshot?.events ?? [],
     traceStatus: timelineSnapshot?.traceStatus ?? null,
     hasSnapshot: timelineSnapshot !== null,
     isLive: pollingEnabled,
     isLoading: !timelineSnapshot && timelineBootstrapQuery.isLoading,
-    rawError,
-    error: queryErrorMessage(rawError),
+    error: queryErrorMessage(
+      selectTimelineError(
+        timelineSnapshot,
+        timelineBootstrapQuery.error,
+        timelinePollQuery.error,
+        timelineTerminalRefreshQuery.error
+      )
+    ),
   };
 }
 

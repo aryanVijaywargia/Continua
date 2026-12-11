@@ -4,14 +4,12 @@ import { AlertTriangle, X } from 'lucide-react';
 import {
   ApiError,
   backfillEngineProjections,
-  isAuthError,
   type EngineProjectionBackfillAction,
   type EngineProjectionBackfillRequest,
   type EngineProjectionBackfillResponse,
   type EngineProjectionState,
   type EngineRunStatus,
 } from '../api/client';
-import { AuthErrorBanner } from '../components/AuthErrorBanner';
 import { Btn } from '../components/DebuggerKit';
 import { buildProjectPath } from '../utils/projectSearchParams';
 
@@ -101,35 +99,11 @@ function buildRequest(form: FormState, dryRun: boolean): EngineProjectionBackfil
   };
 }
 
-function classifyBackfillError(error: unknown): { title: string; message: string; auth: boolean } {
-  if (isAuthError(error)) {
-    return {
-      auth: true,
-      title: 'Authentication required',
-      message: errorMessage(error),
-    };
+function classifyBackfillError(error: unknown): { title: string; message: string } {
+  if (error instanceof ApiError && error.status === 400) {
+    return { title: 'Request needs correction', message: error.message };
   }
-  if (error instanceof ApiError) {
-    if (error.status === 400) {
-      return {
-        auth: false,
-        title: 'Request needs correction',
-        message: error.message,
-      };
-    }
-    if (error.status >= 500) {
-      return {
-        auth: false,
-        title: 'Backend failure',
-        message: error.message,
-      };
-    }
-  }
-  return {
-    auth: false,
-    title: 'Backend failure',
-    message: errorMessage(error),
-  };
+  return { title: 'Backend failure', message: errorMessage(error) };
 }
 
 function plural(count: number, noun: string): string {
@@ -347,23 +321,19 @@ export function EngineProjectionRepair({ projectId }: { projectId?: string }) {
       </form>
 
       {requestError ? (
-        requestError.auth ? (
-          <AuthErrorBanner message={requestError.message} />
-        ) : (
-          <div
-            role="alert"
-            className="rounded-[3px] border border-err-line bg-err-bg px-3 py-2.5 text-xs text-err"
+        <div
+          role="alert"
+          className="rounded-[3px] border border-err-line bg-err-bg px-3 py-2.5 text-xs text-err"
+        >
+          <span className="font-semibold">{requestError.title}</span>: {requestError.message}
+          <button
+            type="button"
+            className="ml-2 font-semibold underline underline-offset-2"
+            onClick={() => void runBackfill(true)}
           >
-            <span className="font-semibold">{requestError.title}</span>: {requestError.message}
-            <button
-              type="button"
-              className="ml-2 font-semibold underline underline-offset-2"
-              onClick={() => void runBackfill(true)}
-            >
-              Retry dry run
-            </button>
-          </div>
-        )
+            Retry dry run
+          </button>
+        </div>
       ) : null}
 
       {confirmOpen && lastEligibleCount !== null ? (

@@ -45,15 +45,12 @@ describe('describeEngineStatus', () => {
     ).toMatchObject({ tone: 'warn', label: 'Engine degraded' });
   });
 
-  it('separates missing access from an unreachable engine', () => {
+  it('separates an unreachable engine from an unknown status', () => {
     expect(describeEngineStatus(undefined, new ApiError(500, 'internal', 'boom'))).toEqual({
       tone: 'err',
       label: 'Engine unreachable',
       short: 'Unreachable',
     });
-    expect(
-      describeEngineStatus(health(), new ApiError(401, 'missing_credentials', 'Authentication required'))
-    ).toEqual({ tone: 'off', label: 'Engine: no access', short: 'No access' });
     expect(describeEngineStatus(undefined, null)).toEqual({
       tone: 'off',
       label: 'Engine status',

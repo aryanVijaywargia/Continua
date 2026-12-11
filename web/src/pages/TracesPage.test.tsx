@@ -7,10 +7,6 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  clearApiKey,
-  setApiKey,
-} from '../api/client';
 import { downloadJsonFile } from '../utils/downloadJson';
 import { localDateToISOEnd, localDateToISOStart } from '../utils/tracesSearchParams';
 import { TRACE_SAMPLE_LIMIT } from './traces/traceStats';
@@ -85,11 +81,9 @@ beforeEach(() => {
   vi.mocked(downloadJsonFile).mockReset();
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
-  setApiKey('test-key');
 });
 
 afterEach(() => {
-  clearApiKey();
   localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -249,22 +243,6 @@ describe('TracesPage', () => {
 
     expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
     expect(within(getTraceRow('Checkout Trace')).queryByText('checkout')).not.toBeInTheDocument();
-  });
-
-  it('shows the auth recovery banner when the traces request returns 401', async () => {
-    fetchMock.mockImplementation(
-      buildFetchHandler({
-        list: () => jsonResponse({ message: 'Invalid or missing API key' }, 401),
-      })
-    );
-
-    renderTraceRoutes(['/traces']);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid or missing API key');
-    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
-      'href',
-      '/traces'
-    );
   });
 
   it('pre-populates controls from a deep link and issues the filtered request', async () => {

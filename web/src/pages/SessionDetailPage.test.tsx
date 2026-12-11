@@ -1,7 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearApiKey, setApiKey } from '../api/client';
 import { downloadJsonFile } from '../utils/downloadJson';
 import {
   RUNNING_SESSION_NARRATIVE,
@@ -48,11 +47,9 @@ beforeEach(() => {
   vi.mocked(downloadJsonFile).mockReset();
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
-  setApiKey('test-key');
 });
 
 afterEach(() => {
-  clearApiKey();
   localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -668,22 +665,6 @@ describe('SessionDetailPage', () => {
       expect(getSessionNarrativeRequests()).toHaveLength(2);
     });
   }, 10_000);
-
-  it('shows an auth recovery banner when the session request returns 401', async () => {
-    fetchMock.mockImplementation(
-      buildFetchHandler({
-        sessionDetail: () => jsonResponse({ message: 'Invalid or missing API key' }, 401),
-      })
-    );
-
-    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid or missing API key');
-    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
-      'href',
-      `/sessions/${SESSION_ID}`
-    );
-  });
 
   it('supports compare selection from the Timeline view', async () => {
     const user = userEvent.setup();

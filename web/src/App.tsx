@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { useState } from 'react';
+import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { TracesPage } from './pages/TracesPage';
 import { TraceDetailPage } from './pages/TraceDetailPage';
 import { EngineRunsPage } from './pages/EngineRunsPage';
@@ -8,51 +9,44 @@ import { SessionDetailPage } from './pages/SessionDetailPage';
 import { SessionComparePage } from './pages/SessionComparePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { EngineHealthPage, EngineProjectionRepairRedirect } from './pages/EngineHealthPage';
-import { ProjectsPage } from './pages/ProjectsPage';
 import { ThemeProvider } from './hooks/ThemeProvider';
+import { AccessTokenGate } from './components/AccessTokenGate';
 import { AppShell } from './components/AppShell';
 import { OverviewPage } from './pages/OverviewPage';
-import { LandingPage } from './pages/LandingPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { shouldRetryQuery } from './api/client';
-import {
-  ConsoleRoute,
-  RuntimeAuthProvider,
-  useRuntimeAuthState,
-} from './auth/runtime';
 
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: shouldRetryQuery } },
-});
+function createQueryClient() {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: shouldRetryQuery } },
+  });
+}
 
 export function App() {
-  const auth = useRuntimeAuthState();
+  const [queryClient] = useState(createQueryClient);
 
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <BrowserRouter>
-          <RuntimeAuthProvider auth={auth}>
+          <AccessTokenGate>
             <Routes>
-              <Route path="/" element={<LandingPage />} />
-              <Route element={<ConsoleRoute auth={auth} />}>
-                <Route element={<AppShell />}>
-                  <Route path="/dashboard" element={<OverviewPage />} />
-                  <Route path="/traces" element={<TracesPage />} />
-                  <Route path="/engine/runs" element={<EngineRunsPage />} />
-                  <Route path="/traces/:id" element={<TraceDetailPage />} />
-                  <Route path="/sessions" element={<SessionsPage />} />
-                  <Route path="/sessions/:id" element={<SessionDetailPage />} />
-                  <Route path="/sessions/:id/compare" element={<SessionComparePage />} />
-                  <Route path="/projects" element={<ProjectsPage />} />
-                  <Route path="/settings" element={<SettingsPage />} />
-                  <Route path="/tools/engine-projections" element={<EngineProjectionRepairRedirect />} />
-                  <Route path="/tools/engine-health" element={<EngineHealthPage />} />
-                  <Route path="*" element={<NotFoundPage />} />
-                </Route>
+              <Route path="/" element={<Navigate to="/traces" replace />} />
+              <Route element={<AppShell />}>
+                <Route path="/dashboard" element={<OverviewPage />} />
+                <Route path="/traces" element={<TracesPage />} />
+                <Route path="/engine/runs" element={<EngineRunsPage />} />
+                <Route path="/traces/:id" element={<TraceDetailPage />} />
+                <Route path="/sessions" element={<SessionsPage />} />
+                <Route path="/sessions/:id" element={<SessionDetailPage />} />
+                <Route path="/sessions/:id/compare" element={<SessionComparePage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/tools/engine-projections" element={<EngineProjectionRepairRedirect />} />
+                <Route path="/tools/engine-health" element={<EngineHealthPage />} />
+                <Route path="*" element={<NotFoundPage />} />
               </Route>
             </Routes>
-          </RuntimeAuthProvider>
+          </AccessTokenGate>
         </BrowserRouter>
       </ThemeProvider>
     </QueryClientProvider>

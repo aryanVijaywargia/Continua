@@ -1,6 +1,7 @@
 /**
- * API client for the Continua API.
- * Sends the project API key as a bearer token on debugger requests.
+ * API client for the Continua API. A request reads the project in the page
+ * URL unless it names one, and carries the access token once the console has
+ * one.
  */
 
 import {
@@ -13,23 +14,7 @@ import {
 } from '../utils/sessionsSearchParams';
 import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 
-const DEFAULT_API_ORIGIN = 'http://localhost';
-const LOCAL_API_KEY_STORAGE_KEY = 'continua_api_key';
-const LOCAL_PROJECT_API_KEYS_STORAGE_KEY = 'continua_project_api_keys';
-export const LOCAL_API_KEY_CHANGED_EVENT = 'continua:local-api-key-changed';
-
-type AccessTokenProvider = () => Promise<string | null>;
-type SelectedProjectIdProvider = () => string | null;
-type FetchAPIOptions = RequestInit & {
-  allowUnauthenticated?: boolean;
-};
-
-let accessTokenProvider: AccessTokenProvider | null = null;
-let selectedProjectIdProvider: SelectedProjectIdProvider | null = null;
-let legacyTestToken: string | null = null;
-let publicDemoModeEnabled = false;
-let localApiKeyModeEnabled = false;
-let localSingleUserModeEnabled = false;
+const ACCESS_TOKEN_STORAGE_KEY = 'continua_access_token';
 
 export type { FetchTracesParams } from '../utils/tracesSearchParams';
 export type {
@@ -39,157 +24,50 @@ export type {
 } from '../utils/sessionsSearchParams';
 
 /**
- * Get the stored API key.
+ * Called when the server answers 401. rejectedToken is true when the request
+ * carried a token, so the server rejected it, and false when it carried none.
  */
-export function setAccessTokenProvider(provider: AccessTokenProvider | null): void {
-  accessTokenProvider = provider;
-}
+export type UnauthorizedListener = (rejectedToken: boolean) => void;
 
-export function setSelectedProjectIdProvider(
-  provider: SelectedProjectIdProvider | null
-): void {
-  selectedProjectIdProvider = provider;
-}
-
-export function setPublicDemoMode(enabled: boolean): void {
-  publicDemoModeEnabled = enabled;
-}
-
-export function setLocalApiKeyMode(enabled: boolean): void {
-  localApiKeyModeEnabled = enabled;
-}
+const unauthorizedListeners = new Set<UnauthorizedListener>();
 
 /**
- * The console has no sign-in flow: a request without credentials is missing
- * its project API key.
+ * The access token this browser tab sends. A server with CONTINUA_AUTH_TOKEN
+ * set needs it on every API call; a loopback server needs none. The token
+ * lives in sessionStorage, so it ends with the tab.
  */
-function missingCredentialsError(): ApiError {
-  return new ApiError(401, 'api_key_required', 'Project API key required');
+export function getAccessToken(): string | null {
+  return window.sessionStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
 }
 
-/**
- * Toggle API-key-free single-user local mode. When active the client must issue
- * requests with no Authorization header and must not demand a stored API key.
- */
-export function setLocalSingleUserMode(enabled: boolean): void {
-  localSingleUserModeEnabled = enabled;
+export function setAccessToken(token: string): void {
+  window.sessionStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token.trim());
 }
 
-export function isLocalSingleUserMode(): boolean {
-  return localSingleUserModeEnabled;
+/** Drops the token and tells the listeners that the console has none. */
+export function forgetAccessToken(): void {
+  window.sessionStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+  unauthorizedListeners.forEach((listener) => listener(false));
 }
 
-export function getApiKey(): string | null {
-  if (legacyTestToken) {
-    return legacyTestToken;
-  }
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  return window.localStorage.getItem(LOCAL_API_KEY_STORAGE_KEY);
+/** Registers listener for 401 answers and returns its removal. */
+export function onUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
 }
 
-export function setApiKey(key: string): void {
-  const trimmedKey = key.trim();
-  legacyTestToken = trimmedKey;
-  if (typeof window !== 'undefined') {
-    window.localStorage.setItem(LOCAL_API_KEY_STORAGE_KEY, trimmedKey);
-    window.dispatchEvent(new Event(LOCAL_API_KEY_CHANGED_EVENT));
-  }
-  setAccessTokenProvider(async () => trimmedKey);
-  setLocalApiKeyMode(true);
-}
-
-export function clearApiKey(): void {
-  legacyTestToken = null;
-  if (typeof window !== 'undefined') {
-    window.localStorage.removeItem(LOCAL_API_KEY_STORAGE_KEY);
-    window.dispatchEvent(new Event(LOCAL_API_KEY_CHANGED_EVENT));
-  }
-  setAccessTokenProvider(null);
-  setLocalApiKeyMode(false);
-}
-
-export function rememberProjectApiKey(projectId: string, apiKey: string): void {
-  if (typeof window === 'undefined') {
+function handleUnauthorized(sentToken: string | null): void {
+  // The answer to a request sent before the user entered a new token says
+  // nothing about the new token.
+  if (sentToken !== getAccessToken()) {
     return;
   }
-
-  const trimmedProjectId = projectId.trim();
-  const trimmedApiKey = apiKey.trim();
-  if (trimmedProjectId === '' || trimmedApiKey === '') {
-    return;
+  if (sentToken !== null) {
+    window.sessionStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
   }
-
-  const knownKeys = getKnownProjectApiKeys();
-  knownKeys[trimmedProjectId] = trimmedApiKey;
-  window.localStorage.setItem(
-    LOCAL_PROJECT_API_KEYS_STORAGE_KEY,
-    JSON.stringify(knownKeys)
-  );
-}
-
-export function getKnownProjectApiKey(projectId: string): string | null {
-  return getKnownProjectApiKeys()[projectId] ?? null;
-}
-
-export function forgetProjectApiKey(projectId: string): void {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  const knownKeys = getKnownProjectApiKeys();
-  if (!(projectId in knownKeys)) {
-    return;
-  }
-
-  delete knownKeys[projectId];
-  if (Object.keys(knownKeys).length === 0) {
-    window.localStorage.removeItem(LOCAL_PROJECT_API_KEYS_STORAGE_KEY);
-    return;
-  }
-
-  window.localStorage.setItem(
-    LOCAL_PROJECT_API_KEYS_STORAGE_KEY,
-    JSON.stringify(knownKeys)
-  );
-}
-
-export function getFallbackProjectApiKey(excludedApiKey?: string | null): string | null {
-  return (
-    Object.values(getKnownProjectApiKeys()).find(
-      (apiKey) => apiKey !== excludedApiKey
-    ) ?? null
-  );
-}
-
-function getKnownProjectApiKeys(): Record<string, string> {
-  if (typeof window === 'undefined') {
-    return {};
-  }
-
-  const stored = window.localStorage.getItem(LOCAL_PROJECT_API_KEYS_STORAGE_KEY);
-  if (!stored) {
-    return {};
-  }
-
-  try {
-    const parsed = JSON.parse(stored) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return {};
-    }
-
-    return Object.fromEntries(
-      Object.entries(parsed).filter(
-        ([projectId, apiKey]) =>
-          projectId.trim() !== '' &&
-          typeof apiKey === 'string' &&
-          apiKey.trim() !== ''
-      )
-    ) as Record<string, string>;
-  } catch {
-    return {};
-  }
+  unauthorizedListeners.forEach((listener) => listener(sentToken !== null));
 }
 
 /**
@@ -218,13 +96,6 @@ export function shouldRetryQuery(failureCount: number, error: Error): boolean {
   return failureCount < 3;
 }
 
-export function isAuthError(error: unknown): error is ApiError {
-  return (
-    error instanceof ApiError &&
-    (error.status === 401 || error.status === 403)
-  );
-}
-
 export interface ComparisonTooLargeErrorDetail {
   baseline_span_count: number;
   candidate_span_count: number;
@@ -246,13 +117,6 @@ export function isComparisonTooLargeError(
   );
 }
 
-export interface RuntimeAuthConfig {
-  public_demo_enabled?: boolean;
-  public_demo_label?: string;
-  local_mode_enabled?: boolean;
-  console_available?: boolean;
-}
-
 export interface Project {
   id: string;
   name: string;
@@ -264,89 +128,31 @@ export interface ProjectList {
   projects: Project[];
 }
 
-/**
- * Fetch wrapper with bearer-token authentication.
- */
-export async function fetchAPI<T>(
-  path: string,
-  options: FetchAPIOptions = {}
-): Promise<T> {
-  const { allowUnauthenticated = false, ...requestOptions } = options;
-  const requestUrl = buildRequestUrl(path);
-  const localApiKey =
-    publicDemoModeEnabled || localSingleUserModeEnabled ? null : getApiKey();
-
-  if (
-    !allowUnauthenticated &&
-    !accessTokenProvider &&
-    !localApiKey &&
-    !publicDemoModeEnabled &&
-    !localSingleUserModeEnabled
-  ) {
-    throw missingCredentialsError();
-  }
-
-  let accessToken: string | null = localApiKey;
-  if (accessTokenProvider) {
-    try {
-      accessToken = await accessTokenProvider();
-    } catch (error) {
-      throw new ApiError(
-        401,
-        'token_unavailable',
-        error instanceof Error ? error.message : 'Failed to obtain access token'
-      );
-    }
-  }
-
-  const selectedProjectId = requestUrl.searchParams.get('project_id');
-  if (localApiKeyModeEnabled && selectedProjectId) {
-    accessToken = getKnownProjectApiKey(selectedProjectId) ?? accessToken;
-  }
-
-  // Local single-user mode is API-key-free by design: the server scopes the read
-  // by project_id, so the request must carry no Authorization header at all.
-  if (localSingleUserModeEnabled) {
-    accessToken = null;
-  }
-
-  if (
-    !accessToken &&
-    !publicDemoModeEnabled &&
-    !localSingleUserModeEnabled &&
-    !allowUnauthenticated
-  ) {
-    throw missingCredentialsError();
-  }
-
+export async function fetchAPI<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getAccessToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...(requestOptions.headers as Record<string, string> | undefined),
+    ...(options.headers as Record<string, string> | undefined),
   };
-  if (accessToken) {
-    headers.Authorization = `Bearer ${accessToken}`;
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(requestUrl.toString(), {
-    ...requestOptions,
+  const response = await fetch(buildRequestUrl(path).toString(), {
+    ...options,
     headers,
   });
 
   if (!response.ok) {
+    if (response.status === 401) {
+      handleUnauthorized(token);
+    }
     if (response.status === 404) {
       throw new ApiError(404, 'not_found', 'Resource not found');
     }
     const error = await response
       .json()
       .catch(() => ({ message: 'Unknown error', code: 'error' }));
-    if (response.status === 401 || response.status === 403) {
-      throw new ApiError(
-        response.status,
-        error.code || 'auth_error',
-        error.message || 'Authentication failed',
-        error.detail
-      );
-    }
     throw new ApiError(
       response.status,
       error.code || 'error',
@@ -359,23 +165,18 @@ export async function fetchAPI<T>(
 }
 
 function buildRequestUrl(path: string): URL {
-  const baseOrigin =
-    typeof window === 'undefined' ? DEFAULT_API_ORIGIN : window.location.origin;
-  const url = new URL(path, baseOrigin);
-  // Until the shell has loaded the project list and selected a project, the
-  // page URL's project_id scopes the request, as it scopes the page's queries.
-  const selectedProjectId =
-    selectedProjectIdProvider?.() ??
-    (typeof window === 'undefined'
-      ? undefined
-      : getProjectIdFromSearchParams(new URLSearchParams(window.location.search)));
+  const url = new URL(path, window.location.origin);
+  // The project list is not scoped to a project, and the project_id of a
+  // deleted project would make it fail.
+  const scoped =
+    (url.pathname.startsWith('/api/') && url.pathname !== '/api/projects') ||
+    url.pathname.startsWith('/v1/engine/');
+  const pageProjectId = getProjectIdFromSearchParams(
+    new URLSearchParams(window.location.search)
+  );
 
-  if (
-    selectedProjectId &&
-    (url.pathname.startsWith('/api/') || url.pathname.startsWith('/v1/engine/')) &&
-    !url.searchParams.has('project_id')
-  ) {
-    url.searchParams.set('project_id', selectedProjectId);
+  if (scoped && pageProjectId && !url.searchParams.has('project_id')) {
+    url.searchParams.set('project_id', pageProjectId);
   }
 
   return url;
@@ -935,70 +736,7 @@ export interface SessionCompareResponse {
 }
 
 export async function fetchProjects(): Promise<ProjectList> {
-  return fetchAPI<ProjectList>('/api/projects', { allowUnauthenticated: true });
-}
-
-async function fetchAPIEmpty(
-  path: string,
-  options: RequestInit = {}
-): Promise<void> {
-  const localApiKey =
-    publicDemoModeEnabled || localSingleUserModeEnabled ? null : getApiKey();
-  let accessToken: string | null = localApiKey;
-  if (accessTokenProvider) {
-    accessToken = await accessTokenProvider();
-  }
-  if (localSingleUserModeEnabled) {
-    accessToken = null;
-  }
-  if (!accessToken && !publicDemoModeEnabled && !localSingleUserModeEnabled) {
-    throw missingCredentialsError();
-  }
-
-  const requestUrl = buildRequestUrl(path);
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> | undefined),
-  };
-  if (accessToken) {
-    headers.Authorization = `Bearer ${accessToken}`;
-  }
-
-  const response = await fetch(requestUrl.toString(), {
-    ...options,
-    headers,
-  });
-
-  if (!response.ok) {
-    const error = await response
-      .json()
-      .catch(() => ({ message: 'Unknown error', code: 'error' }));
-    throw new ApiError(
-      response.status,
-      error.code || 'error',
-      error.message || 'Request failed',
-      error.detail
-    );
-  }
-}
-
-export async function createProject(name: string): Promise<Project> {
-  return fetchAPI<Project>('/api/projects', {
-    allowUnauthenticated: true,
-    method: 'POST',
-    body: JSON.stringify({ name }),
-  });
-}
-
-export async function renameProject(id: string, name: string): Promise<Project> {
-  return fetchAPI<Project>(`/api/projects/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ name }),
-  });
-}
-
-export async function deleteProject(id: string): Promise<void> {
-  await fetchAPIEmpty(`/api/projects/${id}`, { method: 'DELETE' });
+  return fetchAPI<ProjectList>('/api/projects');
 }
 
 /**

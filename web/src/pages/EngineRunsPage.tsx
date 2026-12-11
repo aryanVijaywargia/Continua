@@ -5,18 +5,14 @@ import { ArrowUpRight, FilterX, Plus, RefreshCw, Workflow, type LucideIcon } fro
 import {
   ApiError,
   fetchTraces,
-  isAuthError,
   type Trace,
 } from '../api/client';
-import { AuthErrorBanner } from '../components/AuthErrorBanner';
-import { ReadOnlyBadge } from '../components/DataState';
 import { Btn } from '../components/DebuggerKit';
 import { PaginationControls } from '../components/PaginationControls';
 import { EngineStatusPill } from '../components/ui/EngineStatusPill';
 import { PageHeader } from '../components/ui/PageHeader';
 import { TabPanel, Tabs } from '../components/ui/Tabs';
 import { describeEngineStatus, engineHealthQueryOptions } from '../components/ui/engineStatus';
-import { useRuntimeAuth } from '../auth/runtime';
 import { DEFAULT_PAGE_SIZE } from '../utils/pagination';
 import { buildProjectPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import {
@@ -134,7 +130,6 @@ function EngineHealthLink({ projectId }: { projectId?: string }) {
 export function EngineRunsPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const isPublicDemo = useRuntimeAuth().public_demo_enabled === true;
   const searchParams = new URLSearchParams(location.search);
   const projectId = getProjectIdFromSearchParams(searchParams);
   const engineRunStatus = parseStatusFilter(searchParams.get(STATUS_PARAM));
@@ -148,7 +143,6 @@ export function EngineRunsPage() {
   }
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const refetchInterval: number | false = isPublicDemo ? false : ENGINE_RUNS_POLL_MS;
 
   const runsQuery = useQuery({
     queryKey: ['engine-runs', projectId ?? null, engineRunStatus ?? null, offset, pageSize],
@@ -160,12 +154,11 @@ export function EngineRunsPage() {
         ...(engineRunStatus ? { engine_run_status: engineRunStatus } : {}),
       }),
     placeholderData: keepPreviousData,
-    refetchInterval,
+    refetchInterval: ENGINE_RUNS_POLL_MS,
   });
   const selectedTab: EngineRunsTab = engineRunStatus ?? 'all';
   const counts = useEngineRunCounts({
     listTotal: runsQuery.isPlaceholderData ? undefined : runsQuery.data?.total,
-    poll: !isPublicDemo,
     projectId,
     selectedTab,
   });
@@ -226,20 +219,12 @@ export function EngineRunsPage() {
         <PageHeader
           bordered={false}
           actions={
-            isPublicDemo ? (
-              <ReadOnlyBadge />
-            ) : (
-              <>
-                <EngineHealthLink projectId={projectId} />
-                <StartRunButton onClick={() => setDialogOpen(true)} />
-              </>
-            )
+            <>
+              <EngineHealthLink projectId={projectId} />
+              <StartRunButton onClick={() => setDialogOpen(true)} />
+            </>
           }
-          description={
-            isPublicDemo
-              ? 'Preview. Read-only captured runs.'
-              : `Preview. Runs refresh every ${ENGINE_RUNS_POLL_MS / 1000}s.`
-          }
+          description={`Preview. Runs refresh every ${ENGINE_RUNS_POLL_MS / 1000}s.`}
           title="Engine runs"
         />
 
@@ -253,30 +238,26 @@ export function EngineRunsPage() {
         />
 
         {runsQuery.error ? (
-          isAuthError(runsQuery.error) ? (
-            <AuthErrorBanner message={queryErrorMessage(runsQuery.error)} />
-          ) : (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-err-line bg-err-bg px-5 py-2.5 text-[13px] text-err"
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-err-line bg-err-bg px-5 py-2.5 text-[13px] text-err"
+          >
+            <span className="font-medium">Could not load engine runs</span>
+            <span className="font-mono text-[11px]">
+              GET /api/traces ·{' '}
+              {runsQuery.error instanceof ApiError ? runsQuery.error.status : 'no response'} ·{' '}
+              {queryErrorMessage(runsQuery.error)}
+            </span>
+            <Btn
+              className="ml-auto"
+              kind="secondary"
+              leadingIcon={RefreshCw}
+              size="sm"
+              onClick={() => void runsQuery.refetch()}
             >
-              <span className="font-medium">Could not load engine runs</span>
-              <span className="font-mono text-[11px]">
-                GET /api/traces ·{' '}
-                {runsQuery.error instanceof ApiError ? runsQuery.error.status : 'no response'} ·{' '}
-                {queryErrorMessage(runsQuery.error)}
-              </span>
-              <Btn
-                className="ml-auto"
-                kind="secondary"
-                leadingIcon={RefreshCw}
-                size="sm"
-                onClick={() => void runsQuery.refetch()}
-              >
-                Retry
-              </Btn>
-            </div>
-          )
+              Retry
+            </Btn>
+          </div>
         ) : null}
 
         <TabPanel className="flex min-h-0 flex-1 flex-col" id={selectedTab} idPrefix="engine-runs">
@@ -303,11 +284,7 @@ export function EngineRunsPage() {
                 state="empty-project"
                 icon={Workflow}
                 title="No engine runs in this project"
-                body={
-                  isPublicDemo
-                    ? 'No captured engine runs are available in this demo.'
-                    : 'Nothing has been recorded yet. Durable workflows are authored in Go and appear here once a worker executes them. No filter is applied.'
-                }
+                body="Nothing has been recorded yet. Durable workflows are authored in Go and appear here once a worker executes them. No filter is applied."
               >
                 <a
                   className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
@@ -318,7 +295,7 @@ export function EngineRunsPage() {
                   Read the engine guide
                   <ArrowUpRight aria-hidden="true" className="h-3 w-3" />
                 </a>
-                {!isPublicDemo ? <StartRunButton onClick={() => setDialogOpen(true)} /> : null}
+                <StartRunButton onClick={() => setDialogOpen(true)} />
               </EmptyRunsState>
             )
           ) : (
@@ -350,7 +327,6 @@ export function EngineRunsPage() {
       {selectedTraceId ? (
         <EngineRunPanel
           projectId={projectId}
-          readOnly={isPublicDemo}
           returnTo={returnTo}
           row={traces.find((trace) => trace.id === selectedTraceId)}
           traceId={selectedTraceId}
@@ -363,7 +339,7 @@ export function EngineRunsPage() {
         />
       ) : null}
 
-      {dialogOpen && !isPublicDemo ? (
+      {dialogOpen ? (
         <StartEngineRunDialog
           definitionVersions={definitionVersions}
           projectId={projectId}

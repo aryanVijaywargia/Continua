@@ -8,7 +8,6 @@ import {
   fetchEngineHealth,
   type EngineHealthResponse,
 } from '../api/client';
-import { RuntimeAuthStateProvider, type RuntimeAuthState } from '../auth/runtime';
 import { ThemeProvider } from '../hooks/ThemeProvider';
 import { EngineHealthPage, EngineProjectionRepairRedirect } from './EngineHealthPage';
 
@@ -55,7 +54,7 @@ const HEALTH_RESPONSE: EngineHealthResponse = {
   },
 };
 
-function renderEngineHealthPage(initialEntry = '/', auth: Partial<RuntimeAuthState> = {}) {
+function renderEngineHealthPage(initialEntry = '/') {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -68,11 +67,9 @@ function renderEngineHealthPage(initialEntry = '/', auth: Partial<RuntimeAuthSta
   const rendered = render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <RuntimeAuthStateProvider auth={{ status: 'ready', ...auth }}>
-          <MemoryRouter initialEntries={[initialEntry]}>
-            <EngineHealthPage />
-          </MemoryRouter>
-        </RuntimeAuthStateProvider>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <EngineHealthPage />
+        </MemoryRouter>
       </ThemeProvider>
     </QueryClientProvider>
   );
@@ -317,26 +314,5 @@ describe('EngineHealthPage', () => {
     expect(screen.getByText('Projector lag')).toBeInTheDocument();
     expect(screen.getByText('7')).toBeInTheDocument();
     expect(screen.getAllByText(/stale · less than a minute old/)).toHaveLength(3);
-  });
-
-  it('hides projection repair when the engine API rejects the credentials', async () => {
-    mockedFetchEngineHealth.mockRejectedValue(
-      new ApiError(401, 'missing_credentials', 'Authentication required')
-    );
-    renderEngineHealthPage();
-
-    expect(await within(screen.getByRole('banner')).findByText('No access')).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Projection repair' })).not.toBeInTheDocument();
-  });
-
-  it('keeps projection repair in the public demo, which allows dry runs but not engine health', async () => {
-    mockedFetchEngineHealth.mockRejectedValue(
-      new ApiError(401, 'missing_credentials', 'Authentication required')
-    );
-    renderEngineHealthPage('/tools/engine-health', { public_demo_enabled: true });
-
-    expect(await within(screen.getByRole('banner')).findByText('No access')).toBeInTheDocument();
-    const section = screen.getByRole('region', { name: 'Projection repair' });
-    expect(within(section).getByRole('button', { name: 'Run dry run' })).toBeEnabled();
   });
 });

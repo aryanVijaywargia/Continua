@@ -10,8 +10,6 @@ import {
   useNavigate,
 } from 'react-router-dom';
 import {
-  clearApiKey,
-  setApiKey,
   type EngineHistoryEvent,
   type EnginePendingWorkResponse,
   type Trace,
@@ -23,10 +21,6 @@ import { formatRelativeTime } from '../utils/format';
 import { DEFAULT_PAGE_SIZE } from '../utils/pagination';
 import { jsonResponse, readRequestUrl, type RequestInput } from './testUtils';
 import { EngineRunsPage } from './EngineRunsPage';
-import {
-  RuntimeAuthStateProvider,
-  type RuntimeAuthState,
-} from '../auth/runtime';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -182,20 +176,7 @@ function LocationProbe() {
   );
 }
 
-const DEFAULT_RUNTIME_AUTH: RuntimeAuthState = {
-  status: 'ready',
-};
-
-const PUBLIC_DEMO_AUTH: RuntimeAuthState = {
-  status: 'ready',
-  public_demo_enabled: true,
-  public_demo_label: 'Sample data',
-};
-
-function renderEngineRunsPage(
-  initialEntry = '/engine/runs',
-  runtimeAuth: RuntimeAuthState = DEFAULT_RUNTIME_AUTH
-) {
+function renderEngineRunsPage(initialEntry = '/engine/runs') {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -206,26 +187,24 @@ function renderEngineRunsPage(
   });
 
   return render(
-    <RuntimeAuthStateProvider auth={runtimeAuth}>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider>
-          <MemoryRouter initialEntries={[initialEntry]}>
-            <Routes>
-              <Route
-                path="/engine/runs"
-                element={
-                  <>
-                    <EngineRunsPage />
-                    <LocationProbe />
-                  </>
-                }
-              />
-              <Route path="/traces/:traceId" element={<LocationProbe />} />
-            </Routes>
-          </MemoryRouter>
-        </ThemeProvider>
-      </QueryClientProvider>
-    </RuntimeAuthStateProvider>
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <Routes>
+            <Route
+              path="/engine/runs"
+              element={
+                <>
+                  <EngineRunsPage />
+                  <LocationProbe />
+                </>
+              }
+            />
+            <Route path="/traces/:traceId" element={<LocationProbe />} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>
   );
 }
 
@@ -384,11 +363,9 @@ beforeEach(() => {
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
-  setApiKey('test-key');
 });
 
 afterEach(() => {
-  clearApiKey();
   localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -754,30 +731,6 @@ describe('EngineRunsPage', () => {
     expect(await screen.findByText('darklaunch-1')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
-
-  it('keeps the public demo read-only while rendering captured engine runs', async () => {
-    mockEngineRequests();
-
-    renderEngineRunsPage('/engine/runs', PUBLIC_DEMO_AUTH);
-
-    expect(await screen.findByText('darklaunch-1')).toBeInTheDocument();
-    expect(screen.getByText('Preview. Read-only captured runs.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Start run' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /^Engine/ })).not.toBeInTheDocument();
-    expect(screen.getByText('Read-only')).toBeInTheDocument();
-    expect(requestedUrls().some((url) => url.pathname === '/v1/engine/health')).toBe(false);
-  });
-
-  it('shows the public demo empty state without a start action', async () => {
-    mockEngineRequests({ traces: [] });
-
-    renderEngineRunsPage('/engine/runs', PUBLIC_DEMO_AUTH);
-
-    expect(
-      await screen.findByText('No captured engine runs are available in this demo.')
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Start run' })).not.toBeInTheDocument();
-  });
 });
 
 describe('EngineRunsPage selected run', () => {
@@ -955,18 +908,6 @@ describe('EngineRunsPage selected run', () => {
     expect(screen.queryByRole('complementary', { name: 'Selected run' })).not.toBeInTheDocument();
     expect(currentSearch().has('trace')).toBe(false);
     expect(currentSearch().get('engine_run_status')).toBe('queued');
-  });
-
-  it('keeps the selected run read-only in the public demo', async () => {
-    mockEngineRequests({ traces: [RUNNING_ENGINE_TRACE] });
-
-    renderEngineRunsPage(`/engine/runs?trace=${RUNNING_ENGINE_TRACE.id}`, PUBLIC_DEMO_AUTH);
-
-    const panel = await selectedRunPanel();
-    expect(await within(panel).findByText('3 events')).toBeInTheDocument();
-    expect(within(panel).getByRole('link', { name: 'Open trace' })).toBeInTheDocument();
-    expect(within(panel).queryByRole('button', { name: 'Send signal' })).not.toBeInTheDocument();
-    expect(within(panel).queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
   });
 });
 

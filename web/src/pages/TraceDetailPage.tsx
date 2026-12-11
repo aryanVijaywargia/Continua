@@ -4,11 +4,9 @@ import { useQuery } from '@tanstack/react-query';
 import {
   fetchSpans,
   fetchTrace,
-  isAuthError,
   type Span,
   type Trace,
 } from '../api/client';
-import { AuthErrorBanner } from '../components/AuthErrorBanner';
 import { SegmentedToggle } from '../components/trace/SegmentedToggle';
 import { useStepDurations } from '../components/trace/useStepDurations';
 import { ReasoningTab } from '../components/ReasoningTab';
@@ -164,11 +162,7 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
   }
 
   if (traceQuery.error) {
-    return isAuthError(traceQuery.error) ? (
-      <div className="app-page">
-        <AuthErrorBanner message={queryErrorMessage(traceQuery.error)} />
-      </div>
-    ) : (
+    return (
       <TraceDetailErrorState>
         Error loading trace: {queryErrorMessage(traceQuery.error)}
       </TraceDetailErrorState>
@@ -176,11 +170,7 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
   }
 
   if (spansQuery.error) {
-    return isAuthError(spansQuery.error) ? (
-      <div className="app-page">
-        <AuthErrorBanner message={queryErrorMessage(spansQuery.error)} />
-      </div>
-    ) : (
+    return (
       <TraceDetailErrorState>
         Error loading spans: {queryErrorMessage(spansQuery.error)}
       </TraceDetailErrorState>
@@ -210,7 +200,6 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
         hasChildTracesError={childTracesQuery.isError}
         lineageChain={lineageChain}
         lineageLoading={lineageAncestorsQuery.isLoading}
-        timelineRawError={timeline.rawError}
       />
     </TraceDetailWorkspaceProvider>
   );
@@ -232,14 +221,12 @@ function TraceDetailBody({
   hasChildTracesError,
   lineageChain,
   lineageLoading,
-  timelineRawError,
 }: {
   childTraces: Trace[];
   childTracesLoading: boolean;
   hasChildTracesError: boolean;
   lineageChain: Trace[];
   lineageLoading: boolean;
-  timelineRawError: unknown;
 }) {
   const {
     events,
@@ -272,8 +259,6 @@ function TraceDetailBody({
       setActiveSection('execution');
     }
   }, [activeSection, replayPreviewEnabled, trace.engine]);
-
-  const timelineAuthError = isAuthError(timelineRawError);
 
   const jumpToSpan = (spanId: string) => {
     selectSpanAndShowDetails(spanId);
@@ -416,10 +401,6 @@ function TraceDetailBody({
         onChange={setActiveSection}
         replayPreviewEnabled={replayPreviewEnabled}
       />
-
-      {timelineAuthError ? (
-        <AuthErrorBanner message={queryErrorMessage(timelineRawError)} />
-      ) : null}
 
       {trace.engine?.failure?.error_code === 'definition_version_mismatch' ? (
         <DefinitionVersionMismatchBanner />

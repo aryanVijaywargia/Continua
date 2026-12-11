@@ -196,20 +196,45 @@ const TRACE_TIMELINE = {
   has_more: false,
 };
 
-// Local single-user mode owns no credential at all: nothing is written to
-// localStorage, so a second browser profile sees exactly the same console.
-async function bootstrapLocalSingleUserSession(page: Page) {
+const ACCESS_TOKEN = 'server-access-token';
+
+// The console keeps only the theme in localStorage; it stores no credential.
+async function bootstrapConsole(page: Page) {
   await page.addInitScript(() => {
     window.localStorage.setItem('continua_theme_mode', 'light');
   });
 }
 
-async function mockLocalSingleUserRoutes(page: Page) {
+// A server that binds a non-loopback address: every API route answers 401
+// unless the request carries the access token (#536). Pages stay open.
+async function requireAccessToken(page: Page) {
+  const guard = async (route: Route) => {
+    if (route.request().headers().authorization !== `Bearer ${ACCESS_TOKEN}`) {
+      return fulfillJson(
+        route,
+        { code: 'unauthorized', message: 'A valid bearer token is required' },
+        401
+      );
+    }
+    return route.fallback();
+  };
+  // Playwright runs the newest matching handler first, so the guard answers
+  // before the data mocks that the test registered earlier.
+  await page.route('**/api/**', guard);
+  await page.route('**/v1/**', guard);
+}
+
+function isApiRequest(request: Request) {
+  const { pathname } = new URL(request.url());
+  return pathname.startsWith('/api/') || pathname.startsWith('/v1/');
+}
+
+async function mockLoopbackRoutes(page: Page) {
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
 
-    // The whole point of the mode: no credential ever leaves the browser.
-    expect(route.request().headers().authorization).toBeUndefined();
+    // A loopback server needs no credential, so none leaves the browser.
+    expectNoCredential(route);
 
     if (url.pathname === '/api/projects') {
       return fulfillJson(route, {
@@ -260,9 +285,12 @@ async function fulfillJson(route: Route, data: unknown, status = 200) {
   });
 }
 
-// The console runs in local mode, so no credential ever leaves the browser.
-function expectNoCredential(route: Route) {
-  expect(route.request().headers().authorization).toBeUndefined();
+// Without a stored token the console sends no credential; with one it sends
+// exactly that token.
+function expectNoCredential(route: Route, token?: string) {
+  expect(route.request().headers().authorization).toBe(
+    token ? `Bearer ${token}` : undefined
+  );
 }
 
 function filterTraces(url: URL) {
@@ -350,10 +378,10 @@ function filterSessions(url: URL) {
   };
 }
 
-async function mockApiRoutes(page: Page) {
+async function mockApiRoutes(page: Page, token?: string) {
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
-    expectNoCredential(route);
+    expectNoCredential(route, token);
 
     if (url.pathname === '/api/projects') {
       return fulfillJson(route, {
@@ -439,11 +467,11 @@ async function mockApiRoutes(page: Page) {
   });
 }
 
-async function mockEngineRoutes(page: Page) {
+async function mockEngineRoutes(page: Page, token?: string) {
   await page.route('**/v1/engine/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    expectNoCredential(route);
+    expectNoCredential(route, token);
 
     if (url.pathname === '/v1/engine/definitions' && request.method() === 'GET') {
       return fulfillJson(route, {
@@ -600,17 +628,36 @@ async function gotoAndCapture(
   });
 }
 
-test('opens a protected route and switches the selected project', async ({ page }, testInfo) => {
+function expectTraceDetail(page: Page, isMobile: boolean) {
+  return isMobile
+    ? expect(
+        page
+          .getByRole('tablist', { name: 'Trace detail sections' })
+          .getByRole('tab', { name: 'Steps', exact: true })
+      ).toHaveAttribute('aria-selected', 'true')
+    : expect(page.getByRole('region', { name: 'Execution steps' })).toBeVisible();
+}
+
+async function pickProject(page: Page, isMobile: boolean, projectId: string) {
+  if (isMobile) {
+    await page.getByRole('button', { name: 'Open navigation' }).click();
+    await page.getByRole('combobox', { name: 'Project' }).selectOption(projectId);
+    return;
+  }
+  await page.getByLabel('Active project').selectOption(projectId);
+}
+
+test('opens the traces list at / and switches the selected project', async ({ page }, testInfo) => {
   const isMobile = testInfo.project.name === 'mobile-chromium';
   if (!isMobile) {
     await page.setViewportSize({ width: 1024, height: 900 });
   }
-  await bootstrapLocalSingleUserSession(page);
+  await bootstrapConsole(page);
   await mockApiRoutes(page);
-  await page.goto('/traces');
+  await page.goto('/');
 
   await expect(page.getByRole('heading', { name: 'Traces' })).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`project_id=${PRIMARY_PROJECT_ID}`));
+  await expect(page).toHaveURL(`/traces?project_id=${PRIMARY_PROJECT_ID}`);
 
   if (isMobile) {
     await page.getByRole('button', { name: 'Open navigation' }).click();
@@ -634,31 +681,44 @@ test('opens a protected route and switches the selected project', async ({ page 
   await expect(projectSwitcher).toHaveValue(SECONDARY_PROJECT_ID);
 });
 
-test('opens the console with no API key and switches projects in local single-user mode', async ({
+test('switching project on a detail page opens that list in the new project', async ({
   page,
 }, testInfo) => {
-  await bootstrapLocalSingleUserSession(page);
-  await mockLocalSingleUserRoutes(page);
+  const isMobile = testInfo.project.name === 'mobile-chromium';
+  await bootstrapConsole(page);
+  await mockApiRoutes(page);
+
+  await page.goto(`/traces/${TRACE_ONE.id}?project_id=${PRIMARY_PROJECT_ID}`);
+  await expectTraceDetail(page, isMobile);
+  await pickProject(page, isMobile, SECONDARY_PROJECT_ID);
+  await expect(page).toHaveURL(`/traces?project_id=${SECONDARY_PROJECT_ID}`);
+  await expect(page.getByRole('heading', { name: 'Traces' })).toBeVisible();
+
+  await page.goto(`/sessions/${SESSION_ID}?project_id=${PRIMARY_PROJECT_ID}`);
+  await expect(page.getByRole('heading', { level: 1, name: SESSION_ONE.name })).toBeVisible();
+  await pickProject(page, isMobile, SECONDARY_PROJECT_ID);
+  await expect(page).toHaveURL(`/sessions?project_id=${SECONDARY_PROJECT_ID}`);
+  await expect(page.getByRole('heading', { name: 'Sessions' })).toBeVisible();
+});
+
+test('opens the console with no credential on a loopback server and switches projects', async ({
+  page,
+}, testInfo) => {
+  await bootstrapConsole(page);
+  await mockLoopbackRoutes(page);
   await page.goto('/traces');
 
-  // No API key prompt: the server already trusts this loopback console.
-  await expect(page.getByText('Enter a local project API key.')).toHaveCount(0);
+  // No token prompt: the server trusts this loopback console.
+  await expect(page.getByRole('heading', { name: 'Enter access token' })).toHaveCount(0);
   await expect(
     page.getByRole('row').filter({ hasText: 'Primary project trace' })
   ).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`project_id=${PRIMARY_PROJECT_ID}`));
   expect(
-    await page.evaluate(() => window.localStorage.getItem('continua_api_key'))
+    await page.evaluate(() => window.sessionStorage.getItem('continua_access_token'))
   ).toBeNull();
 
-  if (testInfo.project.name === 'mobile-chromium') {
-    await page.getByRole('button', { name: 'Open navigation' }).click();
-    await page.getByRole('combobox', { name: 'Project' }).selectOption(
-      SECONDARY_PROJECT_ID
-    );
-  } else {
-    await page.getByLabel('Active project').selectOption(SECONDARY_PROJECT_ID);
-  }
+  await pickProject(page, testInfo.project.name === 'mobile-chromium', SECONDARY_PROJECT_ID);
 
   await expect(page).toHaveURL(new RegExp(`project_id=${SECONDARY_PROJECT_ID}`));
   await expect(
@@ -667,15 +727,131 @@ test('opens the console with no API key and switches projects in local single-us
   await expect(
     page.getByRole('row').filter({ hasText: 'Primary project trace' })
   ).toHaveCount(0);
-  await testInfo.attach(`${testInfo.project.name}-local-single-user-switch`, {
+  await testInfo.attach(`${testInfo.project.name}-loopback-switch`, {
     body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
     contentType: 'image/png',
   });
 });
 
+test('asks for the access token and makes no further API calls without it', async ({
+  page,
+}, testInfo) => {
+  await page.clock.install();
+  await bootstrapConsole(page);
+  await mockApiRoutes(page, ACCESS_TOKEN);
+  await mockEngineRoutes(page, ACCESS_TOKEN);
+  await requireAccessToken(page);
+  const apiRequests: string[] = [];
+  page.on('request', (request) => {
+    if (isApiRequest(request)) {
+      apiRequests.push(new URL(request.url()).pathname);
+    }
+  });
+
+  await page.goto('/traces');
+
+  await expect(page.getByRole('heading', { name: 'Enter access token' })).toBeVisible();
+  await expect(page.getByLabel('Access token')).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  expect(apiRequests).toEqual(['/api/projects']);
+
+  // The trace list and engine status poll every few seconds once a page is up.
+  await page.clock.runFor(60_000);
+  expect(apiRequests).toEqual(['/api/projects']);
+  await testInfo.attach(`${testInfo.project.name}-access-token`, {
+    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+    contentType: 'image/png',
+  });
+});
+
+test('uses every page with the right access token and asks again after a wrong one', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile-chromium';
+  await bootstrapConsole(page);
+  await mockApiRoutes(page, ACCESS_TOKEN);
+  await mockEngineRoutes(page, ACCESS_TOKEN);
+  await requireAccessToken(page);
+  const credentials = new Set<string | undefined>();
+  let deniedRequests = 0;
+  page.on('request', (request) => {
+    if (isApiRequest(request)) {
+      credentials.add(request.headers().authorization);
+    }
+  });
+  page.on('response', (response) => {
+    if (isApiRequest(response.request()) && response.status() === 401) {
+      deniedRequests += 1;
+    }
+  });
+
+  await page.goto(`/dashboard?project_id=${PRIMARY_PROJECT_ID}`);
+  await page.getByLabel('Access token').fill('wrong-token');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('alert')).toHaveText('The server did not accept that token.');
+  await page.getByLabel('Access token').fill(ACCESS_TOKEN);
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+  const deniedBeforePages = deniedRequests;
+  credentials.clear();
+
+  const pages: Array<[string, () => Promise<unknown>]> = [
+    [
+      `/traces?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expect(page.getByRole('heading', { name: 'Traces' })).toBeVisible(),
+    ],
+    [
+      `/traces/${TRACE_ONE.id}?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expectTraceDetail(page, isMobile),
+    ],
+    [
+      `/sessions?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expect(page.getByRole('heading', { name: 'Sessions' })).toBeVisible(),
+    ],
+    [
+      `/sessions/${SESSION_ID}?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expect(page.getByRole('heading', { level: 1, name: SESSION_ONE.name })).toBeVisible(),
+    ],
+    [
+      `/sessions/${SESSION_ID}/compare?project_id=${PRIMARY_PROJECT_ID}&baseline_trace_id=${SESSION_COMPARE.baseline.id}&candidate_trace_id=${SESSION_COMPARE.candidate.id}`,
+      () => expect(page.getByRole('heading', { name: 'Step comparison' })).toBeVisible(),
+    ],
+    [
+      `/engine/runs?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expect(page.getByRole('row').filter({ hasText: 'checkout-42' })).toBeVisible(),
+    ],
+    [
+      `/tools/engine-health?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expect(page.getByRole('heading', { name: 'Engine health', exact: true })).toBeVisible(),
+    ],
+    [
+      `/settings?project_id=${PRIMARY_PROJECT_ID}`,
+      () => expect(page.getByRole('button', { name: 'Forget token' })).toBeVisible(),
+    ],
+  ];
+  // A full page load keeps the token: the tab's sessionStorage holds it.
+  for (const [path, pageIsReady] of pages) {
+    await page.goto(path);
+    await pageIsReady();
+    await expect(page.getByRole('heading', { name: 'Enter access token' })).toHaveCount(0);
+  }
+  expect(deniedRequests).toBe(deniedBeforePages);
+  expect([...credentials]).toEqual([`Bearer ${ACCESS_TOKEN}`]);
+
+  await page.getByRole('button', { name: 'Forget token' }).click();
+  await expect(page.getByRole('heading', { name: 'Enter access token' })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  if (!isMobile) {
+    await testInfo.attach('desktop-forget-token', {
+      body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+      contentType: 'image/png',
+    });
+  }
+});
+
 test('captures overview, traces, sessions, and settings shells', async ({ page }, testInfo) => {
   const prefix = testInfo.project.name;
-  await bootstrapLocalSingleUserSession(page);
+  await bootstrapConsole(page);
   await mockApiRoutes(page);
 
   await gotoAndCapture(
@@ -714,21 +890,14 @@ test('captures overview, traces, sessions, and settings shells', async ({ page }
 test('captures trace, session, and compare workspaces', async ({ page }, testInfo) => {
   const prefix = testInfo.project.name;
   const isMobile = testInfo.project.name === 'mobile-chromium';
-  await bootstrapLocalSingleUserSession(page);
+  await bootstrapConsole(page);
   await mockApiRoutes(page);
 
   await gotoAndCapture(
     page,
     testInfo,
     `/traces/${TRACE_ONE.id}?project_id=${PRIMARY_PROJECT_ID}`,
-    () =>
-      isMobile
-        ? expect(
-            page
-              .getByRole('tablist', { name: 'Trace detail sections' })
-              .getByRole('tab', { name: 'Steps', exact: true })
-          ).toHaveAttribute('aria-selected', 'true')
-        : expect(page.getByRole('region', { name: 'Execution steps' })).toBeVisible(),
+    () => expectTraceDetail(page, isMobile),
     `${prefix}-trace-detail`
   );
 
@@ -754,7 +923,7 @@ test('captures trace, session, and compare workspaces', async ({ page }, testInf
 
 test('covers the engine runs console smoke flows', async ({ page }, testInfo) => {
   const isMobile = testInfo.project.name === 'mobile-chromium';
-  await bootstrapLocalSingleUserSession(page);
+  await bootstrapConsole(page);
   await mockApiRoutes(page);
   await mockEngineRoutes(page);
   await page.goto(`/traces?project_id=${PRIMARY_PROJECT_ID}`);
@@ -939,7 +1108,7 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
 });
 
 test('starts an engine run from the live definition picker', async ({ page }, testInfo) => {
-  await bootstrapLocalSingleUserSession(page);
+  await bootstrapConsole(page);
   await mockApiRoutes(page);
   await mockEngineRoutes(page);
   await page.goto(`/engine/runs?project_id=${PRIMARY_PROJECT_ID}`);
@@ -979,15 +1148,11 @@ test('starts an engine run from the live definition picker', async ({ page }, te
   );
 });
 
-test('preserves the chosen theme from landing into the console', async ({
-  page,
-}, testInfo) => {
+test('keeps the chosen theme across console reloads', async ({ page }, testInfo) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await mockApiRoutes(page);
   await page.goto('/');
-  await expect(
-    page.getByRole('link', { name: 'Open the console' }).first(),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Traces', exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.evaluate(() => document.fonts.ready);
   expect(
@@ -1002,45 +1167,17 @@ test('preserves the chosen theme from landing into the console', async ({
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
-  await testInfo.attach('paper-landing', {
+  await testInfo.attach('paper-traces', {
     body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
     contentType: 'image/png',
   });
 
   await page.getByRole('button', { name: 'Toggle theme', exact: true }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await testInfo.attach('graphite-landing', {
-    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
-    contentType: 'image/png',
-  });
-  await page.getByRole('link', { name: 'Open the console' }).first().click();
-  await expect(
-    page.getByRole('heading', { name: 'Overview' }),
-  ).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.reload();
-  await expect(
-    page.getByRole('heading', { name: 'Overview' }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Traces', exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await testInfo.attach('graphite-console', {
-    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
-    contentType: 'image/png',
-  });
-
-  await page.getByRole('button', { name: 'Toggle theme', exact: true }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await page.goto('/traces');
-  await expect(
-    page.getByRole('heading', { name: 'Traces', exact: true }),
-  ).toBeVisible();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
-  await testInfo.attach('paper-traces', {
+  await testInfo.attach('graphite-traces', {
     body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
     contentType: 'image/png',
   });

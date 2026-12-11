@@ -1,7 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearApiKey, setApiKey } from '../api/client';
 import {
   SESSION_COMPARE,
   SESSION_ID,
@@ -21,11 +20,9 @@ beforeEach(() => {
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
-  setApiKey('test-key');
 });
 
 afterEach(() => {
-  clearApiKey();
   localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -475,24 +472,6 @@ describe('SessionComparePage', () => {
     expect(await screen.findByText('Comparison exceeds the v1 ceiling')).toBeInTheDocument();
     expect(screen.getByText('501 spans')).toBeInTheDocument();
     expect(screen.getByText('1000')).toBeInTheDocument();
-  });
-
-  it('renders auth recovery when the compare request returns 401', async () => {
-    fetchMock.mockImplementation(
-      buildFetchHandler({
-        sessionCompare: () => jsonResponse({ message: 'Invalid or missing API key' }, 401),
-      })
-    );
-
-    renderTraceRoutes([
-      `/sessions/${SESSION_ID}/compare?baseline_trace_id=${SESSION_COMPARE.baseline.id}&candidate_trace_id=${SESSION_COMPARE.candidate.id}`,
-    ]);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid or missing API key');
-    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
-      'href',
-      `/sessions/${SESSION_ID}/compare?baseline_trace_id=${SESSION_COMPARE.baseline.id}&candidate_trace_id=${SESSION_COMPARE.candidate.id}`
-    );
   });
 
   it('renders a generic error state for non-auth compare failures', async () => {

@@ -1,25 +1,32 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearApiKey } from '../api/client';
-import { RuntimeAuthStateProvider } from '../auth/runtime';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { onUnauthorized, setAccessToken } from '../api/client';
 import { ThemeProvider } from '../hooks/ThemeProvider';
 import { renderTraceRoutes } from './testUtils';
 import { SettingsPage } from './SettingsPage';
 
-beforeEach(() => {
-  clearApiKey();
-});
-
 afterEach(() => {
-  clearApiKey();
   window.localStorage.clear();
+  window.sessionStorage.clear();
   vi.restoreAllMocks();
 });
 
+function renderSettingsPage(initialEntry = '/settings') {
+  return render(
+    <ThemeProvider>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <Routes>
+          <Route path="/settings" element={<SettingsPage />} />
+        </Routes>
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+}
+
 describe('SettingsPage', () => {
-  it('shows the local API-key settings and theme controls', async () => {
+  it('shows the theme controls and no credential settings on a server without a token', async () => {
     renderTraceRoutes(['/settings']);
 
     expect(
@@ -27,16 +34,12 @@ describe('SettingsPage', () => {
         name: 'Settings',
       })
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'Local self-host access uses a project API key. Theme controls stay here.'
-      )
-    ).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Local API key' })).toBeInTheDocument();
+    expect(screen.getByText('Console preferences and operator tools.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^System\b/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Light\b/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Dark\b/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/API key/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Access token' })).not.toBeInTheDocument();
   });
 
   it('switches the theme from the appearance group', async () => {
@@ -63,47 +66,9 @@ describe('SettingsPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('redirects the settings route back to the dashboard in public demo mode', () => {
-    render(
-      <ThemeProvider>
-        <RuntimeAuthStateProvider
-          auth={{
-            status: 'ready',
-            public_demo_enabled: true,
-            public_demo_label: 'Sample data',
-          }}
-        >
-          <MemoryRouter initialEntries={['/settings']}>
-            <Routes>
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/dashboard" element={<div>Demo dashboard</div>} />
-            </Routes>
-          </MemoryRouter>
-        </RuntimeAuthStateProvider>
-      </ThemeProvider>
-    );
-
-    expect(screen.getByText('Demo dashboard')).toBeInTheDocument();
-  });
-
   it('links to the engine health repair section while preserving project scope', () => {
     const projectId = '123e4567-e89b-12d3-a456-426614174000';
-
-    render(
-      <ThemeProvider>
-        <RuntimeAuthStateProvider
-          auth={{
-            status: 'ready',
-          }}
-        >
-          <MemoryRouter initialEntries={[`/settings?project_id=${projectId}`]}>
-            <Routes>
-              <Route path="/settings" element={<SettingsPage />} />
-            </Routes>
-          </MemoryRouter>
-        </RuntimeAuthStateProvider>
-      </ThemeProvider>
-    );
+    renderSettingsPage(`/settings?project_id=${projectId}`);
 
     const link = screen
       .getByText('Engine projection repair')
@@ -115,35 +80,17 @@ describe('SettingsPage', () => {
     );
   });
 
-  it('lets local self-hosted users save and clear the project API key', async () => {
+  it('forgets the access token and asks for a new one', async () => {
     const user = userEvent.setup();
+    const listener = vi.fn();
+    const unsubscribe = onUnauthorized(listener);
+    setAccessToken('server-token');
+    renderSettingsPage();
 
-    render(
-      <ThemeProvider>
-        <RuntimeAuthStateProvider
-          auth={{
-            status: 'ready',
-          }}
-        >
-          <MemoryRouter initialEntries={['/settings']}>
-            <SettingsPage />
-          </MemoryRouter>
-        </RuntimeAuthStateProvider>
-      </ThemeProvider>
-    );
+    await user.click(screen.getByRole('button', { name: 'Forget token' }));
 
-    expect(screen.getByRole('heading', { name: 'Local API key' })).toBeInTheDocument();
-    expect(screen.getByText('No key saved')).toBeInTheDocument();
-
-    await user.type(screen.getByLabelText('Project API key'), 'pk_settings_key');
-    await user.click(screen.getByRole('button', { name: 'Save local key' }));
-
-    expect(window.localStorage.getItem('continua_api_key')).toBe('pk_settings_key');
-    expect(screen.getByText('Saved in this browser')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Clear local key' }));
-
-    expect(window.localStorage.getItem('continua_api_key')).toBeNull();
-    expect(screen.getByText('No key saved')).toBeInTheDocument();
+    expect(window.sessionStorage.getItem('continua_access_token')).toBeNull();
+    expect(listener).toHaveBeenCalledWith(false);
+    unsubscribe();
   });
 });

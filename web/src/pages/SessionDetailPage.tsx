@@ -2,7 +2,6 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { Download } from 'lucide-react';
-import { AuthErrorBanner } from '../components/AuthErrorBanner';
 import { HonestyNote, TruncatedNotice } from '../components/DataState';
 import { Btn } from '../components/DebuggerKit';
 import { DateTime } from '../components/ui/DateTime';
@@ -15,7 +14,6 @@ import {
   fetchSessionNarrative,
   fetchTrace,
   fetchTraces,
-  isAuthError,
   type SessionNarrativeSummary,
   type SessionNarrativeTrace,
 } from '../api/client';
@@ -382,13 +380,9 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
   if (sessionQuery.error) {
     return (
       <div className="app-page max-w-4xl">
-        {isAuthError(sessionQuery.error) ? (
-          <AuthErrorBanner message={queryErrorMessage(sessionQuery.error)} />
-        ) : (
-          <div className="app-alert-error">
-            Error loading session: {queryErrorMessage(sessionQuery.error)}
-          </div>
-        )}
+        <div className="app-alert-error">
+          Error loading session: {queryErrorMessage(sessionQuery.error)}
+        </div>
       </div>
     );
   }

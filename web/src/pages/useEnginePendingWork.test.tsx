@@ -5,7 +5,6 @@ import {
   QueryClientProvider,
 } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearApiKey, setApiKey } from '../api/client';
 import { shouldPollEnginePendingWork, useEnginePendingWork } from './useEnginePendingWork';
 import { TIMELINE_POLL_INTERVAL_MS } from './useTraceTimeline';
 
@@ -51,11 +50,9 @@ beforeEach(() => {
     )
   );
   vi.stubGlobal('fetch', fetchMock);
-  setApiKey('test-key');
 });
 
 afterEach(() => {
-  clearApiKey();
   localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -101,7 +98,6 @@ describe('useEnginePendingWork', () => {
       (fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.headers
     ).toMatchObject({
       'Content-Type': 'application/json',
-      Authorization: 'Bearer test-key',
     });
 
     const initialCallCount = fetchMock.mock.calls.length;

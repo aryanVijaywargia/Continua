@@ -2,8 +2,6 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  clearApiKey,
-  setApiKey,
   type SpanPayload,
   type TimelineEvent,
   type TraceDetail,
@@ -181,11 +179,9 @@ beforeEach(() => {
   vi.mocked(downloadJsonFile).mockReset();
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
-  setApiKey('test-key');
 });
 
 afterEach(() => {
-  clearApiKey();
   localStorage.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -1220,22 +1216,6 @@ describe('TraceDetailPage', () => {
 
     expect((await screen.findAllByRole('button', { name: /Second live span/i })).length).toBeGreaterThan(0);
   }, 10_000);
-
-  it('shows auth recovery when the trace request is unauthorized', async () => {
-    fetchMock.mockImplementation(
-      buildFetchHandler({
-        detail: () => jsonResponse({ message: 'Invalid or missing API key' }, 401),
-      })
-    );
-
-    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid or missing API key');
-    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
-      'href',
-      `/traces/${TRACE_ONE.id}`
-    );
-  });
 
   it('does not refetch trace data when only span selection changes', async () => {
     const user = userEvent.setup();
