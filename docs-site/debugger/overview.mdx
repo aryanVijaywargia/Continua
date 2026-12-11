@@ -37,7 +37,8 @@ clears it.
 The project dropdown in the shell picks which project each read uses. The console waits
 for the project list before it loads a page, and keeps the selected project in the URL as
 `project_id`. Switching project on a trace or session detail page opens the traces or
-sessions list of the new project.
+sessions list of the new project. On the traces, sessions, or engine runs list, the switch
+keeps the filters but drops session and run ids, the selected trace, and the page offset.
 
 ## Productivity surfaces
 
