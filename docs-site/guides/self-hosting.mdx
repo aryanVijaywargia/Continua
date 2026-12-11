@@ -24,8 +24,6 @@ The server reads configuration from environment variables (see
 | `PORT` | `8080` | Server bind port |
 | `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST`. See [Host and Origin checks](#host-and-origin-checks) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |
-| `RIVER_QUEUE_MAINTENANCE_WORKERS` | `1` | Maintenance queue (engine retention job) concurrency |
-| `RIVER_QUEUE_DEFAULT_WORKERS` | `1` | Catch-all queue concurrency |
 
 ### Auth
 
@@ -217,21 +215,22 @@ Migrations are immutable once committed. Create new ones with:
 make migrate-create name=<short_description>
 ```
 
-## Background workers
+## Background work
 
-River runs **inside** the platform server process. There is no separate worker binary to
-deploy today. The only job is the engine retention job on the `maintenance` queue. The
-server starts River only when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
+The platform server has no job queue and no separate worker binary. Its only background
+work is engine retention, which runs in one goroutine of the server process. That goroutine
+starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set. It runs once at start and
+then every 24 hours. A run purges, in batches of 100, every engine run that completed
+before a retention window. A run that stops partway keeps what it purged, and the next run
+purges the rest. A Postgres advisory lock lets only one server on a database purge at a time.
 
 Ingest needs no queue. Trace totals (span and error counts, duration, cost, token counts)
 are written in the same transaction as the spans.
 
-Workers and API requests share one Postgres pool, which is fixed at 25 connections (a
+Retention and API requests share one Postgres pool, which is fixed at 25 connections (a
 `pool_max_conns` in `DATABASE_URL` is ignored). No part of the pool is reserved for API traffic.
-A worker borrows a pool connection for each database operation and returns it after the
-operation. River uses pool connections for its own work too: job fetches, batched job
-completions, and leader election and maintenance. River also opens one dedicated connection for
-insert notifications, which it takes out of the pool.
+A retention run holds one pool connection for its advisory lock, and borrows another for each
+database operation.
 
 ## Health check
 

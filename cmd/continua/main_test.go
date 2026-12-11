@@ -138,10 +138,6 @@ func TestMigrations24And25RepairTraceTotalsLeftToTheRollupWorker(t *testing.T) {
 
 	require.NoError(t, platform.New(db.pool).RollupTrace(ctx, traceID), "the next ingest can roll up the trace")
 	assert.Equal(t, want, readTotals())
-
-	var jobs int
-	require.NoError(t, db.pool.QueryRow(ctx, "SELECT COUNT(*) FROM river_job WHERE kind = 'trace_rollup'").Scan(&jobs))
-	assert.Zero(t, jobs)
 }
 
 // 000026 drops the API key column and makes project names unique. Duplicate names
@@ -522,12 +518,14 @@ func TestMigration27KeepsCommittedBatchKeysAndFreesFailedOnes(t *testing.T) {
 		require.NoError(t, err)
 	}
 
+	// 000028 drops the River tables, so check the jobs at version 27.
+	require.NoError(t, withPlatformMigrator(func(m *migrate.Migrate) error { return m.Migrate(27) }))
+	assert.Equal(t, []string{"engine_retention_maintenance"}, queryStrings(t, db.pool,
+		"SELECT kind FROM river_job WHERE kind IN ('ingest_batch', 'ingest_payload_cleanup', 'engine_retention_maintenance')"))
 	require.NoError(t, runMigrationsUp())
 
 	assert.Equal(t, []string{"committed"}, queryStrings(t, db.pool,
 		"SELECT batch_key FROM ingest_batches WHERE project_id = $1", projectID))
-	assert.Equal(t, []string{"engine_retention_maintenance"}, queryStrings(t, db.pool,
-		"SELECT kind FROM river_job WHERE kind IN ('ingest_batch', 'ingest_payload_cleanup', 'engine_retention_maintenance')"))
 	assert.Equal(t, []string{""}, queryStrings(t, db.pool,
 		"SELECT COALESCE(to_regclass('ingest_batch_payloads')::text, '')"))
 
@@ -546,6 +544,43 @@ func TestMigration27KeepsCommittedBatchKeysAndFreesFailedOnes(t *testing.T) {
 	assert.Equal(t, []string{"completed", "completed"}, queryStrings(t, db.pool,
 		"SELECT status FROM ingest_batches WHERE project_id = $1", projectID))
 	require.NoError(t, runMigrationsUp())
+}
+
+// 000028 drops the River tables, function and type (#443). A fresh migrate has none
+// of them, an upgrade from 27 with a queued job drops them, and the down migration
+// brings them back as 000003 created them.
+func TestMigration28DropsRiverTables(t *testing.T) {
+	db := newIsolatedPlatformTestDatabase(t)
+	t.Setenv("DATABASE_URL", db.databaseURL)
+	ctx := context.Background()
+	riverObjects := func() []string {
+		t.Helper()
+		return queryStrings(t, db.pool, `
+			SELECT name FROM (
+			    SELECT relname::text AS name FROM pg_class
+			    WHERE relkind = 'r' AND relnamespace = current_schema()::regnamespace
+			    UNION ALL
+			    SELECT proname::text FROM pg_proc WHERE pronamespace = current_schema()::regnamespace
+			    UNION ALL
+			    SELECT typname::text FROM pg_type WHERE typtype = 'e' AND typnamespace = current_schema()::regnamespace
+			) AS objects
+			WHERE name LIKE 'river%'
+			ORDER BY name`)
+	}
+	assert.Empty(t, riverObjects(), "a fresh migrate creates no River objects")
+
+	require.NoError(t, runMigrationsDown(1))
+	assert.Equal(t, []string{
+		"river_client", "river_client_queue", "river_job", "river_job_state", "river_job_state_in_bitmask",
+		"river_leader", "river_migration", "river_queue",
+	}, riverObjects())
+	_, err := db.pool.Exec(ctx, `INSERT INTO river_job (args, kind, max_attempts, queue)
+		VALUES ('{}', 'engine_retention_maintenance', 25, 'maintenance')`)
+	require.NoError(t, err)
+
+	require.NoError(t, runMigrationsUp())
+	assert.Empty(t, riverObjects())
+	requirePlatformSchemaCurrent(t, db.databaseURL)
 }
 
 // queryStrings returns the first column of every row that sql selects.

@@ -30,7 +30,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - `Active change`: material under `openspec/changes/` if present locally; useful for intent/history, but not current-state truth by itself.
 
 ## Implemented Vs Scaffolded
-- Active backend packages: `internal/api`, `internal/ingest`, `internal/jobs`, `internal/store`, `internal/config`, `internal/web`.
+- Active backend packages: `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/store`, `internal/config`, `internal/web`.
 - Active frontend areas: `web/src/pages`, `web/src/components`, `web/src/utils`, `web/src/hooks`.
 - Active SDK: `sdks/python`.
 - Durable engine (`engine/`): a working preview runtime — workflow/activity workers, event-sourced history, replay, projector, and the `continua-engine` CLI. Caveats: Go-only workflow authoring; user workflows run in a Go program that embeds `engine/pkg/runtime` (template `engine/examples/worker-template`, guide `docs-site/guides/run-your-own-workflows.mdx`), and there is no dynamic definition loading; `continua-engine serve` and `start` use only the built-in demo definitions (`start` on a fixed demo project); the `/v1/engine/*` REST control plane is always on (no setting or preview header) but its contract is not frozen.
@@ -48,7 +48,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - `cmd/continua`: Cobra entrypoint for `serve` (also the default with no subcommand; applies the platform migrations at start), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service; a second run adds nothing), the hidden maintenance command `migrate`, and `version`.
 - `internal/api`: OpenAPI-backed handlers, auth middleware, mappers, router, timeline helpers.
 - `internal/ingest`: ingest request DTOs, validation, synchronous orchestration, shared write path.
-- `internal/jobs`: River client for the engine retention job; it starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
+- `internal/maintenance`: the engine retention timer, once at start and then every 24 h; it starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
 - `internal/store`: sqlc-backed store wrappers plus custom trace search SQL.
 - `db/platform`: Postgres migrations, SQLite bootstrap migration, SQLC query inputs.
 - `contracts`: OpenAPI, WebSocket schemas, and generated client/server types.
@@ -66,7 +66,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
   - shared helpers in `server_helpers.go` and mapping in `mapper.go`
 - Keep ingest orchestration in `internal/ingest/service.go`.
 - Keep shared ingest validation and DB write-path logic in `internal/ingest/processor.go`.
-- Keep background concerns in `internal/jobs/`, not in handlers.
+- Keep background concerns in `internal/maintenance/`, not in handlers.
 - Keep store wrappers thin. Use sqlc queries first; use handwritten SQL only where dynamic filtering genuinely requires it, as in `internal/store/search.go`.
 - Never leak sqlc/model types directly to API responses. Always map through `internal/api/mapper.go`.
 - Project scoping is resolved by `internal/api/middleware/project.go`; handlers should pull `project_id` from request context, not from request bodies.
@@ -99,7 +99,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 ## Config Reality
 - The live server config is env-only via `internal/config/config.go`.
 - Required env var: `DATABASE_URL`.
-- Important optional env vars include `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`, and the `RIVER_QUEUE_MAINTENANCE_WORKERS` / `RIVER_QUEUE_DEFAULT_WORKERS` worker counts.
+- Important optional env vars include `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), and `CONTINUA_ALLOWED_HOSTS`.
 - `config.example.yaml` is not the runtime config source and currently describes capabilities the server does not fully implement. Do not use it as the implementation contract.
 
 ## Frontend Reality
@@ -120,7 +120,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
   - `go test ./internal/api/...`
   - `go test ./internal/ingest/...`
   - `go test ./internal/store/...`
-  - `go test ./internal/jobs/...`
+  - `go test ./internal/maintenance/...`
   - `pnpm --filter web test`
   - `pnpm --filter web test:e2e`
   - `cd sdks/python && uv run pytest`
@@ -144,7 +144,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - Repo-local Codex assets live in `.codex/`. Prefer these over `.claude/` when working from Codex.
 
 ### Repo-local skills
-- `continua-backend-dev`: current Go platform server, REST/API, sqlc/store, migrations, and River-backed backend workflows.
+- `continua-backend-dev`: current Go platform server, REST/API, sqlc/store, migrations, and the engine retention timer.
 - `continua-debugger-ui`: current React debugger UI, app shell, overview, trace workspace, session compare, URL-state patterns, payload inspection, settings, command palette, and theming.
 - `continua-observability`: trace/span/session/event model, ingest lifecycle, rollups, timeline semantics, and debugger data surfaces.
 - `continua-integrations`: Python SDK, contract-driven SDK generation, TypeScript SDK stub status, and integration-boundary planning.

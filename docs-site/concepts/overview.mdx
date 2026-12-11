@@ -1,9 +1,9 @@
 ---
 title: "Architecture overview"
-description: "How the Go server, Postgres, River workers, and embedded debugger fit together."
+description: "How the Go server, Postgres, the engine retention timer, and embedded debugger fit together."
 ---
 
-Continua has two runtimes: a **platform server** (REST ingest, reads, background jobs, and
+Continua has two runtimes: a **platform server** (REST ingest, reads, engine retention, and
 the embedded React debugger) and a **durable engine worker runtime** (`continua-engine`)
 that executes workflows. They share one Postgres. The platform's active request path is:
 
@@ -27,7 +27,7 @@ The Go server in `cmd/continua` is wired with Fx in `cmd/continua/main.go` and p
 
 - REST APIs defined in `contracts/openapi/openapi.yaml`
 - Ingest handling in `internal/api` and `internal/ingest`
-- River worker startup in `internal/jobs`
+- The engine retention timer in `internal/maintenance`
 - Postgres-backed store/query access in `internal/store`
 - The embedded web UI from `internal/web`
 
@@ -48,11 +48,11 @@ into the Go binary. Implemented surfaces include:
 - Sessions list, session detail, session compare workspaces
 - Settings, command palette, theming
 
-### Background jobs
+### Background work
 
-River runs inside the platform server process. Its only job is engine retention, and the
-server starts River only when `ENGINE_PROJECTION_RETENTION_AFTER` is set. Ingest writes
-each batch synchronously and uses no job.
+The platform server has no job queue. Its only background work is engine retention: one
+goroutine in `internal/maintenance` that runs once at start and then every 24 hours, only
+when `ENGINE_PROJECTION_RETENTION_AFTER` is set. Ingest writes each batch synchronously.
 
 Trace totals (span and error counts, duration, cost, token counts) are written in the
 ingest transaction, not by a worker.

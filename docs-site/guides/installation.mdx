@@ -125,8 +125,6 @@ Common optional variables:
 | `PORT` | `8080` | Server bind port |
 | `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |
-| `RIVER_QUEUE_MAINTENANCE_WORKERS` | `1` | Maintenance queue (engine retention job) concurrency |
-| `RIVER_QUEUE_DEFAULT_WORKERS` | `1` | Catch-all queue concurrency |
 
 Set `HOST=0.0.0.0` explicitly to listen on all network interfaces. A non-loopback `HOST`
 also needs `CONTINUA_AUTH_TOKEN`: without it the server refuses to start. The server rejects a

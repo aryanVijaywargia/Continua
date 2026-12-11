@@ -22,7 +22,7 @@ shape. Everything in the rest of this docs site assumes they exist.
 | **Python SDK** | Decorators, context managers, batching, retries |
 | **Debugger UI** | Traces list, trace detail (waterfall, span tree, timeline, payload inspector), sessions list / detail / compare, settings, command palette, theming |
 | **Engine schema + control + console** | Postgres engine schema with reversible migrations, `/v1/engine/*` control endpoints (always on), and the runs console UI. The execution runtime is **preview**, see below |
-| **Background jobs** | A River job for engine retention, run only when engine retention is configured |
+| **Background work** | Engine retention on a timer in the server process (at start, then every 24 h), run only when engine retention is configured |
 | **Self-hosting** | Single Go binary + Postgres, env-only config, embedded SPA, platform migrations applied at start, engine schema created on first use |
 
 ## Preview: works, but not production-hardened

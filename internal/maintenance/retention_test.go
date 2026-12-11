@@ -1,12 +1,14 @@
-package jobs
+package maintenance
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/riverqueue/river"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -14,36 +16,33 @@ import (
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
 	publichistory "github.com/continua-ai/continua/engine/pkg/history"
 	"github.com/continua-ai/continua/internal/enginecontrol"
-	"github.com/continua-ai/continua/internal/jobargs"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-func TestRetentionWorker_Stage1OnlyPurgesProjectionDetail(t *testing.T) {
+func TestRetention_Stage1OnlyPurgesProjectionDetail(t *testing.T) {
 	fixture := newRetentionFixture(t)
 	completedAt := retentionFixtureCompletedAt()
 
 	record := fixture.seedCompletedRun(t, completedAt, "up_to_date")
-	worker := NewRetentionWorker(fixture.store, enginecontrol.NewService(fixture.store), 24*time.Hour, 0)
+	retention := newRetention(fixture.store, enginecontrol.NewService(fixture.store), 24*time.Hour, 0)
 
-	err := worker.Work(fixture.ctx, &river.Job[jobargs.RetentionArgs]{Args: jobargs.RetentionArgs{}})
-	require.NoError(t, err)
+	require.NoError(t, retention.run(fixture.ctx))
 
 	assertTraceProjectionState(t, fixture, record.trace.ID, "summary_only")
 	assertSpanCounts(t, fixture, record.trace.ID, 1, 0)
 	assertHistoryCount(t, fixture, record.run.ID, 1)
 }
 
-func TestRetentionWorker_BothStagesPromoteToJournalExpiredAndSkipExistingJournalExpired(t *testing.T) {
+func TestRetention_BothStagesPromoteToJournalExpiredAndSkipExistingJournalExpired(t *testing.T) {
 	fixture := newRetentionFixture(t)
 	completedAt := retentionFixtureCompletedAt()
 
 	promoted := fixture.seedCompletedRun(t, completedAt, "up_to_date")
 	skipped := fixture.seedCompletedRun(t, completedAt.Add(-time.Minute), "journal_expired")
-	worker := NewRetentionWorker(fixture.store, enginecontrol.NewService(fixture.store), 24*time.Hour, 48*time.Hour)
+	retention := newRetention(fixture.store, enginecontrol.NewService(fixture.store), 24*time.Hour, 48*time.Hour)
 
-	err := worker.Work(fixture.ctx, &river.Job[jobargs.RetentionArgs]{Args: jobargs.RetentionArgs{}})
-	require.NoError(t, err)
+	require.NoError(t, retention.run(fixture.ctx))
 
 	assertTraceProjectionState(t, fixture, promoted.trace.ID, "journal_expired")
 	assertSpanCounts(t, fixture, promoted.trace.ID, 1, 0)
@@ -54,15 +53,15 @@ func TestRetentionWorker_BothStagesPromoteToJournalExpiredAndSkipExistingJournal
 	assertHistoryCount(t, fixture, skipped.run.ID, 1)
 }
 
-func TestRetentionWorker_AdvisoryLockStaysBoundToHeldConnection(t *testing.T) {
+func TestRetention_AdvisoryLockStaysBoundToHeldConnection(t *testing.T) {
 	fixture := newRetentionFixture(t)
-	worker := NewRetentionWorker(fixture.store, enginecontrol.NewService(fixture.store), 24*time.Hour, 0)
+	retention := newRetention(fixture.store, enginecontrol.NewService(fixture.store), 24*time.Hour, 0)
 
 	lockConn, err := fixture.store.Pool().Acquire(fixture.ctx)
 	require.NoError(t, err)
 	defer lockConn.Release()
 
-	locked, err := worker.tryAdvisoryLock(fixture.ctx, lockConn)
+	locked, err := retention.tryAdvisoryLock(fixture.ctx, lockConn)
 	require.NoError(t, err)
 	require.True(t, locked)
 
@@ -71,7 +70,7 @@ func TestRetentionWorker_AdvisoryLockStaysBoundToHeldConnection(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, secondSessionLocked)
 
-	worker.unlockAdvisoryLock(fixture.ctx, lockConn)
+	retention.unlockAdvisoryLock(fixture.ctx, lockConn)
 
 	err = fixture.store.Pool().QueryRow(fixture.ctx, "SELECT pg_try_advisory_lock($1)", retentionAdvisoryLockKey).Scan(&secondSessionLocked)
 	require.NoError(t, err)
@@ -83,7 +82,7 @@ func TestRetentionWorker_AdvisoryLockStaysBoundToHeldConnection(t *testing.T) {
 	assert.True(t, unlocked)
 }
 
-func TestRetentionWorker_RestartAfterProjectionPurgePromotesToJournalExpiredOnce(t *testing.T) {
+func TestRetention_RestartAfterProjectionPurgePromotesToJournalExpiredOnce(t *testing.T) {
 	fixture := newRetentionFixture(t)
 	completedAt := retentionFixtureCompletedAt()
 	record := fixture.seedCompletedRun(t, completedAt, "up_to_date")
@@ -101,22 +100,88 @@ func TestRetentionWorker_RestartAfterProjectionPurgePromotesToJournalExpiredOnce
 	assertSpanCounts(t, fixture, record.trace.ID, 1, 0)
 	assertHistoryCount(t, fixture, record.run.ID, 1)
 
-	worker := NewRetentionWorker(fixture.store, control, 24*time.Hour, 48*time.Hour)
-	job := &river.Job[jobargs.RetentionArgs]{Args: jobargs.RetentionArgs{}}
+	retention := newRetention(fixture.store, control, 24*time.Hour, 48*time.Hour)
 
-	err = worker.Work(fixture.ctx, job)
-	require.NoError(t, err)
+	require.NoError(t, retention.run(fixture.ctx))
 
 	assertTraceProjectionState(t, fixture, record.trace.ID, "journal_expired")
 	assertSpanCounts(t, fixture, record.trace.ID, 1, 0)
 	assertHistoryCount(t, fixture, record.run.ID, 0)
 
-	err = worker.Work(fixture.ctx, job)
-	require.NoError(t, err)
+	require.NoError(t, retention.run(fixture.ctx))
 
 	assertTraceProjectionState(t, fixture, record.trace.ID, "journal_expired")
 	assertSpanCounts(t, fixture, record.trace.ID, 1, 0)
 	assertHistoryCount(t, fixture, record.run.ID, 0)
+}
+
+// One run purges every run that the windows cover, a batch at a time.
+func TestRetention_PurgesEveryCandidateInBatches(t *testing.T) {
+	fixture := newRetentionFixture(t)
+	completedAt := retentionFixtureCompletedAt()
+	records := fixture.seedCompletedRuns(t, completedAt, 3)
+
+	retention := newRetention(fixture.store, enginecontrol.NewService(fixture.store), 24*time.Hour, 48*time.Hour)
+	retention.batchSize = 2
+	require.NoError(t, retention.run(fixture.ctx))
+
+	for _, record := range records {
+		assert.Equal(t, "journal_expired spans=1 events=0 history=0", retentionEndState(t, fixture, record))
+	}
+}
+
+// A run that stops after its first purge commits keeps that purge, and the next
+// run finishes the work: the runs end the same as the runs of one full run.
+func TestRetention_RunStoppedMidwayThenRerunMatchesAFullRun(t *testing.T) {
+	fixture := newRetentionFixture(t)
+	completedAt := retentionFixtureCompletedAt()
+	control := enginecontrol.NewService(fixture.store)
+
+	full := fixture.seedCompletedRuns(t, completedAt, 3)
+	require.NoError(t, newRetention(fixture.store, control, 24*time.Hour, 48*time.Hour).run(fixture.ctx))
+
+	stopped := fixture.seedCompletedRuns(t, completedAt.Add(-time.Hour), 3)
+	ctx, cancel := context.WithCancel(fixture.ctx)
+	defer cancel()
+	poolConfig := fixture.store.Pool().Config()
+	poolConfig.ConnConfig.Tracer = &cancelAfterFirstCommit{cancel: cancel}
+	tracedPool, err := pgxpool.NewWithConfig(fixture.ctx, poolConfig)
+	require.NoError(t, err)
+	defer tracedPool.Close()
+	tracedStore := store.New(tracedPool)
+	err = newRetention(tracedStore, enginecontrol.NewService(tracedStore), 24*time.Hour, 48*time.Hour).run(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+
+	states := make([]string, len(stopped))
+	for i, record := range stopped {
+		states[i] = retentionEndState(t, fixture, record)
+	}
+	assert.Equal(t, []string{
+		"summary_only spans=1 events=0 history=1",
+		"up_to_date spans=2 events=1 history=1",
+		"up_to_date spans=2 events=1 history=1",
+	}, states, "the stopped run keeps its first purge and makes no other")
+
+	require.NoError(t, newRetention(fixture.store, control, 24*time.Hour, 48*time.Hour).run(fixture.ctx))
+	for i := range stopped {
+		assert.Equal(t, retentionEndState(t, fixture, full[i]), retentionEndState(t, fixture, stopped[i]))
+	}
+}
+
+// cancelAfterFirstCommit is a pgx tracer that cancels a context once the first
+// transaction commits.
+type cancelAfterFirstCommit struct {
+	cancel context.CancelFunc
+}
+
+func (*cancelAfterFirstCommit) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (c *cancelAfterFirstCommit) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if data.Err == nil && data.CommandTag.String() == "COMMIT" {
+		c.cancel()
+	}
 }
 
 type retentionFixture struct {
@@ -159,6 +224,18 @@ func cleanupRetentionFixtureData(ctx context.Context, t *testing.T, s *store.Sto
 		WHERE engine_instance_key LIKE 'retention-instance-%'
 	`)
 	require.NoError(t, err)
+}
+
+// seedCompletedRuns seeds count up_to_date runs that completed a minute apart,
+// oldest first.
+func (f *retentionFixture) seedCompletedRuns(t *testing.T, completedAt time.Time, count int) []retentionRecord {
+	t.Helper()
+
+	records := make([]retentionRecord, count)
+	for i := range records {
+		records[i] = f.seedCompletedRun(t, completedAt.Add(time.Duration(i)*time.Minute), "up_to_date")
+	}
+	return records
 }
 
 func (f *retentionFixture) seedCompletedRun(
@@ -332,4 +409,22 @@ func assertHistoryCount(t *testing.T, fixture *retentionFixture, runID uuid.UUID
 	rows, err := fixture.engine.GetHistoryByRun(fixture.ctx, runID)
 	require.NoError(t, err)
 	assert.Len(t, rows, want)
+}
+
+// retentionEndState describes what is left of a run: its projection state and
+// its span, span event and history counts.
+func retentionEndState(t *testing.T, fixture *retentionFixture, record retentionRecord) string {
+	t.Helper()
+
+	var state string
+	var spans, events, history int
+	require.NoError(t, fixture.store.Pool().QueryRow(fixture.ctx, `
+		SELECT t.engine_projection_state,
+		       (SELECT COUNT(*) FROM spans WHERE trace_id = t.id),
+		       (SELECT COUNT(*) FROM span_events WHERE trace_id = t.id),
+		       (SELECT COUNT(*) FROM engine.history WHERE run_id = $2)
+		FROM traces AS t
+		WHERE t.id = $1
+	`, record.trace.ID, record.run.ID).Scan(&state, &spans, &events, &history))
+	return fmt.Sprintf("%s spans=%d events=%d history=%d", state, spans, events, history)
 }
