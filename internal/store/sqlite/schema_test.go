@@ -63,6 +63,11 @@ var pgOnly = map[string]string{
 	"index traces (project_id, start_time DESC)":         "the trace lists order by COALESCE(start_time, server_received_at)",
 	"index traces (project_id, server_received_at DESC)": "the trace lists order by COALESCE(start_time, server_received_at)",
 	"index span_events (event_ts)":                       "no query reads events by time across traces",
+
+	// A new file has no sqlite_stat1, so the planner read a trace through these
+	// (TestBaselineReadsATraceByTraceID).
+	"index spans (project_id)":       "only the project-delete cascade needs it, and the planner picks it over the trace index",
+	"index span_events (project_id)": "only the project-delete cascade needs it, and the planner picks it over the trace index",
 }
 
 // TestBaselineMatchesPostgres compares the columns, indexes and foreign keys of the
@@ -295,6 +300,7 @@ func TestBaselineRejectsInvalidValues(t *testing.T) {
 		{"a time.Time binds as text", "start_time", time.Now()},
 		{"metadata that is not JSON", "metadata", "{"},
 		{"tags that are not an array", "tags", `{"a":1}`},
+		{"tags in JSON5, which json_type parses", "tags", "[1,]"},
 		{"an unknown engine run status", "engine_run_status", "bogus"},
 		{"an unknown projection state", "engine_projection_state", "bogus"},
 		{"a name source out of range", "name_source", 3},
@@ -304,6 +310,30 @@ func TestBaselineRejectsInvalidValues(t *testing.T) {
 			_, err := db.Exec("UPDATE traces SET "+tt.column+" = ? WHERE id = 't'", tt.value)
 			assert.Error(t, err)
 		})
+	}
+}
+
+// TestBaselineReadsATraceByTraceID checks the plan of the trace reads as the store
+// issues them, on a new file without sqlite_stat1. With an index on project_id alone,
+// SQLite read every span of the project for one trace.
+func TestBaselineReadsATraceByTraceID(t *testing.T) {
+	t.Parallel()
+	db := newBaseline(t)
+	tests := []struct{ query, plan string }{
+		{"SELECT * FROM spans WHERE trace_id = ? AND project_id = ?\n" +
+			"ORDER BY coalesce(start_time, server_received_at), sequence NULLS LAST",
+			// The unique key (trace_id, span_id); autoindex 1 is the primary key.
+			"SEARCH spans USING INDEX sqlite_autoindex_spans_2 (trace_id=?)"},
+		{"SELECT * FROM span_events WHERE trace_id = ? AND project_id = ?\n" +
+			"ORDER BY coalesce(event_ts, server_ingested_at), sequence NULLS LAST",
+			"SEARCH span_events USING INDEX idx_span_events_trace_span (trace_id=?)"},
+	}
+	for _, tt := range tests {
+		// The first row of the plan is the table read; the sort follows it.
+		var id, parent, notUsed int
+		var plan string
+		require.NoError(t, db.QueryRow("EXPLAIN QUERY PLAN "+tt.query, "t", "p").Scan(&id, &parent, &notUsed, &plan))
+		assert.Equal(t, tt.plan, plan)
 	}
 }
 

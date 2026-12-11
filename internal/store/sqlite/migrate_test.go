@@ -152,3 +152,16 @@ func TestMigrateFromProcessesThatStartTogether(t *testing.T) {
 	require.NoError(t, db.QueryRow("PRAGMA auto_vacuum").Scan(&autoVacuum))
 	assert.Equal(t, 2, autoVacuum, "auto_vacuum is INCREMENTAL")
 }
+
+// TestMigrateDiscardsTheConnectionWhenRollbackFails runs a migration that ends the
+// transaction itself, so the ROLLBACK after its error fails.
+func TestMigrateDiscardsTheConnectionWhenRollbackFails(t *testing.T) {
+	t.Parallel()
+	db := openFile(t, filepath.Join(t.TempDir(), "continua.db"))
+	ends := fstest.MapFS{"0001_ends.sql": {Data: []byte("COMMIT; SELECT * FROM missing")}}
+	err := sqlite.Migrate(context.Background(), db, "platform", ends)
+	require.ErrorContains(t, err, "no such table: missing")
+	assert.ErrorContains(t, err, "no transaction is active")
+	assert.NotErrorIs(t, err, sql.ErrConnDone)
+	assert.Zero(t, db.Stats().OpenConnections, "the pool keeps no connection")
+}

@@ -19,7 +19,9 @@
 -- on SQLite is an escaped LIKE (#451; an FTS5 table, if one is ever needed, comes in a
 -- new migration); and the indexes that duplicate a unique key or another index's
 -- leading columns, or that no query uses. TestBaselineMatchesPostgres in
--- internal/store/sqlite lists each difference.
+-- internal/store/sqlite lists each difference. spans and span_events have no index on
+-- project_id alone: a new file has no sqlite_stat1, and the planner then read a trace
+-- through that index. A project delete scans the two tables instead.
 --
 -- Pragmas: Migrate sets auto_vacuum=INCREMENTAL when it creates the file (#471). Each
 -- connection sets journal_mode=WAL, foreign_keys=ON, busy_timeout and synchronous
@@ -67,7 +69,7 @@ CREATE TABLE traces (
     -- Ranks where name came from; a lower value is stronger (UpsertTrace).
     name_source        INTEGER NOT NULL DEFAULT 0 CHECK (name_source BETWEEN 0 AND 2),
     user_id            TEXT,
-    tags               TEXT    DEFAULT '[]' CHECK (json_type(tags) = 'array'),
+    tags               TEXT    DEFAULT '[]' CHECK (json_valid(tags) AND json_type(tags) = 'array'),
     environment        TEXT,
     release            TEXT,
     metadata           TEXT    DEFAULT '{}' CHECK (json_valid(metadata)),
@@ -185,8 +187,6 @@ CREATE TABLE spans (
     UNIQUE (trace_id, span_id)
 ) STRICT;
 
-CREATE INDEX idx_spans_project ON spans (project_id);
-
 -- A span write bumps its trace's version, so a reader can tell that the trace changed.
 -- An upsert that updates fires the UPDATE trigger only.
 CREATE TRIGGER spans_bump_trace_version_insert AFTER INSERT ON spans
@@ -226,4 +226,3 @@ CREATE TABLE span_events (
 CREATE UNIQUE INDEX idx_span_events_idempotency ON span_events (project_id, idempotency_key)
     WHERE idempotency_key IS NOT NULL;
 CREATE INDEX idx_span_events_trace_span ON span_events (trace_id, span_id);
-CREATE INDEX idx_span_events_project ON span_events (project_id);

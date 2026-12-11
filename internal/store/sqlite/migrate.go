@@ -4,6 +4,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -40,7 +41,12 @@ func Migrate(ctx context.Context, db *sql.DB, component string, fsys fs.FS) (err
 	if err != nil {
 		return fmt.Errorf("open connection: %w", err)
 	}
-	defer func() { err = errors.Join(err, conn.Close()) }()
+	defer func() {
+		// A connection that a failed ROLLBACK discarded is closed already.
+		if closeErr := conn.Close(); !errors.Is(closeErr, sql.ErrConnDone) {
+			err = errors.Join(err, closeErr)
+		}
+	}()
 
 	var tables int
 	if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&tables); err != nil {
@@ -61,8 +67,12 @@ func Migrate(ctx context.Context, db *sql.DB, component string, fsys fs.FS) (err
 	}
 	defer func() {
 		if err != nil {
-			_, rollbackErr := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
-			err = errors.Join(err, rollbackErr)
+			if _, rollbackErr := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); rollbackErr != nil {
+				// Discard the connection, which may still be in the transaction, so the
+				// pool does not hand it out again.
+				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+				err = errors.Join(err, rollbackErr)
+			}
 		}
 	}()
 	version, err := schemaVersion(ctx, conn, component)
