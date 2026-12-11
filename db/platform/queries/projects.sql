@@ -9,9 +9,6 @@ SELECT * FROM projects
 ORDER BY created_at DESC
 LIMIT $1 OFFSET $2;
 
--- name: CountProjects :one
-SELECT COUNT(*) FROM projects;
-
 -- name: CreateProject :one
 INSERT INTO projects (name)
 VALUES ($1)

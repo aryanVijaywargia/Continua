@@ -73,7 +73,8 @@ type Store interface {
 
 	// TryLock takes the lock that key names, across every process that uses the
 	// database, unless another holder has it: then ok is false. The caller holds the
-	// lock until it calls unlock.
+	// lock until it calls unlock. Calling unlock more than once is safe: only the
+	// first call releases the lock.
 	TryLock(ctx context.Context, key int64) (unlock func(), ok bool, err error)
 }
 
