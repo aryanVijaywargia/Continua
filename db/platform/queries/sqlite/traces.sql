@@ -118,10 +118,9 @@ RETURNING *;
 --
 -- The metadata merge gives what Postgres `traces.metadata || excluded.metadata` gives:
 -- a shallow merge in which the incoming keys win (sessions.sql UpsertSessionContext has
--- the method). One difference: Postgres keeps a stored NULL metadata NULL, because
--- `NULL || x` is NULL, and so drops every later metadata of a trace that arrived
--- without one. Here json_each(NULL) has no rows, so a stored NULL merges as an empty
--- object.
+-- the method). A stored NULL metadata merges as an empty object, because json_each(NULL)
+-- has no rows. That is the fix #552 makes on Postgres, where `NULL || x` is NULL and so
+-- drops every later metadata of a trace that arrived without one.
 INSERT INTO traces (
     id, project_id, session_id, trace_id, name, user_id, tags,
     environment, release, metadata, input, output,

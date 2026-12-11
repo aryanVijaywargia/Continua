@@ -26,6 +26,62 @@ type Session struct {
 	UpdatedAt  int64
 }
 
+type Span struct {
+	ID                      uuid.UUID
+	ProjectID               uuid.UUID
+	TraceID                 uuid.UUID
+	SpanID                  string
+	ParentSpanID            *string
+	Name                    string
+	Type                    string
+	Status                  string
+	StatusMessage           *string
+	Level                   string
+	StartTime               int64
+	EndTime                 *int64
+	ServerReceivedAt        int64
+	DurationMs              *int64
+	Input                   *string
+	InputTruncated          *int64
+	InputOriginalSizeBytes  *int64
+	InputTruncationReason   *string
+	Output                  *string
+	OutputTruncated         *int64
+	OutputOriginalSizeBytes *int64
+	OutputTruncationReason  *string
+	Model                   *string
+	Provider                *string
+	PromptTokens            *int64
+	CompletionTokens        *int64
+	TotalTokens             *int64
+	TotalCost               *float64
+	Metadata                *string
+	Sequence                *int64
+	Depth                   *int64
+	Version                 *int64
+	CreatedAt               int64
+	UpdatedAt               int64
+}
+
+type SpanEvent struct {
+	ID                uuid.UUID
+	ProjectID         uuid.UUID
+	TraceID           uuid.UUID
+	SpanID            string
+	EventType         string
+	Level             string
+	EventTs           *int64
+	ServerIngestedAt  int64
+	Sequence          *int64
+	Message           *string
+	Payload           *string
+	Truncated         *int64
+	OriginalSizeBytes *int64
+	TruncationReason  *string
+	IdempotencyKey    *string
+	CreatedAt         int64
+}
+
 type Trace struct {
 	ID                           uuid.UUID
 	ProjectID                    uuid.UUID

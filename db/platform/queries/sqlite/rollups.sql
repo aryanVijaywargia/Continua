@@ -8,7 +8,10 @@ SET (total_spans, total_tokens_in, total_tokens_out, total_cost, error_count) = 
             COUNT(*),
             COALESCE(SUM(spans.prompt_tokens), 0),
             COALESCE(SUM(spans.completion_tokens), 0),
-            COALESCE(SUM(spans.total_cost), 0),
+            -- Rounded to the 6 decimals of Postgres NUMERIC(12,6), without the drift
+            -- of a REAL sum (0.1 + 0.2 is 0.30000000000000004). The rounding is of the
+            -- sum, so 500 spans of 0.0000004 still give 0.0002 (#373).
+            round(COALESCE(SUM(spans.total_cost), 0), 6),
             -- A failed trace counts at least one error even when no span failed, as the
             -- engine projection does for a failed run.
             CASE
