@@ -14,20 +14,20 @@ export function EngineQuarantineBanner({
       : null;
 
   return (
-    <section className="rounded-[1rem] border border-[var(--c-red-border)] bg-[var(--c-red-faint)] px-4 py-3 text-[var(--c-text-primary)]">
-      <h2 className="text-sm font-semibold text-[var(--c-red-text)]">
+    <section className="rounded-[3px] border border-err-line bg-err-bg px-4 py-3 text-fg">
+      <h2 className="text-sm font-semibold text-err">
         Run quarantined
       </h2>
       {failure ? (
         <div className="mt-2">
-          <div className="font-mono text-xs font-semibold text-[var(--c-red-text)]">
+          <div className="font-mono text-xs font-semibold text-err">
             {failure.error_code}
           </div>
           <p className="mt-1 text-sm leading-6">{failure.error_message}</p>
         </div>
       ) : null}
       {mismatchSummary ? (
-        <p className="mt-2 font-mono text-xs leading-5 text-[var(--c-red-text)]">
+        <p className="mt-2 font-mono text-xs leading-5 text-err">
           {mismatchSummary.detail}
         </p>
       ) : null}

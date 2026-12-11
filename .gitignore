@@ -35,6 +35,8 @@ venv/
 
 # Build outputs (NOT TRACKED)
 web/dist/
+web/test-results/
+web/playwright-report/
 web/src/data/repo-stats.json
 internal/web/static/*
 !internal/web/static/.gitkeep
