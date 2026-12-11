@@ -135,7 +135,7 @@ func newEngineControlAPI(t *testing.T, ctx context.Context, pool *pgxpool.Pool) 
 }
 
 func terminateRunOverAPI(ctx context.Context, handler http.Handler, runID uuid.UUID) error {
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/engine/runs/"+runID.String()+"/terminate", nil)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1/v1/engine/runs/"+runID.String()+"/terminate", nil)
 	req.Header.Set("X-API-Key", terminateTestAPIKey)
 	req.Header.Set("X-Continua-Engine-Preview", "1")
 	rec := httptest.NewRecorder()

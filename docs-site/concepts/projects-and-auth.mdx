@@ -23,6 +23,11 @@ On a loopback connection, `GET /api/projects` and `POST /api/projects` work with
 credentials while public demo mode is off, so a fresh install can create its first
 project and receive its key.
 
+Loopback trust covers programs on the machine, not web pages in its browser. The server
+rejects a `Host` or `Origin` header that names a host it does not answer, so a page on
+another site, or a DNS rebinding page, cannot use these credential-free paths. See
+[Host and Origin checks](/guides/self-hosting#host-and-origin-checks).
+
 ## Lifecycle of a project
 
 1. **Create**: `POST /api/projects` returns the project record plus the plaintext API

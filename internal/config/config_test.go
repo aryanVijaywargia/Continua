@@ -21,6 +21,37 @@ func TestLoad_DefaultsHostToLoopback(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", cfg.Server.Host)
 }
 
+func TestLoad_AllowedHosts(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    []string
+		wantErr bool
+	}{
+		{name: "unset", raw: ""},
+		{name: "one host", raw: "continua.example.com", want: []string{"continua.example.com"}},
+		{name: "list with spaces and empty entries", raw: " a.example , ,b.example:8443,", want: []string{"a.example", "b.example:8443"}},
+		{name: "ipv6 literal", raw: "[fd00::5]", want: []string{"[fd00::5]"}},
+		{name: "url rejected", raw: "https://continua.example.com", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("CONTINUA_ALLOWED_HOSTS", tt.raw)
+
+			cfg, err := config.Load()
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Nil(t, cfg)
+				assert.Contains(t, err.Error(), "CONTINUA_ALLOWED_HOSTS")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.Server.AllowedHosts)
+		})
+	}
+}
+
 func TestLoad_RejectsInvalidTrueAsyncDefault(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("INGEST_TRUE_ASYNC_DEFAULT", "definitely")

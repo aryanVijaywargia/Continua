@@ -31,6 +31,10 @@ type Config struct {
 type ServerConfig struct {
 	Host string
 	Port string
+	// AllowedHosts are the host names, beyond loopback and Host, that requests may
+	// address in their Host or Origin header. Sourced from CONTINUA_ALLOWED_HOSTS,
+	// a comma-separated list.
+	AllowedHosts []string
 }
 
 // DatabaseConfig holds database connection configuration.
@@ -103,7 +107,7 @@ func LogLevel() (slog.Level, error) {
 
 // Load loads configuration from environment variables.
 // Required: DATABASE_URL
-// Optional: HOST (default: 127.0.0.1), PORT (default: 8080)
+// Optional: HOST (default: 127.0.0.1), PORT (default: 8080), CONTINUA_ALLOWED_HOSTS
 func Load() (*Config, error) {
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
@@ -118,6 +122,11 @@ func Load() (*Config, error) {
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
+	}
+
+	allowedHosts, err := loadAllowedHosts()
+	if err != nil {
+		return nil, err
 	}
 
 	trueAsyncDefault, err := loadBool("INGEST_TRUE_ASYNC_DEFAULT")
@@ -160,8 +169,9 @@ func Load() (*Config, error) {
 
 	return &Config{
 		Server: ServerConfig{
-			Host: host,
-			Port: port,
+			Host:         host,
+			Port:         port,
+			AllowedHosts: allowedHosts,
 		},
 		Database: DatabaseConfig{
 			URL: dbURL,
@@ -177,6 +187,23 @@ func Load() (*Config, error) {
 		PublicDemo:          publicDemoConfig,
 		LocalSingleUserMode: localSingleUserMode,
 	}, nil
+}
+
+// loadAllowedHosts reads CONTINUA_ALLOWED_HOSTS. An entry is a host name, with
+// an optional port; a URL is rejected because its scheme would never match.
+func loadAllowedHosts() ([]string, error) {
+	var hosts []string
+	for _, entry := range strings.Split(os.Getenv("CONTINUA_ALLOWED_HOSTS"), ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "/") {
+			return nil, fmt.Errorf("CONTINUA_ALLOWED_HOSTS entries must be host names, not URLs: %q", entry)
+		}
+		hosts = append(hosts, entry)
+	}
+	return hosts, nil
 }
 
 // loadEngineConfig reads the engine rollout settings. Retention windows are

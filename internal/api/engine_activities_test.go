@@ -236,6 +236,7 @@ func TestRemoteActivityRoutesRequireAuthAndPreview(t *testing.T) {
 
 	t.Run("missing api key is rejected before handler", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set(enginePreviewHeader, "1")
 		rec := httptest.NewRecorder()
 
@@ -247,6 +248,7 @@ func TestRemoteActivityRoutesRequireAuthAndPreview(t *testing.T) {
 
 	t.Run("authenticated request without preview header reaches claim handler", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-API-Key", apiKey)
 		rec := httptest.NewRecorder()
 
@@ -258,6 +260,7 @@ func TestRemoteActivityRoutesRequireAuthAndPreview(t *testing.T) {
 
 	t.Run("authenticated preview request reaches claim handler", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-API-Key", apiKey)
 		req.Header.Set(enginePreviewHeader, "1")
 		rec := httptest.NewRecorder()

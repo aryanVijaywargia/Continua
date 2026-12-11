@@ -144,7 +144,7 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 
 - Live config is env-only through `internal/config/config.go`.
 - Required: `DATABASE_URL`
-- Common optional vars: `HOST`, `PORT`, `INGEST_TRUE_ASYNC_DEFAULT`, `INGEST_DEPENDENCY_RETRY_WINDOW`, `INGEST_FAILED_PAYLOAD_RETENTION`, `RIVER_QUEUE_*`
+- Common optional vars: `HOST`, `PORT`, `CONTINUA_ALLOWED_HOSTS`, `INGEST_TRUE_ASYNC_DEFAULT`, `INGEST_DEPENDENCY_RETRY_WINDOW`, `INGEST_FAILED_PAYLOAD_RETENTION`, `RIVER_QUEUE_*`
 - `config.example.yaml` is not the runtime source of truth and contains future-state drift.
 
 ## Database Rules

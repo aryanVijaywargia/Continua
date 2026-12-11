@@ -7,7 +7,6 @@ import (
 	"encoding/base32"
 	"encoding/hex"
 	"encoding/json"
-	"net"
 	"net/http"
 	"strings"
 
@@ -248,16 +247,10 @@ func IsLoopbackRequest(r *http.Request) bool {
 		remoteAddr = r.RemoteAddr
 	}
 
-	host, _, err := net.SplitHostPort(remoteAddr)
-	if err != nil {
-		// The peer address is not host:port (e.g. a Unix socket peer); treat it
-		// whole. It must stay the captured peer, never r.RemoteAddr, which RealIP
-		// may already have replaced with a header value.
-		host = remoteAddr
-	}
-
-	ip := net.ParseIP(strings.Trim(host, "[]"))
-	return ip != nil && ip.IsLoopback()
+	// A peer that is not host:port (e.g. a Unix socket peer) is taken whole. It
+	// must stay the captured peer, never r.RemoteAddr, which RealIP may already
+	// have replaced with a header value.
+	return isLoopbackIP(hostName(remoteAddr))
 }
 
 func (a *Authenticator) apiKeyContext(

@@ -33,6 +33,21 @@ The debugger can also run without a key in two opt-in modes:
 On a loopback connection, `GET /api/projects` and `POST /api/projects` also work without
 a key while public demo mode is off. This lets a fresh install create its first project.
 
+## Host, Origin, and Content-Type
+
+Before auth, the server checks every request except `GET` and `HEAD /api/health`:
+
+- `Host` and `Origin` must name `localhost`, a loopback address, the `HOST` bind value
+  (not `0.0.0.0` or `::`), or a host in `CONTINUA_ALLOWED_HOSTS`. Any port matches.
+  Otherwise the server returns `403` with code `host_not_allowed` or
+  `origin_not_allowed`. A request without `Origin` passes.
+- A `POST`, `PUT`, `PATCH`, or `DELETE` to `/api/*` or `/v1/engine/*` must send its body
+  as `application/json`. Otherwise the server returns `415` with code
+  `unsupported_media_type`. A request without a body can omit `Content-Type`.
+
+The server sends no CORS headers. See
+[Host and Origin checks](/guides/self-hosting#host-and-origin-checks) for the settings.
+
 ## Health checks
 
 `GET /api/health` and `GET /api/auth/config` are public: no auth required. Everything
@@ -177,10 +192,11 @@ Continua follows standard REST semantics:
 | `204` | Success without response body |
 | `400` | Validation failure. Body includes a structured error |
 | `401` | Missing or invalid auth |
-| `403` | Authenticated but not authorised for the resource (e.g. `project_id` does not match the API key's project) |
+| `403` | Authenticated but not authorised for the resource (e.g. `project_id` does not match the API key's project), or a `Host` or `Origin` that the server does not answer |
 | `404` | Resource doesn't exist or isn't visible to this caller |
 | `409` | Idempotency / conflict (e.g. `batch_key` mismatch) |
 | `413` | Payload too large (5MB limit on `POST /v1/ingest`) |
+| `415` | A write to `/api/*` or `/v1/engine/*` with a body that is not `application/json` |
 | `429` | Rate-limited |
 | `503` | An inline `POST /v1/ingest` (or OTLP export) lost a lock conflict with concurrent writes on every attempt. Nothing was stored. Retry the same batch |
 | `5xx` | Server error. Retry with backoff |

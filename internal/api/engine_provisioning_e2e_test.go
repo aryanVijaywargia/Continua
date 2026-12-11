@@ -128,6 +128,7 @@ func startEngineRunThroughRouter(t *testing.T, router http.Handler, apiKey strin
 	require.NoError(t, err)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-API-Key", apiKey)
 	req.Header.Set(enginePreviewHeader, "1")
 	rec := httptest.NewRecorder()
