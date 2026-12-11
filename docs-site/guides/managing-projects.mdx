@@ -1,6 +1,6 @@
 ---
 title: "Managing projects"
-description: "Create, rename, and delete projects via the debugger UI or REST API."
+description: "Create, rename, and delete projects with the REST API."
 ---
 
 A project separates trace data in Continua. Every trace, span, session, and ingest batch
@@ -8,13 +8,11 @@ belongs to exactly one project. A request names its project in the `X-Continua-P
 header; without it, the request uses the `default` project. See
 [Projects & auth](/concepts/projects-and-auth).
 
-## From the debugger UI
+## In the debugger UI
 
-The Projects page at `/projects` lists every project and lets you:
-
-- **Create** a project by name.
-- **Rename** a project.
-- **Delete** a project and its data.
+The project dropdown in the console shell lists every project and picks which one the
+console reads. The console does not create, rename, or delete projects; use the REST API
+below.
 
 ## From the REST API
 

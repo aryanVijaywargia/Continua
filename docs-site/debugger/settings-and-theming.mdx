@@ -1,12 +1,10 @@
 ---
 title: "Settings & theming"
-description: "Switch theme on the Settings page."
+description: "Switch theme and forget the access token on the Settings page."
 ---
 
-The Settings page at `/settings` holds the console's theme controls.
-
-The page still shows a **Local API key** card. The console does not send that key, and
-the server needs none, so the card has no effect.
+The Settings page at `/settings` holds the console's theme controls and, on a server
+that asks for a token, the access token control.
 
 ## Theme
 
@@ -15,6 +13,14 @@ via `prefers-color-scheme` and re-evaluates when the OS preference changes.
 
 Theme state is stored in `localStorage` and applied as a class on `<html>`. Tailwind's
 dark mode classes (`dark:`) drive the actual styling.
+
+## Access token
+
+On a server with `CONTINUA_AUTH_TOKEN` set, the console asks for the token on the first
+`401` and keeps it in the browser tab's `sessionStorage`. While a token is stored, the
+page shows an **Access token** section. **Forget token** removes the token from the tab
+and shows the **Enter access token** screen again. A loopback server never asks for a
+token, so the section does not show there.
 
 ## What lives elsewhere
 

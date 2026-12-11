@@ -20,7 +20,7 @@ The server reads configuration from environment variables (see
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Server bind host |
-| `CONTINUA_AUTH_TOKEN` | unset | Bearer token every request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. See [Auth](#auth) |
+| `CONTINUA_AUTH_TOKEN` | unset | Bearer token every API request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. See [Auth](#auth) |
 | `PORT` | `8080` | Server bind port |
 | `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST`. See [Host and Origin checks](#host-and-origin-checks) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |
@@ -38,13 +38,14 @@ On a loopback bind (the default `HOST=127.0.0.1`), no route needs a credential.
 
 Set `HOST=0.0.0.0` explicitly when you intend to expose the server on all network
 interfaces. A non-loopback `HOST` needs `CONTINUA_AUTH_TOKEN`: without it the server
-refuses to start. With it set, every request except `GET` and `HEAD /api/health` must send
-`Authorization: Bearer <token>`, or it gets `401 unauthorized`. No other variable changes
-auth.
+refuses to start. With it set, every request to `/api/` or `/v1/` except `GET` and
+`HEAD /api/health` must send `Authorization: Bearer <token>`, or it gets
+`401 unauthorized`. No other variable changes auth.
 
-The debugger UI does not send the token, so on a token deployment only the API is usable.
-To use the UI on a remote host, keep the loopback bind and reach it through an SSH tunnel,
-for example `ssh -L 8080:127.0.0.1:8080 <host>`.
+`GET` and `HEAD` requests for the debugger console's pages and static files stay open,
+because a browser cannot add a header to a page load. Those files hold no data. On the
+first `401`, the console asks for the token, keeps it in the browser tab, and sends it on
+every API request. See [Debugger access](/debugger/overview#access).
 
 A reverse proxy that forwards to a loopback bind such as `127.0.0.1:8080` exposes every
 route without a credential. Add auth at the proxy, or bind a non-loopback address with
@@ -217,6 +218,7 @@ that the UI shows that project.
 ### Requests fail with `401 unauthorized`
 
 `CONTINUA_AUTH_TOKEN` is set. Send `Authorization: Bearer <token>` with the same value.
+In the debugger console, enter the same value on the **Enter access token** screen.
 
 ### Native server fails with `DATABASE_URL environment variable is required`
 

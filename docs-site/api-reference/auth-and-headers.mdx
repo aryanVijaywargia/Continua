@@ -14,8 +14,9 @@ The server's bind address (`HOST`) decides whether requests need a credential:
 
 - **Loopback bind** (default `HOST=127.0.0.1`): no route needs a credential.
 - **Any other bind**: the server refuses to start unless `CONTINUA_AUTH_TOKEN` is set.
-  Every request then needs `Authorization: Bearer <token>` (the `bearerAuth` scheme),
-  except `GET` and `HEAD /api/health`.
+  Every request to `/api/` or `/v1/` then needs `Authorization: Bearer <token>` (the
+  `bearerAuth` scheme), except `GET` and `HEAD /api/health`. `GET` and `HEAD` requests
+  outside those paths load the debugger console's static files without the token.
 
 A missing or wrong token gets `401` with code `unauthorized` and a
 `WWW-Authenticate: Bearer` header. The server ignores an `X-API-Key` header.

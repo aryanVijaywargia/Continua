@@ -63,7 +63,7 @@ Send sample traces (needs Python and uv; the SDK still requires an API key argum
 CONTINUA_API_URL=http://127.0.0.1:8080 CONTINUA_API_KEY=local make e2e
 ```
 
-To listen on another address, set `HOST` and `CONTINUA_AUTH_TOKEN`. The server refuses to start on a non-loopback address without a token, and then every route except `GET /api/health` needs `Authorization: Bearer <token>`.
+To listen on another address, set `HOST` and `CONTINUA_AUTH_TOKEN`. The server refuses to start on a non-loopback address without a token, and then every API route except `GET /api/health` needs `Authorization: Bearer <token>`. The console pages load without the token; the console asks for it on the first `401` and keeps it for the browser tab.
 
 ## Why Continua
 
@@ -157,7 +157,7 @@ See [`sdks/python/README.md`](./sdks/python/README.md) for SDK-specific usage an
 
 ## REST API
 
-The full REST contract lives in [`contracts/openapi/openapi.yaml`](./contracts/openapi/openapi.yaml). On a loopback bind no route needs a credential; with `CONTINUA_AUTH_TOKEN` set, every route except `GET /api/health` needs `Authorization: Bearer <token>`. The 5 MB request-body cap applies to `/v1/ingest`.
+The full REST contract lives in [`contracts/openapi/openapi.yaml`](./contracts/openapi/openapi.yaml). On a loopback bind no route needs a credential; with `CONTINUA_AUTH_TOKEN` set, every route under `/api/` and `/v1/` except `GET /api/health` needs `Authorization: Bearer <token>`. The 5 MB request-body cap applies to `/v1/ingest`.
 
 ## Configuration & development
 
