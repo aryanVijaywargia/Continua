@@ -344,6 +344,7 @@ func (s *Server) SignalEngineRun(w http.ResponseWriter, r *http.Request, runID o
 	result, err := s.engineControl.SignalRun(r.Context(), projectID, runID, engineSignalRequest{
 		SignalName: req.SignalName,
 		Payload:    payload,
+		RequestKey: req.RequestKey,
 	})
 	if err != nil {
 		writeEngineError(w, err, "Failed to signal engine run")

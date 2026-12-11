@@ -26,6 +26,7 @@ const (
 	engineTracePrefix       = "engine:"
 	engineRootSpanPrefix    = "engine:root:"
 	engineCancelDedupeKey   = "cancel:"
+	engineSignalDedupeKey   = "signal:"
 	engineTerminateCode     = "terminated"
 	engineTerminateMessage  = "run terminated by operator"
 
@@ -112,6 +113,7 @@ type engineHistoryPage struct {
 type engineSignalRequest struct {
 	SignalName string
 	Payload    json.RawMessage
+	RequestKey *string
 }
 
 type engineControlResult struct {
@@ -785,15 +787,30 @@ func (s *engineControlService) SignalRun(
 	if err != nil {
 		return engineControlResult{}, err
 	}
-	if _, err := engineTx.CreateInboxItem(ctx, enginedb.CreateInboxItemParams{
+	var dedupeKey *string
+	if req.RequestKey != nil && *req.RequestKey != "" {
+		key := engineSignalDedupeKey + run.ID.String() + ":" + *req.RequestKey
+		dedupeKey = &key
+	}
+	inserted, err := engineTx.CreateInboxItemUnlessDuplicate(ctx, enginedb.CreateInboxItemUnlessDuplicateParams{
 		ProjectID:   projectID,
 		InstanceID:  run.InstanceID,
 		RunID:       pgtype.UUID{Bytes: run.ID, Valid: true},
 		Kind:        "signal",
 		Payload:     payload,
 		AvailableAt: time.Now().UTC(),
-	}); err != nil {
+		DedupeKey:   dedupeKey,
+	})
+	if err != nil {
 		return engineControlResult{}, err
+	}
+	if inserted == 0 {
+		// A retry of an accepted signal: the first request already enqueued it and woke the run.
+		return engineControlResult{
+			RunID:       run.ID,
+			InstanceKey: instance.InstanceKey,
+			Accepted:    true,
+		}, nil
 	}
 	if err := notifyEngineChannel(ctx, tx.Tx(), publicnotify.ChannelInbox); err != nil {
 		return engineControlResult{}, err
