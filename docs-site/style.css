@@ -1,0 +1,159 @@
+/*
+ * Debugger redesign theme for the docs site. Values come from the design
+ * tokens in web/src/styles/globals.css; keep the two in step.
+ * Mintlify loads every .css file in this folder on every page.
+ */
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap');
+
+:root {
+  /* Neutral gray ramp from the redesign (RGB triplets, as Mintlify expects). */
+  --gray-50: 244 245 240; /* ground (light) */
+  --gray-100: 236 238 231; /* rail (light) */
+  --gray-200: 217 221 213; /* line (light) */
+  --gray-300: 188 195 186; /* line-strong (light) */
+  --gray-400: 139 147 151; /* fg-3 (dark) */
+  --gray-500: 98 106 115; /* fg-3 (light) */
+  --gray-600: 69 77 84; /* fg-2 (light) */
+  --gray-700: 52 60 66; /* line-strong (dark) */
+  --gray-800: 36 42 47; /* line (dark) */
+  --gray-900: 19 23 27; /* panel (dark) */
+  --gray-950: 12 15 17; /* rail (dark) */
+
+  --font-paper-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --cdocs-fg: #12161a;
+  --cdocs-fg-2: #454d54;
+  --cdocs-panel: #fbfcf9;
+  --cdocs-code: #eef0ea;
+  --cdocs-line: #d9ddd5;
+  --cdocs-line-strong: #bcc3ba;
+  --cdocs-sel: #ffec80;
+  --cdocs-mark: transparent;
+  --cdocs-accent: #2438d8;
+  --cdocs-accent-bg: rgba(36, 56, 216, 0.08);
+  --cdocs-ok: #086b61;
+  --cdocs-warn: #8a5a00;
+  --cdocs-warn-bg: rgba(138, 90, 0, 0.08);
+  --cdocs-warn-line: rgba(138, 90, 0, 0.3);
+  --cdocs-err: #cc2e1c;
+  --cdocs-err-bg: rgba(204, 46, 28, 0.07);
+  --cdocs-err-line: rgba(204, 46, 28, 0.35);
+}
+
+html.dark {
+  --cdocs-fg: #eceee8;
+  --cdocs-fg-2: #aab1b3;
+  --cdocs-panel: #13171b;
+  --cdocs-code: #0b0e10;
+  --cdocs-line: #242a2f;
+  --cdocs-line-strong: #343c42;
+  --cdocs-sel: #222930;
+  --cdocs-mark: #ffe45c;
+  --cdocs-accent: #93a3ff;
+  --cdocs-accent-bg: rgba(147, 163, 255, 0.13);
+  --cdocs-ok: #4fd1c0;
+  --cdocs-warn: #f0b45a;
+  --cdocs-warn-bg: rgba(240, 180, 90, 0.1);
+  --cdocs-warn-line: rgba(240, 180, 90, 0.3);
+  --cdocs-err: #ff7461;
+  --cdocs-err-bg: rgba(255, 116, 97, 0.1);
+  --cdocs-err-line: rgba(255, 116, 97, 0.35);
+}
+
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--font-paper-mono);
+}
+
+::selection {
+  background: var(--cdocs-accent);
+  color: #fff;
+}
+html.dark ::selection {
+  color: #0f1215;
+}
+
+/* Square, hairline surfaces: the redesign uses 3-4px corners, not pills. */
+#search-bar-entry,
+#navigation-items a,
+.code-block,
+.card,
+.callout {
+  border-radius: 4px !important;
+}
+
+/* Sidebar: the active page matches the debugger rail (sel fill, dark-mode mark). */
+#navigation-items a[aria-current='page'] {
+  background: var(--cdocs-sel) !important;
+  color: var(--cdocs-fg) !important;
+  font-weight: 600;
+  text-shadow: none;
+  box-shadow: inset 3px 0 0 var(--cdocs-mark);
+}
+
+/* Code: the redesign's code well with a hairline border. */
+.code-block {
+  background: var(--cdocs-code) !important;
+  border-color: var(--cdocs-line) !important;
+}
+.code-block [class*='bg-codeblock'] {
+  --shiki-dark-bg: transparent !important;
+  background: transparent !important;
+}
+.prose :not(pre) > code {
+  background: var(--cdocs-code);
+  border: 1px solid var(--cdocs-line);
+  border-radius: 3px;
+  color: var(--cdocs-fg);
+}
+
+/* Cards: panel surface, accent edge on hover. */
+.card {
+  background: var(--cdocs-panel) !important;
+  border-color: var(--cdocs-line) !important;
+}
+
+/* Callouts: status tints from the redesign instead of stock blue/yellow/green. */
+.callout {
+  background: var(--cdocs-panel) !important;
+  border-color: var(--cdocs-line) !important;
+  color: var(--cdocs-fg-2);
+}
+.callout[data-callout-type='note'],
+.callout[data-callout-type='info'] {
+  background: var(--cdocs-accent-bg) !important;
+  border-color: color-mix(in srgb, var(--cdocs-accent) 35%, transparent) !important;
+}
+.callout[data-callout-type='warning'] {
+  background: var(--cdocs-warn-bg) !important;
+  border-color: var(--cdocs-warn-line) !important;
+}
+.callout[data-callout-type='danger'] {
+  background: var(--cdocs-err-bg) !important;
+  border-color: var(--cdocs-err-line) !important;
+}
+.callout[data-callout-type='tip'],
+.callout[data-callout-type='check'] {
+  background: color-mix(in srgb, var(--cdocs-ok) 9%, transparent) !important;
+  border-color: color-mix(in srgb, var(--cdocs-ok) 32%, transparent) !important;
+}
+.callout[data-callout-type='note'] svg,
+.callout[data-callout-type='info'] svg {
+  color: var(--cdocs-accent) !important;
+  fill: currentColor;
+}
+.callout[data-callout-type='warning'] svg {
+  color: var(--cdocs-warn) !important;
+}
+.callout[data-callout-type='danger'] svg {
+  color: var(--cdocs-err) !important;
+}
+.callout[data-callout-type='tip'] svg,
+.callout[data-callout-type='check'] svg {
+  color: var(--cdocs-ok) !important;
+}
+.callout [data-component-part='callout-content'] {
+  color: var(--cdocs-fg-2) !important;
+}
