@@ -9,6 +9,8 @@ import { AppShell } from './AppShell';
 
 const PRIMARY_PROJECT_ID = '11111111-1111-1111-1111-111111111111';
 const SECONDARY_PROJECT_ID = '22222222-2222-2222-2222-222222222222';
+const SESSION_UUID = '33333333-3333-3333-3333-333333333333';
+const RUN_UUID = '44444444-4444-4444-4444-444444444444';
 const PROJECTS = [
   {
     id: PRIMARY_PROJECT_ID,
@@ -212,6 +214,32 @@ describe('AppShell', () => {
     expect(await screen.findByText(content)).toBeInTheDocument();
     expect(currentLocation()).toBe(`${to}?project_id=${SECONDARY_PROJECT_ID}`);
   });
+
+  it.each([
+    [
+      `/traces?project_id=${PRIMARY_PROJECT_ID}&status=failed&q=checkout&session_id=${SESSION_UUID}&engine_run_id=${RUN_UUID}&offset=40&range=24h`,
+      `/traces?project_id=${SECONDARY_PROJECT_ID}&status=failed&q=checkout&range=24h`,
+    ],
+    [
+      `/sessions?project_id=${PRIMARY_PROJECT_ID}&user_id=user-1&sort_by=last_activity&offset=20`,
+      `/sessions?project_id=${SECONDARY_PROJECT_ID}&user_id=user-1&sort_by=last_activity`,
+    ],
+    [
+      `/engine/runs?project_id=${PRIMARY_PROJECT_ID}&engine_run_status=failed&engine_root_run_id=${RUN_UUID}&trace=trace-1`,
+      `/engine/runs?project_id=${SECONDARY_PROJECT_ID}&engine_run_status=failed`,
+    ],
+  ])(
+    'switching project on the list %s keeps its filters and drops ids of the old project',
+    async (from, to) => {
+      const user = userEvent.setup();
+      renderShell(from);
+
+      expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
+      await user.selectOptions(screen.getByLabelText('Active project'), SECONDARY_PROJECT_ID);
+
+      await waitFor(() => expect(currentLocation()).toBe(to));
+    }
+  );
 
   it('selects the first listed project and adds it to the URL before the page renders (#414)', async () => {
     renderShell('/dashboard?status=failed');

@@ -55,13 +55,36 @@ const SETTINGS_NAV: NavItem = {
   ),
 };
 
+const LIST_PAGE_PATTERN = /^\/(traces|sessions|engine\/runs)$/;
 /**
- * The page a project switch opens: a trace or session of the old project does
- * not exist in the new one, so a detail page gives way to its list (#410).
+ * List URL keys that name a record of one project (a session, an engine run,
+ * the selected trace), or a page of one project's list.
  */
-function projectSwitchPath(pathname: string, projectId: string): string {
-  const section = /^\/(traces|sessions)\//.exec(pathname);
-  return buildProjectPath(section ? `/${section[1]}` : pathname, projectId);
+const PROJECT_BOUND_LIST_PARAMS = [
+  'session_id',
+  'engine_run_id',
+  'engine_parent_run_id',
+  'engine_root_run_id',
+  'trace',
+  'offset',
+];
+
+/**
+ * The page a project switch opens. A trace or session of the old project does
+ * not exist in the new one, so a detail page gives way to its list (#410). A
+ * list keeps its filters but drops what only the old project has.
+ */
+function projectSwitchPath(pathname: string, search: string, projectId: string): string {
+  const detail = /^\/(traces|sessions)\//.exec(pathname);
+  if (detail) {
+    return buildProjectPath(`/${detail[1]}`, projectId);
+  }
+  if (!LIST_PAGE_PATTERN.test(pathname)) {
+    return buildProjectPath(pathname, projectId);
+  }
+  const params = new URLSearchParams(search);
+  PROJECT_BOUND_LIST_PARAMS.forEach((key) => params.delete(key));
+  return `${pathname}${mergeProjectIntoSearch(params, projectId)}`;
 }
 
 /**
@@ -160,7 +183,7 @@ export function AppShell() {
   const engineStatus = describeEngineStatus(engineHealthQuery.data, engineHealthQuery.error);
 
   const handleProjectChange = (projectId: string) => {
-    navigate(projectSwitchPath(location.pathname, projectId));
+    navigate(projectSwitchPath(location.pathname, location.search, projectId));
   };
 
   const content = projectsQuery.isError ? (
