@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Menu, Moon, Sun, X } from 'lucide-react';
+import { Menu, Moon, Sun, X } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   clearApiKey,
@@ -19,6 +19,7 @@ import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTheme } from '../hooks/useTheme';
 import { BrandMark } from './BrandMark';
 import { CommandPalette, type CommandPaletteCommand } from './CommandPalette';
+import { ProjectSwitcher } from './ProjectSwitcher';
 import {
   describeEngineStatus,
   engineHealthQueryOptions,
@@ -353,16 +354,15 @@ export function AppShell() {
     <Outlet />
   );
 
-  const showProjectSwitcher = !isPublicDemo && projects.length > 1;
-  const projectSwitcher = (label: string) =>
-    showProjectSwitcher ? (
-      <ProjectSelect
-        label={label}
-        projects={projects}
-        selectedProjectId={selectedProject?.id}
-        onProjectChange={handleProjectChange}
-      />
-    ) : null;
+  const projectSwitcher = selectedProject ? (
+    <ProjectSwitcher
+      canSwitch={!isPublicDemo && projects.length > 1}
+      manageHref={buildProjectPath('/projects', selectedProject.id)}
+      onProjectChange={handleProjectChange}
+      projects={projects}
+      selectedProject={selectedProject}
+    />
+  ) : null;
   const themeToggle = (
     <button
       type="button"
@@ -392,7 +392,7 @@ export function AppShell() {
             <span className="flex-1" />
             {themeToggle}
           </div>
-          {projectSwitcher('Active project')}
+          {projectSwitcher}
           <CommandPalette commands={commands} />
           {railNav('Primary')}
         </aside>
@@ -446,7 +446,7 @@ export function AppShell() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            {projectSwitcher('Project')}
+            {projectSwitcher}
             {railNav('Mobile primary')}
           </aside>
         </div>
@@ -465,36 +465,6 @@ function BrandLink() {
       <BrandMark />
       <span className="font-condensed text-lg font-semibold tracking-[-0.01em]">Continua</span>
     </Link>
-  );
-}
-
-function ProjectSelect({
-  label,
-  onProjectChange,
-  projects,
-  selectedProjectId,
-}: {
-  label: string;
-  onProjectChange: (projectId: string) => void;
-  projects: Array<{ id: string; name: string }>;
-  selectedProjectId?: string;
-}) {
-  return (
-    <label className="relative block">
-      <span className="sr-only">{label}</span>
-      <select
-        value={selectedProjectId ?? ''}
-        onChange={(event) => onProjectChange(event.target.value)}
-        className="h-8 w-full appearance-none truncate rounded-[3px] border border-line-strong bg-panel pl-2 pr-7 text-[13px] font-medium text-fg outline-none"
-      >
-        {projects.map((project) => (
-          <option key={project.id} value={project.id}>
-            {project.name}
-          </option>
-        ))}
-      </select>
-      <ChevronDown className="pointer-events-none absolute right-2 top-2 h-4 w-4 text-fg-3" />
-    </label>
   );
 }
 
