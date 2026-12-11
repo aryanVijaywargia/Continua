@@ -22,8 +22,8 @@ var Module = fx.Module("store",
 type migratedSchema struct{}
 
 // migrateSchema applies the platform migrations. The engine schema waits for
-// the first /v1/engine request, unless engine retention is on: its River job
-// reads the engine tables from its first run.
+// the first /v1/engine request, unless engine retention is on: the maintenance
+// timer reads the engine tables from its first run, at start.
 func migrateSchema(cfg *config.Config) (migratedSchema, error) {
 	ctx := context.Background()
 	if err := MigratePlatform(ctx, cfg.Database.URL); err != nil {

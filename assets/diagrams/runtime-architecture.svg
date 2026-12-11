@@ -1,6 +1,6 @@
 <svg width="2400" height="1350" viewBox="0 0 2400 1350" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="archTitle archDesc">
   <title id="archTitle">Continua runtime architecture</title>
-  <desc id="archDesc">SDK clients send authenticated REST ingest to a single Go server, which persists each batch in Postgres before it answers, runs the engine retention job on River, exposes REST read APIs, and serves an embedded React debugger.</desc>
+  <desc id="archDesc">SDK clients send authenticated REST ingest to a single Go server, which persists each batch in Postgres before it answers, runs engine retention on a timer, exposes REST read APIs, and serves an embedded React debugger.</desc>
 
   <defs>
     <linearGradient id="archBg" x1="0" y1="0" x2="2400" y2="1350" gradientUnits="userSpaceOnUse">
@@ -65,9 +65,9 @@
       </g>
       <g transform="translate(840 160)">
         <rect width="360" height="160" rx="18" fill="#0F172A" stroke="#1E293B"/>
-        <text x="24" y="50" fill="#A78BFA" font-size="22" font-weight="700">internal/jobs</text>
-        <text x="24" y="90" fill="#E2E8F0" font-size="24">River client</text>
-        <text x="24" y="124" fill="#64748B" font-size="18">engine retention job</text>
+        <text x="24" y="50" fill="#A78BFA" font-size="22" font-weight="700">internal/maintenance</text>
+        <text x="24" y="90" fill="#E2E8F0" font-size="24">Retention timer</text>
+        <text x="24" y="124" fill="#64748B" font-size="18">at start, then every 24 h</text>
       </g>
 
       <g transform="translate(40 360)">
@@ -80,7 +80,7 @@
         <rect width="360" height="160" rx="18" fill="#0F172A" stroke="#1E293B"/>
         <text x="24" y="50" fill="#22D3EE" font-size="22" font-weight="700">internal/config</text>
         <text x="24" y="90" fill="#E2E8F0" font-size="24">Env-only runtime</text>
-        <text x="24" y="124" fill="#64748B" font-size="18">DATABASE_URL · RIVER_QUEUE_*</text>
+        <text x="24" y="124" fill="#64748B" font-size="18">DATABASE_URL · HOST · PORT</text>
       </g>
       <g transform="translate(840 360)">
         <rect width="360" height="160" rx="18" fill="#0F172A" stroke="#1E293B"/>

@@ -28,7 +28,7 @@
   <g transform="translate(748 420)">
     <rect width="250" height="134" rx="20" fill="#101827" stroke="#A78BFA"/>
     <text x="28" y="46" fill="#A78BFA" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="700">03 Process</text>
-    <text x="28" y="86" fill="#E2E8F0" font-family="Inter, Arial, sans-serif" font-size="24">River jobs</text>
+    <text x="28" y="86" fill="#E2E8F0" font-family="Inter, Arial, sans-serif" font-size="24">Trace totals</text>
   </g>
   <g transform="translate(1044 420)">
     <rect width="250" height="134" rx="20" fill="#101827" stroke="#F59E0B"/>

@@ -81,7 +81,7 @@ It's most useful when you need to answer: what failed first, what changed during
 - **Trace debugger**: span tree, execution waterfall, selected spans, payload inspection, breadcrumbs, truncation banners, and merged timeline events.
 - **Session workflows**: browse sessions, open session detail, read the experimental narrative summary, and compare baseline vs. candidate traces from the same workflow.
 - **Durable ingest path**: per-project ingest selected by the `X-Continua-Project` header, idempotent batches via `batch_key`, and synchronous writes: data is readable as soon as `POST /v1/ingest` answers.
-- **Background processing**: River runs the engine retention job when engine retention is configured. Trace totals are written in the ingest transaction.
+- **Background processing**: no job queue. When engine retention is configured, one timer in the server runs it at start and then every 24 h. Trace totals are written in the ingest transaction.
 - **Embedded operator console**: the Vite React app is built into `internal/web/static/` and served by the Go binary. Includes a `⌘K` command palette, dark/light/system theming, and URL-driven filter state.
 - **Projects and auth**: projects are created on first use by name (`X-Continua-Project`) or through `POST /api/projects`, with list, rename and delete endpoints. On a loopback bind the server needs no credential; on any other bind it requires one bearer token from `CONTINUA_AUTH_TOKEN` (see [projects & auth](./docs-site/concepts/projects-and-auth.mdx)).
 - **Engine runs console**: `/engine/runs` lists durable engine runs, surfaces pending activity and inbox work, and exposes signal / suspend / resume / cancel / terminate against the engine control endpoints (preview).
@@ -112,7 +112,7 @@ Alongside the platform server, the **`continua-engine` worker runtime** executes
 
 ![Continua ingest flow](./assets/diagrams/ingest-flow.svg)
 
-Stack: Go 1.25+ (Chi, Fx), PostgreSQL 16+ (sqlc), River for jobs, Vite/React/TypeScript with TanStack Query for the UI, OpenAPI 3 contracts driving generated Go/TS/Python types.
+Stack: Go 1.25+ (Chi, Fx), PostgreSQL 16+ (sqlc), Vite/React/TypeScript with TanStack Query for the UI, OpenAPI 3 contracts driving generated Go/TS/Python types.
 
 ![Continua data model](./assets/diagrams/data-model.svg)
 
@@ -165,7 +165,7 @@ After changing OpenAPI, sqlc queries, WebSocket schemas, or migrations that affe
 
 Continua is in alpha. The authoritative status breakdown of what's shippable, what's preview, and what's coming next lives at [`docs-site/roadmap.mdx`](./docs-site/roadmap.mdx).
 
-Shippable today: REST ingest, Postgres persistence, River background jobs, trace/session/timeline/compare read APIs, the embedded React debugger (incl. engine runs console), project management, and the Python SDK.
+Shippable today: REST ingest, Postgres persistence, trace/session/timeline/compare read APIs, the embedded React debugger (incl. engine runs console), project management, and the Python SDK.
 
 Preview: durable engine workflow execution: the `continua-engine` worker runtime runs Go-defined workflows end-to-end with crash-recovery (event-sourced history + replay, activities, timers, signals, child workflows), but authoring is Go-only and the `/v1/engine/*` REST contract is not frozen. To run your own workflows, build a Go worker that embeds `engine/pkg/runtime` ([guide](./docs-site/guides/run-your-own-workflows.mdx)); `continua-engine serve` runs only the built-in demo definitions.
 
@@ -204,4 +204,4 @@ Continua is released under the [MIT License](./LICENSE).
 
 ---
 
-<sub>Made with Go · Chi · Fx · Postgres · River · sqlc · React · Vite · TanStack Query · OpenAPI.</sub>
+<sub>Made with Go · Chi · Fx · Postgres · sqlc · React · Vite · TanStack Query · OpenAPI.</sub>

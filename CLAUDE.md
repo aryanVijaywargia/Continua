@@ -42,7 +42,7 @@ Use the checked-in code, contracts, and migrations as the authoritative current-
 - `cmd/continua`: Cobra commands for `serve` (the default; applies platform migrations at start, engine schema on the first `/v1/engine/*` request), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service), hidden `migrate`, `version`
 - `internal/api`: auth middleware, handlers, mappers, timeline pagination
 - `internal/ingest`: synchronous ingest orchestration and shared write path
-- `internal/jobs`: River client for the engine retention job
+- `internal/maintenance`: the engine retention timer (at start, then every 24 h), only when engine retention is configured
 - `internal/store`: sqlc-backed store wrappers and trace search
 - `web/src`: traces list, sessions list/detail, trace detail, payload inspector, failure-first UI
 - `sdks/python`: real SDK with batching, retries, trace/span/session helpers
@@ -62,7 +62,7 @@ There are no placeholder platform packages. Former scaffolds (`internal/proxy`, 
 
 ## Claude Skill Map
 
-- `continua-backend-dev`: backend, REST/API, store, migrations, River jobs
+- `continua-backend-dev`: backend, REST/API, store, migrations, engine retention timer
 - `continua-debugger-ui`: debugger frontend, trace workspace, traces/sessions pages, settings, theming
 - `continua-observability`: trace/span/session/event semantics, ingest lifecycle, rollups, timeline semantics
 - `continua-integrations`: Python SDK, TypeScript SDK stub, contract-driven SDK generation, proxy boundary
@@ -71,7 +71,7 @@ There are no placeholder platform packages. Former scaffolds (`internal/proxy`, 
 ## Core Architecture
 
 ### Backend structure
-- `cmd/continua/main.go` wires Fx modules from `internal/config`, `internal/store`, `internal/jobs`, `internal/ingest`, and `internal/api`.
+- `cmd/continua/main.go` wires Fx modules from `internal/config`, `internal/store`, `internal/maintenance`, `internal/ingest`, and `internal/api`.
 - `internal/api/router.go` mounts:
   - public `GET /api/health`
   - OpenAPI handlers behind the project resolver (and the bearer-token check when `CONTINUA_AUTH_TOKEN` is set)
@@ -79,7 +79,7 @@ There are no placeholder platform packages. Former scaffolds (`internal/proxy`, 
 - `internal/api/middleware/auth.go` checks the optional bearer token. `internal/api/middleware/project.go` resolves the project (`project_id` query, else the `X-Continua-Project` header, else `default`) and injects `project_id` into request context.
 - `internal/ingest/service.go` owns the batch claim and the transaction retry; ingest is synchronous only.
 - `internal/ingest/processor.go` owns shared validation and DB writes, trace totals included.
-- `internal/jobs` owns River, which runs only the engine retention job and starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
+- `internal/maintenance` owns the one background goroutine: engine retention, at start and then every 24 h. It starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set. There is no job queue.
 - `internal/store` is thin over sqlc, except `search.go`, which builds dynamic SQL for trace filters.
 
 ### Frontend structure
@@ -141,7 +141,7 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 
 - Live config is env-only through `internal/config/config.go`.
 - Required: `DATABASE_URL`
-- Common optional vars: `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`, `RIVER_QUEUE_MAINTENANCE_WORKERS`, `RIVER_QUEUE_DEFAULT_WORKERS`
+- Common optional vars: `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`
 - `config.example.yaml` is not the runtime source of truth and contains future-state drift.
 
 ## Database Rules
@@ -166,14 +166,14 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 2. Add migration if schema changes
 3. Run `make generate`
 4. Wire store methods under `internal/store`
-5. Update handlers/services/jobs
+5. Update handlers/services
 6. Add DB-backed tests
 
-### Ingest or River job change
+### Ingest or retention change
 1. Keep handler changes in `internal/api/ingest_handlers.go`
 2. Keep orchestration in `internal/ingest/service.go`
 3. Keep validation/write-path logic in `internal/ingest/processor.go`
-4. Keep queue behavior in `internal/jobs`
+4. Keep periodic background work in `internal/maintenance`
 
 ### Web change
 1. Prefer typed API access through `web/src/api/client.ts`
@@ -205,7 +205,7 @@ make test
 go test ./internal/api/...
 go test ./internal/ingest/...
 go test ./internal/store/...
-go test ./internal/jobs/...
+go test ./internal/maintenance/...
 pnpm --filter web test
 cd sdks/python && uv run pytest
 ```

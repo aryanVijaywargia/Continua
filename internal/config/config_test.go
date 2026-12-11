@@ -52,16 +52,6 @@ func TestLoad_AllowedHosts(t *testing.T) {
 	}
 }
 
-func TestLoad_RejectsInvalidWorkerCount(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("RIVER_QUEUE_MAINTENANCE_WORKERS", "-1")
-
-	cfg, err := config.Load()
-	require.Error(t, err)
-	assert.Nil(t, cfg)
-	assert.Contains(t, err.Error(), "RIVER_QUEUE_MAINTENANCE_WORKERS")
-}
-
 func TestLogLevel(t *testing.T) {
 	tests := []struct {
 		raw     string

@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -17,7 +16,6 @@ type Config struct {
 	Server   ServerConfig
 	Database DatabaseConfig
 	Engine   EngineConfig
-	Jobs     JobsConfig
 }
 
 // ServerConfig holds HTTP server configuration.
@@ -39,12 +37,6 @@ type DatabaseConfig struct {
 	URL string
 }
 
-// JobsConfig holds River queue worker configuration.
-type JobsConfig struct {
-	MaintenanceWorkers int
-	DefaultWorkers     int
-}
-
 // EngineConfig holds the engine retention and lease settings.
 type EngineConfig struct {
 	ProjectionRetentionAfter time.Duration
@@ -52,7 +44,7 @@ type EngineConfig struct {
 	LeaseCompletionGrace     time.Duration
 }
 
-// RetentionEnabled reports whether the engine retention job runs.
+// RetentionEnabled reports whether the maintenance timer runs engine retention.
 func (c EngineConfig) RetentionEnabled() bool {
 	return c.ProjectionRetentionAfter > 0 || c.HistoryRetentionAfter > 0
 }
@@ -111,10 +103,6 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	jobsConfig, err := loadJobsConfig()
-	if err != nil {
-		return nil, err
-	}
 
 	return &Config{
 		Server: ServerConfig{
@@ -127,7 +115,6 @@ func Load() (*Config, error) {
 			URL: dbURL,
 		},
 		Engine: engineConfig,
-		Jobs:   jobsConfig,
 	}, nil
 }
 
@@ -202,37 +189,6 @@ func loadEngineConfig() (EngineConfig, error) {
 		HistoryRetentionAfter:    historyRetentionAfter,
 		LeaseCompletionGrace:     leaseCompletionGrace,
 	}, nil
-}
-
-func loadJobsConfig() (JobsConfig, error) {
-	maintenanceWorkers, err := loadInt("RIVER_QUEUE_MAINTENANCE_WORKERS", 1)
-	if err != nil {
-		return JobsConfig{}, err
-	}
-	defaultWorkers, err := loadInt("RIVER_QUEUE_DEFAULT_WORKERS", 1)
-	if err != nil {
-		return JobsConfig{}, err
-	}
-	return JobsConfig{
-		MaintenanceWorkers: maintenanceWorkers,
-		DefaultWorkers:     defaultWorkers,
-	}, nil
-}
-
-func loadInt(key string, defaultValue int) (int, error) {
-	raw := os.Getenv(key)
-	if raw == "" {
-		return defaultValue, nil
-	}
-
-	value, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0, fmt.Errorf("%s must be a valid integer: %w", key, err)
-	}
-	if value < 0 {
-		return 0, fmt.Errorf("%s must be non-negative", key)
-	}
-	return value, nil
 }
 
 func loadDuration(key string, defaultValue time.Duration) (time.Duration, error) {

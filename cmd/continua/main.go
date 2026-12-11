@@ -22,7 +22,7 @@ import (
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/jobs"
+	"github.com/continua-ai/continua/internal/maintenance"
 	"github.com/continua-ai/continua/internal/store"
 )
 
@@ -113,8 +113,8 @@ func newServerApp(opts ...fx.Option) *fx.App {
 		// Provide shared engine control orchestration
 		enginecontrol.Module,
 
-		// Provide the engine retention job (River)
-		jobs.Module,
+		// Run engine retention at start and every 24 h, when it is configured
+		maintenance.Module,
 
 		// Provide ingest service
 		ingest.Module,

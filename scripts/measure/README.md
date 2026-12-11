@@ -27,6 +27,8 @@ It needs a running Postgres server. Set `MEASURE_POSTGRES_URL` to a database on 
 
 The idle SQL load is River: it polls each of its 4 queues once a second, plus leader election. In 3 later runs, one showed 10.5 per second: the first pass of River's maintenance work can fall inside the window. Run it again when this number looks high.
 
+River is gone since #443. The idle server now sends 0.0 SQL transactions per second, also with engine retention on: its timer runs at start, inside the 11 s before the idle window, and then every 24 h.
+
 ## Differences from issue #437
 
 - No SQLite mode yet. The SQLite store does not exist; add the switch (no `DATABASE_URL`) with #453.

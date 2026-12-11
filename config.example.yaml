@@ -17,7 +17,3 @@ environment:
   HOST: "127.0.0.1"
   PORT: "8080"
   CONTINUA_AUTH_TOKEN: ""
-
-  # River worker counts
-  RIVER_QUEUE_MAINTENANCE_WORKERS: "1"
-  RIVER_QUEUE_DEFAULT_WORKERS: "1"
