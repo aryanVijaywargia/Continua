@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,9 +28,8 @@ function RuntimeAuthProbe() {
   return (
     <div>
       <div data-testid="auth-status">{auth.status}</div>
+      <div data-testid="auth-local-mode">{String(auth.local_mode_enabled ?? false)}</div>
       <div data-testid="auth-public-demo">{String(auth.public_demo_enabled ?? false)}</div>
-      <div data-testid="auth-public-demo-label">{auth.public_demo_label ?? ''}</div>
-      <div data-testid="auth-console-available">{String(auth.console_available ?? true)}</div>
     </div>
   );
 }
@@ -69,60 +68,13 @@ afterEach(() => {
 });
 
 describe('runtime auth', () => {
-  it('loads the runtime config from /api/auth/config', async () => {
-    fetchMock.mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          public_demo_enabled: true,
-          public_demo_label: 'Sample data',
-        }),
-        {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/json',
-          },
-        }
-      )
-    );
-
+  it('runs the console in local mode without fetching an auth configuration', () => {
     render(<RuntimeAuthProbe />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('auth-status')).toHaveTextContent('ready');
-    });
-    expect(screen.getByTestId('auth-public-demo')).toHaveTextContent('true');
-    expect(screen.getByTestId('auth-public-demo-label')).toHaveTextContent('Sample data');
-    expect(fetchMock).toHaveBeenCalledWith('/api/auth/config');
-  });
-
-  it('falls back to local API-key mode when auth config is unavailable on localhost', async () => {
-    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
-
-    render(<RuntimeAuthProbe />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('auth-status')).toHaveTextContent('ready');
-    });
+    expect(screen.getByTestId('auth-status')).toHaveTextContent('ready');
+    expect(screen.getByTestId('auth-local-mode')).toHaveTextContent('true');
     expect(screen.getByTestId('auth-public-demo')).toHaveTextContent('false');
-    expect(fetchMock).toHaveBeenCalledWith('/api/auth/config');
-  });
-
-  it('marks the console unavailable when static hosting returns HTML for auth config', async () => {
-    fetchMock.mockResolvedValue(
-      new Response('<!DOCTYPE html><html></html>', {
-        status: 200,
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-        },
-      })
-    );
-
-    render(<RuntimeAuthProbe />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('auth-status')).toHaveTextContent('ready');
-    });
-    expect(screen.getByTestId('auth-console-available')).toHaveTextContent('false');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('shows a static-hosting message instead of the local API-key form', () => {
