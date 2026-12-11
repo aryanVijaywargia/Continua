@@ -74,7 +74,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 ## Contracts, Generation, And Generated Files
 - Run `make generate` after changing:
   - `contracts/openapi/openapi.yaml`
-  - `db/platform/queries/*.sql`
+  - `db/platform/queries/*.sql` and `db/platform/queries/sqlite/*.sql`
   - `db/platform/sqlc.yaml`
   - platform migrations when they affect generated types
 - Generated outputs that must not be edited directly:
@@ -83,6 +83,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
   - `contracts/generated/typescript/api.ts`
   - `internal/api/server_gen.go`
   - `db/gen/go/platform/*`
+  - `db/gen/go/platformsqlite/*`
 - `make generate` copies the generated Go server types from `contracts/generated/go/server_gen.go` into `internal/api/server_gen.go`.
 
 ## Database And Migration Rules

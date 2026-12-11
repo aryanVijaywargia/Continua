@@ -99,7 +99,7 @@ There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal
 
 ### Sources of truth
 - REST: `contracts/openapi/openapi.yaml`
-- SQLC inputs: `db/platform/queries/*.sql`
+- SQLC inputs: `db/platform/queries/*.sql` (Postgres) and `db/platform/queries/sqlite/*.sql` (SQLite, #450)
 
 ### Required generation step
 Run `make generate` after changing:
@@ -114,6 +114,7 @@ Never hand-edit:
 - `contracts/generated/typescript/api.ts`
 - `internal/api/server_gen.go`
 - `db/gen/go/platform/*`
+- `db/gen/go/platformsqlite/*`
 
 Note: `make generate` copies the generated Go server code into `internal/api/server_gen.go`.
 

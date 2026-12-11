@@ -20,3 +20,39 @@ sql:
             go_type:
               import: "encoding/json"
               type: "RawMessage"
+  # The platform queries ported to SQLite (#450), against the baseline in db/schema/.
+  # The caller generates every id and binds every time: the schema has no defaults for
+  # them. The Go types follow the column types: times are int64 microseconds since the
+  # Unix epoch, UTC, and JSON columns are string, so they bind as TEXT (a []byte binds
+  # as a BLOB, which a STRICT TEXT column rejects). Only the UUID columns are
+  # overridden: a uuid.UUID binds as its lowercase text form and scans from text.
+  - engine: "sqlite"
+    queries: "queries/sqlite/"
+    schema: "../schema/"
+    gen:
+      go:
+        package: "platformsqlite"
+        out: "../gen/go/platformsqlite"
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        omit_unused_structs: true
+        overrides:
+          - column: "*.id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "*.project_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "spans.trace_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "span_events.trace_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "traces.session_id"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+              pointer: true
+          # engine_run_id, engine_parent_run_id and engine_root_run_id
+          - column: "traces.engine_*run_id"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+              pointer: true
