@@ -144,14 +144,43 @@ A server waits at most 15 seconds for the migration lock. After that, the start 
 ### Upgrade with async batches still pending
 
 Ingest is synchronous only from migration `000027_sync_ingest_only`. An older server could
-answer `202` to an async batch and ingest it later. Migration 27 refuses to run while such
-a batch is not ingested yet. Its error lists those batches, and it leaves version 27 dirty.
-To finish the batches:
+answer `202` to an async batch and ingest it later. This release cannot ingest such a batch.
+While one is not ingested yet, the server does not migrate and does not start. Its error
+lists those batches, and the database version does not change. To finish the batches:
 
-1. Run `continua migrate force 26`.
+1. Re-queue the batches that will stay queued. An older server stops retrying a batch when
+   its River job runs out of attempts, and the batch then stays queued (#310). Run this SQL
+   against the database before you start the previous release. It revives a job that ran
+   out of attempts, and adds a job for a batch whose job River already deleted. A batch
+   with a live job gets no second job.
+
+   ```sql
+   UPDATE river_job
+   SET state = 'available', finalized_at = NULL, scheduled_at = now(), max_attempts = attempt + 25
+   WHERE kind = 'ingest_batch' AND state IN ('discarded', 'cancelled');
+
+   INSERT INTO river_job (kind, args, queue, max_attempts, priority, state)
+   SELECT 'ingest_batch', jsonb_build_object('batch_id', b.id), 'ingest', 25, 1, 'available'
+   FROM ingest_batches AS b
+   JOIN ingest_batch_payloads AS p ON p.batch_id = b.id
+   WHERE b.status <> 'failed'
+     AND NOT EXISTS (
+       SELECT 1
+       FROM river_job AS j
+       WHERE j.kind = 'ingest_batch'
+         AND j.args->>'batch_id' = b.id::text
+         AND j.state IN ('available', 'pending', 'retryable', 'running', 'scheduled')
+     );
+   ```
+
 2. Start the previous release until each listed batch is completed or failed. That
    release reports a batch's status at `GET /v1/ingest/batches/{id}`.
 3. Start the new release.
+
+If the error says to run `continua migrate force 26` first, do that before step 1. This
+happens only when a batch arrived during the upgrade and migration 27 stopped with version
+27 dirty. Do not force version 27: that skips migration 27, and the server still refuses
+until the batches are ingested.
 
 To discard a pending batch instead, delete its `ingest_batches` row. The migration deletes
 the rows of failed async batches, so a client can resend those batches with the same

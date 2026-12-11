@@ -6,12 +6,17 @@
 -- An older server answered 202 to an async batch before it ingested the batch, and
 -- kept the batch in ingest_batch_payloads until a River worker ingested it. After this
 -- migration no worker ingests such a batch, and dropping the table would lose data the
--- server acknowledged. So the migration refuses while any batch that is not failed
--- still has a payload, and names those batches. Golang-migrate then leaves version 27
--- dirty. To finish the batches, run `continua migrate force 26`, start the previous
--- release until GET /v1/ingest/batches/{id} reports each batch completed or failed,
--- and then start this release again. To discard a batch instead, delete its
--- ingest_batches row.
+-- server acknowledged. So the server refuses to migrate while any batch that is not
+-- failed still has a payload, and names those batches. It checks in Go before it runs
+-- any migration (store.checkAsyncBatchesIngested), so the version does not change.
+-- The check below is a backstop for a batch accepted after that check; it leaves
+-- version 27 dirty, and the fix starts with `continua migrate force 26`.
+--
+-- To finish the batches, start the previous release until GET /v1/ingest/batches/{id}
+-- reports each batch completed or failed, then start this release again. A batch whose
+-- River job ran out of attempts stays queued (#310): re-queue its job first, before
+-- this release migrates, with the SQL in docs-site/guides/self-hosting.mdx ("Upgrade with async
+-- batches still pending"). To discard a batch instead, delete its ingest_batches row.
 --
 -- A failed async batch stored nothing: its payload was kept only until the cleanup
 -- job deleted it. Its row goes too, so a client can resend the batch with the same
@@ -45,10 +50,11 @@ BEGIN
         END IF;
 
         RAISE EXCEPTION '%', format(
-            '%s async ingest batches were accepted with 202 and are not ingested yet: %s%s. '
-            'Run `continua migrate force 26`, start the previous release until each batch is '
-            'completed or failed, then start this release again. To discard a batch instead, '
-            'delete its ingest_batches row',
+            '%s async ingest batches are accepted with 202 and not ingested yet: %s%s. '
+            'Run `continua migrate force 26`, then start the previous release until each batch '
+            'is completed or failed, then start this release again. If a batch stays queued, '
+            're-queue its River job first: see "Upgrade with async batches still pending" in '
+            'the self-hosting guide. To discard a batch instead, delete its ingest_batches row',
             pending_count,
             pending_rows,
             overflow_suffix

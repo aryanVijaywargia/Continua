@@ -195,12 +195,13 @@ func TestMigration26DropsAPIKeysAndMakesProjectNamesUnique(t *testing.T) {
 }
 
 // 000027 drops the async payload table. A batch that an older server accepted with 202
-// and has not ingested yet would be lost with it, so the migration refuses and names the
-// batch. After `migrate force 26` and the previous release finishing the batch, the
-// migration applies (#442).
+// and has not ingested yet would be lost with it, so serve and migrate up refuse before
+// they run any migration: the version stays 26 and clean, and the short error names the
+// batch. A wrong `migrate force 27` does not get past the check. After the previous
+// release ingests the batch, the migration applies (#442).
 func TestMigration27RefusesWhileAnAcceptedBatchIsNotIngested(t *testing.T) {
 	db := newIsolatedPlatformTestDatabase(t)
-	t.Setenv("DATABASE_URL", db.databaseURL)
+	setServeTestEnv(t, db.databaseURL)
 	ctx := context.Background()
 	var version int
 	require.NoError(t, db.pool.QueryRow(ctx, "SELECT version FROM schema_migrations").Scan(&version))
@@ -216,19 +217,44 @@ func TestMigration27RefusesWhileAnAcceptedBatchIsNotIngested(t *testing.T) {
 	exec(`INSERT INTO ingest_batches (id, project_id, batch_key, status) VALUES ($1, $2, 'not-ingested', 'queued')`,
 		batchID, projectID)
 	exec(`INSERT INTO ingest_batch_payloads (batch_id, payload_bytes, byte_size) VALUES ($1, '\x00', 1)`, batchID)
+	execute := func(args ...string) error {
+		t.Helper()
+		cmd := newRootCmd()
+		cmd.SetArgs(args)
+		var err error
+		captureStderr(t, func() { err = cmd.Execute() })
+		return err
+	}
+	requireVersion := func(want int) {
+		t.Helper()
+		var got int
+		var dirty bool
+		require.NoError(t, db.pool.QueryRow(ctx, "SELECT version, dirty FROM schema_migrations").Scan(&got, &dirty))
+		require.Equal(t, want, got)
+		require.False(t, dirty, "version %d is dirty", got)
+	}
+	pending := "1 async ingest batch is accepted with 202 and not ingested yet: batch_id=" +
+		batchID.String() + " batch_key=not-ingested."
 
-	err := runMigrationsUp()
+	for _, args := range [][]string{{"migrate", "up"}, {"serve"}} {
+		err := execute(args...)
+		require.Error(t, err, args)
+		assert.Contains(t, err.Error(), pending+" The database stays at version 26.")
+		assert.Contains(t, err.Error(), "re-queue its River job first")
+		assert.NotContains(t, err.Error(), "migrate force")
+		requireVersion(26)
+	}
+
+	require.NoError(t, execute("migrate", "force", "27"))
+	err := execute("serve")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "batch_id="+batchID.String()+" batch_key=not-ingested")
-	assert.Contains(t, err.Error(), "continua migrate force 26")
+	assert.Contains(t, err.Error(), pending+" Run `continua migrate force 26`, then start the previous release")
 	var payloads int
 	require.NoError(t, db.pool.QueryRow(ctx,
 		"SELECT COUNT(*) FROM ingest_batch_payloads WHERE batch_id = $1", batchID).Scan(&payloads))
-	assert.Equal(t, 1, payloads, "the refused migration keeps the payload")
+	assert.Equal(t, 1, payloads, "the refused upgrade keeps the payload")
 
-	cmd := newRootCmd()
-	cmd.SetArgs([]string{"migrate", "force", "26"})
-	require.NoError(t, cmd.Execute())
+	require.NoError(t, execute("migrate", "force", "26"))
 	// The previous release ingests the batch: it marks the batch completed and deletes
 	// the payload.
 	exec(`UPDATE ingest_batches SET status = 'completed' WHERE id = $1`, batchID)
@@ -236,6 +262,126 @@ func TestMigration27RefusesWhileAnAcceptedBatchIsNotIngested(t *testing.T) {
 
 	require.NoError(t, runMigrationsUp())
 	requirePlatformSchemaCurrent(t, db.databaseURL)
+}
+
+// Migration 27 checks again in SQL, for a batch accepted after the Go check. That
+// leaves version 27 dirty, and the next start gives the same short error, which now
+// starts with `migrate force 26` (#442).
+func TestMigration27SQLBackstopRefusesWithoutTheMigrationSQL(t *testing.T) {
+	db := newIsolatedPlatformTestDatabase(t)
+	setServeTestEnv(t, db.databaseURL)
+	ctx := context.Background()
+	var version int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT version FROM schema_migrations").Scan(&version))
+	require.NoError(t, runMigrationsDown(version-26))
+
+	projectID, batchID := uuid.New(), uuid.New()
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO projects (id, name) VALUES ($1, 'backstop')`, []any{projectID}},
+		{`INSERT INTO ingest_batches (id, project_id, batch_key, status) VALUES ($1, $2, 'late', 'queued')`,
+			[]any{batchID, projectID}},
+		{`INSERT INTO ingest_batch_payloads (batch_id, payload_bytes, byte_size) VALUES ($1, '\x00', 1)`,
+			[]any{batchID}},
+	} {
+		_, err := db.pool.Exec(ctx, stmt.sql, stmt.args...)
+		require.NoError(t, err)
+	}
+
+	// Run migration 27 without the Go check, the way a batch that arrives after the
+	// check meets it.
+	migrator, err := store.NewPlatformMigrator(db.databaseURL)
+	require.NoError(t, err)
+	err = migrator.Up()
+	closeMigrator(migrator)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "batch_id="+batchID.String()+" batch_key=late")
+
+	cmd := newRootCmd()
+	cmd.SetArgs([]string{"serve"})
+	captureStderr(t, func() { err = cmd.Execute() })
+	require.Error(t, err)
+	assert.True(t, strings.HasPrefix(err.Error(), "apply platform migrations: 1 async ingest batch is accepted"),
+		err.Error())
+	assert.Contains(t, err.Error(), "Run `continua migrate force 26`, then start the previous release")
+	assert.NotContains(t, err.Error(), "DROP TABLE")
+}
+
+// The self-hosting guide re-queues the batches that an older server stopped retrying
+// (#310), so the previous release can ingest them before the upgrade. Its SQL revives a
+// job that ran out of attempts, adds a job for a batch whose job River deleted, and
+// leaves a batch with a live job or a failed batch alone. A second run adds nothing.
+func TestMigration27GuideRequeuesStalledAsyncBatches(t *testing.T) {
+	db := newIsolatedPlatformTestDatabase(t)
+	t.Setenv("DATABASE_URL", db.databaseURL)
+	ctx := context.Background()
+	var version int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT version FROM schema_migrations").Scan(&version))
+	require.NoError(t, runMigrationsDown(version-26))
+
+	projectID := uuid.New()
+	_, err := db.pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, 'requeue')`, projectID)
+	require.NoError(t, err)
+	batch := func(key, status string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		_, err := db.pool.Exec(ctx,
+			`INSERT INTO ingest_batches (id, project_id, batch_key, status) VALUES ($1, $2, $3, $4)`,
+			id, projectID, key, status)
+		require.NoError(t, err)
+		_, err = db.pool.Exec(ctx,
+			`INSERT INTO ingest_batch_payloads (batch_id, payload_bytes, byte_size) VALUES ($1, '\x00', 1)`, id)
+		require.NoError(t, err)
+		return id
+	}
+	job := func(batchID uuid.UUID, state string) {
+		t.Helper()
+		_, err := db.pool.Exec(ctx, `
+			INSERT INTO river_job (kind, args, queue, attempt, max_attempts, state, finalized_at)
+			VALUES ('ingest_batch', jsonb_build_object('batch_id', $1::uuid), 'ingest', 25, 25, $2::river_job_state,
+			        CASE WHEN $2 IN ('discarded', 'cancelled', 'completed') THEN now() END)`,
+			batchID, state)
+		require.NoError(t, err)
+	}
+	discarded := batch("discarded", "queued")
+	job(discarded, "discarded")
+	deleted := batch("deleted", "queued")
+	live := batch("live", "processing")
+	job(live, "retryable")
+	failed := batch("failed", "failed")
+
+	for range 2 {
+		_, err := db.pool.Exec(ctx, guideRequeueSQL(t))
+		require.NoError(t, err)
+	}
+
+	jobs := func(batchID uuid.UUID) []string {
+		return queryStrings(t, db.pool, `
+			SELECT format('%s queue=%s attempt=%s max_attempts=%s', state, queue, attempt, max_attempts)
+			FROM river_job WHERE kind = 'ingest_batch' AND args->>'batch_id' = $1 ORDER BY id`,
+			batchID.String())
+	}
+	assert.Equal(t, []string{"available queue=ingest attempt=25 max_attempts=50"}, jobs(discarded))
+	assert.Equal(t, []string{"available queue=ingest attempt=0 max_attempts=25"}, jobs(deleted))
+	assert.Equal(t, []string{"retryable queue=ingest attempt=25 max_attempts=25"}, jobs(live))
+	assert.Empty(t, jobs(failed))
+}
+
+// guideRequeueSQL returns the SQL block of the self-hosting guide's section on an
+// upgrade with async batches still pending.
+func guideRequeueSQL(t *testing.T) string {
+	t.Helper()
+	guide, err := os.ReadFile("../../docs-site/guides/self-hosting.mdx")
+	require.NoError(t, err)
+	_, section, found := strings.Cut(string(guide), "### Upgrade with async batches still pending")
+	require.True(t, found, "the guide has no upgrade section")
+	_, block, found := strings.Cut(section, "```sql\n")
+	require.True(t, found, "the upgrade section has no SQL block")
+	sql, _, found := strings.Cut(block, "```")
+	require.True(t, found, "the SQL block does not end")
+	return sql
 }
 
 // After 000027, ingest_batches holds only the keys of committed batches. A failed async

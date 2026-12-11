@@ -108,6 +108,27 @@ func TestIngest_DuplicateBatchKeyReturnsTheStoredBatch(t *testing.T) {
 		projectRowCounts(t, platformStore, projectID))
 }
 
+// A batch rejected inside the ingest transaction, after its batch_key is claimed, rolls
+// the claim back with the rest of the batch. A fixed resend with the same key is
+// ingested, not answered as a duplicate (#442).
+func TestIngest_RejectedBatchLeavesItsBatchKeyFree(t *testing.T) {
+	server, _, projectID := newIngestServer(t)
+	batchKey := "rejected-" + uuid.NewString()
+	traceID := "trace-" + uuid.NewString()
+	span := `{"trace_id":"` + traceID + `","span_id":"span-1","name":"step","start_time":"2026-01-01T00:00:00Z"}`
+
+	rejected := invokeIngest(t, server, projectID, `{"batch_key":"`+batchKey+`","spans":[`+span+`]}`)
+	require.Equal(t, http.StatusBadRequest, rejected.Code, rejected.Body.String())
+	assert.Contains(t, rejected.Body.String(), "unknown trace reference: "+traceID)
+
+	resent := invokeIngest(t, server, projectID,
+		`{"batch_key":"`+batchKey+`","traces":[{"trace_id":"`+traceID+`","name":"fixed"}],"spans":[`+span+`]}`)
+	require.Equal(t, http.StatusOK, resent.Code, resent.Body.String())
+	body := decodeJSONBody[IngestResponse](t, resent)
+	assert.Equal(t, Ok, body.Status)
+	assert.Equal(t, int32(1), *body.SpanCount)
+}
+
 func TestIngest_NonEngineTraceLeavesEngineColumnsNull(t *testing.T) {
 	server, q, projectID := newIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]
