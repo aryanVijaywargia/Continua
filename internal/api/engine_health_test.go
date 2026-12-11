@@ -17,16 +17,8 @@ import (
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-func TestGetEngineHealth_DisabledEngineAPIReturns404(t *testing.T) {
-	_, _, handler, projectName, _ := setupEngineHealthTest(t, false)
-
-	rec := invokeEngineHealth(t, handler, projectName)
-
-	require.Equal(t, http.StatusNotFound, rec.Code)
-}
-
 func TestGetEngineHealth_EmptyStateReturnsZeros(t *testing.T) {
-	_, _, handler, projectName, _ := setupEngineHealthTest(t, true)
+	_, _, handler, projectName, _ := setupEngineHealthTest(t)
 
 	rec := invokeEngineHealth(t, handler, projectName)
 
@@ -46,7 +38,7 @@ func TestGetEngineHealth_EmptyStateReturnsZeros(t *testing.T) {
 }
 
 func TestGetEngineHealth_ReportsQueueDepthsAndProjectorLag(t *testing.T) {
-	ctx, pool, handler, projectName, projectID := setupEngineHealthTest(t, true)
+	ctx, pool, handler, projectName, projectID := setupEngineHealthTest(t)
 	instanceID := seedHealthInstance(ctx, t, pool, projectID, "queue-depth")
 	past := time.Now().UTC().Add(-time.Minute)
 	queuedRunID := seedHealthRun(ctx, t, pool, projectID, instanceID, 1, "queued", past, nil, nil, nil)
@@ -71,7 +63,7 @@ func TestGetEngineHealth_ReportsQueueDepthsAndProjectorLag(t *testing.T) {
 }
 
 func TestGetEngineHealth_WorkerLivenessFromLeases(t *testing.T) {
-	ctx, pool, handler, projectName, projectID := setupEngineHealthTest(t, true)
+	ctx, pool, handler, projectName, projectID := setupEngineHealthTest(t)
 	instanceID := seedHealthInstance(ctx, t, pool, projectID, "worker-liveness")
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	activeClaimedAt := now.Add(-2 * time.Minute)
@@ -126,7 +118,7 @@ func TestGetEngineHealth_WorkerLivenessFromLeases(t *testing.T) {
 }
 
 func TestGetEngineHealth_ScopedToProject(t *testing.T) {
-	ctx, pool, handler, projectName, projectAID := setupEngineHealthTest(t, true)
+	ctx, pool, handler, projectName, projectAID := setupEngineHealthTest(t)
 	platformStore := store.New(pool)
 	projectBID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -159,7 +151,7 @@ func TestGetEngineHealth_ScopedToProject(t *testing.T) {
 }
 
 func TestGetEngineHealth_RetentionCounts(t *testing.T) {
-	ctx, pool, handler, projectName, projectID := setupEngineHealthTest(t, true)
+	ctx, pool, handler, projectName, projectID := setupEngineHealthTest(t)
 	seedHealthTrace(ctx, t, pool, projectID, uuid.New(), "summary_only", 11, 2)
 	seedHealthTrace(ctx, t, pool, projectID, uuid.New(), "journal_expired", 21, 3)
 	seedHealthTrace(ctx, t, pool, projectID, uuid.New(), "journal_expired", 31, 4)
@@ -199,14 +191,13 @@ type engineWorkerHealthTestResponse struct {
 	Status        string `json:"status"`
 }
 
-func setupEngineHealthTest(t *testing.T, enabled bool) (context.Context, *pgxpool.Pool, http.Handler, string, uuid.UUID) {
+func setupEngineHealthTest(t *testing.T) (context.Context, *pgxpool.Pool, http.Handler, string, uuid.UUID) {
 	t.Helper()
 
 	ctx := context.Background()
 	pool := testutil.TestDB(t)
 	platformStore := store.New(pool)
 	server := NewServer(platformStore, nil)
-	server.enginePublicAPIEnabled = enabled
 	projectName := "engine-health-" + uuid.NewString()[:8]
 	project, err := platformStore.CreateProject(ctx, projectName)
 	require.NoError(t, err)

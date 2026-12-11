@@ -21,7 +21,7 @@ shape. Everything in the rest of this docs site assumes they exist.
 | **Auth** | No credential on a loopback bind; one bearer token (`CONTINUA_AUTH_TOKEN`) required on any other bind |
 | **Python SDK** | Decorators, context managers, batching, sync / async / server-default ingest modes, polling helpers |
 | **Debugger UI** | Traces list, trace detail (waterfall, span tree, timeline, payload inspector), sessions list / detail / compare, settings, command palette, theming |
-| **Engine schema + control + console** | Postgres engine schema with reversible migrations, `/v1/engine/*` control endpoints (preview-gated), and the runs console UI. The execution runtime is **preview**, see below |
+| **Engine schema + control + console** | Postgres engine schema with reversible migrations, `/v1/engine/*` control endpoints (always on), and the runs console UI. The execution runtime is **preview**, see below |
 | **Background jobs** | River workers for async ingest and payload cleanup |
 | **Self-hosting** | Single Go binary + Postgres, env-only config, embedded SPA, platform migrations applied at start, engine schema created on first use |
 
@@ -49,7 +49,7 @@ Preview caveats:
   embeds `engine/pkg/runtime` (see [Run your own workflows](/guides/run-your-own-workflows)). There's no dynamic
   definition loading, and `continua-engine serve` runs only the built-in demo
   definitions.
-- **Preview REST sunset**: `X-Continua-Engine-Preview: 1` is optional and deprecated for mutating (POST) endpoints; all `/v1/engine/*` endpoints still require `ENGINE_PUBLIC_API_ENABLED=true`. See the [documented GA path](/concepts/engine-foundation#path-to-ga-for-v1engine).
+- **Unfrozen REST contract**: the `/v1/engine/*` endpoints need no setting or preview header, but their shapes can still change.
 
 See [Engine foundation](/concepts/engine-foundation) for the full picture.
 
@@ -101,7 +101,7 @@ Rough ordering, subject to change as feedback comes in:
 
 1. Finish the TypeScript SDK to parity with Python for trace / span / session instrumentation.
 2. WebSocket runtime so the trace detail page can drop polling.
-3. Graduate the durable engine from preview: multi-tenant workflow definition loading, non-Go (TypeScript/Python) workflow authoring, and the [documented GA path for `/v1/engine/*`](/concepts/engine-foundation#path-to-ga-for-v1engine).
+3. Graduate the durable engine from preview: multi-tenant workflow definition loading, non-Go (TypeScript/Python) workflow authoring, and a frozen `/v1/engine/*` contract.
 4. Proxy capture for zero-code instrumentation.
 5. Platform trace-replay execution as a layer on top of durable engine workflows.
 

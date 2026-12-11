@@ -45,12 +45,7 @@ describe('describeEngineStatus', () => {
     ).toMatchObject({ tone: 'warn', label: 'Engine degraded' });
   });
 
-  it('separates a disabled engine API from an unreachable one', () => {
-    expect(describeEngineStatus(undefined, new ApiError(404, 'not_found', 'Not found'))).toEqual({
-      tone: 'off',
-      label: 'Engine off',
-      short: 'Off',
-    });
+  it('separates missing access from an unreachable engine', () => {
     expect(describeEngineStatus(undefined, new ApiError(500, 'internal', 'boom'))).toEqual({
       tone: 'err',
       label: 'Engine unreachable',

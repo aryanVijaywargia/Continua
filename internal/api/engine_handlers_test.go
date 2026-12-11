@@ -35,22 +35,6 @@ import (
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-func TestEngineRouteAvailabilityMiddleware(t *testing.T) {
-	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
-
-	t.Run("disabled engine routes return 404", func(t *testing.T) {
-		handler := engineRouteAvailabilityMiddleware(&Server{})(next)
-		req := httptest.NewRequest(http.MethodGet, "/v1/engine/runs/"+uuid.NewString(), nil)
-		rec := httptest.NewRecorder()
-
-		handler.ServeHTTP(rec, req)
-
-		require.Equal(t, http.StatusNotFound, rec.Code)
-	})
-}
-
 func TestEngineSchemaRetriesAFailedMigration(t *testing.T) {
 	t.Parallel()
 
@@ -94,69 +78,6 @@ func TestEngineSchemaWaiterStopsWithItsContext(t *testing.T) {
 	close(release)
 	require.NoError(t, <-first)
 	require.NoError(t, schema.ensure(cancelled), "a ready schema needs no wait")
-}
-
-func TestEnginePreviewHeaderMiddleware(t *testing.T) {
-	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
-
-	t.Run("mutating routes pass through without preview header", func(t *testing.T) {
-		handler := enginePreviewHeaderMiddleware()(next)
-		req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs", bytes.NewReader([]byte(`{}`)))
-		rec := httptest.NewRecorder()
-
-		handler.ServeHTTP(rec, req)
-
-		require.Equal(t, http.StatusNoContent, rec.Code)
-	})
-
-	t.Run("get routes pass through without preview header", func(t *testing.T) {
-		handler := enginePreviewHeaderMiddleware()(next)
-		req := httptest.NewRequest(http.MethodGet, "/v1/engine/runs/"+uuid.NewString(), nil)
-		rec := httptest.NewRecorder()
-
-		handler.ServeHTTP(rec, req)
-
-		require.Equal(t, http.StatusNoContent, rec.Code)
-	})
-}
-
-// A disabled engine API answers 404 before the project is resolved, so no
-// project selection reaches a handler or creates a project.
-func TestNewRouter_DisabledEngineRoutesReturn404BeforeProjectResolution(t *testing.T) {
-	platformStore := store.New(testutil.TestDB(t))
-	server := NewServer(platformStore, nil)
-	handler := newProjectRouter(server, platformStore)
-	runID := uuid.NewString()
-	newName := "disabled-engine-" + uuid.NewString()[:8]
-
-	testCases := []struct {
-		name   string
-		query  string
-		header string
-	}{
-		{name: "default project"},
-		{name: "unknown project_id", query: "?project_id=" + uuid.NewString()},
-		{name: "malformed project_id", query: "?project_id=not-a-uuid"},
-		{name: "new project name", header: newName},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/v1/engine/runs/"+runID+tc.query, nil)
-			if tc.header != "" {
-				req.Header.Set(middleware.ProjectHeader, tc.header)
-			}
-			rec := httptest.NewRecorder()
-
-			handler.ServeHTTP(rec, req)
-
-			require.Equal(t, http.StatusNotFound, rec.Code)
-		})
-	}
-	_, err := platformStore.Queries().GetProjectByName(context.Background(), newName)
-	require.ErrorIs(t, err, pgx.ErrNoRows, "a disabled route must not create the named project")
 }
 
 func TestStartEngineRun_CreatesProjectedShellAndReplaysDedupe(t *testing.T) {
@@ -1098,10 +1019,9 @@ func TestTerminateEngineRun_LocksSubtreeTracesInIngestOrder(t *testing.T) {
 	var rec *httptest.ResponseRecorder
 	go func() {
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/engine/runs/"+rootRun.ID.String()+"/terminate", nil)
-		req.Header.Set(enginePreviewHeader, "1")
 		req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 		recorder := httptest.NewRecorder()
-		server.TerminateEngineRun(recorder, req, rootRun.ID, TerminateEngineRunParams{})
+		server.TerminateEngineRun(recorder, req, rootRun.ID)
 		terminateDone <- recorder
 	}()
 	defer func() {
@@ -1291,7 +1211,32 @@ func TestTerminateEngineRun_ProjectorEventuallyProjectsTerminalCleanup(t *testin
 	assert.Len(t, waitState, 0)
 }
 
-func TestTerminateEngineRun_RouterAcceptsHeaderlessAndEnforcesAvailability(t *testing.T) {
+// The engine routes have no preview gate: a client that still sends the old
+// X-Continua-Engine-Preview header gets the same answer as one that does not (#336).
+func TestStartEngineRun_RouterIgnoresThePreviewHeader(t *testing.T) {
+	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
+	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
+	router := newProjectRouter(server, platformStore)
+
+	for _, header := range []string{"", "1"} {
+		t.Run("header="+header, func(t *testing.T) {
+			key := "preview-header-" + uuid.NewString()
+			body := `{"definition_name":"checkout","definition_version":"v1","instance_key":"` + key + `","request_key":"` + key + `"}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs?project_id="+projectID.String(), strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			if header != "" {
+				req.Header.Set("X-Continua-Engine-Preview", header)
+			}
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.NotEqual(t, uuid.Nil, decodeJSONBody[EngineStartRunResponse](t, rec).RunId)
+		})
+	}
+}
+
+func TestTerminateEngineRun_RouterAcceptsHeaderless(t *testing.T) {
 	ctx := context.Background()
 	platformStore := store.New(testutil.TestDB(t))
 	engineQueries := enginedb.New(platformStore.Pool())
@@ -1303,7 +1248,6 @@ func TestTerminateEngineRun_RouterAcceptsHeaderlessAndEnforcesAvailability(t *te
 
 	server := NewServer(platformStore, nil)
 	server.engineControl = newEngineControlService(platformStore)
-	server.enginePublicAPIEnabled = true
 
 	start := decodeJSONBody[EngineStartRunResponse](t, invokeStartEngineRun(t, server, project.ID, EngineStartRunRequest{
 		DefinitionName:    "checkout",
@@ -1320,18 +1264,6 @@ func TestTerminateEngineRun_RouterAcceptsHeaderlessAndEnforcesAvailability(t *te
 	router.ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusOK, rec.Code)
-
-	server.enginePublicAPIEnabled = false
-	router = newProjectRouter(server, platformStore)
-
-	req = httptest.NewRequest(http.MethodPost, "/v1/engine/runs/"+start.RunId.String()+"/terminate", nil)
-	req.Header.Set(middleware.ProjectHeader, projectName)
-	req.Header.Set(enginePreviewHeader, "1")
-	rec = httptest.NewRecorder()
-
-	router.ServeHTTP(rec, req)
-
-	require.Equal(t, http.StatusNotFound, rec.Code)
 }
 
 func TestSuspendResumeEngineRun_QueuedLifecycleAndImmediateSummary(t *testing.T) {
@@ -1638,7 +1570,7 @@ func TestEngineRunTerminateQuarantinedRun(t *testing.T) {
 	assert.Len(t, run.WaitingFor, 0)
 }
 
-func TestSuspendResumeEngineRun_RouterAcceptsHeaderlessAndEnforcesAvailability(t *testing.T) {
+func TestSuspendResumeEngineRun_RouterAcceptsHeaderless(t *testing.T) {
 	ctx := context.Background()
 	platformStore := store.New(testutil.TestDB(t))
 	engineQueries := enginedb.New(platformStore.Pool())
@@ -1650,7 +1582,6 @@ func TestSuspendResumeEngineRun_RouterAcceptsHeaderlessAndEnforcesAvailability(t
 
 	server := NewServer(platformStore, nil)
 	server.engineControl = newEngineControlService(platformStore)
-	server.enginePublicAPIEnabled = true
 
 	start := decodeJSONBody[EngineStartRunResponse](t, invokeStartEngineRun(t, server, project.ID, EngineStartRunRequest{
 		DefinitionName:    "checkout",
@@ -1666,14 +1597,11 @@ func TestSuspendResumeEngineRun_RouterAcceptsHeaderlessAndEnforcesAvailability(t
 	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 
-	server.enginePublicAPIEnabled = false
-	router = newProjectRouter(server, platformStore)
 	req = httptest.NewRequest(http.MethodPost, "/v1/engine/runs/"+start.RunId.String()+"/resume", nil)
 	req.Header.Set(middleware.ProjectHeader, projectName)
-	req.Header.Set(enginePreviewHeader, "1")
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusNotFound, rec.Code)
+	require.Equal(t, http.StatusOK, rec.Code)
 }
 
 func TestSuspendResumeEngineRun_SignalAccumulatedDuringSuspension(t *testing.T) {
@@ -2940,7 +2868,7 @@ func TestGetEngineRunPendingWork_ReturnsTypedOpenWorkAndExcludesCancelRows(t *te
 	assert.Equal(t, "not_found", decodeJSONBody[Error](t, notFound).Code)
 }
 
-func TestGetEngineRunPendingWork_ReturnsPureSignalWaitWithoutPreviewHeader(t *testing.T) {
+func TestGetEngineRunPendingWork_ReturnsPureSignalWait(t *testing.T) {
 	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
 	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
 
@@ -2973,7 +2901,6 @@ func TestGetEngineRunPendingWork_ReturnsPureSignalWaitWithoutPreviewHeader(t *te
 
 	routerServer := NewServer(platformStore, nil)
 	routerServer.engineControl = newEngineControlService(platformStore)
-	routerServer.enginePublicAPIEnabled = true
 	routerStart := decodeJSONBody[EngineStartRunResponse](t, invokeStartEngineRun(t, routerServer, project.ID, EngineStartRunRequest{
 		DefinitionName:    "checkout",
 		DefinitionVersion: "v1",
@@ -3330,7 +3257,6 @@ func setupEngineHandlerTest(t *testing.T) (context.Context, *store.Store, *engin
 	server := NewServer(platformStore, nil)
 	server.engineControl = newEngineControlService(platformStore)
 	server.engineSharedControl = enginecontrol.NewService(platformStore)
-	server.enginePublicAPIEnabled = true
 
 	projectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
 	return ctx, platformStore, enginedb.New(pool), server, projectID
@@ -3463,11 +3389,10 @@ func invokeStartEngineRun(t *testing.T, server *Server, projectID uuid.UUID, req
 	require.NoError(t, err)
 
 	httpReq := httptest.NewRequest(http.MethodPost, "/v1/engine/runs", bytes.NewReader(body))
-	httpReq.Header.Set(enginePreviewHeader, "1")
 	httpReq = httpReq.WithContext(context.WithValue(httpReq.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.StartEngineRun(rec, httpReq, StartEngineRunParams{})
+	server.StartEngineRun(rec, httpReq)
 	return rec
 }
 
@@ -3532,11 +3457,10 @@ func invokePurgeEngineRun(
 	require.NoError(t, err)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs/"+runID.String()+"/purge", bytes.NewReader(body))
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.PurgeEngineRun(rec, req, runID, PurgeEngineRunParams{})
+	server.PurgeEngineRun(rec, req, runID)
 	return rec
 }
 
@@ -3544,11 +3468,10 @@ func invokeRepairEngineRun(t *testing.T, server *Server, projectID, runID uuid.U
 	t.Helper()
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs/"+runID.String()+"/repair", nil)
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.RepairEngineRun(rec, req, runID, RepairEngineRunParams{})
+	server.RepairEngineRun(rec, req, runID)
 	return rec
 }
 
@@ -3570,11 +3493,10 @@ func invokeBackfillEngineProjections(
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/projections/backfill", body)
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.BackfillEngineProjections(rec, req, BackfillEngineProjectionsParams{})
+	server.BackfillEngineProjections(rec, req)
 	return rec
 }
 
@@ -3590,11 +3512,10 @@ func invokeSignalEngineRun(
 	require.NoError(t, err)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs/"+runID.String()+"/signal", bytes.NewReader(body))
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.SignalEngineRun(rec, req, runID, SignalEngineRunParams{})
+	server.SignalEngineRun(rec, req, runID)
 	return rec
 }
 
@@ -3602,11 +3523,10 @@ func invokeCancelEngineRun(t *testing.T, server *Server, projectID, runID uuid.U
 	t.Helper()
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs/"+runID.String()+"/cancel", nil)
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.CancelEngineRun(rec, req, runID, CancelEngineRunParams{})
+	server.CancelEngineRun(rec, req, runID)
 	return rec
 }
 
@@ -3625,11 +3545,10 @@ func invokeTerminateEngineRun(t *testing.T, server *Server, projectID, runID uui
 	t.Helper()
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs/"+runID.String()+"/terminate", nil)
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.TerminateEngineRun(rec, req, runID, TerminateEngineRunParams{})
+	server.TerminateEngineRun(rec, req, runID)
 	return rec
 }
 
@@ -3637,11 +3556,10 @@ func invokeSuspendEngineRun(t *testing.T, server *Server, projectID, runID uuid.
 	t.Helper()
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs/"+runID.String()+"/suspend", nil)
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.SuspendEngineRun(rec, req, runID, SuspendEngineRunParams{})
+	server.SuspendEngineRun(rec, req, runID)
 	return rec
 }
 
@@ -3649,11 +3567,10 @@ func invokeResumeEngineRun(t *testing.T, server *Server, projectID, runID uuid.U
 	t.Helper()
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs/"+runID.String()+"/resume", nil)
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.ResumeEngineRun(rec, req, runID, ResumeEngineRunParams{})
+	server.ResumeEngineRun(rec, req, runID)
 	return rec
 }
 

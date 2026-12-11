@@ -477,7 +477,6 @@ async function mockEngineRoutes(page: Page) {
     }
 
     if (url.pathname === '/v1/engine/runs' && request.method() === 'POST') {
-      expect(request.headers()['x-continua-engine-preview']).toBe('1');
       expect(request.postDataJSON()).toMatchObject({
         instance_key: 'checkout-42',
         definition_name: 'checkout',
@@ -553,7 +552,6 @@ async function mockEngineRoutes(page: Page) {
       url.pathname === '/v1/engine/projections/backfill' &&
       request.method() === 'POST'
     ) {
-      expect(request.headers()['x-continua-engine-preview']).toBe('1');
       expect(request.postDataJSON()).toEqual({
         dry_run: true,
         limit: 50,

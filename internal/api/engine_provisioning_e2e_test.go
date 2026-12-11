@@ -122,7 +122,6 @@ func startEngineRunThroughRouter(t *testing.T, router http.Handler, projectID uu
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs?project_id="+projectID.String(), bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(enginePreviewHeader, "1")
 	rec := httptest.NewRecorder()
 
 	router.ServeHTTP(rec, req)

@@ -45,10 +45,6 @@ type IngestConfig struct {
 	TrueAsyncDefault       bool
 	DependencyRetryWindow  time.Duration
 	FailedPayloadRetention time.Duration
-
-	// OTLPEnabled gates the preview OTLP/HTTP trace ingestion endpoint. Sourced from
-	// INGEST_OTLP_ENABLED; defaults to false, which makes POST /v1/traces 404.
-	OTLPEnabled bool
 }
 
 // JobsConfig holds River queue worker configuration.
@@ -69,9 +65,8 @@ type JobsConfig struct {
 // fetches only on insert notification or the 1s poll.
 const DefaultRiverFetchCooldown = 2 * time.Millisecond
 
-// EngineConfig holds public engine API rollout settings.
+// EngineConfig holds the engine retention and lease settings.
 type EngineConfig struct {
-	PublicAPIEnabled         bool
 	ProjectionRetentionAfter time.Duration
 	HistoryRetentionAfter    time.Duration
 	LeaseCompletionGrace     time.Duration
@@ -138,10 +133,6 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	otlpEnabled, err := loadBool("INGEST_OTLP_ENABLED")
-	if err != nil {
-		return nil, err
-	}
 	engineConfig, err := loadEngineConfig()
 	if err != nil {
 		return nil, err
@@ -173,7 +164,6 @@ func Load() (*Config, error) {
 			TrueAsyncDefault:       trueAsyncDefault,
 			DependencyRetryWindow:  dependencyRetryWindow,
 			FailedPayloadRetention: failedPayloadRetention,
-			OTLPEnabled:            otlpEnabled,
 		},
 		Engine: engineConfig,
 		Jobs:   jobsConfig,
@@ -208,14 +198,10 @@ func loadAllowedHosts() ([]string, error) {
 	return hosts, nil
 }
 
-// loadEngineConfig reads the engine rollout settings. Retention windows are
+// loadEngineConfig reads the engine settings. Retention windows are
 // validated as a pair because a history window without a projection window
 // would purge history the projector still needs.
 func loadEngineConfig() (EngineConfig, error) {
-	publicAPIEnabled, err := loadBool("ENGINE_PUBLIC_API_ENABLED")
-	if err != nil {
-		return EngineConfig{}, err
-	}
 	projectionRetentionAfter, err := loadOptionalDuration("ENGINE_PROJECTION_RETENTION_AFTER")
 	if err != nil {
 		return EngineConfig{}, err
@@ -236,7 +222,6 @@ func loadEngineConfig() (EngineConfig, error) {
 	}
 
 	return EngineConfig{
-		PublicAPIEnabled:         publicAPIEnabled,
 		ProjectionRetentionAfter: projectionRetentionAfter,
 		HistoryRetentionAfter:    historyRetentionAfter,
 		LeaseCompletionGrace:     leaseCompletionGrace,

@@ -44,23 +44,20 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Ingest OTLP/HTTP trace exports (preview)
+         * Ingest OTLP/HTTP trace exports
          * @description Standard OTLP/HTTP trace ingestion endpoint. Accepts an
          *     `ExportTraceServiceRequest` as protobuf (`application/x-protobuf`) or
          *     OTLP/JSON (`application/json`), optionally `gzip`-encoded, and normalizes it
          *     into Continua's canonical session -> trace -> span model through the shared
          *     ingest write path.
          *
-         *     Preview: the route 404s unless the server runs with `INGEST_OTLP_ENABLED=true`.
-         *
          *     Per the OTLP specification, the responses this handler writes use the request's
          *     encoding: protobuf for a protobuf request and OTLP/JSON for an `application/json`
          *     request. Success is an `ExportTraceServiceResponse` and its errors are a
          *     `google.rpc.Status`. OTLP/JSON trace and span IDs are hex strings, not base64.
-         *     `401` and the preview-gate `404` never reach the handler -- shared auth and
-         *     route-gate middleware answer them with the platform's standard shapes (a JSON
-         *     `Error` body, and the router's plain-text not found). Maximum body size is 5MB,
-         *     before and after decompression.
+         *     A `401` never reaches the handler -- the shared auth middleware answers it with
+         *     the platform's JSON `Error` body. Maximum body size is 5MB, before and after
+         *     decompression.
          *
          */
         post: operations["OTLPTraces"];
@@ -1710,13 +1707,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description OTLP ingestion is not enabled on this server */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
             /** @description Export exceeds the 5MB limit; body is a google.rpc.Status in the request's encoding */
             413: {
                 headers: {
@@ -1816,15 +1806,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Engine API disabled */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     listEngineDefinitions: {
@@ -1854,27 +1835,12 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Engine API disabled */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     startEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -1911,15 +1877,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Engine API disabled */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             /** @description Duplicate, in-progress, or conflicting request */
             409: {
                 headers: {
@@ -1934,13 +1891,7 @@ export interface operations {
     claimRemoteActivityTasks: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -1982,13 +1933,7 @@ export interface operations {
     heartbeatRemoteActivityTask: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 id: string;
             };
@@ -2050,13 +1995,7 @@ export interface operations {
     completeRemoteActivityTask: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 id: string;
             };
@@ -2116,13 +2055,7 @@ export interface operations {
     failRemoteActivityTask: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 id: string;
             };
@@ -2208,7 +2141,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Instance not found or engine API disabled */
+            /** @description Instance not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2248,7 +2181,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2288,7 +2221,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2337,7 +2270,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2380,7 +2313,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2394,13 +2327,7 @@ export interface operations {
     purgeEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2439,7 +2366,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2462,13 +2389,7 @@ export interface operations {
     repairEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2503,7 +2424,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2517,13 +2438,7 @@ export interface operations {
     backfillEngineProjections: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2560,27 +2475,12 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Engine API disabled */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     signalEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2619,7 +2519,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2642,13 +2542,7 @@ export interface operations {
     suspendEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2683,7 +2577,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2706,13 +2600,7 @@ export interface operations {
     resumeEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2747,7 +2635,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2770,13 +2658,7 @@ export interface operations {
     cancelEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2811,7 +2693,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2834,13 +2716,7 @@ export interface operations {
     terminateEngineRun: {
         parameters: {
             query?: never;
-            header?: {
-                /**
-                 * @deprecated
-                 * @description Deprecated and no longer required; this header will be removed at GA.
-                 */
-                "X-Continua-Engine-Preview"?: string;
-            };
+            header?: never;
             path: {
                 run_id: string;
             };
@@ -2875,7 +2751,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Run not found or engine API disabled */
+            /** @description Run not found */
             404: {
                 headers: {
                     [name: string]: unknown;

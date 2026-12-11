@@ -12,10 +12,7 @@ is the supported production path.
 and `continua-engine start` starts only those demo definitions on a fixed demo project.
 
 <Warning>
-  The durable engine is in preview. Workflow authoring is Go-only. The `/v1/engine/*`
-  control plane that starts runs is off by default: the platform server must run with
-  `ENGINE_PUBLIC_API_ENABLED=true`. Removing that gate is tracked in
-  [#336](https://github.com/aryanVijaywargia/Continua/issues/336).
+  The durable engine is in preview. Workflow authoring is Go-only.
 </Warning>
 
 This guide takes you from an empty directory to a completed run. It uses these
@@ -70,7 +67,7 @@ export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmod
 
 Expected output ends with `Engine migrations applied successfully`.
 
-## 3. Start the platform server with the engine API
+## 3. Start the platform server
 
 The platform server owns the `/v1/engine/*` control plane. Start it in terminal 2.
 Replace `<path to your Continua clone>` with the directory from step 1:
@@ -78,7 +75,7 @@ Replace `<path to your Continua clone>` with the directory from step 1:
 ```bash
 cd <path to your Continua clone>
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-ENGINE_PUBLIC_API_ENABLED=true ./bin/continua serve
+./bin/continua serve
 ```
 
 Leave it running. Check it from terminal 1:
@@ -86,8 +83,6 @@ Leave it running. Check it from terminal 1:
 ```bash
 curl -s http://localhost:8080/api/health
 ```
-
-Without `ENGINE_PUBLIC_API_ENABLED=true`, every `/v1/engine/*` request returns `404`.
 
 ## 4. Create a project
 
@@ -232,7 +227,6 @@ Send a start request to the platform server for the project from step 4. In term
 ```bash
 curl -s -X POST http://localhost:8080/v1/engine/runs \
   -H "X-Continua-Project: my-workflows" \
-  -H "X-Continua-Engine-Preview: 1" \
   -H "Content-Type: application/json" \
   -d '{
     "definition_name": "app.hello",
@@ -247,8 +241,6 @@ curl -s -X POST http://localhost:8080/v1/engine/runs \
   request idempotent: a retry with the same key returns the same run. Use new values
   for each new run. A request that reuses a key with a different `instance_key`,
   definition, or `input` gets a `409` with `request_key_conflict`.
-- `X-Continua-Engine-Preview: 1` is deprecated and optional. Without it, the server
-  logs a deprecation warning for each `POST`.
 - A `400` response with `definition_not_registered` means that no running worker
   publishes `app.hello` version `v1`. Start the worker (step 6) and send the request
   again with a new `request_key`. The server stores a failed start under its

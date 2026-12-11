@@ -292,21 +292,6 @@ describe('EngineProjectionRepair', () => {
     expect(alert).toHaveTextContent('Invalid API key');
   });
 
-  it('maps backend 404 failures to the engine-disabled state', async () => {
-    const user = userEvent.setup();
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse({ code: 'not_found', message: 'Not found' }, 404)
-    );
-    renderRepair();
-
-    await user.click(screen.getByRole('button', { name: 'Run dry run' }));
-
-    expect(await screen.findByText('Engine API disabled')).toBeInTheDocument();
-    expect(
-      screen.getByText(/The projection repair endpoint is not available on this server\./)
-    ).toBeInTheDocument();
-  });
-
   it('maps backend 500 failures to the backend-failure state', async () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValueOnce(

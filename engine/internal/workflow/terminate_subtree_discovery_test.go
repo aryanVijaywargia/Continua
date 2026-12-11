@@ -115,7 +115,7 @@ func newEngineControlAPI(t *testing.T, pool *pgxpool.Pool) http.Handler {
 	app := fx.New(
 		fx.NopLogger,
 		fx.Supply(platform, (*ingest.Service)(nil), enginecontrol.NewService(platform),
-			&config.Config{Engine: config.EngineConfig{PublicAPIEnabled: true}}),
+			&config.Config{}),
 		api.Module,
 		fx.Populate(&handler),
 	)
@@ -129,7 +129,6 @@ func terminateRunOverAPI(ctx context.Context, handler http.Handler, runID uuid.U
 	target := "http://127.0.0.1/v1/engine/runs/" + runID.String() + "/terminate?project_id=" +
 		enginetest.DefaultPlatformProjectID.String()
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, target, nil)
-	req.Header.Set("X-Continua-Engine-Preview", "1")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

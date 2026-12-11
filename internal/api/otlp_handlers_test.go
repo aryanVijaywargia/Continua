@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -31,48 +30,9 @@ import (
 	"github.com/continua-ai/continua/pkg/truncation"
 )
 
-// Acceptance criterion: "Continua exposes a documented OTLP trace ingestion endpoint",
-// gated the same way the other preview ingest surfaces are gated (404 while disabled).
-func TestOTLPTraces_RouteIsPreviewGated(t *testing.T) {
-	ctx := context.Background()
-	s := store.New(testutil.TestDB(t))
-
-	projectName := "otlp-preview-gate-" + uuid.NewString()[:8]
-	_, err := s.CreateProject(ctx, projectName)
-	require.NoError(t, err)
-
-	body := encodeOTLPExport(t, otlpExportFixture{
-		TraceIDHex: newTraceIDHex(),
-		Spans: []otlpSpanFixture{{
-			Name:      "root",
-			SpanIDHex: newSpanIDHex(),
-		}},
-	})
-
-	call := func(server *Server) int {
-		router := newProjectRouter(server, s)
-		req := httptest.NewRequest(http.MethodPost, OTLPTracesPath, bytes.NewReader(body))
-		req.Header.Set("Content-Type", OTLPTracesContentType)
-		req.Header.Set(middleware.ProjectHeader, projectName)
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
-		return rec.Code
-	}
-
-	disabled := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
-	disabled.otlpIngestEnabled = false
-	assert.Equal(t, http.StatusNotFound, call(disabled), "OTLP route must 404 while the preview flag is off")
-
-	enabled := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
-	enabled.otlpIngestEnabled = true
-	enabledCode := call(enabled)
-	assert.NotEqual(t, http.StatusNotFound, enabledCode, "OTLP route must be mounted while the preview flag is on")
-	assert.Less(t, enabledCode, http.StatusInternalServerError, "enabled OTLP route must not 5xx on a valid export")
-}
-
 // An OTel SDK derives /v1/metrics and /v1/logs from the same endpoint as /v1/traces.
 // Those exports must fail visibly with a google.rpc.Status in the request's encoding,
-// never as a 200 SPA page, whatever the OTLP preview flag says.
+// never as a 200 SPA page.
 func TestOTLPUnsupportedSignalsAreRejected(t *testing.T) {
 	s := store.New(testutil.TestDB(t))
 	encodings := []struct {
@@ -83,27 +43,24 @@ func TestOTLPUnsupportedSignalsAreRejected(t *testing.T) {
 		{OTLPTracesJSONContentType, protojson.Unmarshal},
 	}
 
-	for _, enabled := range []bool{false, true} {
-		server := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
-		server.otlpIngestEnabled = enabled
-		router := newProjectRouter(server, s)
+	server := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
+	router := newProjectRouter(server, s)
 
-		for _, path := range []string{"/v1/metrics", "/v1/logs"} {
-			for _, encoding := range encodings {
-				t.Run(fmt.Sprintf("%s %s otlp_enabled=%t", path, encoding.contentType, enabled), func(t *testing.T) {
-					req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader([]byte("export")))
-					req.Header.Set("Content-Type", encoding.contentType)
-					rec := httptest.NewRecorder()
-					router.ServeHTTP(rec, req)
+	for _, path := range []string{"/v1/metrics", "/v1/logs"} {
+		for _, encoding := range encodings {
+			t.Run(path+" "+encoding.contentType, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader([]byte("export")))
+				req.Header.Set("Content-Type", encoding.contentType)
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
 
-					require.Equal(t, http.StatusNotImplemented, rec.Code, "body: %s", rec.Body.String())
-					assert.Equal(t, encoding.contentType, rec.Header().Get("Content-Type"))
-					var status spb.Status
-					require.NoError(t, encoding.unmarshal(rec.Body.Bytes(), &status))
-					assert.EqualValues(t, otlpCodeUnimplemented, status.GetCode())
-					assert.Contains(t, status.GetMessage(), OTLPTracesPath)
-				})
-			}
+				require.Equal(t, http.StatusNotImplemented, rec.Code, "body: %s", rec.Body.String())
+				assert.Equal(t, encoding.contentType, rec.Header().Get("Content-Type"))
+				var status spb.Status
+				require.NoError(t, encoding.unmarshal(rec.Body.Bytes(), &status))
+				assert.EqualValues(t, otlpCodeUnimplemented, status.GetCode())
+				assert.Contains(t, status.GetMessage(), OTLPTracesPath)
+			})
 		}
 	}
 }
