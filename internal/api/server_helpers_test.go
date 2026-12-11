@@ -99,16 +99,16 @@ func TestScopeFromRequest_ResolvedProjectBindsScope(t *testing.T) {
 	}
 }
 
-// A handler reached without middleware.ResolveProject has no project to read
-// for, so it answers 401 instead of reading across projects.
-func TestScopeFromRequest_MissingProjectIsUnauthorized(t *testing.T) {
+// Only a routing bug reaches a handler without middleware.ResolveProject. The
+// handler then answers 500 instead of reading across projects.
+func TestScopeFromRequest_MissingProjectIsInternalError(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	if _, ok := scopeFromRequest(rec, httptest.NewRequest(http.MethodGet, "/api/traces", nil)); ok {
 		t.Fatal("expected scope resolution to fail without a project")
 	}
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected status %d, got %d", http.StatusUnauthorized, rec.Code)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected status %d, got %d", http.StatusInternalServerError, rec.Code)
 	}
 }
 

@@ -135,12 +135,14 @@ func normalizeLimit(limitParam *int, defaultLimit, maxLimit int32) int32 {
 	return limit
 }
 
-// projectIDOrUnauthorized returns the project middleware.ResolveProject stored
-// for the request.
-func projectIDOrUnauthorized(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+// requestProjectID returns the project middleware.ResolveProject stored for the
+// request. The router runs ResolveProject before every handler that calls this,
+// so a missing project is a server bug and answers 500.
+func requestProjectID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	projectID, ok := middleware.GetProjectID(r.Context())
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "Missing project context")
+		slog.ErrorContext(r.Context(), "handler reached without a resolved project", "path", r.URL.Path)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Missing project context")
 		return uuid.Nil, false
 	}
 	return projectID, true
@@ -148,7 +150,7 @@ func projectIDOrUnauthorized(w http.ResponseWriter, r *http.Request) (uuid.UUID,
 
 // scopeFromRequest returns the read scope of the request's project.
 func scopeFromRequest(w http.ResponseWriter, r *http.Request) (store.Scope, bool) {
-	projectID, ok := projectIDOrUnauthorized(w, r)
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return store.Scope{}, false
 	}

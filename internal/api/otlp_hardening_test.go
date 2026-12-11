@@ -538,11 +538,14 @@ func TestOTLPTraces_MiddlewareErrorsKeepThePlatformShapeAndTheDocsSaySo(t *testi
 
 	export := rawExport(newRawTraceID(), nil, nil, 1, "root")
 
-	// No project ID in the context: the shared auth helper answers, not the handler.
+	// No bearer token while one is required: the shared auth middleware answers,
+	// not the handler.
 	req := httptest.NewRequest(http.MethodPost, OTLPTracesPath, bytes.NewReader(marshalExport(t, export)))
 	req.Header.Set("Content-Type", OTLPTracesContentType)
 	rec := httptest.NewRecorder()
-	server.OTLPTraces(rec, req)
+	middleware.BearerToken("otlp-token")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("the auth middleware must answer before the OTLP handler runs")
+	})).ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusUnauthorized, rec.Code, "body: %s", rec.Body.String())
 	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"),

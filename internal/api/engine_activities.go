@@ -59,7 +59,7 @@ func (s *Server) ClaimRemoteActivityTasks(
 	r *http.Request,
 	_ ClaimRemoteActivityTasksParams,
 ) {
-	projectID, ok := projectIDOrUnauthorized(w, r)
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
 	}
@@ -102,7 +102,7 @@ func (s *Server) HeartbeatRemoteActivityTask(
 	id openapi_types.UUID,
 	_ HeartbeatRemoteActivityTaskParams,
 ) {
-	projectID, ok := projectIDOrUnauthorized(w, r)
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
 	}
@@ -138,7 +138,7 @@ func (s *Server) CompleteRemoteActivityTask(
 	id openapi_types.UUID,
 	_ CompleteRemoteActivityTaskParams,
 ) {
-	projectID, ok := projectIDOrUnauthorized(w, r)
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
 	}
@@ -175,7 +175,7 @@ func (s *Server) FailRemoteActivityTask(
 	id openapi_types.UUID,
 	_ FailRemoteActivityTaskParams,
 ) {
-	projectID, ok := projectIDOrUnauthorized(w, r)
+	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
 	}
