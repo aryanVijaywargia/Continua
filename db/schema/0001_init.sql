@@ -21,7 +21,8 @@
 -- leading columns, or that no query uses. TestBaselineMatchesPostgres in
 -- internal/store/sqlite lists each difference. spans and span_events have no index on
 -- project_id alone: a new file has no sqlite_stat1, and the planner then read a trace
--- through that index. A project delete scans the two tables instead.
+-- through that index. A project delete scans the two tables instead. The two trace
+-- indexes that serve the trace-list order are SQLite's own (#450).
 --
 -- Pragmas: Migrate sets auto_vacuum=INCREMENTAL when it creates the file (#471). Each
 -- connection sets journal_mode=WAL, foreign_keys=ON, busy_timeout and synchronous
@@ -120,7 +121,17 @@ CREATE TABLE traces (
     UNIQUE (project_id, trace_id)
 ) STRICT;
 
-CREATE INDEX idx_traces_project_session ON traces (project_id, session_id);
+-- The trace lists order by COALESCE(start_time, server_received_at) and id, newest or
+-- oldest first. These two indexes hold that order, for a project and for a session, so
+-- a page reads its rows from an index instead of sorting every trace of the project or
+-- session. Without the order in the session index, a new file (no sqlite_stat1) read a
+-- session's traces through idx_traces_project_time, filtering every trace of the
+-- project. They replace the Postgres indexes on (project_id, session_id), start_time
+-- and server_received_at.
+CREATE INDEX idx_traces_project_session
+    ON traces (project_id, session_id, COALESCE(start_time, server_received_at) DESC, id DESC);
+CREATE INDEX idx_traces_project_time
+    ON traces (project_id, COALESCE(start_time, server_received_at) DESC, id DESC);
 CREATE INDEX idx_traces_status ON traces (project_id, status);
 
 CREATE UNIQUE INDEX idx_traces_engine_run_id_unique ON traces (engine_run_id)

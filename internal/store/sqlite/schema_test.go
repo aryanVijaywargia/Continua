@@ -58,12 +58,21 @@ var pgOnly = map[string]string{
 	"index spans (start_time)":                           "no query reads spans by time across traces",
 	"index traces (project_id, start_time DESC)":         "the trace lists order by COALESCE(start_time, server_received_at)",
 	"index traces (project_id, server_received_at DESC)": "the trace lists order by COALESCE(start_time, server_received_at)",
+	"index traces (project_id, session_id)":              "idx_traces_project_session adds the trace-list order to it (#450)",
 	"index span_events (event_ts)":                       "no query reads events by time across traces",
 
 	// A new file has no sqlite_stat1, so the planner read a trace through these
 	// (TestBaselineReadsATraceByTraceID).
 	"index spans (project_id)":       "only the project-delete cascade needs it, and the planner picks it over the trace index",
 	"index span_events (project_id)": "only the project-delete cascade needs it, and the planner picks it over the trace index",
+}
+
+// sqliteOnly lists the indexes of the baseline that Postgres does not have, with the
+// reason. pragma_index_xinfo names no column for an expression, so sqliteSchema writes
+// "expression" in its place.
+var sqliteOnly = map[string]string{
+	"index traces (project_id, expression DESC, id DESC)":             "the order of the trace lists of a project (#450)",
+	"index traces (project_id, session_id, expression DESC, id DESC)": "the order of the trace lists of a session (#450)",
 }
 
 // TestBaselineMatchesPostgres compares the columns, indexes and foreign keys of the
@@ -77,7 +86,13 @@ func TestBaselineMatchesPostgres(t *testing.T) {
 		assert.Truef(t, ok, "pgOnly lists %q (%s), which the Postgres schema does not have", key, reason)
 		delete(want, key)
 	}
-	assert.Equal(t, want, sqliteSchema(t, newBaseline(t)))
+	got := sqliteSchema(t, newBaseline(t))
+	for key, reason := range sqliteOnly {
+		_, ok := got[key]
+		assert.Truef(t, ok, "sqliteOnly lists %q (%s), which the baseline does not have", key, reason)
+		delete(got, key)
+	}
+	assert.Equal(t, want, got)
 }
 
 // postgresSchema describes the platform tables of pool in the baseline's types.
@@ -166,7 +181,7 @@ func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 
 	rows, err = db.Query(`
 		SELECT m.name, il."unique", il.partial,
-		       (SELECT group_concat(x.name || iif(x."desc", ' DESC', ''), ', ' ORDER BY x.seqno)
+		       (SELECT group_concat(COALESCE(x.name, 'expression') || iif(x."desc", ' DESC', ''), ', ' ORDER BY x.seqno)
 		        FROM pragma_index_xinfo(il.name) AS x WHERE x.key)
 		FROM sqlite_schema AS m, pragma_index_list(m.name) AS il
 		WHERE m.type = 'table' AND m.name != 'schema_versions' AND il.origin != 'pk'`)
@@ -330,6 +345,38 @@ func TestBaselineReadsATraceByTraceID(t *testing.T) {
 		var plan string
 		require.NoError(t, db.QueryRow("EXPLAIN QUERY PLAN "+tt.query, "t", "p").Scan(&id, &parent, &notUsed, &plan))
 		assert.Equal(t, tt.plan, plan)
+	}
+}
+
+// TestBaselineListsTracesInIndexOrder checks the plan of the trace lists in
+// db/platform/queries/sqlite/traces.sql on a new file: each reads its page from an index
+// in list order, with no sort.
+func TestBaselineListsTracesInIndexOrder(t *testing.T) {
+	t.Parallel()
+	db := newBaseline(t)
+	tests := []struct{ where, read string }{
+		{"t.project_id = ?1", "SEARCH t USING INDEX idx_traces_project_time (project_id=?)"},
+		{"t.session_id = ?2 AND t.project_id = ?1", "SEARCH t USING INDEX idx_traces_project_session (project_id=? AND session_id=?)"},
+	}
+	for _, tt := range tests {
+		for _, direction := range []string{"DESC", "ASC"} {
+			query := "SELECT t.*, s.external_id FROM traces t\n" +
+				"LEFT JOIN sessions s ON s.id = t.session_id AND s.project_id = t.project_id\n" +
+				"WHERE " + tt.where + "\n" +
+				fmt.Sprintf("ORDER BY COALESCE(t.start_time, t.server_received_at) %[1]s, t.id %[1]s LIMIT 50", direction)
+			rows, err := db.Query("EXPLAIN QUERY PLAN "+query, "p", "s")
+			require.NoError(t, err)
+			var plan []string
+			for rows.Next() {
+				var id, parent, notUsed int
+				var detail string
+				require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
+				plan = append(plan, detail)
+			}
+			require.NoError(t, rows.Err())
+			require.NoError(t, rows.Close())
+			assert.Equal(t, []string{tt.read, "SEARCH s USING INDEX sqlite_autoindex_sessions_1 (id=?) LEFT-JOIN"}, plan, query)
+		}
 	}
 }
 
