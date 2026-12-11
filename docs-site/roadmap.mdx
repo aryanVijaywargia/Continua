@@ -24,7 +24,7 @@ shape. Everything in the rest of this docs site assumes they exist.
 | **Debugger UI** | Traces list, trace detail (waterfall, span tree, timeline, payload inspector), sessions list / detail / compare, settings, command palette, theming |
 | **Engine schema + control + console** | Postgres engine schema with reversible migrations, `/v1/engine/*` control endpoints (preview-gated), and the runs console UI. The execution runtime is **preview**, see below |
 | **Background jobs** | River workers for async ingest and payload cleanup |
-| **Self-hosting** | Single Go binary + Postgres, env-only config, embedded SPA, `continua migrate` + `continua-engine migrate` |
+| **Self-hosting** | Single Go binary + Postgres, env-only config, embedded SPA, platform migrations applied at start, engine schema created on first use |
 
 ## Preview: works, but not production-hardened
 

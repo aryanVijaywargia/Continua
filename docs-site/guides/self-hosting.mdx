@@ -121,10 +121,42 @@ OTLP/HTTP trace ingestion ships behind its own preview flag. While it is off,
 
 ## Migrations
 
-Apply migrations on the same binary you ship:
+`continua` (or `continua serve`) applies the pending platform migrations before it
+listens. A migration that fails stops the start with an error and a non-zero exit code.
+Servers that start together on one database take a Postgres advisory lock, so each
+migration runs once. A restart on a current database applies nothing.
 
-```bash
-DATABASE_URL=... continua migrate up
+The engine schema is not created at start. The server creates it on the first
+`/v1/engine/*` request, or at start when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
+`continua-engine migrate up` still applies it, for a worker that starts before the server
+gets an engine request.
+
+A server waits at most 15 seconds for the migration lock. After that, the start stops with
+`another process holds the migration lock`. Let the other process finish, then start again.
+
+### Recover a dirty migration version
+
+A migration that fails part of the way through marks its version dirty. Each later start
+stops with `Dirty database version N. Fix and force version.` Continua cannot know which
+changes of migration `N` the database has, so you fix it by hand:
+
+1. Read migration `N` in `db/platform/migrations/postgres/`. Find which of its changes are
+   in the database.
+2. Apply the missing changes, or undo the applied ones.
+3. Record the version that the schema now matches: `N` if migration `N` is complete, or
+   the version before `N` if you undid it.
+
+   ```bash
+   continua migrate force <version>
+   ```
+
+4. Start the server. It applies the migrations after that version.
+
+A dirty engine version (`apply engine migrations: Dirty database version N`) has the same
+fix. Its migrations are in `engine/db/migrations/postgres/`, and step 3 is this SQL:
+
+```sql
+UPDATE engine_schema_migrations SET version = <version>, dirty = false;
 ```
 
 Migrations are immutable once committed. Create new ones with:
@@ -197,7 +229,6 @@ docker compose -f deploy/docker-compose/docker-compose.yml --profile seed run --
 
 ```bash
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-make migrate
 make dev-server
 ```
 

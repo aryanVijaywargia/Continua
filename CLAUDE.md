@@ -39,7 +39,7 @@ Use the checked-in code, contracts, and migrations as the authoritative current-
 ## What Exists Today
 
 ### Active platform areas
-- `cmd/continua`: Cobra commands for `serve`, `migrate`, `version`
+- `cmd/continua`: Cobra commands for `serve` (the default; applies platform migrations at start, engine schema on the first `/v1/engine/*` request), hidden `migrate`, `version`
 - `internal/api`: auth middleware, handlers, mappers, timeline pagination
 - `internal/ingest`: sync/async ingest orchestration and shared write path
 - `internal/jobs`: River workers

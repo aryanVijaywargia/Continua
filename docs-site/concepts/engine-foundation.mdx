@@ -124,7 +124,8 @@ that run: its code saw the request and chose to continue as new.
 
 A separate binary `continua-engine` with `version`, `migrate up` / `migrate down`, and the
 runtime commands `serve`, `start`, `signal`, `cancel`, and `inspect`. Migrations are
-independent from platform migrations. `serve` runs only the built-in dark-launch demo
+independent from platform migrations. The platform server applies them on the first
+`/v1/engine/*` request. `serve` runs only the built-in dark-launch demo
 definitions, and `start` starts only those definitions on a fixed demo project. `signal`,
 `cancel`, and `inspect` work on any instance in the project that `ENGINE_PROJECT_ID` names,
 or in the demo project when it is not set. Your own workflows run in a worker program; see

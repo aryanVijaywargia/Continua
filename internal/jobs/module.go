@@ -74,12 +74,12 @@ func NewClient(
 		),
 	}
 
-	if retentionEnabled(cfg) {
+	if cfg != nil && cfg.Engine.RetentionEnabled() {
 		retentionWorker := NewRetentionWorker(
 			s,
 			sharedControl,
-			projectionRetention(cfg),
-			historyRetention(cfg),
+			cfg.Engine.ProjectionRetentionAfter,
+			cfg.Engine.HistoryRetentionAfter,
 		)
 		river.AddWorker(workers, retentionWorker)
 		periodicJobs = append(periodicJobs, river.NewPeriodicJob(
@@ -137,22 +137,4 @@ func failedPayloadRetention(cfg *config.Config) time.Duration {
 		return 7 * 24 * time.Hour
 	}
 	return cfg.Ingest.FailedPayloadRetention
-}
-
-func retentionEnabled(cfg *config.Config) bool {
-	return projectionRetention(cfg) > 0 || historyRetention(cfg) > 0
-}
-
-func projectionRetention(cfg *config.Config) time.Duration {
-	if cfg == nil {
-		return 0
-	}
-	return cfg.Engine.ProjectionRetentionAfter
-}
-
-func historyRetention(cfg *config.Config) time.Duration {
-	if cfg == nil {
-		return 0
-	}
-	return cfg.Engine.HistoryRetentionAfter
 }

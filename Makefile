@@ -202,7 +202,7 @@ reset-demo: ## Reset Docker demo data and reseed sample traces
 # Database Migrations
 # ============================================================================
 
-migrate: ## Run database migrations
+migrate: ## Apply platform migrations (serve also applies them at start)
 	@echo "==> Running migrations..."
 	go run ./cmd/continua migrate up
 
