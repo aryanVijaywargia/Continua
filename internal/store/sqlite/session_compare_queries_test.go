@@ -81,17 +81,18 @@ func TestCompareSpansAndEvents(t *testing.T) {
 	sequenced := writeSpan(a.ID, "sequenced", "sequenced", t0+1, testutil.Ptr(int64(1)))
 	writeSpan(notListed.ID, "s", "n", t0, nil)
 
-	writeEvent := func(traceID uuid.UUID, spanID, eventType string, eventTs int64) uuid.UUID {
+	writeEvent := func(traceID uuid.UUID, spanID, eventType string, eventTs int64, sequence *int64) uuid.UUID {
 		params := eventParams(projectID, traceID, spanID, eventType, t0)
-		params.EventTs = &eventTs
+		params.EventTs, params.Sequence = &eventTs, sequence
 		insertEvent(t, q, params)
 		return params.ID
 	}
-	effect := writeEvent(a.ID, "missing", "effect", t0+2)
-	decision := writeEvent(a.ID, "tie-1", "decision", t0+1)
-	tiedWait := writeEvent(b.ID, "tie-2", "wait", t0+2)
-	writeEvent(a.ID, "tie-1", "log", t0)
-	writeEvent(notListed.ID, "s", "wait", t0)
+	effect := writeEvent(a.ID, "missing", "effect", t0+2, nil)
+	decision := writeEvent(a.ID, "tie-1", "decision", t0+1, nil)
+	tiedWait := writeEvent(b.ID, "tie-2", "wait", t0+2, nil)
+	sequencedWait := writeEvent(b.ID, "tie-2", "wait", t0+2, testutil.Ptr(int64(1)))
+	writeEvent(a.ID, "tie-1", "log", t0, nil)
+	writeEvent(notListed.ID, "s", "wait", t0, nil)
 
 	spanCounts, err := q.GetCompareSpanCounts(ctx, traceIDs)
 	require.NoError(t, err)
@@ -99,7 +100,7 @@ func TestCompareSpansAndEvents(t *testing.T) {
 	semanticCounts, err := q.GetCompareSemanticCounts(ctx, traceIDs)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []platformsqlite.GetCompareSemanticCountsRow{
-		{TraceID: a.ID, SemanticCount: 2}, {TraceID: b.ID, SemanticCount: 1},
+		{TraceID: a.ID, SemanticCount: 2}, {TraceID: b.ID, SemanticCount: 2},
 	}, semanticCounts)
 
 	spans, err := q.ListCompareSpans(ctx, traceIDs)
@@ -110,7 +111,8 @@ func TestCompareSpansAndEvents(t *testing.T) {
 	}
 	assert.Equal(t, []uuid.UUID{sequenced, tieFirst, tieSecond, late}, spanIDs)
 
-	// effect and tiedWait tie on the event time and on a NULL sequence: id decides.
+	// At t0+2, sequence 1 comes before NULL. effect and tiedWait tie on the event time
+	// and on a NULL sequence: id decides.
 	events, err := q.ListCompareSemanticEvents(ctx, traceIDs)
 	require.NoError(t, err)
 	type listed struct {
@@ -121,7 +123,9 @@ func TestCompareSpansAndEvents(t *testing.T) {
 	for i := range events {
 		got[i] = listed{events[i].ID, events[i].SpanName}
 	}
-	assert.Equal(t, []listed{{decision, testutil.Ptr("step")}, {effect, nil}, {tiedWait, testutil.Ptr("tie")}}, got)
+	assert.Equal(t, []listed{
+		{decision, testutil.Ptr("step")}, {sequencedWait, testutil.Ptr("tie")}, {effect, nil}, {tiedWait, testutil.Ptr("tie")},
+	}, got)
 
 	// No trace id reads no row.
 	spanCounts, err = q.GetCompareSpanCounts(ctx, nil)
