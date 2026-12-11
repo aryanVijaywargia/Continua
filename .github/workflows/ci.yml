@@ -241,6 +241,14 @@ jobs:
       - name: Build web UI and server
         run: make build
 
+      - name: Check the build left the tree clean
+        run: |
+          if [[ -n $(git status --porcelain) ]]; then
+            echo "❌ The build changed or created files that git does not ignore:"
+            git status --porcelain
+            exit 1
+          fi
+
       - name: Build engine
         run: |
           cd engine
