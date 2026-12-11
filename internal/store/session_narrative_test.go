@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,7 +45,7 @@ func TestBuildSessionNarrative_SummaryAggregatesAcrossMultipleTraces(t *testing.
 	assert.Equal(t, int64(2), narrative.Summary.FailedTraceCount)
 	assert.Equal(t, int64(200), narrative.Summary.TotalTokensIn)
 	assert.Equal(t, int64(95), narrative.Summary.TotalTokensOut)
-	assert.InDelta(t, 0.24, numericToFloat64(t, narrative.Summary.TotalCostUsd), 0.0001)
+	assert.InDelta(t, 0.24, requireCost(t, narrative.Summary.TotalCostUsd), 0.0001)
 	require.NotNil(t, narrative.Summary.StartedAt)
 	assert.True(t, narrative.Summary.StartedAt.Equal(base))
 	require.NotNil(t, narrative.Summary.LastActivityAt)
@@ -70,9 +69,9 @@ func TestBuildSessionNarrative_SummaryCostCanPassOneMillionDollars(t *testing.T)
 	narrative, err := s.BuildSessionNarrative(ctx, projectID, session.ID, 100)
 	require.NoError(t, err)
 
-	assert.InDelta(t, 1_200_000.75, numericToFloat64(t, narrative.Summary.TotalCostUsd), 0.0001)
+	assert.InDelta(t, 1_200_000.75, requireCost(t, narrative.Summary.TotalCostUsd), 0.0001)
 	require.Len(t, narrative.Traces, 2)
-	assert.InDelta(t, 1_200_000.5, numericToFloat64(t, narrative.Traces[0].TotalCostUsd), 0.0001)
+	assert.InDelta(t, 1_200_000.5, requireCost(t, narrative.Traces[0].TotalCostUsd), 0.0001)
 }
 
 func TestBuildSessionNarrative_UnknownStatusCountsAsRunning(t *testing.T) {
@@ -491,12 +490,10 @@ func narrativeJSON(t *testing.T, value map[string]any) []byte {
 	return encoded
 }
 
-func numericToFloat64(t *testing.T, value interface{ Float64Value() (pgtype.Float8, error) }) float64 {
+func requireCost(t *testing.T, value *float64) float64 {
 	t.Helper()
-	floatValue, err := value.Float64Value()
-	require.NoError(t, err)
-	require.True(t, floatValue.Valid)
-	return floatValue.Float64
+	require.NotNil(t, value)
+	return *value
 }
 
 func timePtr(ts time.Time) *time.Time {

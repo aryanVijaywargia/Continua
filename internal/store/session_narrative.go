@@ -33,7 +33,7 @@ type SessionNarrativeSummary struct {
 	FailedTraceCount    int64
 	TotalTokensIn       int64
 	TotalTokensOut      int64
-	TotalCostUsd        pgtype.Numeric
+	TotalCostUsd        *float64
 	StartedAt           *time.Time
 	LastActivityAt      *time.Time
 	ExplicitLinkCount   int64
@@ -52,7 +52,7 @@ type SessionNarrativeTrace struct {
 	EndedAt          *time.Time
 	DurationMs       *int64
 	ErrorCount       int32
-	TotalCostUsd     pgtype.Numeric
+	TotalCostUsd     *float64
 	TotalTokensIn    int64
 	TotalTokensOut   int64
 	LatestActivityAt time.Time
@@ -174,7 +174,7 @@ func sessionNarrativeSummaryFromRow(row *platform.GetSessionNarrativeSummaryRow)
 		FailedTraceCount:    row.FailedTraceCount,
 		TotalTokensIn:       totalTokensIn,
 		TotalTokensOut:      totalTokensOut,
-		TotalCostUsd:        row.TotalCostUsd,
+		TotalCostUsd:        numericPtr(row.TotalCostUsd),
 		StartedAt:           nullableNarrativeTimeFromAny(row.StartedAt),
 		LastActivityAt:      nullableNarrativeTimeFromAny(row.LastActivityAt),
 	}, nil
@@ -189,7 +189,7 @@ func sessionNarrativeTraceFromRow(row *platform.ListSessionNarrativeTracesRow) S
 		UserID:           row.UserID,
 		StartedAt:        row.StartedAt,
 		ErrorCount:       derefInt32(row.ErrorCount),
-		TotalCostUsd:     row.TotalCostUsd,
+		TotalCostUsd:     numericPtr(row.TotalCostUsd),
 		TotalTokensIn:    row.TotalTokensIn,
 		TotalTokensOut:   row.TotalTokensOut,
 		LatestActivityAt: row.LatestActivityAt,

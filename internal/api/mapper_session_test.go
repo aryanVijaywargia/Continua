@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	publicprojection "github.com/continua-ai/continua/engine/pkg/projection"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
@@ -19,7 +18,7 @@ func TestSessionToAPI_IncludesExternalID(t *testing.T) {
 	name := "checkout session"
 	userID := "user-123"
 
-	session := platform.Session{
+	session := store.Session{
 		ID:         uuid.New(),
 		ProjectID:  uuid.New(),
 		ExternalID: "checkout-flow-42",
@@ -43,7 +42,7 @@ func TestSessionToAPI_IncludesExternalID(t *testing.T) {
 }
 
 func TestSessionWithCountToAPI_IncludesTraceCountAndExternalID(t *testing.T) {
-	session := platform.Session{
+	session := store.Session{
 		ID:         uuid.New(),
 		ProjectID:  uuid.New(),
 		ExternalID: "checkout-flow-42",
@@ -78,4 +77,17 @@ func TestCompareTraceHeaderToAPI_MapsEngineMetadata(t *testing.T) {
 	assert.Equal(t, "checkout", apiHeader.Engine.DefinitionName)
 	assert.Equal(t, "v1", apiHeader.Engine.DefinitionVersion)
 	assert.Equal(t, CatchingUp, apiHeader.Engine.ProjectionState)
+}
+
+// A narrative without a stored cost reports 0, as it did when the store returned NUMERIC.
+func TestSessionNarrativeToAPI_MapsCosts(t *testing.T) {
+	summary := store.SessionNarrativeSummary{TotalCostUsd: testutil.Ptr(1.5)}
+	assert.InDelta(t, 1.5, sessionNarrativeSummaryToAPI(&summary).TotalCostUsd, 0)
+	summary.TotalCostUsd = nil
+	assert.Zero(t, sessionNarrativeSummaryToAPI(&summary).TotalCostUsd)
+
+	trace := store.SessionNarrativeTrace{TotalCostUsd: testutil.Ptr(0.25)}
+	assert.Equal(t, testutil.Ptr(float32(0.25)), sessionNarrativeTraceToAPI(&trace).TotalCostUsd)
+	trace.TotalCostUsd = nil
+	assert.Equal(t, testutil.Ptr(float32(0)), sessionNarrativeTraceToAPI(&trace).TotalCostUsd)
 }

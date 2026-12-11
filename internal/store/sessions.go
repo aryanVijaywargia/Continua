@@ -13,48 +13,39 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/platform"
 )
 
-// SessionWithCount is a session with its trace count.
-type SessionWithCount struct {
-	platform.Session
-	TraceCount int64
-}
-
+// sessionWithCountRow is a session read row with its trace count. The row types have
+// identical fields, so the generic function converts each to the first.
 type sessionWithCountRow interface {
 	platform.GetSessionWithTraceCountRow | platform.ListSessionsWithTraceCountRow
 }
 
-func mapSessionWithCountRow[T sessionWithCountRow](row T) SessionWithCount {
-	switch row := any(row).(type) {
-	case platform.GetSessionWithTraceCountRow:
-		return SessionWithCount{
-			Session: platform.Session{
-				ID:         row.ID,
-				ProjectID:  row.ProjectID,
-				Name:       row.Name,
-				UserID:     row.UserID,
-				Metadata:   row.Metadata,
-				CreatedAt:  row.CreatedAt,
-				UpdatedAt:  row.UpdatedAt,
-				ExternalID: row.ExternalID,
-			},
-			TraceCount: row.TraceCount,
-		}
-	case platform.ListSessionsWithTraceCountRow:
-		return SessionWithCount{
-			Session: platform.Session{
-				ID:         row.ID,
-				ProjectID:  row.ProjectID,
-				Name:       row.Name,
-				UserID:     row.UserID,
-				Metadata:   row.Metadata,
-				CreatedAt:  row.CreatedAt,
-				UpdatedAt:  row.UpdatedAt,
-				ExternalID: row.ExternalID,
-			},
-			TraceCount: row.TraceCount,
-		}
-	default:
-		return SessionWithCount{}
+func sessionWithCountFromRow[R sessionWithCountRow](r R) SessionWithCount {
+	row := platform.GetSessionWithTraceCountRow(r)
+	return SessionWithCount{
+		Session: sessionFromRow(&platform.Session{
+			ID:         row.ID,
+			ProjectID:  row.ProjectID,
+			Name:       row.Name,
+			UserID:     row.UserID,
+			Metadata:   row.Metadata,
+			CreatedAt:  row.CreatedAt,
+			UpdatedAt:  row.UpdatedAt,
+			ExternalID: row.ExternalID,
+		}),
+		TraceCount: row.TraceCount,
+	}
+}
+
+func sessionFromRow(row *platform.Session) Session {
+	return Session{
+		ID:         row.ID,
+		ProjectID:  row.ProjectID,
+		ExternalID: row.ExternalID,
+		Name:       row.Name,
+		UserID:     row.UserID,
+		Metadata:   row.Metadata,
+		CreatedAt:  row.CreatedAt,
+		UpdatedAt:  row.UpdatedAt,
 	}
 }
 
@@ -70,7 +61,7 @@ func (s *Store) GetSessionWithTraceCount(ctx context.Context, scope Scope, id uu
 	if err != nil {
 		return SessionWithCount{}, err
 	}
-	return mapSessionWithCountRow(row), nil
+	return sessionWithCountFromRow(row), nil
 }
 
 // ListSessionsWithTraceCount returns paginated sessions with trace counts within the supplied scope.
@@ -86,7 +77,7 @@ func (s *Store) ListSessionsWithTraceCount(ctx context.Context, scope Scope, lim
 
 	result := make([]SessionWithCount, len(rows))
 	for i := range rows {
-		result[i] = mapSessionWithCountRow(rows[i])
+		result[i] = sessionWithCountFromRow(rows[i])
 	}
 	return result, nil
 }
@@ -116,7 +107,7 @@ func (t *Tx) UpsertSessionContext(
 	projectID uuid.UUID,
 	externalID string,
 	params SessionContextParams,
-) (platform.Session, error) {
+) (Session, error) {
 	metadata := maps.Clone(params.Metadata)
 	if metadata == nil {
 		metadata = map[string]any{}
@@ -126,32 +117,48 @@ func (t *Tx) UpsertSessionContext(
 	}
 	encoded, err := json.Marshal(metadata)
 	if err != nil {
-		return platform.Session{}, fmt.Errorf("encode session metadata: %w", err)
+		return Session{}, fmt.Errorf("encode session metadata: %w", err)
 	}
 
-	return t.q.UpsertSessionContext(ctx, platform.UpsertSessionContextParams{
+	return sessionOrErr(t.q.UpsertSessionContext(ctx, platform.UpsertSessionContextParams{
 		ProjectID:  projectID,
 		ExternalID: externalID,
 		Name:       params.Name,
 		UserID:     params.UserID,
 		Metadata:   encoded,
-	})
+	}))
 }
 
-// GetOrCreateSessionByExternalIDTx upserts a session within a transaction.
-func (t *Tx) GetOrCreateSessionByExternalID(ctx context.Context, projectID uuid.UUID, externalID string) (platform.Session, error) {
-	return t.q.GetOrCreateSessionByExternalID(ctx, platform.GetOrCreateSessionByExternalIDParams{
+// GetOrCreateSessionByExternalID returns the session with externalID in the project,
+// and creates it when there is none, within a transaction.
+func (t *Tx) GetOrCreateSessionByExternalID(ctx context.Context, projectID uuid.UUID, externalID string) (Session, error) {
+	return sessionOrErr(t.q.GetOrCreateSessionByExternalID(ctx, platform.GetOrCreateSessionByExternalIDParams{
 		ProjectID:  projectID,
 		ExternalID: externalID,
-	})
+	}))
 }
 
 // GetSession returns a session by its internal id within a transaction.
-func (t *Tx) GetSession(ctx context.Context, id uuid.UUID) (platform.Session, error) {
-	return t.q.GetSession(ctx, id)
+func (t *Tx) GetSession(ctx context.Context, id uuid.UUID) (Session, error) {
+	return sessionOrErr(t.q.GetSession(ctx, id))
 }
 
-// UpdateSession updates session mutable fields within a transaction.
-func (t *Tx) UpdateSession(ctx context.Context, params platform.UpdateSessionParams) (platform.Session, error) {
-	return t.q.UpdateSession(ctx, params)
+// UpdateSession sets the name and metadata of a session within a transaction.
+func (t *Tx) UpdateSession(ctx context.Context, params *UpdateSessionParams) (Session, error) {
+	return sessionOrErr(t.q.UpdateSession(ctx, platform.UpdateSessionParams{
+		ID:       params.ID,
+		Name:     params.Name,
+		Metadata: params.Metadata,
+	}))
+}
+
+// sessionOrErr converts a sessions row. It takes the row by value so that a sqlc call's
+// two results pass straight in.
+//
+//nolint:gocritic // hugeParam: see above.
+func sessionOrErr(row platform.Session, err error) (Session, error) {
+	if err != nil {
+		return Session{}, err
+	}
+	return sessionFromRow(&row), nil
 }

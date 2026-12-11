@@ -15,8 +15,8 @@ import (
 func TestRetryOnConflict(t *testing.T) {
 	t.Parallel()
 
-	deadlock := fmt.Errorf("failed to upsert trace a: %w", &pgconn.PgError{Code: sqlStateDeadlock})
-	serialization := &pgconn.PgError{Code: sqlStateSerializationFailure}
+	deadlock := fmt.Errorf("failed to upsert trace a: %w", &pgconn.PgError{Code: "40P01"})
+	serialization := &pgconn.PgError{Code: "40001"}
 	other := errors.New("connection reset")
 
 	tests := []struct {
@@ -44,7 +44,7 @@ func TestRetryOnConflict(t *testing.T) {
 				require.ErrorIs(t, err, ErrWriteConflict)
 				var pgErr *pgconn.PgError
 				require.ErrorAs(t, err, &pgErr, "the last database error stays in the chain")
-				assert.Equal(t, sqlStateSerializationFailure, pgErr.Code)
+				assert.Equal(t, "40001", pgErr.Code)
 			},
 		},
 		{
