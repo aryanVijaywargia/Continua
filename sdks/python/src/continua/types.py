@@ -401,6 +401,10 @@ class EngineRepairResponse(BaseModel):
 class EngineSignalRunRequest(BaseModel):
     signal_name: str
     payload: Any | None = Field(None, description="Signal payload (any valid JSON)")
+    request_key: str | None = Field(
+        None,
+        description="Optional idempotency key, unique per run. A retry with the same key returns accepted and does not deliver the signal a second time.",
+    )
 
 
 class EngineControlResponse(BaseModel):

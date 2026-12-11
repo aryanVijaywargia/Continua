@@ -760,8 +760,11 @@ type EngineRunSummary struct {
 // EngineSignalRunRequest defines model for EngineSignalRunRequest.
 type EngineSignalRunRequest struct {
 	// Payload Signal payload (any valid JSON)
-	Payload    interface{} `json:"payload,omitempty"`
-	SignalName string      `json:"signal_name"`
+	Payload interface{} `json:"payload,omitempty"`
+
+	// RequestKey Optional idempotency key, unique per run. A retry with the same key returns accepted and does not deliver the signal a second time.
+	RequestKey *string `json:"request_key,omitempty"`
+	SignalName string  `json:"signal_name"`
 }
 
 // EngineStartRunRequest defines model for EngineStartRunRequest.

@@ -104,6 +104,51 @@ func (q *Queries) CreateInboxItem(ctx context.Context, arg CreateInboxItemParams
 	return i, err
 }
 
+const createInboxItemUnlessDuplicate = `-- name: CreateInboxItemUnlessDuplicate :execrows
+INSERT INTO engine.inbox (
+    project_id,
+    instance_id,
+    run_id,
+    history_id,
+    kind,
+    payload,
+    available_at,
+    dedupe_key
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (project_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+`
+
+type CreateInboxItemUnlessDuplicateParams struct {
+	ProjectID   uuid.UUID   `json:"project_id"`
+	InstanceID  uuid.UUID   `json:"instance_id"`
+	RunID       pgtype.UUID `json:"run_id"`
+	HistoryID   *int64      `json:"history_id"`
+	Kind        string      `json:"kind"`
+	Payload     []byte      `json:"payload"`
+	AvailableAt time.Time   `json:"available_at"`
+	DedupeKey   *string     `json:"dedupe_key"`
+}
+
+// Returns 0 when a row with the same project and dedupe_key already exists. Unlike a
+// unique violation, the conflict does not abort the caller's transaction.
+func (q *Queries) CreateInboxItemUnlessDuplicate(ctx context.Context, arg CreateInboxItemUnlessDuplicateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createInboxItemUnlessDuplicate,
+		arg.ProjectID,
+		arg.InstanceID,
+		arg.RunID,
+		arg.HistoryID,
+		arg.Kind,
+		arg.Payload,
+		arg.AvailableAt,
+		arg.DedupeKey,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteInboxByRun = `-- name: DeleteInboxByRun :execrows
 DELETE FROM engine.inbox
 WHERE run_id = $1

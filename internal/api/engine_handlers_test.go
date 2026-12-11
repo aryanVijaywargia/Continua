@@ -461,6 +461,39 @@ func TestStartEngineRun_ProjectScopedDedupeDoesNotLeakAcrossProjects(t *testing.
 	assert.NotEqual(t, instanceA.ID, instanceB.ID)
 }
 
+func TestSignalEngineRun_RequestKeyDedupesRetry(t *testing.T) {
+	ctx, _, engineQueries, server, projectID := setupEngineHandlerTest(t)
+	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
+
+	start := decodeJSONBody[EngineStartRunResponse](t, invokeStartEngineRun(t, server, projectID, EngineStartRunRequest{
+		DefinitionName:    "checkout",
+		DefinitionVersion: "v1",
+		InstanceKey:       "instance-signal-dedupe",
+		RequestKey:        "req-signal-dedupe",
+	}))
+
+	firstKey := "approval-1"
+	secondKey := "approval-2"
+	for _, key := range []*string{&firstKey, &firstKey, &secondKey, nil, nil} {
+		rec := invokeSignalEngineRun(t, server, projectID, start.RunId, EngineSignalRunRequest{
+			SignalName: "approval",
+			RequestKey: key,
+		})
+		require.Equal(t, http.StatusOK, rec.Code)
+		resp := decodeJSONBody[EngineControlResponse](t, rec)
+		assert.True(t, resp.Accepted)
+		assert.Equal(t, start.RunId, resp.RunId)
+		assert.Equal(t, "instance-signal-dedupe", resp.InstanceKey)
+	}
+
+	signals, err := engineQueries.ListOpenInboxItemsByRunAndKind(ctx, enginedb.ListOpenInboxItemsByRunAndKindParams{
+		RunID: pgtype.UUID{Bytes: start.RunId, Valid: true},
+		Kind:  "signal",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 4, len(signals), "the retry with approval-1 must not add a second inbox row")
+}
+
 func TestEngineHandlers_ReadSignalCancelAndTraceSurfaces(t *testing.T) {
 	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
 	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))

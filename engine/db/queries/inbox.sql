@@ -12,6 +12,22 @@ INSERT INTO engine.inbox (
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
 
+-- name: CreateInboxItemUnlessDuplicate :execrows
+-- Returns 0 when a row with the same project and dedupe_key already exists. Unlike a
+-- unique violation, the conflict does not abort the caller's transaction.
+INSERT INTO engine.inbox (
+    project_id,
+    instance_id,
+    run_id,
+    history_id,
+    kind,
+    payload,
+    available_at,
+    dedupe_key
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (project_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING;
+
 -- name: ListPendingInboxByRun :many
 -- Only a timer waits for available_at. Signal and cancel rows take available_at from the
 -- writer's clock, which NOW() (the start of this transaction) can trail.

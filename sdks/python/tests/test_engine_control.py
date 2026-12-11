@@ -329,6 +329,32 @@ def test_control_methods_use_expected_paths(
         )
 
 
+def test_signal_sends_request_key():
+    with patch("continua.engine_control.httpx.Client") as mock_client_class:
+        mock_client = MagicMock()
+        mock_client.request.return_value = MagicMock(
+            status_code=200,
+            json=MagicMock(return_value=_control_response(True)),
+        )
+        mock_client_class.return_value = mock_client
+
+        from continua import EngineControlClient
+        from continua.types import EngineSignalRunRequest
+
+        client = EngineControlClient(endpoint="http://localhost:8080")
+        client.signal(
+            RUN_ID,
+            EngineSignalRunRequest(signal_name="approval", request_key="approval-1"),
+        )
+
+        mock_client.request.assert_called_once_with(
+            "POST",
+            f"/v1/engine/runs/{RUN_ID}/signal",
+            json={"signal_name": "approval", "request_key": "approval-1"},
+            params=None,
+        )
+
+
 def test_purge_sends_body():
     with patch("continua.engine_control.httpx.Client") as mock_client_class:
         mock_client = MagicMock()

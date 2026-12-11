@@ -1077,6 +1077,8 @@ export interface components {
             signal_name: string;
             /** @description Signal payload (any valid JSON) */
             payload?: unknown;
+            /** @description Optional idempotency key, unique per run. A retry with the same key returns accepted and does not deliver the signal a second time. */
+            request_key?: string;
         };
         EngineControlResponse: {
             /** Format: uuid */
