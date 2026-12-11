@@ -243,10 +243,6 @@ func TestBuildSessionNarrative_ExplicitLineageMetadata(t *testing.T) {
 	s := store.New(pool)
 	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	otherSession := createNarrativeSession(ctx, t, q, projectID, "session-out-of-set")
-	otherTrace := createNarrativeTrace(t, ctx, pool, q, projectID, otherSession.ID, "trace-out-of-set", "Other", "completed", time.Date(2026, 3, 20, 17, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 20, 17, 1, 0, 0, time.UTC)), nil, 0, 0, 0, 0)
-
 	testCases := []struct {
 		name                string
 		metadata            map[string]any
@@ -282,7 +278,7 @@ func TestBuildSessionNarrative_ExplicitLineageMetadata(t *testing.T) {
 			name: "out of session metadata ignored",
 			metadata: map[string]any{
 				"__continua_lineage": map[string]any{
-					"parent_trace_id": otherTrace.TraceID,
+					"parent_trace_id": "trace-out-of-set",
 				},
 			},
 			expectedType: store.SessionNarrativeLineageTypeUnlinked,
@@ -291,7 +287,12 @@ func TestBuildSessionNarrative_ExplicitLineageMetadata(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			session := createNarrativeSession(ctx, t, q, projectID, "session-explicit-"+uuid.NewString()[:8])
+			// Each case reuses the same trace ids, and a trace keeps its first session, so
+			// each case gets its own project.
+			projectID := testutil.CreateTestProject(t, ctx, q)
+			otherSession := createNarrativeSession(ctx, t, q, projectID, "session-out-of-set")
+			createNarrativeTrace(t, ctx, pool, q, projectID, otherSession.ID, "trace-out-of-set", "Other", "completed", time.Date(2026, 3, 20, 17, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 20, 17, 1, 0, 0, time.UTC)), nil, 0, 0, 0, 0)
+			session := createNarrativeSession(ctx, t, q, projectID, "session-explicit")
 			base := time.Date(2026, 3, 20, 18, 0, 0, 0, time.UTC)
 
 			createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-parent-explicit", "Parent", "completed", base, timePtr(base.Add(10*time.Minute)), nil, 0, 0, 0, 0)

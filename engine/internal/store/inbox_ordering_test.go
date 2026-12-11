@@ -23,6 +23,37 @@ func TestListPendingInboxByRunFIFOOnAvailableAtTie(t *testing.T) {
 	assertInboxPayloadIdxSequence(t, "ListPendingInboxByRun", items)
 }
 
+// Signal and cancel rows get available_at from the writer's clock, which can be ahead of
+// the database clock that NOW() reads. Only a timer may wait for its available_at (#504).
+func TestListPendingInboxByRunIgnoresAvailableAtForSignalAndCancel(t *testing.T) {
+	ts := newTestStore(t)
+	run := createInboxOrderingRun(t, ts, "writer-clock-ahead")
+	ahead := time.Now().Add(time.Hour)
+	for _, kind := range []string{"signal", "cancel", "timer"} {
+		if _, err := ts.store.CreateInboxItem(ts.ctx, enginedb.CreateInboxItemParams{
+			ProjectID:   run.ProjectID,
+			InstanceID:  run.InstanceID,
+			RunID:       enginetest.NullableUUID(run.ID),
+			Kind:        kind,
+			AvailableAt: ahead,
+		}); err != nil {
+			t.Fatalf("CreateInboxItem(%s) error = %v", kind, err)
+		}
+	}
+
+	items, err := ts.store.ListPendingInboxByRun(ts.ctx, run.ID)
+	if err != nil {
+		t.Fatalf("ListPendingInboxByRun() error = %v", err)
+	}
+	kinds := make([]string, 0, len(items))
+	for i := range items {
+		kinds = append(kinds, items[i].Kind)
+	}
+	if len(kinds) != 2 || kinds[0] != "signal" || kinds[1] != "cancel" {
+		t.Fatalf("ListPendingInboxByRun() kinds = %v, want [signal cancel]", kinds)
+	}
+}
+
 func TestListOpenInboxItemsByRunAndKindFIFOOnAvailableAtTie(t *testing.T) {
 	ts := newTestStore(t)
 	run := createInboxOrderingRun(t, ts, "list-open-kind")

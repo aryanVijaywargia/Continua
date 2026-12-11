@@ -344,17 +344,26 @@ SET status = 'completed',
 WHERE id = $1
   AND status = 'claimed'
   AND claimed_by = $2
+  AND attempt_count = $4
 RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
 type CompleteActivityTaskParams struct {
-	ID        uuid.UUID `json:"id"`
-	ClaimedBy *string   `json:"claimed_by"`
-	Output    []byte    `json:"output"`
+	ID           uuid.UUID `json:"id"`
+	ClaimedBy    *string   `json:"claimed_by"`
+	Output       []byte    `json:"output"`
+	AttemptCount int32     `json:"attempt_count"`
 }
 
+// A local claim is its worker id plus its attempt: one runtime claims every task
+// under one worker id, so the attempt tells an expired claim from a later one.
 func (q *Queries) CompleteActivityTask(ctx context.Context, arg CompleteActivityTaskParams) (EngineActivityTask, error) {
-	row := q.db.QueryRow(ctx, completeActivityTask, arg.ID, arg.ClaimedBy, arg.Output)
+	row := q.db.QueryRow(ctx, completeActivityTask,
+		arg.ID,
+		arg.ClaimedBy,
+		arg.Output,
+		arg.AttemptCount,
+	)
 	var i EngineActivityTask
 	err := row.Scan(
 		&i.ID,
@@ -585,6 +594,7 @@ SET status = 'failed',
 WHERE id = $1
   AND status = 'claimed'
   AND claimed_by = $2
+  AND attempt_count = $5
 RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
@@ -593,6 +603,7 @@ type FailActivityTaskParams struct {
 	ClaimedBy        *string   `json:"claimed_by"`
 	LastErrorCode    *string   `json:"last_error_code"`
 	LastErrorMessage *string   `json:"last_error_message"`
+	AttemptCount     int32     `json:"attempt_count"`
 }
 
 func (q *Queries) FailActivityTask(ctx context.Context, arg FailActivityTaskParams) (EngineActivityTask, error) {
@@ -601,6 +612,7 @@ func (q *Queries) FailActivityTask(ctx context.Context, arg FailActivityTaskPara
 		arg.ClaimedBy,
 		arg.LastErrorCode,
 		arg.LastErrorMessage,
+		arg.AttemptCount,
 	)
 	var i EngineActivityTask
 	err := row.Scan(
@@ -908,6 +920,7 @@ WHERE id = $1
   AND execution_target = 'local'
   AND status = 'claimed'
   AND claimed_by = $2
+  AND attempt_count = $3
   AND lease_duration_ms IS NOT NULL
   AND lease_duration_ms > 0
   AND lease_expires_at IS NOT NULL
@@ -916,12 +929,13 @@ RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activit
 `
 
 type HeartbeatLocalActivityTaskParams struct {
-	ID        uuid.UUID `json:"id"`
-	ClaimedBy *string   `json:"claimed_by"`
+	ID           uuid.UUID `json:"id"`
+	ClaimedBy    *string   `json:"claimed_by"`
+	AttemptCount int32     `json:"attempt_count"`
 }
 
 func (q *Queries) HeartbeatLocalActivityTask(ctx context.Context, arg HeartbeatLocalActivityTaskParams) (EngineActivityTask, error) {
-	row := q.db.QueryRow(ctx, heartbeatLocalActivityTask, arg.ID, arg.ClaimedBy)
+	row := q.db.QueryRow(ctx, heartbeatLocalActivityTask, arg.ID, arg.ClaimedBy, arg.AttemptCount)
 	var i EngineActivityTask
 	err := row.Scan(
 		&i.ID,
@@ -1309,6 +1323,7 @@ SET status = 'queued',
 WHERE id = $2
   AND status = 'claimed'
   AND claimed_by = $3
+  AND attempt_count = $4
 RETURNING id, project_id, instance_id, run_id, history_id, activity_key, activity_type, input, output, status, available_at, attempt_count, claimed_by, claimed_at, lease_expires_at, last_error_code, last_error_message, completed_at, created_at, updated_at, max_attempts, initial_backoff_ms, max_backoff_ms, backoff_multiplier, execution_target, lease_duration_ms, start_to_close_timeout_ms
 `
 
@@ -1316,10 +1331,16 @@ type RetryActivityTaskParams struct {
 	RetryDelayMs int64     `json:"retry_delay_ms"`
 	ID           uuid.UUID `json:"id"`
 	ClaimedBy    *string   `json:"claimed_by"`
+	AttemptCount int32     `json:"attempt_count"`
 }
 
 func (q *Queries) RetryActivityTask(ctx context.Context, arg RetryActivityTaskParams) (EngineActivityTask, error) {
-	row := q.db.QueryRow(ctx, retryActivityTask, arg.RetryDelayMs, arg.ID, arg.ClaimedBy)
+	row := q.db.QueryRow(ctx, retryActivityTask,
+		arg.RetryDelayMs,
+		arg.ID,
+		arg.ClaimedBy,
+		arg.AttemptCount,
+	)
 	var i EngineActivityTask
 	err := row.Scan(
 		&i.ID,

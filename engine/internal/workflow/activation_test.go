@@ -2417,6 +2417,15 @@ func TestActivatorLateSignalWakeIsNotStranded(t *testing.T) {
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 
+		// Lock the run first, as every production signal path does. Without the lock,
+		// WakeWaitingRun can read the run as running before the activation commits
+		// its wait: an UPDATE skips a row whose snapshot fails its WHERE clause, and
+		// does not wait for the row lock (#369).
+		if _, err := tx.GetRunForUpdate(ctx, run.ID); err != nil {
+			signalDone <- signalResult{err: err}
+			return
+		}
+
 		payload, err := enginehistory.MarshalPayload(enginehistory.SignalReceivedPayload{
 			SignalName: "approval",
 			Payload:    signalBody,

@@ -2,7 +2,7 @@ import { type ReactNode } from 'react';
 import {
   type EnginePendingWorkResponse,
 } from '../api/client';
-import { formatRelativeTime, formatTimestamp } from '../utils/format';
+import { formatDateTime, formatRelativeTime } from '../utils/format';
 import { describeEngineWaitState } from './engineWaitState';
 
 interface EnginePendingWorkPanelProps {
@@ -233,5 +233,5 @@ function PendingWorkCard({
 }
 
 function formatPendingAvailability(value: string): string {
-  return `${formatTimestamp(value)} (${formatRelativeTime(value)})`;
+  return `${formatDateTime(value)} (${formatRelativeTime(value)})`;
 }

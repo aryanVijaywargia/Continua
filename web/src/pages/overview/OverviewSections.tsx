@@ -1,442 +1,513 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Check, Zap } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import type { Trace } from '../../api/client';
-import { Chip, DataTable, StatusDot, Td, Th, Tr } from '../../components/DebuggerKit';
-import { HonestyIcon, HonestyNote, HonestyRow } from '../../components/DataState';
-import {
-  formatDerivedDuration,
-  formatExactTime,
-  getTraceTiming,
-  UNAVAILABLE_DURATION_TITLE,
-} from '../../utils/format';
+import { DateTime } from '../../components/ui/DateTime';
+import { SpanKindTag } from '../../components/ui/SpanKindTag';
+import { formatCost, formatDuration } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import {
-  type CoverageRow,
-  type EngineProjectionSummary,
-  type RecordedDuration,
+  formatShare,
+  OVERVIEW_RANGES,
+  type FailureGroup,
+  type ModelCost,
+  type NameDurations,
+  type OverviewRange,
+  type StepCoverage,
 } from './overviewData';
 
-const TREND_MIN_POINTS = 5;
+export function RangePicker({
+  onChange,
+  value,
+}: {
+  onChange: (range: OverviewRange) => void;
+  value: OverviewRange;
+}) {
+  return (
+    <span className="relative inline-flex items-center">
+      <select
+        aria-label="Date range"
+        value={value}
+        onChange={(event) => onChange(event.target.value as OverviewRange)}
+        className="h-[30px] cursor-pointer appearance-none rounded-[3px] border border-line-strong bg-panel py-0 pl-2.5 pr-7 text-[13px] text-fg hover:bg-hover"
+      >
+        {OVERVIEW_RANGES.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      <ChevronDown
+        aria-hidden="true"
+        className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-fg-3"
+      />
+    </span>
+  );
+}
 
-export function SectionHeading({
-  action,
+export function KpiCard({
+  aside,
+  footer,
+  label,
+  to,
+  tone = 'default',
+  value,
+}: {
+  aside?: ReactNode;
+  footer?: ReactNode;
+  label: string;
+  to: string;
+  tone?: 'default' | 'err';
+  value: ReactNode;
+}) {
+  const err = tone === 'err';
+  return (
+    <Link
+      to={to}
+      className={`flex flex-col gap-1 rounded-[3px] border bg-panel px-3.5 py-3 hover:border-line-strong ${
+        err ? 'border-err-line' : 'border-line'
+      }`}
+    >
+      <span className="text-xs text-fg-2">{label}</span>
+      <span
+        className={`font-mono text-2xl tracking-[-0.02em] ${err ? 'text-err' : 'text-fg'}`}
+      >
+        {value}
+        {aside ? (
+          <span className={`ml-2 text-[13px] tracking-normal ${err ? '' : 'text-fg-3'}`}>
+            {aside}
+          </span>
+        ) : null}
+      </span>
+      {footer ? (
+        <span className={`text-xs ${err ? 'text-err' : 'text-fg-3'}`}>{footer}</span>
+      ) : null}
+    </Link>
+  );
+}
+
+function PanelHeading({
+  aside,
+  className = '',
   id,
   subtitle,
   title,
 }: {
-  action?: ReactNode;
-  id?: string;
-  subtitle?: ReactNode;
+  aside?: ReactNode;
+  className?: string;
+  id: string;
+  subtitle?: string;
   title: string;
 }) {
   return (
-    <div className="mb-2.5 flex items-baseline justify-between gap-4">
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5">
-        <h2 id={id} className="text-[13px] font-semibold text-[var(--c-text-primary)]">
-          {title}
-        </h2>
-        {subtitle ? (
-          <span className="text-[11.5px] text-[var(--c-text-muted)]">{subtitle}</span>
-        ) : null}
-      </div>
-      {action}
+    <div className={`flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 ${className}`}>
+      <h2 id={id} className="m-0 text-[13px] font-semibold text-fg">
+        {title}
+      </h2>
+      {subtitle ? <span className="flex-1 text-xs text-fg-3">{subtitle}</span> : null}
+      {aside ? <span className="ml-auto">{aside}</span> : null}
     </div>
   );
 }
 
-function CountStat({ label, value }: { label: string; value: number | undefined }) {
+function Panel({
+  aside,
+  children,
+  id,
+  subtitle,
+  title,
+}: {
+  aside?: ReactNode;
+  children: ReactNode;
+  id: string;
+  subtitle?: string;
+  title: string;
+}) {
   return (
-    <span className="inline-flex items-baseline gap-1.5">
-      <span className="font-mono text-xs font-semibold tabular-nums text-[var(--c-text-primary)]">
-        {value ?? '—'}
-      </span>
-      <span>{label}</span>
-    </span>
+    <section
+      aria-labelledby={id}
+      className="flex flex-col gap-2.5 rounded-[3px] border border-line bg-panel px-4 py-3"
+    >
+      <PanelHeading aside={aside} id={id} subtitle={subtitle} title={title} />
+      {children}
+    </section>
   );
 }
 
-function EngineProjectionStat({ summary }: { summary: EngineProjectionSummary }) {
-  if (summary.kind === 'checking') {
-    return <span className="text-[var(--c-text-muted)]">engine projections — checking</span>;
-  }
-  if (summary.kind === 'up-to-date') {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-[var(--c-green-text)]">
-        <HonestyIcon kind="recorded" className="h-3.5 w-3.5" />
-        engine projections — up to date
-      </span>
-    );
-  }
+function PanelNote({ children }: { children: ReactNode }) {
+  return <p className="m-0 text-[11.5px] leading-5 text-fg-3">{children}</p>;
+}
+
+function PanelMessage({ children }: { children: ReactNode }) {
+  return <p className="m-0 py-1 text-[12.5px] text-fg-3">{children}</p>;
+}
+
+function TextLink({ children, to }: { children: ReactNode; to: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5 text-[var(--c-amber-text)]">
-      <HonestyIcon kind="unverified" className="h-3.5 w-3.5" />
-      {summary.kind === 'unavailable'
-        ? 'engine projections — unavailable'
-        : `engine projections — ${summary.runs} ${summary.runs === 1 ? 'run' : 'runs'} catching up`}
-    </span>
+    <Link to={to} className="text-xs text-accent hover:underline">
+      {children}
+    </Link>
   );
 }
 
-export type AttentionReason = 'failed' | 'running' | 'errors';
+export type AttentionState =
+  | { kind: 'loading' }
+  | { kind: 'error' }
+  | { kind: 'clear' }
+  | { kind: 'groups'; groups: FailureGroup[]; notes: string[] };
 
-export interface AttentionItem {
-  reason: AttentionReason;
-  trace: Trace;
-}
-
-/** Describes the row from the recorded trace status, not from the query that found it. */
-function describeAttention({ trace }: AttentionItem): string {
-  const failedSteps = trace.error_count ?? 0;
-  const stepsText = `${failedSteps} failed ${failedSteps === 1 ? 'step' : 'steps'}`;
-  if (trace.status === 'FAILED') {
-    return failedSteps > 0 ? `Failed · ${stepsText}` : 'Failed';
-  }
-  if (trace.status === 'RUNNING') {
-    return failedSteps > 0
-      ? `Running · ${stepsText} so far`
-      : 'Running · no end time recorded yet';
-  }
-  return `Completed with ${stepsText}`;
-}
-
-export function AttentionSection({
-  counts,
-  engineProjections,
-  items,
-  moreLinks,
-  projectId,
-  queryFailed,
-  returnTo,
+export function NeedsAttention({
+  allLink,
+  groupLink,
   state,
 }: {
-  counts: { failed?: number; running?: number; errors?: number; total?: number };
-  engineProjections: EngineProjectionSummary;
-  items: AttentionItem[];
-  moreLinks: ReactNode;
-  projectId?: string;
-  queryFailed: boolean;
-  returnTo: string;
-  state: 'loading' | 'clear' | 'items' | 'unavailable';
+  allLink: string;
+  groupLink: (group: FailureGroup) => string;
+  state: AttentionState;
 }) {
-  const statsLine = (
-    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[var(--c-text-secondary)]">
-      <CountStat label="failed" value={counts.failed} />
-      <CountStat label="running" value={counts.running} />
-      <CountStat
-        label={`with failed steps across ${counts.total ?? '—'} traces`}
-        value={counts.errors}
-      />
-      <EngineProjectionStat summary={engineProjections} />
-    </div>
-  );
+  const maxCount =
+    state.kind === 'groups' ? Math.max(...state.groups.map((group) => group.traceCount), 1) : 1;
 
   return (
-    <section aria-labelledby="overview-attention" className="px-6 pt-5">
-      <SectionHeading
+    <section
+      aria-labelledby="overview-attention"
+      className="rounded-[3px] border border-line bg-panel"
+    >
+      <PanelHeading
+        aside={<TextLink to={allLink}>All failures</TextLink>}
+        className="px-4 pb-2 pt-3"
         id="overview-attention"
-        subtitle="failures and running work come first"
+        subtitle="Failures are grouped by the step that failed"
         title="Needs attention"
       />
-      {state === 'loading' ? (
-        <div className="rounded-md border border-[var(--c-border)] px-4 py-3 text-[13px] text-[var(--c-text-muted)]">
-          Checking for failed and running traces…
+      {state.kind === 'loading' ? (
+        <div className="px-4 pb-3">
+          <PanelMessage>Checking for failures…</PanelMessage>
         </div>
-      ) : state === 'unavailable' ? (
-        <div className="rounded-md border border-dashed border-[var(--c-border-strong)] px-4 py-3">
-          <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--c-text-primary)]">
-            <HonestyIcon kind="unavailable" className="h-3.5 w-3.5" />
-            Could not check what needs attention
-          </div>
-          <p className="mt-1 text-xs leading-5 text-[var(--c-text-secondary)]">
-            The failed, running, or failed-step counts did not load. This is not a recorded zero.
-          </p>
-          {statsLine}
+      ) : state.kind === 'error' ? (
+        <div className="px-4 pb-3">
+          <PanelMessage>Could not load failures. This is not a recorded zero.</PanelMessage>
         </div>
-      ) : state === 'clear' ? (
-        <div className="flex gap-3 rounded-md border border-[var(--c-green-border)] bg-[var(--c-green-faint)] px-4 py-3.5">
-          <span
-            aria-hidden="true"
-            className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface)] text-[var(--c-green-text)]"
-          >
-            <Check className="h-4 w-4" strokeWidth={2.5} />
-          </span>
-          <div className="min-w-0">
-            <div className="text-[14px] font-semibold text-[var(--c-text-primary)]">
-              Nothing needs attention in this range
-            </div>
-            <p className="mt-1 max-w-2xl text-[12.5px] leading-5 text-[var(--c-text-secondary)]">
-              No failed traces, no runs currently executing, and no traces with failed steps.
-              These are recorded zeros: every trace in range reported a terminal status.
-            </p>
-            {statsLine}
-          </div>
+      ) : state.kind === 'clear' ? (
+        <div className="flex items-center gap-2 px-4 pb-3.5 pt-1 text-[13px] text-fg-2">
+          <Check aria-hidden="true" className="h-4 w-4 text-ok" strokeWidth={2} />
+          No failed traces and no failed steps in this range.
+        </div>
+      ) : state.groups.length === 0 ? (
+        <div className="px-4 pb-3">
+          {state.notes.map((note) => (
+            <PanelNote key={note}>{note}</PanelNote>
+          ))}
         </div>
       ) : (
-        <div className="rounded-md border border-[var(--c-border)] bg-[var(--c-surface)]">
-          <ul className="divide-y divide-[var(--c-border-subtle)]">
-            {items.map((item) => (
-              <li key={`${item.reason}-${item.trace.id}`}>
-                <Link
-                  to={appendProjectToPath(`/traces/${item.trace.id}`, projectId)}
-                  state={{ returnTo }}
-                  className="flex items-center gap-3 px-4 py-2.5 text-[13px] hover:bg-[var(--c-row-hover-bg)]"
-                >
-                  <StatusDot status={item.trace.status} withLabel={false} />
-                  <span className="min-w-0 truncate font-mono text-[12.5px] font-medium text-[var(--c-text-primary)]">
-                    {item.trace.name}
-                  </span>
-                  <span
-                    className={`min-w-0 flex-1 truncate text-xs ${
-                      item.trace.status === 'RUNNING' && (item.trace.error_count ?? 0) === 0
-                        ? 'text-[var(--c-text-secondary)]'
-                        : 'text-[var(--c-red-text)]'
-                    }`}
-                  >
-                    {describeAttention(item)}
-                  </span>
-                  <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-[var(--c-text-muted)]">
-                    {formatExactTime(item.trace.started_at)}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-          <div className="border-t border-[var(--c-border-subtle)] px-4 pb-3">
-            {statsLine}
-            {moreLinks}
-            {queryFailed ? (
-              <HonestyNote className="mt-2" kind="unavailable">
-                One attention query did not load, so this list can be incomplete.
-              </HonestyNote>
-            ) : null}
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] table-fixed border-separate border-spacing-0 text-left">
+              <thead>
+                <tr className="text-[11px] text-fg-3">
+                  <th scope="col" className="w-[26%] border-b border-line py-[7px] pl-4 pr-2 font-medium">
+                    Failing step
+                  </th>
+                  <th scope="col" className="w-[40%] border-b border-line px-2 py-[7px] font-medium">
+                    Error
+                  </th>
+                  <th scope="col" className="w-[20%] border-b border-line px-2 py-[7px] font-medium">
+                    Traces
+                  </th>
+                  <th scope="col" className="w-[14%] border-b border-line py-[7px] pl-2 pr-4 text-right font-medium">
+                    Last seen
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="font-mono text-xs [&>tr:last-child>*]:border-b-0">
+                {state.groups.map((group) => (
+                  <tr key={group.key}>
+                    <th scope="row" className="overflow-hidden border-b border-line py-[9px] pl-4 pr-2 font-normal">
+                      <Link
+                        to={groupLink(group)}
+                        title={`Traces with failures that mention ${group.step}`}
+                        className="flex min-w-0 items-center gap-2 text-fg hover:text-accent"
+                      >
+                        <SpanKindTag kind={group.kind ?? 'trace'} />
+                        <span className="truncate">{group.step}</span>
+                      </Link>
+                    </th>
+                    <td className="overflow-hidden border-b border-line px-2 py-[9px]">
+                      {group.error ? (
+                        <span className="block truncate text-err" title={group.error}>
+                          {group.error}
+                        </span>
+                      ) : (
+                        <span className="text-fg-3">
+                          {group.kind ? 'No error message recorded' : 'No step recorded a failure'}
+                        </span>
+                      )}
+                    </td>
+                    <td className="border-b border-line px-2 py-[9px]">
+                      <span className="flex items-center gap-2">
+                        <span className="w-[22px] tabular-nums">{group.traceCount}</span>
+                        <span className="h-1 flex-1 rounded-sm bg-hover">
+                          <span
+                            className="block h-1 rounded-sm bg-err"
+                            style={{ width: `${(group.traceCount / maxCount) * 100}%` }}
+                          />
+                        </span>
+                      </span>
+                    </td>
+                    <td className="border-b border-line py-[9px] pl-2 pr-4 text-right text-fg-2">
+                      <DateTime relative value={group.lastSeen} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
+          {state.notes.length > 0 ? (
+            <div className="border-t border-line px-4 py-2">
+              {state.notes.map((note) => (
+                <PanelNote key={note}>{note}</PanelNote>
+              ))}
+            </div>
+          ) : null}
+        </>
       )}
     </section>
   );
 }
 
-export interface RecentTraceRowData {
-  trace: Trace;
-  request:
-    | { state: 'loading' }
-    | { state: 'unavailable' }
-    | { state: 'absent' }
-    | { state: 'recorded'; text: string };
-  steps: { state: 'loading' } | { state: 'unavailable' } | { state: 'recorded'; count: number };
-}
-
-function RequestCell({ request }: { request: RecentTraceRowData['request'] }) {
-  if (request.state === 'recorded') {
-    return (
-      <span className="block truncate text-[12.5px] text-[var(--c-text-secondary)]" title={request.text}>
-        {request.text}
-      </span>
-    );
-  }
-  const text =
-    request.state === 'loading'
-      ? 'Loading…'
-      : request.state === 'unavailable'
-        ? 'Unavailable'
-        : 'Not recorded for this trace';
-  return <span className="text-[12.5px] text-[var(--c-text-muted)]">{text}</span>;
-}
-
-function StepsCell({ steps }: { steps: RecentTraceRowData['steps'] }) {
-  if (steps.state === 'recorded') {
-    return <>{steps.count}</>;
-  }
-  return (
-    <span
-      className="text-[var(--c-text-muted)]"
-      title={steps.state === 'unavailable' ? 'Steps did not load for this trace.' : undefined}
-    >
-      {steps.state === 'loading' ? '…' : '—'}
-    </span>
-  );
-}
-
-function DurationCell({ trace }: { trace: Trace }) {
-  const timing = getTraceTiming(trace);
-  if (timing.running) {
-    return <span className="font-sans text-[12px] text-[var(--c-text-muted)]">running</span>;
-  }
-  return (
-    <span
-      title={
-        timing.durationMs == null
-          ? UNAVAILABLE_DURATION_TITLE
-          : 'Derived from recorded start and end times.'
-      }
-    >
-      {formatDerivedDuration(timing.durationMs)}
-    </span>
-  );
-}
-
-export function RecentTracesTable({
-  projectId,
-  returnTo,
+export function DurationByName({
+  message,
+  note,
   rows,
 }: {
-  projectId?: string;
-  returnTo: string;
-  rows: RecentTraceRowData[];
+  /** Shown in place of the rows, e.g. when the traces did not load. */
+  message?: string;
+  note?: string;
+  rows: NameDurations[] | undefined;
 }) {
-  return (
-    <div className="overflow-hidden rounded-md border border-[var(--c-border)]">
-      <DataTable className="flex-none overflow-x-auto overflow-y-visible">
-        <colgroup>
-          <col className="w-[34%]" />
-          <col />
-          <col className="w-[72px]" />
-          <col className="w-[96px]" />
-          <col className="w-[120px]" />
-        </colgroup>
-        <thead>
-          <tr>
-            <Th>Trace</Th>
-            <Th>Request</Th>
-            <Th align="right">Steps</Th>
-            <Th align="right">Duration</Th>
-            <Th align="right">Started</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(({ request, steps, trace }) => (
-            <Tr key={trace.id} className="hover:bg-[var(--c-row-hover-bg)]">
-              <Td>
-                <Link
-                  to={appendProjectToPath(`/traces/${trace.id}`, projectId)}
-                  state={{ returnTo }}
-                  className="flex min-w-0 items-center gap-2 hover:text-[var(--c-accent-text)]"
-                >
-                  <StatusDot status={trace.status} withLabel={false} />
-                  <span className="truncate font-mono text-[12.5px] font-medium text-[var(--c-text-primary)]">
-                    {trace.name}
-                  </span>
-                  {trace.engine ? (
-                    <Chip icon={Zap}>{trace.engine.definition_name}</Chip>
-                  ) : null}
-                </Link>
-              </Td>
-              <Td>
-                <RequestCell request={request} />
-              </Td>
-              <Td align="right" mono>
-                <StepsCell steps={steps} />
-              </Td>
-              <Td align="right" mono>
-                <DurationCell trace={trace} />
-              </Td>
-              <Td align="right" dim>
-                <span title={trace.started_at}>{formatExactTime(trace.started_at)}</span>
-              </Td>
-            </Tr>
-          ))}
-        </tbody>
-      </DataTable>
-    </div>
-  );
-}
-
-export function DurationByTrace({
-  durations,
-  loadedCount,
-  rangeLabel,
-  totalInRange,
-}: {
-  durations: RecordedDuration[];
-  loadedCount: number;
-  rangeLabel: string;
-  totalInRange: number;
-}) {
-  const max = Math.max(...durations.map((item) => item.durationMs), 1);
-  const pointsText = `${durations.length} ${durations.length === 1 ? 'point is' : 'points are'}`;
-  const unloaded = Math.max(totalInRange - loadedCount, 0);
+  const maxP95 = Math.max(...(rows ?? []).map((row) => row.p95), 1);
 
   return (
-    <section className="rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-3.5">
-      <SectionHeading
-        subtitle={`${rangeLabel} · ${durations.length} ${
-          durations.length === 1 ? 'trace' : 'traces'
-        } with recorded start and end times`}
-        title="Duration by trace"
-      />
-      {durations.length === 0 ? (
-        <p className="py-3 text-[12.5px] text-[var(--c-text-muted)]">
-          No loaded trace has an end time yet, so no duration can be derived.
-        </p>
+    <Panel
+      id="overview-duration"
+      subtitle="p50 is the dark part of each bar, p95 is the full bar"
+      title="Duration by trace"
+    >
+      {message ? (
+        <PanelMessage>{message}</PanelMessage>
+      ) : rows === undefined ? (
+        <PanelMessage>Loading traces…</PanelMessage>
+      ) : rows.length === 0 ? (
+        <PanelMessage>
+          No trace in range has an end time yet, so no duration can be derived.
+        </PanelMessage>
       ) : (
-        <ul className="flex flex-col gap-2 py-1" aria-label="Duration by trace">
-          {durations.map(({ durationMs, trace }) => (
+        <ul aria-label="Duration by trace name" className="m-0 flex list-none flex-col gap-2 p-0">
+          {rows.map((row) => (
             <li
-              key={trace.id}
-              className="grid grid-cols-[minmax(0,160px)_minmax(0,1fr)_64px] items-center gap-3"
+              key={row.name}
+              title={`${row.count} completed ${row.count === 1 ? 'trace' : 'traces'}`}
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 font-mono text-xs sm:grid-cols-[minmax(96px,190px)_minmax(0,1fr)_auto]"
             >
-              <span className="truncate font-mono text-[11.5px] text-[var(--c-text-primary)]" title={trace.name}>
-                {trace.name}
-              </span>
-              <span className="h-2.5 overflow-hidden rounded-sm bg-[var(--c-surface-muted)]">
+              <span className="truncate text-fg">{row.name}</span>
+              <span className="order-last col-span-2 h-2 sm:order-none sm:col-span-1">
                 <span
-                  className="block h-full rounded-sm"
-                  style={{
-                    width: `${Math.max((durationMs / max) * 100, 1)}%`,
-                    background:
-                      trace.status === 'FAILED' ? 'var(--c-bar-failed)' : 'var(--c-bar-success)',
-                  }}
-                />
+                  className="block h-2 min-w-[4px] rounded-sm bg-bar"
+                  style={{ width: `${(row.p95 / maxP95) * 100}%` }}
+                >
+                  <span
+                    className="block h-2 rounded-sm bg-fg-2"
+                    style={{ width: `${(row.p50 / row.p95) * 100}%` }}
+                  />
+                </span>
               </span>
-              <span className="text-right font-mono text-[11.5px] tabular-nums text-[var(--c-text-secondary)]">
-                {formatDerivedDuration(durationMs)}
+              <span className="text-right text-fg-2">
+                {formatDuration(row.p50)} · {formatDuration(row.p95)}
               </span>
             </li>
           ))}
         </ul>
       )}
-      <div className="mt-3 border-t border-[var(--c-border-subtle)] pt-2.5">
-        <HonestyNote kind="derived">
-          {durations.length > 0 && durations.length < TREND_MIN_POINTS
-            ? `No trend line: ${pointsText} not a trend. `
-            : 'Bars compare single traces; they are not a trend. '}
-          Durations are derived from recorded start and end times of the {loadedCount} most
-          recent traces.
-          {unloaded > 0 ? ` The other ${unloaded} traces in range are not loaded here.` : ''}
-        </HonestyNote>
-      </div>
-    </section>
+      {note ? <PanelNote>{note}</PanelNote> : null}
+    </Panel>
   );
 }
 
-export function CoverageCard({ rows, sampleSize }: { rows: CoverageRow[]; sampleSize: number }) {
-  return (
-    <section className="rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-3.5">
-      <h2 className="text-[13px] font-semibold text-[var(--c-text-primary)]">Data coverage</h2>
-      <p className="mt-0.5 text-[11.5px] text-[var(--c-text-muted)]">
-        What this project can and cannot answer right now
-        {sampleSize > 0 ? `, checked on the ${sampleSize} most recent traces.` : '.'}
-      </p>
-      <ul className="mt-2">
-        {rows.map((row) => (
-          <HonestyRow key={row.key} kind={row.kind} label={row.label} value={row.value} />
-        ))}
-      </ul>
-      <p className="mt-2 border-t border-[var(--c-border-subtle)] pt-2 text-[11.5px] leading-5 text-[var(--c-text-muted)]">
-        Values marked unverified or not captured are not shown as numbers on these pages.
-      </p>
-    </section>
-  );
+export interface RunningRow {
+  trace: Trace;
+  steps?: number;
 }
 
-export function ViewAllLink({ to, children = 'View all' }: { to: string; children?: ReactNode }) {
+/** Time since a running trace started, in whole units: "48s", "2m 08s", "2h 14m". */
+function formatElapsed(ms: number): string {
+  return ms < 60_000 ? `${Math.max(Math.floor(ms / 1000), 0)}s` : formatDuration(ms);
+}
+
+/** Engine runs that wait (on a timer, signal, or queue) rather than execute. */
+function isWaiting(trace: Trace): boolean {
+  const status = trace.engine?.status;
+  return status !== undefined && status !== 'RUNNING';
+}
+
+export function RunningNow({
+  moreLink,
+  now,
+  projectId,
+  returnTo,
+  rows,
+  state,
+  total,
+}: {
+  moreLink?: string;
+  now: number;
+  projectId?: string;
+  returnTo: string;
+  rows: RunningRow[];
+  state: 'loading' | 'error' | 'ready';
+  total?: number;
+}) {
   return (
-    <Link
-      to={to}
-      className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--c-accent-text)] hover:underline"
+    <Panel
+      aside={<span className="font-mono text-xs text-fg-3">{total ?? '—'}</span>}
+      id="overview-running"
+      title="Running now"
     >
-      {children} <ArrowRight className="h-3 w-3" />
-    </Link>
+      {state === 'loading' ? (
+        <PanelMessage>Loading running traces…</PanelMessage>
+      ) : state === 'error' ? (
+        <PanelMessage>Could not load running traces.</PanelMessage>
+      ) : rows.length === 0 ? (
+        <PanelMessage>No trace in range is running.</PanelMessage>
+      ) : (
+        <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
+          {rows.map(({ steps, trace }) => {
+            const waiting = isWaiting(trace);
+            const elapsed = formatElapsed(now - Date.parse(trace.started_at));
+            return (
+              <li key={trace.id} className="flex items-center gap-2.5 font-mono text-xs">
+                <span
+                  aria-hidden="true"
+                  className={`h-[7px] w-[7px] shrink-0 rounded-full ${waiting ? 'bg-warn' : 'bg-accent'}`}
+                />
+                <Link
+                  to={appendProjectToPath(`/traces/${trace.id}`, projectId)}
+                  state={{ returnTo }}
+                  className="min-w-0 flex-1 truncate text-fg hover:text-accent"
+                >
+                  {trace.name}
+                </Link>
+                <span className={`shrink-0 ${waiting ? 'text-warn' : 'text-fg-2'}`}>
+                  {waiting
+                    ? `${trace.engine?.status?.toLowerCase()} · ${elapsed}`
+                    : steps === undefined
+                      ? elapsed
+                      : `${elapsed} · ${steps} ${steps === 1 ? 'step' : 'steps'}`}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {moreLink ? (
+        <span>
+          <TextLink to={moreLink}>All {total} running traces</TextLink>
+        </span>
+      ) : null}
+    </Panel>
+  );
+}
+
+export function CostByModel({
+  message,
+  models,
+  note,
+}: {
+  message?: string;
+  models: ModelCost[] | undefined;
+  note?: string;
+}) {
+  const max = Math.max(...(models ?? []).map((item) => item.costUsd), 0);
+
+  return (
+    <Panel id="overview-cost" title="Cost by model">
+      {message ? (
+        <PanelMessage>{message}</PanelMessage>
+      ) : models === undefined ? (
+        <PanelMessage>Loading steps…</PanelMessage>
+      ) : models.length === 0 ? (
+        <PanelMessage>No step recorded a cost.</PanelMessage>
+      ) : (
+        <ul className="m-0 flex list-none flex-col gap-[9px] p-0">
+          {models.map((item) => (
+            <li key={item.model ?? ''} className="flex flex-col gap-1 font-mono text-xs">
+              <span className="flex gap-3">
+                <span className={`min-w-0 flex-1 truncate ${item.model ? 'text-fg' : 'text-fg-3'}`}>
+                  {item.model ?? 'model not recorded'}
+                </span>
+                <span className="text-fg-2">{formatCost(item.costUsd)}</span>
+              </span>
+              <span
+                className="h-1 rounded-sm bg-kind-llm"
+                style={{ width: `${(item.costUsd / max) * 100}%` }}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      {note ? <PanelNote>{note}</PanelNote> : null}
+    </Panel>
+  );
+}
+
+export function DataCoverage({
+  coverage,
+  message,
+  note,
+}: {
+  coverage: StepCoverage | undefined;
+  message?: string;
+  note?: string;
+}) {
+  const rows: Array<{ label: string; value: string; warn?: boolean }> = coverage
+    ? [
+        {
+          label: 'LLM steps with token counts',
+          value: formatShare(coverage.llmWithTokens, coverage.llmSteps),
+        },
+        {
+          label: 'LLM steps with cost',
+          value: formatShare(coverage.llmWithCost, coverage.llmSteps),
+        },
+        {
+          label: 'Steps with truncated payloads',
+          value: formatShare(coverage.truncated, coverage.steps),
+          warn: coverage.truncated > 0,
+        },
+      ]
+    : [];
+
+  return (
+    <Panel id="overview-coverage" title="Data coverage">
+      {message ? (
+        <PanelMessage>{message}</PanelMessage>
+      ) : coverage === undefined ? (
+        <PanelMessage>Loading steps…</PanelMessage>
+      ) : coverage.steps === 0 ? (
+        <PanelMessage>No steps recorded in these traces.</PanelMessage>
+      ) : (
+        <dl className="m-0 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 font-mono text-xs">
+          {rows.map((row) => (
+            <div key={row.label} className="contents">
+              <dt className="text-fg-2">{row.label}</dt>
+              <dd className={`m-0 text-right ${row.warn ? 'text-warn' : 'text-fg'}`}>{row.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {coverage && coverage.llmSteps === 0 && coverage.steps > 0 ? (
+        <PanelNote>No LLM steps in these traces, so token and cost coverage is not known.</PanelNote>
+      ) : null}
+      {note ? <PanelNote>{note}</PanelNote> : null}
+    </Panel>
   );
 }

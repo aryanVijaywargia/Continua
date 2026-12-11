@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,7 +18,12 @@ import (
 	enginenotify "github.com/continua-ai/continua/engine/internal/notify"
 )
 
-const uniqueViolationSQLState = "23505"
+const (
+	uniqueViolationSQLState = "23505"
+	// dataExceptionSQLStateClass covers values a column type cannot hold, such
+	// as a NUL byte in TEXT or a \u0000 escape in jsonb.
+	dataExceptionSQLStateClass = "22"
+)
 
 var (
 	ErrNotFound        = errors.New("engine store: record not found")
@@ -257,6 +263,13 @@ func (tx *Tx) Rollback(ctx context.Context) error {
 // Tx exposes the underlying pgx transaction.
 func (tx *Tx) Tx() pgx.Tx {
 	return tx.tx
+}
+
+// IsDataException reports whether Postgres rejected a value that its column
+// type cannot hold.
+func IsDataException(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, dataExceptionSQLStateClass)
 }
 
 func normalizeError(err error) error {

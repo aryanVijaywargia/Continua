@@ -3,8 +3,8 @@ import {
   calculateDuration,
   formatDuration,
   formatRelativeTime,
-  formatTimestamp,
 } from '../../utils/format';
+import { DateTime } from '../../components/ui/DateTime';
 import {
   formatRunningStateBasis,
   getRunningStatePanelTone,
@@ -73,7 +73,7 @@ export function RunningStatePanel({
               Latest activity
             </div>
             <div className="mt-1 text-sm font-medium">
-              {formatTimestamp(assessment.latestActivityAt)} (
+              <DateTime value={assessment.latestActivityAt} /> (
               {formatRelativeTime(assessment.latestActivityAt)})
             </div>
           </div>
@@ -171,7 +171,7 @@ function OpenWaitRow({
             Entered
           </div>
           <div className="mt-1 text-sm font-medium">
-            {formatTimestamp(openWait.event.timestamp)}
+            <DateTime value={openWait.event.timestamp} />
           </div>
         </div>
         <div>

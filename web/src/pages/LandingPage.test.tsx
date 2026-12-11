@@ -64,6 +64,7 @@ describe('LandingPage', () => {
       value: originalFetch,
     });
     window.history.replaceState(null, '', '/');
+    window.localStorage.clear();
     vi.restoreAllMocks();
   });
 
@@ -79,18 +80,18 @@ describe('LandingPage', () => {
     );
     expect(
       screen
-        .getAllByRole('link', { name: 'SDK' })
+        .getAllByRole('link', { name: 'Python SDK' })
         .some((link) => link.getAttribute('href') === '#sdk'),
     ).toBe(true);
     expect(
-      screen.getAllByRole('link', { name: 'Observability' }).length,
+      screen.getAllByRole('link', { name: 'Debugger' }).length,
     ).toBeGreaterThan(0);
     expect(
       screen
         .getAllByRole('link', { name: 'Open source' })
         .some((link) => link.getAttribute('href') === '#open-source'),
     ).toBe(true);
-    for (const link of screen.getAllByRole('link', { name: 'Open Console' })) {
+    for (const link of screen.getAllByRole('link', { name: 'Open the console' })) {
       expect(link).toHaveAttribute('href', '/dashboard');
     }
     expect(
@@ -108,10 +109,8 @@ describe('LandingPage', () => {
     expect(
       screen.getByText(/The Python SDK batches spans/i),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/TypeScript SDK/i)).not.toBeInTheDocument();
-    expect(document.body).toHaveTextContent(
-      /from continua import Continua, span, trace/i,
-    );
+    expect(document.body).not.toHaveTextContent(/TypeScript SDK|WebSocket|proxy|replay/i);
+    expect(document.body).toHaveTextContent(/from continua import span, trace/i);
     expect(
       screen.getByRole('heading', {
         name: 'Know what your agent actually did.',
@@ -140,12 +139,12 @@ describe('LandingPage', () => {
     expect(
       screen.getByRole('tablist', { name: 'Python SDK examples' }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'agent.py' })).toHaveAttribute(
+    expect(screen.getByRole('tab', { name: 'retries.py' })).toHaveAttribute(
       'aria-selected',
       'true',
     );
     expect(document.body).toHaveTextContent(/MIT licensed/i);
-    expect(screen.getByText('Alpha')).toBeInTheDocument();
+    expect(document.body).toHaveTextContent(/· Alpha/);
     expect(document.body).not.toHaveTextContent(/Apache 2\.0/i);
     expect(document.body).not.toHaveTextContent(/1,247/i);
     expect(document.body).not.toHaveTextContent(/pip install continua/i);
@@ -166,13 +165,18 @@ describe('LandingPage', () => {
     ).toBe(true);
     expect(
       screen
-        .getAllByRole('link', { name: 'Observability' })
-        .some((link) => link.getAttribute('href') === '#observability'),
+        .getAllByRole('link', { name: 'Debugger' })
+        .some((link) => link.getAttribute('href') === '#debugger'),
     ).toBe(true);
     expect(
       screen
-        .getAllByRole('link', { name: 'SDK' })
+        .getAllByRole('link', { name: 'Python SDK' })
         .some((link) => link.getAttribute('href') === '#sdk'),
+    ).toBe(true);
+    expect(
+      screen
+        .getAllByRole('link', { name: 'Open source' })
+        .some((link) => link.getAttribute('href') === '#open-source'),
     ).toBe(true);
     expect(
       screen
@@ -226,7 +230,7 @@ describe('LandingPage', () => {
       public_demo_label: 'Sample data',
     });
 
-    for (const link of screen.getAllByRole('link', { name: 'Open Demo' })) {
+    for (const link of screen.getAllByRole('link', { name: 'Open demo' })) {
       expect(link).toHaveAttribute('href', '/dashboard');
     }
     expect(
@@ -244,19 +248,16 @@ describe('LandingPage', () => {
       console_available: false,
     });
 
-    for (const link of screen.getAllByRole('link', { name: 'Run Locally' })) {
+    for (const link of screen.getAllByRole('link', { name: 'Run locally' })) {
       expect(link).toHaveAttribute('href', RUN_LOCALLY_DOCS_URL);
     }
     expect(
-      screen.queryByRole('link', { name: 'Open Console' }),
+      screen.queryByRole('link', { name: 'Open the console' }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Console' })).toHaveAttribute(
       'href',
       RUN_LOCALLY_DOCS_URL,
     );
-    for (const link of screen.getAllByRole('link', { name: 'Run Locally' })) {
-      expect(link).toHaveAttribute('href', RUN_LOCALLY_DOCS_URL);
-    }
     expect(
       screen.getByText(
         /Run Continua locally to inspect your own traces and sessions/i,
@@ -264,44 +265,19 @@ describe('LandingPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('inspects the failed span and its recovered retry without leaving the page', () => {
+  it('shows the sample trace with the timeout and the retry', () => {
     renderLandingPage();
-    const payload = screen.getByRole('tabpanel', { name: 'Payload' });
-    expect(payload).toHaveTextContent('TimeoutError');
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Inspect fetch_sources retry' }),
-    );
-    expect(
-      screen.getByRole('button', { name: 'Inspect fetch_sources retry' }),
-    ).toHaveAttribute('aria-pressed', 'true');
-    expect(payload).toHaveTextContent('"documents": 5');
-    expect(payload).not.toHaveTextContent('TimeoutError');
-    fireEvent.click(screen.getByRole('tab', { name: 'State' }));
-    expect(screen.getByRole('tabpanel', { name: 'State' })).toHaveTextContent(
-      '2 · recovered',
-    );
-    fireEvent.click(screen.getByRole('tab', { name: 'Timeline' }));
-    expect(
-      screen.getByRole('tabpanel', { name: 'Timeline' }),
-    ).toHaveTextContent('630ms elapsed');
+    const figure = screen.getByRole('figure', { name: /^Sample trace of research_agent/ });
+    expect(figure).toHaveTextContent('search_sources · timeout 1,300ms');
+    expect(figure).toHaveTextContent('retry · 630ms');
+    expect(figure).toHaveTextContent('Sample trace.');
   });
 
-  it('moves focus and selection together across the inspector tabs', () => {
+  it('toggles the theme from the header', () => {
     renderLandingPage();
-    const payloadTab = screen.getByRole('tab', {
-      name: 'Payload',
-    });
-    payloadTab.focus();
-    fireEvent.keyDown(payloadTab, { key: 'ArrowRight' });
-    expect(screen.getByRole('tab', { name: 'Timeline' })).toHaveFocus();
-    expect(
-      screen.getByRole('tabpanel', { name: 'Timeline' }),
-    ).toHaveTextContent('retry follows');
-    fireEvent.keyDown(document.activeElement!, { key: 'End' });
-    expect(screen.getByRole('tab', { name: 'State' })).toHaveFocus();
-    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
-    expect(payloadTab).toHaveFocus();
-    expect(payloadTab).toHaveAttribute('aria-selected', 'true');
+    const wasDark = document.documentElement.classList.contains('dark');
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle theme' }));
+    expect(document.documentElement.classList.contains('dark')).toBe(!wasDark);
   });
 
   it('switches SDK examples with the keyboard and keeps the tab panel labelled', () => {
@@ -309,17 +285,20 @@ describe('LandingPage', () => {
     const tabs = within(
       screen.getByRole('tablist', { name: 'Python SDK examples' }),
     );
-    const basicTab = tabs.getByRole('tab', { name: 'agent.py' });
-    basicTab.focus();
-    fireEvent.keyDown(basicTab, { key: 'ArrowRight' });
-    expect(tabs.getByRole('tab', { name: 'resilient.py' })).toHaveFocus();
+    const retriesTab = tabs.getByRole('tab', { name: 'retries.py' });
     expect(
-      screen.getByRole('tabpanel', { name: 'resilient.py' }),
+      screen.getByRole('tabpanel', { name: 'retries.py' }),
     ).toHaveTextContent('TimeoutError');
-    fireEvent.keyDown(document.activeElement!, { key: 'End' });
-    expect(tabs.getByRole('tab', { name: 'review.py' })).toHaveFocus();
+    retriesTab.focus();
+    fireEvent.keyDown(retriesTab, { key: 'ArrowRight' });
+    expect(tabs.getByRole('tab', { name: 'agent.py' })).toHaveFocus();
     expect(
-      screen.getByRole('tabpanel', { name: 'review.py' }),
-    ).toHaveTextContent('demo-review');
+      screen.getByRole('tabpanel', { name: 'agent.py' }),
+    ).toHaveTextContent('from continua import Continua, span, trace');
+    fireEvent.keyDown(document.activeElement!, { key: 'End' });
+    expect(tabs.getByRole('tab', { name: 'sessions.py' })).toHaveFocus();
+    expect(
+      screen.getByRole('tabpanel', { name: 'sessions.py' }),
+    ).toHaveTextContent('with session("demo-review", user_id="u_123")');
   });
 });

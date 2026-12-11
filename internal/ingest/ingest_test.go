@@ -2,14 +2,18 @@ package ingest_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -351,6 +355,7 @@ func TestIngest_RejectsUnstorableValues(t *testing.T) {
 	start := time.Now().UTC()
 	farFuture := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 	beforeEpoch := time.Date(1969, 12, 31, 0, 0, 0, 0, time.UTC)
+	longID := strings.Repeat("x", ingest.MaxIdentityBytes+1)
 	span := func(edit func(*ingest.SpanInput)) []ingest.SpanInput {
 		s := ingest.SpanInput{TraceID: "t", SpanID: "s", Name: "op", StartTime: start}
 		edit(&s)
@@ -426,12 +431,61 @@ func TestIngest_RejectsUnstorableValues(t *testing.T) {
 			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.TotalCost = testutil.Ptr(1e6) })},
 			wantErr: "span[0] total_cost out of range",
 		},
+		// Each id below lands in a btree-indexed column, and a Postgres btree tuple caps
+		// out at 2704 bytes: past that the write failed the whole batch with a 500.
+		{
+			name:    "long batch_key",
+			req:     ingest.IngestRequest{BatchKey: longID},
+			wantErr: "batch_key is 513 bytes, the limit is 512",
+		},
+		{
+			name:    "long trace_id",
+			req:     ingest.IngestRequest{Traces: []ingest.TraceInput{{TraceID: longID}}},
+			wantErr: "trace[0] trace_id is 513 bytes, the limit is 512",
+		},
+		{
+			name:    "long session_id",
+			req:     ingest.IngestRequest{Traces: []ingest.TraceInput{{TraceID: "t", SessionID: &longID}}},
+			wantErr: "trace[0] session_id is 513 bytes, the limit is 512",
+		},
+		{
+			name: "long session.user_id",
+			req: ingest.IngestRequest{Traces: []ingest.TraceInput{{
+				TraceID: "t", SessionID: testutil.StrPtr("s"), SessionContext: ingest.SessionContextInput{UserID: &longID},
+			}}},
+			wantErr: "trace[0] session.user_id is 513 bytes, the limit is 512",
+		},
+		{
+			name:    "long span trace_id",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.TraceID = longID })},
+			wantErr: "span[0] trace_id is 513 bytes, the limit is 512",
+		},
+		{
+			name:    "long span_id",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.SpanID = longID })},
+			wantErr: "span[0] span_id is 513 bytes, the limit is 512",
+		},
+		{
+			name:    "long parent_span_id",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.ParentSpanID = &longID })},
+			wantErr: "span[0] parent_span_id is 513 bytes, the limit is 512",
+		},
+		{
+			name:    "long event span_id",
+			req:     ingest.IngestRequest{Events: []ingest.EventInput{{TraceID: "t", SpanID: longID}}},
+			wantErr: "event[0] span_id is 513 bytes, the limit is 512",
+		},
+		{
+			name:    "long event idempotency_key",
+			req:     ingest.IngestRequest{Events: []ingest.EventInput{{TraceID: "t", SpanID: "s", IdempotencyKey: &longID}}},
+			wantErr: "event[0] idempotency_key is 513 bytes, the limit is 512",
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			req := tc.req
-			req.BatchKey = "batch-1"
+			req.BatchKey = cmp.Or(req.BatchKey, "batch-1")
 			resp, err := svc.Ingest(context.Background(), uuid.New(), &req)
 			require.Nil(t, resp)
 
@@ -513,6 +567,125 @@ func TestIngest_UUIDLookingSessionKeyIsTreatedAsExternalID(t *testing.T) {
 	session, err := q.GetSession(ctx, trace.SessionID.Bytes)
 	require.NoError(t, err)
 	assert.Equal(t, sessionKey, session.ExternalID)
+}
+
+// A later batch that names another session used to move the trace there, leaving the
+// first session listing nothing. The first session a trace gets is the one it keeps.
+func TestIngest_TraceKeepsItsFirstSession(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	svc := newTestService(s)
+	q := s.Queries()
+	projectID := testutil.CreateTestProject(t, ctx, q)
+
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	tests := []struct {
+		name         string
+		firstSession *string
+		wantWarning  bool
+	}{
+		{name: "a different session is rejected", firstSession: testutil.StrPtr("first-" + uuid.NewString()[:8]), wantWarning: true},
+		{name: "a trace with no session takes the first one named", firstSession: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs.Reset()
+			traceID := "trace-" + uuid.NewString()[:8]
+			laterSession := "later-" + uuid.NewString()[:8]
+			ingestTrace := func(sessionID *string, spanID string) {
+				t.Helper()
+				_, err := svc.Ingest(ctx, projectID, &ingest.IngestRequest{
+					BatchKey: "batch-" + uuid.NewString()[:8],
+					Traces:   []ingest.TraceInput{{TraceID: traceID, SessionID: sessionID}},
+					Spans: []ingest.SpanInput{{
+						TraceID: traceID, SpanID: spanID, Name: spanID, StartTime: time.Now(),
+					}},
+				})
+				require.NoError(t, err)
+			}
+
+			ingestTrace(tt.firstSession, "span-1")
+			ingestTrace(&laterSession, "span-2")
+
+			trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
+			require.NoError(t, err)
+			require.True(t, trace.SessionID.Valid)
+			session, err := q.GetSession(ctx, trace.SessionID.Bytes)
+			require.NoError(t, err)
+			assert.Equal(t, *cmp.Or(tt.firstSession, &laterSession), session.ExternalID)
+
+			spans, err := q.ListSpansByTrace(ctx, platform.ListSpansByTraceParams{TraceID: trace.ID})
+			require.NoError(t, err)
+			assert.Len(t, spans, 2, "spans from both batches land on the trace")
+
+			if !tt.wantWarning {
+				assert.Empty(t, logs.String())
+				return
+			}
+			assertSessionKeptWarning(t, logs.Bytes(), projectID, traceID, *tt.firstSession, laterSession)
+			assert.Zero(t, countSessions(t, pool, projectID, laterSession),
+				"the rejected session is not created, so it does not list with 0 traces")
+		})
+	}
+}
+
+func TestIngest_FirstSessionInOneBatchWins(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	q := s.Queries()
+	projectID := testutil.CreateTestProject(t, ctx, q)
+
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	traceID := "trace-" + uuid.NewString()[:8]
+	// The rejected session sorts first, so the session upserts do not visit the traces
+	// in request order.
+	first, second := "z-first-"+uuid.NewString()[:8], "a-second-"+uuid.NewString()[:8]
+	_, err := newTestService(s).Ingest(ctx, projectID, &ingest.IngestRequest{
+		BatchKey: "batch-" + uuid.NewString()[:8],
+		Traces: []ingest.TraceInput{
+			{TraceID: traceID, SessionID: &first},
+			{TraceID: traceID, SessionID: &second},
+		},
+	})
+	require.NoError(t, err)
+
+	trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
+	require.NoError(t, err)
+	session, err := q.GetSession(ctx, trace.SessionID.Bytes)
+	require.NoError(t, err)
+	assert.Equal(t, first, session.ExternalID)
+	assert.Zero(t, countSessions(t, pool, projectID, second))
+	assertSessionKeptWarning(t, logs.Bytes(), projectID, traceID, first, second)
+}
+
+func assertSessionKeptWarning(t *testing.T, logs []byte, projectID uuid.UUID, traceID, kept, rejected string) {
+	t.Helper()
+	var record map[string]any
+	require.NoError(t, json.Unmarshal(logs, &record), "logs: %s", logs)
+	assert.Equal(t, "WARN", record["level"])
+	assert.Equal(t, "trace_session_kept", record["msg"])
+	assert.Equal(t, projectID.String(), record["project_id"])
+	assert.Equal(t, traceID, record["trace_id"])
+	assert.Equal(t, kept, record["kept_session_id"])
+	assert.Equal(t, rejected, record["rejected_session_id"])
+}
+
+func countSessions(t *testing.T, pool *pgxpool.Pool, projectID uuid.UUID, externalID string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, pool.QueryRow(context.Background(),
+		"SELECT count(*) FROM sessions WHERE project_id = $1 AND external_id = $2", projectID, externalID).Scan(&n))
+	return n
 }
 
 func TestAcceptAsync_StoresPayloadAndReturnsAccepted(t *testing.T) {
