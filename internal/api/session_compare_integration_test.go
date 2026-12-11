@@ -469,15 +469,6 @@ func createCompareTraceRecord(
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, q.UpdateTraceRollups(ctx, platform.UpdateTraceRollupsParams{
-		ID:             trace.ID,
-		TotalSpans:     testutil.Int32Ptr(0),
-		TotalTokensIn:  0,
-		TotalTokensOut: 0,
-		TotalCost:      testutil.PgtypeNumericFromFloat64(0),
-		ErrorCount:     testutil.Int32Ptr(0),
-	}))
-
 	_, err = pool.Exec(ctx, "UPDATE traces SET server_received_at = $2 WHERE id = $1", trace.ID, startedAt)
 	require.NoError(t, err)
 

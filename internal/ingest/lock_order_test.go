@@ -1,7 +1,6 @@
 package ingest_test
 
 import (
-	"bytes"
 	"context"
 	"slices"
 	"testing"
@@ -18,43 +17,6 @@ import (
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 )
-
-// ProcessBatch used to build its affected-trace slice straight out of a map, whose
-// iteration Go deliberately randomizes. Callers enqueue one rollup per id inside the
-// same open transaction, so two concurrent batches touching an overlapping set of
-// traces could take those insert locks in opposite orders and deadlock.
-func TestProcessBatch_ReturnsTraceIDsInADeterministicOrder(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := store.New(pool)
-
-	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
-	processor := ingest.NewProcessor(s, nil)
-
-	req := &ingest.IngestRequest{BatchKey: "lock-order-" + uuid.NewString()[:8]}
-	for range 24 {
-		traceID := "trace-" + uuid.NewString()
-		req.Traces = append(req.Traces, ingest.TraceInput{TraceID: traceID})
-		req.Spans = append(req.Spans, ingest.SpanInput{
-			TraceID:   traceID,
-			SpanID:    "span-" + uuid.NewString()[:8],
-			Name:      "span",
-			StartTime: time.Now().UTC(),
-		})
-	}
-
-	tx, err := s.BeginTx(ctx, pgx.TxOptions{})
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	result, err := processor.ProcessBatch(ctx, tx, projectID, req)
-	require.NoError(t, err)
-	require.Len(t, result.TraceIDs, len(req.Traces))
-
-	assert.True(t,
-		slices.IsSortedFunc(result.TraceIDs, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) }),
-		"affected trace ids must be returned in a stable order so concurrent batches lock rows the same way")
-}
 
 // Two batches that reach the same rows in opposite request orders must not deadlock.
 // The schedule is forced, not raced: a blocker transaction holds row "m", the first
@@ -434,4 +396,57 @@ func waitForLockWait(t *testing.T, pool *pgxpool.Pool, pid int32) {
 		).Scan(&waiting)
 		return err == nil && waiting
 	}, 10*time.Second, 5*time.Millisecond, "backend %d never waited on a row lock", pid)
+}
+
+// The live timeline poll resumes after the newest row it has seen, keyed by the rows'
+// created_at and updated_at. Those were NOW(), the transaction start, so a batch that
+// began first but waited behind another batch for the trace lock committed rows that
+// sort before rows already polled: the poll skipped them until the trace ended (#419).
+// The schedule is forced: batch A begins, batch B runs and commits, then A writes.
+func TestProcessBatch_LaterCommitSortsAfterPolledRows(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
+	processor := ingest.NewProcessor(s, nil)
+	traceID := "trace-" + uuid.NewString()[:8]
+	batch := func(spanID string) *ingest.IngestRequest {
+		return &ingest.IngestRequest{
+			BatchKey: "batch-" + spanID,
+			Traces:   []ingest.TraceInput{{TraceID: traceID}},
+			Spans:    []ingest.SpanInput{{TraceID: traceID, SpanID: spanID, Name: spanID, StartTime: time.Now().UTC()}},
+			Events:   []ingest.EventInput{{TraceID: traceID, SpanID: spanID}},
+		}
+	}
+
+	txA, err := s.BeginTx(ctx, pgx.TxOptions{})
+	require.NoError(t, err)
+	defer func() { _ = txA.Rollback(ctx) }()
+	_, err = txA.Tx().Exec(ctx, "SELECT 1")
+	require.NoError(t, err)
+
+	_, err = ingest.NewService(s, nil, processor, nil).Ingest(ctx, projectID, batch("span-b"))
+	require.NoError(t, err)
+
+	_, err = processor.ProcessBatch(ctx, txA, projectID, batch("span-a"))
+	require.NoError(t, err)
+	require.NoError(t, txA.Commit(ctx))
+
+	cursorTimes := func(spanID string) (spanCreated, spanUpdated, eventCreated time.Time) {
+		t.Helper()
+		require.NoError(t, pool.QueryRow(ctx, `
+			SELECT s.created_at, s.updated_at, e.created_at
+			FROM spans s
+			JOIN traces t ON t.id = s.trace_id
+			JOIN span_events e ON e.trace_id = s.trace_id AND e.span_id = s.span_id
+			WHERE t.project_id = $1 AND t.trace_id = $2 AND s.span_id = $3`,
+			projectID, traceID, spanID).Scan(&spanCreated, &spanUpdated, &eventCreated))
+		return spanCreated, spanUpdated, eventCreated
+	}
+	bCreated, bUpdated, bEvent := cursorTimes("span-b")
+	aCreated, aUpdated, aEvent := cursorTimes("span-a")
+	latestPolled := slices.MaxFunc([]time.Time{bCreated, bUpdated, bEvent}, time.Time.Compare)
+	assert.True(t, aCreated.After(latestPolled), "span created_at %s, polled up to %s", aCreated, latestPolled)
+	assert.True(t, aUpdated.After(latestPolled), "span updated_at %s, polled up to %s", aUpdated, latestPolled)
+	assert.True(t, aEvent.After(latestPolled), "event created_at %s, polled up to %s", aEvent, latestPolled)
 }

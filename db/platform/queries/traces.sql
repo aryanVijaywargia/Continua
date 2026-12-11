@@ -5,10 +5,6 @@ LEFT JOIN sessions s ON s.id = t.session_id AND s.project_id = t.project_id
 WHERE t.id = sqlc.arg(id)
   AND (sqlc.narg(project_filter_id)::uuid IS NULL OR t.project_id = sqlc.narg(project_filter_id)::uuid);
 
--- name: GetTraceVersion :one
--- Get trace version for optimistic concurrency checks (e.g., rollup re-enqueue).
-SELECT version FROM traces WHERE id = $1;
-
 -- name: GetTraceByExternalID :one
 SELECT * FROM traces WHERE project_id = $1 AND trace_id = $2;
 
@@ -18,6 +14,15 @@ FROM traces
 WHERE project_id = $1
   AND engine_run_id = $2
 FOR UPDATE;
+
+-- name: ListTraceSessionExternalIDs :many
+-- The session each of the given traces is filed under, read without a lock. Ingest reads
+-- it before its session upserts, so a session that a trace will not take is not created.
+SELECT t.trace_id, s.external_id AS session_external_id
+FROM traces t
+JOIN sessions s ON s.id = t.session_id
+WHERE t.project_id = sqlc.arg(project_id)
+  AND t.trace_id = ANY(sqlc.arg(trace_ids)::text[]);
 
 -- name: GetTraceUUID :one
 SELECT id FROM traces WHERE project_id = $1 AND trace_id = $2;
@@ -161,21 +166,33 @@ WHERE engine_run_id = $1
 INSERT INTO traces (
     project_id, session_id, trace_id, name, user_id, tags,
     environment, release, metadata, input, output,
-    status, start_time, end_time
+    status, start_time, end_time, name_source
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 ON CONFLICT (project_id, trace_id) DO UPDATE SET
-    -- A record that keeps the session (OTLP: spans in different exports can disagree)
-    -- only files a trace that has no session yet. Moving the trace used to leave the
-    -- first session listing nothing.
-    session_id = CASE
-        WHEN sqlc.arg(keep_session)::boolean THEN COALESCE(traces.session_id, EXCLUDED.session_id)
-        ELSE COALESCE(EXCLUDED.session_id, traces.session_id)
-    END,
-    -- A fallback name only fills a trace with no name; any other name replaces it.
+    -- A trace keeps the first session it is filed under; a later session only files a
+    -- trace that has none yet. Moving the trace used to leave the first session listing
+    -- nothing.
+    session_id = COALESCE(traces.session_id, EXCLUDED.session_id),
+    -- A name fills a trace with no name. Otherwise a producer-set name (source 0) always
+    -- replaces the stored one, and a derived name replaces only a weaker derived one: a
+    -- root span name replaces a fallback, but not a workflow name an earlier export set.
+    -- The two CASEs share one condition, so name and name_source change together.
     name = CASE
-        WHEN sqlc.arg(name_is_fallback)::boolean THEN COALESCE(traces.name, EXCLUDED.name)
-        ELSE COALESCE(EXCLUDED.name, traces.name)
+        WHEN EXCLUDED.name IS NOT NULL AND (
+            traces.name IS NULL
+            OR EXCLUDED.name_source = 0
+            OR EXCLUDED.name_source < traces.name_source
+        ) THEN EXCLUDED.name
+        ELSE traces.name
+    END,
+    name_source = CASE
+        WHEN EXCLUDED.name IS NOT NULL AND (
+            traces.name IS NULL
+            OR EXCLUDED.name_source = 0
+            OR EXCLUDED.name_source < traces.name_source
+        ) THEN EXCLUDED.name_source
+        ELSE traces.name_source
     END,
     user_id = COALESCE(EXCLUDED.user_id, traces.user_id),
     tags = CASE WHEN EXCLUDED.tags IS NOT NULL AND array_length(EXCLUDED.tags, 1) > 0 THEN EXCLUDED.tags ELSE traces.tags END,
@@ -214,19 +231,3 @@ UPDATE traces
 SET status = $2, end_time = $3, updated_at = NOW(), version = version + 1
 WHERE id = $1
 RETURNING *;
-
--- name: UpdateTraceRollups :exec
-UPDATE traces
-SET
-    total_spans = $2,
-    total_tokens_in = $3,
-    total_tokens_out = $4,
-    total_cost = $5,
-    error_count = $6,
-    duration_ms = CASE
-        WHEN end_time IS NOT NULL AND start_time IS NOT NULL
-        THEN EXTRACT(EPOCH FROM (end_time - start_time)) * 1000
-        ELSE duration_ms
-    END,
-    updated_at = NOW()
-WHERE id = $1;

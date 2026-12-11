@@ -27,7 +27,7 @@ LINT_ENV := GOCACHE=$(GO_BUILD_CACHE) GOLANGCI_LINT_CACHE=$(GOLANGCI_LINT_CACHE)
 .PHONY: all setup generate build build-engine test test-go test-js lint lint-go lint-js \
         dev dev-server dev-web clean help migrate migrate-down docker docker-build \
         docker-up docker-down docker-logs demo reset-demo e2e seed-demo \
-        docs docs-dev docs-check
+        docs docs-dev docs-check measure
 
 # Default target
 all: generate build
@@ -136,6 +136,9 @@ test-all: test test-integration ## Run all tests including integration
 e2e: ## Run E2E tests (requires running server and database)
 	@echo "==> Running E2E tests..."
 	cd sdks/python && uv run python examples/e2e_demo.py
+
+measure: ## Measure startup, idle cost and a 5,000-span ingest (needs Postgres, see scripts/measure)
+	go run ./scripts/measure
 
 seed-demo: ## Reset and repopulate the public demo dataset through ingest
 	@echo "==> Seeding public demo data..."

@@ -145,6 +145,46 @@ func (a *Activator) Activate(ctx context.Context, claimedRun *enginedb.EngineRun
 	return tx.Commit(ctx)
 }
 
+// quarantineFailedActivation quarantines a claimed run whose activation returned
+// activationErr, so a run that can never activate stops retrying. It writes no
+// history; resuming the quarantine retries the activation.
+func (a *Activator) quarantineFailedActivation(ctx context.Context, claimedRun *enginedb.EngineRun, activationErr error) error {
+	tx, err := a.store.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	run, err := lockRunAfterParent(ctx, tx, claimedRun.ID)
+	if err != nil {
+		return err
+	}
+	if run.Status != enginedb.EngineRunLifecycleStatusRunning || !sameClaimedBy(run.ClaimedBy, claimedRun.ClaimedBy) {
+		return store.ErrStaleClaim
+	}
+	instance, err := tx.GetInstance(ctx, run.InstanceID)
+	if err != nil {
+		return err
+	}
+	detail := activationErr.Error()
+	decision := activationDecision{
+		Kind: decisionQuarantined,
+		WaitingFor: mustMarshalPayload(enginehistory.EngineInvariantWait{
+			Kind:   enginehistory.WaitKindEngineInvariant,
+			Detail: detail,
+		}),
+		CustomStatus:   publicjsonraw.Clone(run.CustomStatus),
+		FailureCode:    "activation_failed",
+		FailureMessage: detail,
+	}
+	if err := a.commitDecision(ctx, tx, &instance, &run, claimedRun.ClaimedBy, &decision); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // lockRunAfterParent locks a run for its activation, and first locks its parent run.
 //
 // Lock order for parent/child work, shared by every engine and platform path:
@@ -528,10 +568,11 @@ func (a *Activator) commitContinuationDecision(
 	if err != nil {
 		return err
 	}
-	// The API accepted these signals for the instance's current run, so the next run takes
-	// the ones this run did not (#390). The run's other inbox items end with it.
-	if _, err := tx.MovePendingSignalsToRun(ctx, run.ID, nextRun.ID); err != nil {
-		return fmt.Errorf("move pending signals to the next run: %w", err)
+	// The API accepted these signals and cancel requests for the instance's current run, so
+	// the next run takes the ones this run did not (#390). The run's other inbox items end
+	// with it.
+	if _, err := tx.MovePendingSignalsAndCancelsToRun(ctx, run.ID, nextRun.ID); err != nil {
+		return fmt.Errorf("move pending signals and cancels to the next run: %w", err)
 	}
 	if _, err := tx.DiscardOpenInboxItemsByRun(ctx, run.ID); err != nil {
 		return err

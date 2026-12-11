@@ -1011,7 +1011,7 @@ type IngestTraceInput struct {
 	// Session Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
 	Session *IngestSessionContext `json:"session,omitempty"`
 
-	// SessionId External session key. The server resolves/creates the internal session UUID from this value.
+	// SessionId External session key. The server resolves/creates the internal session UUID from this value. A trace keeps the first session it is stored with: a later record that names a different session for the same trace_id does not move it, and the server logs a warning. A trace stored without a session takes the first session a later record names.
 	SessionId *string                 `json:"session_id,omitempty"`
 	StartTime *time.Time              `json:"start_time,omitempty"`
 	Status    *IngestTraceInputStatus `json:"status,omitempty"`

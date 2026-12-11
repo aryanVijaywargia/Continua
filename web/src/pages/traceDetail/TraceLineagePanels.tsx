@@ -31,13 +31,11 @@ export function TraceLineageBreadcrumb({
   }
 
   return (
-    <section className="mt-4">
-      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--continua-text-muted)]">
-        Lineage
-      </p>
+    <section>
+      <p className="text-[11px] uppercase tracking-[0.04em] text-fg-3">Lineage</p>
       <nav
         aria-label="Trace lineage"
-        className="mt-2 flex flex-wrap items-center gap-2 text-sm"
+        className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs"
       >
         {chain.length > 1 ? (
           chain.map((lineageTrace, index) => {
@@ -48,17 +46,17 @@ export function TraceLineageBreadcrumb({
                 className="contents"
               >
                 {index > 0 ? (
-                  <span className="text-[var(--continua-text-muted)]">›</span>
+                  <span className="text-fg-3">/</span>
                 ) : null}
                 {isCurrent ? (
-                  <span className="rounded-full border border-[var(--continua-border-soft)] bg-[var(--continua-surface-elevated)] px-3 py-1.5 font-medium text-[var(--continua-text-primary)]">
+                  <span aria-current="page" className="rounded-[3px] border border-line-strong bg-sel px-2 py-0.5 font-medium text-fg">
                     {lineageTrace.name}
                   </span>
                 ) : (
                   <Link
                     to={appendProjectToPath(`/traces/${lineageTrace.id}`, projectId)}
                     state={{ returnTo }}
-                    className="rounded-full border border-[var(--continua-border-soft)] bg-[var(--continua-surface-muted)] px-3 py-1.5 font-medium text-[var(--continua-text-secondary)] transition hover:border-[var(--continua-border-strong)] hover:text-[var(--continua-accent)]"
+                    className="rounded-[3px] border border-line px-2 py-0.5 text-fg-2 hover:bg-hover hover:text-fg"
                   >
                     {lineageTrace.name}
                   </Link>
@@ -67,7 +65,7 @@ export function TraceLineageBreadcrumb({
             );
           })
         ) : (
-          <span className="rounded-full border border-[var(--continua-border-soft)] bg-[var(--continua-surface-muted)] px-3 py-1.5 text-[var(--continua-text-muted)]">
+          <span className="text-fg-3">
             Loading lineage...
           </span>
         )}
@@ -196,7 +194,7 @@ function TraceLineageSummaryBreadcrumb({
                 className="contents"
               >
                 {index > 0 ? (
-                  <span className="text-[var(--continua-text-muted)]">›</span>
+                  <span className="text-fg-3">/</span>
                 ) : null}
                 {isCurrent ? (
                   <span className="rounded-lg border border-[var(--continua-border-soft)] bg-[var(--continua-surface-elevated)] px-3 py-2 font-medium text-[var(--continua-text-primary)]">

@@ -227,6 +227,15 @@ export function isAuthError(error: unknown): error is ApiError {
   );
 }
 
+/**
+ * Every /v1/engine/* route returns 404 when the server runs with
+ * ENGINE_PUBLIC_API_ENABLED off. That is a configuration fact, so callers
+ * do not poll it (the default retry policy already skips 4xx answers).
+ */
+export function isEngineApiDisabled(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status === 404;
+}
+
 export interface ComparisonTooLargeErrorDetail {
   baseline_span_count: number;
   candidate_span_count: number;
@@ -1044,6 +1053,21 @@ export async function fetchTraces(params: FetchTracesParams = {}): Promise<Trace
   const query = buildCanonicalQueryString(params);
   const path = query ? `/api/traces?${query}` : '/api/traces';
   return fetchAPI<TraceList>(path);
+}
+
+/**
+ * Count engine runs, optionally for one status. `fetchTraces` rounds
+ * `limit` up to a page size, so this asks for one row directly.
+ */
+export async function fetchEngineRunTotal(
+  engineRunStatus?: FetchTracesParams['engine_run_status']
+): Promise<number> {
+  const query = new URLSearchParams({ engine_only: 'true', limit: '1' });
+  if (engineRunStatus) {
+    query.set('engine_run_status', engineRunStatus);
+  }
+  const page = await fetchAPI<TraceList>(`/api/traces?${query.toString()}`);
+  return page.total;
 }
 
 /**

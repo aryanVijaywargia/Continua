@@ -55,8 +55,10 @@ into the Go binary. Implemented surfaces include:
 River workers run inside the platform server process and currently handle:
 
 - Async ingest batch processing
-- Trace rollup computation (status, duration, cost, token counts)
 - Failed payload cleanup
+
+Trace totals (span and error counts, duration, cost, token counts) are written in the
+ingest transaction, not by a worker.
 
 ### Engine worker runtime (preview)
 

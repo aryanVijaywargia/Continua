@@ -53,6 +53,28 @@ func TestBuildSessionNarrative_SummaryAggregatesAcrossMultipleTraces(t *testing.
 	assert.True(t, narrative.Summary.LastActivityAt.Equal(base.Add(10*time.Minute)))
 }
 
+func TestBuildSessionNarrative_SummaryCostCanPassOneMillionDollars(t *testing.T) {
+	pool := testutil.TestDB(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	q := s.Queries()
+
+	projectID := testutil.CreateTestProject(t, ctx, q)
+	session := createNarrativeSession(ctx, t, q, projectID, "session-large-cost")
+	base := time.Date(2026, 3, 20, 9, 0, 0, 0, time.UTC)
+
+	// A trace total has no upper bound, so one trace or the session sum can pass $1M.
+	createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-big", "Big", "ok", base, timePtr(base.Add(time.Minute)), nil, 0, 0, 1_200_000.5, 0)
+	createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-small", "Small", "ok", base.Add(2*time.Minute), timePtr(base.Add(3*time.Minute)), nil, 0, 0, 0.25, 0)
+
+	narrative, err := s.BuildSessionNarrative(ctx, projectID, session.ID, 100)
+	require.NoError(t, err)
+
+	assert.InDelta(t, 1_200_000.75, numericToFloat64(t, narrative.Summary.TotalCostUsd), 0.0001)
+	require.Len(t, narrative.Traces, 2)
+	assert.InDelta(t, 1_200_000.5, numericToFloat64(t, narrative.Traces[0].TotalCostUsd), 0.0001)
+}
+
 func TestBuildSessionNarrative_UnknownStatusCountsAsRunning(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
@@ -243,10 +265,6 @@ func TestBuildSessionNarrative_ExplicitLineageMetadata(t *testing.T) {
 	s := store.New(pool)
 	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	otherSession := createNarrativeSession(ctx, t, q, projectID, "session-out-of-set")
-	otherTrace := createNarrativeTrace(t, ctx, pool, q, projectID, otherSession.ID, "trace-out-of-set", "Other", "completed", time.Date(2026, 3, 20, 17, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 20, 17, 1, 0, 0, time.UTC)), nil, 0, 0, 0, 0)
-
 	testCases := []struct {
 		name                string
 		metadata            map[string]any
@@ -282,7 +300,7 @@ func TestBuildSessionNarrative_ExplicitLineageMetadata(t *testing.T) {
 			name: "out of session metadata ignored",
 			metadata: map[string]any{
 				"__continua_lineage": map[string]any{
-					"parent_trace_id": otherTrace.TraceID,
+					"parent_trace_id": "trace-out-of-set",
 				},
 			},
 			expectedType: store.SessionNarrativeLineageTypeUnlinked,
@@ -291,7 +309,12 @@ func TestBuildSessionNarrative_ExplicitLineageMetadata(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			session := createNarrativeSession(ctx, t, q, projectID, "session-explicit-"+uuid.NewString()[:8])
+			// Each case reuses the same trace ids, and a trace keeps its first session, so
+			// each case gets its own project.
+			projectID := testutil.CreateTestProject(t, ctx, q)
+			otherSession := createNarrativeSession(ctx, t, q, projectID, "session-out-of-set")
+			createNarrativeTrace(t, ctx, pool, q, projectID, otherSession.ID, "trace-out-of-set", "Other", "completed", time.Date(2026, 3, 20, 17, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 20, 17, 1, 0, 0, time.UTC)), nil, 0, 0, 0, 0)
+			session := createNarrativeSession(ctx, t, q, projectID, "session-explicit")
 			base := time.Date(2026, 3, 20, 18, 0, 0, 0, time.UTC)
 
 			createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-parent-explicit", "Parent", "completed", base, timePtr(base.Add(10*time.Minute)), nil, 0, 0, 0, 0)
@@ -376,16 +399,11 @@ func createNarrativeTrace(
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, q.UpdateTraceRollups(ctx, platform.UpdateTraceRollupsParams{
-		ID:             trace.ID,
-		TotalSpans:     testutil.Int32Ptr(0),
-		TotalTokensIn:  totalTokensIn,
-		TotalTokensOut: totalTokensOut,
-		TotalCost:      testutil.PgtypeNumericFromFloat64(totalCost),
-		ErrorCount:     testutil.Int32Ptr(errorCount),
-	}))
-
-	_, err = pool.Exec(ctx, "UPDATE traces SET server_received_at = $2 WHERE id = $1", trace.ID, startedAt)
+	_, err = pool.Exec(ctx, `
+		UPDATE traces
+		SET server_received_at = $2, total_tokens_in = $3, total_tokens_out = $4, total_cost = $5, error_count = $6
+		WHERE id = $1`,
+		trace.ID, startedAt, totalTokensIn, totalTokensOut, totalCost, errorCount)
 	require.NoError(t, err)
 
 	return trace

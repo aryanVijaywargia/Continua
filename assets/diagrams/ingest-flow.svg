@@ -68,7 +68,7 @@
       <text x="24" y="38" fill="#94A3B8" font-size="20" font-weight="700">06 · STORE</text>
       <text x="24" y="98" fill="#F8FAFC" font-size="28" font-weight="700">Postgres write</text>
       <text x="24" y="138" fill="#94A3B8" font-size="20">traces · spans · events</text>
-      <text x="24" y="168" fill="#64748B" font-size="18">rollups follow async</text>
+      <text x="24" y="168" fill="#64748B" font-size="18">totals in the same tx</text>
     </g>
   </g>
 
@@ -114,7 +114,7 @@
         <g transform="translate(260 0)">
           <rect width="240" height="48" rx="24" fill="#0F172A" stroke="#1E293B"/>
           <circle cx="24" cy="24" r="6" fill="#60A5FA"/>
-          <text x="44" y="32">rollup worker</text>
+          <text x="44" y="32">totals in same tx</text>
         </g>
         <g transform="translate(520 0)">
           <rect width="240" height="48" rx="24" fill="#0F172A" stroke="#1E293B"/>

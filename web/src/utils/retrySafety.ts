@@ -33,8 +33,8 @@ const CLASSIFICATION_PRIORITY: Record<RetrySafetyClassification, number> = {
 
 const CLASSIFICATION_LABELS: Record<RetrySafetyClassification, string> = {
   retryable: 'Retryable',
-  unsafe: 'Unsafe',
-  unknown: 'Unknown',
+  unsafe: 'Retry unsafe',
+  unknown: 'Retry safety unknown',
 };
 
 const REASON_EXPLANATIONS: Record<RetrySafetyReason, string> = {

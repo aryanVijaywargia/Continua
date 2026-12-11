@@ -228,6 +228,29 @@ describe('SessionsPage', () => {
     expect(screen.getByTitle(OTHER_SESSION_ID)).toHaveTextContent(OTHER_SESSION_ID.slice(0, 8));
   });
 
+  it('opens a session from anywhere on its row and filters by its user', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    const { router } = renderTraceRoutes(['/sessions']);
+
+    expect(await screen.findByText('conv-checkout-123')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Filter by user user-456' }));
+    await waitFor(() => {
+      expect(router.state.location.search).toBe('?user_id=user-456');
+    });
+
+    await user.keyboard('{Meta>}');
+    await user.click(screen.getByTitle(SESSION_ONE.id));
+    await user.keyboard('{/Meta}');
+    expect(router.state.location.pathname).toBe('/sessions');
+
+    await user.click(screen.getByTitle(SESSION_ONE.id));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/sessions/${SESSION_ONE.id}`);
+    });
+  });
+
   it('does not fan out narrative requests while rendering the session index', async () => {
     fetchMock.mockImplementation(buildFetchHandler());
 

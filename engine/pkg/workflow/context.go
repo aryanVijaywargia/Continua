@@ -76,6 +76,11 @@ type Context interface {
 	Now() time.Time
 	Sleep(key string, d time.Duration) error
 	SleepUntil(key string, at time.Time) error
+	// SideEffect runs fn once and records its value in history; replay returns the
+	// recorded value. An error from fn fails the run with code side_effect_failed
+	// instead of returning to the workflow, because a failed call records nothing
+	// to replay. The returned error reports an empty key, a nil fn, or a value
+	// that does not decode into out.
 	SideEffect(key string, fn func() (any, error), out any) error
 	GetVersion(changeID string, minSupported, maxSupported int) int
 	ReceiveSignal(name string, out any) error

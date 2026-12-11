@@ -1,3 +1,9 @@
+@import '@fontsource/ibm-plex-sans/400.css';
+@import '@fontsource/ibm-plex-sans/500.css';
+@import '@fontsource/ibm-plex-sans/600.css';
+@import '@fontsource/ibm-plex-sans/700.css';
+@import '@fontsource/ibm-plex-sans-condensed/500.css';
+@import '@fontsource/ibm-plex-sans-condensed/600.css';
 @import '@fontsource/ibm-plex-mono/400.css';
 @import '@fontsource/ibm-plex-mono/500.css';
 
@@ -14,180 +20,172 @@
 @tailwind utilities;
 
 @layer base {
+  /*
+   * Design tokens. Values come from the redesign artboards; Tailwind exposes
+   * them as colors (see tailwind.config.js and components/ui/README.md).
+   */
   :root {
     color-scheme: light;
-    --continua-font-sans: 'Manrope', system-ui, -apple-system, sans-serif;
-    --continua-font-mono: 'IBM Plex Mono', 'SFMono-Regular', monospace;
-    --font-sans: var(--continua-font-sans);
-    --font-mono: var(--continua-font-mono);
-    --continua-app-bg: #fafaf8;
-    --continua-shell-rail: rgba(255, 255, 255, 0.94);
-    --continua-shell-topbar: rgba(250, 250, 248, 0.9);
-    --continua-surface: rgba(255, 255, 255, 0.86);
-    --continua-surface-elevated: rgba(255, 255, 255, 0.98);
-    --continua-surface-muted: rgba(240, 240, 236, 0.9);
-    --continua-border-soft: rgba(220, 221, 217, 0.72);
-    --continua-border-strong: rgba(102, 103, 96, 0.36);
-    --continua-text-primary: #262626;
-    --continua-text-secondary: #666760;
-    --continua-text-muted: #666760;
-    --continua-accent: #7864a7;
-    --continua-accent-strong: #66528f;
-    --continua-accent-contrast: #ffffff;
-    --continua-accent-faint: rgba(120, 100, 167, 0.12);
-    --continua-shadow-soft: 0 20px 48px -28px rgba(38, 38, 38, 0.2);
-    --continua-panel-separator: #dcddd9;
-    --continua-error: #b94d55;
-    --continua-error-faint: rgba(185, 77, 85, 0.1);
-    --continua-error-border: rgba(185, 77, 85, 0.3);
-    --continua-secondary: #946000;
-    --continua-secondary-container: rgba(148, 96, 0, 0.12);
-    --continua-tertiary: #217966;
-    --continua-tertiary-container: rgba(33, 121, 102, 0.12);
-    --continua-waterfall-failed-bg: rgba(185, 77, 85, 0.1);
-    --continua-waterfall-failed-border: rgba(185, 77, 85, 0.4);
-    --continua-waterfall-running-bg: rgba(120, 100, 167, 0.12);
-    --continua-waterfall-running-border: rgba(120, 100, 167, 0.42);
-    --continua-waterfall-running-dot: #7864a7;
-    --continua-waterfall-success-bg: rgba(33, 121, 102, 0.1);
-    --continua-waterfall-success-border: rgba(33, 121, 102, 0.4);
-    --continua-waterfall-success-selected-bg: rgba(120, 100, 167, 0.12);
-    --continua-waterfall-success-selected-border: rgba(120, 100, 167, 0.44);
-    --continua-waterfall-tick-color: rgba(102, 103, 96, 0.18);
-    --c-app-bg: #fafaf8;
-    --c-sidebar-bg: #ffffff;
-    --c-surface: #ffffff;
-    --c-surface-elevated: #ffffff;
-    --c-surface-muted: #f0f0ec;
-    --c-table-head-bg: #f0f0ec;
-    --c-row-hover-bg: rgba(38, 38, 38, 0.035);
-    --c-row-selected-bg: rgba(120, 100, 167, 0.1);
-    --c-nav-active-bg: rgba(120, 100, 167, 0.1);
-    --c-nav-hover-bg: rgba(38, 38, 38, 0.045);
-    --c-kbd-bg: rgba(38, 38, 38, 0.04);
-    --c-border: #dcddd9;
-    --c-border-subtle: rgba(220, 221, 217, 0.66);
-    --c-border-strong: rgba(102, 103, 96, 0.42);
-    --c-text-primary: #262626;
-    --c-text-secondary: #666760;
-    --c-text-muted: #666760;
-    --c-text-inverse: #ffffff;
-    --c-accent: #7864a7;
-    --c-accent-text: #66528f;
-    --c-accent-faint: rgba(120, 100, 167, 0.12);
-    --c-accent-border: rgba(120, 100, 167, 0.36);
-    --c-focus: rgba(120, 100, 167, 0.58);
-    --c-blue: #7864a7;
-    --c-blue-text: #66528f;
-    --c-blue-faint: rgba(120, 100, 167, 0.12);
-    --c-blue-border: rgba(120, 100, 167, 0.34);
-    --c-green: #217966;
-    --c-green-text: #176654;
-    --c-green-faint: rgba(33, 121, 102, 0.1);
-    --c-green-border: rgba(33, 121, 102, 0.32);
-    --c-red: #b94d55;
-    --c-red-text: #9f3c44;
-    --c-red-faint: rgba(185, 77, 85, 0.1);
-    --c-red-border: rgba(185, 77, 85, 0.32);
-    --c-amber: #a66b00;
-    --c-amber-text: #875700;
-    --c-amber-faint: rgba(166, 107, 0, 0.11);
-    --c-amber-border: rgba(166, 107, 0, 0.32);
-    --c-muted: #666760;
-    --c-muted-text: #666760;
-    --c-bar-success: #217966;
-    --c-bar-success-bg: rgba(33, 121, 102, 0.14);
-    --c-bar-running: #7864a7;
-    --c-bar-running-bg: rgba(120, 100, 167, 0.14);
-    --c-bar-failed: #b94d55;
-    --c-bar-failed-bg: rgba(185, 77, 85, 0.14);
-    --c-bar-tick: rgba(38, 38, 38, 0.08);
+    --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+    --font-condensed: 'IBM Plex Sans Condensed', 'Arial Narrow', sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --ground: #f4f5f0;
+    --rail: #eceee7;
+    --panel: #fbfcf9;
+    --code: #eef0ea;
+    --line: #d9ddd5;
+    --line-strong: #bcc3ba;
+    --fg: #12161a;
+    --fg-2: #454d54;
+    --fg-3: #626a73;
+    --accent: #2438d8;
+    --on-accent: #ffffff;
+    --accent-bg: rgba(36, 56, 216, 0.08);
+    --ok: #086b61;
+    --err: #cc2e1c;
+    --err-bg: rgba(204, 46, 28, 0.07);
+    --err-line: rgba(204, 46, 28, 0.35);
+    --warn: #8a5a00;
+    --warn-bg: rgba(138, 90, 0, 0.08);
+    --warn-line: rgba(138, 90, 0, 0.3);
+    --hover: rgba(18, 22, 26, 0.05);
+    --sel: #ffec80;
+    --mark: transparent;
+    --bar: #b4bbb2;
+    --kind-llm: #2438d8;
+    --kind-tool: #454d54;
+    --kind-retr: #086b61;
+    --kind-embed: #086b61;
+    --kind-agent: #12161a;
+    --kind-state: #8a5a00;
+
+    --continua-shadow-soft: 0 20px 48px -28px rgba(18, 22, 26, 0.2);
   }
 
   html.dark {
     color-scheme: dark;
-    --continua-app-bg: #202124;
-    --continua-shell-rail: rgba(41, 42, 44, 0.95);
-    --continua-shell-topbar: rgba(32, 33, 36, 0.9);
-    --continua-surface: rgba(41, 42, 44, 0.9);
-    --continua-surface-elevated: rgba(41, 42, 44, 0.98);
-    --continua-surface-muted: rgba(36, 37, 39, 0.94);
-    --continua-border-soft: rgba(65, 66, 68, 0.8);
-    --continua-border-strong: rgba(180, 180, 177, 0.3);
-    --continua-text-primary: #fafaf8;
-    --continua-text-secondary: #b4b4b1;
-    --continua-text-muted: #b4b4b1;
-    --continua-accent: #b5a2d8;
-    --continua-accent-strong: #d0c0ed;
-    --continua-accent-contrast: #202124;
-    --continua-accent-faint: rgba(181, 162, 216, 0.16);
+    --ground: #0f1215;
+    --rail: #0c0f11;
+    --panel: #13171b;
+    --code: #0b0e10;
+    --line: #242a2f;
+    --line-strong: #343c42;
+    --fg: #eceee8;
+    --fg-2: #aab1b3;
+    --fg-3: #8b9397;
+    --accent: #93a3ff;
+    --on-accent: #0f1215;
+    --accent-bg: rgba(147, 163, 255, 0.13);
+    --ok: #4fd1c0;
+    --err: #ff7461;
+    --err-bg: rgba(255, 116, 97, 0.1);
+    --err-line: rgba(255, 116, 97, 0.35);
+    --warn: #f0b45a;
+    --warn-bg: rgba(240, 180, 90, 0.1);
+    --warn-line: rgba(240, 180, 90, 0.3);
+    --hover: rgba(236, 238, 232, 0.05);
+    --sel: #222930;
+    --mark: #ffe45c;
+    --bar: #454d54;
+    --kind-llm: #93a3ff;
+    --kind-tool: #b9c0c4;
+    --kind-retr: #4fd1c0;
+    --kind-embed: #4fd1c0;
+    --kind-agent: #eceee8;
+    --kind-state: #f0b45a;
+
     --continua-shadow-soft: 0 20px 48px -28px rgba(0, 0, 0, 0.72);
-    --continua-panel-separator: #414244;
-    --continua-error: #f49ba2;
-    --continua-error-faint: rgba(244, 155, 162, 0.15);
-    --continua-error-border: rgba(244, 155, 162, 0.35);
-    --continua-secondary: #f0c96b;
-    --continua-secondary-container: rgba(240, 201, 107, 0.14);
-    --continua-tertiary: #7dd7bb;
-    --continua-tertiary-container: rgba(125, 215, 187, 0.14);
-    --continua-waterfall-failed-bg: rgba(244, 155, 162, 0.14);
-    --continua-waterfall-failed-border: rgba(244, 155, 162, 0.48);
-    --continua-waterfall-running-bg: rgba(181, 162, 216, 0.16);
-    --continua-waterfall-running-border: rgba(181, 162, 216, 0.48);
-    --continua-waterfall-running-dot: #b5a2d8;
-    --continua-waterfall-success-bg: rgba(125, 215, 187, 0.14);
-    --continua-waterfall-success-border: rgba(125, 215, 187, 0.46);
-    --continua-waterfall-success-selected-bg: rgba(181, 162, 216, 0.16);
-    --continua-waterfall-success-selected-border: rgba(181, 162, 216, 0.5);
-    --continua-waterfall-tick-color: rgba(180, 180, 177, 0.16);
-    --c-app-bg: #202124;
-    --c-sidebar-bg: #292a2c;
-    --c-surface: #292a2c;
-    --c-surface-elevated: #292a2c;
-    --c-surface-muted: #242527;
-    --c-table-head-bg: #242527;
-    --c-row-hover-bg: rgba(250, 250, 248, 0.045);
-    --c-row-selected-bg: rgba(181, 162, 216, 0.16);
-    --c-nav-active-bg: rgba(181, 162, 216, 0.16);
-    --c-nav-hover-bg: rgba(250, 250, 248, 0.055);
-    --c-kbd-bg: rgba(250, 250, 248, 0.06);
-    --c-border: #414244;
-    --c-border-subtle: rgba(65, 66, 68, 0.7);
-    --c-border-strong: rgba(180, 180, 177, 0.34);
-    --c-text-primary: #fafaf8;
-    --c-text-secondary: #b4b4b1;
-    --c-text-muted: #b4b4b1;
-    --c-text-inverse: #202124;
-    --c-accent: #b5a2d8;
-    --c-accent-text: #d0c0ed;
-    --c-accent-faint: rgba(181, 162, 216, 0.16);
-    --c-accent-border: rgba(181, 162, 216, 0.42);
-    --c-focus: rgba(181, 162, 216, 0.7);
-    --c-blue: #b5a2d8;
-    --c-blue-text: #d0c0ed;
-    --c-blue-faint: rgba(181, 162, 216, 0.16);
-    --c-blue-border: rgba(181, 162, 216, 0.4);
-    --c-green: #7dd7bb;
-    --c-green-text: #9ce3ca;
-    --c-green-faint: rgba(125, 215, 187, 0.14);
-    --c-green-border: rgba(125, 215, 187, 0.38);
-    --c-red: #f49ba2;
-    --c-red-text: #ffc0c5;
-    --c-red-faint: rgba(244, 155, 162, 0.15);
-    --c-red-border: rgba(244, 155, 162, 0.38);
-    --c-amber: #f0c96b;
-    --c-amber-text: #f7d98f;
-    --c-amber-faint: rgba(240, 201, 107, 0.14);
-    --c-amber-border: rgba(240, 201, 107, 0.36);
-    --c-muted: #b4b4b1;
-    --c-muted-text: #b4b4b1;
-    --c-bar-success: #7dd7bb;
-    --c-bar-success-bg: rgba(125, 215, 187, 0.16);
-    --c-bar-running: #b5a2d8;
-    --c-bar-running-bg: rgba(181, 162, 216, 0.16);
-    --c-bar-failed: #f49ba2;
-    --c-bar-failed-bg: rgba(244, 155, 162, 0.16);
-    --c-bar-tick: rgba(180, 180, 177, 0.16);
+  }
+
+  /*
+   * Older names that existing pages still use. They resolve to the design
+   * tokens above, so they follow the theme. New code uses the tokens.
+   */
+  :root {
+    --continua-font-sans: var(--font-sans);
+    --continua-font-mono: var(--font-mono);
+    --continua-app-bg: var(--ground);
+    --continua-shell-rail: var(--rail);
+    --continua-shell-topbar: var(--ground);
+    --continua-surface: var(--panel);
+    --continua-surface-elevated: var(--panel);
+    --continua-surface-muted: var(--code);
+    --continua-border-soft: var(--line);
+    --continua-border-strong: var(--line-strong);
+    --continua-text-primary: var(--fg);
+    --continua-text-secondary: var(--fg-2);
+    --continua-text-muted: var(--fg-3);
+    --continua-accent: var(--accent);
+    --continua-accent-strong: var(--accent);
+    --continua-accent-contrast: var(--on-accent);
+    --continua-accent-faint: var(--accent-bg);
+    --continua-panel-separator: var(--line);
+    --continua-error: var(--err);
+    --continua-error-faint: var(--err-bg);
+    --continua-error-border: var(--err-line);
+    --continua-secondary: var(--warn);
+    --continua-secondary-container: var(--warn-bg);
+    --continua-tertiary: var(--ok);
+    --continua-tertiary-container: color-mix(in srgb, var(--ok) 10%, transparent);
+    --continua-waterfall-failed-bg: var(--err-bg);
+    --continua-waterfall-failed-border: var(--err-line);
+    --continua-waterfall-running-bg: var(--accent-bg);
+    --continua-waterfall-running-border: color-mix(in srgb, var(--accent) 40%, transparent);
+    --continua-waterfall-running-dot: var(--accent);
+    --continua-waterfall-success-bg: color-mix(in srgb, var(--ok) 10%, transparent);
+    --continua-waterfall-success-border: color-mix(in srgb, var(--ok) 40%, transparent);
+    --continua-waterfall-success-selected-bg: var(--sel);
+    --continua-waterfall-success-selected-border: var(--line-strong);
+    --continua-waterfall-tick-color: var(--line);
+    --c-app-bg: var(--ground);
+    --c-sidebar-bg: var(--rail);
+    --c-surface: var(--panel);
+    --c-surface-elevated: var(--panel);
+    --c-surface-muted: var(--code);
+    --c-table-head-bg: var(--ground);
+    --c-row-hover-bg: var(--hover);
+    --c-row-selected-bg: var(--sel);
+    --c-nav-active-bg: var(--sel);
+    --c-nav-hover-bg: var(--hover);
+    --c-kbd-bg: var(--hover);
+    --c-border: var(--line);
+    --c-border-subtle: var(--line);
+    --c-border-strong: var(--line-strong);
+    --c-text-primary: var(--fg);
+    --c-text-secondary: var(--fg-2);
+    --c-text-muted: var(--fg-3);
+    --c-text-inverse: var(--ground);
+    --c-accent: var(--accent);
+    --c-accent-text: var(--accent);
+    --c-accent-faint: var(--accent-bg);
+    --c-accent-border: color-mix(in srgb, var(--accent) 35%, transparent);
+    --c-focus: var(--accent);
+    --c-blue: var(--accent);
+    --c-blue-text: var(--accent);
+    --c-blue-faint: var(--accent-bg);
+    --c-blue-border: color-mix(in srgb, var(--accent) 35%, transparent);
+    --c-green: var(--ok);
+    --c-green-text: var(--ok);
+    --c-green-faint: color-mix(in srgb, var(--ok) 9%, transparent);
+    --c-green-border: color-mix(in srgb, var(--ok) 32%, transparent);
+    --c-red: var(--err);
+    --c-red-text: var(--err);
+    --c-red-faint: var(--err-bg);
+    --c-red-border: var(--err-line);
+    --c-amber: var(--warn);
+    --c-amber-text: var(--warn);
+    --c-amber-faint: var(--warn-bg);
+    --c-amber-border: var(--warn-line);
+    --c-muted: var(--fg-3);
+    --c-muted-text: var(--fg-3);
+    --c-bar-success: var(--ok);
+    --c-bar-success-bg: color-mix(in srgb, var(--ok) 14%, transparent);
+    --c-bar-running: var(--accent);
+    --c-bar-running-bg: var(--accent-bg);
+    --c-bar-failed: var(--err);
+    --c-bar-failed-bg: var(--err-bg);
+    --c-bar-tick: var(--line);
   }
 
   html,
@@ -196,21 +194,22 @@
     min-height: 100%;
   }
   body {
-    background-color: var(--c-app-bg);
-    color: var(--c-text-primary);
-    font-family: var(--continua-font-sans);
+    background-color: var(--ground);
+    color: var(--fg);
+    font-family: var(--font-sans);
     font-size: 13px;
+    line-height: 1.4;
     @apply antialiased;
   }
   code,
   kbd,
   pre,
   samp {
-    font-family: var(--continua-font-mono);
+    font-family: var(--font-mono);
   }
   ::selection {
-    background: var(--continua-accent-strong);
-    color: var(--continua-accent-contrast);
+    background: var(--accent);
+    color: var(--on-accent);
   }
   .material-symbols-outlined {
     font-variation-settings:
@@ -275,27 +274,7 @@
     animation: continua-shell-enter 240ms ease-out;
   }
   .console-theme {
-    background: var(--c-app-bg);
-  }
-  .console-sidebar {
-    background: color-mix(in srgb, var(--c-sidebar-bg) 94%, transparent);
-    box-shadow: 12px 0 36px -30px
-      color-mix(in srgb, var(--c-text-primary) 32%, transparent);
-    backdrop-filter: blur(18px);
-  }
-  .console-topbar {
-    background: color-mix(in srgb, var(--c-app-bg) 88%, transparent);
-    backdrop-filter: blur(18px);
-  }
-  .console-nav-link[aria-current='page'] {
-    box-shadow: inset 2px 0 0 var(--c-accent);
-    color: var(--c-text-primary);
-  }
-  .console-nav-link[aria-current='page'] svg {
-    color: var(--c-accent-text);
-  }
-  .console-page-header {
-    background: color-mix(in srgb, var(--c-surface) 54%, transparent);
+    background: var(--ground);
   }
   .app-overlay-enter {
     animation: continua-overlay-enter 180ms ease-out;
@@ -390,8 +369,8 @@
   }
   .console-theme
     :is(a, button, input, select, textarea, [tabindex]):focus-visible {
-    outline: 2px solid var(--c-focus);
-    outline-offset: 2px;
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 }
 

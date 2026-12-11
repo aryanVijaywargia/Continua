@@ -177,7 +177,7 @@ func TestFinishedRunCancelsOpenWork(t *testing.T) {
 				if openInbox != 0 {
 					t.Fatalf("open inbox items = %d, want 0 after the run finished", openInbox)
 				}
-				if _, err := store.HeartbeatLocalActivityTask(ctx, task.ID, "activity-worker"); !errors.Is(err, enginestore.ErrStaleClaim) {
+				if _, err := store.HeartbeatLocalActivityTask(ctx, task.ID, "activity-worker", task.AttemptCount); !errors.Is(err, enginestore.ErrStaleClaim) {
 					t.Fatalf("HeartbeatLocalActivityTask() error = %v, want ErrStaleClaim", err)
 				}
 				historyAtFinish, err := store.GetHistoryByRun(ctx, run.ID)
