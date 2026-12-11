@@ -57,7 +57,7 @@ export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmod
 http://127.0.0.1:8080
 ```
 
-The server binds `127.0.0.1` by default and needs no credential there: there is no API key. A request picks its project with the `project_id` query parameter or the `X-Continua-Project` header (a new name creates the project). A request that names no project goes to the `default` project, which the server creates at start.
+The server binds `127.0.0.1` by default and needs no credential there: there is no API key. A request picks its project with the `project_id` query parameter (the UUID of an existing project), else the `X-Continua-Project` header (a new name creates the project). A request that names no project goes to the `default` project, which the server creates at start.
 
 Send sample traces (needs Python and uv):
 
