@@ -246,3 +246,25 @@ func TestDeleteProject_RemovesItsData(t *testing.T) {
 	assert.Equal(t, map[string]int{"ingest_batches": 0, "sessions": 0, "traces": 0, "spans": 0, "span_events": 0},
 		projectRowCounts(t, platformStore, project.ID))
 }
+
+func TestNewRouter_InvalidProjectHeaderIsBadRequest(t *testing.T) {
+	handler, _ := newIngestRouter(t, "")
+
+	for _, tt := range []struct{ name, value string }{
+		{name: "invalid UTF-8", value: "agent\xff"},
+		{name: "control character", value: "a\x01b"},
+		{name: "tab", value: "a\tb"},
+		{name: "over the limit in characters", value: strings.Repeat("é", store.MaxProjectNameLength+1)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/traces", http.NoBody)
+			req.Header.Set(middleware.ProjectHeader, tt.value)
+			rec := httptest.NewRecorder()
+
+			handler.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			assert.Equal(t, "invalid_project_name", decodeJSONBody[Error](t, rec).Code)
+		})
+	}
+}

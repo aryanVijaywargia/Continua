@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -62,13 +64,50 @@ func TestCreateProject_ReturnsProjectWithoutKey(t *testing.T) {
 	assert.Equal(t, name, stored.Name)
 }
 
-func TestCreateProject_RejectsEmptyName(t *testing.T) {
+// Every name the store cannot hold, or that no one could read back, is the
+// client's error: 400, never a 500 from Postgres.
+func TestCreateAndUpdateProject_RejectInvalidNames(t *testing.T) {
 	pool := testutil.TestDB(t)
 	server := NewServer(store.New(pool), nil)
+	project, err := server.store.CreateProject(context.Background(), testutil.UniqueID("rename-target"))
+	require.NoError(t, err)
 
-	rec := invokeCreateProject(t, server, "   ")
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "empty", body: `{"name":""}`},
+		{name: "only space", body: `{"name":"   "}`},
+		{name: "NUL", body: `{"name":"a\u0000b"}`},
+		{name: "tab", body: `{"name":"a\tb"}`},
+		{name: "newline", body: `{"name":"a\nb"}`},
+		{name: "over the limit in characters", body: `{"name":"` + strings.Repeat("é", store.MaxProjectNameLength+1) + `"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			createRec := httptest.NewRecorder()
+			server.CreateProject(createRec, httptest.NewRequest(http.MethodPost, "/api/projects", strings.NewReader(tt.body)))
+			require.Equal(t, http.StatusBadRequest, createRec.Code, createRec.Body.String())
+			assert.Equal(t, "invalid_name", decodeJSONBody[Error](t, createRec).Code)
 
-	require.Equal(t, http.StatusBadRequest, rec.Code)
+			updateRec := httptest.NewRecorder()
+			server.UpdateProject(updateRec, httptest.NewRequest(http.MethodPatch, "/api/projects/"+project.ID.String(), strings.NewReader(tt.body)), project.ID)
+			require.Equal(t, http.StatusBadRequest, updateRec.Code, updateRec.Body.String())
+			assert.Equal(t, "invalid_name", decodeJSONBody[Error](t, updateRec).Code)
+		})
+	}
+}
+
+func TestCreateProject_AcceptsLimitInMultibyteCharacters(t *testing.T) {
+	pool := testutil.TestDB(t)
+	server := NewServer(store.New(pool), nil)
+	prefix := testutil.UniqueID("wide")
+	name := prefix + strings.Repeat("é", store.MaxProjectNameLength-utf8.RuneCountInString(prefix))
+
+	rec := invokeCreateProject(t, server, name)
+
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	assert.Equal(t, name, decodeJSONBody[Project](t, rec).Name)
 }
 
 func TestCreateProject_RejectsTakenName(t *testing.T) {

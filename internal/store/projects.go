@@ -3,6 +3,10 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -10,8 +14,29 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/platform"
 )
 
-// MaxProjectNameLength is the longest project name, in bytes, that the API accepts.
+// MaxProjectNameLength is the longest project name, in characters.
 const MaxProjectNameLength = 100
+
+// ErrInvalidProjectName wraps every reason NormalizeProjectName rejects a name.
+var ErrInvalidProjectName = errors.New("invalid project name")
+
+// NormalizeProjectName trims surrounding space from raw and returns the project
+// name. The name must not be empty, must be valid UTF-8 without control
+// characters, and must have at most MaxProjectNameLength characters.
+func NormalizeProjectName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	switch {
+	case name == "":
+		return "", fmt.Errorf("%w: the name is empty", ErrInvalidProjectName)
+	case !utf8.ValidString(name):
+		return "", fmt.Errorf("%w: the name is not valid UTF-8", ErrInvalidProjectName)
+	case strings.ContainsFunc(name, unicode.IsControl):
+		return "", fmt.Errorf("%w: the name contains a control character", ErrInvalidProjectName)
+	case utf8.RuneCountInString(name) > MaxProjectNameLength:
+		return "", fmt.Errorf("%w: the name has more than %d characters", ErrInvalidProjectName, MaxProjectNameLength)
+	}
+	return name, nil
+}
 
 // GetProject retrieves a project by ID.
 func (s *Store) GetProject(ctx context.Context, id uuid.UUID) (platform.Project, error) {

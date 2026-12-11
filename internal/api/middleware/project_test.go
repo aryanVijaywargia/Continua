@@ -78,10 +78,17 @@ func TestLocalProjectResolver(t *testing.T) {
 		_, err := resolve("/api/traces?project_id=", "")
 		assert.ErrorIs(t, err, middleware.ErrInvalidProjectID)
 	})
-	t.Run("name over the length limit", func(t *testing.T) {
-		_, err := resolve("/api/traces", strings.Repeat("x", store.MaxProjectNameLength+1))
-		assert.ErrorIs(t, err, middleware.ErrInvalidProjectName)
-	})
+	for _, header := range []struct{ name, value string }{
+		{name: "over the limit in characters", value: strings.Repeat("é", store.MaxProjectNameLength+1)},
+		{name: "invalid UTF-8", value: "agent\xff"},
+		{name: "NUL", value: "a\x00b"},
+		{name: "tab", value: "a\tb"},
+	} {
+		t.Run("header name "+header.name, func(t *testing.T) {
+			_, err := resolve("/api/traces", header.value)
+			assert.ErrorIs(t, err, store.ErrInvalidProjectName)
+		})
+	}
 }
 
 type resolverFunc func(*http.Request) (uuid.UUID, error)
@@ -101,7 +108,7 @@ func TestResolveProjectMiddleware(t *testing.T) {
 		{name: "resolved project reaches the handler", wantStatus: http.StatusNoContent},
 		{name: "malformed project_id", resolveErr: middleware.ErrInvalidProjectID,
 			wantStatus: http.StatusBadRequest, wantCode: "invalid_project_id"},
-		{name: "long project name", resolveErr: middleware.ErrInvalidProjectName,
+		{name: "invalid project name", resolveErr: store.ErrInvalidProjectName,
 			wantStatus: http.StatusBadRequest, wantCode: "invalid_project_name"},
 		{name: "unknown project_id", resolveErr: middleware.ErrProjectNotFound,
 			wantStatus: http.StatusNotFound, wantCode: "project_not_found"},

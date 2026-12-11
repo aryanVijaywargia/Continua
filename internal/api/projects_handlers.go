@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strings"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
@@ -39,8 +38,8 @@ func (s *Server) CreateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name := strings.TrimSpace(req.Name)
-	if !validateProjectName(w, name) {
+	name, ok := validProjectName(w, req.Name)
+	if !ok {
 		return
 	}
 
@@ -60,8 +59,8 @@ func (s *Server) UpdateProject(w http.ResponseWriter, r *http.Request, id openap
 		return
 	}
 
-	name := strings.TrimSpace(req.Name)
-	if !validateProjectName(w, name) {
+	name, ok := validProjectName(w, req.Name)
+	if !ok {
 		return
 	}
 
@@ -84,16 +83,14 @@ func (s *Server) DeleteProject(w http.ResponseWriter, r *http.Request, id openap
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func validateProjectName(w http.ResponseWriter, name string) bool {
-	if name == "" {
-		writeError(w, http.StatusBadRequest, "invalid_name", "Project name is required")
-		return false
+// validProjectName returns the normalized project name, or writes a 400.
+func validProjectName(w http.ResponseWriter, raw string) (string, bool) {
+	name, err := store.NormalizeProjectName(raw)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_name", err.Error())
+		return "", false
 	}
-	if len(name) > store.MaxProjectNameLength {
-		writeError(w, http.StatusBadRequest, "invalid_name", "Project name must be 100 characters or fewer")
-		return false
-	}
-	return true
+	return name, true
 }
 
 func writeProjectMutationError(w http.ResponseWriter, err error, fallbackMessage string) {

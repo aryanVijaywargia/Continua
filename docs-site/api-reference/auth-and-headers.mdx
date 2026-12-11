@@ -44,7 +44,7 @@ The server sends no CORS headers. See
 | Header / query | Purpose |
 | --- | --- |
 | `project_id` (query) | Selects an existing project by UUID. An invalid UUID returns `400 invalid_project_id`; an unknown id returns `404 project_not_found` |
-| `X-Continua-Project` | Selects a project by name and creates it on first use. A name over 100 characters returns `400 invalid_project_name` |
+| `X-Continua-Project` | Selects a project by name and creates it on first use. A name over 100 characters, with a control character, or not valid UTF-8 returns `400 invalid_project_name` |
 
 `project_id` wins over the header. A request with neither uses the `default` project.
 There is no cross-project read endpoint today.

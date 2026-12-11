@@ -21,11 +21,12 @@ const ProjectHeader = "X-Continua-Project"
 // creates it at start.
 const DefaultProjectName = "default"
 
-// Errors a ProjectResolver returns for a request the client must fix.
+// Errors a ProjectResolver returns for a request the client must fix. A name
+// in ProjectHeader that store.NormalizeProjectName rejects is a third such
+// error: it wraps store.ErrInvalidProjectName.
 var (
-	ErrInvalidProjectID   = errors.New("project_id must be a valid UUID")
-	ErrProjectNotFound    = errors.New("no project has this project_id")
-	ErrInvalidProjectName = fmt.Errorf("%s must be %d characters or fewer", ProjectHeader, store.MaxProjectNameLength)
+	ErrInvalidProjectID = errors.New("project_id must be a valid UUID")
+	ErrProjectNotFound  = errors.New("no project has this project_id")
 )
 
 type contextKey string
@@ -79,12 +80,12 @@ func (l *LocalProjectResolver) ResolveProject(r *http.Request) (uuid.UUID, error
 		return project.ID, nil
 	}
 
-	name := strings.TrimSpace(r.Header.Get(ProjectHeader))
-	if name == "" {
-		name = DefaultProjectName
-	}
-	if len(name) > store.MaxProjectNameLength {
-		return uuid.Nil, ErrInvalidProjectName
+	name := DefaultProjectName
+	if header := r.Header.Get(ProjectHeader); strings.TrimSpace(header) != "" {
+		var err error
+		if name, err = store.NormalizeProjectName(header); err != nil {
+			return uuid.Nil, fmt.Errorf("%s: %w", ProjectHeader, err)
+		}
 	}
 	project, err := l.store.GetOrCreateProjectByName(r.Context(), name)
 	if err != nil {
@@ -102,7 +103,7 @@ func ResolveProject(resolver ProjectResolver) func(http.Handler) http.Handler {
 			switch {
 			case errors.Is(err, ErrInvalidProjectID):
 				writeError(w, http.StatusBadRequest, "invalid_project_id", err.Error())
-			case errors.Is(err, ErrInvalidProjectName):
+			case errors.Is(err, store.ErrInvalidProjectName):
 				writeError(w, http.StatusBadRequest, "invalid_project_name", err.Error())
 			case errors.Is(err, ErrProjectNotFound):
 				writeError(w, http.StatusNotFound, "project_not_found", err.Error())

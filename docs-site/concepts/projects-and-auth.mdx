@@ -38,7 +38,9 @@ checks, in order:
 1. A `project_id` query parameter (a UUID). It selects an existing project. An invalid
    UUID returns `400 invalid_project_id`; an unknown id returns `404 project_not_found`.
 2. An `X-Continua-Project: <name>` header. The server trims the name and creates the
-   project on first use. A name over 100 characters returns `400 invalid_project_name`.
+   project on first use. A name over 100 characters, with a control character such as a
+   tab, or not valid UTF-8 returns `400 invalid_project_name`. `POST /api/projects` and
+   `PATCH /api/projects/{id}` apply the same rules and return `400 invalid_name`.
 3. Neither: the `default` project, which the server creates at start.
 
 Requesting a trace, session, or engine run that belongs to another project returns `404`.
