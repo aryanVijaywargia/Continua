@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -85,6 +86,20 @@ type PublicDemoConfig struct {
 // Address returns the server address in host:port format.
 func (s ServerConfig) Address() string {
 	return s.Host + ":" + s.Port
+}
+
+// LogLevel reads LOG_LEVEL: debug, info, warn or error. The default is info.
+// serve applies it before Fx starts, so LOG_LEVEL=debug also shows the Fx events.
+func LogLevel() (slog.Level, error) {
+	level := slog.LevelInfo
+	value := strings.TrimSpace(os.Getenv("LOG_LEVEL"))
+	if value == "" {
+		return level, nil
+	}
+	if err := level.UnmarshalText([]byte(value)); err != nil {
+		return 0, fmt.Errorf("LOG_LEVEL must be one of debug, info, warn, error: %w", err)
+	}
+	return level, nil
 }
 
 // Load loads configuration from environment variables.
