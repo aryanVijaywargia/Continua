@@ -17,7 +17,8 @@ durable AI-agent orchestration with Python tools and model calls.
 
 - Postgres with `DATABASE_URL` set for both Continua runtimes.
 - `continua serve` running with `ENGINE_PUBLIC_API_ENABLED=true`.
-- A provisioned project and API key. See [Engine project provisioning](/guides/engine-project-provisioning).
+- The `default` project, which the server creates at start. The Python SDK cannot select
+  another project yet, so its worker and control client use `default`.
 - Engine migrations applied with `continua-engine migrate up`.
 
 ## 1. Define the Go workflow
@@ -65,11 +66,11 @@ will claim that activity.
 ## 2. Run the Go worker
 
 From the `engine/` directory, point the worker at Postgres and optionally scope it to the
-provisioned project:
+`default` project:
 
 ```bash
 export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
-export ENGINE_PROJECT_ID="<project-id>"
+export ENGINE_PROJECT_ID="<id of the default project, from GET /api/projects>"
 go run ./examples/remote-greeter
 ```
 
@@ -78,12 +79,13 @@ register the same definition.
 
 ## 3. Run the Python activity worker
 
-Install the Python SDK, then configure the platform endpoint and project API key:
+Install the Python SDK, then configure the platform endpoint. The SDK still requires an
+API key argument, but the server ignores its value:
 
 ```bash
 pip install continua-sdk
 export CONTINUA_ENDPOINT="http://localhost:8080"
-export CONTINUA_API_KEY="<project-api-key>"
+export CONTINUA_API_KEY="local"
 python sdks/python/examples/remote_greeting_worker.py
 ```
 
@@ -116,7 +118,7 @@ drops the outcome, and the engine runs the task again.
 
 ## 4. Start a run
 
-Use the Python control client to start the runtime-published workflow in the provisioned
+Use the Python control client to start the runtime-published workflow in the `default`
 project:
 
 ```python
@@ -149,7 +151,6 @@ The equivalent raw preview API request is:
 
 ```bash
 curl -X POST "${CONTINUA_ENDPOINT}/v1/engine/runs" \
-  -H "X-API-Key: ${CONTINUA_API_KEY}" \
   -H "X-Continua-Engine-Preview: 1" \
   -H "Content-Type: application/json" \
   -d '{

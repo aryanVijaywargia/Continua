@@ -1,21 +1,22 @@
 ---
 title: "Installation"
-description: "Run Continua locally: Docker for a quick demo, or native dev for live frontend iteration."
+description: "Run Continua locally: the built binary for a quick start, or native dev for live frontend iteration."
 ---
 
 Continua ships as a single Go binary plus a Postgres database. There are two supported
-local setups: the **Docker demo** (one command) and the **native dev console** (live Vite
-reload).
+local setups: the **built binary** (one server process with the UI embedded) and the
+**native dev console** (live Vite reload).
 
-## Docker demo
+## Built binary
 
-Use this path for first contact, demos, and when you don't want to install Go, Node, or
-Python locally.
+Use this path for first contact and to ingest your own traces.
 
 ### Prerequisites
 
 - Git
-- Docker with Docker Compose v2
+- Go 1.25+
+- Node.js 20+ and pnpm 9+ (to build the UI)
+- Docker (for Postgres), or your own Postgres 16
 - A free local port `8080`
 
 ### Run
@@ -23,43 +24,32 @@ Python locally.
 ```bash
 git clone https://github.com/aryanVijaywargia/Continua.git
 cd Continua
-make demo
+pnpm install --frozen-lockfile
+make dev     # Postgres 16 in Docker on localhost:5432
+make build   # builds the web UI, then bin/continua with the UI embedded
+
+export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
+./bin/continua
 ```
 
-`make demo` invokes `scripts/demo.sh`, which:
-
-1. Builds the Docker image from `deploy/docker/Dockerfile`.
-2. Starts `postgres` and `continua` from `deploy/docker-compose/docker-compose.yml`.
-3. Starts `continua serve` with public demo mode enabled. The server applies the database
-   migrations before it listens.
-4. Runs the `demo-seed` service, which resets a deterministic demo project and emits
-   sample traces through the ingest API.
-
-Open `http://localhost:8080` to see the seeded demo workspace.
+`continua` with no subcommand runs `continua serve`. The server applies the database
+migrations, creates the `default` project, and listens on `http://127.0.0.1:8080`. On
+this loopback bind, the UI and the API need no credential.
 
 Health check:
 
 ```bash
-curl http://localhost:8080/api/health
+curl http://127.0.0.1:8080/api/health
 ```
 
-### Demo defaults
+### Send sample traces
 
-| Setting | Value |
-| --- | --- |
-| Project ID | `11111111-1111-4111-8111-111111111111` |
-| Demo API key (for seeding) | `continua-demo-local` |
-| App URL | `http://localhost:8080` |
-| Postgres URL (inside Docker) | `postgres://continua:continua@postgres:5432/continua?sslmode=disable` |
-
-The public demo UI is **read-only**. It's safe to explore without entering an API key.
-
-### Useful commands
+This needs Python 3.10+ and [`uv`](https://github.com/astral-sh/uv). The Python SDK
+still requires an API key argument, but the server ignores its value, and the traces
+land in the `default` project:
 
 ```bash
-make docker-logs      # follow service logs
-make docker-down      # stop the demo stack
-make reset-demo       # wipe Docker data volume, rebuild, migrate, reseed
+CONTINUA_API_URL=http://127.0.0.1:8080 CONTINUA_API_KEY=local make e2e
 ```
 
 ## Native dev console
@@ -94,16 +84,15 @@ In another terminal:
 make dev-web
 ```
 
-Open `http://localhost:3000/projects`. For a fresh local database, create your first
-project in the UI. Continua shows the generated project API key once; use that key
-for SDK ingest and future local console access.
+Open `http://localhost:3000`. The console needs no key. Data sent without an
+`X-Continua-Project` header lands in the `default` project.
 
 ### Emit private traces
 
 ```bash
 cd sdks/python
 CONTINUA_API_URL="http://localhost:8080" \
-CONTINUA_API_KEY="<project-api-key>" \
+CONTINUA_API_KEY="local" \
 uv run python examples/e2e_demo.py
 ```
 
@@ -111,7 +100,7 @@ uv run python examples/e2e_demo.py
 
 | Port | Used by | Path |
 | --- | --- | --- |
-| `8080` | Go server + embedded UI (Docker demo) | `make demo` |
+| `8080` | Go server + embedded UI | `./bin/continua` or `make dev-server` |
 | `5432` | Postgres | Both setups |
 | `3000` | Vite dev server | Native `make dev-web` |
 
@@ -131,6 +120,7 @@ Common optional variables:
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Server bind host |
+| `CONTINUA_AUTH_TOKEN` | unset | Bearer token every request must send, except `GET /api/health`. Required when `HOST` is not a loopback address |
 | `PORT` | `8080` | Server bind port |
 | `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |
@@ -142,7 +132,8 @@ Common optional variables:
 | `RIVER_QUEUE_DEFAULT_WORKERS` | `1` | Catch-all queue concurrency |
 | `RIVER_FETCH_COOLDOWN` | `2ms` | Minimum gap between job fetches per queue, from `1ms` to `1s`. A queue drains at most workers ÷ cooldown jobs/s |
 
-Set `HOST=0.0.0.0` explicitly to listen on all network interfaces. The server rejects a
+Set `HOST=0.0.0.0` explicitly to listen on all network interfaces. A non-loopback `HOST`
+also needs `CONTINUA_AUTH_TOKEN`: without it the server refuses to start. The server rejects a
 request whose `Host` or `Origin` names a host other than loopback, `HOST`, or a host in
 `CONTINUA_ALLOWED_HOSTS`. Add the host names that other machines use. See
 [Host and Origin checks](/guides/self-hosting#host-and-origin-checks).
@@ -163,15 +154,6 @@ OTLP trace ingestion (preview):
 | --- | --- | --- |
 | `INGEST_OTLP_ENABLED` | `false` | Expose `POST /v1/traces` for OTLP/HTTP trace exports. While off, the route returns `404` |
 
-Demo / local single-user access (optional):
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `PUBLIC_DEMO_ENABLED` | `false` | Enables read-only seeded demo mode |
-| `PUBLIC_DEMO_PROJECT_ID` | unset | UUID of the project shown in public demo mode (required when demo enabled) |
-| `PUBLIC_DEMO_LABEL` | unset | Demo workspace label in the UI |
-| `LOCAL_SINGLE_USER_MODE` | `false` | Lets loopback callers open the debugger without an API key. Cannot be combined with `PUBLIC_DEMO_ENABLED` |
-
 `config.example.yaml` is a reference template only. The server does not read YAML
 configuration at runtime.
 
@@ -181,21 +163,12 @@ Port `8080` is already in use:
 
 ```bash
 lsof -nP -iTCP:8080
-make docker-down
-```
-
-Docker data looks stale:
-
-```bash
-make reset-demo
 ```
 
 The app is up but no traces appear:
 
-```bash
-make docker-logs
-docker compose -f deploy/docker-compose/docker-compose.yml --profile seed run --rm demo-seed
-```
+- Send sample traces with the command in [Send sample traces](#send-sample-traces).
+- SDK traces land in the `default` project. Check that the UI shows that project.
 
 Native server fails with `DATABASE_URL environment variable is required`:
 
@@ -208,8 +181,7 @@ Native UI cannot load data:
 
 - Confirm the backend is running on `http://localhost:8080`.
 - Confirm Vite is running on `http://localhost:3000`.
-- Confirm the UI has a project API key in `/settings`, or create the first project
-  from `/projects` if the database is empty.
+- Confirm the UI shows the project you sent data to.
 
 ## Current product boundary
 
@@ -217,7 +189,7 @@ The implemented setup path is:
 
 ```text
 Python SDK / custom client
-  -> authenticated REST ingest
+  -> REST ingest
   -> Postgres persistence
   -> River background jobs
   -> REST read APIs

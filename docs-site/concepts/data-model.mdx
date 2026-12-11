@@ -17,8 +17,7 @@ erDiagram
 
   projects {
     uuid id PK
-    string name
-    string api_key_hash
+    string name UK
     timestamptz created_at
   }
   ingest_batches {
@@ -74,8 +73,9 @@ erDiagram
 
 ### Project
 
-`projects` scope all protected data access. API-key auth resolves a request into a
-project before reading or writing anything.
+`projects` scope all data access. Each request resolves to one project, by the
+`project_id` query parameter, the `X-Continua-Project` header, or the `default` project,
+before it reads or writes anything. Project names are unique.
 
 ### Ingest batch
 

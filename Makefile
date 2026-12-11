@@ -26,7 +26,7 @@ LINT_ENV := GOCACHE=$(GO_BUILD_CACHE) GOLANGCI_LINT_CACHE=$(GOLANGCI_LINT_CACHE)
 
 .PHONY: all setup generate build build-engine test test-go test-js lint lint-go lint-js \
         dev dev-server dev-web clean help migrate migrate-down docker docker-build \
-        docker-up docker-down docker-logs demo reset-demo e2e seed-demo \
+        docker-up docker-down docker-logs e2e \
         docs docs-dev docs-check measure
 
 # Default target
@@ -140,10 +140,6 @@ e2e: ## Run E2E tests (requires running server and database)
 measure: ## Measure startup, idle cost and a 5,000-span ingest (needs Postgres, see scripts/measure)
 	go run ./scripts/measure
 
-seed-demo: ## Reset and repopulate the public demo dataset through ingest
-	@echo "==> Seeding public demo data..."
-	./scripts/seed-demo.sh
-
 # ============================================================================
 # Linting
 # ============================================================================
@@ -189,14 +185,6 @@ dev-web: ## Start web UI development server
 dev-stop: ## Stop development services
 	@echo "==> Stopping development services..."
 	docker compose -f deploy/docker-compose/docker-compose.dev.yml down
-
-demo: ## Start the Docker demo, run migrations, and seed sample traces
-	@./scripts/demo.sh
-
-reset-demo: ## Reset Docker demo data and reseed sample traces
-	@echo "==> Resetting Docker demo volumes..."
-	docker compose -f deploy/docker-compose/docker-compose.yml down -v
-	@./scripts/demo.sh
 
 # ============================================================================
 # Database Migrations

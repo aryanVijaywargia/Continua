@@ -4,7 +4,7 @@ description: "Self-hosted observability for AI agent runs, with a durable workfl
 ---
 
 <Note>
-  Continua is in alpha. The Python SDK, REST ingest, debugger UI, and project & API-key
+  Continua is in alpha. The Python SDK, REST ingest, debugger UI, and project
   management are shippable today. Durable engine workflow
   execution runs Go-defined workflows end-to-end in **preview**. The TypeScript SDK is an
   early stub. A live WebSocket runtime, proxy capture, and platform trace-replay execution
@@ -21,7 +21,7 @@ The observability path is production-shaped:
 
 ```
 Python SDK / custom client
-  → authenticated REST ingest
+  → REST ingest
   → Postgres persistence
   → River background jobs (async ingest, cleanup)
   → REST read APIs
@@ -38,7 +38,7 @@ engine-runs console. See [Engine foundation](/concepts/engine-foundation) and
 
 <CardGroup cols={2}>
   <Card title="Quickstart" icon="rocket" href="/guides/quickstart">
-    Run Continua locally with Docker Compose and see seeded traces in the debugger.
+    Build and run Continua locally, then send your first trace to the debugger.
   </Card>
   <Card title="Instrument your app" icon="python" href="/guides/instrument-your-app">
     End-to-end: install the SDK, wrap your agent, and see your first real trace.

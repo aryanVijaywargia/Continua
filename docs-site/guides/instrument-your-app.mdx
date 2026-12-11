@@ -4,8 +4,9 @@ description: "End-to-end: install the SDK, wrap your agent's entry point, send y
 ---
 
 This guide takes you from zero to a real, useful trace in your own app in about ten
-minutes. It assumes you have a running Continua server (see [Quickstart](/guides/quickstart))
-and a project API key.
+minutes. It assumes you have a running Continua server (see [Quickstart](/guides/quickstart)).
+The SDK still requires an `api_key` argument, but the server ignores its value, and the
+traces land in the `default` project.
 
 ## 1. Install the SDK
 

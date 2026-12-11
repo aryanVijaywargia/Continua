@@ -20,6 +20,7 @@ The server reads configuration from environment variables (see
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Server bind host |
+| `CONTINUA_AUTH_TOKEN` | unset | Bearer token every request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. See [Auth](#auth) |
 | `PORT` | `8080` | Server bind port |
 | `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST`. See [Host and Origin checks](#host-and-origin-checks) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |
@@ -31,7 +32,26 @@ The server reads configuration from environment variables (see
 | `RIVER_QUEUE_DEFAULT_WORKERS` | `1` | Catch-all queue concurrency |
 | `RIVER_FETCH_COOLDOWN` | `2ms` | Minimum gap between job fetches per queue, from `1ms` to `1s`. A queue drains at most workers ÷ cooldown jobs/s |
 
-Set `HOST=0.0.0.0` explicitly when you intend to expose the server on all network interfaces. If a reverse proxy forwards to `127.0.0.1:8080`, every request appears to come from a loopback peer, which exposes anonymous project bootstrap through the proxy.
+### Auth
+
+On a loopback bind (the default `HOST=127.0.0.1`), no route needs a credential.
+
+Set `HOST=0.0.0.0` explicitly when you intend to expose the server on all network
+interfaces. A non-loopback `HOST` needs `CONTINUA_AUTH_TOKEN`: without it the server
+refuses to start. With it set, every request except `GET` and `HEAD /api/health` must send
+`Authorization: Bearer <token>`, or it gets `401 unauthorized`. No other variable changes
+auth.
+
+The debugger UI does not send the token, so on a token deployment only the API is usable.
+To use the UI on a remote host, keep the loopback bind and reach it through an SSH tunnel,
+for example `ssh -L 8080:127.0.0.1:8080 <host>`.
+
+A reverse proxy that forwards to a loopback bind such as `127.0.0.1:8080` exposes every
+route without a credential. Add auth at the proxy, or bind a non-loopback address with
+`CONTINUA_AUTH_TOKEN`.
+
+The Docker image (`deploy/docker/Dockerfile`) sets `HOST=0.0.0.0`, so a container needs
+`CONTINUA_AUTH_TOKEN`.
 
 ### Host and Origin checks
 
@@ -65,30 +85,12 @@ server, if that name is not loopback and not the `HOST` value:
 | Deployment | Example |
 | --- | --- |
 | Public host or reverse proxy | `CONTINUA_ALLOWED_HOSTS=continua.example.com`. Browsers send this name in `Origin`, also when the proxy rewrites `Host` |
-| Docker or Kubernetes network | The service name, for example `continua`. The bundled `deploy/docker-compose/docker-compose.yml` sets it, so that the seed job can reach the server |
+| Docker or Kubernetes network | The service name, for example `continua` |
 | `HOST=0.0.0.0` on a LAN | The address or name that other machines use, for example `192.168.1.20` |
 | Agent in a container, server on the host | `host.docker.internal`, the name that Docker gives the host machine |
 
 An entry is a host name or an IP address. A port in an entry is ignored. The server does
 not start if an entry is a URL, such as `https://continua.example.com`.
-
-### Demo mode
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `PUBLIC_DEMO_ENABLED` | `false` | Enables read-only seeded demo mode |
-| `PUBLIC_DEMO_PROJECT_ID` | unset | UUID of the project shown in public demo mode (required when demo enabled) |
-| `PUBLIC_DEMO_LABEL` | unset | Demo workspace label in the UI |
-
-### Local single-user mode
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `LOCAL_SINGLE_USER_MODE` | `false` | Lets loopback callers open the debugger without an API key. Cannot be combined with `PUBLIC_DEMO_ENABLED` |
-
-The mode trusts the loopback peer, so the reverse-proxy warning above applies to it too.
-Ingest and the engine worker routes still need an API key. See
-[Projects & auth](/concepts/projects-and-auth).
 
 ### Engine surface (preview)
 
@@ -201,7 +203,8 @@ processes.
 curl https://your-continua-host/api/health
 ```
 
-Returns `{"status":"ok"}` when the server is up and Postgres is reachable.
+Returns `{"status":"ok"}` when the server is up and Postgres is reachable. It needs no
+token, even when `CONTINUA_AUTH_TOKEN` is set.
 
 ## Troubleshooting
 
@@ -209,21 +212,16 @@ Returns `{"status":"ok"}` when the server is up and Postgres is reachable.
 
 ```bash
 lsof -nP -iTCP:8080
-make docker-down
-```
-
-### Docker data looks stale
-
-```bash
-make reset-demo
 ```
 
 ### App is up but no traces appear
 
-```bash
-make docker-logs
-docker compose -f deploy/docker-compose/docker-compose.yml --profile seed run --rm demo-seed
-```
+SDK traces without an `X-Continua-Project` header land in the `default` project. Check
+that the UI shows that project.
+
+### Requests fail with `401 unauthorized`
+
+`CONTINUA_AUTH_TOKEN` is set. Send `Authorization: Bearer <token>` with the same value.
 
 ### Native server fails with `DATABASE_URL environment variable is required`
 
@@ -246,8 +244,7 @@ for that case.
 
 - Confirm the backend is running on `http://localhost:8080`.
 - Confirm Vite is running on `http://localhost:3000`.
-- Confirm the UI has a project API key in `/settings`, or create the first project
-  from `/projects` if the database is empty.
+- Confirm the UI shows the project you sent data to.
 
 ## What is not in scope today
 
