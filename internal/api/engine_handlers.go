@@ -52,7 +52,7 @@ func (s *Server) ListEngineDefinitions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, engineDefinitionListResponseToAPI(result))
 }
 
-func (s *Server) StartEngineRun(w http.ResponseWriter, r *http.Request, _ StartEngineRunParams) {
+func (s *Server) StartEngineRun(w http.ResponseWriter, r *http.Request) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
@@ -105,7 +105,7 @@ func (s *Server) GetEngineRun(w http.ResponseWriter, r *http.Request, runID open
 	writeJSON(w, http.StatusOK, engineRunResponseToAPI(&result))
 }
 
-func (s *Server) CancelEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ CancelEngineRunParams) {
+func (s *Server) CancelEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
@@ -124,7 +124,7 @@ func (s *Server) CancelEngineRun(w http.ResponseWriter, r *http.Request, runID o
 	writeJSON(w, http.StatusOK, engineControlResponseToAPI(&result))
 }
 
-func (s *Server) TerminateEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ TerminateEngineRunParams) {
+func (s *Server) TerminateEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
@@ -143,7 +143,7 @@ func (s *Server) TerminateEngineRun(w http.ResponseWriter, r *http.Request, runI
 	writeJSON(w, http.StatusOK, engineRunResultResponseToAPI(&result))
 }
 
-func (s *Server) SuspendEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ SuspendEngineRunParams) {
+func (s *Server) SuspendEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
@@ -162,7 +162,7 @@ func (s *Server) SuspendEngineRun(w http.ResponseWriter, r *http.Request, runID 
 	writeJSON(w, http.StatusOK, engineRunResponseToAPI(&result))
 }
 
-func (s *Server) ResumeEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ ResumeEngineRunParams) {
+func (s *Server) ResumeEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
@@ -228,7 +228,7 @@ func (s *Server) GetEngineRunResult(w http.ResponseWriter, r *http.Request, runI
 	writeJSON(w, http.StatusOK, engineRunResultResponseToAPI(&result))
 }
 
-func (s *Server) PurgeEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ PurgeEngineRunParams) {
+func (s *Server) PurgeEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
@@ -252,7 +252,7 @@ func (s *Server) PurgeEngineRun(w http.ResponseWriter, r *http.Request, runID op
 	writeJSON(w, http.StatusOK, enginePurgeResponseToAPI(&result))
 }
 
-func (s *Server) RepairEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ RepairEngineRunParams) {
+func (s *Server) RepairEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
@@ -271,7 +271,7 @@ func (s *Server) RepairEngineRun(w http.ResponseWriter, r *http.Request, runID o
 	writeJSON(w, http.StatusOK, engineRepairResponseToAPI(&result))
 }
 
-func (s *Server) BackfillEngineProjections(w http.ResponseWriter, r *http.Request, _ BackfillEngineProjectionsParams) {
+func (s *Server) BackfillEngineProjections(w http.ResponseWriter, r *http.Request) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return
@@ -320,7 +320,7 @@ func (s *Server) GetEngineRunPendingWork(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, enginePendingWorkResponseToAPI(&result))
 }
 
-func (s *Server) SignalEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, _ SignalEngineRunParams) {
+func (s *Server) SignalEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
 		return

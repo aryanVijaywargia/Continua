@@ -18,7 +18,6 @@ import httpx
 
 from .exceptions import AuthenticationError, NetworkError, ValidationError
 
-_PREVIEW_HEADERS = {"X-Continua-Engine-Preview": "1"}
 _DEFAULT_ENDPOINT = "http://localhost:8080"
 _DEFAULT_POLL_INTERVAL = 1.0
 _DEFAULT_CONCURRENCY_LIMIT = 5
@@ -410,7 +409,6 @@ class ActivityWorker:
                 method,
                 path,
                 json=json,
-                headers=_PREVIEW_HEADERS,
             )
         except httpx.RequestError as exc:
             raise NetworkError("Network request failed", cause=exc) from exc

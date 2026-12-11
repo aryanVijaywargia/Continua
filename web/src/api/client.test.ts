@@ -135,7 +135,7 @@ describe('client', () => {
     expect(requestUrl.searchParams.get('project_id')).toBe(PROJECT_ID);
   });
 
-  it('posts projection backfill requests with the engine preview header', async () => {
+  it('posts projection backfill requests for the selected project', async () => {
     fetchMock.mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -172,9 +172,6 @@ describe('client', () => {
     expect(requestUrl.pathname).toBe('/v1/engine/projections/backfill');
     expect(requestUrl.searchParams.get('project_id')).toBe(PROJECT_ID);
     expect(init?.method).toBe('POST');
-    expect(init?.headers).toMatchObject({
-      'X-Continua-Engine-Preview': '1',
-    });
     expect(JSON.parse(String(init?.body))).toEqual({
       dry_run: true,
       limit: 50,

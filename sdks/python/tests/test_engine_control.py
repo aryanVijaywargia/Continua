@@ -163,11 +163,10 @@ def test_get_run_decodes_typed_response():
             f"/v1/engine/runs/{RUN_ID}",
             json=None,
             params=None,
-            headers=None,
         )
 
 
-def test_start_sends_preview_header_and_decodes_response():
+def test_start_decodes_response():
     with patch("continua.engine_control.httpx.Client") as mock_client_class:
         mock_client = MagicMock()
         mock_client.request.return_value = MagicMock(
@@ -213,7 +212,6 @@ def test_start_sends_preview_header_and_decodes_response():
                 "request_key": "request-1",
             },
             params=None,
-            headers={"X-Continua-Engine-Preview": "1"},
         )
 
 
@@ -223,7 +221,6 @@ def test_start_sends_preview_header_and_decodes_response():
         "args",
         "path",
         "response_body",
-        "expected_headers",
         "expected_json",
         "expected_params",
     ),
@@ -233,7 +230,6 @@ def test_start_sends_preview_header_and_decodes_response():
             (RUN_ID, {"signal_name": "approval", "payload": {"ok": True}}),
             f"/v1/engine/runs/{RUN_ID}/signal",
             _control_response(True),
-            {"X-Continua-Engine-Preview": "1"},
             {"signal_name": "approval", "payload": {"ok": True}},
             None,
         ),
@@ -242,7 +238,6 @@ def test_start_sends_preview_header_and_decodes_response():
             (RUN_ID,),
             f"/v1/engine/runs/{RUN_ID}/cancel",
             _control_response(False),
-            {"X-Continua-Engine-Preview": "1"},
             None,
             None,
         ),
@@ -251,7 +246,6 @@ def test_start_sends_preview_header_and_decodes_response():
             (RUN_ID,),
             f"/v1/engine/runs/{RUN_ID}/suspend",
             _run_response("SUSPENDED"),
-            {"X-Continua-Engine-Preview": "1"},
             None,
             None,
         ),
@@ -260,7 +254,6 @@ def test_start_sends_preview_header_and_decodes_response():
             (RUN_ID,),
             f"/v1/engine/runs/{RUN_ID}/resume",
             _run_response("QUEUED"),
-            {"X-Continua-Engine-Preview": "1"},
             None,
             None,
         ),
@@ -269,7 +262,6 @@ def test_start_sends_preview_header_and_decodes_response():
             (RUN_ID,),
             f"/v1/engine/runs/{RUN_ID}/terminate",
             _result_response("TERMINATED"),
-            {"X-Continua-Engine-Preview": "1"},
             None,
             None,
         ),
@@ -288,7 +280,6 @@ def test_start_sends_preview_header_and_decodes_response():
             },
             None,
             None,
-            None,
         ),
         (
             "get_pending_work",
@@ -305,16 +296,14 @@ def test_start_sends_preview_header_and_decodes_response():
             },
             None,
             None,
-            None,
         ),
     ],
 )
-def test_control_methods_use_expected_paths_and_headers(
+def test_control_methods_use_expected_paths(
     method_name: str,
     args: tuple[object, ...],
     path: str,
     response_body: dict[str, object],
-    expected_headers: dict[str, str] | None,
     expected_json: dict[str, object] | None,
     expected_params: dict[str, object] | None,
 ):
@@ -337,11 +326,10 @@ def test_control_methods_use_expected_paths_and_headers(
             path,
             json=expected_json,
             params=expected_params,
-            headers=expected_headers,
         )
 
 
-def test_purge_sends_preview_header_and_body():
+def test_purge_sends_body():
     with patch("continua.engine_control.httpx.Client") as mock_client_class:
         mock_client = MagicMock()
         mock_client.request.return_value = MagicMock(
@@ -371,7 +359,6 @@ def test_purge_sends_preview_header_and_body():
             "/v1/engine/runs/8fb17dc9-6565-4f3e-b671-8fd437416534/purge",
             json={"mode": "projection_only"},
             params=None,
-            headers={"X-Continua-Engine-Preview": "1"},
         )
 
 
@@ -434,7 +421,6 @@ def test_get_history_decodes_expired_marker_and_params():
             "/v1/engine/runs/8fb17dc9-6565-4f3e-b671-8fd437416534/history",
             json=None,
             params={"after": 10, "limit": 50},
-            headers=None,
         )
 
 
@@ -505,7 +491,7 @@ def test_repair_decodes_all_supported_reasons(
         assert response.projection_state == EngineProjectionState(projection_state)
 
 
-def test_backfill_projections_decodes_typed_response_and_sends_preview_header():
+def test_backfill_projections_decodes_typed_response():
     with patch("continua.engine_control.httpx.Client") as mock_client_class:
         mock_client = MagicMock()
         mock_client.request.return_value = MagicMock(
@@ -536,7 +522,6 @@ def test_backfill_projections_decodes_typed_response_and_sends_preview_header():
             "/v1/engine/projections/backfill",
             json={"dry_run": True, "limit": 10},
             params=None,
-            headers={"X-Continua-Engine-Preview": "1"},
         )
 
 

@@ -94,27 +94,22 @@ not start if an entry is a URL, such as `https://continua.example.com`.
 
 ### Engine surface (preview)
 
-The durable engine surface ships behind a preview flag. See
-[Engine foundation](/concepts/engine-foundation) for what's implemented and
-[Roadmap](/roadmap) for what isn't.
+The `/v1/engine/*` endpoints are always on: they need no setting and no preview header.
+The engine runtime is a preview. See [Engine foundation](/concepts/engine-foundation)
+for what's implemented and [Roadmap](/roadmap) for what isn't.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ENGINE_PUBLIC_API_ENABLED` | `false` | Expose `/v1/engine/*` endpoints. `X-Continua-Engine-Preview: 1` is optional and deprecated for mutating (POST) requests during the sunset window |
 | `ENGINE_DATABASE_URL` | falls back to `DATABASE_URL` | Optional separate Postgres for the engine schema |
 | `ENGINE_PROJECTION_RETENTION_AFTER` | unset | How long to retain projection state after a run reaches terminal state |
 | `ENGINE_HISTORY_RETENTION_AFTER` | unset | Retention window for run history. Must be greater than `ENGINE_PROJECTION_RETENTION_AFTER` |
 
-### OTLP trace ingestion (preview)
+### OTLP trace ingestion
 
-OTLP/HTTP trace ingestion ships behind its own preview flag. While it is off,
-`POST /v1/traces` returns `404`. Metrics and logs are not supported:
-`POST /v1/metrics` and `POST /v1/logs` always return `501` with a
-`google.rpc.Status` in the request's encoding, JSON or protobuf.
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `INGEST_OTLP_ENABLED` | `false` | Expose `POST /v1/traces` for OTLP/HTTP trace exports (protobuf or OTLP/JSON, optionally gzipped, 5MB max) |
+`POST /v1/traces` is always on. It takes OTLP/HTTP trace exports: protobuf or OTLP/JSON,
+optionally gzipped, 5MB max. Metrics and logs are not supported: `POST /v1/metrics` and
+`POST /v1/logs` always return `501` with a `google.rpc.Status` in the request's encoding,
+JSON or protobuf.
 
 <Warning>
   Do not use `config.example.yaml` as the runtime contract. It is forward-looking and not
@@ -251,7 +246,7 @@ for that case.
 Per the current [architecture baseline](/concepts/overview), these surfaces are preview, stubbed, or
 planned and **should not** be relied on in production:
 
-- Durable engine workflow execution (preview: Go-only authoring, preview-gated `/v1/engine/*`)
+- Durable engine workflow execution (preview: Go-only authoring)
 - Live WebSocket runtime (planned)
 - Proxy capture runtime (planned)
 - Platform trace-replay execution (planned; engine crash-recovery workflow replay is implemented)

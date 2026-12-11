@@ -117,13 +117,6 @@ function classifyBackfillError(error: unknown): { title: string; message: string
         message: error.message,
       };
     }
-    if (error.status === 404) {
-      return {
-        auth: false,
-        title: 'Engine API disabled',
-        message: 'The projection repair endpoint is not available on this server.',
-      };
-    }
     if (error.status >= 500) {
       return {
         auth: false,

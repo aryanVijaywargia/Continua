@@ -1,7 +1,6 @@
 """Live integration tests for the Python engine control client.
 
 These tests require a running Continua server with:
-- ENGINE_PUBLIC_API_ENABLED=true
 - a project using CONTINUA_API_KEY
 - a published engine definition checkout/v1
 - for continuation coverage, a published continue-as-new-capable definition
@@ -84,8 +83,8 @@ def _start_run(
         )
     except EngineRunNotFoundError as exc:
         pytest.skip(
-            "engine control integration requires ENGINE_PUBLIC_API_ENABLED=true "
-            f"and {definition_name}/{definition_version} to be published: {exc}"
+            "engine control integration requires "
+            f"{definition_name}/{definition_version} to be published: {exc}"
         )
 
 

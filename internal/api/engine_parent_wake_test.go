@@ -261,10 +261,9 @@ func startTerminateEngineRun(
 	t.Helper()
 	return startTerminateWakeOp(t, cancel, func(op *terminateWakeOp) error {
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/engine/runs/"+runID.String()+"/terminate", nil)
-		req.Header.Set(enginePreviewHeader, "1")
 		req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 		op.rec = httptest.NewRecorder()
-		server.TerminateEngineRun(op.rec, req, runID, TerminateEngineRunParams{})
+		server.TerminateEngineRun(op.rec, req, runID)
 		return nil
 	})
 }

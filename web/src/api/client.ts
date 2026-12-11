@@ -13,8 +13,6 @@ import {
 } from '../utils/sessionsSearchParams';
 import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 
-const ENGINE_PREVIEW_HEADER = 'X-Continua-Engine-Preview';
-const ENGINE_PREVIEW_HEADER_VALUE = '1';
 const DEFAULT_API_ORIGIN = 'http://localhost';
 const LOCAL_API_KEY_STORAGE_KEY = 'continua_api_key';
 const LOCAL_PROJECT_API_KEYS_STORAGE_KEY = 'continua_project_api_keys';
@@ -225,15 +223,6 @@ export function isAuthError(error: unknown): error is ApiError {
     error instanceof ApiError &&
     (error.status === 401 || error.status === 403)
   );
-}
-
-/**
- * Every /v1/engine/* route returns 404 when the server runs with
- * ENGINE_PUBLIC_API_ENABLED off. That is a configuration fact, so callers
- * do not poll it (the default retry policy already skips 4xx answers).
- */
-export function isEngineApiDisabled(error: unknown): error is ApiError {
-  return error instanceof ApiError && error.status === 404;
 }
 
 export interface ComparisonTooLargeErrorDetail {
@@ -1154,16 +1143,6 @@ export async function fetchSessionComparison(
   return fetchAPI<SessionCompareResponse>(`/api/sessions/${sessionId}/compare?${params.toString()}`);
 }
 
-function withEnginePreviewHeader(options: RequestInit = {}): RequestInit {
-  return {
-    ...options,
-    headers: {
-      [ENGINE_PREVIEW_HEADER]: ENGINE_PREVIEW_HEADER_VALUE,
-      ...options.headers,
-    },
-  };
-}
-
 function withJsonBody(body?: unknown): RequestInit {
   if (body === undefined) {
     return { method: 'POST' };
@@ -1181,35 +1160,35 @@ export async function signalEngineRun(
 ): Promise<EngineControlResponse> {
   return fetchAPI<EngineControlResponse>(
     `/v1/engine/runs/${runId}/signal`,
-    withEnginePreviewHeader(withJsonBody(request))
+    withJsonBody(request)
   );
 }
 
 export async function cancelEngineRun(runId: string): Promise<EngineControlResponse> {
   return fetchAPI<EngineControlResponse>(
     `/v1/engine/runs/${runId}/cancel`,
-    withEnginePreviewHeader(withJsonBody())
+    withJsonBody()
   );
 }
 
 export async function suspendEngineRun(runId: string): Promise<EngineRunResponse> {
   return fetchAPI<EngineRunResponse>(
     `/v1/engine/runs/${runId}/suspend`,
-    withEnginePreviewHeader(withJsonBody())
+    withJsonBody()
   );
 }
 
 export async function resumeEngineRun(runId: string): Promise<EngineRunResponse> {
   return fetchAPI<EngineRunResponse>(
     `/v1/engine/runs/${runId}/resume`,
-    withEnginePreviewHeader(withJsonBody())
+    withJsonBody()
   );
 }
 
 export async function terminateEngineRun(runId: string): Promise<EngineRunResultResponse> {
   return fetchAPI<EngineRunResultResponse>(
     `/v1/engine/runs/${runId}/terminate`,
-    withEnginePreviewHeader(withJsonBody())
+    withJsonBody()
   );
 }
 
@@ -1219,14 +1198,14 @@ export async function purgeEngineRun(
 ): Promise<EnginePurgeResponse> {
   return fetchAPI<EnginePurgeResponse>(
     `/v1/engine/runs/${runId}/purge`,
-    withEnginePreviewHeader(withJsonBody({ mode }))
+    withJsonBody({ mode })
   );
 }
 
 export async function repairEngineRun(runId: string): Promise<EngineRepairResponse> {
   return fetchAPI<EngineRepairResponse>(
     `/v1/engine/runs/${runId}/repair`,
-    withEnginePreviewHeader(withJsonBody())
+    withJsonBody()
   );
 }
 
@@ -1257,7 +1236,7 @@ export async function startEngineRun(
 ): Promise<EngineStartRunResponse> {
   return fetchAPI<EngineStartRunResponse>(
     '/v1/engine/runs',
-    withEnginePreviewHeader(withJsonBody(request))
+    withJsonBody(request)
   );
 }
 
@@ -1289,6 +1268,6 @@ export async function backfillEngineProjections(
 ): Promise<EngineProjectionBackfillResponse> {
   return fetchAPI<EngineProjectionBackfillResponse>(
     '/v1/engine/projections/backfill',
-    withEnginePreviewHeader(withJsonBody(request))
+    withJsonBody(request)
   );
 }

@@ -2,7 +2,7 @@
 
 The durable execution engine for AI agent workflows.
 
-**Status:** Durable runtime implemented (preview). Executes Go-defined workflows end-to-end — activities, timers, signals, child workflows, cancellation, continue-as-new — with event-sourced history and crash-recovery replay across restarts. The public REST control plane is preview-gated and workflow authoring is Go-only.
+**Status:** Durable runtime implemented (preview). Executes Go-defined workflows end-to-end — activities, timers, signals, child workflows, cancellation, continue-as-new — with event-sourced history and crash-recovery replay across restarts. Workflow authoring is Go-only.
 
 ## Scope
 
@@ -22,7 +22,7 @@ What is still **preview / not yet there**:
 
 - workflow authoring is Go-only — no TypeScript/Python authoring SDK
 - no dynamic definition loading: your workflows compile into your own worker program (see [Run your own workflows](#run-your-own-workflows)); `continua-engine serve` and `start` use only the built-in dark-launch demo definitions
-- the public `/v1/engine/*` REST control plane is gated behind `ENGINE_PUBLIC_API_ENABLED` (#336); `X-Continua-Engine-Preview: 1` is optional and deprecated
+- the public `/v1/engine/*` REST contract is not frozen yet: the endpoints are always on, but their shapes can still change
 
 ## Run your own workflows
 

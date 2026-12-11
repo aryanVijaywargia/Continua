@@ -609,7 +609,7 @@ describe('AppShell', () => {
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
-  it('polls engine health and stops once the engine API reports disabled', async () => {
+  it('polls engine health and stops once the engine API rejects the credentials', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     engineHealthMock.mockResolvedValueOnce(
       new Response(
@@ -629,24 +629,24 @@ describe('AppShell', () => {
     ).toBeInTheDocument();
 
     engineHealthMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ code: 'not_found', message: 'Not found' }), {
-        status: 404,
-        headers: { 'Content-Type': 'application/json' },
-      })
+      new Response(
+        JSON.stringify({ code: 'missing_credentials', message: 'Authentication required' }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } }
+      )
     );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000);
     });
 
     expect(
-      await within(primaryNav).findByRole('link', { name: 'Engine off' })
+      await within(primaryNav).findByRole('link', { name: 'Engine: no access' })
     ).toHaveAttribute('href', `/tools/engine-health?project_id=${PRIMARY_PROJECT_ID}`);
 
-    const callsWhenDisabled = engineHealthMock.mock.calls.length;
+    const callsWithoutAccess = engineHealthMock.mock.calls.length;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(90_000);
     });
-    expect(engineHealthMock).toHaveBeenCalledTimes(callsWhenDisabled);
+    expect(engineHealthMock).toHaveBeenCalledTimes(callsWithoutAccess);
   });
 
   it('switches the theme mode from the command palette', async () => {

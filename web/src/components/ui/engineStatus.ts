@@ -2,7 +2,6 @@ import { queryOptions } from '@tanstack/react-query';
 import {
   fetchEngineHealth,
   isAuthError,
-  isEngineApiDisabled,
   type EngineHealthResponse,
 } from '../../api/client';
 
@@ -20,14 +19,13 @@ export interface EngineStatus {
 /**
  * The engine health query, shared by the shell pill and the Engine health
  * page so both read one cache entry per project. Polling stops once the
- * engine API answers disabled or unauthorised: a retry cannot change either.
+ * engine API answers unauthorised: a retry cannot change that.
  */
 export function engineHealthQueryOptions(projectId: string | undefined, pollMs: number) {
   return queryOptions({
     queryKey: ['engine-health', projectId ?? null],
     queryFn: fetchEngineHealth,
-    refetchInterval: (query) =>
-      isEngineApiDisabled(query.state.error) || isAuthError(query.state.error) ? false : pollMs,
+    refetchInterval: (query) => (isAuthError(query.state.error) ? false : pollMs),
   });
 }
 
@@ -36,9 +34,6 @@ export function describeEngineStatus(
   health: EngineHealthResponse | undefined,
   error: unknown
 ): EngineStatus {
-  if (isEngineApiDisabled(error)) {
-    return { tone: 'off', label: 'Engine off', short: 'Off' };
-  }
   if (isAuthError(error)) {
     return { tone: 'off', label: 'Engine: no access', short: 'No access' };
   }

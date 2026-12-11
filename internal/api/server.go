@@ -19,15 +19,11 @@ const (
 
 // Server implements the ServerInterface for the Continua API.
 type Server struct {
-	store                  *store.Store
-	ingestService          *ingest.Service
-	engineControl          *engineControlService
-	engineSharedControl    *enginecontrol.Service
-	engineSchema           *engineSchema
-	enginePublicAPIEnabled bool
-	// otlpIngestEnabled gates the preview OTLP/HTTP trace ingestion surface the same way
-	// enginePublicAPIEnabled gates /v1/engine: the route 404s while the flag is off.
-	otlpIngestEnabled bool
+	store               *store.Store
+	ingestService       *ingest.Service
+	engineControl       *engineControlService
+	engineSharedControl *enginecontrol.Service
+	engineSchema        *engineSchema
 	// allowedHosts are the hosts, beyond loopback, that a request may name in its
 	// Host or Origin header: the bind host plus CONTINUA_ALLOWED_HOSTS.
 	allowedHosts []string
@@ -62,8 +58,6 @@ func newConfiguredServer(
 		return store.MigrateEngine(ctx, s.Pool().Config().ConnString())
 	})
 	if cfg != nil {
-		server.enginePublicAPIEnabled = cfg.Engine.PublicAPIEnabled
-		server.otlpIngestEnabled = cfg.Ingest.OTLPEnabled
 		server.engineControl.completionGrace = cfg.Engine.LeaseCompletionGrace
 		server.allowedHosts = append([]string{cfg.Server.Host}, cfg.Server.AllowedHosts...)
 		server.authToken = cfg.Server.AuthToken

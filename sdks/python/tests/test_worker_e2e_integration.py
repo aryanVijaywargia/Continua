@@ -2,7 +2,7 @@
 
 Local runbook:
 - Start Postgres and set DATABASE_URL for the target database.
-- Run `continua serve` with ENGINE_PUBLIC_API_ENABLED=true.
+- Run `continua serve`.
 - Run `continua-engine migrate up` and `continua-engine serve` against the same DATABASE_URL.
 - Seed a project API key using the same scheme as `scripts/seed-demo.sh`.
 - Set CONTINUA_ENDPOINT and CONTINUA_API_KEY for that server and project.

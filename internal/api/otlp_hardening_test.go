@@ -527,15 +527,12 @@ func TestOTLPTraces_ConflictRetryExhaustionReturnsUnavailable(t *testing.T) {
 	}
 }
 
-// The protobuf claim only covers what the handler itself writes. Auth and the
-// preview route gate are shared middleware that answer before OTLPTraces runs, so
-// their 401/404 keep the platform's standard shapes -- making OTLP emit protobuf
-// there would change every other endpoint. The docs must scope the claim the same
-// way, or an operator debugging a 401 goes looking for a google.rpc.Status that
-// was never written.
+// The protobuf claim only covers what the handler itself writes. Auth is shared
+// middleware that answers before OTLPTraces runs, so its 401 keeps the platform's
+// standard shape -- making OTLP emit protobuf there would change every other
+// endpoint. The docs must scope the claim the same way, or an operator debugging
+// a 401 goes looking for a google.rpc.Status that was never written.
 func TestOTLPTraces_MiddlewareErrorsKeepThePlatformShapeAndTheDocsSaySo(t *testing.T) {
-	server, _, _, _ := newOTLPServer(t)
-
 	export := rawExport(newRawTraceID(), nil, nil, 1, "root")
 
 	// No bearer token while one is required: the shared auth middleware answers,
@@ -555,17 +552,6 @@ func TestOTLPTraces_MiddlewareErrorsKeepThePlatformShapeAndTheDocsSaySo(t *testi
 	assert.Contains(t, body, "code", "the 401 body is the platform's JSON Error shape")
 	assert.Contains(t, body, "message", "the 401 body is the platform's JSON Error shape")
 
-	// The gated route 404s from otlpRouteAvailabilityMiddleware, also ahead of the handler.
-	server.otlpIngestEnabled = false
-	gated := httptest.NewRecorder()
-	otlpRouteAvailabilityMiddleware(server)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		t.Error("the preview gate must answer before the OTLP handler runs")
-	})).ServeHTTP(gated, httptest.NewRequest(http.MethodPost, OTLPTracesPath, nil))
-
-	assert.Equal(t, http.StatusNotFound, gated.Code)
-	assert.NotEqual(t, OTLPTracesContentType, gated.Header().Get("Content-Type"),
-		"the preview gate answers with the router's standard not-found, not protobuf")
-
 	for _, path := range []string{
 		"../../contracts/openapi/openapi.yaml",
 		"../../contracts/openapi/openapi.bundle.yaml",
@@ -580,8 +566,8 @@ func TestOTLPTraces_MiddlewareErrorsKeepThePlatformShapeAndTheDocsSaySo(t *testi
 			"%s must not claim the middleware-produced errors are protobuf", path)
 		assert.NotContains(t, text, "**every** response",
 			"%s must not claim the middleware-produced errors are protobuf", path)
-		assert.Contains(t, text, "never reach the handler",
-			"%s must say 401 and the preview 404 are answered before the OTLP handler", path)
+		assert.Contains(t, text, "never reaches the handler",
+			"%s must say a 401 is answered before the OTLP handler", path)
 	}
 }
 
@@ -611,25 +597,6 @@ func TestOTLPTraces_PathIsDeclaredInTheOpenAPIContract(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, string(raw), "\n  "+OTLPTracesPath+":",
 			"%s must declare the OTLP ingestion path", path)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// m1: flag documentation
-// ---------------------------------------------------------------------------
-
-// INGEST_OTLP_ENABLED gates a preview surface exactly like ENGINE_PUBLIC_API_ENABLED,
-// which is documented across the self-hosting and installation guides.
-func TestOTLPFlagIsDocumentedAlongsideItsPrecedent(t *testing.T) {
-	for _, path := range []string{
-		"../../docs-site/guides/self-hosting.mdx",
-		"../../docs-site/guides/installation.mdx",
-		"../../docs-site/api-reference/auth-and-headers.mdx",
-	} {
-		raw, err := os.ReadFile(path)
-		require.NoError(t, err)
-		assert.Contains(t, string(raw), "INGEST_OTLP_ENABLED",
-			"%s documents ENGINE_PUBLIC_API_ENABLED and must document its OTLP counterpart", path)
 	}
 }
 

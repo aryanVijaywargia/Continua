@@ -79,7 +79,6 @@ func TestListEngineDefinitions_ReportsLiveness(t *testing.T) {
 	engineQueries := enginedb.New(platformStore.Pool())
 	server := NewServer(platformStore, nil)
 	server.engineControl = newEngineControlService(platformStore)
-	server.enginePublicAPIEnabled = true
 
 	projectName := "engine-definitions-" + uuid.NewString()[:8]
 	_, err := platformStore.CreateProject(ctx, projectName)

@@ -222,7 +222,7 @@ func TestRemoteActivityClaimRequestValidation(t *testing.T) {
 	}).Code)
 }
 
-func TestRemoteActivityRoutesRequireAuthAndPreview(t *testing.T) {
+func TestRemoteActivityRoutesRequireAuth(t *testing.T) {
 	ctx, platformStore, _, server, _ := setupEngineHandlerTest(t)
 	projectName := "remote-activity-router-" + uuid.NewString()[:8]
 	_, err := platformStore.CreateProject(ctx, projectName)
@@ -235,7 +235,6 @@ func TestRemoteActivityRoutesRequireAuthAndPreview(t *testing.T) {
 	t.Run("missing bearer token is rejected before handler", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(enginePreviewHeader, "1")
 		rec := httptest.NewRecorder()
 
 		handler.ServeHTTP(rec, req)
@@ -244,25 +243,11 @@ func TestRemoteActivityRoutesRequireAuthAndPreview(t *testing.T) {
 		assert.Equal(t, "unauthorized", decodeJSONBody[map[string]string](t, rec)["code"])
 	})
 
-	t.Run("authenticated request without preview header reaches claim handler", func(t *testing.T) {
+	t.Run("authenticated request reaches claim handler", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set(middleware.ProjectHeader, projectName)
-		rec := httptest.NewRecorder()
-
-		handler.ServeHTTP(rec, req)
-
-		require.Equal(t, http.StatusOK, rec.Code)
-		assert.Empty(t, decodeJSONBody[EngineRemoteActivityClaimResponse](t, rec).Tasks)
-	})
-
-	t.Run("authenticated preview request reaches claim handler", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set(middleware.ProjectHeader, projectName)
-		req.Header.Set(enginePreviewHeader, "1")
 		rec := httptest.NewRecorder()
 
 		handler.ServeHTTP(rec, req)
@@ -614,11 +599,10 @@ func invokeClaimRemoteActivityTasks(
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/claim", bytes.NewReader(body))
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.ClaimRemoteActivityTasks(rec, req, ClaimRemoteActivityTasksParams{})
+	server.ClaimRemoteActivityTasks(rec, req)
 	return rec
 }
 
@@ -634,11 +618,10 @@ func invokeHeartbeatRemoteActivityTask(
 	body, err := json.Marshal(EngineRemoteActivityHeartbeatRequest{WorkerId: workerID})
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/"+taskID.String()+"/heartbeat", bytes.NewReader(body))
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.HeartbeatRemoteActivityTask(rec, req, taskID, HeartbeatRemoteActivityTaskParams{})
+	server.HeartbeatRemoteActivityTask(rec, req, taskID)
 	return rec
 }
 
@@ -654,11 +637,10 @@ func invokeCompleteRemoteActivityTask(
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/"+taskID.String()+"/complete", bytes.NewReader(body))
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.CompleteRemoteActivityTask(rec, req, taskID, CompleteRemoteActivityTaskParams{})
+	server.CompleteRemoteActivityTask(rec, req, taskID)
 	return rec
 }
 
@@ -674,10 +656,9 @@ func invokeFailRemoteActivityTask(
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/engine/activities/"+taskID.String()+"/fail", bytes.NewReader(body))
-	req.Header.Set(enginePreviewHeader, "1")
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID))
 	rec := httptest.NewRecorder()
 
-	server.FailRemoteActivityTask(rec, req, taskID, FailRemoteActivityTaskParams{})
+	server.FailRemoteActivityTask(rec, req, taskID)
 	return rec
 }

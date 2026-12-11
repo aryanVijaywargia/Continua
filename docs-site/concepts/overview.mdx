@@ -66,7 +66,7 @@ A separate `continua-engine` process runs the durable execution runtime: a workf
 (claims runs, replays event-sourced history, drives them to a terminal result), an activity
 worker (retries with backoff), a maintenance worker (timers, leases), and a projector that
 mirrors run state into `public.traces`. It executes Go-defined workflows end-to-end with
-crash-recovery across restarts. Preview: Go-only authoring, preview-gated REST. See
+crash-recovery across restarts. Preview: Go-only authoring. See
 [Engine foundation](/concepts/engine-foundation).
 
 ### SDKs
@@ -100,7 +100,7 @@ PATCH /api/projects/{id}      (rename)
 DELETE /api/projects/{id}     (delete the project and its data)
 ```
 
-The full `/v1/engine/*` control surface is also implemented behind a preview flag: see
+The full `/v1/engine/*` control surface is also implemented and always on: see
 [Engine foundation](/concepts/engine-foundation).
 
 The trace detail UI does not use a live WebSocket runtime today. It polls the timeline API

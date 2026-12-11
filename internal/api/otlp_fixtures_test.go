@@ -93,7 +93,6 @@ func newOTLPServer(t *testing.T) (*Server, *store.Store, *platform.Queries, uuid
 	pool := testutil.TestDB(t)
 	s := store.New(pool)
 	server := NewServer(s, ingest.NewService(s, nil, ingest.NewProcessor(s, nil), nil))
-	server.otlpIngestEnabled = true
 	projectID := testutil.CreateTestProject(t, context.Background(), s.Queries())
 
 	return server, s, s.Queries(), projectID
