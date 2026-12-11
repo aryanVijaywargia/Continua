@@ -26,7 +26,6 @@
   --cdocs-panel: #fbfcf9;
   --cdocs-code: #eef0ea;
   --cdocs-line: #d9ddd5;
-  --cdocs-line-strong: #bcc3ba;
   --cdocs-sel: #ffec80;
   --cdocs-mark: transparent;
   --cdocs-accent: #2438d8;
@@ -46,7 +45,6 @@ html.dark {
   --cdocs-panel: #13171b;
   --cdocs-code: #0b0e10;
   --cdocs-line: #242a2f;
-  --cdocs-line-strong: #343c42;
   --cdocs-sel: #222930;
   --cdocs-mark: #ffe45c;
   --cdocs-accent: #93a3ff;
@@ -58,6 +56,11 @@ html.dark {
   --cdocs-err: #ff7461;
   --cdocs-err-bg: rgba(255, 116, 97, 0.1);
   --cdocs-err-line: rgba(255, 116, 97, 0.35);
+}
+
+/* Dark-mode body copy uses fg-2 like the app; the gray ramp alone would make it fg-3. */
+html.dark .prose {
+  color: var(--cdocs-fg-2);
 }
 
 code,
@@ -76,8 +79,10 @@ html.dark ::selection {
 }
 
 /* Square, hairline surfaces: the redesign uses 3-4px corners, not pills. */
+#navigation-items a {
+  border-radius: 3px;
+}
 #search-bar-entry,
-#navigation-items a,
 .code-block,
 .card,
 .callout {
@@ -86,8 +91,8 @@ html.dark ::selection {
 
 /* Sidebar: the active page matches the debugger rail (sel fill, dark-mode mark). */
 #navigation-items a[aria-current='page'] {
-  background: var(--cdocs-sel) !important;
-  color: var(--cdocs-fg) !important;
+  background: var(--cdocs-sel);
+  color: var(--cdocs-fg);
   font-weight: 600;
   text-shadow: none;
   box-shadow: inset 3px 0 0 var(--cdocs-mark);
@@ -102,14 +107,14 @@ html.dark ::selection {
   --shiki-dark-bg: transparent !important;
   background: transparent !important;
 }
-.prose :not(pre) > code {
+.prose :not(pre, a) > code {
   background: var(--cdocs-code);
   border: 1px solid var(--cdocs-line);
   border-radius: 3px;
   color: var(--cdocs-fg);
 }
 
-/* Cards: panel surface, accent edge on hover. */
+/* Cards: panel surface; Mintlify keeps its accent border on hover. */
 .card {
   background: var(--cdocs-panel) !important;
   border-color: var(--cdocs-line) !important;
