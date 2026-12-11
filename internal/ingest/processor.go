@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -20,7 +21,7 @@ import (
 
 // Processor validates batches and owns the trace/span/event write path.
 type Processor struct {
-	store *store.Store
+	store store.Store
 }
 
 // ProcessedBatch counts the records a batch wrote.
@@ -33,7 +34,7 @@ type ProcessedBatch struct {
 }
 
 // NewProcessor creates an ingest processor.
-func NewProcessor(s *store.Store) *Processor {
+func NewProcessor(s store.Store) *Processor {
 	return &Processor{store: s}
 }
 
@@ -54,7 +55,7 @@ func (p *Processor) Validate(req *IngestRequest) error {
 // ProcessBatch executes the shared trace/span/event write path inside the caller's transaction.
 func (p *Processor) ProcessBatch(
 	ctx context.Context,
-	tx *store.Tx,
+	tx store.Tx,
 	projectID uuid.UUID,
 	req *IngestRequest,
 ) (*ProcessedBatch, error) {
@@ -135,7 +136,7 @@ func (p *Processor) ProcessBatch(
 // and upsertTrace still keeps the first session.
 func (p *Processor) upsertSessions(
 	ctx context.Context,
-	tx *store.Tx,
+	tx store.Tx,
 	projectID uuid.UUID,
 	traces []TraceInput,
 ) ([]*uuid.UUID, error) {
@@ -192,7 +193,7 @@ func (p *Processor) upsertSessions(
 // spans or events must already exist; otherwise the batch is not ready yet.
 func (p *Processor) lockTraces(
 	ctx context.Context,
-	tx *store.Tx,
+	tx store.Tx,
 	projectID uuid.UUID,
 	req *IngestRequest,
 	sessionIDs []*uuid.UUID,
@@ -227,7 +228,7 @@ func (p *Processor) lockTraces(
 
 		internalID, err := tx.LockTraceUUID(ctx, projectID, traceID)
 		if err != nil {
-			if store.IsNotFound(err) {
+			if errors.Is(err, store.ErrNotFound) {
 				return nil, &ValidationError{Errors: []string{fmt.Sprintf("unknown trace reference: %s", traceID)}}
 			}
 			return nil, fmt.Errorf("failed to lookup trace %s: %w", traceID, err)
@@ -485,7 +486,7 @@ func hasSemanticStringField(payload map[string]any, field string) bool {
 
 func (p *Processor) upsertTrace(
 	ctx context.Context,
-	tx *store.Tx,
+	tx store.Tx,
 	projectID uuid.UUID,
 	input *TraceInput,
 	sessionID *uuid.UUID,
@@ -541,7 +542,7 @@ func warnSessionKept(ctx context.Context, projectID uuid.UUID, traceID, kept, re
 	)
 }
 
-func (p *Processor) upsertSpan(ctx context.Context, tx *store.Tx, projectID, traceUUID uuid.UUID, input *SpanInput) error {
+func (p *Processor) upsertSpan(ctx context.Context, tx store.Tx, projectID, traceUUID uuid.UUID, input *SpanInput) error {
 	// Metadata goes through the same bounded path as input/output. It used to be
 	// marshaled raw with the error discarded, so an unmarshalable value (an OTLP NaN
 	// attribute) silently nulled the whole column and an adapter that copies a shared
@@ -594,7 +595,7 @@ func (p *Processor) upsertSpan(ctx context.Context, tx *store.Tx, projectID, tra
 	})
 }
 
-func (p *Processor) insertEvent(ctx context.Context, tx *store.Tx, projectID, traceUUID uuid.UUID, input *EventInput) (bool, error) {
+func (p *Processor) insertEvent(ctx context.Context, tx store.Tx, projectID, traceUUID uuid.UUID, input *EventInput) (bool, error) {
 	eventType := defaultString(input.EventType, "log")
 	level := defaultString(input.Level, "info")
 	payloadData, truncated, origSize, truncReason := processEventPayload(eventType, input, truncation.DefaultMaxBytes)

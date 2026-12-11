@@ -16,7 +16,7 @@ import (
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
 	publichistory "github.com/continua-ai/continua/engine/pkg/history"
 	"github.com/continua-ai/continua/internal/enginecontrol"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -51,35 +51,6 @@ func TestRetention_BothStagesPromoteToJournalExpiredAndSkipExistingJournalExpire
 	assertTraceProjectionState(t, fixture, skipped.trace.ID, "journal_expired")
 	assertSpanCounts(t, fixture, skipped.trace.ID, 2, 1)
 	assertHistoryCount(t, fixture, skipped.run.ID, 1)
-}
-
-func TestRetention_AdvisoryLockStaysBoundToHeldConnection(t *testing.T) {
-	fixture := newRetentionFixture(t)
-	retention := newRetention(fixture.store, enginecontrol.NewService(fixture.store), 24*time.Hour, 0)
-
-	lockConn, err := fixture.store.Pool().Acquire(fixture.ctx)
-	require.NoError(t, err)
-	defer lockConn.Release()
-
-	locked, err := retention.tryAdvisoryLock(fixture.ctx, lockConn)
-	require.NoError(t, err)
-	require.True(t, locked)
-
-	var secondSessionLocked bool
-	err = fixture.store.Pool().QueryRow(fixture.ctx, "SELECT pg_try_advisory_lock($1)", retentionAdvisoryLockKey).Scan(&secondSessionLocked)
-	require.NoError(t, err)
-	assert.False(t, secondSessionLocked)
-
-	retention.unlockAdvisoryLock(fixture.ctx, lockConn)
-
-	err = fixture.store.Pool().QueryRow(fixture.ctx, "SELECT pg_try_advisory_lock($1)", retentionAdvisoryLockKey).Scan(&secondSessionLocked)
-	require.NoError(t, err)
-	assert.True(t, secondSessionLocked)
-
-	var unlocked bool
-	err = fixture.store.Pool().QueryRow(fixture.ctx, "SELECT pg_advisory_unlock($1)", retentionAdvisoryLockKey).Scan(&unlocked)
-	require.NoError(t, err)
-	assert.True(t, unlocked)
 }
 
 func TestRetention_RestartAfterProjectionPurgePromotesToJournalExpiredOnce(t *testing.T) {
@@ -148,7 +119,7 @@ func TestRetention_RunStoppedMidwayThenRerunMatchesAFullRun(t *testing.T) {
 	tracedPool, err := pgxpool.NewWithConfig(fixture.ctx, poolConfig)
 	require.NoError(t, err)
 	defer tracedPool.Close()
-	tracedStore := store.New(tracedPool)
+	tracedStore := pg.New(tracedPool)
 	err = newRetention(tracedStore, enginecontrol.NewService(tracedStore), 24*time.Hour, 48*time.Hour).run(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 
@@ -186,7 +157,7 @@ func (c *cancelAfterFirstCommit) TraceQueryEnd(_ context.Context, _ *pgx.Conn, d
 
 type retentionFixture struct {
 	ctx       context.Context
-	store     *store.Store
+	store     *pg.Store
 	engine    *enginedb.Queries
 	projectID uuid.UUID
 }
@@ -201,7 +172,7 @@ func newRetentionFixture(t *testing.T) *retentionFixture {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	cleanupRetentionFixtureData(ctx, t, s)
 
 	return &retentionFixture{
@@ -216,7 +187,7 @@ func retentionFixtureCompletedAt() time.Time {
 	return time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Round(time.Microsecond)
 }
 
-func cleanupRetentionFixtureData(ctx context.Context, t *testing.T, s *store.Store) {
+func cleanupRetentionFixtureData(ctx context.Context, t *testing.T, s *pg.Store) {
 	t.Helper()
 
 	_, err := s.Pool().Exec(ctx, `

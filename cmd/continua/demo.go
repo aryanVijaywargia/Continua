@@ -14,7 +14,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 // demoProjectName is the project that continua demo writes to.
@@ -57,15 +57,15 @@ func runDemo(ctx context.Context, out io.Writer) error {
 		return err
 	}
 
-	if err := store.MigratePlatform(ctx, cfg.Database.URL); err != nil {
+	if err := pg.MigratePlatform(ctx, cfg.Database.URL); err != nil {
 		return err
 	}
-	pool, err := store.NewPool(ctx, cfg)
+	pool, err := pg.NewPool(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("open the database: %w", err)
 	}
 	defer pool.Close()
-	st := store.New(pool)
+	st := pg.New(pool)
 
 	project, err := st.GetOrCreateProjectByName(ctx, demoProjectName)
 	if err != nil {

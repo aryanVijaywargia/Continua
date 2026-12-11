@@ -1,4 +1,4 @@
-package store
+package pg
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"time"
 
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
+	"github.com/continua-ai/continua/internal/store"
 )
 
 type EngineHealthSnapshot struct {
@@ -27,16 +28,16 @@ type EngineWorkerHealth struct {
 	Status        string
 }
 
-func (s *Store) GetEngineHealth(ctx context.Context, scope Scope) (EngineHealthSnapshot, error) {
-	projectFilter := scope.nullableProjectFilter()
+func (s *Store) GetEngineHealth(ctx context.Context, scope store.Scope) (EngineHealthSnapshot, error) {
+	filter := projectFilter(scope)
 	queries := enginedb.New(s.pool)
 
-	metrics, err := queries.GetEngineHealthMetrics(ctx, projectFilter)
+	metrics, err := queries.GetEngineHealthMetrics(ctx, filter)
 	if err != nil {
 		return EngineHealthSnapshot{}, fmt.Errorf("get engine health metrics: %w", err)
 	}
 
-	workerRows, err := queries.ListEngineWorkerHealth(ctx, projectFilter)
+	workerRows, err := queries.ListEngineWorkerHealth(ctx, filter)
 	if err != nil {
 		return EngineHealthSnapshot{}, fmt.Errorf("list engine worker health: %w", err)
 	}

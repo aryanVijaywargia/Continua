@@ -1,16 +1,10 @@
 package store
 
-// SortDirection controls ascending or descending ordering.
+// SortDirection controls ascending or descending ordering. Any value but
+// SortDirectionAsc sorts descending.
 type SortDirection string
 
 const (
 	SortDirectionAsc  SortDirection = "asc"
 	SortDirectionDesc SortDirection = "desc"
 )
-
-func normalizeSortDirection(direction SortDirection) SortDirection {
-	if direction == SortDirectionAsc {
-		return SortDirectionAsc
-	}
-	return SortDirectionDesc
-}

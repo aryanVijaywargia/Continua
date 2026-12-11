@@ -7,16 +7,18 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/store"
 )
 
 func TestRetryOnConflict(t *testing.T) {
 	t.Parallel()
 
-	deadlock := fmt.Errorf("failed to upsert trace a: %w", &pgconn.PgError{Code: "40P01"})
-	serialization := &pgconn.PgError{Code: "40001"}
+	deadlock := fmt.Errorf("failed to upsert trace a: %w",
+		&store.ConflictError{Code: "40P01", Err: errors.New("deadlock detected")})
+	serialization := &store.ConflictError{Code: "40001", Err: errors.New("could not serialize access")}
 	other := errors.New("connection reset")
 
 	tests := []struct {
@@ -42,9 +44,9 @@ func TestRetryOnConflict(t *testing.T) {
 			wantCalls: conflictAttempts,
 			check: func(t *testing.T, err error) {
 				require.ErrorIs(t, err, ErrWriteConflict)
-				var pgErr *pgconn.PgError
-				require.ErrorAs(t, err, &pgErr, "the last database error stays in the chain")
-				assert.Equal(t, "40001", pgErr.Code)
+				var conflict *store.ConflictError
+				require.ErrorAs(t, err, &conflict, "the last conflict stays in the chain")
+				assert.Equal(t, "40001", conflict.Code)
 			},
 		},
 		{

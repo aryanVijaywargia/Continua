@@ -15,14 +15,14 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func newIngestServer(t *testing.T) (*Server, *platform.Queries, uuid.UUID) {
 	t.Helper()
 
-	s := store.New(testutil.TestDB(t))
+	s := pg.New(testutil.TestDB(t))
 	server := NewServer(s, ingest.NewService(s, ingest.NewProcessor(s)))
 	projectID := testutil.CreateTestProject(t, context.Background(), s.Queries())
 	return server, s.Queries(), projectID

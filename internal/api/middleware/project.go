@@ -55,11 +55,11 @@ type ProjectResolver interface {
 //     name creates it;
 //   - otherwise the project is DefaultProjectName.
 type LocalProjectResolver struct {
-	store *store.Store
+	store store.Store
 }
 
 // NewLocalProjectResolver returns the resolver for the single-user local server.
-func NewLocalProjectResolver(s *store.Store) *LocalProjectResolver {
+func NewLocalProjectResolver(s store.Store) *LocalProjectResolver {
 	return &LocalProjectResolver{store: s}
 }
 

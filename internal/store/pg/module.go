@@ -1,4 +1,4 @@
-package store
+package pg
 
 import (
 	"context"
@@ -7,15 +7,16 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/continua-ai/continua/internal/config"
+	"github.com/continua-ai/continua/internal/store"
 )
 
-// Module provides database access for the application. It applies the
-// migrations before it opens the pool, so nothing that uses the database is
-// built before the schema is current.
+// Module provides the Postgres store, as a store.Store for the platform and as a
+// *Store for the engine control plane. It applies the migrations before it opens the
+// pool, so nothing that uses the database is built before the schema is current.
 var Module = fx.Module("store",
 	fx.Provide(migrateSchema),
 	fx.Provide(newPool),
-	fx.Provide(New),
+	fx.Provide(fx.Annotate(New, fx.As(fx.Self()), fx.As(new(store.Store)))),
 )
 
 // migratedSchema marks that migrateSchema has run. newPool takes it.

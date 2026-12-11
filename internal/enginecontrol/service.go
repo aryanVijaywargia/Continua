@@ -14,10 +14,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	publicprojection "github.com/continua-ai/continua/engine/pkg/projection"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 type APIError struct {
@@ -96,15 +95,36 @@ type ProjectionBackfillResult struct {
 	Results              []ProjectionBackfillRunResult
 }
 
+// Service runs on the Postgres store, because the Writer runs its own statements in the
+// store's transactions. It stays on Postgres until the engine moves to its own store
+// in Phase 3 (#475).
 type Service struct {
-	platform *store.Store
+	platform *pg.Store
 }
 
-func NewService(platformStore *store.Store) *Service {
+func NewService(platformStore *pg.Store) *Service {
 	if platformStore == nil {
 		return nil
 	}
 	return &Service{platform: platformStore}
+}
+
+// ListPurgeCandidates returns up to limit runs that finished before before and that a
+// purge with mode would change, oldest first.
+func (s *Service) ListPurgeCandidates(
+	ctx context.Context,
+	mode PurgeMode,
+	before time.Time,
+	limit int,
+) ([]pg.EngineRetentionCandidate, error) {
+	switch mode {
+	case PurgeModeProjectionOnly:
+		return s.platform.ListProjectionRetentionCandidates(ctx, before, limit)
+	case PurgeModeFull:
+		return s.platform.ListHistoryRetentionCandidates(ctx, before, limit)
+	default:
+		return nil, fmt.Errorf("unknown purge mode %q", mode)
+	}
 }
 
 func (s *Service) PurgeRun(
@@ -124,7 +144,7 @@ func (s *Service) PurgeRun(
 		}
 	}
 
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return PurgeResult{}, err
 	}
@@ -210,7 +230,7 @@ func (s *Service) RepairRun(
 		return RepairResult{}, errors.New("engine control service is not configured")
 	}
 
-	tx, err := s.platform.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.platform.Begin(ctx)
 	if err != nil {
 		return RepairResult{}, err
 	}
@@ -288,7 +308,7 @@ func (s *Service) BackfillProjections(
 		return result, nil
 	}
 
-	candidates, err := s.platform.ListProjectionBackfillCandidates(ctx, &store.ProjectionBackfillFilter{
+	candidates, err := s.platform.ListProjectionBackfillCandidates(ctx, &pg.ProjectionBackfillFilter{
 		ProjectID:             projectID,
 		OlderThan:             req.OlderThan,
 		EngineInstanceKey:     strings.TrimSpace(req.EngineInstanceKey),

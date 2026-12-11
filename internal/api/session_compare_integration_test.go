@@ -19,6 +19,7 @@ import (
 	publichistory "github.com/continua-ai/continua/engine/pkg/history"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -60,7 +61,7 @@ func TestGetSessionCompare_MissingRequiredQueryParamReturns400(t *testing.T) {
 
 func TestGetSessionCompare_MissingSessionReturns404(t *testing.T) {
 	pool := testutil.TestDB(t)
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 
 	rec := invokeGetSessionCompare(t, server, uuid.New(), uuid.New(), uuid.New(), uuid.New())
@@ -74,7 +75,7 @@ func TestGetSessionCompare_MissingSessionReturns404(t *testing.T) {
 func TestGetSessionCompare_ProjectScopingReturns404(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -94,7 +95,7 @@ func TestGetSessionCompare_ProjectScopingReturns404(t *testing.T) {
 func TestGetSessionCompare_TraceNotInSessionReturns404(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -114,7 +115,7 @@ func TestGetSessionCompare_TraceNotInSessionReturns404(t *testing.T) {
 func TestGetSessionCompare_IdenticalTraceIDsReturn400(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -133,7 +134,7 @@ func TestGetSessionCompare_IdenticalTraceIDsReturn400(t *testing.T) {
 func TestGetSessionCompare_RunningTraceReturns400(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -153,7 +154,7 @@ func TestGetSessionCompare_RunningTraceReturns400(t *testing.T) {
 func TestGetSessionCompare_TooLargeReturns422WithDetail(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -198,7 +199,7 @@ func TestGetSessionCompare_TooLargeReturns422WithDetail(t *testing.T) {
 func TestGetSessionCompare_TooManySemanticEventsReturns422WithDetail(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -257,7 +258,7 @@ func TestGetSessionCompare_TooManySemanticEventsReturns422WithDetail(t *testing.
 func TestGetSessionCompare_EmptyComparisonReturns200(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 
@@ -281,7 +282,7 @@ func TestGetSessionCompare_EmptyComparisonReturns200(t *testing.T) {
 func TestGetSessionCompare_EmptyChangedFieldsStayArraysOnWire(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	server := NewServer(s, nil)
 	q := s.Queries()
 

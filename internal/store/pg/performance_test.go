@@ -1,4 +1,4 @@
-package store_test
+package pg_test
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -31,7 +31,7 @@ func TestIndex_TracesListUsesProjectStartedAt(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -97,7 +97,7 @@ func TestIndex_SpansByTracePreserved(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -290,7 +290,7 @@ func TestIndex_QueryPerformanceWithProjectFilter(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	// Create two projects
@@ -352,7 +352,7 @@ func TestIndex_QueryPerformanceWithProjectFilter(t *testing.T) {
 func TestIndex_TraceEngineFiltersUseTargetedIndexes(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	q := store.New(pool).Queries()
+	q := pg.New(pool).Queries()
 	projectID := testutil.CreateTestProject(t, ctx, q)
 
 	engineTrace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
@@ -450,7 +450,7 @@ func TestIndex_GINSearchIndex(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)

@@ -23,7 +23,7 @@ import (
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/maintenance"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 var (
@@ -108,7 +108,7 @@ func newServerApp(opts ...fx.Option) *fx.App {
 		config.Module,
 
 		// Provide database access
-		store.Module,
+		pg.Module,
 
 		// Provide shared engine control orchestration
 		enginecontrol.Module,
@@ -208,7 +208,7 @@ func runMigrationsUp() error {
 		return err
 	}
 
-	if err := store.MigratePlatform(context.Background(), cfg.Database.URL); err != nil {
+	if err := pg.MigratePlatform(context.Background(), cfg.Database.URL); err != nil {
 		return err
 	}
 
@@ -232,7 +232,7 @@ func withPlatformMigrator(fn func(*migrate.Migrate) error) error {
 		return err
 	}
 
-	m, err := store.NewPlatformMigrator(cfg.Database.URL)
+	m, err := pg.NewPlatformMigrator(cfg.Database.URL)
 	if err != nil {
 		return err
 	}

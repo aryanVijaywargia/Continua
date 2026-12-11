@@ -25,7 +25,7 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -289,7 +289,7 @@ func TestMigration27SQLBackstopRefusesWithoutTheMigrationSQL(t *testing.T) {
 
 	// Run migration 27 without the Go check, the way a batch that arrives after the
 	// check meets it.
-	migrator, err := store.NewPlatformMigrator(db.databaseURL)
+	migrator, err := pg.NewPlatformMigrator(db.databaseURL)
 	require.NoError(t, err)
 	err = migrator.Up()
 	closeMigrator(migrator)
@@ -379,7 +379,7 @@ func TestMigration27WaitsForAnOpenAsyncAcceptBeforeItChecks(t *testing.T) {
 			}
 
 			migrated := make(chan error, 1)
-			go func() { migrated <- store.MigratePlatform(ctx, db.databaseURL) }()
+			go func() { migrated <- pg.MigratePlatform(ctx, db.databaseURL) }()
 			require.Eventually(t, func() bool {
 				var waiting bool
 				require.NoError(t, db.pool.QueryRow(ctx, `
@@ -529,7 +529,7 @@ func TestMigration27KeepsCommittedBatchKeysAndFreesFailedOnes(t *testing.T) {
 	assert.Equal(t, []string{""}, queryStrings(t, db.pool,
 		"SELECT COALESCE(to_regclass('ingest_batch_payloads')::text, '')"))
 
-	platformStore := store.New(db.pool)
+	platformStore := pg.New(db.pool)
 	service := ingest.NewService(platformStore, ingest.NewProcessor(platformStore))
 	resent, err := service.Ingest(ctx, projectID,
 		&ingest.IngestRequest{BatchKey: "committed", Traces: []ingest.TraceInput{{TraceID: "resent"}}})
@@ -955,7 +955,7 @@ func serveLoopbackRequest(handler http.Handler, target, token string) *httptest.
 // and the version is clean.
 func requirePlatformSchemaCurrent(t *testing.T, databaseURL string) {
 	t.Helper()
-	migrator, err := store.NewPlatformMigrator(databaseURL)
+	migrator, err := pg.NewPlatformMigrator(databaseURL)
 	require.NoError(t, err)
 	defer closeMigrator(migrator)
 
@@ -984,7 +984,7 @@ func newIsolatedPlatformTestDatabase(t *testing.T) *isolatedPlatformTestDatabase
 	t.Helper()
 
 	databaseURL := newEmptyTestDatabase(t)
-	require.NoError(t, store.MigratePlatform(context.Background(), databaseURL))
+	require.NoError(t, pg.MigratePlatform(context.Background(), databaseURL))
 
 	pool, err := pgxpool.New(context.Background(), databaseURL)
 	require.NoError(t, err)

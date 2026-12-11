@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 // A run that completes or fails cancels its open activity tasks in the same transaction
@@ -88,7 +88,7 @@ func TestRemoteRetryReportKeepsPurgedProjection(t *testing.T) {
 func finishedRunWithClaimedRemoteTask(
 	t *testing.T,
 	ctx context.Context,
-	platformStore *store.Store,
+	platformStore *pg.Store,
 	engineQueries *enginedb.Queries,
 	server *Server,
 	projectID uuid.UUID,
@@ -110,7 +110,7 @@ func finishedRunWithClaimedRemoteTask(
 }
 
 //nolint:revive // Keep testing.T first in test helper signatures.
-func tracePurgeState(t *testing.T, ctx context.Context, platformStore *store.Store, traceID uuid.UUID) string {
+func tracePurgeState(t *testing.T, ctx context.Context, platformStore *pg.Store, traceID uuid.UUID) string {
 	t.Helper()
 	var state string
 	require.NoError(t, platformStore.Pool().QueryRow(ctx, `SELECT engine_projection_state FROM public.traces WHERE id = $1`, traceID).Scan(&state))

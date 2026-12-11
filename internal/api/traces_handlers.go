@@ -161,7 +161,7 @@ func (s *Server) GetSpanPayload(w http.ResponseWriter, r *http.Request, id, span
 	}
 
 	payload, err := s.store.GetSpanPayload(r.Context(), scope, id, spanUUID)
-	if store.IsNotFound(err) {
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "Span not found")
 		return
 	}

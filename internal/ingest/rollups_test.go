@@ -13,7 +13,7 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -56,7 +56,7 @@ func readTraceTotals(t *testing.T, q *platform.Queries, projectID uuid.UUID, tra
 func TestIngest_TraceTotalsAreCurrentWhenIngestReturns(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
 	traceID := "trace-" + uuid.NewString()[:8]
@@ -137,7 +137,7 @@ func TestIngest_TraceTotalsAreCurrentWhenIngestReturns(t *testing.T) {
 func TestIngest_TraceCostSumCanPassOneSpansLimit(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
 	traceID := "trace-" + uuid.NewString()[:8]
@@ -161,7 +161,7 @@ func TestIngest_TraceCostSumCanPassOneSpansLimit(t *testing.T) {
 func TestIngest_EventOnlyBatchDoesNotRewriteTheTrace(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
 	traceID := "trace-" + uuid.NewString()[:8]
@@ -196,7 +196,7 @@ func TestIngest_EventOnlyBatchDoesNotRewriteTheTrace(t *testing.T) {
 func TestIngest_FailedTraceCountsAnError(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
 
@@ -238,7 +238,7 @@ func TestIngest_FailedTraceCountsAnError(t *testing.T) {
 func TestIngest_QuickIngestsIntoOneTraceKeepEveryTotal(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
 	tokens := func(n int64) *int64 { return &n }
@@ -312,7 +312,7 @@ func TestIngest_CreateNewTrace(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -339,7 +339,7 @@ func TestIngest_UpdateExistingTrace(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -378,7 +378,7 @@ func TestIngest_ErrorStatusPreserved(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -413,7 +413,7 @@ func TestIngest_SpanWithTraceUUID(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -449,7 +449,7 @@ func TestIngest_DuplicateEventIgnored(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 

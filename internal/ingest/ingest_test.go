@@ -20,12 +20,12 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
 
-func newTestService(s *store.Store) *ingest.Service {
+func newTestService(s *pg.Store) *ingest.Service {
 	return ingest.NewService(s, ingest.NewProcessor(s))
 }
 
@@ -157,7 +157,7 @@ func TestIngest_RejectsSyntheticTimelineEventTypes(t *testing.T) {
 func TestIngest_AcceptsSemanticEventTypes(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 
@@ -232,7 +232,7 @@ func TestIngest_AcceptsSemanticEventTypes(t *testing.T) {
 func TestIngest_WarnsForMissingSemanticEventFieldsButStillAccepts(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 
@@ -505,7 +505,7 @@ func TestIngest_RejectsUnstorableValues(t *testing.T) {
 func TestIngest_AcceptsNonUUIDSessionKey(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 
@@ -541,7 +541,7 @@ func TestIngest_AcceptsNonUUIDSessionKey(t *testing.T) {
 func TestIngest_UUIDLookingSessionKeyIsTreatedAsExternalID(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 
@@ -579,7 +579,7 @@ func TestIngest_UUIDLookingSessionKeyIsTreatedAsExternalID(t *testing.T) {
 func TestIngest_TraceKeepsItsFirstSession(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -642,7 +642,7 @@ func TestIngest_TraceKeepsItsFirstSession(t *testing.T) {
 func TestIngest_FirstSessionInOneBatchWins(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 	projectID := testutil.CreateTestProject(t, ctx, q)
 
@@ -699,7 +699,7 @@ func countSessions(t *testing.T, pool *pgxpool.Pool, projectID uuid.UUID, extern
 func TestIngest_LateSpanRecordKeepsSettledFields(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -780,7 +780,7 @@ func TestIngest_LateSpanRecordKeepsSettledFields(t *testing.T) {
 func TestIngest_SpanPayloadPatchReplacesTruncationState(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -815,7 +815,7 @@ func TestIngest_SpanPayloadPatchReplacesTruncationState(t *testing.T) {
 func TestIngest_LateTraceRecordKeepsSettledStatus(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	svc := newTestService(s)
 	q := s.Queries()
 	projectID := testutil.CreateTestProject(t, ctx, q)

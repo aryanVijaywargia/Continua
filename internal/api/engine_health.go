@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 func (s *Server) GetEngineHealth(w http.ResponseWriter, r *http.Request) {
@@ -13,7 +13,12 @@ func (s *Server) GetEngineHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	snapshot, err := s.store.GetEngineHealth(r.Context(), scope)
+	if s.engineControl == nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	snapshot, err := s.engineControl.platform.GetEngineHealth(r.Context(), scope)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to get engine health")
 		return
@@ -22,7 +27,7 @@ func (s *Server) GetEngineHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, engineHealthToAPI(&snapshot))
 }
 
-func engineHealthToAPI(snapshot *store.EngineHealthSnapshot) EngineHealthResponse {
+func engineHealthToAPI(snapshot *pg.EngineHealthSnapshot) EngineHealthResponse {
 	workers := make([]EngineWorkerHealth, len(snapshot.Workers))
 	for i, worker := range snapshot.Workers {
 		workers[i] = EngineWorkerHealth{

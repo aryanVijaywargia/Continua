@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
@@ -31,7 +31,7 @@ func newSemanticHarness(t *testing.T) *semanticHarness {
 	t.Helper()
 
 	pool := testutil.TestDB(t)
-	s := store.New(pool)
+	s := pg.New(pool)
 	ctx := context.Background()
 
 	return &semanticHarness{

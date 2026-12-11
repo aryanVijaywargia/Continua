@@ -1,15 +1,17 @@
-package store
+package pg
 
 import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/continua-ai/continua/internal/store"
 )
 
-func TestScopeNullableProjectFilter(t *testing.T) {
+func TestProjectFilter(t *testing.T) {
 	projectID := uuid.New()
 
-	bound := BoundScope(projectID).nullableProjectFilter()
+	bound := projectFilter(store.BoundScope(projectID))
 	if !bound.Valid {
 		t.Fatal("expected bound scope to yield a valid project filter")
 	}
@@ -18,7 +20,7 @@ func TestScopeNullableProjectFilter(t *testing.T) {
 	}
 
 	// The zero Scope reads no project rather than every project.
-	zero := Scope{}.nullableProjectFilter()
+	zero := projectFilter(store.Scope{})
 	if !zero.Valid || zero.Bytes != uuid.Nil {
 		t.Fatalf("expected the zero scope to filter on the nil project, got %+v", zero)
 	}

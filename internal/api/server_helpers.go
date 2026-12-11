@@ -342,7 +342,7 @@ func (s *Server) getScopedTrace(
 	traceID uuid.UUID,
 ) (store.TraceRead, bool) {
 	trace, err := s.store.GetTrace(ctx, scope, traceID)
-	if store.IsNotFound(err) {
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "Trace not found")
 		return store.TraceRead{}, false
 	}

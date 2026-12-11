@@ -1,4 +1,4 @@
-package store_test
+package pg_test
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -29,7 +30,7 @@ func TestSearch_ByTraceName(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -94,7 +95,7 @@ func TestSearch_ByUserID(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -131,7 +132,7 @@ func TestSearch_ByUserID(t *testing.T) {
 func TestSearch_BySessionExternalID(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -178,7 +179,7 @@ func TestSearch_EmptyQuery(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -220,7 +221,7 @@ func TestSearch_FilterByStatus(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -270,7 +271,7 @@ func TestSearch_FilterByStatusFailed(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -322,7 +323,7 @@ func TestSearch_FilterByTimeRange(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -370,7 +371,7 @@ func TestSearch_FilterByTimeRangeWithNullStartTime(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -421,7 +422,7 @@ func TestSearch_FilterByHasErrors(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -469,7 +470,7 @@ func TestSearch_FilterByHasErrors(t *testing.T) {
 func TestSearch_QueryWildcardsMatchLiterally(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -509,7 +510,7 @@ func TestSearch_FilterByMinDuration(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -559,7 +560,7 @@ func TestSearch_FindTraceBySpanName(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -617,7 +618,7 @@ func TestSearch_TraceMatchOutranksSpanOnlyMatch(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -665,7 +666,7 @@ func TestSearch_MultipleSpansMatchSameTrace(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -710,7 +711,7 @@ func TestSearch_CombinedSearchAndFilter(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -762,7 +763,7 @@ func TestSearch_Pagination(t *testing.T) {
 
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -834,7 +835,7 @@ func TestSearch_Pagination(t *testing.T) {
 func TestSearch_FilterByEngineMetadata(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -1083,7 +1084,7 @@ func TestSearch_FilterByEngineMetadata(t *testing.T) {
 func TestSearch_RejectsInvalidEngineFilters(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
 
 	_, err := s.ListTracesFiltered(ctx, store.TraceFilter{

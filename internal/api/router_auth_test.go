@@ -17,15 +17,16 @@ import (
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 // newIngestRouter builds the production router. The OTLP and engine routes need no
 // setting to answer (#336).
-func newIngestRouter(t *testing.T, token string) (http.Handler, *store.Store) {
+func newIngestRouter(t *testing.T, token string) (http.Handler, *pg.Store) {
 	t.Helper()
 
-	platformStore := store.New(testutil.TestDB(t))
+	platformStore := pg.New(testutil.TestDB(t))
 	server := NewServer(platformStore, ingest.NewService(platformStore, ingest.NewProcessor(platformStore)))
 	server.engineControl = newEngineControlService(platformStore)
 	server.authToken = token
@@ -50,7 +51,7 @@ func newIngestRequest(traceID string) *http.Request {
 }
 
 // projectRowCounts counts the rows a project owns in each table ingest writes.
-func projectRowCounts(t *testing.T, s *store.Store, projectID uuid.UUID) map[string]int {
+func projectRowCounts(t *testing.T, s *pg.Store, projectID uuid.UUID) map[string]int {
 	t.Helper()
 
 	counts := make(map[string]int)
@@ -64,7 +65,7 @@ func projectRowCounts(t *testing.T, s *store.Store, projectID uuid.UUID) map[str
 }
 
 // requireTrace returns the row id and the project of the trace with external id traceID.
-func requireTrace(t *testing.T, s *store.Store, traceID string) (id, projectID uuid.UUID) {
+func requireTrace(t *testing.T, s *pg.Store, traceID string) (id, projectID uuid.UUID) {
 	t.Helper()
 
 	require.NoError(t, s.Pool().QueryRow(context.Background(),

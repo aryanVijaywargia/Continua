@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -119,7 +119,7 @@ func TestGetEngineHealth_WorkerLivenessFromLeases(t *testing.T) {
 
 func TestGetEngineHealth_ScopedToProject(t *testing.T) {
 	ctx, pool, handler, projectName, projectAID := setupEngineHealthTest(t)
-	platformStore := store.New(pool)
+	platformStore := pg.New(pool)
 	projectBID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
@@ -196,8 +196,9 @@ func setupEngineHealthTest(t *testing.T) (context.Context, *pgxpool.Pool, http.H
 
 	ctx := context.Background()
 	pool := testutil.TestDB(t)
-	platformStore := store.New(pool)
+	platformStore := pg.New(pool)
 	server := NewServer(platformStore, nil)
+	server.engineControl = newEngineControlService(platformStore)
 	projectName := "engine-health-" + uuid.NewString()[:8]
 	project, err := platformStore.CreateProject(ctx, projectName)
 	require.NoError(t, err)

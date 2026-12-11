@@ -15,13 +15,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func TestListProjects_ReturnsEveryProject(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	platformStore := store.New(pool)
+	platformStore := pg.New(pool)
 	server := NewServer(platformStore, nil)
 
 	// More than one page of the old 500-row limit.
@@ -47,7 +48,7 @@ func TestListProjects_ReturnsEveryProject(t *testing.T) {
 func TestCreateProject_ReturnsProjectWithoutKey(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	platformStore := store.New(pool)
+	platformStore := pg.New(pool)
 	server := NewServer(platformStore, nil)
 	name := testutil.UniqueID("created")
 
@@ -68,7 +69,7 @@ func TestCreateProject_ReturnsProjectWithoutKey(t *testing.T) {
 // client's error: 400, never a 500 from Postgres.
 func TestCreateAndUpdateProject_RejectInvalidNames(t *testing.T) {
 	pool := testutil.TestDB(t)
-	server := NewServer(store.New(pool), nil)
+	server := NewServer(pg.New(pool), nil)
 	project, err := server.store.CreateProject(context.Background(), testutil.UniqueID("rename-target"))
 	require.NoError(t, err)
 
@@ -100,7 +101,7 @@ func TestCreateAndUpdateProject_RejectInvalidNames(t *testing.T) {
 
 func TestCreateProject_AcceptsLimitInMultibyteCharacters(t *testing.T) {
 	pool := testutil.TestDB(t)
-	server := NewServer(store.New(pool), nil)
+	server := NewServer(pg.New(pool), nil)
 	prefix := testutil.UniqueID("wide")
 	name := prefix + strings.Repeat("é", store.MaxProjectNameLength-utf8.RuneCountInString(prefix))
 
@@ -112,7 +113,7 @@ func TestCreateProject_AcceptsLimitInMultibyteCharacters(t *testing.T) {
 
 func TestCreateProject_RejectsTakenName(t *testing.T) {
 	pool := testutil.TestDB(t)
-	server := NewServer(store.New(pool), nil)
+	server := NewServer(pg.New(pool), nil)
 	name := testutil.UniqueID("taken")
 	require.Equal(t, http.StatusCreated, invokeCreateProject(t, server, name).Code)
 
@@ -125,7 +126,7 @@ func TestCreateProject_RejectsTakenName(t *testing.T) {
 func TestUpdateProject_RenamesExisting(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	platformStore := store.New(pool)
+	platformStore := pg.New(pool)
 	server := NewServer(platformStore, nil)
 	projectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
 	name := testutil.UniqueID("renamed")
@@ -139,7 +140,7 @@ func TestUpdateProject_RenamesExisting(t *testing.T) {
 func TestUpdateProject_RejectsNameOfAnotherProject(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	platformStore := store.New(pool)
+	platformStore := pg.New(pool)
 	server := NewServer(platformStore, nil)
 	other, err := platformStore.CreateProject(ctx, testutil.UniqueID("other"))
 	require.NoError(t, err)
@@ -153,7 +154,7 @@ func TestUpdateProject_RejectsNameOfAnotherProject(t *testing.T) {
 
 func TestUpdateProject_ReturnsNotFoundForUnknownID(t *testing.T) {
 	pool := testutil.TestDB(t)
-	server := NewServer(store.New(pool), nil)
+	server := NewServer(pg.New(pool), nil)
 
 	rec := invokeUpdateProject(t, server, uuid.New(), "x")
 
@@ -162,7 +163,7 @@ func TestUpdateProject_ReturnsNotFoundForUnknownID(t *testing.T) {
 
 func TestDeleteProject_ReturnsNotFoundForUnknownID(t *testing.T) {
 	pool := testutil.TestDB(t)
-	server := NewServer(store.New(pool), nil)
+	server := NewServer(pg.New(pool), nil)
 
 	missing := uuid.New()
 	rec := httptest.NewRecorder()

@@ -257,6 +257,16 @@ type UpdateSessionParams struct {
 	Metadata json.RawMessage
 }
 
+// SessionContextParams carries the session fields an ingestion adapter resolved for a
+// trace, for Tx.UpsertSessionContext. Empty values must be passed as nil: they mean "the
+// producer did not emit this". UserName is stored in the metadata under "user_name".
+type SessionContextParams struct {
+	Name     *string
+	UserID   *string
+	UserName *string
+	Metadata map[string]any
+}
+
 // BatchClaim is the ingest batch that holds a batch key. Inserted is false when an
 // earlier request claimed the key.
 type BatchClaim struct {

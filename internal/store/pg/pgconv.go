@@ -1,4 +1,4 @@
-package store
+package pg
 
 import (
 	"fmt"
@@ -6,9 +6,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/continua-ai/continua/internal/store"
 )
 
 // Conversions between the pgtype values sqlc generates and the domain types.
+
+// projectFilter binds the project a scope reads to the project_filter_id parameter
+// of the sqlc reads.
+func projectFilter(scope store.Scope) pgtype.UUID {
+	return pgUUID(scope.ProjectID())
+}
 
 func pgUUID(value uuid.UUID) pgtype.UUID {
 	return pgtype.UUID{Bytes: value, Valid: true}

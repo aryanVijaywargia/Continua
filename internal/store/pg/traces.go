@@ -1,4 +1,4 @@
-package store
+package pg
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
+	"github.com/continua-ai/continua/internal/store"
 )
 
 // traceReadRow is every sqlc trace read: the embedded trace and its session's
@@ -20,8 +21,8 @@ type traceReadRow interface {
 		platform.ListTracesBySessionAscRow
 }
 
-func traceReadsFromRows[R traceReadRow](rows []R) []TraceRead {
-	reads := make([]TraceRead, len(rows))
+func traceReadsFromRows[R traceReadRow](rows []R) []store.TraceRead {
+	reads := make([]store.TraceRead, len(rows))
 	for i := range rows {
 		row := platform.GetTraceRow(rows[i])
 		reads[i] = traceReadFromRow(&row)
@@ -29,12 +30,12 @@ func traceReadsFromRows[R traceReadRow](rows []R) []TraceRead {
 	return reads
 }
 
-func traceReadFromRow(row *platform.GetTraceRow) TraceRead {
-	return TraceRead{Trace: traceFromRow(&row.Trace), SessionExternalID: row.SessionExternalID}
+func traceReadFromRow(row *platform.GetTraceRow) store.TraceRead {
+	return store.TraceRead{Trace: traceFromRow(&row.Trace), SessionExternalID: row.SessionExternalID}
 }
 
-func traceFromRow(row *platform.Trace) Trace {
-	return Trace{
+func traceFromRow(row *platform.Trace) store.Trace {
+	return store.Trace{
 		ID:                           row.ID,
 		ProjectID:                    row.ProjectID,
 		SessionID:                    uuidPtr(row.SessionID),
@@ -91,16 +92,16 @@ func (t *Tx) UpdateEngineTraceSummary(ctx context.Context, params *platform.Upda
 }
 
 // GetTrace retrieves a trace by its internal UUID within the supplied scope.
-func (s *Store) GetTrace(ctx context.Context, scope Scope, id uuid.UUID) (TraceRead, error) {
+func (s *Store) GetTrace(ctx context.Context, scope store.Scope, id uuid.UUID) (store.TraceRead, error) {
 	trace, err := s.q.GetTrace(ctx, platform.GetTraceParams{
 		ID:              id,
-		ProjectFilterID: scope.nullableProjectFilter(),
+		ProjectFilterID: projectFilter(scope),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return TraceRead{}, ErrNotFound
+		return store.TraceRead{}, store.ErrNotFound
 	}
 	if err != nil {
-		return TraceRead{}, err
+		return store.TraceRead{}, err
 	}
 	return traceReadFromRow(&trace), nil
 }
@@ -130,16 +131,16 @@ func (t *Tx) LockTraceUUID(ctx context.Context, projectID uuid.UUID, traceID str
 		TraceID:   traceID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, ErrNotFound
+		return uuid.Nil, store.ErrNotFound
 	}
 	return id, err
 }
 
 // ListTraces returns paginated traces within the supplied scope.
-func (s *Store) ListTraces(ctx context.Context, scope Scope, limit, offset int32, sortDir SortDirection) ([]TraceRead, error) {
-	if normalizeSortDirection(sortDir) == SortDirectionAsc {
+func (s *Store) ListTraces(ctx context.Context, scope store.Scope, limit, offset int32, sortDir store.SortDirection) ([]store.TraceRead, error) {
+	if sortDir == store.SortDirectionAsc {
 		rows, err := s.q.ListTracesAsc(ctx, platform.ListTracesAscParams{
-			ProjectFilterID: scope.nullableProjectFilter(),
+			ProjectFilterID: projectFilter(scope),
 			Limit:           limit,
 			Offset:          offset,
 		})
@@ -150,7 +151,7 @@ func (s *Store) ListTraces(ctx context.Context, scope Scope, limit, offset int32
 	}
 
 	rows, err := s.q.ListTraces(ctx, platform.ListTracesParams{
-		ProjectFilterID: scope.nullableProjectFilter(),
+		ProjectFilterID: projectFilter(scope),
 		Limit:           limit,
 		Offset:          offset,
 	})
@@ -163,20 +164,20 @@ func (s *Store) ListTraces(ctx context.Context, scope Scope, limit, offset int32
 // ListTracesBySession returns paginated traces for a session within the supplied scope.
 func (s *Store) ListTracesBySession(
 	ctx context.Context,
-	scope Scope,
+	scope store.Scope,
 	sessionID uuid.UUID,
 	limit,
 	offset int32,
-	sortDir SortDirection,
-) ([]TraceRead, error) {
+	sortDir store.SortDirection,
+) ([]store.TraceRead, error) {
 	params := platform.ListTracesBySessionParams{
 		SessionID:       pgUUID(sessionID),
-		ProjectFilterID: scope.nullableProjectFilter(),
+		ProjectFilterID: projectFilter(scope),
 		Limit:           limit,
 		Offset:          offset,
 	}
 
-	if normalizeSortDirection(sortDir) == SortDirectionAsc {
+	if sortDir == store.SortDirectionAsc {
 		rows, err := s.q.ListTracesBySessionAsc(ctx, platform.ListTracesBySessionAscParams(params))
 		if err != nil {
 			return nil, err
@@ -192,15 +193,15 @@ func (s *Store) ListTracesBySession(
 }
 
 // CountTraces returns the total number of traces within the supplied scope.
-func (s *Store) CountTraces(ctx context.Context, scope Scope) (int64, error) {
-	return s.q.CountTraces(ctx, scope.nullableProjectFilter())
+func (s *Store) CountTraces(ctx context.Context, scope store.Scope) (int64, error) {
+	return s.q.CountTraces(ctx, projectFilter(scope))
 }
 
 // CountTracesBySession returns the total number of traces for a session within the supplied scope.
-func (s *Store) CountTracesBySession(ctx context.Context, scope Scope, sessionID uuid.UUID) (int64, error) {
+func (s *Store) CountTracesBySession(ctx context.Context, scope store.Scope, sessionID uuid.UUID) (int64, error) {
 	return s.q.CountTracesBySession(ctx, platform.CountTracesBySessionParams{
 		SessionID:       pgUUID(sessionID),
-		ProjectFilterID: scope.nullableProjectFilter(),
+		ProjectFilterID: projectFilter(scope),
 	})
 }
 
@@ -211,7 +212,7 @@ func (t *Tx) RollupTrace(ctx context.Context, traceID uuid.UUID) error {
 
 // UpsertTrace inserts a trace or merges params into the stored one within a
 // transaction, and returns the stored trace.
-func (t *Tx) UpsertTrace(ctx context.Context, params *UpsertTraceParams) (Trace, error) {
+func (t *Tx) UpsertTrace(ctx context.Context, params *store.UpsertTraceParams) (store.Trace, error) {
 	row, err := t.q.UpsertTrace(ctx, platform.UpsertTraceParams{
 		ProjectID:   params.ProjectID,
 		SessionID:   pgUUIDOrNull(params.SessionID),
@@ -230,7 +231,7 @@ func (t *Tx) UpsertTrace(ctx context.Context, params *UpsertTraceParams) (Trace,
 		EndTime:     pgTimeOrNull(params.EndTime),
 	})
 	if err != nil {
-		return Trace{}, err
+		return store.Trace{}, err
 	}
 	return traceFromRow(&row), nil
 }

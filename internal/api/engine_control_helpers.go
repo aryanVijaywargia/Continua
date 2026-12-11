@@ -15,7 +15,7 @@ import (
 
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
 	publicprojection "github.com/continua-ai/continua/engine/pkg/projection"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 const uniqueViolationCode = "23505"
@@ -269,7 +269,7 @@ func appendLockedRunHistoryEvent(
 
 func updateProjectedTraceLatestHistory(
 	ctx context.Context,
-	tx *store.Tx,
+	tx *pg.Tx,
 	runID uuid.UUID,
 	latestHistoryID int64,
 ) error {

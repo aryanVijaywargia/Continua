@@ -1,8 +1,6 @@
 package api
 
 import (
-	"context"
-
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
@@ -19,7 +17,7 @@ const (
 
 // Server implements the ServerInterface for the Continua API.
 type Server struct {
-	store               *store.Store
+	store               store.Store
 	ingestService       *ingest.Service
 	engineControl       *engineControlService
 	engineSharedControl *enginecontrol.Service
@@ -33,7 +31,7 @@ type Server struct {
 }
 
 // NewServer creates a new API server with the given dependencies.
-func NewServer(s *store.Store, ingestService *ingest.Service) *Server {
+func NewServer(s store.Store, ingestService *ingest.Service) *Server {
 	// NewServer's callers apply every migration up front.
 	schema := newEngineSchema(nil)
 	schema.ready.Store(true)
@@ -45,18 +43,16 @@ func NewServer(s *store.Store, ingestService *ingest.Service) *Server {
 }
 
 func newConfiguredServer(
-	s *store.Store,
+	s store.Store,
 	ingestService *ingest.Service,
+	engineControl *engineControlService,
 	shared *enginecontrol.Service,
 	cfg *config.Config,
 ) *Server {
 	server := NewServer(s, ingestService)
-	server.engineControl = newEngineControlService(s)
+	server.engineControl = engineControl
 	server.engineSharedControl = shared
-	// Migrate the database the store talks to.
-	server.engineSchema = newEngineSchema(func(ctx context.Context) error {
-		return store.MigrateEngine(ctx, s.Pool().Config().ConnString())
-	})
+	server.engineSchema = newEngineSchema(engineControl.migrateSchema)
 	if cfg != nil {
 		server.engineControl.completionGrace = cfg.Engine.LeaseCompletionGrace
 		server.allowedHosts = append([]string{cfg.Server.Host}, cfg.Server.AllowedHosts...)

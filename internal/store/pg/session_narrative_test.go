@@ -1,4 +1,4 @@
-package store_test
+package pg_test
 
 import (
 	"bytes"
@@ -16,13 +16,14 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func TestBuildSessionNarrative_SummaryAggregatesAcrossMultipleTraces(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -35,7 +36,7 @@ func TestBuildSessionNarrative_SummaryAggregatesAcrossMultipleTraces(t *testing.
 	createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-4", "Trace 4", "running", base.Add(8*time.Minute), nil, nil, 30, 15, 0.04, 0)
 	createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-5", "Trace 5", "custom-status", base.Add(10*time.Minute), nil, nil, 40, 20, 0.05, 0)
 
-	narrative, err := s.BuildSessionNarrative(ctx, projectID, session.ID, 100)
+	narrative, err := store.BuildSessionNarrative(ctx, s, projectID, session.ID, 100)
 	require.NoError(t, err)
 
 	assert.Equal(t, int64(5), narrative.Summary.TotalTraceCount)
@@ -55,7 +56,7 @@ func TestBuildSessionNarrative_SummaryAggregatesAcrossMultipleTraces(t *testing.
 func TestBuildSessionNarrative_SummaryCostCanPassOneMillionDollars(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -66,7 +67,7 @@ func TestBuildSessionNarrative_SummaryCostCanPassOneMillionDollars(t *testing.T)
 	createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-big", "Big", "ok", base, timePtr(base.Add(time.Minute)), nil, 0, 0, 1_200_000.5, 0)
 	createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-small", "Small", "ok", base.Add(2*time.Minute), timePtr(base.Add(3*time.Minute)), nil, 0, 0, 0.25, 0)
 
-	narrative, err := s.BuildSessionNarrative(ctx, projectID, session.ID, 100)
+	narrative, err := store.BuildSessionNarrative(ctx, s, projectID, session.ID, 100)
 	require.NoError(t, err)
 
 	assert.InDelta(t, 1_200_000.75, requireCost(t, narrative.Summary.TotalCostUsd), 0.0001)
@@ -77,7 +78,7 @@ func TestBuildSessionNarrative_SummaryCostCanPassOneMillionDollars(t *testing.T)
 func TestBuildSessionNarrative_UnknownStatusCountsAsRunning(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -86,7 +87,7 @@ func TestBuildSessionNarrative_UnknownStatusCountsAsRunning(t *testing.T) {
 
 	createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-unknown", "Unknown", "paused", startedAt, nil, nil, 0, 0, 0, 0)
 
-	narrative, err := s.BuildSessionNarrative(ctx, projectID, session.ID, 100)
+	narrative, err := store.BuildSessionNarrative(ctx, s, projectID, session.ID, 100)
 	require.NoError(t, err)
 
 	assert.Equal(t, int64(1), narrative.Summary.RunningTraceCount)
@@ -97,7 +98,7 @@ func TestBuildSessionNarrative_UnknownStatusCountsAsRunning(t *testing.T) {
 func TestBuildSessionNarrative_LatestActivityIncludesTraceSpanAndEvents(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -111,7 +112,7 @@ func TestBuildSessionNarrative_LatestActivityIncludesTraceSpanAndEvents(t *testi
 	createNarrativeSpan(t, ctx, q, projectID, trace.ID, "span-activity", "Activity Span", startedAt.Add(time.Minute), &spanEndedAt)
 	createNarrativeEvent(t, ctx, pool, q, projectID, trace.ID, "span-activity", "decision", eventAt, eventAt, testutil.Int32Ptr(1), "latest event")
 
-	narrative, err := s.BuildSessionNarrative(ctx, projectID, session.ID, 100)
+	narrative, err := store.BuildSessionNarrative(ctx, s, projectID, session.ID, 100)
 	require.NoError(t, err)
 	require.Len(t, narrative.Traces, 1)
 
@@ -123,7 +124,7 @@ func TestBuildSessionNarrative_LatestActivityIncludesTraceSpanAndEvents(t *testi
 func TestBuildSessionNarrative_CapsAtOldestHundredAndSetsTruncated(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -170,7 +171,7 @@ func TestBuildSessionNarrative_CapsAtOldestHundredAndSetsTruncated(t *testing.T)
 		return expected[i].StartedAt.Before(expected[j].StartedAt)
 	})
 
-	narrative, err := s.BuildSessionNarrative(ctx, projectID, session.ID, 100)
+	narrative, err := store.BuildSessionNarrative(ctx, s, projectID, session.ID, 100)
 	require.NoError(t, err)
 
 	assert.Equal(t, int64(101), narrative.Summary.TotalTraceCount)
@@ -186,7 +187,7 @@ func TestBuildSessionNarrative_CapsAtOldestHundredAndSetsTruncated(t *testing.T)
 func TestBuildSessionNarrative_SemanticEventsFilteredAndOrdered(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -201,7 +202,7 @@ func TestBuildSessionNarrative_SemanticEventsFilteredAndOrdered(t *testing.T) {
 	createNarrativeEvent(t, ctx, pool, q, projectID, trace.ID, "span-events", "decision", startedAt.Add(3*time.Minute), startedAt.Add(3*time.Minute), testutil.Int32Ptr(1), "decision second")
 	createNarrativeEvent(t, ctx, pool, q, projectID, trace.ID, "span-events", "error", startedAt.Add(4*time.Minute), startedAt.Add(4*time.Minute), nil, "ignored error")
 
-	narrative, err := s.BuildSessionNarrative(ctx, projectID, session.ID, 100)
+	narrative, err := store.BuildSessionNarrative(ctx, s, projectID, session.ID, 100)
 	require.NoError(t, err)
 	require.Len(t, narrative.Traces, 1)
 	require.Len(t, narrative.Traces[0].SemanticEvents, 3)
@@ -214,7 +215,7 @@ func TestBuildSessionNarrative_SemanticEventsFilteredAndOrdered(t *testing.T) {
 func TestBuildSessionNarrative_InfersSequentialLineage(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -224,7 +225,7 @@ func TestBuildSessionNarrative_InfersSequentialLineage(t *testing.T) {
 	parent := createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-parent", "Parent", "completed", base, timePtr(base.Add(2*time.Minute)), nil, 0, 0, 0, 0)
 	createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-child", "Child", "running", base.Add(3*time.Minute), nil, nil, 0, 0, 0, 0)
 
-	narrative, err := s.BuildSessionNarrative(ctx, projectID, session.ID, 100)
+	narrative, err := store.BuildSessionNarrative(ctx, s, projectID, session.ID, 100)
 	require.NoError(t, err)
 	require.Len(t, narrative.Traces, 2)
 
@@ -239,7 +240,7 @@ func TestBuildSessionNarrative_InfersSequentialLineage(t *testing.T) {
 func TestBuildSessionNarrative_DoesNotInferLineageForOverlappingActivity(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -249,7 +250,7 @@ func TestBuildSessionNarrative_DoesNotInferLineageForOverlappingActivity(t *test
 	createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-a", "Trace A", "completed", base, timePtr(base.Add(10*time.Minute)), nil, 0, 0, 0, 0)
 	createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-b", "Trace B", "running", base.Add(5*time.Minute), nil, nil, 0, 0, 0, 0)
 
-	narrative, err := s.BuildSessionNarrative(ctx, projectID, session.ID, 100)
+	narrative, err := store.BuildSessionNarrative(ctx, s, projectID, session.ID, 100)
 	require.NoError(t, err)
 	require.Len(t, narrative.Traces, 2)
 
@@ -261,7 +262,7 @@ func TestBuildSessionNarrative_DoesNotInferLineageForOverlappingActivity(t *test
 func TestBuildSessionNarrative_ExplicitLineageMetadata(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	testCases := []struct {
@@ -319,7 +320,7 @@ func TestBuildSessionNarrative_ExplicitLineageMetadata(t *testing.T) {
 			createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-parent-explicit", "Parent", "completed", base, timePtr(base.Add(10*time.Minute)), nil, 0, 0, 0, 0)
 			createNarrativeTrace(t, ctx, pool, q, projectID, session.ID, "trace-child-explicit", "Child", "running", base.Add(5*time.Minute), nil, tc.metadata, 0, 0, 0, 0)
 
-			narrative, err := s.BuildSessionNarrative(ctx, projectID, session.ID, 100)
+			narrative, err := store.BuildSessionNarrative(ctx, s, projectID, session.ID, 100)
 			require.NoError(t, err)
 			require.Len(t, narrative.Traces, 2)
 

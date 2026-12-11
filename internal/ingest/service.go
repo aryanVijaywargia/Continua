@@ -26,7 +26,7 @@ var ErrWriteConflict = errors.New("ingest kept conflicting with concurrent write
 
 // Service ingests batches. A batch is committed before Ingest returns.
 type Service struct {
-	store     *store.Store
+	store     store.Store
 	processor *Processor
 }
 
@@ -43,7 +43,7 @@ func (e *ValidationError) Error() string {
 }
 
 // NewService creates a new ingest service.
-func NewService(s *store.Store, processor *Processor) *Service {
+func NewService(s store.Store, processor *Processor) *Service {
 	return &Service{store: s, processor: processor}
 }
 
@@ -69,70 +69,68 @@ func (s *Service) Ingest(ctx context.Context, projectID uuid.UUID, req *IngestRe
 // back its claim along with every other write, so the next attempt claims afresh and
 // reports a duplicate only if another request committed the same batch key meanwhile.
 func (s *Service) ingestOnce(ctx context.Context, projectID uuid.UUID, req *IngestRequest) (*IngestResponse, error) {
-	tx, err := s.store.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	var resp *IngestResponse
+	err := s.store.WithTx(ctx, func(tx store.Tx) error {
+		claim, err := tx.ClaimBatch(ctx, projectID, req.BatchKey)
+		if err != nil {
+			return fmt.Errorf("failed to claim batch: %w", err)
+		}
 
-	claim, err := tx.ClaimBatch(ctx, projectID, req.BatchKey)
-	if err != nil {
-		return nil, fmt.Errorf("failed to claim batch: %w", err)
-	}
+		if !claim.Inserted {
+			resp = &IngestResponse{
+				Status:   string(IngestStatusDuplicate),
+				BatchKey: req.BatchKey,
+				BatchID:  claim.ID,
+			}
+			return nil
+		}
 
-	if !claim.Inserted {
-		slog.Info("batch_duplicate",
-			"batch_id", claim.ID,
-			"batch_key", req.BatchKey,
-			"project_id", projectID,
-		)
-		return &IngestResponse{
-			Status:   string(IngestStatusDuplicate),
-			BatchKey: req.BatchKey,
-			BatchID:  claim.ID,
-		}, nil
-	}
-
-	result, err := s.processor.ProcessBatch(ctx, tx, projectID, req)
+		result, err := s.processor.ProcessBatch(ctx, tx, projectID, req)
+		if err != nil {
+			return err
+		}
+		resp = &IngestResponse{
+			Status:        string(IngestStatusOK),
+			BatchKey:      req.BatchKey,
+			BatchID:       claim.ID,
+			TraceCount:    result.TraceCount,
+			SpanCount:     result.SpanCount,
+			EventCount:    result.EventCount,
+			AcceptedCount: result.AcceptedCount,
+			RejectedCount: result.RejectedCount,
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("failed to commit transaction: %w", err)
+	event := "batch_processing_completed"
+	if resp.Status == string(IngestStatusDuplicate) {
+		event = "batch_duplicate"
 	}
-
-	slog.Info("batch_processing_completed",
-		"batch_id", claim.ID,
+	slog.Info(event,
+		"batch_id", resp.BatchID,
 		"batch_key", req.BatchKey,
 		"project_id", projectID,
 	)
-
-	return &IngestResponse{
-		Status:        string(IngestStatusOK),
-		BatchKey:      req.BatchKey,
-		BatchID:       claim.ID,
-		TraceCount:    result.TraceCount,
-		SpanCount:     result.SpanCount,
-		EventCount:    result.EventCount,
-		AcceptedCount: result.AcceptedCount,
-		RejectedCount: result.RejectedCount,
-	}, nil
+	return resp, nil
 }
 
-// retryOnConflict runs op up to conflictAttempts times while it fails with a deadlock
-// or serialization failure. Ingest locks rows in one global order, so ingest batches
-// never deadlock each other, but other writers do not follow it: engine run
-// termination and project deletion can still close a cycle with a batch, and Postgres
-// then aborts one transaction. Each retry waits a short jittered backoff, so the
-// winner can commit first.
+// retryOnConflict runs op up to conflictAttempts times while it fails with a
+// *store.ConflictError, such as a deadlock. Ingest locks rows in one global order, so
+// ingest batches never deadlock each other, but other writers do not follow it: engine
+// run termination and project deletion can still close a cycle with a batch, and the
+// database then aborts one transaction. Each retry waits a short jittered backoff, so
+// the winner can commit first.
 func retryOnConflict(ctx context.Context, projectID uuid.UUID, batchKey string, op func() error) error {
 	for attempt := 1; ; attempt++ {
 		err := op()
-		code := store.ConflictCode(err)
-		if code == "" {
+		var conflict *store.ConflictError
+		if !errors.As(err, &conflict) {
 			return err
 		}
+		code := conflict.Code
 		if attempt == conflictAttempts {
 			return fmt.Errorf("%w: %d attempts, last SQLSTATE %s: %w", ErrWriteConflict, attempt, code, err)
 		}

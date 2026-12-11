@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 )
 
 // Parallel test packages each migrate the shared test database on startup. On a
@@ -50,7 +50,7 @@ func TestApplyRepoMigrationsStopsWaitingForAHeldLock(t *testing.T) {
 	holder, err := pgx.Connect(context.Background(), freshURL)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, holder.Close(context.Background())) })
-	_, err = holder.Exec(context.Background(), "SELECT pg_advisory_lock($1)", store.MigrationLockKey)
+	_, err = holder.Exec(context.Background(), "SELECT pg_advisory_lock($1)", pg.MigrationLockKey)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)

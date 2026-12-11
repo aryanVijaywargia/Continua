@@ -15,7 +15,7 @@ import (
 
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
 	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -75,7 +75,7 @@ func TestStartEngineRun_AcceptsFreshEnabledDefinition(t *testing.T) {
 
 func TestListEngineDefinitions_ReportsLiveness(t *testing.T) {
 	ctx := context.Background()
-	platformStore := store.New(testutil.TestDB(t))
+	platformStore := pg.New(testutil.TestDB(t))
 	engineQueries := enginedb.New(platformStore.Pool())
 	server := NewServer(platformStore, nil)
 	server.engineControl = newEngineControlService(platformStore)

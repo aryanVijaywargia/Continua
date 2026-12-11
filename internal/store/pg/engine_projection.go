@@ -1,8 +1,7 @@
-package store
+package pg
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -100,26 +99,6 @@ func (t *Tx) LockEngineRunTraces(ctx context.Context, projectID uuid.UUID, runID
 	})
 }
 
-func (t *Tx) DeleteSpanEventsByTrace(ctx context.Context, traceID uuid.UUID) error {
-	return t.q.DeleteSpanEventsByTrace(ctx, traceID)
-}
-
-func (t *Tx) DeleteNonRootSpansByTrace(ctx context.Context, traceID uuid.UUID) error {
-	return t.q.DeleteNonRootSpansByTrace(ctx, traceID)
-}
-
-func (t *Tx) FlipProjectionStateToSummaryOnly(ctx context.Context, runID uuid.UUID) (int64, error) {
-	return t.q.FlipProjectionStateToSummaryOnly(ctx, pgUUID(runID))
-}
-
-func (t *Tx) FlipProjectionStateToJournalExpired(ctx context.Context, runID uuid.UUID) (int64, error) {
-	return t.q.FlipProjectionStateToJournalExpired(ctx, pgUUID(runID))
-}
-
-func (t *Tx) FlipProjectionStateToCatchingUp(ctx context.Context, runID uuid.UUID) (int64, error) {
-	return t.q.FlipProjectionStateToCatchingUp(ctx, pgUUID(runID))
-}
-
 func (t *Tx) BackfillEngineTraceLineage(ctx context.Context, traceID uuid.UUID, run *enginedb.EngineRun) error {
 	if t == nil || run == nil {
 		return errors.New("transaction and run are required")
@@ -167,95 +146,6 @@ func (t *Tx) BackfillEngineTraceLineage(ctx context.Context, traceID uuid.UUID, 
 	}
 	if commandTag.RowsAffected() == 0 {
 		return fmt.Errorf("backfill engine trace lineage matched zero rows for trace %s", traceID)
-	}
-	return nil
-}
-
-func (t *Tx) EnsureTerminalTraceShell(
-	ctx context.Context,
-	traceID uuid.UUID,
-	status string,
-	completedAt time.Time,
-	output json.RawMessage,
-) error {
-	commandTag, err := t.tx.Exec(ctx, `
-		UPDATE public.traces
-		SET status = $2,
-		    end_time = $3::timestamptz,
-		    output = $4::jsonb,
-		    error_count = CASE
-		        WHEN $2 IN ('failed', 'cancelled') THEN GREATEST(COALESCE(error_count, 0), 1)
-		        ELSE error_count
-		    END,
-		    updated_at = NOW(),
-		    version = COALESCE(version, 1) + 1
-		WHERE id = $1
-	`, traceID, status, completedAt, output)
-	if err != nil {
-		return fmt.Errorf("ensure terminal trace shell: %w", err)
-	}
-	if commandTag.RowsAffected() == 0 {
-		return fmt.Errorf("ensure terminal trace shell matched zero rows for trace %s", traceID)
-	}
-	return nil
-}
-
-func (t *Tx) EnsureTerminalRootSpanShell(
-	ctx context.Context,
-	traceID uuid.UUID,
-	spanID string,
-	status string,
-	completedAt time.Time,
-	output json.RawMessage,
-	statusMessage *string,
-) error {
-	commandTag, err := t.tx.Exec(ctx, `
-		INSERT INTO public.spans (
-		    project_id,
-		    trace_id,
-		    span_id,
-		    name,
-		    type,
-		    status,
-		    status_message,
-		    level,
-		    start_time,
-		    end_time,
-		    output,
-		    depth
-		)
-		SELECT
-		    traces.project_id,
-		    traces.id,
-		    $2,
-		    COALESCE(traces.name, 'Engine run'),
-		    'chain',
-		    $3,
-		    $6::text,
-		    'default',
-		    COALESCE(traces.start_time, $4::timestamptz),
-		    $4::timestamptz,
-		    $5::jsonb,
-		    0
-		FROM public.traces AS traces
-		WHERE traces.id = $1
-		ON CONFLICT (trace_id, span_id) DO UPDATE
-		SET status = EXCLUDED.status,
-		    end_time = EXCLUDED.end_time,
-		    output = EXCLUDED.output,
-		    status_message = EXCLUDED.status_message,
-		    duration_ms = CASE
-		        WHEN EXCLUDED.end_time IS NOT NULL THEN EXTRACT(EPOCH FROM (EXCLUDED.end_time - public.spans.start_time)) * 1000
-		        ELSE public.spans.duration_ms
-		    END,
-		    updated_at = NOW(),
-		    version = COALESCE(public.spans.version, 1) + 1
-	`, traceID, spanID, status, completedAt, output, statusMessage)
-	if err != nil {
-		return fmt.Errorf("ensure terminal root span shell: %w", err)
-	}
-	if commandTag.RowsAffected() == 0 {
-		return fmt.Errorf("ensure terminal root span shell found no trace %s for span %s", traceID, spanID)
 	}
 	return nil
 }

@@ -19,7 +19,7 @@ import (
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
 	publichistory "github.com/continua-ai/continua/engine/pkg/history"
 	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -507,7 +507,7 @@ func TestRemoteActivityFailRetryAndNonRetryable(t *testing.T) {
 func createRemoteActivityTestTask(
 	t *testing.T,
 	ctx context.Context,
-	platformStore *store.Store,
+	platformStore *pg.Store,
 	engineQueries *enginedb.Queries,
 	params createRemoteActivityTestTaskParams,
 ) remoteActivityTestTask {

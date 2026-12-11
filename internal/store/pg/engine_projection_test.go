@@ -1,4 +1,4 @@
-package store_test
+package pg_test
 
 import (
 	"context"
@@ -6,20 +6,19 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
 	platformdb "github.com/continua-ai/continua/db/gen/go/platform"
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func TestListProjectionRetentionCandidates_IncludesContinuedAsNewRuns(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	engineQueries := enginedb.New(pool)
 
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
@@ -88,7 +87,7 @@ func TestListProjectionRetentionCandidates_IncludesContinuedAsNewRuns(t *testing
 func TestBackfillEngineTraceLineage_PopulatesRootAndChildColumns(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	engineQueries := enginedb.New(pool)
 
 	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
@@ -171,7 +170,7 @@ func TestBackfillEngineTraceLineage_PopulatesRootAndChildColumns(t *testing.T) {
 	`, childTrace.ID, childRun.ID)
 	require.NoError(t, err)
 
-	tx, err := s.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.Begin(ctx)
 	require.NoError(t, err)
 	defer tx.Rollback(ctx)
 
@@ -240,7 +239,7 @@ func TestBackfillEngineTraceLineage_PopulatesRootAndChildColumns(t *testing.T) {
 	`, childTrace.ID, childRun.ID)
 	require.NoError(t, err)
 
-	tx, err = s.BeginTx(ctx, pgx.TxOptions{})
+	tx, err = s.Begin(ctx)
 	require.NoError(t, err)
 	defer tx.Rollback(ctx)
 
@@ -270,7 +269,7 @@ func TestBackfillEngineTraceLineage_PopulatesRootAndChildColumns(t *testing.T) {
 }
 
 func containsEngineRetentionCandidate(
-	candidates []store.EngineRetentionCandidate,
+	candidates []pg.EngineRetentionCandidate,
 	projectID uuid.UUID,
 	runID uuid.UUID,
 	traceID uuid.UUID,

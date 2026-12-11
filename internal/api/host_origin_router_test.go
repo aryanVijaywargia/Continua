@@ -11,7 +11,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/config"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -22,13 +22,13 @@ func TestNewRouter_HostOriginGuard(t *testing.T) {
 	t.Parallel()
 
 	const token = "host-origin-token"
-	platformStore := store.New(testutil.TestDB(t))
+	platformStore := pg.New(testutil.TestDB(t))
 	cfg := &config.Config{Server: config.ServerConfig{
 		Host:         "10.0.0.5",
 		AllowedHosts: []string{"continua.example.com"},
 		AuthToken:    token,
 	}}
-	router := NewRouter(newConfiguredServer(platformStore, nil, nil, cfg), middleware.NewLocalProjectResolver(platformStore))
+	router := NewRouter(newConfiguredServer(platformStore, nil, newEngineControlService(platformStore), nil, cfg), middleware.NewLocalProjectResolver(platformStore))
 
 	tests := []struct {
 		name        string

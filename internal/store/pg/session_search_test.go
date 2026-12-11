@@ -1,4 +1,4 @@
-package store_test
+package pg_test
 
 import (
 	"context"
@@ -12,13 +12,14 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func TestListSessionsFiltered_CreatedAtSortAndTotal(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -51,7 +52,7 @@ func TestListSessionsFiltered_CreatedAtSortAndTotal(t *testing.T) {
 func TestListSessionsFiltered_TraceCountSort(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -88,7 +89,7 @@ func TestListSessionsFiltered_TraceCountSort(t *testing.T) {
 func TestListSessionsFiltered_SearchRankingAndUserFilter(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -116,7 +117,7 @@ func TestListSessionsFiltered_SearchRankingAndUserFilter(t *testing.T) {
 func TestListSessionsFiltered_SearchMatchesUserID(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -141,7 +142,7 @@ func TestListSessionsFiltered_SearchMatchesUserID(t *testing.T) {
 func TestListSessionsFiltered_SearchMatchesSessionID(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -167,7 +168,7 @@ func TestListSessionsFiltered_SearchMatchesSessionID(t *testing.T) {
 func TestListSessionsFiltered_SearchWildcardsMatchLiterally(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectID := testutil.CreateTestProject(t, ctx, q)
@@ -193,7 +194,7 @@ func TestListSessionsFiltered_SearchWildcardsMatchLiterally(t *testing.T) {
 func TestListSessionsFiltered_ProjectScopingAndStablePagination(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
-	s := store.New(pool)
+	s := pg.New(pool)
 	q := s.Queries()
 
 	projectAID := testutil.CreateTestProject(t, ctx, q)
@@ -255,7 +256,7 @@ func TestListSessionsFiltered_ProjectScopingAndStablePagination(t *testing.T) {
 func createSessionAt(
 	t *testing.T,
 	ctx context.Context,
-	s *store.Store,
+	s *pg.Store,
 	projectID uuid.UUID,
 	externalID string,
 	name string,
