@@ -1001,15 +1001,8 @@ func newIsolatedPlatformTestDatabase(t *testing.T) *isolatedPlatformTestDatabase
 func newEmptyTestDatabase(t *testing.T) string {
 	t.Helper()
 
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
 	ctx := context.Background()
-	baseDatabaseURL := os.Getenv("TEST_DATABASE_URL")
-	if baseDatabaseURL == "" {
-		baseDatabaseURL = testutil.DefaultTestDBURL
-	}
+	baseDatabaseURL := testutil.DatabaseURL(t)
 
 	adminPool, err := pgxpool.New(ctx, baseDatabaseURL)
 	if err != nil {

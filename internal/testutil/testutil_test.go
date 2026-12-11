@@ -84,7 +84,7 @@ func freshTestDatabase(t *testing.T) string {
 		require.NoError(t, err)
 	})
 
-	freshURL, err := url.Parse(testDatabaseURL())
+	freshURL, err := url.Parse(DatabaseURL(t))
 	require.NoError(t, err)
 	freshURL.Path = "/" + databaseName
 	return freshURL.String()

@@ -101,11 +101,20 @@ jobs:
         run: pnpm type-check
 
   test-go:
-    name: Test Go
+    name: Test Go (${{ matrix.store }})
     runs-on: ubuntu-latest
+    # The store and ingest suites run on the store that CONTINUA_TEST_STORE names. The
+    # SQLite leg has no database, so the tests that need Postgres skip there (#452).
+    strategy:
+      fail-fast: false
+      matrix:
+        store: [sqlite, postgres]
+    env:
+      CONTINUA_TEST_STORE: ${{ matrix.store }}
     services:
       postgres:
-        image: postgres:16-alpine
+        # An empty image starts no service.
+        image: ${{ matrix.store == 'postgres' && 'postgres:16-alpine' || '' }}
         env:
           POSTGRES_USER: continua
           POSTGRES_PASSWORD: continua
@@ -126,11 +135,13 @@ jobs:
           go-version: '1.25.12'
 
       - name: Run DB migrations
+        if: matrix.store == 'postgres'
         run: go run ./cmd/continua migrate up
         env:
           DATABASE_URL: postgres://continua:continua@localhost:5432/continua_test?sslmode=disable
 
       - name: Run engine DB migrations
+        if: matrix.store == 'postgres'
         run: cd engine && go run ./cmd/continua-engine migrate up
         env:
           DATABASE_URL: postgres://continua:continua@localhost:5432/continua_test?sslmode=disable
@@ -138,10 +149,11 @@ jobs:
       - name: Run tests
         run: go test -v -race -coverprofile=coverage.out ./...
         env:
-          DATABASE_URL: postgres://continua:continua@localhost:5432/continua_test?sslmode=disable
-          TEST_DATABASE_URL: postgres://continua:continua@localhost:5432/continua_test?sslmode=disable
+          DATABASE_URL: ${{ matrix.store == 'postgres' && 'postgres://continua:continua@localhost:5432/continua_test?sslmode=disable' || '' }}
+          TEST_DATABASE_URL: ${{ matrix.store == 'postgres' && 'postgres://continua:continua@localhost:5432/continua_test?sslmode=disable' || '' }}
 
       - name: Run engine tests
+        if: matrix.store == 'postgres'
         run: cd engine && go test -v -race ./...
 
       - name: Upload coverage

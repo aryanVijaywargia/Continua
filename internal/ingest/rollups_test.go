@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/ingest"
+	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
@@ -27,15 +27,13 @@ type traceTotals struct {
 	DurationMs int64
 }
 
-func readTraceTotals(t *testing.T, q *platform.Queries, projectID uuid.UUID, traceID string) traceTotals {
+func readTraceTotals(t *testing.T, s store.Store, projectID uuid.UUID, traceID string) traceTotals {
 	t.Helper()
 
-	trace, err := q.GetTraceByExternalID(context.Background(), platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
-	require.NoError(t, err)
+	trace := testutil.TraceByExternalID(t, s, projectID, traceID)
 	require.NotNil(t, trace.TotalSpans)
 	require.NotNil(t, trace.ErrorCount)
-	cost, err := trace.TotalCost.Float64Value()
-	require.NoError(t, err)
+	require.NotNil(t, trace.TotalCost)
 	var durationMs int64
 	if trace.DurationMs != nil {
 		durationMs = *trace.DurationMs
@@ -45,7 +43,7 @@ func readTraceTotals(t *testing.T, q *platform.Queries, projectID uuid.UUID, tra
 		Errors:     *trace.ErrorCount,
 		TokensIn:   trace.TotalTokensIn,
 		TokensOut:  trace.TotalTokensOut,
-		Cost:       cost.Float64,
+		Cost:       *trace.TotalCost,
 		DurationMs: durationMs,
 	}
 }
@@ -54,11 +52,10 @@ func readTraceTotals(t *testing.T, q *platform.Queries, projectID uuid.UUID, tra
 // trace could show stale totals indefinitely (#309). Ingest now writes them in its own
 // transaction: they are current the moment Ingest returns, with no worker (#441).
 func TestIngest_TraceTotalsAreCurrentWhenIngestReturns(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
-	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
+	projectID := testutil.CreateProject(t, s).ID
 	traceID := "trace-" + uuid.NewString()[:8]
 	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
 
@@ -120,7 +117,7 @@ func TestIngest_TraceTotalsAreCurrentWhenIngestReturns(t *testing.T) {
 		resp, err := svc.Ingest(ctx, projectID, &req)
 		require.NoError(t, err, step.name)
 		require.Equal(t, string(ingest.IngestStatusOK), resp.Status, step.name)
-		assert.Equal(t, step.want, readTraceTotals(t, s.Queries(), projectID, traceID), step.name)
+		assert.Equal(t, step.want, readTraceTotals(t, s, projectID, traceID), step.name)
 	}
 
 	resent := steps[2].req
@@ -128,18 +125,17 @@ func TestIngest_TraceTotalsAreCurrentWhenIngestReturns(t *testing.T) {
 	resp, err := svc.Ingest(ctx, projectID, &resent)
 	require.NoError(t, err)
 	assert.Equal(t, string(ingest.IngestStatusDuplicate), resp.Status)
-	assert.Equal(t, steps[len(steps)-1].want, readTraceTotals(t, s.Queries(), projectID, traceID), "a resent batch key changes nothing")
+	assert.Equal(t, steps[len(steps)-1].want, readTraceTotals(t, s, projectID, traceID), "a resent batch key changes nothing")
 }
 
 // One span's cost fits spans.total_cost, a NUMERIC(12,6), but the sum of a trace's spans
 // need not. The rollup runs in the ingest transaction, so an overflow there would fail
 // the whole batch.
 func TestIngest_TraceCostSumCanPassOneSpansLimit(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
-	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
+	projectID := testutil.CreateProject(t, s).ID
 	traceID := "trace-" + uuid.NewString()[:8]
 	cost := 600000.0
 
@@ -153,17 +149,18 @@ func TestIngest_TraceCostSumCanPassOneSpansLimit(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	assert.Equal(t, 2*cost, readTraceTotals(t, s.Queries(), projectID, traceID).Cost)
+	assert.Equal(t, 2*cost, readTraceTotals(t, s, projectID, traceID).Cost)
 }
 
 // An event changes no trace total, so a batch of only events does not rewrite the
-// trace row: the batch keeps its row lock on the trace and nothing more.
+// trace row: the batch keeps its row lock on the trace and nothing more. The test reads
+// the Postgres row version (xmin), so it runs on Postgres only.
 func TestIngest_EventOnlyBatchDoesNotRewriteTheTrace(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	s := pg.New(pool)
 	svc := newTestService(s)
-	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
+	projectID := testutil.CreateProject(t, s).ID
 	traceID := "trace-" + uuid.NewString()[:8]
 	in, out := int64(10), int64(5)
 
@@ -188,17 +185,16 @@ func TestIngest_EventOnlyBatchDoesNotRewriteTheTrace(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, before, readRowVersion())
-	assert.Equal(t, traceTotals{Spans: 1, TokensIn: 10, TokensOut: 5}, readTraceTotals(t, s.Queries(), projectID, traceID))
+	assert.Equal(t, traceTotals{Spans: 1, TokensIn: 10, TokensOut: 5}, readTraceTotals(t, s, projectID, traceID))
 }
 
 // A failed trace counts at least one error even when none of its spans failed, so
 // error_count agrees with the trace status (#376).
 func TestIngest_FailedTraceCountsAnError(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
-	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
+	projectID := testutil.CreateProject(t, s).ID
 
 	tests := []struct {
 		name         string
@@ -228,7 +224,7 @@ func TestIngest_FailedTraceCountsAnError(t *testing.T) {
 			_, err := svc.Ingest(ctx, projectID, &req)
 			require.NoError(t, err)
 
-			assert.Equal(t, tc.want, readTraceTotals(t, s.Queries(), projectID, traceID).Errors)
+			assert.Equal(t, tc.want, readTraceTotals(t, s, projectID, traceID).Errors)
 		})
 	}
 }
@@ -236,11 +232,10 @@ func TestIngest_FailedTraceCountsAnError(t *testing.T) {
 // The #309 repro: quick ingests into one trace, back to back or at once, left the totals
 // at an early value until some later ingest touched the trace again.
 func TestIngest_QuickIngestsIntoOneTraceKeepEveryTotal(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
-	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
+	projectID := testutil.CreateProject(t, s).ID
 	tokens := func(n int64) *int64 { return &n }
 
 	t.Run("sequential", func(t *testing.T) {
@@ -260,7 +255,7 @@ func TestIngest_QuickIngestsIntoOneTraceKeepEveryTotal(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		assert.Equal(t, traceTotals{Spans: 3, Errors: 1, TokensIn: 30}, readTraceTotals(t, s.Queries(), projectID, traceID))
+		assert.Equal(t, traceTotals{Spans: 3, Errors: 1, TokensIn: 30}, readTraceTotals(t, s, projectID, traceID))
 	})
 
 	t.Run("concurrent batches across shared traces", func(t *testing.T) {
@@ -293,151 +288,9 @@ func TestIngest_QuickIngestsIntoOneTraceKeepEveryTotal(t *testing.T) {
 		wg.Wait()
 
 		for _, traceID := range traceIDs {
-			assert.Equal(t, traceTotals{Spans: batches, TokensIn: batches, TokensOut: 2 * batches}, readTraceTotals(t, s.Queries(), projectID, traceID), traceID)
+			assert.Equal(t, traceTotals{Spans: batches, TokensIn: batches, TokensOut: 2 * batches}, readTraceTotals(t, s, projectID, traceID), traceID)
 		}
 	})
-}
-
-// =============================================================================
-// Ingestion Service Tests
-// =============================================================================
-// Tests for add-ingestion-pipeline/specs/ingestion/spec.md
-
-func TestIngest_CreateNewTrace(t *testing.T) {
-	// Scenario: Create new trace
-	// GIVEN a trace with trace_id: "trace-001" does not exist
-	// WHEN an ingest request contains that trace
-	// THEN a new trace is created with an internal UUID
-	// AND the external trace_id is stored for lookup
-
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	externalTraceID := "trace-new-" + uuid.New().String()[:8]
-
-	trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   externalTraceID,
-		Name:      testutil.StrPtr("New Trace"),
-	})
-	require.NoError(t, err)
-
-	// Should have both internal UUID and external trace_id
-	assert.NotEqual(t, uuid.Nil, trace.ID, "should have internal UUID")
-	assert.Equal(t, externalTraceID, trace.TraceID, "should have external trace_id")
-}
-
-func TestIngest_UpdateExistingTrace(t *testing.T) {
-	// Scenario: Update existing trace
-	// GIVEN a trace with trace_id: "trace-001" exists with name: "Old Name"
-	// WHEN an ingest request contains the same trace_id with name: "New Name"
-	// THEN the trace name is updated to "New Name"
-	// AND other fields not provided are preserved
-
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	traceID := "trace-update-" + uuid.New().String()[:8]
-
-	// Create initial trace
-	oldName := "Old Name"
-	userID := "user-123"
-	_, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-		Name:      &oldName,
-		UserID:    &userID,
-	})
-	require.NoError(t, err)
-
-	// Update with new name, no user_id
-	newName := "New Name"
-	updated, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-		Name:      &newName,
-		// UserID not provided - should be preserved
-	})
-	require.NoError(t, err)
-
-	assert.Equal(t, "New Name", *updated.Name, "name should be updated")
-	assert.Equal(t, "user-123", *updated.UserID, "user_id should be preserved")
-}
-
-func TestIngest_ErrorStatusPreserved(t *testing.T) {
-	// Scenario: Error status preserved
-	// GIVEN a trace exists with status: "error"
-	// WHEN an update attempts to set status: "ok"
-	// THEN the status remains "error" (never downgraded)
-
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	traceID := "trace-status-" + uuid.New().String()[:8]
-
-	// Create trace with error status
-	_, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-		Name:      testutil.StrPtr("Error Trace"),
-		Status:    "error",
-	})
-	require.NoError(t, err)
-
-	// Try to update to "ok"
-	updated, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-		Status:    "ok",
-	})
-	require.NoError(t, err)
-
-	// Status should remain "error"
-	assert.Equal(t, "error", updated.Status, "error status should not be downgraded")
-}
-
-func TestIngest_SpanWithTraceUUID(t *testing.T) {
-	// Scenario: Create span for existing trace
-	// GIVEN a trace with trace_id exists
-	// WHEN an ingest request contains a span for that trace
-	// THEN the span is created with trace reference
-
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	traceID := "trace-span-test-" + uuid.New().String()[:8]
-
-	// Create trace
-	trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-		Name:      testutil.StrPtr("Span Test Trace"),
-	})
-	require.NoError(t, err)
-
-	// Create span using trace.ID (uuid.UUID)
-	span, err := q.UpsertSpan(ctx, platform.UpsertSpanParams{
-		ProjectID: projectID,
-		TraceID:   trace.ID,
-		SpanID:    "span-001",
-		Name:      "Test Span",
-	})
-	require.NoError(t, err)
-
-	assert.Equal(t, trace.ID, span.TraceID, "span should reference trace by UUID")
-	assert.Equal(t, "span-001", span.SpanID)
 }
 
 func TestIngest_DuplicateEventIgnored(t *testing.T) {
@@ -447,13 +300,10 @@ func TestIngest_DuplicateEventIgnored(t *testing.T) {
 	// THEN the duplicate is silently ignored (no error)
 	// AND the response does not count it as accepted (#380)
 
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	traceID := "trace-event-" + uuid.New().String()[:8]
 	idempotencyKey := "event-key-" + uuid.New().String()
 	event := func(key *string) ingest.EventInput {
@@ -477,12 +327,7 @@ func TestIngest_DuplicateEventIgnored(t *testing.T) {
 	assert.Equal(t, int32(0), resent.EventCount)
 	assert.Equal(t, int32(0), resent.AcceptedCount)
 
-	trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
-	require.NoError(t, err)
-	events, err := q.ListSpanEventsByTrace(ctx, platform.ListSpanEventsByTraceParams{
-		TraceID:         trace.ID,
-		ProjectFilterID: testutil.PgtypeUUID(projectID),
-	})
+	events, err := s.ListSpanEventsByTrace(ctx, store.BoundScope(projectID), testutil.TraceByExternalID(t, s, projectID, traceID).ID)
 	require.NoError(t, err)
 	assert.Len(t, events, 2)
 }

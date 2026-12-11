@@ -4211,7 +4211,7 @@ func startExternalEngineServeProcessWithEnv(t *testing.T, projectID uuid.UUID, e
 	cmd.Dir = filepath.Join(apiTestRepoRoot(t), "engine")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Env = append(os.Environ(),
-		"ENGINE_DATABASE_URL="+apiTestDatabaseURL(),
+		"ENGINE_DATABASE_URL="+testutil.DatabaseURL(t),
 		"DATABASE_URL=",
 		"ENGINE_WORKFLOW_POLL_INTERVAL=50ms",
 		"ENGINE_ACTIVITY_POLL_INTERVAL=5s",
@@ -4422,13 +4422,6 @@ func waitForProjectedTracePendingInboxItems(
 		lastLatestHistoryID,
 		lastProjectedHistoryID,
 	)
-}
-
-func apiTestDatabaseURL() string {
-	if value := os.Getenv("TEST_DATABASE_URL"); value != "" {
-		return value
-	}
-	return testutil.DefaultTestDBURL
 }
 
 func apiTestRepoRoot(t *testing.T) string {

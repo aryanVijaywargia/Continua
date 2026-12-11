@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,72 +16,37 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
-	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/pg"
-	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
-// DefaultTestDBURL is the default database URL for integration tests.
-const DefaultTestDBURL = "postgres://continua:continua@localhost:5432/continua_test?sslmode=disable"
+// DatabaseURL returns TEST_DATABASE_URL, the Postgres database of the tests that need
+// Postgres. It skips the test when the variable is not set, or in short mode.
+func DatabaseURL(t *testing.T) string {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("Skipping a Postgres test in short mode")
+	}
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("Skipping a Postgres test: TEST_DATABASE_URL is not set")
+	}
+	return dbURL
+}
 
-// TestDB returns a connection pool for testing.
-// Requires TEST_DATABASE_URL environment variable or uses DefaultTestDBURL.
-// Skips the test if the database is not available.
+// TestDB returns a connection pool on the Postgres test database at TEST_DATABASE_URL,
+// with the platform and engine migrations applied. It skips the test when
+// TEST_DATABASE_URL is not set, and fails it when the database is set but unreachable.
 func TestDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
 	ctx := context.Background()
-	dbURL := testDatabaseURL()
+	dbURL := DatabaseURL(t)
 
 	pool, err := pgxpool.New(ctx, dbURL)
-	if err != nil {
-		t.Skipf("Skipping test: could not connect to test database: %v", err)
-	}
-
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		t.Skipf("Skipping test: could not ping test database: %v", err)
-	}
-
-	if err := applyRepoMigrations(ctx, dbURL); err != nil {
-		pool.Close()
-		t.Fatalf("apply test migrations: %v", err)
-	}
-
-	t.Cleanup(func() {
-		pool.Close()
-	})
-
+	require.NoError(t, err, "connect to TEST_DATABASE_URL")
+	t.Cleanup(pool.Close)
+	require.NoError(t, pool.Ping(ctx), "ping TEST_DATABASE_URL")
+	require.NoError(t, applyRepoMigrations(ctx, dbURL), "apply test migrations")
 	return pool
-}
-
-func testDatabaseURL() string {
-	if dbURL := os.Getenv("TEST_DATABASE_URL"); dbURL != "" {
-		return dbURL
-	}
-	return DefaultTestDBURL
-}
-
-// NewSQLiteStore returns a SQLite store on a new file in a temp directory, which the
-// test closes.
-func NewSQLiteStore(t *testing.T) *sqlite.Store {
-	t.Helper()
-	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "continua.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, s.Close()) })
-	return s
-}
-
-// EachStore runs fn as a subtest on each store: Postgres on the test database, which
-// skips without one, and SQLite on a new file.
-func EachStore(t *testing.T, fn func(t *testing.T, s store.Store)) {
-	t.Helper()
-	t.Run("postgres", func(t *testing.T) { fn(t, pg.New(TestDB(t))) })
-	t.Run("sqlite", func(t *testing.T) { fn(t, NewSQLiteStore(t)) })
 }
 
 // CreateTestProject creates a test project and returns its ID.
@@ -159,21 +123,6 @@ func forceInsertSQLState(t *testing.T, pool *pgxpool.Pool, table string, project
 		require.NoError(t, err)
 	})
 	return name
-}
-
-// CreateTestTrace creates a test trace and returns its UUID.
-//
-//nolint:revive // Keep testing.T first in shared test helper signatures.
-func CreateTestTrace(t *testing.T, ctx context.Context, q *platform.Queries, projectID uuid.UUID, traceID string) uuid.UUID {
-	t.Helper()
-
-	trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-	})
-	require.NoError(t, err)
-
-	return trace.ID
 }
 
 // Ptr returns a pointer to the given value.

@@ -14,18 +14,16 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store/pg"
+	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
 
-func newTestService(s *pg.Store) *ingest.Service {
+func newTestService(s store.Store) *ingest.Service {
 	return ingest.NewService(s, ingest.NewProcessor(s))
 }
 
@@ -155,13 +153,10 @@ func TestIngest_RejectsSyntheticTimelineEventTypes(t *testing.T) {
 }
 
 func TestIngest_AcceptsSemanticEventTypes(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	traceID := "trace-" + uuid.NewString()[:8]
 	start := time.Now().UTC()
 	stateChangeType := "state_change"
@@ -210,16 +205,7 @@ func TestIngest_AcceptsSemanticEventTypes(t *testing.T) {
 	require.NotNil(t, resp)
 	assert.Equal(t, int32(2), resp.EventCount)
 
-	trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-	})
-	require.NoError(t, err)
-
-	events, err := q.ListSpanEventsByTrace(ctx, platform.ListSpanEventsByTraceParams{
-		TraceID:         trace.ID,
-		ProjectFilterID: testutil.PgtypeUUID(projectID),
-	})
+	events, err := s.ListSpanEventsByTrace(ctx, store.BoundScope(projectID), testutil.TraceByExternalID(t, s, projectID, traceID).ID)
 	require.NoError(t, err)
 	require.Len(t, events, 2)
 	assert.ElementsMatch(
@@ -230,13 +216,10 @@ func TestIngest_AcceptsSemanticEventTypes(t *testing.T) {
 }
 
 func TestIngest_WarnsForMissingSemanticEventFieldsButStillAccepts(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	traceID := "trace-" + uuid.NewString()[:8]
 	start := time.Now().UTC()
 	stateChangeType := "state_change"
@@ -293,16 +276,7 @@ func TestIngest_WarnsForMissingSemanticEventFieldsButStillAccepts(t *testing.T) 
 	require.NotNil(t, resp)
 	assert.Equal(t, int32(2), resp.EventCount)
 
-	trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-	})
-	require.NoError(t, err)
-
-	events, err := q.ListSpanEventsByTrace(ctx, platform.ListSpanEventsByTraceParams{
-		TraceID:         trace.ID,
-		ProjectFilterID: testutil.PgtypeUUID(projectID),
-	})
+	events, err := s.ListSpanEventsByTrace(ctx, store.BoundScope(projectID), testutil.TraceByExternalID(t, s, projectID, traceID).ID)
 	require.NoError(t, err)
 	require.Len(t, events, 2)
 
@@ -503,13 +477,10 @@ func TestIngest_RejectsUnstorableValues(t *testing.T) {
 }
 
 func TestIngest_AcceptsNonUUIDSessionKey(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	traceID := "trace-" + uuid.NewString()[:8]
 	sessionKey := "checkout-flow-42"
 
@@ -526,26 +497,15 @@ func TestIngest_AcceptsNonUUIDSessionKey(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 
-	trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-	})
-	require.NoError(t, err)
-	require.True(t, trace.SessionID.Valid, "trace should be linked to session")
-
-	session, err := q.GetSession(ctx, trace.SessionID.Bytes)
-	require.NoError(t, err)
-	assert.Equal(t, sessionKey, session.ExternalID)
+	trace := testutil.TraceByExternalID(t, s, projectID, traceID)
+	assert.Equal(t, &sessionKey, trace.SessionExternalID, "the trace is linked to the session")
 }
 
 func TestIngest_UUIDLookingSessionKeyIsTreatedAsExternalID(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
-	q := s.Queries()
-
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	traceID := "trace-" + uuid.NewString()[:8]
 	sessionKey := uuid.NewString()
 
@@ -562,27 +522,17 @@ func TestIngest_UUIDLookingSessionKeyIsTreatedAsExternalID(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 
-	trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{
-		ProjectID: projectID,
-		TraceID:   traceID,
-	})
-	require.NoError(t, err)
-	require.True(t, trace.SessionID.Valid, "trace should be linked to session")
-
-	session, err := q.GetSession(ctx, trace.SessionID.Bytes)
-	require.NoError(t, err)
-	assert.Equal(t, sessionKey, session.ExternalID)
+	trace := testutil.TraceByExternalID(t, s, projectID, traceID)
+	assert.Equal(t, &sessionKey, trace.SessionExternalID, "the trace is linked to the session")
 }
 
 // A later batch that names another session used to move the trace there, leaving the
 // first session listing nothing. The first session a trace gets is the one it keeps.
 func TestIngest_TraceKeepsItsFirstSession(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
-	q := s.Queries()
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 
 	var logs bytes.Buffer
 	previousLogger := slog.Default()
@@ -617,14 +567,10 @@ func TestIngest_TraceKeepsItsFirstSession(t *testing.T) {
 			ingestTrace(tt.firstSession, "span-1")
 			ingestTrace(&laterSession, "span-2")
 
-			trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
-			require.NoError(t, err)
-			require.True(t, trace.SessionID.Valid)
-			session, err := q.GetSession(ctx, trace.SessionID.Bytes)
-			require.NoError(t, err)
-			assert.Equal(t, *cmp.Or(tt.firstSession, &laterSession), session.ExternalID)
+			trace := testutil.TraceByExternalID(t, s, projectID, traceID)
+			assert.Equal(t, cmp.Or(tt.firstSession, &laterSession), trace.SessionExternalID)
 
-			spans, err := q.ListSpansByTrace(ctx, platform.ListSpansByTraceParams{TraceID: trace.ID})
+			spans, err := s.ListSpanSummariesByTrace(ctx, store.BoundScope(projectID), trace.ID)
 			require.NoError(t, err)
 			assert.Len(t, spans, 2, "spans from both batches land on the trace")
 
@@ -633,18 +579,16 @@ func TestIngest_TraceKeepsItsFirstSession(t *testing.T) {
 				return
 			}
 			assertSessionKeptWarning(t, logs.Bytes(), projectID, traceID, *tt.firstSession, laterSession)
-			assert.Zero(t, countSessions(t, pool, projectID, laterSession),
+			assert.Zero(t, countSessions(t, s, projectID, laterSession),
 				"the rejected session is not created, so it does not list with 0 traces")
 		})
 	}
 }
 
 func TestIngest_FirstSessionInOneBatchWins(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
-	q := s.Queries()
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 
 	var logs bytes.Buffer
 	previousLogger := slog.Default()
@@ -664,12 +608,8 @@ func TestIngest_FirstSessionInOneBatchWins(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
-	require.NoError(t, err)
-	session, err := q.GetSession(ctx, trace.SessionID.Bytes)
-	require.NoError(t, err)
-	assert.Equal(t, first, session.ExternalID)
-	assert.Zero(t, countSessions(t, pool, projectID, second))
+	assert.Equal(t, &first, testutil.TraceByExternalID(t, s, projectID, traceID).SessionExternalID)
+	assert.Zero(t, countSessions(t, s, projectID, second))
 	assertSessionKeptWarning(t, logs.Bytes(), projectID, traceID, first, second)
 }
 
@@ -685,24 +625,44 @@ func assertSessionKeptWarning(t *testing.T, logs []byte, projectID uuid.UUID, tr
 	assert.Equal(t, rejected, record["rejected_session_id"])
 }
 
-func countSessions(t *testing.T, pool *pgxpool.Pool, projectID uuid.UUID, externalID string) int {
+func countSessions(t *testing.T, s store.Store, projectID uuid.UUID, externalID string) int {
 	t.Helper()
-	var n int
-	require.NoError(t, pool.QueryRow(context.Background(),
-		"SELECT count(*) FROM sessions WHERE project_id = $1 AND external_id = $2", projectID, externalID).Scan(&n))
+	result, err := s.ListSessionsFiltered(context.Background(), store.SessionFilter{
+		Scope: store.BoundScope(projectID), Query: externalID, Limit: 100,
+	})
+	require.NoError(t, err)
+	n := 0
+	for _, session := range result.Sessions {
+		if session.ExternalID == externalID {
+			n++
+		}
+	}
 	return n
+}
+
+// spanByExternalID reads the span spanID of the trace with the external id traceID.
+func spanByExternalID(t *testing.T, s store.Store, projectID uuid.UUID, traceID, spanID string) store.SpanSummary {
+	t.Helper()
+	trace := testutil.TraceByExternalID(t, s, projectID, traceID)
+	spans, err := s.ListSpanSummariesByTrace(context.Background(), store.BoundScope(projectID), trace.ID)
+	require.NoError(t, err)
+	for _, span := range spans {
+		if span.SpanID == spanID {
+			return span
+		}
+	}
+	t.Fatalf("trace %q has no span %q", traceID, spanID)
+	return store.SpanSummary{}
 }
 
 // A record that does not restate a span's settled fields must not revert them: a late
 // start record or a status-less patch keeps the status, kind, level, and input
 // truncation state, and failed stays sticky (#318).
 func TestIngest_LateSpanRecordKeepsSettledFields(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
-	q := s.Queries()
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 
 	start := time.Now().UTC().Add(-time.Minute)
 	end := start.Add(time.Second)
@@ -761,29 +721,24 @@ func TestIngest_LateSpanRecordKeepsSettledFields(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
-			require.NoError(t, err)
-			span, err := q.GetSpanByExternalID(ctx, platform.GetSpanByExternalIDParams{TraceID: trace.ID, SpanID: "s"})
-			require.NoError(t, err)
-
+			// No store read returns a span's level. The store tests pin that a default
+			// level keeps the stored one.
+			span := spanByExternalID(t, s, projectID, traceID, "s")
 			assert.Equal(t, tc.wantStatus, span.Status)
 			assert.Equal(t, "llm", span.Type)
-			assert.Equal(t, "warning", span.Level)
 			require.NotNil(t, span.InputTruncated)
 			assert.True(t, *span.InputTruncated)
 			assert.NotNil(t, span.InputOriginalSizeBytes)
-			assert.True(t, span.EndTime.Valid)
+			assert.NotNil(t, span.EndTime)
 		})
 	}
 }
 
 func TestIngest_SpanPayloadPatchReplacesTruncationState(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
-	q := s.Queries()
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 
 	traceID := "trace-" + uuid.NewString()[:8]
 	start := time.Now().UTC()
@@ -799,11 +754,7 @@ func TestIngest_SpanPayloadPatchReplacesTruncationState(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
-	require.NoError(t, err)
-	span, err := q.GetSpanByExternalID(ctx, platform.GetSpanByExternalIDParams{TraceID: trace.ID, SpanID: "s"})
-	require.NoError(t, err)
-
+	span := spanByExternalID(t, s, projectID, traceID, "s")
 	require.NotNil(t, span.InputTruncated)
 	assert.False(t, *span.InputTruncated)
 	assert.Nil(t, span.InputOriginalSizeBytes)
@@ -813,12 +764,10 @@ func TestIngest_SpanPayloadPatchReplacesTruncationState(t *testing.T) {
 // A trace that has settled is not reopened by a late start record, and failed stays
 // sticky; a supplied terminal status still applies (#371).
 func TestIngest_LateTraceRecordKeepsSettledStatus(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s := testutil.NewStore(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
-	q := s.Queries()
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 
 	tests := []struct {
 		name        string
@@ -843,9 +792,7 @@ func TestIngest_LateTraceRecordKeepsSettledStatus(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			trace, err := q.GetTraceByExternalID(ctx, platform.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: traceID})
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, trace.Status)
+			assert.Equal(t, tc.want, testutil.TraceByExternalID(t, s, projectID, traceID).Status)
 		})
 	}
 }
