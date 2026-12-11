@@ -12,36 +12,33 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
+	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func TestGetTraceEvents_MergesOrdersAndIncludesOrphans(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	base := time.Date(2026, 3, 7, 10, 0, 0, 0, time.UTC)
-	trace := createTimelineTrace(ctx, t, q, projectID, "completed", base, testutil.Ptr(base.Add(6*time.Second)))
+	trace := createTimelineTrace(t, s, projectID, "completed", base, testutil.Ptr(base.Add(6*time.Second)))
 
-	createTimelineSpan(ctx, t, q, projectID, trace.ID, "alpha", "Alpha Span", "completed", base.Add(time.Second), testutil.Ptr(base.Add(2*time.Second)))
-	createTimelineSpan(ctx, t, q, projectID, trace.ID, "beta", "Beta Span", "error", base.Add(4*time.Second), testutil.Ptr(base.Add(5*time.Second)))
+	createTimelineSpan(t, s, projectID, trace.ID, "alpha", "Alpha Span", "completed", base.Add(time.Second), testutil.Ptr(base.Add(2*time.Second)))
+	createTimelineSpan(t, s, projectID, trace.ID, "beta", "Beta Span", "error", base.Add(4*time.Second), testutil.Ptr(base.Add(5*time.Second)))
 
 	insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "alpha", "message", "info",
+		t, s, projectID, trace.ID, "alpha", "message", "info",
 		base.Add(time.Second), testutil.Int32Ptr(1), "alpha message", map[string]any{"step": "alpha-message"},
 	)
 	insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "alpha", "log", "info",
+		t, s, projectID, trace.ID, "alpha", "log", "info",
 		base.Add(time.Second), testutil.Int32Ptr(5), "alpha log", map[string]any{"step": "alpha"},
 	)
 	insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "ghost", "error", "error",
+		t, s, projectID, trace.ID, "ghost", "error", "error",
 		base.Add(3*time.Second), nil, "ghost error", map[string]any{"kind": "orphan"},
 	)
 
@@ -92,25 +89,22 @@ func TestGetTraceEvents_MergesOrdersAndIncludesOrphans(t *testing.T) {
 }
 
 func TestGetTraceEvents_CursorPaginationDoesNotDuplicate(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	base := time.Date(2026, 3, 7, 11, 0, 0, 0, time.UTC)
-	trace := createTimelineTrace(ctx, t, q, projectID, "running", base, nil)
+	trace := createTimelineTrace(t, s, projectID, "running", base, nil)
 
-	createTimelineSpan(ctx, t, q, projectID, trace.ID, "alpha", "Alpha Span", "running", base.Add(time.Second), nil)
-	createTimelineSpan(ctx, t, q, projectID, trace.ID, "beta", "Beta Span", "completed", base.Add(2*time.Second), testutil.Ptr(base.Add(4*time.Second)))
+	createTimelineSpan(t, s, projectID, trace.ID, "alpha", "Alpha Span", "running", base.Add(time.Second), nil)
+	createTimelineSpan(t, s, projectID, trace.ID, "beta", "Beta Span", "completed", base.Add(2*time.Second), testutil.Ptr(base.Add(4*time.Second)))
 
 	insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "alpha", "log", "info",
+		t, s, projectID, trace.ID, "alpha", "log", "info",
 		base.Add(1500*time.Millisecond), testutil.Int32Ptr(1), "alpha info", map[string]any{"step": "one"},
 	)
 	insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "beta", "metric", "info",
+		t, s, projectID, trace.ID, "beta", "metric", "info",
 		base.Add(3*time.Second), testutil.Int32Ptr(2), "beta metric", map[string]any{"value": 42},
 	)
 
@@ -167,7 +161,7 @@ func TestGetTraceEvents_CursorPaginationDoesNotDuplicate(t *testing.T) {
 	assert.Equal(t, *tailCursor, *emptyPoll.PollCursor)
 
 	lateEventID := insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "alpha", "message", "info",
+		t, s, projectID, trace.ID, "alpha", "message", "info",
 		base.Add(1500*time.Millisecond), testutil.Int32Ptr(0), "late message", map[string]any{"late": true},
 	)
 
@@ -186,17 +180,14 @@ func TestGetTraceEvents_CursorPaginationDoesNotDuplicate(t *testing.T) {
 // #330 and #383: a poll keeps delivering, and keeps working, when a span that was created
 // before the cursor reaches or changes its terminal state after the cursor moved past it.
 func TestGetTraceEvents_PollDeliversLateTerminalStateChanges(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	base := time.Date(2026, 3, 7, 11, 0, 0, 0, time.UTC)
-	trace := createTimelineTrace(ctx, t, q, projectID, "running", base, nil)
-	createTimelineSpan(ctx, t, q, projectID, trace.ID, "alpha", "Alpha Span", "running", base.Add(time.Second), nil)
-	createTimelineSpan(ctx, t, q, projectID, trace.ID, "beta", "Beta Span", "running", base.Add(2*time.Second), nil)
+	trace := createTimelineTrace(t, s, projectID, "running", base, nil)
+	createTimelineSpan(t, s, projectID, trace.ID, "alpha", "Alpha Span", "running", base.Add(time.Second), nil)
+	createTimelineSpan(t, s, projectID, trace.ID, "beta", "Beta Span", "running", base.Add(2*time.Second), nil)
 
 	poll := func(after *string) ([]string, *string) {
 		t.Helper()
@@ -217,13 +208,13 @@ func TestGetTraceEvents_PollDeliversLateTerminalStateChanges(t *testing.T) {
 	require.Equal(t, []string{"alpha:span_started", "beta:span_started"}, ids)
 
 	// alpha was created before beta, so its created_at sorts before the cursor.
-	createTimelineSpan(ctx, t, q, projectID, trace.ID, "alpha", "Alpha Span", "completed",
+	createTimelineSpan(t, s, projectID, trace.ID, "alpha", "Alpha Span", "completed",
 		base.Add(time.Second), testutil.Ptr(base.Add(3*time.Second)))
 	ids, cursor = poll(cursor)
 	require.Equal(t, []string{"alpha:span_completed"}, ids)
 
 	// The cursor now names alpha:span_completed, an event that stops existing.
-	createTimelineSpan(ctx, t, q, projectID, trace.ID, "alpha", "Alpha Span", "failed",
+	createTimelineSpan(t, s, projectID, trace.ID, "alpha", "Alpha Span", "failed",
 		base.Add(time.Second), testutil.Ptr(base.Add(4*time.Second)))
 	ids, cursor = poll(cursor)
 	require.Equal(t, []string{"alpha:span_failed"}, ids)
@@ -233,29 +224,26 @@ func TestGetTraceEvents_PollDeliversLateTerminalStateChanges(t *testing.T) {
 }
 
 func TestGetTraceEvents_PaginationHandlesMixedKnownAndUnknownEventTypes(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	base := time.Date(2026, 3, 7, 11, 30, 0, 0, time.UTC)
-	trace := createTimelineTrace(ctx, t, q, projectID, "running", base, nil)
+	trace := createTimelineTrace(t, s, projectID, "running", base, nil)
 
-	createTimelineSpan(ctx, t, q, projectID, trace.ID, "alpha", "Alpha Span", "running", base.Add(time.Second), nil)
-	createTimelineSpan(ctx, t, q, projectID, trace.ID, "beta", "Beta Span", "completed", base.Add(2*time.Second), testutil.Ptr(base.Add(5*time.Second)))
+	createTimelineSpan(t, s, projectID, trace.ID, "alpha", "Alpha Span", "running", base.Add(time.Second), nil)
+	createTimelineSpan(t, s, projectID, trace.ID, "beta", "Beta Span", "completed", base.Add(2*time.Second), testutil.Ptr(base.Add(5*time.Second)))
 
 	insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "alpha", "effect", "info",
+		t, s, projectID, trace.ID, "alpha", "effect", "info",
 		base.Add(1500*time.Millisecond), testutil.Int32Ptr(1), "effect emitted", map[string]any{"target": "cache"},
 	)
 	insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "alpha", "wait", "warning",
+		t, s, projectID, trace.ID, "alpha", "wait", "warning",
 		base.Add(2500*time.Millisecond), testutil.Int32Ptr(2), "waiting", map[string]any{"reason": "network"},
 	)
 	insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "beta", "workflow_step", "info",
+		t, s, projectID, trace.ID, "beta", "workflow_step", "info",
 		base.Add(3*time.Second), testutil.Int32Ptr(3), "workflow step", map[string]any{"phase": "plan"},
 	)
 
@@ -317,7 +305,7 @@ func TestGetTraceEvents_PaginationHandlesMixedKnownAndUnknownEventTypes(t *testi
 	assert.Equal(t, *tailCursor, *emptyPoll.PollCursor)
 
 	lateEventID := insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "beta", "workflow_step", "info",
+		t, s, projectID, trace.ID, "beta", "workflow_step", "info",
 		base.Add(4*time.Second), testutil.Int32Ptr(4), "late workflow step", map[string]any{"phase": "ship"},
 	)
 
@@ -341,15 +329,15 @@ func TestGetTraceEvents_PaginationHandlesMixedKnownAndUnknownEventTypes(t *testi
 }
 
 func TestGetTraceEvents_EngineProjectedSemanticEventsUseExistingTimelineContract(t *testing.T) {
+	// Only the Postgres engine projector writes the engine columns (#459).
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	s := pg.New(pool)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	base := time.Date(2026, 3, 7, 11, 45, 0, 0, time.UTC)
-	trace := createTimelineTrace(ctx, t, q, projectID, "running", base, nil)
+	trace := createTimelineTrace(t, s, projectID, "running", base, nil)
 	runID := uuid.New()
 
 	_, err := pool.Exec(ctx, `
@@ -364,7 +352,7 @@ func TestGetTraceEvents_EngineProjectedSemanticEventsUseExistingTimelineContract
 	require.NoError(t, err)
 
 	insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "engine:root:"+runID.String(), "effect", "info",
+		t, s, projectID, trace.ID, "engine:root:"+runID.String(), "effect", "info",
 		base.Add(time.Second), testutil.Int32Ptr(11), "scheduled activity", map[string]any{
 			"effect_kind":              "activity",
 			"has_external_side_effect": true,
@@ -372,7 +360,7 @@ func TestGetTraceEvents_EngineProjectedSemanticEventsUseExistingTimelineContract
 		},
 	)
 	insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "engine:root:"+runID.String(), "wait", "info",
+		t, s, projectID, trace.ID, "engine:root:"+runID.String(), "wait", "info",
 		base.Add(2*time.Second), testutil.Int32Ptr(12), "waiting on activity", map[string]any{
 			"wait_kind": "activity",
 			"phase":     "entered",
@@ -380,7 +368,7 @@ func TestGetTraceEvents_EngineProjectedSemanticEventsUseExistingTimelineContract
 		},
 	)
 	insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "engine:root:"+runID.String(), "wait", "info",
+		t, s, projectID, trace.ID, "engine:root:"+runID.String(), "wait", "info",
 		base.Add(3*time.Second), testutil.Int32Ptr(21), "timer entered", map[string]any{
 			"wait_kind": "timer",
 			"phase":     "entered",
@@ -388,7 +376,7 @@ func TestGetTraceEvents_EngineProjectedSemanticEventsUseExistingTimelineContract
 		},
 	)
 	insertTimelineEvent(
-		ctx, t, q, projectID, trace.ID, "engine:root:"+runID.String(), "wait", "info",
+		t, s, projectID, trace.ID, "engine:root:"+runID.String(), "wait", "info",
 		base.Add(4*time.Second), testutil.Int32Ptr(22), "timer fired", map[string]any{
 			"wait_kind":  "timer",
 			"phase":      "resolved",
@@ -425,17 +413,13 @@ func TestGetTraceEvents_EngineProjectedSemanticEventsUseExistingTimelineContract
 }
 
 func TestGetTraceEvents_InvalidCursorReturns400(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	trace := createTimelineTrace(
-		ctx,
 		t,
-		q,
+		s,
 		projectID,
 		"running",
 		time.Date(2026, 3, 7, 12, 0, 0, 0, time.UTC),
@@ -452,17 +436,13 @@ func TestGetTraceEvents_InvalidCursorReturns400(t *testing.T) {
 }
 
 func TestGetTraceEvents_EmptyTimeline(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	trace := createTimelineTrace(
-		ctx,
 		t,
-		q,
+		s,
 		projectID,
 		"running",
 		time.Date(2026, 3, 7, 12, 30, 0, 0, time.UTC),
@@ -482,19 +462,15 @@ func TestGetTraceEvents_EmptyTimeline(t *testing.T) {
 }
 
 func TestGetTraceEvents_ProjectScopingReturns404(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectAID := testutil.CreateTestProject(t, ctx, q)
-	projectBID := testutil.CreateTestProject(t, ctx, q)
+	projectAID := testutil.CreateProject(t, s).ID
+	projectBID := testutil.CreateProject(t, s).ID
 
 	trace := createTimelineTrace(
-		ctx,
 		t,
-		q,
+		s,
 		projectBID,
 		"running",
 		time.Date(2026, 3, 7, 13, 0, 0, 0, time.UTC),
@@ -509,20 +485,17 @@ func TestGetTraceEvents_ProjectScopingReturns404(t *testing.T) {
 }
 
 func TestGetTrace_ReturnsTraceDetailFields(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	userID := "user@example.com"
 	environment := "production"
 	release := "v1.2.3"
 	start := time.Date(2026, 3, 7, 14, 0, 0, 0, time.UTC)
 	end := start.Add(90 * time.Second)
 
-	trace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID:   projectID,
 		TraceID:     "external-trace-123",
 		Name:        testutil.StrPtr("Debugger Detail Trace"),
@@ -533,8 +506,8 @@ func TestGetTrace_ReturnsTraceDetailFields(t *testing.T) {
 		Input:       []byte(`{"prompt":"hello"}`),
 		Output:      []byte(`["done",false]`),
 		Status:      "completed",
-		StartTime:   testutil.PgtypeTimestamptz(start),
-		EndTime:     testutil.PgtypeTimestamptz(end),
+		StartTime:   testutil.Ptr(start),
+		EndTime:     testutil.Ptr(end),
 	})
 
 	rec := invokeGetTrace(t, server, projectID, trace.ID)
@@ -556,19 +529,16 @@ func TestGetTrace_ReturnsTraceDetailFields(t *testing.T) {
 }
 
 func TestGetTrace_JSONIsFlat(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	trace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	projectID := testutil.CreateProject(t, s).ID
+	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   "flat-trace-123",
 		Name:      testutil.StrPtr("Flat Trace"),
 		Status:    "running",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 15, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 15, 0, 0, 0, time.UTC)),
 	})
 
 	rec := invokeGetTrace(t, server, projectID, trace.ID)
@@ -583,19 +553,16 @@ func TestGetTrace_JSONIsFlat(t *testing.T) {
 }
 
 func TestListSpansByTrace_ReturnsLLMContextAndTruncationFields(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	trace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	projectID := testutil.CreateProject(t, s).ID
+	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   "span-trace-123",
 		Name:      testutil.StrPtr("Span Trace"),
 		Status:    "running",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 16, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 16, 0, 0, 0, time.UTC)),
 	})
 
 	model := "gpt-4o"
@@ -606,7 +573,7 @@ func TestListSpansByTrace_ReturnsLLMContextAndTruncationFields(t *testing.T) {
 	outputSize := int64(1048576)
 	reason := "size_limit"
 
-	upsertSpanRecord(ctx, t, q, platform.UpsertSpanParams{
+	upsertSpanRecord(t, s, &store.UpsertSpanParams{
 		ProjectID:               projectID,
 		TraceID:                 trace.ID,
 		SpanID:                  "llm-span-1",
@@ -615,7 +582,7 @@ func TestListSpansByTrace_ReturnsLLMContextAndTruncationFields(t *testing.T) {
 		Status:                  "completed",
 		Level:                   "default",
 		StartTime:               time.Date(2026, 3, 7, 16, 0, 1, 0, time.UTC),
-		EndTime:                 testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 16, 0, 2, 0, time.UTC)),
+		EndTime:                 testutil.Ptr(time.Date(2026, 3, 7, 16, 0, 2, 0, time.UTC)),
 		Model:                   &model,
 		Provider:                &provider,
 		InputTruncated:          &inputTruncated,
@@ -624,7 +591,6 @@ func TestListSpansByTrace_ReturnsLLMContextAndTruncationFields(t *testing.T) {
 		OutputTruncated:         &outputTruncated,
 		OutputOriginalSizeBytes: &outputSize,
 		OutputTruncationReason:  &reason,
-		TotalCost:               testutil.PgtypeNumericFromFloat64(0),
 	})
 
 	rec := invokeListSpansByTrace(t, server, projectID, trace.ID)
@@ -654,21 +620,18 @@ func TestListSpansByTrace_ReturnsLLMContextAndTruncationFields(t *testing.T) {
 
 // Issue #317: the span list must not carry payloads; one span's payloads load on demand.
 func TestSpanPayloads_ListOmitsThemAndPayloadEndpointReturnsThem(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	otherProjectID := testutil.CreateTestProject(t, ctx, q)
-	trace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	projectID := testutil.CreateProject(t, s).ID
+	otherProjectID := testutil.CreateProject(t, s).ID
+	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   "payload-trace-317",
 		Status:    "running",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 16, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 16, 0, 0, 0, time.UTC)),
 	})
-	withPayload := upsertSpanRecord(ctx, t, q, platform.UpsertSpanParams{
+	withPayload := upsertSpanRecord(t, s, &store.UpsertSpanParams{
 		ProjectID: projectID,
 		TraceID:   trace.ID,
 		SpanID:    "with-payload",
@@ -680,9 +643,8 @@ func TestSpanPayloads_ListOmitsThemAndPayloadEndpointReturnsThem(t *testing.T) {
 		Input:     []byte(`{"prompt":"hello"}`),
 		Output:    []byte(`{"answer":"world"}`),
 		Metadata:  []byte(`{"source":"test"}`),
-		TotalCost: testutil.PgtypeNumericFromFloat64(0),
 	})
-	upsertSpanRecord(ctx, t, q, platform.UpsertSpanParams{
+	upsertSpanRecord(t, s, &store.UpsertSpanParams{
 		ProjectID: projectID,
 		TraceID:   trace.ID,
 		SpanID:    "no-payload",
@@ -691,7 +653,6 @@ func TestSpanPayloads_ListOmitsThemAndPayloadEndpointReturnsThem(t *testing.T) {
 		Status:    "completed",
 		Level:     "default",
 		StartTime: time.Date(2026, 3, 7, 16, 0, 2, 0, time.UTC),
-		TotalCost: testutil.PgtypeNumericFromFloat64(0),
 	})
 
 	listRec := invokeListSpansByTrace(t, server, projectID, trace.ID)
@@ -738,18 +699,15 @@ func TestSpanPayloads_ListOmitsThemAndPayloadEndpointReturnsThem(t *testing.T) {
 }
 
 func TestListTraces_OmitsDetailFields(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	userID := "user@example.com"
 	environment := "production"
 	release := "v1.2.3"
 
-	upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID:   projectID,
 		TraceID:     "summary-trace-123",
 		Name:        testutil.StrPtr("Summary Trace"),
@@ -760,7 +718,7 @@ func TestListTraces_OmitsDetailFields(t *testing.T) {
 		Input:       []byte(`{"prompt":"hello"}`),
 		Output:      []byte(`{"result":"ok"}`),
 		Status:      "completed",
-		StartTime:   testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 17, 0, 0, 0, time.UTC)),
+		StartTime:   testutil.Ptr(time.Date(2026, 3, 7, 17, 0, 0, 0, time.UTC)),
 	})
 
 	rec := invokeListTraces(t, server, projectID, ListTracesParams{})
@@ -778,34 +736,27 @@ func TestListTraces_OmitsDetailFields(t *testing.T) {
 }
 
 func TestListTracesAndGetTrace_IncludeSessionExternalID(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	session, err := q.CreateSession(ctx, platform.CreateSessionParams{
-		ProjectID:  projectID,
-		ExternalID: "conv-abc-123",
-	})
-	require.NoError(t, err)
+	projectID := testutil.CreateProject(t, s).ID
+	session := testutil.UpsertSession(t, s, projectID, "conv-abc-123", store.SessionContextParams{})
 
-	withSession := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	withSession := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
-		SessionID: testutil.PgtypeUUID(session.ID),
+		SessionID: &session.ID,
 		TraceID:   "trace-with-session",
 		Name:      testutil.StrPtr("Trace With Session"),
 		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 8, 9, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 8, 9, 0, 0, 0, time.UTC)),
 	})
 
-	withoutSession := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	withoutSession := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   "trace-without-session",
 		Name:      testutil.StrPtr("Trace Without Session"),
 		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 8, 10, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 8, 10, 0, 0, 0, time.UTC)),
 	})
 
 	listRec := invokeListTraces(t, server, projectID, ListTracesParams{})
@@ -828,33 +779,30 @@ func TestListTracesAndGetTrace_IncludeSessionExternalID(t *testing.T) {
 }
 
 func TestListTraces_SortDirectionAndDefaultOrdering(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	earliest := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	projectID := testutil.CreateProject(t, s).ID
+	earliest := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   "trace-earliest",
 		Name:      testutil.StrPtr("Earliest"),
 		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 8, 9, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 8, 9, 0, 0, 0, time.UTC)),
 	})
-	middle := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	middle := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   "trace-middle",
 		Name:      testutil.StrPtr("Middle"),
 		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 8, 10, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 8, 10, 0, 0, 0, time.UTC)),
 	})
-	latest := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	latest := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   "trace-latest",
 		Name:      testutil.StrPtr("Latest"),
 		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 8, 11, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 8, 11, 0, 0, 0, time.UTC)),
 	})
 
 	defaultRec := invokeListTraces(t, server, projectID, ListTracesParams{})
@@ -880,32 +828,29 @@ func TestListTraces_SortDirectionAndDefaultOrdering(t *testing.T) {
 }
 
 func TestListTraces_SearchOverridesSortParams(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 	base := time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC)
 
-	nameMatch := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	nameMatch := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   "trace-name-match",
 		Name:      testutil.StrPtr("checkout"),
 		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(base),
+		StartTime: testutil.Ptr(base),
 	})
 
-	spanOnlyMatch := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	spanOnlyMatch := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   "trace-span-only",
 		Name:      testutil.StrPtr("background work"),
 		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(base.Add(2 * time.Hour)),
+		StartTime: testutil.Ptr(base.Add(2 * time.Hour)),
 	})
 
-	upsertSpanRecord(ctx, t, q, platform.UpsertSpanParams{
+	upsertSpanRecord(t, s, &store.UpsertSpanParams{
 		ProjectID: projectID,
 		TraceID:   spanOnlyMatch.ID,
 		SpanID:    "span-checkout",
@@ -914,7 +859,6 @@ func TestListTraces_SearchOverridesSortParams(t *testing.T) {
 		Status:    "completed",
 		Level:     "default",
 		StartTime: base.Add(2 * time.Hour),
-		TotalCost: testutil.PgtypeNumericFromFloat64(0),
 	})
 
 	rec := invokeListTraces(t, server, projectID, ListTracesParams{
@@ -930,12 +874,10 @@ func TestListTraces_SearchOverridesSortParams(t *testing.T) {
 }
 
 func TestListTraces_InvalidEngineFiltersReturn400(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
 
-	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
+	projectID := testutil.CreateProject(t, s).ID
 	invalidRunStatus := ListTracesParamsEngineRunStatus("not-a-status")
 	invalidProjectionState := EngineProjectionState("not-a-state")
 
@@ -953,34 +895,34 @@ func TestListTraces_InvalidEngineFiltersReturn400(t *testing.T) {
 }
 
 func TestListTraces_FilterByContinuedAsNewRunStatus(t *testing.T) {
+	// Only the Postgres engine projector writes the engine columns (#459).
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
 	s := pg.New(pool)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
+	projectID := testutil.CreateProject(t, s).ID
 
-	continuedTrace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	continuedTrace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   "engine-trace-continued",
 		Name:      testutil.StrPtr("continued trace"),
 		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 18, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 18, 0, 0, 0, time.UTC)),
 	})
-	waitingTrace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	waitingTrace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   "engine-trace-waiting",
 		Name:      testutil.StrPtr("waiting trace"),
 		Status:    "running",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 19, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 19, 0, 0, 0, time.UTC)),
 	})
-	nonEngineTrace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	nonEngineTrace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   "non-engine-trace",
 		Name:      testutil.StrPtr("plain trace"),
 		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 20, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 20, 0, 0, 0, time.UTC)),
 	})
 
 	_, err := pool.Exec(ctx, `
@@ -1024,21 +966,18 @@ func TestListTraces_FilterByContinuedAsNewRunStatus(t *testing.T) {
 }
 
 func TestGetTrace_ProjectScopingReturns404(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectAID := testutil.CreateTestProject(t, ctx, q)
-	projectBID := testutil.CreateTestProject(t, ctx, q)
+	projectAID := testutil.CreateProject(t, s).ID
+	projectBID := testutil.CreateProject(t, s).ID
 
-	trace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectBID,
 		TraceID:   "scoped-trace-123",
 		Name:      testutil.StrPtr("Scoped Trace"),
 		Status:    "running",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 18, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 18, 0, 0, 0, time.UTC)),
 	})
 
 	rec := invokeGetTrace(t, server, projectAID, trace.ID)
@@ -1049,28 +988,25 @@ func TestGetTrace_ProjectScopingReturns404(t *testing.T) {
 }
 
 func TestListTraces_SelectedProjectReturnsOnlyThatProject(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	router := newProjectRouter(NewServer(s, nil), s)
-	q := s.Queries()
 
-	projectAID := testutil.CreateTestProject(t, ctx, q)
-	projectBID := testutil.CreateTestProject(t, ctx, q)
+	projectAID := testutil.CreateProject(t, s).ID
+	projectBID := testutil.CreateProject(t, s).ID
 
-	traceA := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	traceA := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectAID,
 		TraceID:   "selected-project-a-trace",
 		Name:      testutil.StrPtr("Selected Project A Trace"),
 		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 17, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 17, 0, 0, 0, time.UTC)),
 	})
-	_ = upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	_ = testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectBID,
 		TraceID:   "selected-project-b-trace",
 		Name:      testutil.StrPtr("Selected Project B Trace"),
 		Status:    "completed",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 18, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 18, 0, 0, 0, time.UTC)),
 	})
 
 	rec := httptest.NewRecorder()
@@ -1084,21 +1020,18 @@ func TestListTraces_SelectedProjectReturnsOnlyThatProject(t *testing.T) {
 }
 
 func TestGetTrace_ProjectIDQueryParamSelectsDetailProject(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	router := newProjectRouter(NewServer(s, nil), s)
-	q := s.Queries()
 
-	projectAID := testutil.CreateTestProject(t, ctx, q)
-	projectBID := testutil.CreateTestProject(t, ctx, q)
+	projectAID := testutil.CreateProject(t, s).ID
+	projectBID := testutil.CreateProject(t, s).ID
 
-	trace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectBID,
 		TraceID:   "selected-detail-trace-123",
 		Name:      testutil.StrPtr("Selected Detail Trace"),
 		Status:    "running",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 18, 30, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 18, 30, 0, 0, time.UTC)),
 	})
 
 	mismatchedRec := httptest.NewRecorder()
@@ -1116,21 +1049,18 @@ func TestGetTrace_ProjectIDQueryParamSelectsDetailProject(t *testing.T) {
 }
 
 func TestListSpansByTrace_ProjectScopingReturns404(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectAID := testutil.CreateTestProject(t, ctx, q)
-	projectBID := testutil.CreateTestProject(t, ctx, q)
+	projectAID := testutil.CreateProject(t, s).ID
+	projectBID := testutil.CreateProject(t, s).ID
 
-	trace := upsertTraceRecord(ctx, t, q, platform.UpsertTraceParams{
+	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectBID,
 		TraceID:   "scoped-span-trace-123",
 		Name:      testutil.StrPtr("Scoped Span Trace"),
 		Status:    "running",
-		StartTime: testutil.PgtypeTimestamptz(time.Date(2026, 3, 7, 19, 0, 0, 0, time.UTC)),
+		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 19, 0, 0, 0, time.UTC)),
 	})
 
 	rec := invokeListSpansByTrace(t, server, projectAID, trace.ID)
@@ -1210,47 +1140,28 @@ func apiTraceIDs(traces []Trace) []uuid.UUID {
 }
 
 func createTimelineTrace(
-	ctx context.Context,
 	t *testing.T,
-	q *platform.Queries,
+	s store.Store,
 	projectID uuid.UUID,
 	status string,
 	start time.Time,
 	end *time.Time,
-) platform.Trace {
+) store.Trace {
 	t.Helper()
 
-	trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
+	return testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   testutil.UniqueID("timeline-trace"),
 		Name:      testutil.StrPtr("Timeline Trace"),
 		Status:    status,
-		StartTime: testutil.PgtypeTimestamptz(start),
-		EndTime:   testutil.PgtypeTimestamptzPtr(end),
+		StartTime: &start,
+		EndTime:   end,
 	})
-	require.NoError(t, err)
-
-	return trace
-}
-
-func upsertTraceRecord(
-	ctx context.Context,
-	t *testing.T,
-	q *platform.Queries,
-	params platform.UpsertTraceParams,
-) platform.Trace {
-	t.Helper()
-
-	trace, err := q.UpsertTrace(ctx, params)
-	require.NoError(t, err)
-
-	return trace
 }
 
 func createTimelineSpan(
-	ctx context.Context,
 	t *testing.T,
-	q *platform.Queries,
+	s store.Store,
 	projectID uuid.UUID,
 	traceID uuid.UUID,
 	spanID string,
@@ -1258,10 +1169,10 @@ func createTimelineSpan(
 	status string,
 	start time.Time,
 	end *time.Time,
-) platform.Span {
+) {
 	t.Helper()
 
-	span, err := q.UpsertSpan(ctx, platform.UpsertSpanParams{
+	testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
 		ProjectID: projectID,
 		TraceID:   traceID,
 		SpanID:    spanID,
@@ -1270,32 +1181,29 @@ func createTimelineSpan(
 		Status:    status,
 		Level:     "default",
 		StartTime: start,
-		EndTime:   testutil.PgtypeTimestamptzPtr(end),
-		TotalCost: testutil.PgtypeNumericFromFloat64(0),
+		EndTime:   end,
 	})
-	require.NoError(t, err)
-
-	return span
 }
 
-func upsertSpanRecord(
-	ctx context.Context,
-	t *testing.T,
-	q *platform.Queries,
-	params platform.UpsertSpanParams,
-) platform.Span {
+// upsertSpanRecord writes one span record and returns the span as the store reads it.
+func upsertSpanRecord(t *testing.T, s store.Store, params *store.UpsertSpanParams) store.SpanSummary {
 	t.Helper()
 
-	span, err := q.UpsertSpan(ctx, params)
+	testutil.UpsertSpan(t, s, params)
+	spans, err := s.ListSpanSummariesByTrace(context.Background(), store.BoundScope(params.ProjectID), params.TraceID)
 	require.NoError(t, err)
-
-	return span
+	for i := range spans {
+		if spans[i].SpanID == params.SpanID {
+			return spans[i]
+		}
+	}
+	t.Fatalf("span %q not found after upsert", params.SpanID)
+	return store.SpanSummary{}
 }
 
 func insertTimelineEvent(
-	ctx context.Context,
 	t *testing.T,
-	q *platform.Queries,
+	s store.Store,
 	projectID uuid.UUID,
 	traceID uuid.UUID,
 	spanID string,
@@ -1315,20 +1223,17 @@ func insertTimelineEvent(
 		require.NoError(t, err)
 	}
 
-	eventID, err := q.InsertSpanEvent(ctx, platform.InsertSpanEventParams{
+	return testutil.InsertSpanEvent(t, s, &store.InsertSpanEventParams{
 		ProjectID: projectID,
 		TraceID:   traceID,
 		SpanID:    spanID,
 		EventType: eventType,
 		Level:     level,
-		EventTs:   testutil.PgtypeTimestamptz(eventTime),
+		EventTs:   &eventTime,
 		Sequence:  sequence,
-		Message:   testutil.StrPtr(message),
+		Message:   &message,
 		Payload:   payloadBytes,
 	})
-	require.NoError(t, err)
-
-	return eventID
 }
 
 func decodeJSONBody[T any](t *testing.T, rec *httptest.ResponseRecorder) T {

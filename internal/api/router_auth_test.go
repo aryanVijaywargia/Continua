@@ -22,13 +22,16 @@ import (
 )
 
 // newIngestRouter builds the production router. The OTLP and engine routes need no
-// setting to answer (#336).
-func newIngestRouter(t *testing.T, token string) (http.Handler, *pg.Store) {
+// setting to answer (#336). The engine control plane runs only on Postgres: on
+// SQLite the engine routes answer 404.
+func newIngestRouter(t *testing.T, token string) (http.Handler, store.Store) {
 	t.Helper()
 
-	platformStore := pg.New(testutil.TestDB(t))
+	platformStore := testutil.NewStore(t)
 	server := NewServer(platformStore, ingest.NewService(platformStore, ingest.NewProcessor(platformStore)))
-	server.engineControl = newEngineControlService(platformStore)
+	if pgStore, ok := platformStore.(*pg.Store); ok {
+		server.engineControl = newEngineControlService(pgStore)
+	}
 	server.authToken = token
 	return newProjectRouter(server, platformStore), platformStore
 }
@@ -50,27 +53,47 @@ func newIngestRequest(traceID string) *http.Request {
 	return req
 }
 
-// projectRowCounts counts the rows a project owns in each table ingest writes.
-func projectRowCounts(t *testing.T, s *pg.Store, projectID uuid.UUID) map[string]int {
+// projectRowCounts counts, through the store reads, the rows a project owns in each
+// table ingest writes, except ingest_batches, which no read returns. Every table
+// references projects, so a project delete that succeeds leaves none of its rows.
+func projectRowCounts(t *testing.T, s store.Store, projectID uuid.UUID) map[string]int {
 	t.Helper()
 
-	counts := make(map[string]int)
-	for _, table := range []string{"ingest_batches", "sessions", "traces", "spans", "span_events"} {
-		var count int
-		require.NoError(t, s.Pool().QueryRow(context.Background(),
-			"SELECT COUNT(*) FROM "+table+" WHERE project_id = $1", projectID).Scan(&count))
-		counts[table] = count
+	ctx := context.Background()
+	scope := store.BoundScope(projectID)
+	sessions, err := s.CountSessions(ctx, scope)
+	require.NoError(t, err)
+	traces, err := s.ListTraces(ctx, scope, 1000, 0, store.SortDirectionDesc)
+	require.NoError(t, err)
+	counts := map[string]int{"sessions": int(sessions), "traces": len(traces), "spans": 0, "span_events": 0}
+	for i := range traces {
+		spans, err := s.ListSpanSummariesByTrace(ctx, scope, traces[i].ID)
+		require.NoError(t, err)
+		events, err := s.ListSpanEventsByTrace(ctx, scope, traces[i].ID)
+		require.NoError(t, err)
+		counts["spans"] += len(spans)
+		counts["span_events"] += len(events)
 	}
 	return counts
 }
 
-// requireTrace returns the row id and the project of the trace with external id traceID.
-func requireTrace(t *testing.T, s *pg.Store, traceID string) (id, projectID uuid.UUID) {
+// findProject returns the project named name, if one exists.
+func findProject(t *testing.T, s store.Store, name string) (store.Project, bool) {
 	t.Helper()
 
-	require.NoError(t, s.Pool().QueryRow(context.Background(),
-		"SELECT id, project_id FROM traces WHERE trace_id = $1", traceID).Scan(&id, &projectID))
-	return id, projectID
+	const page = 500
+	for offset := int32(0); ; offset += page {
+		projects, err := s.ListProjects(context.Background(), page, offset)
+		require.NoError(t, err)
+		for i := range projects {
+			if projects[i].Name == name {
+				return projects[i], true
+			}
+		}
+		if len(projects) < page {
+			return store.Project{}, false
+		}
+	}
 }
 
 // With CONTINUA_AUTH_TOKEN set, every API route group needs the bearer token,
@@ -78,7 +101,11 @@ func requireTrace(t *testing.T, s *pg.Store, traceID string) (id, projectID uuid
 // console's page reads stay open (#282, #536).
 func TestNewRouter_TokenGuardsEveryRouteGroup(t *testing.T) {
 	const token = "router-auth-token"
-	router, _ := newIngestRouter(t, token)
+	router, platformStore := newIngestRouter(t, token)
+	engineRead, engineWrite := http.StatusOK, http.StatusBadRequest
+	if _, ok := platformStore.(*pg.Store); !ok {
+		engineRead, engineWrite = http.StatusNotFound, http.StatusNotFound
+	}
 
 	routes := []struct {
 		name       string
@@ -103,10 +130,10 @@ func TestNewRouter_TokenGuardsEveryRouteGroup(t *testing.T) {
 			req.Header.Set("Content-Type", OTLPTracesContentType)
 			return req
 		}},
-		{name: "engine read", want: http.StatusOK, newRequest: func() *http.Request {
+		{name: "engine read", want: engineRead, newRequest: func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/v1/engine/definitions", nil)
 		}},
-		{name: "engine write", want: http.StatusBadRequest, newRequest: func() *http.Request {
+		{name: "engine write", want: engineWrite, newRequest: func() *http.Request {
 			req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs", strings.NewReader(`{}`))
 			req.Header.Set("Content-Type", "application/json")
 			return req
@@ -215,8 +242,7 @@ func TestNewRouter_NoTokenUsesDefaultProject(t *testing.T) {
 			router.ServeHTTP(rec, req)
 
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			id, projectID := requireTrace(t, platformStore, traceID)
-			assert.Equal(t, defaultProject.ID, projectID)
+			id := testutil.TraceByExternalID(t, platformStore, defaultProject.ID, traceID).ID
 
 			readRec := httptest.NewRecorder()
 			router.ServeHTTP(readRec, httptest.NewRequest(http.MethodGet, "/api/traces/"+id.String(), nil))
@@ -229,10 +255,9 @@ func TestNewRouter_NoTokenUsesDefaultProject(t *testing.T) {
 // and every row the batch writes carries that project's id (#271).
 func TestNewRouter_ProjectHeaderWritesToNamedProject(t *testing.T) {
 	router, platformStore := newIngestRouter(t, "")
-	ctx := context.Background()
 	name := testutil.UniqueID("my-agent")
-	_, err := platformStore.Queries().GetProjectByName(ctx, name)
-	require.Error(t, err, "the project must not exist before the first request")
+	_, found := findProject(t, platformStore, name)
+	require.False(t, found, "the project must not exist before the first request")
 
 	traceID := "named-" + uuid.NewString()
 	req := newIngestRequest(traceID)
@@ -241,11 +266,10 @@ func TestNewRouter_ProjectHeaderWritesToNamedProject(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	project, err := platformStore.Queries().GetProjectByName(ctx, name)
-	require.NoError(t, err)
-	id, projectID := requireTrace(t, platformStore, traceID)
-	assert.Equal(t, project.ID, projectID)
-	assert.Equal(t, map[string]int{"ingest_batches": 1, "sessions": 1, "traces": 1, "spans": 1, "span_events": 1},
+	project, found := findProject(t, platformStore, name)
+	require.True(t, found)
+	id := testutil.TraceByExternalID(t, platformStore, project.ID, traceID).ID
+	assert.Equal(t, map[string]int{"sessions": 1, "traces": 1, "spans": 1, "span_events": 1},
 		projectRowCounts(t, platformStore, project.ID))
 
 	t.Run("reads see only the named project", func(t *testing.T) {
@@ -271,18 +295,18 @@ func TestDeleteProject_RemovesItsData(t *testing.T) {
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	project, err := platformStore.Queries().GetProjectByName(ctx, name)
-	require.NoError(t, err)
-	require.Equal(t, map[string]int{"ingest_batches": 1, "sessions": 1, "traces": 1, "spans": 1, "span_events": 1},
+	project, found := findProject(t, platformStore, name)
+	require.True(t, found)
+	require.Equal(t, map[string]int{"sessions": 1, "traces": 1, "spans": 1, "span_events": 1},
 		projectRowCounts(t, platformStore, project.ID))
 
 	deleteRec := httptest.NewRecorder()
 	router.ServeHTTP(deleteRec, httptest.NewRequest(http.MethodDelete, "/api/projects/"+project.ID.String(), nil))
 
 	require.Equal(t, http.StatusNoContent, deleteRec.Code, deleteRec.Body.String())
-	_, err = platformStore.GetProject(ctx, project.ID)
+	_, err := platformStore.GetProject(ctx, project.ID)
 	require.ErrorIs(t, err, store.ErrNotFound)
-	assert.Equal(t, map[string]int{"ingest_batches": 0, "sessions": 0, "traces": 0, "spans": 0, "span_events": 0},
+	assert.Equal(t, map[string]int{"sessions": 0, "traces": 0, "spans": 0, "span_events": 0},
 		projectRowCounts(t, platformStore, project.ID))
 }
 

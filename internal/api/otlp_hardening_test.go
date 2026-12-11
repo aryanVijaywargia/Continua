@@ -27,9 +27,9 @@ import (
 
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 
-	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/otlp"
+	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -138,7 +138,7 @@ func newRawTraceID() []byte {
 // net/http does not decompress request bodies. Without explicit support every
 // span from a default-configured Collector is dropped with a non-retryable 400.
 func TestOTLPTraces_GzipEncodedExportIsIngested(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 
 	traceID := newRawTraceID()
 	export := rawExport(traceID, []*commonpb.KeyValue{stringKV("service.name", "gzip-agent")},
@@ -150,8 +150,8 @@ func TestOTLPTraces_GzipEncodedExportIsIngested(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	trace := requireTraceByExternalID(t, q, projectID, hex.EncodeToString(traceID))
-	session := requireSessionForTrace(t, q, trace)
+	trace := requireTraceByExternalID(t, s, projectID, hex.EncodeToString(traceID))
+	session := requireSessionForTrace(t, s, trace)
 	require.NotNil(t, session.UserID)
 	assert.Equal(t, "gzip-user", *session.UserID)
 }
@@ -159,7 +159,7 @@ func TestOTLPTraces_GzipEncodedExportIsIngested(t *testing.T) {
 // Decompression introduces a gzip-bomb vector, so the decompressed stream must be
 // bounded by the same 5MB limit as the raw body rather than allocated in full.
 func TestOTLPTraces_GzipBombIsRejectedWithoutAllocating(t *testing.T) {
-	server, _, _, projectID := newOTLPServer(t)
+	server, _, projectID := newOTLPServer(t)
 
 	bomb := gzipBytes(t, bytes.Repeat([]byte{0}, MaxBodySize*4))
 	require.Less(t, len(bomb), 64*1024, "the compressed bomb is small; only the decompressed stream is huge")
@@ -170,7 +170,7 @@ func TestOTLPTraces_GzipBombIsRejectedWithoutAllocating(t *testing.T) {
 }
 
 func TestOTLPTraces_UnknownContentEncodingIsRejected(t *testing.T) {
-	server, _, _, projectID := newOTLPServer(t)
+	server, _, projectID := newOTLPServer(t)
 
 	export := rawExport(newRawTraceID(), nil, nil, 1, "root")
 	rec := postOTLP(t, server, projectID, marshalExport(t, export),
@@ -182,7 +182,7 @@ func TestOTLPTraces_UnknownContentEncodingIsRejected(t *testing.T) {
 
 // An absent or identity Content-Encoding keeps working exactly as before.
 func TestOTLPTraces_IdentityContentEncodingStillWorks(t *testing.T) {
-	server, _, _, projectID := newOTLPServer(t)
+	server, _, projectID := newOTLPServer(t)
 
 	export := rawExport(newRawTraceID(), nil, nil, 1, "root")
 	rec := postOTLP(t, server, projectID, marshalExport(t, export),
@@ -199,7 +199,7 @@ func TestOTLPTraces_IdentityContentEncodingStillWorks(t *testing.T) {
 // single large resource attribute multiplies into gigabytes of jsonb written in
 // one transaction. The copied block must be bounded.
 func TestOTLPTraces_LargeResourceAttributesDoNotFanOutIntoEverySpan(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 
 	traceID := newRawTraceID()
 	huge := strings.Repeat("x", 512*1024)
@@ -210,8 +210,8 @@ func TestOTLPTraces_LargeResourceAttributesDoNotFanOutIntoEverySpan(t *testing.T
 	rec := postOTLP(t, server, projectID, marshalExport(t, export), nil)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	trace := requireTraceByExternalID(t, q, projectID, hex.EncodeToString(traceID))
-	spans := spansByExternalID(t, q, trace)
+	trace := requireTraceByExternalID(t, s, projectID, hex.EncodeToString(traceID))
+	spans := spansByExternalID(t, s, trace)
 	require.Len(t, spans, 20)
 
 	total := 0
@@ -230,7 +230,7 @@ func TestOTLPTraces_LargeResourceAttributesDoNotFanOutIntoEverySpan(t *testing.T
 // json.Marshal rejects NaN/±Inf. The processor discarded that error and wrote an
 // explicit SQL NULL, so one NaN attribute destroyed the whole span's metadata.
 func TestOTLPTraces_NonFiniteDoubleAttributeKeepsMetadata(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 
 	traceID := newRawTraceID()
 	export := rawExport(traceID,
@@ -245,8 +245,8 @@ func TestOTLPTraces_NonFiniteDoubleAttributeKeepsMetadata(t *testing.T) {
 	rec := postOTLP(t, server, projectID, marshalExport(t, export), nil)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	trace := requireTraceByExternalID(t, q, projectID, hex.EncodeToString(traceID))
-	spans := spansByExternalID(t, q, trace)
+	trace := requireTraceByExternalID(t, s, projectID, hex.EncodeToString(traceID))
+	spans := spansByExternalID(t, s, trace)
 	require.Len(t, spans, 1)
 
 	for _, span := range spans {
@@ -264,7 +264,7 @@ func TestOTLPTraces_NonFiniteDoubleAttributeKeepsMetadata(t *testing.T) {
 // A NUL byte reaches Postgres as `cannot be converted to text`, which is not an
 // ingest.ValidationError, so the handler answered 500 and rolled the batch back.
 func TestOTLPTraces_NULByteReturnsClientError(t *testing.T) {
-	server, _, _, projectID := newOTLPServer(t)
+	server, _, projectID := newOTLPServer(t)
 
 	cases := map[string]*coltracepb.ExportTraceServiceRequest{
 		"attribute_value": rawExport(newRawTraceID(), nil,
@@ -296,7 +296,7 @@ func TestOTLPTraces_NULByteReturnsClientError(t *testing.T) {
 // sessions.user_id is covered by a btree index, so a multi-kilobyte user.id fails
 // with `index row size ... exceeds btree version 4 maximum` and loses the batch.
 func TestOTLPTraces_OversizedIdentityAttributesReturnClientError(t *testing.T) {
-	server, _, _, projectID := newOTLPServer(t)
+	server, _, projectID := newOTLPServer(t)
 
 	oversized := strings.Repeat("u", 6*1024)
 	cases := map[string]*commonpb.KeyValue{
@@ -327,7 +327,7 @@ func TestOTLPTraces_OversizedIdentityAttributesReturnClientError(t *testing.T) {
 // OTLP packs ~50 bytes per span, so the 5MB body ceiling admits an order of
 // magnitude more sequential UpsertSpan round-trips than it was calibrated for.
 func TestOTLPTraces_ExcessiveSpanCountIsRejected(t *testing.T) {
-	server, _, _, projectID := newOTLPServer(t)
+	server, _, projectID := newOTLPServer(t)
 
 	export := rawExport(newRawTraceID(), nil, nil, otlp.MaxSpansPerExport+1, "s")
 	rec := postOTLP(t, server, projectID, marshalExport(t, export), nil)
@@ -345,7 +345,7 @@ func TestOTLPTraces_ExcessiveSpanCountIsRejected(t *testing.T) {
 // UpsertTrace conflict clause only protected failed/error, so a straggler export
 // flipped an already-completed native trace back to running, permanently.
 func TestOTLPTraces_DoesNotDowngradeCompletedTraceStatus(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 
 	traceID := newRawTraceID()
 	traceIDHex := hex.EncodeToString(traceID)
@@ -355,20 +355,20 @@ func TestOTLPTraces_DoesNotDowngradeCompletedTraceStatus(t *testing.T) {
 		traceIDHex, time.Now().UTC().Format(time.RFC3339Nano))
 	rec := invokeIngest(t, server, projectID, nativeBody)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
-	require.Equal(t, "completed", requireTraceByExternalID(t, q, projectID, traceIDHex).Status)
+	require.Equal(t, "completed", requireTraceByExternalID(t, s, projectID, traceIDHex).Status)
 
 	export := rawExport(traceID, nil, nil, 1, "straggler")
 	otlpRec := postOTLP(t, server, projectID, marshalExport(t, export), nil)
 	require.Equal(t, http.StatusOK, otlpRec.Code, "body: %s", otlpRec.Body.String())
 
-	assert.Equal(t, "completed", requireTraceByExternalID(t, q, projectID, traceIDHex).Status,
+	assert.Equal(t, "completed", requireTraceByExternalID(t, s, projectID, traceIDHex).Status,
 		"an OTLP export must never downgrade an already-terminal trace status")
 }
 
 // A native start record that lands after the end record carries an explicit
 // status:running. It must not reopen the settled trace either (#371).
 func TestNativeIngest_LateRunningStatusDoesNotReopenACompletedTrace(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 
 	traceIDHex := newTraceIDHex()
 
@@ -377,13 +377,13 @@ func TestNativeIngest_LateRunningStatusDoesNotReopenACompletedTrace(t *testing.T
 		traceIDHex, time.Now().UTC().Format(time.RFC3339Nano))
 	rec := invokeIngest(t, server, projectID, complete)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
-	require.Equal(t, "completed", requireTraceByExternalID(t, q, projectID, traceIDHex).Status)
+	require.Equal(t, "completed", requireTraceByExternalID(t, s, projectID, traceIDHex).Status)
 
 	reopen := fmt.Sprintf(`{"batch_key":"native-status-reopen-2","traces":[{"trace_id":%q,"status":"running"}]}`, traceIDHex)
 	rec = invokeIngest(t, server, projectID, reopen)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	assert.Equal(t, "completed", requireTraceByExternalID(t, q, projectID, traceIDHex).Status,
+	assert.Equal(t, "completed", requireTraceByExternalID(t, s, projectID, traceIDHex).Status,
 		"a late native status:running must not reopen a settled trace")
 }
 
@@ -396,7 +396,7 @@ func TestNativeIngest_LateRunningStatusDoesNotReopenACompletedTrace(t *testing.T
 // JSON mapping uses for bytes, so the fixture is written by hand rather than with
 // protojson.Marshal.
 func TestOTLPTraces_JSONEncodedExportIsIngested(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 
 	traceID := hex.EncodeToString(newRawTraceID())
 	start := time.Now().UTC().Add(-time.Second).UnixNano()
@@ -411,7 +411,7 @@ func TestOTLPTraces_JSONEncodedExportIsIngested(t *testing.T) {
 	rec := postOTLP(t, server, projectID, []byte(body), map[string]string{"Content-Type": "application/json"})
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", errorMessageOf(t, rec))
 
-	spans := spansByExternalID(t, q, requireTraceByExternalID(t, q, projectID, traceID))
+	spans := spansByExternalID(t, s, requireTraceByExternalID(t, s, projectID, traceID))
 	require.Contains(t, spans, "0123456789abcdef")
 	require.Contains(t, spans, "0a0b0c0d0e0f1011")
 	child := spans["0a0b0c0d0e0f1011"]
@@ -420,7 +420,7 @@ func TestOTLPTraces_JSONEncodedExportIsIngested(t *testing.T) {
 }
 
 func TestOTLPTraces_UnsupportedContentTypeIsRejected(t *testing.T) {
-	server, _, _, projectID := newOTLPServer(t)
+	server, _, projectID := newOTLPServer(t)
 
 	export := rawExport(newRawTraceID(), nil, nil, 1, "root")
 	rec := postOTLP(t, server, projectID, marshalExport(t, export),
@@ -438,7 +438,7 @@ func TestOTLPTraces_UnsupportedContentTypeIsRejected(t *testing.T) {
 // The Collector parses the body as one and discards the details when it cannot,
 // which is what makes an encoding mismatch undiagnosable in the field.
 func TestOTLPTraces_ErrorResponsesAreProtobufStatus(t *testing.T) {
-	server, _, _, projectID := newOTLPServer(t)
+	server, _, projectID := newOTLPServer(t)
 
 	rec := postOTLP(t, server, projectID, []byte("this is definitely not an OTLP protobuf export"), nil)
 	require.GreaterOrEqual(t, rec.Code, http.StatusBadRequest)
@@ -455,7 +455,7 @@ func TestOTLPTraces_ErrorResponsesAreProtobufStatus(t *testing.T) {
 // The OTLP/HTTP spec requires the response to use the request's Content-Type, on
 // success and on failure, so an OTLP/JSON exporter can decode the Status it gets.
 func TestOTLPTraces_ResponsesUseTheRequestEncoding(t *testing.T) {
-	server, _, _, projectID := newOTLPServer(t)
+	server, _, projectID := newOTLPServer(t)
 
 	start := time.Now().UTC().Add(-time.Second).UnixNano()
 	jsonExport := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":%q,
@@ -496,7 +496,7 @@ func TestOTLPTraces_ResponsesUseTheRequestEncoding(t *testing.T) {
 // keeps losing lock conflicts with other writers, it must get 503 with google.rpc.Status
 // UNAVAILABLE in its own encoding, so it retries instead of dropping the spans.
 func TestOTLPTraces_ConflictRetryExhaustionReturnsUnavailable(t *testing.T) {
-	server, s, _, projectID := newOTLPServer(t)
+	server, s, projectID := newPostgresIngestServer(t)
 	testutil.ForceInsertSQLState(t, s.Pool(), "ingest_batches", projectID, "40P01")
 
 	jsonExport := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":%q,
@@ -605,17 +605,12 @@ func TestOTLPTraces_PathIsDeclaredInTheOpenAPIContract(t *testing.T) {
 // name/user_id use COALESCE(NULLIF(...)), but the metadata merge had no empty
 // check, so a stored empty user_name permanently blocked a real one.
 func TestOTLPTraces_StoredEmptyUserNameIsFilledByALaterExport(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 
 	externalID := "empty-username-session"
-	seeded, err := json.Marshal(map[string]string{sessionMetaUserNameKey: "", "tenant": "acme"})
-	require.NoError(t, err)
-	_, err = q.UpsertSessionContext(context.Background(), platform.UpsertSessionContextParams{
-		ProjectID:  projectID,
-		ExternalID: externalID,
-		Metadata:   seeded,
+	testutil.UpsertSession(t, s, projectID, externalID, store.SessionContextParams{
+		Metadata: map[string]any{sessionMetaUserNameKey: "", "tenant": "acme"},
 	})
-	require.NoError(t, err)
 
 	traceID := newRawTraceID()
 	export := rawExport(traceID, nil, []*commonpb.KeyValue{
@@ -626,8 +621,8 @@ func TestOTLPTraces_StoredEmptyUserNameIsFilledByALaterExport(t *testing.T) {
 	rec := postOTLP(t, server, projectID, marshalExport(t, export), nil)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	trace := requireTraceByExternalID(t, q, projectID, hex.EncodeToString(traceID))
-	session := requireSessionForTrace(t, q, trace)
+	trace := requireTraceByExternalID(t, s, projectID, hex.EncodeToString(traceID))
+	session := requireSessionForTrace(t, s, trace)
 	metadata := jsonObject(t, session.Metadata)
 	assert.Equal(t, "Aryan", metadata[sessionMetaUserNameKey],
 		"a stored empty user name must not block a real one")
@@ -639,15 +634,12 @@ func TestOTLPTraces_StoredEmptyUserNameIsFilledByALaterExport(t *testing.T) {
 // equality check against ” is never true and the null survives the merge -- blocking
 // a real name exactly like the empty string did.
 func TestOTLPTraces_StoredNullUserNameIsFilledByALaterExport(t *testing.T) {
-	server, _, q, projectID := newOTLPServer(t)
+	server, s, projectID := newOTLPServer(t)
 
 	externalID := "null-username-session"
-	_, err := q.UpsertSessionContext(context.Background(), platform.UpsertSessionContextParams{
-		ProjectID:  projectID,
-		ExternalID: externalID,
-		Metadata:   []byte(`{"user_name": null, "tenant": "acme"}`),
+	testutil.UpsertSession(t, s, projectID, externalID, store.SessionContextParams{
+		Metadata: map[string]any{sessionMetaUserNameKey: nil, "tenant": "acme"},
 	})
-	require.NoError(t, err)
 
 	traceID := newRawTraceID()
 	export := rawExport(traceID, nil, []*commonpb.KeyValue{
@@ -658,8 +650,8 @@ func TestOTLPTraces_StoredNullUserNameIsFilledByALaterExport(t *testing.T) {
 	rec := postOTLP(t, server, projectID, marshalExport(t, export), nil)
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
-	trace := requireTraceByExternalID(t, q, projectID, hex.EncodeToString(traceID))
-	session := requireSessionForTrace(t, q, trace)
+	trace := requireTraceByExternalID(t, s, projectID, hex.EncodeToString(traceID))
+	session := requireSessionForTrace(t, s, trace)
 	metadata := jsonObject(t, session.Metadata)
 	assert.Equal(t, "Aryan", metadata[sessionMetaUserNameKey],
 		"a stored JSON null user name must not block a real one")

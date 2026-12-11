@@ -171,14 +171,6 @@ func PgtypeTimestamptz(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: true}
 }
 
-// PgtypeTimestamptzPtr converts a *time.Time to pgtype.Timestamptz.
-func PgtypeTimestamptzPtr(t *time.Time) pgtype.Timestamptz {
-	if t == nil {
-		return pgtype.Timestamptz{Valid: false}
-	}
-	return pgtype.Timestamptz{Time: *t, Valid: true}
-}
-
 // PgtypeNumericFromFloat64 converts a float64 to pgtype.Numeric.
 func PgtypeNumericFromFloat64(f float64) pgtype.Numeric {
 	var n pgtype.Numeric

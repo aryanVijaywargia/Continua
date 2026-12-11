@@ -28,7 +28,7 @@ GO_BUILD_CACHE ?= /tmp/continua-go-build
 GOLANGCI_LINT_CACHE ?= $(CURDIR)/.cache/golangci-lint
 LINT_ENV := GOCACHE=$(GO_BUILD_CACHE) GOLANGCI_LINT_CACHE=$(GOLANGCI_LINT_CACHE)
 
-.PHONY: all setup generate build build-engine test test-go test-js lint lint-go lint-js \
+.PHONY: all setup generate build build-engine test test-go test-go-postgres test-js lint lint-go lint-js \
         dev-server dev-web clean help migrate migrate-down e2e \
         docs docs-dev docs-check measure
 
@@ -111,10 +111,17 @@ build-web: ## Build web UI
 
 test: test-go test-js ## Run all tests
 
-test-go: ## Run Go tests
+test-go: ## Run Go tests (the store, ingest and API suites on SQLite; tests that need Postgres skip)
 	@echo "==> Running Go tests..."
 	go test -v -race ./...
 	cd engine && go test -v -race ./...
+
+# The local database that test-go-postgres uses. The tests apply the migrations.
+TEST_DATABASE_URL ?= postgres://continua:continua@localhost:5432/continua_test?sslmode=disable
+
+test-go-postgres: ## Run the Go tests on Postgres at TEST_DATABASE_URL, the tests that need it included
+	@echo "==> Running Go tests on Postgres..."
+	CONTINUA_TEST_STORE=postgres TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v -race ./...
 
 test-js: ## Run JavaScript/TypeScript tests
 	@echo "==> Running JS tests..."

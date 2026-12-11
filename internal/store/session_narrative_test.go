@@ -60,6 +60,32 @@ func TestBuildSessionNarrative_SummaryAggregatesAcrossMultipleTraces(t *testing.
 	assert.True(t, narrative.Summary.LastActivityAt.Equal(base.Add(7*time.Minute)))
 }
 
+// The time the store received a trace counts as activity (GREATEST(server_received_at,
+// end_time)): a running trace whose producer times are all in the past was last active
+// when it was written.
+func TestBuildSessionNarrative_ReceiveTimeCountsAsActivity(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	projectID := testutil.CreateProject(t, s).ID
+	session := testutil.UpsertSession(t, s, projectID, "session-received", store.SessionContextParams{})
+	startedAt := time.Date(2020, 3, 20, 9, 0, 0, 0, time.UTC)
+
+	// Postgres stamps the write with its own clock, so allow it a second of skew.
+	const skew = time.Second
+	before := time.Now().Add(-skew)
+	createNarrativeTrace(t, s, projectID, session.ID, "trace-received", "Received", "running", startedAt, nil, nil)
+	after := time.Now().Add(skew)
+
+	narrative, err := store.BuildSessionNarrative(ctx, s, projectID, session.ID, 100)
+	require.NoError(t, err)
+	require.NotNil(t, narrative.Summary.LastActivityAt)
+	lastActivity := *narrative.Summary.LastActivityAt
+	assert.False(t, lastActivity.Before(before), "last activity %s is before the write at %s", lastActivity, before)
+	assert.False(t, lastActivity.After(after), "last activity %s is after the write ended at %s", lastActivity, after)
+	require.Len(t, narrative.Traces, 1)
+	assert.True(t, narrative.Traces[0].LatestActivityAt.Equal(lastActivity))
+}
+
 func TestBuildSessionNarrative_SummaryCostCanPassOneMillionDollars(t *testing.T) {
 	s := testutil.NewStore(t)
 	ctx := context.Background()

@@ -429,7 +429,7 @@ func TestStartEngineRun_RejectsMissingRequiredFields(t *testing.T) {
 
 func TestStartEngineRun_ProjectScopedDedupeDoesNotLeakAcrossProjects(t *testing.T) {
 	ctx, platformStore, engineQueries, server, projectAID := setupEngineHandlerTest(t)
-	projectBID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
+	projectBID := testutil.CreateProject(t, platformStore).ID
 	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
 
 	req := EngineStartRunRequest{
@@ -534,7 +534,7 @@ func TestEngineHandlers_ReadSignalCancelAndTraceSurfaces(t *testing.T) {
 	require.Equal(t, http.StatusConflict, resultRec.Code)
 	assert.Equal(t, "run_not_terminal", decodeJSONBody[Error](t, resultRec).Code)
 
-	otherProjectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
+	otherProjectID := testutil.CreateProject(t, platformStore).ID
 	notFoundRec := invokeGetEngineRun(t, server, otherProjectID, runID)
 	require.Equal(t, http.StatusNotFound, notFoundRec.Code)
 	notFoundSignalRec := invokeSignalEngineRun(t, server, otherProjectID, runID, EngineSignalRunRequest{SignalName: "approval"})
@@ -690,12 +690,12 @@ func TestEngineHandlers_ExposeContinuationChainAcrossReadSurfaces(t *testing.T) 
 	`, oldTrace.ID, now)
 	require.NoError(t, err)
 
-	nextTrace := upsertTraceRecord(ctx, t, platformStore.Queries(), platformdb.UpsertTraceParams{
+	nextTrace := testutil.UpsertTrace(t, platformStore, &store.UpsertTraceParams{
 		ProjectID: projectID,
 		TraceID:   "engine:" + nextRun.ID.String(),
 		Name:      testutil.StrPtr("Checkout Workflow"),
 		Status:    "running",
-		StartTime: testutil.PgtypeTimestamptz(now),
+		StartTime: &now,
 	})
 
 	_, err = platformStore.Pool().Exec(ctx, `
@@ -908,7 +908,7 @@ func TestTerminateEngineRun_ReturnsTerminatedSummaryAndIsIdempotent(t *testing.T
 	require.NoError(t, err)
 	assert.Len(t, historyAfterReplay, len(historyRows))
 
-	otherProjectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
+	otherProjectID := testutil.CreateProject(t, platformStore).ID
 	notFoundRec := invokeTerminateEngineRun(t, server, otherProjectID, runID)
 	require.Equal(t, http.StatusNotFound, notFoundRec.Code)
 	assert.Equal(t, "not_found", decodeJSONBody[Error](t, notFoundRec).Code)
@@ -1436,7 +1436,7 @@ func TestSuspendEngineRun_WaitingAndErrorCases(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, missingRec.Code)
 	assert.Equal(t, "not_found", decodeJSONBody[Error](t, missingRec).Code)
 
-	otherProjectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
+	otherProjectID := testutil.CreateProject(t, platformStore).ID
 	crossProjectRec := invokeSuspendEngineRun(t, server, otherProjectID, waitingStart.RunId)
 	require.Equal(t, http.StatusNotFound, crossProjectRec.Code)
 	assert.Equal(t, "not_found", decodeJSONBody[Error](t, crossProjectRec).Code)
@@ -1471,7 +1471,7 @@ func TestResumeEngineRun_TerminalAndCrossProjectErrors(t *testing.T) {
 	require.Equal(t, http.StatusConflict, terminalRec.Code)
 	assert.Equal(t, "run_terminal", decodeJSONBody[Error](t, terminalRec).Code)
 
-	otherProjectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
+	otherProjectID := testutil.CreateProject(t, platformStore).ID
 	crossProjectRec := invokeResumeEngineRun(t, server, otherProjectID, start.RunId)
 	require.Equal(t, http.StatusNotFound, crossProjectRec.Code)
 	assert.Equal(t, "not_found", decodeJSONBody[Error](t, crossProjectRec).Code)
@@ -1983,7 +1983,7 @@ func TestPurgeEngineRun_ProjectionOnlyThenFullPreservesShell(t *testing.T) {
 		Status:       "completed",
 		Level:        "default",
 		StartTime:    now.Add(-time.Minute),
-		EndTime:      testutil.PgtypeTimestamptz(now),
+		EndTime:      pgtype.Timestamptz{Time: now, Valid: true},
 		Depth:        testutil.Int32Ptr(1),
 	})
 	require.NoError(t, err)
@@ -1993,7 +1993,7 @@ func TestPurgeEngineRun_ProjectionOnlyThenFullPreservesShell(t *testing.T) {
 		SpanID:    "engine:root:" + start.RunId.String(),
 		EventType: "custom",
 		Level:     "info",
-		EventTs:   testutil.PgtypeTimestamptz(now),
+		EventTs:   pgtype.Timestamptz{Time: now, Valid: true},
 		Message:   testutil.StrPtr("projected detail"),
 		Payload:   []byte(`{"detail":true}`),
 	})
@@ -2288,7 +2288,7 @@ func TestPurgeEngineRun_ReturnsNotFoundForMissingRunAndCrossProject(t *testing.T
 	require.NoError(t, err)
 	markEngineRunCompleted(t, ctx, platformStore, start.RunId, trace.ID)
 
-	otherProjectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
+	otherProjectID := testutil.CreateProject(t, platformStore).ID
 	crossProject := invokePurgeEngineRun(t, server, otherProjectID, start.RunId, ProjectionOnly)
 	require.Equal(t, http.StatusNotFound, crossProject.Code)
 	assert.Equal(t, "not_found", decodeJSONBody[Error](t, crossProject).Code)
@@ -2411,7 +2411,7 @@ func TestRepairEngineRun_ReturnsNotFoundForMissingRunAndCrossProject(t *testing.
 		RequestKey:        "req-repair-scope",
 	}))
 
-	otherProjectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
+	otherProjectID := testutil.CreateProject(t, platformStore).ID
 	crossProject := invokeRepairEngineRun(t, server, otherProjectID, start.RunId)
 	require.Equal(t, http.StatusNotFound, crossProject.Code)
 	assert.Equal(t, "not_found", decodeJSONBody[Error](t, crossProject).Code)
@@ -2896,7 +2896,7 @@ func TestGetEngineRunPendingWork_ReturnsTypedOpenWorkAndExcludesCancelRows(t *te
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, openInbox)
 
-	otherProjectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
+	otherProjectID := testutil.CreateProject(t, platformStore).ID
 	notFound := invokeGetEngineRunPendingWork(t, server, otherProjectID, runID)
 	require.Equal(t, http.StatusNotFound, notFound.Code)
 	assert.Equal(t, "not_found", decodeJSONBody[Error](t, notFound).Code)
@@ -3292,7 +3292,7 @@ func setupEngineHandlerTest(t *testing.T) (context.Context, *pg.Store, *enginedb
 	server.engineControl = newEngineControlService(platformStore)
 	server.engineSharedControl = enginecontrol.NewService(platformStore)
 
-	projectID := testutil.CreateTestProject(t, ctx, platformStore.Queries())
+	projectID := testutil.CreateProject(t, platformStore).ID
 	return ctx, platformStore, enginedb.New(pool), server, projectID
 }
 

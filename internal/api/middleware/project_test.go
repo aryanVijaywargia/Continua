@@ -14,13 +14,12 @@ import (
 
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 func TestLocalProjectResolver(t *testing.T) {
 	ctx := context.Background()
-	s := pg.New(testutil.TestDB(t))
+	s := testutil.NewStore(t)
 	resolver := middleware.NewLocalProjectResolver(s)
 	defaultProject, err := s.GetOrCreateProjectByName(ctx, middleware.DefaultProjectName)
 	require.NoError(t, err)

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -19,7 +18,6 @@ import (
 	publichistory "github.com/continua-ai/continua/engine/pkg/history"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -60,8 +58,7 @@ func TestGetSessionCompare_MissingRequiredQueryParamReturns400(t *testing.T) {
 }
 
 func TestGetSessionCompare_MissingSessionReturns404(t *testing.T) {
-	pool := testutil.TestDB(t)
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
 
 	rec := invokeGetSessionCompare(t, server, uuid.New(), uuid.New(), uuid.New(), uuid.New())
@@ -73,17 +70,14 @@ func TestGetSessionCompare_MissingSessionReturns404(t *testing.T) {
 }
 
 func TestGetSessionCompare_ProjectScopingReturns404(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectAID := testutil.CreateTestProject(t, ctx, q)
-	projectBID := testutil.CreateTestProject(t, ctx, q)
-	session := createSessionRecord(t, ctx, s, projectBID, "compare-scoped", "Scoped", "user-42", time.Date(2026, 3, 25, 10, 0, 0, 0, time.UTC))
-	baseline := createCompareTraceRecord(ctx, t, pool, q, projectBID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 10, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 10, 1, 0, 0, time.UTC)))
-	candidate := createCompareTraceRecord(ctx, t, pool, q, projectBID, session.ID, "trace-c", "Candidate", "completed", time.Date(2026, 3, 25, 10, 2, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 10, 3, 0, 0, time.UTC)))
+	projectAID := testutil.CreateProject(t, s).ID
+	projectBID := testutil.CreateProject(t, s).ID
+	session := createSessionRecord(t, s, projectBID, "compare-scoped", "Scoped", "user-42")
+	baseline := createCompareTraceRecord(t, s, projectBID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 10, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 10, 1, 0, 0, time.UTC)))
+	candidate := createCompareTraceRecord(t, s, projectBID, session.ID, "trace-c", "Candidate", "completed", time.Date(2026, 3, 25, 10, 2, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 10, 3, 0, 0, time.UTC)))
 
 	rec := invokeGetSessionCompare(t, server, projectAID, session.ID, baseline.ID, candidate.ID)
 	require.Equal(t, http.StatusNotFound, rec.Code)
@@ -93,17 +87,14 @@ func TestGetSessionCompare_ProjectScopingReturns404(t *testing.T) {
 }
 
 func TestGetSessionCompare_TraceNotInSessionReturns404(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	session := createSessionRecord(t, ctx, s, projectID, "compare-main", "Main", "user-42", time.Date(2026, 3, 25, 11, 0, 0, 0, time.UTC))
-	otherSession := createSessionRecord(t, ctx, s, projectID, "compare-other", "Other", "user-42", time.Date(2026, 3, 25, 11, 5, 0, 0, time.UTC))
-	baseline := createCompareTraceRecord(ctx, t, pool, q, projectID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 11, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 11, 1, 0, 0, time.UTC)))
-	candidate := createCompareTraceRecord(ctx, t, pool, q, projectID, otherSession.ID, "trace-c", "Candidate", "completed", time.Date(2026, 3, 25, 11, 2, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 11, 3, 0, 0, time.UTC)))
+	projectID := testutil.CreateProject(t, s).ID
+	session := createSessionRecord(t, s, projectID, "compare-main", "Main", "user-42")
+	otherSession := createSessionRecord(t, s, projectID, "compare-other", "Other", "user-42")
+	baseline := createCompareTraceRecord(t, s, projectID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 11, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 11, 1, 0, 0, time.UTC)))
+	candidate := createCompareTraceRecord(t, s, projectID, otherSession.ID, "trace-c", "Candidate", "completed", time.Date(2026, 3, 25, 11, 2, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 11, 3, 0, 0, time.UTC)))
 
 	rec := invokeGetSessionCompare(t, server, projectID, session.ID, baseline.ID, candidate.ID)
 	require.Equal(t, http.StatusNotFound, rec.Code)
@@ -113,15 +104,12 @@ func TestGetSessionCompare_TraceNotInSessionReturns404(t *testing.T) {
 }
 
 func TestGetSessionCompare_IdenticalTraceIDsReturn400(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	session := createSessionRecord(t, ctx, s, projectID, "compare-identical", "Identical", "user-42", time.Date(2026, 3, 25, 12, 0, 0, 0, time.UTC))
-	trace := createCompareTraceRecord(ctx, t, pool, q, projectID, session.ID, "trace-same", "Trace", "completed", time.Date(2026, 3, 25, 12, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 12, 1, 0, 0, time.UTC)))
+	projectID := testutil.CreateProject(t, s).ID
+	session := createSessionRecord(t, s, projectID, "compare-identical", "Identical", "user-42")
+	trace := createCompareTraceRecord(t, s, projectID, session.ID, "trace-same", "Trace", "completed", time.Date(2026, 3, 25, 12, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 12, 1, 0, 0, time.UTC)))
 
 	rec := invokeGetSessionCompare(t, server, projectID, session.ID, trace.ID, trace.ID)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -132,16 +120,13 @@ func TestGetSessionCompare_IdenticalTraceIDsReturn400(t *testing.T) {
 }
 
 func TestGetSessionCompare_RunningTraceReturns400(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	session := createSessionRecord(t, ctx, s, projectID, "compare-running", "Running", "user-42", time.Date(2026, 3, 25, 13, 0, 0, 0, time.UTC))
-	baseline := createCompareTraceRecord(ctx, t, pool, q, projectID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 13, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 13, 1, 0, 0, time.UTC)))
-	candidate := createCompareTraceRecord(ctx, t, pool, q, projectID, session.ID, "trace-c", "Candidate", "running", time.Date(2026, 3, 25, 13, 2, 0, 0, time.UTC), nil)
+	projectID := testutil.CreateProject(t, s).ID
+	session := createSessionRecord(t, s, projectID, "compare-running", "Running", "user-42")
+	baseline := createCompareTraceRecord(t, s, projectID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 13, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 13, 1, 0, 0, time.UTC)))
+	candidate := createCompareTraceRecord(t, s, projectID, session.ID, "trace-c", "Candidate", "running", time.Date(2026, 3, 25, 13, 2, 0, 0, time.UTC), nil)
 
 	rec := invokeGetSessionCompare(t, server, projectID, session.ID, baseline.ID, candidate.ID)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -152,22 +137,18 @@ func TestGetSessionCompare_RunningTraceReturns400(t *testing.T) {
 }
 
 func TestGetSessionCompare_TooLargeReturns422WithDetail(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	session := createSessionRecord(t, ctx, s, projectID, "compare-too-large", "Too Large", "user-42", time.Date(2026, 3, 25, 14, 0, 0, 0, time.UTC))
-	baseline := createCompareTraceRecord(ctx, t, pool, q, projectID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 14, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 14, 1, 0, 0, time.UTC)))
-	candidate := createCompareTraceRecord(ctx, t, pool, q, projectID, session.ID, "trace-c", "Candidate", "completed", time.Date(2026, 3, 25, 14, 2, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 14, 3, 0, 0, time.UTC)))
+	projectID := testutil.CreateProject(t, s).ID
+	session := createSessionRecord(t, s, projectID, "compare-too-large", "Too Large", "user-42")
+	baseline := createCompareTraceRecord(t, s, projectID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 14, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 14, 1, 0, 0, time.UTC)))
+	candidate := createCompareTraceRecord(t, s, projectID, session.ID, "trace-c", "Candidate", "completed", time.Date(2026, 3, 25, 14, 2, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 14, 3, 0, 0, time.UTC)))
 
 	for i := 0; i < store.SessionCompareMaxSpans+1; i++ {
 		createCompareSpanRecord(
-			ctx,
 			t,
-			q,
+			s,
 			projectID,
 			baseline.ID,
 			"baseline-span-"+uuid.NewString(),
@@ -197,21 +178,17 @@ func TestGetSessionCompare_TooLargeReturns422WithDetail(t *testing.T) {
 }
 
 func TestGetSessionCompare_TooManySemanticEventsReturns422WithDetail(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	session := createSessionRecord(t, ctx, s, projectID, "compare-too-many-semantics", "Too Many Semantics", "user-42", time.Date(2026, 3, 25, 14, 30, 0, 0, time.UTC))
-	baseline := createCompareTraceRecord(ctx, t, pool, q, projectID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 14, 30, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 14, 31, 0, 0, time.UTC)))
-	candidate := createCompareTraceRecord(ctx, t, pool, q, projectID, session.ID, "trace-c", "Candidate", "completed", time.Date(2026, 3, 25, 14, 32, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 14, 33, 0, 0, time.UTC)))
+	projectID := testutil.CreateProject(t, s).ID
+	session := createSessionRecord(t, s, projectID, "compare-too-many-semantics", "Too Many Semantics", "user-42")
+	baseline := createCompareTraceRecord(t, s, projectID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 14, 30, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 14, 31, 0, 0, time.UTC)))
+	candidate := createCompareTraceRecord(t, s, projectID, session.ID, "trace-c", "Candidate", "completed", time.Date(2026, 3, 25, 14, 32, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 14, 33, 0, 0, time.UTC)))
 
 	createCompareSpanRecord(
-		ctx,
 		t,
-		q,
+		s,
 		projectID,
 		baseline.ID,
 		"shared-root",
@@ -230,9 +207,8 @@ func TestGetSessionCompare_TooManySemanticEventsReturns422WithDetail(t *testing.
 
 	for i := 0; i < store.SessionCompareMaxSemanticEvents+1; i++ {
 		createCompareSemanticEventRecord(
-			ctx,
 			t,
-			q,
+			s,
 			projectID,
 			baseline.ID,
 			"shared-root",
@@ -256,16 +232,13 @@ func TestGetSessionCompare_TooManySemanticEventsReturns422WithDetail(t *testing.
 }
 
 func TestGetSessionCompare_EmptyComparisonReturns200(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	session := createSessionRecord(t, ctx, s, projectID, "compare-empty", "Empty", "user-42", time.Date(2026, 3, 25, 15, 0, 0, 0, time.UTC))
-	baseline := createCompareTraceRecord(ctx, t, pool, q, projectID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 15, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 15, 1, 0, 0, time.UTC)))
-	candidate := createCompareTraceRecord(ctx, t, pool, q, projectID, session.ID, "trace-c", "Candidate", "completed", time.Date(2026, 3, 25, 15, 2, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 15, 3, 0, 0, time.UTC)))
+	projectID := testutil.CreateProject(t, s).ID
+	session := createSessionRecord(t, s, projectID, "compare-empty", "Empty", "user-42")
+	baseline := createCompareTraceRecord(t, s, projectID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 15, 0, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 15, 1, 0, 0, time.UTC)))
+	candidate := createCompareTraceRecord(t, s, projectID, session.ID, "trace-c", "Candidate", "completed", time.Date(2026, 3, 25, 15, 2, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 15, 3, 0, 0, time.UTC)))
 
 	rec := invokeGetSessionCompare(t, server, projectID, session.ID, baseline.ID, candidate.ID)
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -280,21 +253,17 @@ func TestGetSessionCompare_EmptyComparisonReturns200(t *testing.T) {
 }
 
 func TestGetSessionCompare_EmptyChangedFieldsStayArraysOnWire(t *testing.T) {
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
+	s := testutil.NewStore(t)
 	server := NewServer(s, nil)
-	q := s.Queries()
 
-	projectID := testutil.CreateTestProject(t, ctx, q)
-	session := createSessionRecord(t, ctx, s, projectID, "compare-empty-fields", "Empty Fields", "user-42", time.Date(2026, 3, 25, 15, 30, 0, 0, time.UTC))
-	baseline := createCompareTraceRecord(ctx, t, pool, q, projectID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 15, 30, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 15, 31, 0, 0, time.UTC)))
-	candidate := createCompareTraceRecord(ctx, t, pool, q, projectID, session.ID, "trace-c", "Candidate", "completed", time.Date(2026, 3, 25, 15, 32, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 15, 33, 0, 0, time.UTC)))
+	projectID := testutil.CreateProject(t, s).ID
+	session := createSessionRecord(t, s, projectID, "compare-empty-fields", "Empty Fields", "user-42")
+	baseline := createCompareTraceRecord(t, s, projectID, session.ID, "trace-b", "Baseline", "completed", time.Date(2026, 3, 25, 15, 30, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 15, 31, 0, 0, time.UTC)))
+	candidate := createCompareTraceRecord(t, s, projectID, session.ID, "trace-c", "Candidate", "completed", time.Date(2026, 3, 25, 15, 32, 0, 0, time.UTC), timePtr(time.Date(2026, 3, 25, 15, 33, 0, 0, time.UTC)))
 
 	createCompareSpanRecord(
-		ctx,
 		t,
-		q,
+		s,
 		projectID,
 		baseline.ID,
 		"baseline-only",
@@ -311,9 +280,8 @@ func TestGetSessionCompare_EmptyChangedFieldsStayArraysOnWire(t *testing.T) {
 		0,
 	)
 	createCompareSemanticEventRecord(
-		ctx,
 		t,
-		q,
+		s,
 		projectID,
 		baseline.ID,
 		"baseline-only",
@@ -445,10 +413,8 @@ func invokeGetSessionCompare(
 }
 
 func createCompareTraceRecord(
-	ctx context.Context,
 	t *testing.T,
-	pool *pgxpool.Pool,
-	q *platform.Queries,
+	s store.Store,
 	projectID uuid.UUID,
 	sessionID uuid.UUID,
 	traceID string,
@@ -456,30 +422,23 @@ func createCompareTraceRecord(
 	status string,
 	startedAt time.Time,
 	endedAt *time.Time,
-) platform.Trace {
+) store.Trace {
 	t.Helper()
 
-	trace, err := q.UpsertTrace(ctx, platform.UpsertTraceParams{
+	return testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID,
-		SessionID: testutil.PgtypeUUID(sessionID),
+		SessionID: &sessionID,
 		TraceID:   traceID,
-		Name:      testutil.StrPtr(name),
+		Name:      &name,
 		Status:    status,
-		StartTime: testutil.PgtypeTimestamptz(startedAt),
-		EndTime:   testutil.PgtypeTimestamptzPtr(endedAt),
+		StartTime: &startedAt,
+		EndTime:   endedAt,
 	})
-	require.NoError(t, err)
-
-	_, err = pool.Exec(ctx, "UPDATE traces SET server_received_at = $2 WHERE id = $1", trace.ID, startedAt)
-	require.NoError(t, err)
-
-	return trace
 }
 
 func createCompareSpanRecord(
-	ctx context.Context,
 	t *testing.T,
-	q *platform.Queries,
+	s store.Store,
 	projectID uuid.UUID,
 	traceID uuid.UUID,
 	spanID string,
@@ -494,10 +453,10 @@ func createCompareSpanRecord(
 	sequence *int32,
 	promptTokens int64,
 	completionTokens int64,
-) platform.Span {
+) {
 	t.Helper()
 
-	span, err := q.UpsertSpan(ctx, platform.UpsertSpanParams{
+	testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
 		ProjectID:        projectID,
 		TraceID:          traceID,
 		SpanID:           spanID,
@@ -508,22 +467,17 @@ func createCompareSpanRecord(
 		StatusMessage:    statusMessage,
 		Level:            "default",
 		StartTime:        startedAt,
-		EndTime:          testutil.PgtypeTimestamptzPtr(endedAt),
+		EndTime:          endedAt,
 		Model:            model,
-		PromptTokens:     testutil.Int64Ptr(promptTokens),
-		CompletionTokens: testutil.Int64Ptr(completionTokens),
-		TotalCost:        testutil.PgtypeNumericFromFloat64(0),
+		PromptTokens:     &promptTokens,
+		CompletionTokens: &completionTokens,
 		Sequence:         sequence,
 	})
-	require.NoError(t, err)
-
-	return span
 }
 
 func createCompareSemanticEventRecord(
-	ctx context.Context,
 	t *testing.T,
-	q *platform.Queries,
+	s store.Store,
 	projectID uuid.UUID,
 	traceID uuid.UUID,
 	spanID string,
@@ -532,26 +486,23 @@ func createCompareSemanticEventRecord(
 	sequence *int32,
 	message string,
 	payload map[string]any,
-) uuid.UUID {
+) {
 	t.Helper()
 
 	eventPayload, err := json.Marshal(payload)
 	require.NoError(t, err)
 
-	eventID, err := q.InsertSpanEvent(ctx, platform.InsertSpanEventParams{
+	testutil.InsertSpanEvent(t, s, &store.InsertSpanEventParams{
 		ProjectID: projectID,
 		TraceID:   traceID,
 		SpanID:    spanID,
 		EventType: eventType,
 		Level:     "info",
-		EventTs:   testutil.PgtypeTimestamptz(eventAt),
+		EventTs:   &eventAt,
 		Sequence:  sequence,
-		Message:   testutil.StrPtr(message),
+		Message:   &message,
 		Payload:   eventPayload,
 	})
-	require.NoError(t, err)
-
-	return eventID
 }
 
 func int32PtrCompare(value int32) *int32 {

@@ -4,12 +4,12 @@ import (
 	"net/http"
 
 	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/store/pg"
+	"github.com/continua-ai/continua/internal/store"
 )
 
 // newProjectRouter builds the production router with the local project
 // resolver over platformStore.
-func newProjectRouter(server *Server, platformStore *pg.Store) http.Handler {
+func newProjectRouter(server *Server, platformStore store.Store) http.Handler {
 	return newTestRouter(server, middleware.NewLocalProjectResolver(platformStore))
 }
 
