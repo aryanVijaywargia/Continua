@@ -180,6 +180,43 @@ def test_set_tokens_total_only_raises():
                 s.set_tokens(total=150)
 
 
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"prompt": -1},
+        {"completion": 1_000_000_000_001},
+        {"prompt": 10, "total": -1},
+    ],
+)
+def test_set_tokens_out_of_range_raises(kwargs):
+    """The server rejects a whole batch with a count outside 0..1e12, so reject it here."""
+    with TraceContext(name="test_trace"):
+        with span("llm_call", kind="llm") as s:
+            with pytest.raises(ValueError, match="between 0 and 1000000000000"):
+                s.set_tokens(**kwargs)
+            assert "prompt_tokens" not in s._build_span_data()
+
+
+@pytest.mark.parametrize(("tokens_in", "tokens_out"), [(-5, 10), (10, 1_000_000_000_001)])
+def test_set_llm_response_out_of_range_tokens_raises(tokens_in, tokens_out):
+    """set_llm_response applies the same token bound as set_tokens."""
+    with TraceContext(name="test_trace"):
+        with span("llm_call", kind="llm") as s:
+            with pytest.raises(ValueError, match="between 0 and 1000000000000"):
+                s.set_llm_response("gpt-4", [], "ok", tokens_in, tokens_out, emit_effect=False)
+            assert "model" not in s._build_span_data()
+
+
+def test_set_tokens_accepts_the_bounds():
+    """Zero and 1e12 are valid token counts."""
+    with TraceContext(name="test_trace"):
+        with span("llm_call", kind="llm") as s:
+            s.set_tokens(prompt=0, completion=1_000_000_000_000)
+            data = s._build_span_data()
+    assert data["prompt_tokens"] == 0
+    assert data["completion_tokens"] == 1_000_000_000_000
+
+
 def test_span_without_trace():
     """Test span without active trace."""
     with span("orphan_span") as s:

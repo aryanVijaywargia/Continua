@@ -3504,7 +3504,7 @@ components:
           description: External trace identifier
         session_id:
           type: string
-          description: External session key. The server resolves/creates the internal session UUID from this value.
+          description: 'External session key. The server resolves/creates the internal session UUID from this value. A trace keeps the first session it is stored with: a later record that names a different session for the same trace_id does not move it, and the server logs a warning. A trace stored without a session takes the first session a later record names.'
         session:
           $ref: '#/components/schemas/IngestSessionContext'
         name:
@@ -3616,12 +3616,18 @@ components:
         prompt_tokens:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 1000000000000
         completion_tokens:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 1000000000000
         total_tokens:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 1000000000000
           deprecated: true
           description: Deprecated compatibility field. total_tokens-only payloads are rejected; provide prompt_tokens and/or completion_tokens for supported rollups.
         total_cost:

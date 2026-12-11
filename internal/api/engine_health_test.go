@@ -55,6 +55,8 @@ func TestGetEngineHealth_ReportsQueueDepthsAndProjectorLag(t *testing.T) {
 	seedHealthRun(ctx, t, pool, projectID, instanceID, 2, "running", past, &expiredWorker, &claimedAt, &past)
 	seedHealthActivityTask(ctx, t, pool, projectID, instanceID, queuedRunID, "queued-local", "queued", past, nil, nil, nil)
 	seedHealthInbox(ctx, t, pool, projectID, instanceID, queuedRunID, past)
+	// A signal is pending as soon as it is written, even when the writer's clock runs ahead (#504).
+	seedHealthInbox(ctx, t, pool, projectID, instanceID, queuedRunID, time.Now().UTC().Add(time.Hour))
 	seedHealthTrace(ctx, t, pool, projectID, queuedRunID, "catching_up", 5, 2)
 
 	rec := invokeEngineHealth(t, handler, apiKey)
@@ -63,7 +65,7 @@ func TestGetEngineHealth_ReportsQueueDepthsAndProjectorLag(t *testing.T) {
 	response := decodeJSONBody[engineHealthTestResponse](t, rec)
 	assert.EqualValues(t, 2, response.Queues.RunsReady)
 	assert.EqualValues(t, 1, response.Queues.ActivityTasksPending)
-	assert.EqualValues(t, 1, response.Queues.InboxPending)
+	assert.EqualValues(t, 2, response.Queues.InboxPending)
 	assert.EqualValues(t, 3, response.Projector.LagRows)
 	assert.EqualValues(t, 1, response.Projector.RunsCatchingUp)
 }

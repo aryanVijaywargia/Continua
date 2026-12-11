@@ -13,7 +13,7 @@ beforeEach(() => {
 });
 
 describe('SpanTree retry safety', () => {
-  it('shows compact retry-safety badges on failed spans while preserving existing chips', () => {
+  it('shows a classified retry-safety badge on failed spans with the failure chips', () => {
     const rootSpan = createSpan({
       span_id: 'root-span',
       name: 'Root span',
@@ -63,9 +63,11 @@ describe('SpanTree retry safety', () => {
     );
 
     const failedRow = screen.getByRole('button', { name: 'Select span Failed span' });
-    expect(within(failedRow).getByText('Selected')).toBeInTheDocument();
-    expect(within(failedRow).getByText('Failure path')).toBeInTheDocument();
+    expect(failedRow).toHaveAttribute('aria-pressed', 'true');
     expect(within(failedRow).getByText('Failed')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('button', { name: 'Select span Root span' })).getByText('Failure path')
+    ).toBeInTheDocument();
     expect(
       within(failedRow).getByLabelText(getAccessibleSummary('unsafe'))
     ).toBeInTheDocument();
@@ -74,5 +76,29 @@ describe('SpanTree retry safety', () => {
     expect(
       within(completedRow).queryByLabelText(getAccessibleSummary('unsafe'))
     ).not.toBeInTheDocument();
+  });
+
+  it('does not repeat an unknown verdict on failed rows', () => {
+    const failedSpan = createSpan({ span_id: 'failed-span', name: 'Failed span', status: 'FAILED' });
+
+    render(
+      <SpanTree
+        rows={deriveVisibleRows(buildSpanTree([failedSpan]), new Set())}
+        expandedSpanIds={new Set()}
+        selectedSpanId={null}
+        onSelectSpan={vi.fn()}
+        failedSpanIds={new Set([failedSpan.span_id])}
+        primaryAncestorPath={new Set([failedSpan.span_id])}
+        revealPath={new Set()}
+        inlineErrorPreviews={new Map()}
+        spanAssessments={
+          new Map<string, RetrySafetyAssessment>([
+            [failedSpan.span_id, { classification: 'unknown', reason: 'no_effect_events' }],
+          ])
+        }
+      />
+    );
+
+    expect(screen.queryByLabelText(getAccessibleSummary('unknown'))).not.toBeInTheDocument();
   });
 });

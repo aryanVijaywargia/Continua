@@ -617,7 +617,7 @@ INSERT INTO spans (
     input, input_truncated, input_original_size_bytes, input_truncation_reason,
     output, output_truncated, output_original_size_bytes, output_truncation_reason,
     model, provider, prompt_tokens, completion_tokens, total_tokens, total_cost,
-    metadata, sequence, depth
+    metadata, sequence, depth, created_at, updated_at
 )
 VALUES (
     $1, $2, $3, $4, $5, $6,
@@ -625,7 +625,7 @@ VALUES (
     $12, $13, $14, $15,
     $16, $17, $18, $19,
     $20, $21, $22, $23, $24, $25,
-    $26, $27, $28
+    $26, $27, $28, clock_timestamp(), clock_timestamp()
 )
 ON CONFLICT (trace_id, span_id) DO UPDATE SET
     parent_span_id = COALESCE(EXCLUDED.parent_span_id, spans.parent_span_id),
@@ -741,7 +741,7 @@ ON CONFLICT (trace_id, span_id) DO UPDATE SET
         )) * 1000
         ELSE spans.duration_ms
     END,
-    updated_at = NOW(),
+    updated_at = clock_timestamp(),
     version = spans.version + 1
 RETURNING id, project_id, trace_id, span_id, parent_span_id, name, type, status, status_message, level, start_time, end_time, server_received_at, duration_ms, input, input_truncated, input_original_size_bytes, input_truncation_reason, output, output_truncated, output_original_size_bytes, output_truncation_reason, thinking, thinking_truncated, model, provider, prompt_tokens, completion_tokens, total_tokens, total_cost, metadata, sequence, depth, version, created_at, updated_at, search_vector
 `
@@ -781,6 +781,11 @@ type UpsertSpanParams struct {
 // The ingest defaults for an absent value (type and level 'default', status 'running')
 // never replace a stored value either, so a late start record or a partial patch cannot
 // reopen a settled span or reset its kind and level. 'failed'/'error' is never downgraded.
+//
+// created_at and updated_at key the live timeline poll, so they are the write time
+// (clock_timestamp()), not the transaction start (NOW()). Ingest writes a span only while
+// it holds the trace's row lock, so a batch that commits later stamps later times than
+// every row a poll can already have seen, even when its transaction began first.
 func (q *Queries) UpsertSpan(ctx context.Context, arg UpsertSpanParams) (Span, error) {
 	row := q.db.QueryRow(ctx, upsertSpan,
 		arg.ProjectID,

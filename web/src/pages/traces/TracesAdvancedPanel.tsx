@@ -1,5 +1,8 @@
 import type { KeyboardEvent, ReactNode } from 'react';
-import type { TracesFilterState } from '../../utils/tracesSearchParams';
+import type {
+  TraceStatusFilter,
+  TracesFilterState,
+} from '../../utils/tracesSearchParams';
 import {
   ENGINE_PROJECTION_STATE_FILTER_VALUES,
   ENGINE_RUN_STATUS_FILTER_VALUES,
@@ -16,12 +19,18 @@ export interface DraftField {
 }
 
 const FIELD_CLASS =
-  'h-7 w-full min-w-0 rounded border border-[var(--c-border)] bg-[var(--c-app-bg)] px-2 text-xs text-[var(--c-text-primary)] outline-none focus:ring-2 focus:ring-[var(--c-accent-faint)]';
+  'h-7 w-full min-w-0 rounded-[3px] border border-line-strong bg-ground px-2 text-xs text-fg outline-none';
+
+const STATUS_OPTIONS: ReadonlyArray<{ value: TraceStatusFilter; label: string }> = [
+  { value: 'running', label: 'Running' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'failed', label: 'Failed' },
+];
 
 function Field({ children, label }: { children: ReactNode; label: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <span className="text-[11px] font-medium text-[var(--c-text-muted)]">{label}</span>
+      <span className="text-[11px] font-medium text-fg-3">{label}</span>
       {children}
     </div>
   );
@@ -47,11 +56,31 @@ export function TracesAdvancedPanel({
   return (
     <div
       id={id}
-      className="grid gap-x-6 gap-y-3 border-b border-[var(--c-border)] bg-[var(--c-surface-muted)] px-6 py-3 md:grid-cols-2"
+      className="grid gap-x-6 gap-y-3 border-b border-line bg-panel px-5 py-3 md:grid-cols-2"
     >
       <fieldset className="min-w-0">
-        <legend className="mb-2 text-xs font-semibold text-[var(--c-text-primary)]">Trace</legend>
+        <legend className="mb-2 text-xs font-semibold text-fg">Trace</legend>
         <div className="grid grid-cols-2 gap-3">
+          <Field label="Status">
+            <select
+              aria-label="Status"
+              value={filters.status ?? ''}
+              onChange={(event) =>
+                setFilters(
+                  { status: (event.target.value || undefined) as TraceStatusFilter | undefined },
+                  'push'
+                )
+              }
+              className={FIELD_CLASS}
+            >
+              <option value="">Any status</option>
+              {STATUS_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </Field>
           <Field label="User">
             <input
               aria-label="User ID"
@@ -76,7 +105,7 @@ export function TracesAdvancedPanel({
             />
           </Field>
         </div>
-        <label className="mt-2.5 flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--c-text-secondary)]">
+        <label className="mt-2.5 flex cursor-pointer items-center gap-2 text-[12.5px] text-fg-2">
           <input
             aria-label="Only show traces with errors"
             type="checkbox"
@@ -84,14 +113,14 @@ export function TracesAdvancedPanel({
             onChange={() =>
               setFilters({ has_errors: filters.has_errors ? undefined : true }, 'push')
             }
-            className="h-[13px] w-[13px] accent-[var(--c-accent)]"
+            className="h-[13px] w-[13px] accent-[var(--accent)]"
           />
           Only traces with failed steps
         </label>
       </fieldset>
 
       <fieldset className="min-w-0">
-        <legend className="mb-2 text-xs font-semibold text-[var(--c-text-primary)]">
+        <legend className="mb-2 text-xs font-semibold text-fg">
           Engine and projection
         </legend>
         <div className="grid grid-cols-2 gap-3">
@@ -177,7 +206,7 @@ export function TracesAdvancedPanel({
             </select>
           </Field>
         </div>
-        <p className="mt-2 text-[11px] leading-4 text-[var(--c-text-muted)]">
+        <p className="mt-2 text-[11px] leading-4 text-fg-3">
           Advanced operator filter for inspecting projection health across engine traces.
         </p>
       </fieldset>

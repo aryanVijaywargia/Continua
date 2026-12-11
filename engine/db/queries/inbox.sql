@@ -13,11 +13,13 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
 
 -- name: ListPendingInboxByRun :many
+-- Only a timer waits for available_at. Signal and cancel rows take available_at from the
+-- writer's clock, which NOW() (the start of this transaction) can trail.
 SELECT *
 FROM engine.inbox
 WHERE run_id = $1
   AND status = 'pending'
-  AND available_at <= NOW()
+  AND (kind <> 'timer' OR available_at <= NOW())
 ORDER BY available_at ASC, ordinal ASC;
 
 -- name: CountOpenInboxByRun :one
@@ -62,6 +64,29 @@ WHERE project_id = $1
   AND available_at <= NOW()
 ORDER BY run_id ASC;
 
+-- name: NextTimerDelayMS :one
+-- Milliseconds until the earliest pending timer that is not due yet. The
+-- database clock measures both ends, so clock skew cannot make it negative.
+SELECT CEIL(EXTRACT(EPOCH FROM available_at - NOW()) * 1000)::bigint AS delay_ms
+FROM engine.inbox
+WHERE kind = 'timer'
+  AND run_id IS NOT NULL
+  AND status = 'pending'
+  AND available_at > NOW()
+ORDER BY available_at ASC
+LIMIT 1;
+
+-- name: NextTimerDelayMSByProject :one
+SELECT CEIL(EXTRACT(EPOCH FROM available_at - NOW()) * 1000)::bigint AS delay_ms
+FROM engine.inbox
+WHERE project_id = $1
+  AND kind = 'timer'
+  AND run_id IS NOT NULL
+  AND status = 'pending'
+  AND available_at > NOW()
+ORDER BY available_at ASC
+LIMIT 1;
+
 -- name: MarkInboxProcessed :one
 UPDATE engine.inbox
 SET status = 'processed',
@@ -97,14 +122,15 @@ WHERE run_id = $1
   AND status IN ('pending', 'claimed')
 RETURNING *;
 
--- name: MovePendingSignalsToRun :execrows
--- Continue-as-new hands the signals that a run did not take to the next run of its
--- instance. Their available_at and ordinal keep their order.
+-- name: MovePendingSignalsAndCancelsToRun :execrows
+-- Continue-as-new hands the signals and cancel requests that a run did not take to the
+-- next run of its instance. Their available_at and ordinal keep their order. A cancel the
+-- run took is not handed on: that run's code saw it and chose to continue as new.
 UPDATE engine.inbox
 SET run_id = sqlc.arg(next_run_id)::uuid,
     updated_at = NOW()
 WHERE run_id = sqlc.arg(run_id)::uuid
-  AND kind = 'signal'
+  AND kind IN ('signal', 'cancel')
   AND status = 'pending';
 
 -- name: DiscardOpenTimerInboxItem :execrows

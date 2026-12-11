@@ -19,13 +19,14 @@ multiple places.
    ```
 
 2. The ingest path persists these on the span row.
-3. A rollup River worker recomputes per-trace totals (sum of cost, sum of token counts
-   per bucket, max duration, terminal status) whenever new spans arrive.
+3. The same write transaction recomputes the per-trace totals (sum of cost, sum of
+   token counts per bucket, span and error counts, duration), so the totals commit with
+   the spans.
 4. The debugger reads the rollup on trace list / session list / overview pages, and the
    raw values on the trace detail page.
 
-This means **trace-level totals can lag span ingestion slightly** in async mode. The
-rollup runs after a batch is processed.
+When a sync ingest returns, the trace totals already include that batch. In async mode
+they include it once the batch status is `completed`.
 
 ## Token buckets
 
