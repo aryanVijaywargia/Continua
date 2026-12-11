@@ -92,6 +92,7 @@ class ActivityWorker:
 
     ``endpoint``, ``project``, and ``token`` follow the same rules as ``Continua``:
     each defaults to CONTINUA_ENDPOINT, CONTINUA_PROJECT, or CONTINUA_AUTH_TOKEN.
+    An injected ``client`` must carry its own base URL, project, and token headers.
     """
 
     def __init__(

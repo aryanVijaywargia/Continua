@@ -16,12 +16,24 @@ def resolve_connection(
 ) -> tuple[str, httpx.Headers]:
     """Return the server URL and the headers to send with every request.
 
+    ``Continua``, ``EngineControlClient``, and ``ActivityWorker`` use this. Call it to
+    send your own REST requests to the same server and project.
+
     Each argument wins over its environment variable: CONTINUA_ENDPOINT,
     CONTINUA_PROJECT, CONTINUA_AUTH_TOKEN. With no project, the server writes to
     its ``default`` project. With no token, no Authorization header is sent; a
     server on a loopback address needs none.
+
+    Raises:
+        ValueError: If the endpoint is not an http:// or https:// URL.
     """
     endpoint = endpoint or os.environ.get("CONTINUA_ENDPOINT") or DEFAULT_ENDPOINT
+    if not endpoint.lower().startswith(("http://", "https://")):
+        # Before 0.2.0 the first positional argument of Continua was the API key.
+        raise ValueError(
+            f"endpoint must be an http:// or https:// URL, got {endpoint!r}. "
+            "The api_key argument was removed in 0.2.0: the server needs no API key."
+        )
     project = project or os.environ.get("CONTINUA_PROJECT")
     token = token or os.environ.get("CONTINUA_AUTH_TOKEN")
 

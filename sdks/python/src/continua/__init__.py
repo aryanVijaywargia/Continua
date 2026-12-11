@@ -21,6 +21,7 @@ Example:
 
 __version__ = "0.2.0"
 
+from ._connection import resolve_connection
 from .client import Continua
 from .engine_control import EngineControlClient
 from .exceptions import (
@@ -43,6 +44,7 @@ __all__ = [
     # Core client
     "Continua",
     "EngineControlClient",
+    "resolve_connection",
     # Decorators and context managers
     "trace",
     "span",

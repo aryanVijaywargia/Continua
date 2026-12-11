@@ -15,7 +15,11 @@ API keys; it picks the project from the request.
   `CONTINUA_AUTH_TOKEN` set.
 - `endpoint`, `project`, and `token` default to `CONTINUA_ENDPOINT`, `CONTINUA_PROJECT`,
   and `CONTINUA_AUTH_TOKEN`. An argument wins over its environment variable.
-- `Continua(...)` takes `endpoint` as its first positional argument.
+- `Continua(...)` and `Continua.init(...)` take `endpoint` as their first positional
+  argument. An endpoint that does not start with `http://` or `https://`, such as an
+  old API key passed by position, raises `ValueError`.
+- New `resolve_connection()` returns the URL and headers that the clients use, for
+  your own REST requests to the same server and project.
 
 To upgrade, remove `api_key=...` from every call. If you sent data to a project
 other than `default`, pass `project=` or set `CONTINUA_PROJECT`.

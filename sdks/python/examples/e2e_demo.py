@@ -36,8 +36,7 @@ if str(SDK_SRC) not in sys.path:
     sys.path.insert(0, str(SDK_SRC))
 
 # Import the SDK
-from continua import Continua, session, span, trace
-from continua._connection import resolve_connection
+from continua import Continua, resolve_connection, session, span, trace
 from continua.engine_control import EngineControlClient
 
 

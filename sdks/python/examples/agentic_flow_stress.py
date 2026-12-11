@@ -40,8 +40,7 @@ SDK_SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SDK_SRC) not in sys.path:
     sys.path.insert(0, str(SDK_SRC))
 
-from continua import Continua, session, span  # noqa: E402
-from continua._connection import resolve_connection  # noqa: E402
+from continua import Continua, resolve_connection, session, span  # noqa: E402
 from continua.trace import TraceContext  # noqa: E402
 
 

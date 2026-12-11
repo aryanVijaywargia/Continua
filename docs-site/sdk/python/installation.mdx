@@ -29,7 +29,9 @@ non-loopback address requires a bearer token: pass `token=`.
 
 Each of `endpoint`, `project`, and `token` falls back to an environment variable:
 `CONTINUA_ENDPOINT`, `CONTINUA_PROJECT`, and `CONTINUA_AUTH_TOKEN`. An argument wins over
-its variable. `EngineControlClient` and `ActivityWorker` follow the same rules.
+its variable. `EngineControlClient` and `ActivityWorker` follow the same rules. An
+endpoint that does not start with `http://` or `https://` raises `ValueError`.
+`resolve_connection()` returns the same URL and headers for your own REST requests.
 
 After init, use `Continua.get_instance()` anywhere in your process to retrieve the singleton.
 

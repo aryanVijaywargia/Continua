@@ -58,7 +58,19 @@ Continua.init(
 ```
 
 A server on a loopback address needs no credential. A server on any other
-address requires the bearer token.
+address requires the bearer token. The endpoint must start with `http://` or
+`https://`; any other value raises `ValueError`.
+
+To send your own REST requests to the same server and project, call
+`resolve_connection()`. It applies the same rules and returns the URL and headers:
+
+```python
+import httpx
+from continua import resolve_connection
+
+endpoint, headers = resolve_connection()
+traces = httpx.get(f"{endpoint}/api/traces", headers=headers).json()
+```
 
 This package is the client library only. It sends data to a Continua server; it
 does not install or run the Go server, Postgres, River workers, or debugger UI.

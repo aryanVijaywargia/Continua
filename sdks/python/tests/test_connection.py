@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from continua import ActivityWorker, Continua, EngineControlClient
+from continua import ActivityWorker, Continua, EngineControlClient, resolve_connection
 
 RUN_ID = "8fb17dc9-6565-4f3e-b671-8fd437416534"
 ENV_VARS = ("CONTINUA_ENDPOINT", "CONTINUA_PROJECT", "CONTINUA_AUTH_TOKEN")
@@ -153,3 +153,35 @@ def test_project_name_is_sent_as_utf8(
         value for key, value in request.headers.raw if key.lower() == b"x-continua-project"
     ]
     assert sent_names == ["équipe".encode()]
+
+
+@pytest.mark.parametrize("make", [Continua, Continua.init], ids=["Continua", "Continua.init"])
+def test_positional_api_key_is_rejected(
+    sent: list[httpx.Request], make: Callable[..., Any]
+) -> None:
+    # Before 0.2.0 the first positional argument was the API key.
+    with pytest.raises(ValueError, match="api_key argument was removed in 0.2.0"):
+        make("pk_x")
+    assert sent == []
+
+
+@each_client
+def test_endpoint_without_scheme_is_rejected(
+    sent: list[httpx.Request], send: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CONTINUA_ENDPOINT", "localhost:8080")
+
+    with pytest.raises(ValueError, match="'localhost:8080'"):
+        send()
+    assert sent == []
+
+
+def test_resolve_connection_returns_what_the_clients_send(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CONTINUA_AUTH_TOKEN", "env-token")
+
+    endpoint, headers = resolve_connection(project="x")
+
+    assert endpoint == "http://localhost:8080"
+    assert headers == {"X-Continua-Project": "x", "Authorization": "Bearer env-token"}
