@@ -7,8 +7,13 @@
 // from its first statement: a transaction that reads and then writes cannot fail with
 // SQLITE_BUSY between the two, and a read inside it keeps every other writer off the
 // rows it read. That is why LockTraceUUID needs no lock of its own. The file is in WAL
-// mode with synchronous=NORMAL: a commit survives a crash of the process, not
-// necessarily a power loss, and readers never wait for the writer.
+// mode, so readers never wait for the writer.
+//
+// Durability. synchronous=NORMAL syncs the file at each checkpoint, not at each commit.
+// A crash of the process loses no commit that the store acknowledged; a crash of the OS
+// or a power loss can roll back the commits since the last checkpoint. On macOS, fsync
+// does not flush the drive's cache, so checkpoint_fullfsync makes each checkpoint use
+// F_FULLFSYNC: one full flush per checkpoint, not per commit (#447).
 //
 // Write gate. Before BEGIN IMMEDIATE, a writer takes a flock on <file>.write.lock.
 // SQLite's busy handler polls with sleeps and keeps no queue, so a writer in one
@@ -25,7 +30,12 @@
 //   - The span triggers of the schema keep a trace's span totals, so RollupTrace reads
 //     the trace row only (#522).
 //   - Search matches with LIKE, whose case folding covers ASCII letters only: "É" does
-//     not match "é", where Postgres ILIKE folds every letter. There is no stemming.
+//     not match "é", where Postgres ILIKE folds every letter. There is no full-text
+//     search, so no word or stem matches (see ListTracesFiltered).
+//   - A JSON document reads back as the text that was stored. Postgres jsonb reformats
+//     it and reorders its keys.
+//   - The metadata of a span or trace merges into stored metadata of NULL as into {}, so
+//     metadata sent after a first record without any is kept; Postgres drops it (#552).
 //   - TryLock takes an OS file lock in place of an advisory lock.
 //   - A NUL character (\u0000) in a JSON document is stored as sent, where Postgres
 //     jsonb rejects it. Ingest rejects every record with a NUL in any of its strings,
@@ -56,7 +66,7 @@ const (
 	// writePragmas configure the write connection. analysis_limit bounds the rows
 	// that PRAGMA optimize reads per index.
 	writePragmas = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)" +
-		"&_pragma=foreign_keys(1)&_pragma=analysis_limit(1000)&_txlock=immediate"
+		"&_pragma=checkpoint_fullfsync(1)&_pragma=foreign_keys(1)&_pragma=analysis_limit(1000)&_txlock=immediate"
 	// readPragmas configure the read connections. Open has switched the file to WAL
 	// before the first of them opens.
 	readPragmas = "_pragma=busy_timeout(5000)&_pragma=query_only(1)"
@@ -79,6 +89,8 @@ type Store struct {
 
 	stopOptimize chan struct{}
 	optimizeDone chan struct{}
+	closeOnce    sync.Once
+	closeErr     error
 }
 
 var _ store.Store = (*Store)(nil)
@@ -129,12 +141,15 @@ func (s *Store) open(ctx context.Context) error {
 }
 
 // Close stops the store's background work, refreshes the planner's statistics, and
-// closes the file. The store must not be used after Close.
+// closes the file. The store must not be used after Close. A second Close does nothing
+// and returns the first one's result.
 func (s *Store) Close() error {
-	close(s.stopOptimize)
-	<-s.optimizeDone
-	err := s.optimize(context.Background())
-	return errors.Join(err, s.closeDBs())
+	s.closeOnce.Do(func() {
+		close(s.stopOptimize)
+		<-s.optimizeDone
+		s.closeErr = errors.Join(s.optimize(context.Background()), s.closeDBs())
+	})
+	return s.closeErr
 }
 
 func (s *Store) closeDBs() error {

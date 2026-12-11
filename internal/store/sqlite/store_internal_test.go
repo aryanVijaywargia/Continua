@@ -38,3 +38,34 @@ func TestConflictOrErrMapsBusy(t *testing.T) {
 	other := errors.New("other")
 	assert.Equal(t, other, conflictOrErr(other))
 }
+
+// Open configures each connection pool, and a second Close returns the first one's
+// result instead of panicking.
+func TestOpenConfiguresTheConnections(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "continua.db"))
+	require.NoError(t, err)
+
+	tests := []struct {
+		db     *sql.DB
+		pragma string
+		want   string
+	}{
+		{s.write, "journal_mode", "wal"},
+		{s.write, "synchronous", "1"}, // NORMAL
+		{s.write, "checkpoint_fullfsync", "1"},
+		{s.write, "foreign_keys", "1"},
+		{s.write, "busy_timeout", "5000"},
+		{s.read, "query_only", "1"},
+		{s.read, "busy_timeout", "5000"},
+	}
+	for _, tt := range tests {
+		var got string
+		require.NoError(t, tt.db.QueryRowContext(ctx, "PRAGMA "+tt.pragma).Scan(&got))
+		assert.Equal(t, tt.want, got, tt.pragma)
+	}
+
+	require.NoError(t, s.Close())
+	require.NoError(t, s.Close())
+}

@@ -39,10 +39,12 @@ const traceSortTime = "COALESCE(t.start_time, t.server_received_at)"
 //
 // A search query matches, as a substring, a trace's trace_id, name, user_id or session
 // external id, or the name or span_id of one of its spans. Matching folds the case of
-// ASCII letters only, and there is no stemming: Postgres also matches the stems of the
-// words of names and user ids. The results come in this order: traces with a field
-// equal to the query, then traces with a field that contains it, then traces that match
-// through a span only; newest first in each group.
+// ASCII letters only. Postgres also matches the words of trace names, user ids and span
+// names by full-text search, which splits the text and the query into word stems: there
+// "checkout_flow" matches the name "Checkout Flow", and "checkouts" matches "checkout";
+// here neither does. The results come in this order: traces with a field equal to the
+// query, then traces with a field that contains it, then traces that match through a
+// span only; newest first in each group.
 //
 //nolint:gocritic // hugeParam: store.Store takes TraceFilter by value.
 func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter) (store.TraceSearchResult, error) {

@@ -211,8 +211,11 @@ CREATE TABLE spans (
 -- A span write bumps its trace's version, so a reader can tell that the trace changed,
 -- and adds its change to the trace's span totals, so a batch's rollup does not read
 -- every span of the trace (#522). An upsert that updates fires the UPDATE trigger only.
--- A span's trace_id never changes (the upsert's conflict key holds it), and no
--- statement deletes a span without its trace. The UPDATE trigger computes each change
+-- A span's trace_id never changes (the upsert's conflict key holds it). There is no
+-- DELETE trigger: in this store only the project cascade deletes spans, and it deletes
+-- their trace too. The engine's projection purge deletes the child spans of a trace on
+-- Postgres; Phase 3 (#475) decides whether a purge subtracts them (an AFTER DELETE
+-- trigger) or keeps the totals from before it. The UPDATE trigger computes each change
 -- before it adds it, so an unchanged cost adds exactly 0 and the REAL sum does not
 -- drift. db/platform/queries/sqlite/rollups.sql has the full re-aggregate that repairs
 -- the totals.

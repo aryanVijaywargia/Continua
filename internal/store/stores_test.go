@@ -8,10 +8,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -44,8 +46,8 @@ func TestStores_ProjectWritesReportTakenName(t *testing.T) {
 // Parallel first requests for a new project name must create one project, and every
 // caller must get it back.
 func TestStores_GetOrCreateProjectByNameCreatesOneProjectUnderConcurrency(t *testing.T) {
-	testutil.EachStore(t, func(t *testing.T, s store.Store) {
-		const callers = 16
+	const callers = 16
+	race := func(t *testing.T, s store.Store) {
 		ctx := context.Background()
 		name := testutil.UniqueID("parallel-project")
 
@@ -70,7 +72,32 @@ func TestStores_GetOrCreateProjectByNameCreatesOneProjectUnderConcurrency(t *tes
 		again, err := s.GetOrCreateProjectByName(ctx, name)
 		require.NoError(t, err)
 		assert.Equal(t, ids[0], again.ID)
-	})
+	}
+	t.Run("postgres", func(t *testing.T) { race(t, pg.New(connectedPool(t, callers))) })
+	t.Run("sqlite", func(t *testing.T) { race(t, testutil.NewSQLiteStore(t)) })
+}
+
+// connectedPool returns a pool that already holds size open connections, so that size
+// callers reach Postgres at the same time instead of queueing behind connection setup.
+func connectedPool(t *testing.T, size int32) *pgxpool.Pool {
+	t.Helper()
+	ctx := context.Background()
+	cfg, err := pgxpool.ParseConfig(testutil.TestDB(t).Config().ConnString())
+	require.NoError(t, err)
+	cfg.MaxConns = size
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	conns := make([]*pgxpool.Conn, size)
+	for i := range conns {
+		conns[i], err = pool.Acquire(ctx)
+		require.NoError(t, err)
+	}
+	for _, conn := range conns {
+		conn.Release()
+	}
+	return pool
 }
 
 // TryLock has one holder until unlock, and a second unlock does nothing.
@@ -191,10 +218,12 @@ func TestStores_WrittenRowsReadBackInTheirProjectOnly(t *testing.T) {
 		traces, err = s.ListTracesBySession(ctx, scope, seed.session.ID, 10, 0, store.SortDirectionAsc)
 		require.NoError(t, err)
 		assert.Equal(t, []uuid.UUID{seed.traceID}, traceIDs(traces))
-		// Both projects have a trace and a session that match the query.
+		// Both projects have a trace and a session that match the query, so a count that
+		// left the scope would show.
 		filtered, err := s.ListTracesFiltered(ctx, store.TraceFilter{Scope: scope, Query: "checkout", Limit: 10})
 		require.NoError(t, err)
 		assert.Equal(t, []uuid.UUID{seed.traceID}, traceIDs(filtered.Traces))
+		assert.Equal(t, int64(1), filtered.Total)
 		count, err := s.CountTraces(ctx, scope)
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), count)
@@ -217,10 +246,13 @@ func TestStores_WrittenRowsReadBackInTheirProjectOnly(t *testing.T) {
 		assert.JSONEq(t, `{"plan":"pro","user_name":"Ada"}`, string(session.Metadata))
 		sessions, err := s.ListSessionsWithTraceCount(ctx, scope, 10, 0)
 		require.NoError(t, err)
-		assert.Equal(t, []uuid.UUID{seed.session.ID}, sessionIDs(sessions))
+		require.Equal(t, []uuid.UUID{seed.session.ID}, sessionIDs(sessions))
+		assert.Equal(t, int64(1), sessions[0].TraceCount)
 		sessionResult, err := s.ListSessionsFiltered(ctx, store.SessionFilter{Scope: scope, Query: "checkout", Limit: 10})
 		require.NoError(t, err)
-		assert.Equal(t, []uuid.UUID{seed.session.ID}, sessionIDs(sessionResult.Sessions))
+		require.Equal(t, []uuid.UUID{seed.session.ID}, sessionIDs(sessionResult.Sessions))
+		assert.Equal(t, int64(1), sessionResult.Sessions[0].TraceCount)
+		assert.Equal(t, int64(1), sessionResult.Total)
 
 		summary, err := s.GetSessionNarrativeSummary(ctx, projectID, seed.session.ID)
 		require.NoError(t, err)
