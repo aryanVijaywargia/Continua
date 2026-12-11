@@ -65,11 +65,6 @@ const (
 
 const mimeTypeJSON = "application/json"
 
-// maxTokenCount caps one span's token count. The trace rollup sums its spans' counts into
-// a bigint, and two counts near the int64 maximum overflow it. No model call comes near
-// the cap.
-const maxTokenCount = 1_000_000_000_000
-
 // spanTypeByGenAIOperation maps the gen_ai.operation.name values of an inference,
 // embeddings, retrieval, agent, workflow, or tool operation onto Continua span types. A
 // workflow is an orchestration step, Continua's chain, rather than an agent.
@@ -184,7 +179,7 @@ func tokenUsage(attrs map[string]any) (input, output, total *int64) {
 		return nil, nil, nil
 	}
 	if total == nil {
-		var sum int64 // each count is at most maxTokenCount, so the sum cannot overflow
+		var sum int64 // each count is at most ingest.MaxTokenCount, so the sum cannot overflow
 		for _, count := range []*int64{input, output} {
 			if count != nil {
 				sum += *count
@@ -195,11 +190,11 @@ func tokenUsage(attrs map[string]any) (input, output, total *int64) {
 	return input, output, total
 }
 
-// tokenCount reads the first of keys that holds an integer from 0 to maxTokenCount. Any
+// tokenCount reads the first of keys that holds an integer from 0 to ingest.MaxTokenCount. Any
 // other value or type reads as absent; the attribute stays in metadata either way.
 func tokenCount(attrs map[string]any, keys ...string) *int64 {
 	for _, key := range keys {
-		if value, ok := attrs[key].(int64); ok && value >= 0 && value <= maxTokenCount {
+		if value, ok := attrs[key].(int64); ok && value >= 0 && value <= ingest.MaxTokenCount {
 			return &value
 		}
 	}

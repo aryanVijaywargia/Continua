@@ -26,7 +26,6 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/jobs"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/pkg/truncation"
@@ -853,10 +852,9 @@ func TestOTLPTraces_SpanEventsAreStoredOnce(t *testing.T) {
 // An OTLP span used to carry its model, tokens, and payloads only as raw attributes, so
 // the debugger showed none of them (#469). They now land in the span fields native
 // ingest fills, payload truncation included, and the tokens reach the trace totals
-// through the same rollup.
+// through the rollup in the ingest transaction.
 func TestOTLPTraces_GenAISpansShowModelTokensAndPayloads(t *testing.T) {
-	server, s, q, projectID := newOTLPServer(t)
-	ctx := context.Background()
+	server, _, q, projectID := newOTLPServer(t)
 
 	traceIDHex := newTraceIDHex()
 	agentID, chatID, largeID := newSpanIDHex(), newSpanIDHex(), newSpanIDHex()
@@ -954,7 +952,6 @@ func TestOTLPTraces_GenAISpansShowModelTokensAndPayloads(t *testing.T) {
 	assert.True(t, *large.InputTruncated, "an OTLP payload goes through the normal truncation")
 	assert.Greater(t, derefInt64(large.InputOriginalSizeBytes), int64(truncation.DefaultMaxBytes))
 
-	require.NoError(t, jobs.NewTraceRollupWorker(s).ProcessRollup(ctx, trace.ID))
 	detail := decodeJSONBody[TraceDetail](t, invokeGetTrace(t, server, projectID, trace.ID))
 	require.NotNil(t, detail.TotalTokensIn)
 	require.NotNil(t, detail.TotalTokensOut)
