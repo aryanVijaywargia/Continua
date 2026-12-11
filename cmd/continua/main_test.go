@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/db/gen/go/platform"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -65,6 +66,73 @@ func TestRunMigrationsDownRejectsTerminatedTracesWithIdentifiers(t *testing.T) {
 	if !strings.Contains(message, "terminated rows") {
 		t.Fatalf("expected rollback error to mention terminated rows, got %q", message)
 	}
+}
+
+// Rollup jobs still queued at upgrade have no worker after 000025, so that migration
+// recomputes the totals of every trace whose stored totals are stale (#441, #309). It
+// also clears token counts outside 0..1e12 (#503), so later rollups of the trace work.
+func TestMigrations24And25RepairTraceTotalsLeftToTheRollupWorker(t *testing.T) {
+	db := newIsolatedPlatformTestDatabase(t)
+	t.Setenv("DATABASE_URL", db.databaseURL)
+	ctx := context.Background()
+
+	var version int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT version FROM schema_migrations").Scan(&version))
+	require.NoError(t, runMigrationsDown(version-23))
+
+	traceID := uuid.New()
+	seed := []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO projects (id, name, api_key_hash) VALUES ($1, 'rollup repair', 'test-api-key-hash')`,
+			[]any{defaultPlatformProjectID}},
+		{`INSERT INTO traces (id, project_id, trace_id, status, start_time, end_time, total_spans)
+		  VALUES ($1, $2, 'stale', 'failed', '2026-01-01 00:00:00Z', '2026-01-01 00:00:03Z', 1)`,
+			[]any{traceID, defaultPlatformProjectID}},
+		{`INSERT INTO spans (trace_id, project_id, span_id, name, start_time, prompt_tokens, completion_tokens, total_cost)
+		  VALUES ($1, $2, 'a', 'llm', NOW(), 10, 5, 600000), ($1, $2, 'b', 'llm', NOW(), 20, 10, 600000)`,
+			[]any{traceID, defaultPlatformProjectID}},
+		{`INSERT INTO spans (trace_id, project_id, span_id, name, start_time, prompt_tokens, completion_tokens, total_tokens)
+		  VALUES ($1, $2, 'bad', 'llm', NOW(), 9223372036854775807, -5, 1000000000001)`,
+			[]any{traceID, defaultPlatformProjectID}},
+		{`INSERT INTO river_job (args, kind, max_attempts, queue)
+		  VALUES (jsonb_build_object('trace_id', $1::uuid), 'trace_rollup', 25, 'rollup')`,
+			[]any{traceID}},
+	}
+	for _, stmt := range seed {
+		_, err := db.pool.Exec(ctx, stmt.sql, stmt.args...)
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, runMigrationsUp())
+
+	readTotals := func() []any {
+		var spans, errorCount int32
+		var tokensIn, tokensOut, durationMs int64
+		var cost string
+		require.NoError(t, db.pool.QueryRow(ctx, `
+			SELECT total_spans, error_count, total_tokens_in, total_tokens_out, total_cost::text, duration_ms
+			FROM traces WHERE id = $1
+		`, traceID).Scan(&spans, &errorCount, &tokensIn, &tokensOut, &cost, &durationMs))
+		return []any{spans, errorCount, tokensIn, tokensOut, cost, durationMs}
+	}
+	want := []any{int32(3), int32(1), int64(30), int64(15), "1200000.000000", int64(3000)}
+	assert.Equal(t, want, readTotals(),
+		"a cost sum past NUMERIC(12,6) fits, a failed trace counts an error, and bad token counts add nothing")
+
+	var promptTokens, completionTokens, totalTokens *int64
+	require.NoError(t, db.pool.QueryRow(ctx,
+		"SELECT prompt_tokens, completion_tokens, total_tokens FROM spans WHERE trace_id = $1 AND span_id = 'bad'",
+		traceID).Scan(&promptTokens, &completionTokens, &totalTokens))
+	assert.Equal(t, []*int64{nil, nil, nil}, []*int64{promptTokens, completionTokens, totalTokens})
+
+	require.NoError(t, platform.New(db.pool).RollupTrace(ctx, traceID), "the next ingest can roll up the trace")
+	assert.Equal(t, want, readTotals())
+
+	var jobs int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT COUNT(*) FROM river_job WHERE kind = 'trace_rollup'").Scan(&jobs))
+	assert.Zero(t, jobs)
 }
 
 func TestNewServerApp_RejectsInvalidRetentionConfiguration(t *testing.T) {

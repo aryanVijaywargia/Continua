@@ -11,40 +11,40 @@ import (
 	"github.com/google/uuid"
 )
 
-const computeTraceRollups = `-- name: ComputeTraceRollups :one
-SELECT
-    COUNT(*)::int AS total_spans,
-    COALESCE(SUM(prompt_tokens), 0)::bigint AS total_tokens_in,
-    COALESCE(SUM(completion_tokens), 0)::bigint AS total_tokens_out,
-    COALESCE(SUM(total_cost), 0) AS total_cost,
+const rollupTrace = `-- name: RollupTrace :exec
+UPDATE traces
+SET
+    total_spans = totals.total_spans,
+    total_tokens_in = totals.total_tokens_in,
+    total_tokens_out = totals.total_tokens_out,
+    total_cost = totals.total_cost,
     -- A failed trace counts at least one error even when no span failed, as the
     -- engine projection does for a failed run.
-    GREATEST(
-        COUNT(*) FILTER (WHERE status IN ('failed', 'error')),
-        (SELECT COUNT(*) FROM traces t WHERE t.id = $1 AND t.status IN ('failed', 'error', 'cancelled'))
-    )::int AS error_count
-FROM spans
-WHERE trace_id = $1
+    error_count = CASE
+        WHEN totals.error_count = 0 AND traces.status IN ('failed', 'error', 'cancelled') THEN 1
+        ELSE totals.error_count
+    END,
+    duration_ms = CASE
+        WHEN traces.end_time IS NOT NULL AND traces.start_time IS NOT NULL
+        THEN EXTRACT(EPOCH FROM (traces.end_time - traces.start_time)) * 1000
+        ELSE traces.duration_ms
+    END
+FROM (
+    SELECT
+        COUNT(*) AS total_spans,
+        COALESCE(SUM(prompt_tokens), 0) AS total_tokens_in,
+        COALESCE(SUM(completion_tokens), 0) AS total_tokens_out,
+        COALESCE(SUM(total_cost), 0) AS total_cost,
+        COUNT(CASE WHEN status IN ('failed', 'error') THEN 1 END) AS error_count
+    FROM spans
+    WHERE trace_id = $1
+) AS totals
+WHERE traces.id = $1
 `
 
-type ComputeTraceRollupsRow struct {
-	TotalSpans     int32       `json:"total_spans"`
-	TotalTokensIn  int64       `json:"total_tokens_in"`
-	TotalTokensOut int64       `json:"total_tokens_out"`
-	TotalCost      interface{} `json:"total_cost"`
-	ErrorCount     int32       `json:"error_count"`
-}
-
-// Compute rollup values for a trace by aggregating span data.
-func (q *Queries) ComputeTraceRollups(ctx context.Context, traceID uuid.UUID) (ComputeTraceRollupsRow, error) {
-	row := q.db.QueryRow(ctx, computeTraceRollups, traceID)
-	var i ComputeTraceRollupsRow
-	err := row.Scan(
-		&i.TotalSpans,
-		&i.TotalTokensIn,
-		&i.TotalTokensOut,
-		&i.TotalCost,
-		&i.ErrorCount,
-	)
-	return i, err
+// Recompute a trace's totals from its spans. Ingest runs it inside the write
+// transaction, after it has locked the trace, so the totals commit with the spans.
+func (q *Queries) RollupTrace(ctx context.Context, traceID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, rollupTrace, traceID)
+	return err
 }

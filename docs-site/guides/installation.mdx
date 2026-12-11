@@ -135,7 +135,6 @@ Common optional variables:
 | `INGEST_DEPENDENCY_RETRY_WINDOW` | `15m` | Retry window for async batches waiting on dependencies |
 | `INGEST_FAILED_PAYLOAD_RETENTION` | `7d` | Retention window for failed async ingest payloads |
 | `RIVER_QUEUE_INGEST_WORKERS` | `4` | Ingest batch queue concurrency |
-| `RIVER_QUEUE_ROLLUP_WORKERS` | `10` | Rollup job concurrency |
 | `RIVER_QUEUE_MAINTENANCE_WORKERS` | `1` | Cleanup / maintenance job concurrency |
 | `RIVER_QUEUE_DEFAULT_WORKERS` | `1` | Catch-all queue concurrency |
 | `RIVER_FETCH_COOLDOWN` | `2ms` | Minimum gap between job fetches per queue, from `1ms` to `1s`. A queue drains at most workers ÷ cooldown jobs/s |

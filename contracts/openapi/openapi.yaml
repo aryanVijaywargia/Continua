@@ -3432,12 +3432,18 @@ components:
         prompt_tokens:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 1000000000000
         completion_tokens:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 1000000000000
         total_tokens:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 1000000000000
           deprecated: true
           description: Deprecated compatibility field. total_tokens-only payloads are rejected; provide prompt_tokens and/or completion_tokens for supported rollups.
         total_cost:

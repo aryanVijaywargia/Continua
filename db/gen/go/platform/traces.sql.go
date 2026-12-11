@@ -547,18 +547,6 @@ func (q *Queries) GetTraceUUID(ctx context.Context, arg GetTraceUUIDParams) (uui
 	return id, err
 }
 
-const getTraceVersion = `-- name: GetTraceVersion :one
-SELECT version FROM traces WHERE id = $1
-`
-
-// Get trace version for optimistic concurrency checks (e.g., rollup re-enqueue).
-func (q *Queries) GetTraceVersion(ctx context.Context, id uuid.UUID) (*int32, error) {
-	row := q.db.QueryRow(ctx, getTraceVersion, id)
-	var version *int32
-	err := row.Scan(&version)
-	return version, err
-}
-
 const listTraceSessionExternalIDs = `-- name: ListTraceSessionExternalIDs :many
 SELECT t.trace_id, s.external_id AS session_external_id
 FROM traces t
@@ -1076,44 +1064,6 @@ func (q *Queries) UpdateEngineTraceSummary(ctx context.Context, arg UpdateEngine
 		&i.NameSource,
 	)
 	return i, err
-}
-
-const updateTraceRollups = `-- name: UpdateTraceRollups :exec
-UPDATE traces
-SET
-    total_spans = $2,
-    total_tokens_in = $3,
-    total_tokens_out = $4,
-    total_cost = $5,
-    error_count = $6,
-    duration_ms = CASE
-        WHEN end_time IS NOT NULL AND start_time IS NOT NULL
-        THEN EXTRACT(EPOCH FROM (end_time - start_time)) * 1000
-        ELSE duration_ms
-    END,
-    updated_at = NOW()
-WHERE id = $1
-`
-
-type UpdateTraceRollupsParams struct {
-	ID             uuid.UUID      `json:"id"`
-	TotalSpans     *int32         `json:"total_spans"`
-	TotalTokensIn  int64          `json:"total_tokens_in"`
-	TotalTokensOut int64          `json:"total_tokens_out"`
-	TotalCost      pgtype.Numeric `json:"total_cost"`
-	ErrorCount     *int32         `json:"error_count"`
-}
-
-func (q *Queries) UpdateTraceRollups(ctx context.Context, arg UpdateTraceRollupsParams) error {
-	_, err := q.db.Exec(ctx, updateTraceRollups,
-		arg.ID,
-		arg.TotalSpans,
-		arg.TotalTokensIn,
-		arg.TotalTokensOut,
-		arg.TotalCost,
-		arg.ErrorCount,
-	)
-	return err
 }
 
 const updateTraceStatus = `-- name: UpdateTraceStatus :one
