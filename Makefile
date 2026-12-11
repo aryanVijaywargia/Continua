@@ -10,12 +10,14 @@
 #   GOWORK=off go get -modfile=tools/<name>.mod -tool <package>@<version>
 # -modfile does not work in workspace mode, so `go tool` runs with GOWORK=off.
 # sqlc output is version-stamped: another sqlc version dirties db/gen and engine/db/gen.
-# CGO_ENABLED=0 makes sqlc use its WebAssembly Postgres parser: same output, no C
-# compiler, and no build failure against newer macOS SDKs.
+# SQLC_CGO=0 (the default) makes sqlc use its WebAssembly Postgres parser: same output,
+# no C compiler, and no build failure against newer macOS SDKs. CI sets SQLC_CGO=1 for
+# the native parser, because the WebAssembly one crashes now and then (#542).
 # The CI lint job pins the same golangci-lint version in .github/workflows/ci.yml, and
 # contracts/package.json runs oapi-codegen from tools/oapi-codegen.mod.
 GO_TOOL = GOWORK=off go tool -modfile=$(CURDIR)/tools/$(1).mod $(1)
-SQLC := CGO_ENABLED=0 $(call GO_TOOL,sqlc)
+SQLC_CGO ?= 0
+SQLC := CGO_ENABLED=$(SQLC_CGO) $(call GO_TOOL,sqlc)
 MIGRATE := $(call GO_TOOL,migrate)
 # golangci-lint itself must run in workspace mode (the root module imports engine
 # through go.work), so build it with `go tool -n` and run the binary directly.

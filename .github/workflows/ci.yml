@@ -47,7 +47,7 @@ jobs:
         run: pnpm install
 
       - name: Generate code
-        run: make generate
+        run: make generate SQLC_CGO=1
 
       - name: Check for drift
         run: |
