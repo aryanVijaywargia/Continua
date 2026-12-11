@@ -148,6 +148,7 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 - Postgres is the only runtime DB until Phase 2, which moves the platform to SQLite (#475).
 - Existing migrations are immutable.
 - Create new migrations with `make migrate-create name=<description>`.
+- The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Migrate` (nothing runs it yet; #451 adds the SQLite store). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
 
 ## Workflow Patterns
 

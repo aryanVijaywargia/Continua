@@ -91,6 +91,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - After the first production release, treat existing migrations under `db/platform/migrations/` and `engine/db/migrations/` as immutable.
 - If you rewrite a pre-production migration, update any dependent down migrations, migration smoke tests, generated code, and docs that reference the old numbering or behavior.
 - Create new migrations with `make migrate-create name=<description>`.
+- The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Migrate` (nothing runs it yet; #451 adds the SQLite store). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
 - Current important platform tables include `projects`, `ingest_batches` (a `batch_key` dedupe table), `sessions`, `traces`, `spans`, and `span_events`.
 
 ## Config Reality
