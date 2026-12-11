@@ -5,8 +5,8 @@ A simple SDK for tracing AI agent executions.
 Example:
     from continua import Continua, trace, span, session
 
-    # Initialize the client
-    Continua.init(api_key="your_api_key")
+    # Initialize the client: http://localhost:8080, project "default"
+    Continua.init()
 
     # Use session context to group traces
     with session("user_session_123"):
@@ -19,8 +19,9 @@ Example:
             return result
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
+from ._connection import resolve_connection
 from .client import Continua
 from .engine_control import EngineControlClient
 from .exceptions import (
@@ -43,6 +44,7 @@ __all__ = [
     # Core client
     "Continua",
     "EngineControlClient",
+    "resolve_connection",
     # Decorators and context managers
     "trace",
     "span",

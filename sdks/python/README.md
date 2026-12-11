@@ -14,16 +14,14 @@ pip install continua-sdk
 
 ## Quick Start
 
-Initialize the client once at process startup:
+Start a Continua server on your machine, then initialize the client once at
+process startup. With no argument, the client sends to `http://localhost:8080`
+and the server writes to its `default` project:
 
 ```python
 from continua import Continua, span, trace
 
-Continua.init(
-    api_key="your-api-key",
-    endpoint="https://api.your-continua-host.com",
-    ingest_mode="server_default",  # or "sync", "async_v2"
-)
+Continua.init()
 
 
 @trace(name="answer_question")
@@ -40,20 +38,42 @@ def answer_question(question: str) -> str:
         return answer
 ```
 
-For a local or self-hosted Continua server, point the SDK at your server URL:
+## Configuration
+
+`Continua.init()`, `EngineControlClient`, and `ActivityWorker` take the same three
+settings. An argument wins over its environment variable.
+
+| Argument | Environment variable | Default | Effect |
+| --- | --- | --- | --- |
+| `endpoint` | `CONTINUA_ENDPOINT` | `http://localhost:8080` | Server URL |
+| `project` | `CONTINUA_PROJECT` | the server's `default` project | Sent as `X-Continua-Project`; the server creates the project on first use |
+| `token` | `CONTINUA_AUTH_TOKEN` | none | Sent as `Authorization: Bearer <token>`; needed only when the server has `CONTINUA_AUTH_TOKEN` set |
 
 ```python
-from continua import Continua
-
 Continua.init(
-    api_key="dev-api-key",
-    endpoint="http://localhost:8080",
+    endpoint="http://continua.internal:8080",
+    project="checkout-agent",
+    token="...",
 )
 ```
 
-This package is the client library only. It sends data to a hosted or
-self-hosted Continua server; it does not install or run the Go server,
-Postgres, River workers, or debugger UI.
+A server on a loopback address needs no credential. A server on any other
+address requires the bearer token. The endpoint must start with `http://` or
+`https://`; any other value raises `ValueError`.
+
+To send your own REST requests to the same server and project, call
+`resolve_connection()`. It applies the same rules and returns the URL and headers:
+
+```python
+import httpx
+from continua import resolve_connection
+
+endpoint, headers = resolve_connection()
+traces = httpx.get(f"{endpoint}/api/traces", headers=headers).json()
+```
+
+This package is the client library only. It sends data to a Continua server; it
+does not install or run the Go server, Postgres, River workers, or debugger UI.
 
 ## Async Ingest Modes
 
@@ -84,10 +104,8 @@ uv build
 
 `tests/test_worker_e2e_integration.py` exercises a live Python `ActivityWorker`
 against the Go engine remote activity REST endpoints. Run it with
-`CONTINUA_ENDPOINT` and `CONTINUA_API_KEY` pointing at a local platform server.
-The same database must also have
-`continua-engine migrate up` applied and `continua-engine serve` running, with a
-project/API key seeded using the SHA-256 hash scheme in `scripts/seed-demo.sh`.
+`CONTINUA_ENDPOINT` pointing at a local platform server. The same database must
+also have `continua-engine migrate up` applied and `continua-engine serve` running.
 
 ## Publishing
 

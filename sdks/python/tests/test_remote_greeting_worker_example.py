@@ -29,9 +29,7 @@ def load_remote_greeting_worker_module() -> ModuleType:
 def test_build_worker_registers_compose_greeting() -> None:
     module = load_remote_greeting_worker_module()
 
-    worker = module.build_worker(
-        api_key="test-key", endpoint="http://localhost:9"
-    )
+    worker = module.build_worker()
     try:
         assert isinstance(worker, continua.ActivityWorker)
         assert "examples.compose-greeting" in worker._handlers

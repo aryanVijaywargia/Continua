@@ -19,7 +19,7 @@ def test_ingest_adds_to_batch_queue():
         # Reset singleton
         Continua._instance = None
 
-        client = Continua(api_key="test-key", endpoint="http://localhost:8080")
+        client = Continua(endpoint="http://localhost:8080")
 
         # Add items via ingest (without flush)
         client.ingest(
@@ -50,7 +50,7 @@ def test_ingest_with_flush_sends_immediately():
         from continua import Continua
 
         Continua._instance = None
-        client = Continua(api_key="test-key", endpoint="http://localhost:8080")
+        client = Continua(endpoint="http://localhost:8080")
 
         # Add items via ingest with flush=True
         client.ingest(
@@ -84,7 +84,7 @@ def test_ingest_empty_does_nothing():
         from continua import Continua
 
         Continua._instance = None
-        client = Continua(api_key="test-key", endpoint="http://localhost:8080")
+        client = Continua(endpoint="http://localhost:8080")
 
         # Call ingest with no data
         client.ingest()
@@ -106,7 +106,7 @@ def test_singleton_pattern():
 
         Continua._instance = None
 
-        client1 = Continua.init(api_key="key1", endpoint="http://localhost:8080")
+        client1 = Continua.init(endpoint="http://localhost:8080")
         client2 = Continua.get_instance()
 
         assert client1 is client2
@@ -137,7 +137,6 @@ def test_sync_ingest_mode_sets_sync_query_param():
 
         Continua._instance = None
         client = Continua(
-            api_key="test-key",
             endpoint="http://localhost:8080",
             ingest_mode="sync",
         )
@@ -162,7 +161,6 @@ def test_async_v2_ingest_mode_sets_header():
 
         Continua._instance = None
         client = Continua(
-            api_key="test-key",
             endpoint="http://localhost:8080",
             ingest_mode="async_v2",
         )
@@ -192,7 +190,7 @@ def test_wait_for_batch_returns_terminal_response():
             from continua import Continua
 
             Continua._instance = None
-            client = Continua(api_key="test-key", endpoint="http://localhost:8080")
+            client = Continua(endpoint="http://localhost:8080")
 
             result = client.wait_for_batch("batch-1", timeout=5, poll_interval=0.01)
 
@@ -215,7 +213,7 @@ def test_wait_for_batch_times_out():
                 from continua import Continua
 
                 Continua._instance = None
-                client = Continua(api_key="test-key", endpoint="http://localhost:8080")
+                client = Continua(endpoint="http://localhost:8080")
 
                 with pytest.raises(TimeoutError, match="Timed out waiting for batch"):
                     client.wait_for_batch("batch-1", timeout=0.15, poll_interval=0.01)
@@ -235,7 +233,7 @@ def test_wait_for_batch_not_found_is_clear():
         from continua.exceptions import NetworkError
 
         Continua._instance = None
-        client = Continua(api_key="test-key", endpoint="http://localhost:8080")
+        client = Continua(endpoint="http://localhost:8080")
 
         with pytest.raises(NetworkError, match="Batch not found"):
             client.wait_for_batch("batch-1", timeout=1, poll_interval=0.01)
@@ -267,7 +265,7 @@ def sync_client():
         from continua import Continua
 
         Continua._instance = None
-        client = Continua(api_key="test-key", ingest_mode="sync")
+        client = Continua(ingest_mode="sync")
         yield client, mock_client
         client._batch.shutdown()
 

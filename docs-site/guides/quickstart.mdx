@@ -49,11 +49,8 @@ pip install continua-sdk
 ```python
 from continua import Continua, span, trace
 
-# The SDK still requires an api_key argument; the server ignores its value.
-Continua.init(
-    api_key="local",
-    endpoint="http://127.0.0.1:8080",
-)
+# Sends to http://localhost:8080. The server writes to its "default" project.
+Continua.init()
 
 
 @trace(name="hello_continua")

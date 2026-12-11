@@ -57,10 +57,10 @@ http://127.0.0.1:8080
 
 The server binds `127.0.0.1` by default and needs no credential there. Requests without an `X-Continua-Project` header go to the `default` project, which the server creates at start.
 
-Send sample traces (needs Python and uv; the SDK still requires an API key argument, but the server ignores its value):
+Send sample traces (needs Python and uv):
 
 ```bash
-CONTINUA_API_URL=http://127.0.0.1:8080 CONTINUA_API_KEY=local make e2e
+make e2e
 ```
 
 To listen on another address, set `HOST` and `CONTINUA_AUTH_TOKEN`. The server refuses to start on a non-loopback address without a token, and then every API route except `GET /api/health` needs `Authorization: Bearer <token>`. The console pages load without the token; the console asks for it on the first `401` and keeps it for the browser tab.
@@ -133,11 +133,7 @@ Create a trace:
 ```python
 from continua import Continua, span, trace
 
-Continua.init(
-    api_key="default",
-    endpoint="http://localhost:8080",
-    ingest_mode="server_default",  # or "sync", "async_v2"
-)
+Continua.init()  # http://localhost:8080, project "default"
 
 
 @trace(name="agent-run")

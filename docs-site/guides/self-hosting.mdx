@@ -212,13 +212,15 @@ lsof -nP -iTCP:8080
 
 ### App is up but no traces appear
 
-SDK traces without an `X-Continua-Project` header land in the `default` project. Check
-that the UI shows that project.
+SDK traces without an `X-Continua-Project` header land in the `default` project. The
+Python SDK sends that header only when you pass `project=` or set `CONTINUA_PROJECT`.
+Check that the UI shows the project you sent data to.
 
 ### Requests fail with `401 unauthorized`
 
 `CONTINUA_AUTH_TOKEN` is set. Send `Authorization: Bearer <token>` with the same value.
-In the debugger console, enter the same value on the **Enter access token** screen.
+For the Python SDK, pass `token=` or set `CONTINUA_AUTH_TOKEN` where it runs. In the
+debugger console, enter the same value on the **Enter access token** screen.
 
 ### Native server fails with `DATABASE_URL environment variable is required`
 

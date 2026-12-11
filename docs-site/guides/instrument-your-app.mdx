@@ -5,8 +5,7 @@ description: "End-to-end: install the SDK, wrap your agent's entry point, send y
 
 This guide takes you from zero to a real, useful trace in your own app in about ten
 minutes. It assumes you have a running Continua server (see [Quickstart](/guides/quickstart)).
-The SDK still requires an `api_key` argument, but the server ignores its value, and the
-traces land in the `default` project.
+The SDK needs no key on a loopback server.
 
 ## 1. Install the SDK
 
@@ -18,15 +17,17 @@ pip install continua-sdk
 
 ```python
 # myagent/bootstrap.py
-import os
 from continua import Continua
 
 Continua.init(
-    api_key=os.environ["CONTINUA_API_KEY"],
-    endpoint=os.environ.get("CONTINUA_API_URL", "http://localhost:8080"),
+    project="my-agent",  # omit to use the "default" project
     ingest_mode="async_v2",  # use "sync" for tests / CLIs
 )
 ```
+
+The SDK sends to `CONTINUA_ENDPOINT` (default `http://localhost:8080`). When the server
+has `CONTINUA_AUTH_TOKEN` set, set the same variable for your app, or pass `token=`.
+`CONTINUA_PROJECT` sets the project when you do not pass `project=`.
 
 Import `bootstrap` once from your entry point (or whatever bootstrapping module your
 framework uses) before any traced code runs.

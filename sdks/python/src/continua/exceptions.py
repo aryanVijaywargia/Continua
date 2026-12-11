@@ -12,10 +12,11 @@ class ContinuaError(Exception):
 class AuthenticationError(ContinuaError):
     """Raised when API authentication fails (401 Unauthorized).
 
-    This error indicates an invalid or missing API key.
+    The server has CONTINUA_AUTH_TOKEN set, and the request sent no bearer token
+    or a wrong one. Pass ``token=`` or set CONTINUA_AUTH_TOKEN.
     """
 
-    def __init__(self, message: str = "Invalid or missing API key") -> None:
+    def __init__(self, message: str = "Invalid or missing bearer token") -> None:
         super().__init__(message)
         self.message = message
 

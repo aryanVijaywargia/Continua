@@ -4,8 +4,7 @@ Local runbook:
 - Start Postgres and set DATABASE_URL for the target database.
 - Run `continua serve`.
 - Run `continua-engine migrate up` and `continua-engine serve` against the same DATABASE_URL.
-- Seed a project API key using the same scheme as `scripts/seed-demo.sh`.
-- Set CONTINUA_ENDPOINT and CONTINUA_API_KEY for that server and project.
+- Set CONTINUA_ENDPOINT to that server. The tests use its `default` project.
 """
 
 from __future__ import annotations
@@ -31,7 +30,6 @@ from continua import (
 from continua.types import EngineRunResponse, EngineRunStatus, EngineStartRunResponse
 
 CONTINUA_ENDPOINT = os.environ.get("CONTINUA_ENDPOINT", "http://localhost:8081")
-CONTINUA_API_KEY = os.environ.get("CONTINUA_API_KEY", "test-api-key-12345")
 REMOTE_DEMO_DEFINITION_NAME = "darklaunch.remote-demo"
 REMOTE_DEMO_DEFINITION_VERSION = "v1"
 REMOTE_ACTIVITY_TYPE = "darklaunch.remote-compose-greeting"
@@ -53,7 +51,6 @@ pytestmark = pytest.mark.skipif(
 
 def _client() -> EngineControlClient:
     return EngineControlClient(
-        api_key=CONTINUA_API_KEY,
         endpoint=CONTINUA_ENDPOINT,
         timeout=10.0,
     )
@@ -91,7 +88,6 @@ def running_worker(
     poll_interval: float = 0.2,
 ) -> Iterator[ActivityWorker]:
     worker = ActivityWorker(
-        api_key=CONTINUA_API_KEY,
         endpoint=CONTINUA_ENDPOINT,
         worker_id=worker_id,
         lease_duration=lease_duration,
