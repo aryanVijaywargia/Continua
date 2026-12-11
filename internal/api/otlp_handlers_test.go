@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,9 +24,12 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/continua-ai/continua/db/gen/go/platform"
+	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/ingest"
+	"github.com/continua-ai/continua/internal/jobs"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
+	"github.com/continua-ai/continua/pkg/truncation"
 )
 
 // Acceptance criterion: "Continua exposes a documented OTLP trace ingestion endpoint",
@@ -843,4 +848,115 @@ func TestOTLPTraces_SpanEventsAreStoredOnce(t *testing.T) {
 	assert.WithinDuration(t, start.Add(2*time.Second), exception.EventTs.Time, time.Microsecond)
 	assert.Equal(t, "Traceback (most recent call last):\n  ValueError: bad input",
 		jsonObject(t, exception.Payload)["exception.stacktrace"])
+}
+
+// An OTLP span used to carry its model, tokens, and payloads only as raw attributes, so
+// the debugger showed none of them (#469). They now land in the span fields native
+// ingest fills, payload truncation included, and the tokens reach the trace totals
+// through the same rollup.
+func TestOTLPTraces_GenAISpansShowModelTokensAndPayloads(t *testing.T) {
+	server, s, q, projectID := newOTLPServer(t)
+	ctx := context.Background()
+
+	traceIDHex := newTraceIDHex()
+	agentID, chatID, largeID := newSpanIDHex(), newSpanIDHex(), newSpanIDHex()
+	largeInput := `{"messages":[{"role":"user","content":"` + strings.Repeat("a", truncation.DefaultMaxBytes) + `"}]}`
+	// Two counts near the int64 maximum overflowed the rollup's bigint SUM; they are not counts.
+	outOfRange := func() otlpSpanFixture {
+		return otlpSpanFixture{
+			Name:        "chat with out-of-range counts",
+			SpanIDHex:   newSpanIDHex(),
+			ParentIDHex: agentID,
+			Attributes: map[string]any{
+				"gen_ai.operation.name":      "chat",
+				"gen_ai.usage.input_tokens":  int64(math.MaxInt64),
+				"gen_ai.usage.output_tokens": int64(math.MaxInt64),
+			},
+		}
+	}
+	body := encodeOTLPExport(t, otlpExportFixture{TraceIDHex: traceIDHex, Spans: []otlpSpanFixture{
+		{
+			Name:       "invoke_agent planner",
+			SpanIDHex:  agentID,
+			Attributes: map[string]any{"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "planner"},
+		},
+		{
+			Name:        "chat gpt-4o-mini",
+			SpanIDHex:   chatID,
+			ParentIDHex: agentID,
+			Attributes: map[string]any{
+				"gen_ai.operation.name":      "chat",
+				"gen_ai.provider.name":       "openai",
+				"gen_ai.request.model":       "gpt-4o-mini",
+				"gen_ai.response.model":      "gpt-4o-mini-2024-07-18",
+				"gen_ai.usage.input_tokens":  int64(24),
+				"gen_ai.usage.output_tokens": int64(18),
+				"gen_ai.input.messages":      `[{"role":"user","parts":[{"type":"text","content":"Tell me a joke"}]}]`,
+				"gen_ai.output.messages":     `[{"role":"assistant","parts":[{"type":"text","content":"No."}]}]`,
+			},
+		},
+		{
+			Name:        "ChatOpenAI",
+			SpanIDHex:   largeID,
+			ParentIDHex: agentID,
+			Attributes: map[string]any{
+				"openinference.span.kind":    "LLM",
+				"llm.model_name":             "gpt-4o",
+				"llm.token_count.prompt":     int64(100),
+				"llm.token_count.completion": int64(7),
+				"input.value":                largeInput,
+				"input.mime_type":            "application/json",
+			},
+		},
+		outOfRange(),
+		outOfRange(),
+	}})
+	rec := invokeOTLPTraces(t, server, projectID, body)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	trace := requireTraceByExternalID(t, q, projectID, traceIDHex)
+	spans := map[string]Span{}
+	for _, span := range decodeJSONBody[SpanList](t, invokeListSpansByTrace(t, server, projectID, trace.ID)).Spans {
+		spans[span.SpanId] = span
+	}
+	require.Len(t, spans, 5)
+
+	assert.Equal(t, SpanKindAGENT, spans[agentID].Kind)
+	chat := spans[chatID]
+	assert.Equal(t, SpanKindLLM, chat.Kind)
+	assert.Equal(t, "gpt-4o-mini-2024-07-18", derefString(chat.Model))
+	assert.Equal(t, "openai", derefString(chat.Provider))
+	require.NotNil(t, chat.TokensIn)
+	require.NotNil(t, chat.TokensOut)
+	assert.Equal(t, []int{24, 18}, []int{*chat.TokensIn, *chat.TokensOut})
+	assert.True(t, chat.HasInput)
+	assert.True(t, chat.HasOutput)
+
+	payloadRec := httptest.NewRecorder()
+	payloadReq := httptest.NewRequest(http.MethodGet, "/api/traces/"+trace.ID.String()+"/spans/"+chat.Id.String()+"/payload", nil)
+	server.GetSpanPayload(payloadRec, payloadReq.WithContext(context.WithValue(payloadReq.Context(), middleware.ProjectIDKey, projectID)),
+		trace.ID, chat.Id, GetSpanPayloadParams{})
+	require.Equal(t, http.StatusOK, payloadRec.Code, "body: %s", payloadRec.Body.String())
+	var payload struct {
+		Input, Output json.RawMessage
+		Metadata      map[string]any
+	}
+	require.NoError(t, json.Unmarshal(payloadRec.Body.Bytes(), &payload))
+	assert.JSONEq(t, `[{"role":"user","parts":[{"type":"text","content":"Tell me a joke"}]}]`, string(payload.Input))
+	assert.JSONEq(t, `[{"role":"assistant","parts":[{"type":"text","content":"No."}]}]`, string(payload.Output))
+	attrs := nestedObject(t, payload.Metadata, spanMetaOTelKey, spanMetaAttributesKey)
+	assert.NotContains(t, attrs, "gen_ai.input.messages", "a payload attribute moves to the input")
+	assert.Contains(t, attrs, "gen_ai.request.model", "every other attribute stays")
+
+	large := spans[largeID]
+	assert.Equal(t, "gpt-4o", derefString(large.Model))
+	require.NotNil(t, large.InputTruncated)
+	assert.True(t, *large.InputTruncated, "an OTLP payload goes through the normal truncation")
+	assert.Greater(t, derefInt64(large.InputOriginalSizeBytes), int64(truncation.DefaultMaxBytes))
+
+	require.NoError(t, jobs.NewTraceRollupWorker(s).ProcessRollup(ctx, trace.ID))
+	detail := decodeJSONBody[TraceDetail](t, invokeGetTrace(t, server, projectID, trace.ID))
+	require.NotNil(t, detail.TotalTokensIn)
+	require.NotNil(t, detail.TotalTokensOut)
+	assert.Equal(t, []int{124, 25}, []int{*detail.TotalTokensIn, *detail.TotalTokensOut})
 }
