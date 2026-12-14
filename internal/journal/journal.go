@@ -44,6 +44,8 @@ type Service struct {
 	store           *sqlite.Store
 	projectID       uuid.UUID
 	crashAfterBegin bool
+	// ops feeds the group committer; nil when each call commits on its own.
+	ops chan *txOp
 
 	schemaMu sync.Mutex
 	schemaOK bool
@@ -61,7 +63,7 @@ func New(s *sqlite.Store) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve the journal's project: %w", err)
 	}
-	return &Service{
+	svc := &Service{
 		store:     s,
 		projectID: project.ID,
 		// A test hook (#579 P5): SIGKILL the server after a begin commits, before it answers.
@@ -69,7 +71,14 @@ func New(s *sqlite.Store) (*Service, error) {
 		attached:        map[string]int{},
 		gateWait:        map[string]chan struct{}{},
 		work:            make(chan struct{}),
-	}, nil
+	}
+	// P8 measures both: CONTINUA_JOURNAL_GROUP_COMMIT=1 commits concurrent calls together.
+	// The committer lives as long as the process.
+	if os.Getenv("CONTINUA_JOURNAL_GROUP_COMMIT") == "1" {
+		svc.ops = make(chan *txOp)
+		go svc.committer()
+	}
+	return svc, nil
 }
 
 // jtx is one write transaction over the journal tables and the platform's spans.
@@ -84,9 +93,72 @@ func (s *Service) withTx(ctx context.Context, fn func(*jtx) error) error {
 	if err := s.ensureSchema(ctx); err != nil {
 		return err
 	}
-	return s.store.WithEngineTx(ctx, func(tx *sql.Tx, st store.Tx) error {
-		return fn(&jtx{Tx: tx, st: st, s: s, now: time.Now().UnixMicro()})
-	})
+	if s.ops == nil {
+		return s.store.WithEngineTx(ctx, func(tx *sql.Tx, st store.Tx) error {
+			return fn(&jtx{Tx: tx, st: st, s: s, now: time.Now().UnixMicro()})
+		})
+	}
+	op := &txOp{ctx: ctx, fn: fn, done: make(chan error, 1)}
+	select {
+	case s.ops <- op:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return <-op.done
+}
+
+// txOp is one caller's transaction body, waiting for the group committer.
+type txOp struct {
+	ctx  context.Context
+	fn   func(*jtx) error
+	done chan error
+}
+
+// maxGroup caps how many callers share one commit.
+const maxGroup = 128
+
+// committer runs the callers that queued while the previous commit ran in one write
+// transaction, each inside its own savepoint, so the group pays for one commit and one
+// fsync. A caller's error rolls back only its savepoint.
+func (s *Service) committer() {
+	for op := range s.ops {
+		group := []*txOp{op}
+	drain:
+		for len(group) < maxGroup {
+			select {
+			case next := <-s.ops:
+				group = append(group, next)
+			default:
+				break drain
+			}
+		}
+		results := make([]error, len(group))
+		err := s.store.WithEngineTx(context.Background(), func(tx *sql.Tx, st store.Tx) error {
+			for i, op := range group {
+				if results[i] = op.ctx.Err(); results[i] != nil {
+					continue
+				}
+				if _, err := tx.Exec("SAVEPOINT op"); err != nil {
+					return err
+				}
+				if results[i] = op.fn(&jtx{Tx: tx, st: st, s: s, now: time.Now().UnixMicro()}); results[i] != nil {
+					if _, err := tx.Exec("ROLLBACK TO op"); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.Exec("RELEASE op"); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		for i, op := range group {
+			if err != nil && results[i] == nil {
+				results[i] = err
+			}
+			op.done <- results[i]
+		}
+	}
 }
 
 // ensureSchema creates the journal tables on first use.
