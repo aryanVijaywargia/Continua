@@ -46,7 +46,8 @@ finished `flush()` can be read back at once, for example with `GET /api/traces`.
 ## Idempotency with `batch_key`
 
 The server treats `batch_key` (a string you supply per batch) as an idempotency token.
-Repeating the same `batch_key` will not double-write. Use this when:
+Repeating the same batch with the same `batch_key` will not double-write. The same
+`batch_key` with other records is refused with `409 batch_key_conflict`. Use this when:
 
 - Retrying a batch after a network blip.
 - Re-running a deterministic pipeline step that may have partially succeeded.

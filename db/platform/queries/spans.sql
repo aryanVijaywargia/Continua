@@ -54,13 +54,17 @@ RETURNING *;
 -- never replace a stored value either, so a late start record or a partial patch cannot
 -- reopen a settled span or reset its kind and level. 'failed'/'error' is never downgraded.
 --
+-- The INSERT writes duration_ms too, so a span sent in one record gets the duration
+-- that a second identical record would give it (#552). A start_time at or before
+-- 0001-01-01 (Go's zero time) counts as no start time, as in the merge below.
+--
 -- created_at and updated_at key the live timeline poll, so they are the write time
 -- (clock_timestamp()), not the transaction start (NOW()). Ingest writes a span only while
 -- it holds the trace's row lock, so a batch that commits later stamps later times than
 -- every row a poll can already have seen, even when its transaction began first.
 INSERT INTO spans (
     project_id, trace_id, span_id, parent_span_id, name, type,
-    status, status_message, level, start_time, end_time,
+    status, status_message, level, start_time, end_time, duration_ms,
     input, input_truncated, input_original_size_bytes, input_truncation_reason,
     output, output_truncated, output_original_size_bytes, output_truncation_reason,
     model, provider, prompt_tokens, completion_tokens, total_tokens, total_cost,
@@ -69,6 +73,10 @@ INSERT INTO spans (
 VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10, $11,
+    CASE
+        WHEN $11::timestamptz IS NOT NULL AND $10::timestamptz > '0001-01-01 00:00:00+00'::timestamptz
+        THEN EXTRACT(EPOCH FROM ($11::timestamptz - $10::timestamptz)) * 1000
+    END,
     $12, $13, $14, $15,
     $16, $17, $18, $19,
     $20, $21, $22, $23, $24, $25,
@@ -128,8 +136,10 @@ ON CONFLICT (trace_id, span_id) DO UPDATE SET
     completion_tokens = COALESCE(EXCLUDED.completion_tokens, spans.completion_tokens),
     total_tokens = COALESCE(EXCLUDED.total_tokens, spans.total_tokens),
     total_cost = COALESCE(EXCLUDED.total_cost, spans.total_cost),
+    -- A stored NULL merges as {}: `NULL || x` is NULL, which dropped the metadata of
+    -- every later record of a span whose first record had none (#552).
     metadata = CASE
-        WHEN EXCLUDED.metadata IS NOT NULL THEN spans.metadata || EXCLUDED.metadata
+        WHEN EXCLUDED.metadata IS NOT NULL THEN COALESCE(spans.metadata, '{}'::jsonb) || EXCLUDED.metadata
         ELSE spans.metadata
     END,
     sequence = COALESCE(EXCLUDED.sequence, spans.sequence),

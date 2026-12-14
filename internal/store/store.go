@@ -81,9 +81,10 @@ type Store interface {
 // Tx is the write transaction that Store.WithTx passes to its function. These are the
 // writes of the ingest path.
 type Tx interface {
-	// ClaimBatch claims batchKey for the project, or returns the batch that already
-	// holds it. A transaction that does not commit leaves the key free.
-	ClaimBatch(ctx context.Context, projectID uuid.UUID, batchKey string) (BatchClaim, error)
+	// ClaimBatch claims batchKey for the project and stores payloadHash with the batch,
+	// or returns the batch that already holds the key. A transaction that does not
+	// commit leaves the key free.
+	ClaimBatch(ctx context.Context, projectID uuid.UUID, batchKey, payloadHash string) (BatchClaim, error)
 	// UpsertSessionContext finds or creates the session with externalID and stores the
 	// context in params: a stored non-empty value stays, a missing one is filled, and
 	// the metadata merges key by key.

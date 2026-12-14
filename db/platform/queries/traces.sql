@@ -152,8 +152,10 @@ ON CONFLICT (project_id, trace_id) DO UPDATE SET
     tags = CASE WHEN EXCLUDED.tags IS NOT NULL AND array_length(EXCLUDED.tags, 1) > 0 THEN EXCLUDED.tags ELSE traces.tags END,
     environment = COALESCE(EXCLUDED.environment, traces.environment),
     release = COALESCE(EXCLUDED.release, traces.release),
+    -- A stored NULL merges as {}: `NULL || x` is NULL, which dropped the metadata of
+    -- every later record of a trace whose first record had none (#552).
     metadata = CASE
-        WHEN EXCLUDED.metadata IS NOT NULL THEN traces.metadata || EXCLUDED.metadata
+        WHEN EXCLUDED.metadata IS NOT NULL THEN COALESCE(traces.metadata, '{}'::jsonb) || EXCLUDED.metadata
         ELSE traces.metadata
     END,
     input = COALESCE(EXCLUDED.input, traces.input),
