@@ -16,7 +16,7 @@ SELECT COUNT(*) FROM sessions WHERE project_id = ?
 `
 
 func (q *Queries) CountSessions(ctx context.Context, projectID uuid.UUID) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countSessions, projectID)
+	row := q.queryRow(ctx, q.countSessionsStmt, countSessions, projectID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -39,7 +39,7 @@ type GetOrCreateSessionByExternalIDParams struct {
 // Upsert a session by (project_id, external_id). Creates if not exists, refreshes
 // updated_at if exists.
 func (q *Queries) GetOrCreateSessionByExternalID(ctx context.Context, arg GetOrCreateSessionByExternalIDParams) (Session, error) {
-	row := q.db.QueryRowContext(ctx, getOrCreateSessionByExternalID,
+	row := q.queryRow(ctx, q.getOrCreateSessionByExternalIDStmt, getOrCreateSessionByExternalID,
 		arg.ID,
 		arg.ProjectID,
 		arg.ExternalID,
@@ -64,7 +64,7 @@ SELECT id, project_id, external_id, name, user_id, metadata, created_at, updated
 `
 
 func (q *Queries) GetSession(ctx context.Context, id uuid.UUID) (Session, error) {
-	row := q.db.QueryRowContext(ctx, getSession, id)
+	row := q.queryRow(ctx, q.getSessionStmt, getSession, id)
 	var i Session
 	err := row.Scan(
 		&i.ID,
@@ -98,7 +98,7 @@ type GetSessionWithTraceCountRow struct {
 }
 
 func (q *Queries) GetSessionWithTraceCount(ctx context.Context, arg GetSessionWithTraceCountParams) (GetSessionWithTraceCountRow, error) {
-	row := q.db.QueryRowContext(ctx, getSessionWithTraceCount, arg.ID, arg.ProjectID)
+	row := q.queryRow(ctx, q.getSessionWithTraceCountStmt, getSessionWithTraceCount, arg.ID, arg.ProjectID)
 	var i GetSessionWithTraceCountRow
 	err := row.Scan(
 		&i.Session.ID,
@@ -135,7 +135,7 @@ type ListSessionsWithTraceCountRow struct {
 }
 
 func (q *Queries) ListSessionsWithTraceCount(ctx context.Context, arg ListSessionsWithTraceCountParams) ([]ListSessionsWithTraceCountRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSessionsWithTraceCount, arg.ProjectID, arg.Offset, arg.Limit)
+	rows, err := q.query(ctx, q.listSessionsWithTraceCountStmt, listSessionsWithTraceCount, arg.ProjectID, arg.Offset, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +182,7 @@ type UpdateSessionParams struct {
 }
 
 func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) (Session, error) {
-	row := q.db.QueryRowContext(ctx, updateSession,
+	row := q.queryRow(ctx, q.updateSessionStmt, updateSession,
 		arg.Name,
 		arg.Metadata,
 		arg.UpdatedAt,
@@ -256,7 +256,7 @@ type UpsertSessionContextParams struct {
 // 1 and rounds a large integer). The store writes only JSON objects. The CAST makes
 // metadata a string, not a *string, in Go.
 func (q *Queries) UpsertSessionContext(ctx context.Context, arg UpsertSessionContextParams) (Session, error) {
-	row := q.db.QueryRowContext(ctx, upsertSessionContext,
+	row := q.queryRow(ctx, q.upsertSessionContextStmt, upsertSessionContext,
 		arg.ID,
 		arg.ProjectID,
 		arg.ExternalID,

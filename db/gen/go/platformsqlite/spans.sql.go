@@ -69,7 +69,7 @@ type CreateSpanParams struct {
 // The caller binds id, server_received_at, created_at and updated_at, which Postgres
 // fills from column defaults.
 func (q *Queries) CreateSpan(ctx context.Context, arg CreateSpanParams) (Span, error) {
-	row := q.db.QueryRowContext(ctx, createSpan,
+	row := q.queryRow(ctx, q.createSpanStmt, createSpan,
 		arg.ID,
 		arg.ProjectID,
 		arg.TraceID,
@@ -163,7 +163,7 @@ type GetSpanPayloadRow struct {
 }
 
 func (q *Queries) GetSpanPayload(ctx context.Context, arg GetSpanPayloadParams) (GetSpanPayloadRow, error) {
-	row := q.db.QueryRowContext(ctx, getSpanPayload, arg.ID, arg.TraceID, arg.ProjectID)
+	row := q.queryRow(ctx, q.getSpanPayloadStmt, getSpanPayload, arg.ID, arg.TraceID, arg.ProjectID)
 	var i GetSpanPayloadRow
 	err := row.Scan(&i.Input, &i.Output, &i.Metadata)
 	return i, err
@@ -221,7 +221,7 @@ type ListSpanSummariesByTraceRow struct {
 // Reads no payload column (input, output, metadata), so the cost of a list read does
 // not grow with payload size.
 func (q *Queries) ListSpanSummariesByTrace(ctx context.Context, arg ListSpanSummariesByTraceParams) ([]ListSpanSummariesByTraceRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSpanSummariesByTrace, arg.TraceID, arg.ProjectID)
+	rows, err := q.query(ctx, q.listSpanSummariesByTraceStmt, listSpanSummariesByTrace, arg.TraceID, arg.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -434,7 +434,7 @@ type UpsertSpanParams struct {
 // that commits later binds a later time. updated_at never moves back, as in the span
 // triggers that bump the trace.
 func (q *Queries) UpsertSpan(ctx context.Context, arg UpsertSpanParams) (Span, error) {
-	row := q.db.QueryRowContext(ctx, upsertSpan,
+	row := q.queryRow(ctx, q.upsertSpanStmt, upsertSpan,
 		arg.ID,
 		arg.ProjectID,
 		arg.TraceID,

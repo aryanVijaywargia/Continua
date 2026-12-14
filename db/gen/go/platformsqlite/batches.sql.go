@@ -30,7 +30,7 @@ type ClaimBatchParams struct {
 // from an update, so GetBatchID then reads that batch. Writes are serialized, so that
 // batch has committed.
 func (q *Queries) ClaimBatch(ctx context.Context, arg ClaimBatchParams) (uuid.UUID, error) {
-	row := q.db.QueryRowContext(ctx, claimBatch,
+	row := q.queryRow(ctx, q.claimBatchStmt, claimBatch,
 		arg.ID,
 		arg.ProjectID,
 		arg.BatchKey,
@@ -51,7 +51,7 @@ type GetBatchIDParams struct {
 }
 
 func (q *Queries) GetBatchID(ctx context.Context, arg GetBatchIDParams) (uuid.UUID, error) {
-	row := q.db.QueryRowContext(ctx, getBatchID, arg.ProjectID, arg.BatchKey)
+	row := q.queryRow(ctx, q.getBatchIDStmt, getBatchID, arg.ProjectID, arg.BatchKey)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err

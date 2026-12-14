@@ -51,7 +51,7 @@ type InsertSpanEventParams struct {
 // can tell a stored event from a deduplicated one. The caller binds the write time to
 // now; created_at keys the live timeline poll, for the reason UpsertSpan gives.
 func (q *Queries) InsertSpanEvent(ctx context.Context, arg InsertSpanEventParams) (uuid.UUID, error) {
-	row := q.db.QueryRowContext(ctx, insertSpanEvent,
+	row := q.queryRow(ctx, q.insertSpanEventStmt, insertSpanEvent,
 		arg.ID,
 		arg.ProjectID,
 		arg.TraceID,
@@ -86,7 +86,7 @@ type ListSpanEventsByTraceParams struct {
 }
 
 func (q *Queries) ListSpanEventsByTrace(ctx context.Context, arg ListSpanEventsByTraceParams) ([]SpanEvent, error) {
-	rows, err := q.db.QueryContext(ctx, listSpanEventsByTrace, arg.TraceID, arg.ProjectID)
+	rows, err := q.query(ctx, q.listSpanEventsByTraceStmt, listSpanEventsByTrace, arg.TraceID, arg.ProjectID)
 	if err != nil {
 		return nil, err
 	}

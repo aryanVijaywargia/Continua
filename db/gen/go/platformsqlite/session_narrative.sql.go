@@ -69,7 +69,7 @@ type GetSessionNarrativeSummaryRow struct {
 // Postgres returns '0001-01-01'. The multi-argument max returns NULL for the NULL row
 // of the LEFT JOIN, and the aggregate MAX skips it, as GREATEST does on Postgres.
 func (q *Queries) GetSessionNarrativeSummary(ctx context.Context, arg GetSessionNarrativeSummaryParams) (GetSessionNarrativeSummaryRow, error) {
-	row := q.db.QueryRowContext(ctx, getSessionNarrativeSummary, arg.ID, arg.ProjectID)
+	row := q.queryRow(ctx, q.getSessionNarrativeSummaryStmt, getSessionNarrativeSummary, arg.ID, arg.ProjectID)
 	var i GetSessionNarrativeSummaryRow
 	err := row.Scan(
 		&i.SessionID,
@@ -115,7 +115,7 @@ func (q *Queries) ListSessionNarrativeSemanticEvents(ctx context.Context, traceI
 	} else {
 		query = strings.Replace(query, "/*SLICE:trace_ids*/?", "NULL", 1)
 	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +227,7 @@ type ListSessionNarrativeTracesRow struct {
 // SQLite stops at the limit and runs the subqueries for the returned traces only. Every
 // argument of the multi-argument max is not NULL, as GREATEST would skip a NULL.
 func (q *Queries) ListSessionNarrativeTraces(ctx context.Context, arg ListSessionNarrativeTracesParams) ([]ListSessionNarrativeTracesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSessionNarrativeTraces, arg.SessionID, arg.ProjectID, arg.Limit)
+	rows, err := q.query(ctx, q.listSessionNarrativeTracesStmt, listSessionNarrativeTraces, arg.SessionID, arg.ProjectID, arg.Limit)
 	if err != nil {
 		return nil, err
 	}

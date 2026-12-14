@@ -24,7 +24,7 @@ type CreateProjectParams struct {
 }
 
 func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error) {
-	row := q.db.QueryRowContext(ctx, createProject, arg.ID, arg.Name, arg.Now)
+	row := q.queryRow(ctx, q.createProjectStmt, createProject, arg.ID, arg.Name, arg.Now)
 	var i Project
 	err := row.Scan(
 		&i.ID,
@@ -42,7 +42,7 @@ DELETE FROM projects WHERE id = ?
 // The project's batches, sessions, traces, spans and events go with it, on a connection
 // with foreign_keys=ON.
 func (q *Queries) DeleteProject(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteProject, id)
+	result, err := q.exec(ctx, q.deleteProjectStmt, deleteProject, id)
 	if err != nil {
 		return 0, err
 	}
@@ -66,7 +66,7 @@ type GetOrCreateProjectByNameParams struct {
 // commits and takes the update branch: every caller gets the one row back. The id and
 // times of a row that exists stay as they are.
 func (q *Queries) GetOrCreateProjectByName(ctx context.Context, arg GetOrCreateProjectByNameParams) (Project, error) {
-	row := q.db.QueryRowContext(ctx, getOrCreateProjectByName, arg.ID, arg.Name, arg.Now)
+	row := q.queryRow(ctx, q.getOrCreateProjectByNameStmt, getOrCreateProjectByName, arg.ID, arg.Name, arg.Now)
 	var i Project
 	err := row.Scan(
 		&i.ID,
@@ -82,7 +82,7 @@ SELECT id, name, created_at, updated_at FROM projects WHERE id = ?
 `
 
 func (q *Queries) GetProject(ctx context.Context, id uuid.UUID) (Project, error) {
-	row := q.db.QueryRowContext(ctx, getProject, id)
+	row := q.queryRow(ctx, q.getProjectStmt, getProject, id)
 	var i Project
 	err := row.Scan(
 		&i.ID,
@@ -98,7 +98,7 @@ SELECT id, name, created_at, updated_at FROM projects WHERE name = ?
 `
 
 func (q *Queries) GetProjectByName(ctx context.Context, name string) (Project, error) {
-	row := q.db.QueryRowContext(ctx, getProjectByName, name)
+	row := q.queryRow(ctx, q.getProjectByNameStmt, getProjectByName, name)
 	var i Project
 	err := row.Scan(
 		&i.ID,
@@ -121,7 +121,7 @@ type ListProjectsParams struct {
 }
 
 func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error) {
-	rows, err := q.db.QueryContext(ctx, listProjects, arg.Limit, arg.Offset)
+	rows, err := q.query(ctx, q.listProjectsStmt, listProjects, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +162,7 @@ type UpdateProjectParams struct {
 }
 
 func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error) {
-	row := q.db.QueryRowContext(ctx, updateProject, arg.Name, arg.UpdatedAt, arg.ID)
+	row := q.queryRow(ctx, q.updateProjectStmt, updateProject, arg.Name, arg.UpdatedAt, arg.ID)
 	var i Project
 	err := row.Scan(
 		&i.ID,

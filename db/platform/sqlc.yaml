@@ -26,6 +26,9 @@ sql:
   # Unix epoch, UTC, and JSON columns are string, so they bind as TEXT (a []byte binds
   # as a BLOB, which a STRICT TEXT column rejects). Only the UUID columns are
   # overridden: a uuid.UUID binds as its lowercase text form and scans from text.
+  # Prepare prepares every query once on a connection pool, and WithTx runs the
+  # prepared statements in a transaction: the store's write connection prepares each
+  # query once, not at each call (#569).
   - engine: "sqlite"
     queries: "queries/sqlite/"
     schema: "../schema/"
@@ -33,6 +36,7 @@ sql:
       go:
         package: "platformsqlite"
         out: "../gen/go/platformsqlite"
+        emit_prepared_queries: true
         emit_empty_slices: true
         emit_pointers_for_null_types: true
         omit_unused_structs: true
