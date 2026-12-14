@@ -177,14 +177,14 @@ func spanEventFromRow(row *platformsqlite.SpanEvent) store.SpanEvent {
 }
 
 // ClaimBatch implements store.Tx. The insert returns no row when another batch holds
-// the key; writes are serialized, so that batch has committed and its id is readable.
-func (t *Tx) ClaimBatch(ctx context.Context, projectID uuid.UUID, batchKey string) (store.BatchClaim, error) {
+// the key; writes are serialized, so that batch has committed and is readable.
+func (t *Tx) ClaimBatch(ctx context.Context, projectID uuid.UUID, batchKey, payloadHash string) (store.BatchClaim, error) {
 	id, err := t.q.ClaimBatch(ctx, platformsqlite.ClaimBatchParams{
-		ID: newID(), ProjectID: projectID, BatchKey: batchKey, CreatedAt: t.now,
+		ID: newID(), ProjectID: projectID, BatchKey: batchKey, PayloadHash: &payloadHash, CreatedAt: t.now,
 	})
 	if !errors.Is(err, sql.ErrNoRows) {
-		return store.BatchClaim{ID: id, Inserted: err == nil}, err
+		return store.BatchClaim{ID: id, Inserted: err == nil, PayloadHash: &payloadHash}, err
 	}
-	id, err = t.q.GetBatchID(ctx, platformsqlite.GetBatchIDParams{ProjectID: projectID, BatchKey: batchKey})
-	return store.BatchClaim{ID: id}, err
+	batch, err := t.q.GetBatch(ctx, platformsqlite.GetBatchParams{ProjectID: projectID, BatchKey: batchKey})
+	return store.BatchClaim{ID: batch.ID, PayloadHash: batch.PayloadHash}, err
 }

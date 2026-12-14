@@ -24,6 +24,7 @@ erDiagram
     uuid id PK
     uuid project_id FK
     string batch_key
+    string payload_hash
     timestamptz created_at
   }
   sessions {
@@ -78,8 +79,11 @@ before it reads or writes anything. Project names are unique.
 ### Ingest batch
 
 `ingest_batches` dedupe `POST /v1/ingest` by `batch_key`. Each row holds only `id`,
-`project_id`, `batch_key`, and `created_at`, and `(project_id, batch_key)` is unique. A row
-is written in the same transaction as the batch's traces, spans, and events.
+`project_id`, `batch_key`, `payload_hash`, and `created_at`, and `(project_id, batch_key)`
+is unique. A row is written in the same transaction as the batch's traces, spans, and
+events. `payload_hash` is the SHA-256 of the batch, so a `batch_key` resent with other
+records gets `409` (see [Ingest lifecycle](/concepts/ingest-lifecycle)). It is NULL for a
+batch stored before the column existed.
 
 ### Session
 

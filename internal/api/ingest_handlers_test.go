@@ -91,15 +91,17 @@ func TestIngest_ResponseMeansTheTraceIsReadable(t *testing.T) {
 	}
 }
 
-// A resent batch_key gets the duplicate result and the id of the stored batch, and
-// stores nothing more.
+// A resent batch gets the duplicate result and the id of the stored batch, and stores
+// nothing more.
 func TestIngest_DuplicateBatchKeyReturnsTheStoredBatch(t *testing.T) {
 	router, platformStore := newIngestRouter(t, "")
 	project := testutil.UniqueID("duplicate")
 	traceID := "duplicate-" + uuid.NewString()
+	body := ingestBody(traceID)
 	send := func() IngestResponse {
 		t.Helper()
-		req := newIngestRequest(traceID)
+		req := httptest.NewRequest(http.MethodPost, "/v1/ingest", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set(middleware.ProjectHeader, project)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -118,6 +120,37 @@ func TestIngest_DuplicateBatchKeyReturnsTheStoredBatch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int{"sessions": 1, "traces": 1, "spans": 1, "span_events": 1},
 		projectRowCounts(t, platformStore, duplicateProject.ID))
+}
+
+// A batch_key resent with other records gets 409 and stores nothing, so the change is
+// not dropped without a word. A resend of the stored batch is still a duplicate, also
+// when its JSON orders keys and spaces differently (#379).
+func TestIngest_ChangedBatchUnderAStoredBatchKeyIsAConflict(t *testing.T) {
+	server, s, projectID := newIngestServer(t)
+	batchKey := "changed-" + uuid.NewString()
+	traceID := "trace-" + uuid.NewString()
+
+	first := invokeIngest(t, server, projectID,
+		`{"batch_key":"`+batchKey+`","traces":[{"trace_id":"`+traceID+`","name":"first","metadata":{"a":1,"b":2}}]}`)
+	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	stored := decodeJSONBody[IngestResponse](t, first)
+	require.NotNil(t, stored.BatchId)
+
+	changed := invokeIngest(t, server, projectID,
+		`{"batch_key":"`+batchKey+`","traces":[{"trace_id":"`+traceID+`","name":"second","metadata":{"a":1,"b":2}}]}`)
+	require.Equal(t, http.StatusConflict, changed.Code, changed.Body.String())
+	assert.Equal(t, "application/json", changed.Header().Get("Content-Type"))
+	conflict := decodeJSONBody[Error](t, changed)
+	assert.Equal(t, "batch_key_conflict", conflict.Code)
+	assert.Contains(t, conflict.Message, stored.BatchId.String())
+	assert.Equal(t, testutil.StrPtr("first"), testutil.TraceByExternalID(t, s, projectID, traceID).Name)
+
+	resent := invokeIngest(t, server, projectID,
+		`{ "traces": [ { "metadata": { "b": 2, "a": 1 }, "name": "first", "trace_id": "`+traceID+`" } ], "batch_key": "`+batchKey+`" }`)
+	require.Equal(t, http.StatusOK, resent.Code, resent.Body.String())
+	duplicate := decodeJSONBody[IngestResponse](t, resent)
+	assert.Equal(t, Duplicate, duplicate.Status)
+	assert.Equal(t, stored.BatchId, duplicate.BatchId)
 }
 
 // A batch rejected inside the ingest transaction, after its batch_key is claimed, rolls

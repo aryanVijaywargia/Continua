@@ -175,8 +175,10 @@ Continua follows standard REST semantics:
 ## Idempotency
 
 `POST /v1/ingest` accepts a `batch_key` (string). The server treats it as an
-idempotency token: re-sending the same `batch_key` will not double-write. Use this to
-make retries safe.
+idempotency token: re-sending the same batch with the same `batch_key` will not
+double-write, and answers `duplicate`. Use this to make retries safe. The same
+`batch_key` with other records gets `409 batch_key_conflict`, and nothing from that
+request is stored.
 
 Engine control endpoints accept an `Idempotency-Key` header for similar reasons.
 Re-sending the same request key has no additional effect.

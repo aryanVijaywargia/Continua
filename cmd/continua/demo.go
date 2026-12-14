@@ -22,7 +22,8 @@ const demoProjectName = "demo"
 
 // demoBatches holds the sample traces, one ingest batch per file. Every batch has a
 // fixed batch_key, so a second continua demo finds each batch already ingested and
-// writes nothing.
+// writes nothing. Each run moves the timestamps to its own time, so ingest answers a
+// second run's batch with ingest.ErrBatchKeyConflict, not as a duplicate.
 //
 //go:embed demodata/*.json
 var demoBatches embed.FS
@@ -72,6 +73,10 @@ func runDemo(ctx context.Context, out io.Writer) (err error) {
 	var added int32
 	for _, batch := range batches {
 		resp, err := service.Ingest(ctx, project.ID, batch)
+		if errors.Is(err, ingest.ErrBatchKeyConflict) {
+			slog.Info("demo_batch_already_loaded", "batch_key", batch.BatchKey)
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("ingest sample batch %s: %w", batch.BatchKey, err)
 		}

@@ -116,11 +116,11 @@ RETURNING *;
 -- NULL, SQLite's min and max return NULL, and the COALESCE around them then takes the
 -- one value that is set.
 --
--- The metadata merge gives what Postgres `traces.metadata || excluded.metadata` gives:
--- a shallow merge in which the incoming keys win (sessions.sql UpsertSessionContext has
--- the method). A stored NULL metadata merges as an empty object, because json_each(NULL)
--- has no rows. That is the fix #552 makes on Postgres, where `NULL || x` is NULL and so
--- drops every later metadata of a trace that arrived without one.
+-- The metadata merge gives what Postgres `COALESCE(traces.metadata, '{}') ||
+-- excluded.metadata` gives: a shallow merge in which the incoming keys win
+-- (sessions.sql UpsertSessionContext has the method). A stored NULL metadata merges as
+-- an empty object, because json_each(NULL) has no rows, so a trace that arrived without
+-- metadata keeps the metadata of later records (#552).
 INSERT INTO traces (
     id, project_id, session_id, trace_id, name, user_id, tags,
     environment, release, metadata, input, output,

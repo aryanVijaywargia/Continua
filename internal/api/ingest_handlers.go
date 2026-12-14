@@ -74,6 +74,11 @@ func (s *Server) Ingest(w http.ResponseWriter, r *http.Request) {
 				"The batch conflicted with concurrent writes and was not stored; retry it")
 			return
 		}
+		if errors.Is(err, ingest.ErrBatchKeyConflict) {
+			writeError(w, http.StatusConflict, "batch_key_conflict",
+				err.Error()+". Nothing from this request was stored; send changed records with a new batch_key")
+			return
+		}
 		slog.Error("ingest failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "An internal error occurred")
 		return

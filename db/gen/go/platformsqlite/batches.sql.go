@@ -12,28 +12,30 @@ import (
 )
 
 const claimBatch = `-- name: ClaimBatch :one
-INSERT INTO ingest_batches (id, project_id, batch_key, created_at)
-VALUES (?, ?, ?, ?)
+INSERT INTO ingest_batches (id, project_id, batch_key, payload_hash, created_at)
+VALUES (?, ?, ?, ?, ?)
 ON CONFLICT (project_id, batch_key) DO NOTHING
 RETURNING id
 `
 
 type ClaimBatchParams struct {
-	ID        uuid.UUID
-	ProjectID uuid.UUID
-	BatchKey  string
-	CreatedAt int64
+	ID          uuid.UUID
+	ProjectID   uuid.UUID
+	BatchKey    string
+	PayloadHash *string
+	CreatedAt   int64
 }
 
 // Claims batch_key for the project and returns the new batch's id. It returns no row
 // (sql.ErrNoRows) when another batch holds the key: SQLite has no xmax to tell an insert
-// from an update, so GetBatchID then reads that batch. Writes are serialized, so that
+// from an update, so GetBatch then reads that batch. Writes are serialized, so that
 // batch has committed.
 func (q *Queries) ClaimBatch(ctx context.Context, arg ClaimBatchParams) (uuid.UUID, error) {
 	row := q.queryRow(ctx, q.claimBatchStmt, claimBatch,
 		arg.ID,
 		arg.ProjectID,
 		arg.BatchKey,
+		arg.PayloadHash,
 		arg.CreatedAt,
 	)
 	var id uuid.UUID
@@ -41,18 +43,23 @@ func (q *Queries) ClaimBatch(ctx context.Context, arg ClaimBatchParams) (uuid.UU
 	return id, err
 }
 
-const getBatchID = `-- name: GetBatchID :one
-SELECT id FROM ingest_batches WHERE project_id = ? AND batch_key = ?
+const getBatch = `-- name: GetBatch :one
+SELECT id, payload_hash FROM ingest_batches WHERE project_id = ? AND batch_key = ?
 `
 
-type GetBatchIDParams struct {
+type GetBatchParams struct {
 	ProjectID uuid.UUID
 	BatchKey  string
 }
 
-func (q *Queries) GetBatchID(ctx context.Context, arg GetBatchIDParams) (uuid.UUID, error) {
-	row := q.queryRow(ctx, q.getBatchIDStmt, getBatchID, arg.ProjectID, arg.BatchKey)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
+type GetBatchRow struct {
+	ID          uuid.UUID
+	PayloadHash *string
+}
+
+func (q *Queries) GetBatch(ctx context.Context, arg GetBatchParams) (GetBatchRow, error) {
+	row := q.queryRow(ctx, q.getBatchStmt, getBatch, arg.ProjectID, arg.BatchKey)
+	var i GetBatchRow
+	err := row.Scan(&i.ID, &i.PayloadHash)
+	return i, err
 }

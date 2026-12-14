@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -98,9 +99,8 @@ func TestUpsertSpan_DurationRecomputedWhenEarlierStartArrives(t *testing.T) {
 }
 
 // A span written through Tx.UpsertSpan reads back field for field through
-// ListSpanSummariesByTrace and GetSpanPayload. The span is written twice, as a retried
-// record is, because the Postgres UpsertSpan computes duration_ms only when it merges
-// (#552).
+// ListSpanSummariesByTrace and GetSpanPayload. One record is enough for duration_ms: the
+// insert writes it, not only the merge of a second record (#552).
 func TestSpanReadsAndWrites_ConvertEveryColumn(t *testing.T) {
 	s := testutil.NewStore(t)
 	ctx := context.Background()
@@ -138,7 +138,6 @@ func TestSpanReadsAndWrites_ConvertEveryColumn(t *testing.T) {
 		Sequence:               testutil.Int32Ptr(3),
 		Depth:                  testutil.Int32Ptr(1),
 	}
-	testutil.UpsertSpan(t, s, &record)
 	testutil.UpsertSpan(t, s, &record)
 
 	spans, err := s.ListSpanSummariesByTrace(ctx, store.BoundScope(projectID), trace)
@@ -179,4 +178,39 @@ func TestSpanReadsAndWrites_ConvertEveryColumn(t *testing.T) {
 	assert.JSONEq(t, `{"amount":12}`, string(payload.Input))
 	assert.Equal(t, "null", string(payload.Output))
 	assert.JSONEq(t, `{"attempt":2}`, string(payload.Metadata))
+}
+
+// Metadata sent in a later record merges into a span or trace whose first record had
+// none: a stored NULL merges as {} (#552). Before, Postgres computed `NULL || x`, which
+// is NULL, and dropped the metadata of every later record.
+func TestUpsert_MetadataMergesIntoARecordThatHadNone(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	projectID := testutil.CreateProject(t, s).ID
+	scope := store.BoundScope(projectID)
+
+	traceRecord := store.UpsertTraceParams{ProjectID: projectID, TraceID: "trace-metadata"}
+	trace := testutil.UpsertTrace(t, s, &traceRecord).ID
+	spanRecord := store.UpsertSpanParams{
+		ProjectID: projectID, TraceID: trace, SpanID: "span-1", Name: "op",
+		Type: "llm", Status: "running", Level: "default", StartTime: spanT1,
+	}
+	testutil.UpsertSpan(t, s, &spanRecord)
+
+	for _, metadata := range []string{`{"a":1}`, `{"b":2}`} {
+		traceRecord.Metadata = json.RawMessage(metadata)
+		testutil.UpsertTrace(t, s, &traceRecord)
+		spanRecord.Metadata = json.RawMessage(metadata)
+		testutil.UpsertSpan(t, s, &spanRecord)
+	}
+
+	read, err := s.GetTrace(ctx, scope, trace)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"a":1,"b":2}`, string(read.Metadata))
+	spans, err := s.ListSpanSummariesByTrace(ctx, scope, trace)
+	require.NoError(t, err)
+	require.Len(t, spans, 1)
+	payload, err := s.GetSpanPayload(ctx, scope, trace, spans[0].ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"a":1,"b":2}`, string(payload.Metadata))
 }
