@@ -243,7 +243,9 @@ func TestIngest_ResponseMeansTraceTotalsIncludeTheBatch(t *testing.T) {
 	assert.Equal(t, testutil.Ptr(float32(0.75)), detail.TotalCostUsd)
 }
 
-func TestIngest_AcceptsUnknownExplicitEventType(t *testing.T) {
+// An event_type outside the contract's enum used to be stored with 200 and read back
+// as custom (#382). It is now a 400, as an unknown span type or status is.
+func TestIngest_RejectsUnknownEventType(t *testing.T) {
 	server, s, projectID := newIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]
 	startTime := time.Now().UTC().Format(time.RFC3339Nano)
@@ -260,18 +262,13 @@ func TestIngest_AcceptsUnknownExplicitEventType(t *testing.T) {
 		}`,
 	)
 
-	require.Equal(t, http.StatusOK, rec.Code)
-	resp := decodeJSONBody[IngestResponse](t, rec)
-	assert.Equal(t, Ok, resp.Status)
-	require.NotNil(t, resp.EventCount)
-	assert.Equal(t, int32(1), *resp.EventCount)
-
-	trace := testutil.TraceByExternalID(t, s, projectID, traceID)
-
-	events, err := s.ListSpanEventsByTrace(context.Background(), store.BoundScope(projectID), trace.ID)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	body := decodeJSONBody[Error](t, rec)
+	assert.Equal(t, "validation_error", body.Code)
+	assert.Contains(t, body.Message, "event[0] invalid event_type: workflow_step")
+	count, err := s.CountTraces(context.Background(), store.BoundScope(projectID))
 	require.NoError(t, err)
-	require.Len(t, events, 1)
-	assert.Equal(t, "workflow_step", events[0].EventType)
+	assert.Zero(t, count)
 }
 
 func TestIngest_SnapshotMarkerRoundTripsThroughTimeline(t *testing.T) {

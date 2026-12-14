@@ -923,9 +923,11 @@ type IngestSessionContext struct {
 
 // IngestSpanInput defines model for IngestSpanInput.
 type IngestSpanInput struct {
-	CompletionTokens *int64     `json:"completion_tokens,omitempty"`
-	Depth            *int32     `json:"depth,omitempty"`
-	EndTime          *time.Time `json:"end_time,omitempty"`
+	CompletionTokens *int64 `json:"completion_tokens,omitempty"`
+	Depth            *int32 `json:"depth,omitempty"`
+
+	// EndTime Must not be before start_time.
+	EndTime *time.Time `json:"end_time,omitempty"`
 
 	// Input Span input data (any JSON-serializable value)
 	Input    interface{}             `json:"input,omitempty"`
@@ -970,6 +972,7 @@ type IngestSpanInputType string
 
 // IngestTraceInput defines model for IngestTraceInput.
 type IngestTraceInput struct {
+	// EndTime Must not be before start_time when the record sets both.
 	EndTime     *time.Time `json:"end_time,omitempty"`
 	Environment *string    `json:"environment,omitempty"`
 

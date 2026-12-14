@@ -1394,7 +1394,10 @@ export interface components {
             status: "running" | "completed" | "failed";
             /** Format: date-time */
             start_time?: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Must not be before start_time when the record sets both.
+             */
             end_time?: string;
         };
         /** @description Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
@@ -1430,7 +1433,10 @@ export interface components {
             level: "debug" | "default" | "warning" | "error";
             /** Format: date-time */
             start_time: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Must not be before start_time.
+             */
             end_time?: string;
             /** @description Span input data (any JSON-serializable value) */
             input?: unknown;

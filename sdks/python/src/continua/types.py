@@ -693,7 +693,9 @@ class IngestSpanInput(BaseModel):
     status_message: str | None = None
     level: Level | None = Level.default
     start_time: AwareDatetime
-    end_time: AwareDatetime | None = None
+    end_time: AwareDatetime | None = Field(
+        None, description="Must not be before start_time."
+    )
     input: Any | None = Field(
         None, description="Span input data (any JSON-serializable value)"
     )
@@ -711,7 +713,7 @@ class IngestSpanInput(BaseModel):
         ge=0,
         le=1000000000000,
     )
-    total_cost: float | None = None
+    total_cost: float | None = Field(None, ge=0.0, le=999999.999999)
     metadata: dict[str, Any] | None = None
     sequence: int | None = None
     depth: int | None = None
@@ -1031,7 +1033,9 @@ class IngestTraceInput(BaseModel):
     )
     status: Status6 | None = Status6.running
     start_time: AwareDatetime | None = None
-    end_time: AwareDatetime | None = None
+    end_time: AwareDatetime | None = Field(
+        None, description="Must not be before start_time when the record sets both."
+    )
 
 
 class SessionNarrativeResponse(BaseModel):

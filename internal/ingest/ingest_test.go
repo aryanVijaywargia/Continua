@@ -392,6 +392,26 @@ func TestIngest_RejectsUnstorableValues(t *testing.T) {
 			}}},
 			wantErr: "event[0] contains a NUL character",
 		},
+		// A trace record that ended before it started gave the trace a negative
+		// duration_ms; spans already had this check (#382).
+		{
+			name:    "trace that ends before it starts",
+			req:     ingest.IngestRequest{Traces: []ingest.TraceInput{{TraceID: "t", StartTime: &start, EndTime: testutil.Ptr(start.Add(-time.Second))}}},
+			wantErr: "trace[0] end_time is before start_time",
+		},
+		// A negative cost lowered the trace's total cost (#382).
+		{
+			name:    "negative span total_cost",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.TotalCost = testutil.Ptr(-0.01) })},
+			wantErr: "span[0] total_cost out of range: -0.01 is not between 0 and 999999.999999",
+		},
+		// An event_type outside the contract's enum was stored and read back as custom,
+		// where an unknown span type or status is rejected (#382).
+		{
+			name:    "unknown event_type",
+			req:     ingest.IngestRequest{Events: []ingest.EventInput{{TraceID: "t", SpanID: "s", EventType: testutil.StrPtr("party")}}},
+			wantErr: "event[0] invalid event_type: party",
+		},
 		{
 			name:    "span total_cost past NUMERIC(12,6)",
 			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.TotalCost = testutil.Ptr(1e6) })},
