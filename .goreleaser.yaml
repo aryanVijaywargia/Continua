@@ -35,7 +35,7 @@ archives:
 
 # The Homebrew cask Casks/continua.rb (#464). This repository is the tap:
 #   brew tap aryanvijaywargia/continua https://github.com/aryanVijaywargia/Continua
-#   brew install continua
+#   brew install aryanvijaywargia/continua/continua
 # A cask, not a formula: GoReleaser deprecates `brews`, and Homebrew installs casks of
 # prebuilt binaries on macOS and Linux. The main ruleset takes changes only through a pull
 # request, so a release opens one with the new cask. A pre-release tag leaves the cask as it is.
