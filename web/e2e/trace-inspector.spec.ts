@@ -1,0 +1,98 @@
+import { expect, test, type Page, type Route } from '@playwright/test';
+import { TRACE_DETAIL, TRACE_ONE } from '../src/test/traceFixtures';
+
+const PROJECT_ID = '11111111-1111-1111-1111-111111111111';
+const TRACE_PATH = `/traces/${TRACE_ONE.id}?project_id=${PROJECT_ID}`;
+
+// The server stores at most 64 KB of a payload, so this is the longest value
+// the inspector can get.
+const LONG_TRACE_DETAIL = {
+  ...TRACE_DETAIL,
+  status: 'COMPLETED',
+  input: { blob: 'A'.repeat(65_536) },
+  output: {
+    rows: Array.from({ length: 2_000 }, (_, index) => ({ id: index, name: `row ${index}` })),
+  },
+};
+
+async function fulfillJson(route: Route, data: unknown, status = 200) {
+  await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
+}
+
+async function mockTraceDetail(page: Page, detail: unknown) {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('continua_theme_mode', 'light');
+  });
+  await page.route('**/v1/**', (route) =>
+    fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404)
+  );
+  await page.route('**/api/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/api/projects') {
+      return fulfillJson(route, {
+        projects: [
+          {
+            id: PROJECT_ID,
+            name: 'Primary Project',
+            created_at: '2026-03-14T10:00:00.000Z',
+            updated_at: '2026-03-14T10:00:00.000Z',
+          },
+        ],
+      });
+    }
+    if (/^\/api\/traces\/[^/]+\/spans$/.test(pathname)) {
+      return fulfillJson(route, { spans: [] });
+    }
+    if (/^\/api\/traces\/[^/]+\/events$/.test(pathname)) {
+      return fulfillJson(route, { events: [], trace_status: 'COMPLETED', has_more: false });
+    }
+    if (/^\/api\/traces\/[^/]+$/.test(pathname)) {
+      return fulfillJson(route, detail);
+    }
+    return fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404);
+  });
+}
+
+test.describe('trace inspector with no step selected', () => {
+  test.skip(({ isMobile }) => isMobile, 'Narrow layouts show the inspector only for a selected step.');
+
+  test('clamps a long trace request and result', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockTraceDetail(page, LONG_TRACE_DETAIL);
+    await page.goto(TRACE_PATH);
+
+    const inspector = page.getByRole('complementary', { name: 'Inspector' });
+    const showRequest = inspector.getByRole('button', { name: 'Show all of the trace request' });
+    const showResult = inspector.getByRole('button', { name: 'Show all of the result' });
+    const resultHeading = inspector.getByRole('heading', { name: 'Result', exact: true });
+    const details = inspector.getByRole('button', { name: 'Details' });
+
+    await expect(showRequest).toHaveAttribute('aria-expanded', 'false');
+    await expect(showResult).toHaveAttribute('aria-expanded', 'false');
+    // Result and Details stay on screen under the clamped values.
+    await expect(resultHeading).toBeInViewport();
+    await expect(details).toBeInViewport();
+
+    await showRequest.focus();
+    await page.keyboard.press('Enter');
+    const showLess = inspector.getByRole('button', { name: 'Show less of the trace request' });
+    await expect(showLess).toHaveAttribute('aria-expanded', 'true');
+    // The whole value pushes Result far down.
+    await expect(resultHeading).not.toBeInViewport();
+
+    await showLess.click();
+    await expect(showRequest).toHaveAttribute('aria-expanded', 'false');
+    await expect(resultHeading).toBeInViewport();
+    await expect(details).toBeInViewport();
+  });
+
+  test('shows a short trace request and result with no clamp control', async ({ page }) => {
+    await mockTraceDetail(page, { ...TRACE_DETAIL, status: 'COMPLETED' });
+    await page.goto(TRACE_PATH);
+
+    const inspector = page.getByRole('complementary', { name: 'Inspector' });
+    await expect(inspector.getByText('hello', { exact: true })).toBeVisible();
+    await expect(inspector.getByText('world', { exact: true })).toBeVisible();
+    await expect(inspector.getByRole('button', { name: /^Show (all|less)/ })).toHaveCount(0);
+  });
+});

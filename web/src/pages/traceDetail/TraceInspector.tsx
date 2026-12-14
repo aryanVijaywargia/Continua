@@ -11,6 +11,7 @@ import { SpanDetail } from '../../components/SpanDetail';
 import { StateDiffViewer } from '../../components/StateDiffViewer';
 import { TruncationBanner } from '../../components/TruncationBanner';
 import { ChatMessagesView } from '../../components/trace/ChatMessagesView';
+import { ClampedContent } from '../../components/trace/ClampedContent';
 import { CopyIconButton } from '../../components/trace/CopyIconButton';
 import { toChatMessages } from '../../components/trace/chatMessages';
 import { ReadablePayloadView } from '../../components/trace/ReadablePayloadView';
@@ -97,7 +98,7 @@ function TraceSummaryInspector() {
       <section>
         <SectionLabel>Trace request</SectionLabel>
         {hasInput ? (
-          <PayloadValue value={trace.input} showRaw={false} />
+          <PayloadValue label="trace request" value={trace.input} showRaw={false} />
         ) : (
           <InspectorEmptyState>No request payload was recorded for this trace.</InspectorEmptyState>
         )}
@@ -106,7 +107,7 @@ function TraceSummaryInspector() {
       <section>
         <SectionLabel>Result</SectionLabel>
         {hasOutput ? (
-          <PayloadValue value={trace.output} showRaw={false} />
+          <PayloadValue label="result" value={trace.output} showRaw={false} />
         ) : (
           <InspectorEmptyState>No result payload was recorded for this trace.</InspectorEmptyState>
         )}
@@ -473,12 +474,16 @@ function StepErrorPane({
   );
 }
 
-function PayloadValue({ showRaw, value }: { showRaw: boolean; value: unknown }) {
+function PayloadValue({ label, showRaw, value }: { label: string; showRaw: boolean; value: unknown }) {
   const messages = useMemo(() => toChatMessages(value), [value]);
   if (showRaw) {
     return <PayloadInspector data={value} />;
   }
-  return messages ? <ChatMessagesView messages={messages} /> : <ReadablePayloadView value={value} />;
+  return (
+    <ClampedContent label={label}>
+      {messages ? <ChatMessagesView messages={messages} /> : <ReadablePayloadView value={value} />}
+    </ClampedContent>
+  );
 }
 
 function PayloadSection({
@@ -503,7 +508,7 @@ function PayloadSection({
     body = (
       <>
         {truncation}
-        <PayloadValue showRaw={showRaw} value={value} />
+        <PayloadValue label={title.toLowerCase()} showRaw={showRaw} value={value} />
       </>
     );
   } else if (hasPayload && loadState === 'loading') {
