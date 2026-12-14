@@ -33,10 +33,16 @@ type Server struct {
 	// authToken is CONTINUA_AUTH_TOKEN: when set, every request but the health
 	// probe must send it as a bearer token.
 	authToken string
+	// version is the build version that GET /api/health reports.
+	version BuildVersion
 	// aiService builds the AI service on the first /api/ai request, so nothing AI
 	// runs at start. It is nil when the /api/ai routes are off (config.AIConfig).
 	aiService func() *ai.Service
 }
+
+// BuildVersion is the version that the build sets in cmd/continua, which
+// `continua version` prints.
+type BuildVersion string
 
 // NewServer creates a new API server with the given dependencies.
 func NewServer(s store.Store, ingestService *ingest.Service) *Server {
@@ -59,6 +65,7 @@ type serverParams struct {
 	Store         store.Store
 	Ingest        *ingest.Service
 	Config        *config.Config
+	Version       BuildVersion
 	EngineControl *engineControlService  `optional:"true"`
 	EngineShared  *enginecontrol.Service `optional:"true"`
 }
@@ -67,6 +74,7 @@ func newConfiguredServer(p serverParams) *Server {
 	server := NewServer(p.Store, p.Ingest)
 	server.allowedHosts = append([]string{p.Config.Server.Host}, p.Config.Server.AllowedHosts...)
 	server.authToken = p.Config.Server.AuthToken
+	server.version = p.Version
 	if p.Config.AI.Enabled {
 		server.aiService = sync.OnceValue(func() *ai.Service { return ai.NewService(p.Store, &p.Config.AI) })
 	}

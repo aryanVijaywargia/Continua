@@ -16,7 +16,8 @@ export interface paths {
         /**
          * Ingest traces, spans, and events
          * @description Batch ingestion endpoint for traces, spans, and events.
-         *     Supports idempotent processing via batch_key.
+         *     Supports idempotent processing via batch_key: a resend of a stored batch is a
+         *     `duplicate`, and a `batch_key` resent with other records fails with `409`.
          *     Maximum request body size is 5MB.
          *
          *     The server answers after the batch is committed, so every record in a `200`
@@ -1488,7 +1489,11 @@ export interface components {
             payload?: Record<string, never>;
         };
         IngestRequest: {
-            /** @description Unique identifier for idempotency. Same batch_key returns success without reprocessing. */
+            /** @description Unique identifier for idempotency. A resend of the same batch with the same
+             *     batch_key returns `duplicate` without reprocessing. The same batch_key with
+             *     other records fails with `409 batch_key_conflict`. The comparison ignores JSON
+             *     whitespace and the order of object keys.
+             *      */
             batch_key: string;
             traces?: components["schemas"]["IngestTraceInput"][];
             spans?: components["schemas"]["IngestSpanInput"][];
@@ -1646,8 +1651,8 @@ export interface components {
         };
         IngestResponse: {
             /**
-             * @description `ok` when this request stored the batch. `duplicate` when a batch with the same
-             *     `batch_key` is already stored; this request stored nothing.
+             * @description `ok` when this request stored the batch. `duplicate` when the same batch with
+             *     the same `batch_key` is already stored; this request stored nothing.
              *
              * @enum {string}
              */
@@ -1735,6 +1740,20 @@ export interface operations {
             };
             /** @description Unauthorized - missing or invalid bearer token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The `batch_key` holds a stored batch with other records (code
+             *     `batch_key_conflict`). Nothing from this request is stored. The message names
+             *     the stored batch. Send changed records with a new `batch_key`. A batch stored
+             *     before the server kept payload hashes has none to compare, so a resend of its
+             *     key is a `duplicate`.
+             *      */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

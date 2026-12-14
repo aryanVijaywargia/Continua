@@ -28,6 +28,7 @@ import (
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 
 	"github.com/continua-ai/continua/internal/api/middleware"
+	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/otlp"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
@@ -523,6 +524,25 @@ func TestOTLPTraces_ConflictRetryExhaustionReturnsUnavailable(t *testing.T) {
 			assert.Equal(t, int32(14), status.GetCode(), "google.rpc.Code UNAVAILABLE")
 		})
 	}
+}
+
+// An export's batch key is the hash of its bytes, so the key holds other records only
+// when an earlier server stored the same export and normalized it differently. The
+// export gets 409 with google.rpc.Status ALREADY_EXISTS, which an exporter does not
+// retry: the export is stored already (#379).
+func TestOTLPTraces_BatchKeyConflictReturnsAlreadyExists(t *testing.T) {
+	server, _, projectID := newOTLPServer(t)
+	body := marshalExport(t, rawExport(newRawTraceID(), nil, nil, 1, "root"))
+	_, err := server.ingestService.Ingest(context.Background(), projectID, &ingest.IngestRequest{
+		BatchKey: otlpBatchKey(body), Traces: []ingest.TraceInput{{TraceID: "normalized-differently"}},
+	})
+	require.NoError(t, err)
+
+	rec := postOTLP(t, server, projectID, body, nil)
+	require.Equal(t, http.StatusConflict, rec.Code, "body: %s", rec.Body.String())
+	var status spb.Status
+	require.NoError(t, proto.Unmarshal(rec.Body.Bytes(), &status))
+	assert.Equal(t, int32(6), status.GetCode(), "google.rpc.Code ALREADY_EXISTS")
 }
 
 // The protobuf claim only covers what the handler itself writes. Auth is shared

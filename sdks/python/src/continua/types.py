@@ -890,8 +890,8 @@ class TimelineResponse(BaseModel):
 
 class Status8(Enum):
     """
-    `ok` when this request stored the batch. `duplicate` when a batch with the same
-    `batch_key` is already stored; this request stored nothing.
+    `ok` when this request stored the batch. `duplicate` when the same batch with
+    the same `batch_key` is already stored; this request stored nothing.
 
     """
 
@@ -902,7 +902,7 @@ class Status8(Enum):
 class IngestResponse(BaseModel):
     status: Status8 = Field(
         ...,
-        description="`ok` when this request stored the batch. `duplicate` when a batch with the same\n`batch_key` is already stored; this request stored nothing.\n",
+        description="`ok` when this request stored the batch. `duplicate` when the same batch with\nthe same `batch_key` is already stored; this request stored nothing.\n",
     )
     batch_key: str
     batch_id: UUID | None = Field(
@@ -1145,7 +1145,7 @@ class SpanDiffRow(BaseModel):
 class IngestRequest(BaseModel):
     batch_key: str = Field(
         ...,
-        description="Unique identifier for idempotency. Same batch_key returns success without reprocessing.",
+        description="Unique identifier for idempotency. A resend of the same batch with the same\nbatch_key returns `duplicate` without reprocessing. The same batch_key with\nother records fails with `409 batch_key_conflict`. The comparison ignores JSON\nwhitespace and the order of object keys.\n",
     )
     traces: list[IngestTraceInput] | None = None
     spans: list[IngestSpanInput] | None = None

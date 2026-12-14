@@ -24,7 +24,8 @@ paths:
       summary: Ingest traces, spans, and events
       description: |
         Batch ingestion endpoint for traces, spans, and events.
-        Supports idempotent processing via batch_key.
+        Supports idempotent processing via batch_key: a resend of a stored batch is a
+        `duplicate`, and a `batch_key` resent with other records fails with `409`.
         Maximum request body size is 5MB.
 
         The server answers after the batch is committed, so every record in a `200`
@@ -58,6 +59,17 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid bearer token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: |
+            The `batch_key` holds a stored batch with other records (code
+            `batch_key_conflict`). Nothing from this request is stored. The message names
+            the stored batch. Send changed records with a new `batch_key`. A batch stored
+            before the server kept payload hashes has none to compare, so a resend of its
+            key is a `duplicate`.
           content:
             application/json:
               schema:
@@ -3481,7 +3493,11 @@ components:
       properties:
         batch_key:
           type: string
-          description: Unique identifier for idempotency. Same batch_key returns success without reprocessing.
+          description: |
+            Unique identifier for idempotency. A resend of the same batch with the same
+            batch_key returns `duplicate` without reprocessing. The same batch_key with
+            other records fails with `409 batch_key_conflict`. The comparison ignores JSON
+            whitespace and the order of object keys.
         traces:
           type: array
           items:
@@ -3808,8 +3824,8 @@ components:
             - ok
             - duplicate
           description: |
-            `ok` when this request stored the batch. `duplicate` when a batch with the same
-            `batch_key` is already stored; this request stored nothing.
+            `ok` when this request stored the batch. `duplicate` when the same batch with
+            the same `batch_key` is already stored; this request stored nothing.
         batch_key:
           type: string
         batch_id:

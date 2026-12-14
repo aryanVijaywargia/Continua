@@ -18,10 +18,11 @@ type AiSetting struct {
 }
 
 type IngestBatch struct {
-	ID        uuid.UUID `json:"id"`
-	ProjectID uuid.UUID `json:"project_id"`
-	BatchKey  string    `json:"batch_key"`
-	CreatedAt time.Time `json:"created_at"`
+	ID          uuid.UUID `json:"id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+	BatchKey    string    `json:"batch_key"`
+	CreatedAt   time.Time `json:"created_at"`
+	PayloadHash *string   `json:"payload_hash"`
 }
 
 type Payload struct {
