@@ -38,7 +38,7 @@ func (q *Queries) GetCompareSemanticCounts(ctx context.Context, traceIds []uuid.
 	} else {
 		query = strings.Replace(query, "/*SLICE:trace_ids*/?", "NULL", 1)
 	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func (q *Queries) GetCompareSpanCounts(ctx context.Context, traceIds []uuid.UUID
 	} else {
 		query = strings.Replace(query, "/*SLICE:trace_ids*/?", "NULL", 1)
 	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +220,7 @@ type GetCompareValidationRow struct {
 // derived from the trace times, rounded as Postgres rounds a numeric to a bigint, in
 // integer arithmetic (a REAL quotient loses digits past 2^53 microseconds).
 func (q *Queries) GetCompareValidation(ctx context.Context, arg GetCompareValidationParams) (GetCompareValidationRow, error) {
-	row := q.db.QueryRowContext(ctx, getCompareValidation,
+	row := q.queryRow(ctx, q.getCompareValidationStmt, getCompareValidation,
 		arg.BaselineID,
 		arg.CandidateID,
 		arg.SessionID,
@@ -312,7 +312,7 @@ func (q *Queries) ListCompareSemanticEvents(ctx context.Context, traceIds []uuid
 	} else {
 		query = strings.Replace(query, "/*SLICE:trace_ids*/?", "NULL", 1)
 	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +402,7 @@ func (q *Queries) ListCompareSpans(ctx context.Context, traceIds []uuid.UUID) ([
 	} else {
 		query = strings.Replace(query, "/*SLICE:trace_ids*/?", "NULL", 1)
 	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}

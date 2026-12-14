@@ -7,6 +7,7 @@ package platformsqlite
 import (
 	"context"
 	"database/sql"
+	"fmt"
 )
 
 type DBTX interface {
@@ -20,12 +21,518 @@ func New(db DBTX) *Queries {
 	return &Queries{db: db}
 }
 
+func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
+	q := Queries{db: db}
+	var err error
+	if q.claimBatchStmt, err = db.PrepareContext(ctx, claimBatch); err != nil {
+		return nil, fmt.Errorf("error preparing query ClaimBatch: %w", err)
+	}
+	if q.countSessionsStmt, err = db.PrepareContext(ctx, countSessions); err != nil {
+		return nil, fmt.Errorf("error preparing query CountSessions: %w", err)
+	}
+	if q.countTracesStmt, err = db.PrepareContext(ctx, countTraces); err != nil {
+		return nil, fmt.Errorf("error preparing query CountTraces: %w", err)
+	}
+	if q.countTracesBySessionStmt, err = db.PrepareContext(ctx, countTracesBySession); err != nil {
+		return nil, fmt.Errorf("error preparing query CountTracesBySession: %w", err)
+	}
+	if q.createEngineTraceShellStmt, err = db.PrepareContext(ctx, createEngineTraceShell); err != nil {
+		return nil, fmt.Errorf("error preparing query CreateEngineTraceShell: %w", err)
+	}
+	if q.createProjectStmt, err = db.PrepareContext(ctx, createProject); err != nil {
+		return nil, fmt.Errorf("error preparing query CreateProject: %w", err)
+	}
+	if q.createSpanStmt, err = db.PrepareContext(ctx, createSpan); err != nil {
+		return nil, fmt.Errorf("error preparing query CreateSpan: %w", err)
+	}
+	if q.deleteProjectStmt, err = db.PrepareContext(ctx, deleteProject); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteProject: %w", err)
+	}
+	if q.getBatchIDStmt, err = db.PrepareContext(ctx, getBatchID); err != nil {
+		return nil, fmt.Errorf("error preparing query GetBatchID: %w", err)
+	}
+	if q.getCompareSemanticCountsStmt, err = db.PrepareContext(ctx, getCompareSemanticCounts); err != nil {
+		return nil, fmt.Errorf("error preparing query GetCompareSemanticCounts: %w", err)
+	}
+	if q.getCompareSpanCountsStmt, err = db.PrepareContext(ctx, getCompareSpanCounts); err != nil {
+		return nil, fmt.Errorf("error preparing query GetCompareSpanCounts: %w", err)
+	}
+	if q.getCompareValidationStmt, err = db.PrepareContext(ctx, getCompareValidation); err != nil {
+		return nil, fmt.Errorf("error preparing query GetCompareValidation: %w", err)
+	}
+	if q.getOrCreateProjectByNameStmt, err = db.PrepareContext(ctx, getOrCreateProjectByName); err != nil {
+		return nil, fmt.Errorf("error preparing query GetOrCreateProjectByName: %w", err)
+	}
+	if q.getOrCreateSessionByExternalIDStmt, err = db.PrepareContext(ctx, getOrCreateSessionByExternalID); err != nil {
+		return nil, fmt.Errorf("error preparing query GetOrCreateSessionByExternalID: %w", err)
+	}
+	if q.getProjectStmt, err = db.PrepareContext(ctx, getProject); err != nil {
+		return nil, fmt.Errorf("error preparing query GetProject: %w", err)
+	}
+	if q.getProjectByNameStmt, err = db.PrepareContext(ctx, getProjectByName); err != nil {
+		return nil, fmt.Errorf("error preparing query GetProjectByName: %w", err)
+	}
+	if q.getSessionStmt, err = db.PrepareContext(ctx, getSession); err != nil {
+		return nil, fmt.Errorf("error preparing query GetSession: %w", err)
+	}
+	if q.getSessionNarrativeSummaryStmt, err = db.PrepareContext(ctx, getSessionNarrativeSummary); err != nil {
+		return nil, fmt.Errorf("error preparing query GetSessionNarrativeSummary: %w", err)
+	}
+	if q.getSessionWithTraceCountStmt, err = db.PrepareContext(ctx, getSessionWithTraceCount); err != nil {
+		return nil, fmt.Errorf("error preparing query GetSessionWithTraceCount: %w", err)
+	}
+	if q.getSpanPayloadStmt, err = db.PrepareContext(ctx, getSpanPayload); err != nil {
+		return nil, fmt.Errorf("error preparing query GetSpanPayload: %w", err)
+	}
+	if q.getTraceStmt, err = db.PrepareContext(ctx, getTrace); err != nil {
+		return nil, fmt.Errorf("error preparing query GetTrace: %w", err)
+	}
+	if q.getTraceByExternalIDStmt, err = db.PrepareContext(ctx, getTraceByExternalID); err != nil {
+		return nil, fmt.Errorf("error preparing query GetTraceByExternalID: %w", err)
+	}
+	if q.insertSpanEventStmt, err = db.PrepareContext(ctx, insertSpanEvent); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertSpanEvent: %w", err)
+	}
+	if q.listCompareSemanticEventsStmt, err = db.PrepareContext(ctx, listCompareSemanticEvents); err != nil {
+		return nil, fmt.Errorf("error preparing query ListCompareSemanticEvents: %w", err)
+	}
+	if q.listCompareSpansStmt, err = db.PrepareContext(ctx, listCompareSpans); err != nil {
+		return nil, fmt.Errorf("error preparing query ListCompareSpans: %w", err)
+	}
+	if q.listProjectsStmt, err = db.PrepareContext(ctx, listProjects); err != nil {
+		return nil, fmt.Errorf("error preparing query ListProjects: %w", err)
+	}
+	if q.listSessionNarrativeSemanticEventsStmt, err = db.PrepareContext(ctx, listSessionNarrativeSemanticEvents); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSessionNarrativeSemanticEvents: %w", err)
+	}
+	if q.listSessionNarrativeTracesStmt, err = db.PrepareContext(ctx, listSessionNarrativeTraces); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSessionNarrativeTraces: %w", err)
+	}
+	if q.listSessionsWithTraceCountStmt, err = db.PrepareContext(ctx, listSessionsWithTraceCount); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSessionsWithTraceCount: %w", err)
+	}
+	if q.listSpanEventsByTraceStmt, err = db.PrepareContext(ctx, listSpanEventsByTrace); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSpanEventsByTrace: %w", err)
+	}
+	if q.listSpanSummariesByTraceStmt, err = db.PrepareContext(ctx, listSpanSummariesByTrace); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSpanSummariesByTrace: %w", err)
+	}
+	if q.listTraceIDsAfterStmt, err = db.PrepareContext(ctx, listTraceIDsAfter); err != nil {
+		return nil, fmt.Errorf("error preparing query ListTraceIDsAfter: %w", err)
+	}
+	if q.listTraceSessionExternalIDsStmt, err = db.PrepareContext(ctx, listTraceSessionExternalIDs); err != nil {
+		return nil, fmt.Errorf("error preparing query ListTraceSessionExternalIDs: %w", err)
+	}
+	if q.listTracesStmt, err = db.PrepareContext(ctx, listTraces); err != nil {
+		return nil, fmt.Errorf("error preparing query ListTraces: %w", err)
+	}
+	if q.listTracesAscStmt, err = db.PrepareContext(ctx, listTracesAsc); err != nil {
+		return nil, fmt.Errorf("error preparing query ListTracesAsc: %w", err)
+	}
+	if q.listTracesBySessionStmt, err = db.PrepareContext(ctx, listTracesBySession); err != nil {
+		return nil, fmt.Errorf("error preparing query ListTracesBySession: %w", err)
+	}
+	if q.listTracesBySessionAscStmt, err = db.PrepareContext(ctx, listTracesBySessionAsc); err != nil {
+		return nil, fmt.Errorf("error preparing query ListTracesBySessionAsc: %w", err)
+	}
+	if q.lockTraceUUIDStmt, err = db.PrepareContext(ctx, lockTraceUUID); err != nil {
+		return nil, fmt.Errorf("error preparing query LockTraceUUID: %w", err)
+	}
+	if q.recomputeTraceSpanTotalsStmt, err = db.PrepareContext(ctx, recomputeTraceSpanTotals); err != nil {
+		return nil, fmt.Errorf("error preparing query RecomputeTraceSpanTotals: %w", err)
+	}
+	if q.rollupTraceStmt, err = db.PrepareContext(ctx, rollupTrace); err != nil {
+		return nil, fmt.Errorf("error preparing query RollupTrace: %w", err)
+	}
+	if q.updateEngineTraceSummaryStmt, err = db.PrepareContext(ctx, updateEngineTraceSummary); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateEngineTraceSummary: %w", err)
+	}
+	if q.updateProjectStmt, err = db.PrepareContext(ctx, updateProject); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateProject: %w", err)
+	}
+	if q.updateSessionStmt, err = db.PrepareContext(ctx, updateSession); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateSession: %w", err)
+	}
+	if q.upsertSessionContextStmt, err = db.PrepareContext(ctx, upsertSessionContext); err != nil {
+		return nil, fmt.Errorf("error preparing query UpsertSessionContext: %w", err)
+	}
+	if q.upsertSpanStmt, err = db.PrepareContext(ctx, upsertSpan); err != nil {
+		return nil, fmt.Errorf("error preparing query UpsertSpan: %w", err)
+	}
+	if q.upsertTraceStmt, err = db.PrepareContext(ctx, upsertTrace); err != nil {
+		return nil, fmt.Errorf("error preparing query UpsertTrace: %w", err)
+	}
+	return &q, nil
+}
+
+func (q *Queries) Close() error {
+	var err error
+	if q.claimBatchStmt != nil {
+		if cerr := q.claimBatchStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing claimBatchStmt: %w", cerr)
+		}
+	}
+	if q.countSessionsStmt != nil {
+		if cerr := q.countSessionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countSessionsStmt: %w", cerr)
+		}
+	}
+	if q.countTracesStmt != nil {
+		if cerr := q.countTracesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countTracesStmt: %w", cerr)
+		}
+	}
+	if q.countTracesBySessionStmt != nil {
+		if cerr := q.countTracesBySessionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countTracesBySessionStmt: %w", cerr)
+		}
+	}
+	if q.createEngineTraceShellStmt != nil {
+		if cerr := q.createEngineTraceShellStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing createEngineTraceShellStmt: %w", cerr)
+		}
+	}
+	if q.createProjectStmt != nil {
+		if cerr := q.createProjectStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing createProjectStmt: %w", cerr)
+		}
+	}
+	if q.createSpanStmt != nil {
+		if cerr := q.createSpanStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing createSpanStmt: %w", cerr)
+		}
+	}
+	if q.deleteProjectStmt != nil {
+		if cerr := q.deleteProjectStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteProjectStmt: %w", cerr)
+		}
+	}
+	if q.getBatchIDStmt != nil {
+		if cerr := q.getBatchIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getBatchIDStmt: %w", cerr)
+		}
+	}
+	if q.getCompareSemanticCountsStmt != nil {
+		if cerr := q.getCompareSemanticCountsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getCompareSemanticCountsStmt: %w", cerr)
+		}
+	}
+	if q.getCompareSpanCountsStmt != nil {
+		if cerr := q.getCompareSpanCountsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getCompareSpanCountsStmt: %w", cerr)
+		}
+	}
+	if q.getCompareValidationStmt != nil {
+		if cerr := q.getCompareValidationStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getCompareValidationStmt: %w", cerr)
+		}
+	}
+	if q.getOrCreateProjectByNameStmt != nil {
+		if cerr := q.getOrCreateProjectByNameStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getOrCreateProjectByNameStmt: %w", cerr)
+		}
+	}
+	if q.getOrCreateSessionByExternalIDStmt != nil {
+		if cerr := q.getOrCreateSessionByExternalIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getOrCreateSessionByExternalIDStmt: %w", cerr)
+		}
+	}
+	if q.getProjectStmt != nil {
+		if cerr := q.getProjectStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getProjectStmt: %w", cerr)
+		}
+	}
+	if q.getProjectByNameStmt != nil {
+		if cerr := q.getProjectByNameStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getProjectByNameStmt: %w", cerr)
+		}
+	}
+	if q.getSessionStmt != nil {
+		if cerr := q.getSessionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getSessionStmt: %w", cerr)
+		}
+	}
+	if q.getSessionNarrativeSummaryStmt != nil {
+		if cerr := q.getSessionNarrativeSummaryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getSessionNarrativeSummaryStmt: %w", cerr)
+		}
+	}
+	if q.getSessionWithTraceCountStmt != nil {
+		if cerr := q.getSessionWithTraceCountStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getSessionWithTraceCountStmt: %w", cerr)
+		}
+	}
+	if q.getSpanPayloadStmt != nil {
+		if cerr := q.getSpanPayloadStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getSpanPayloadStmt: %w", cerr)
+		}
+	}
+	if q.getTraceStmt != nil {
+		if cerr := q.getTraceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getTraceStmt: %w", cerr)
+		}
+	}
+	if q.getTraceByExternalIDStmt != nil {
+		if cerr := q.getTraceByExternalIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getTraceByExternalIDStmt: %w", cerr)
+		}
+	}
+	if q.insertSpanEventStmt != nil {
+		if cerr := q.insertSpanEventStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertSpanEventStmt: %w", cerr)
+		}
+	}
+	if q.listCompareSemanticEventsStmt != nil {
+		if cerr := q.listCompareSemanticEventsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listCompareSemanticEventsStmt: %w", cerr)
+		}
+	}
+	if q.listCompareSpansStmt != nil {
+		if cerr := q.listCompareSpansStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listCompareSpansStmt: %w", cerr)
+		}
+	}
+	if q.listProjectsStmt != nil {
+		if cerr := q.listProjectsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listProjectsStmt: %w", cerr)
+		}
+	}
+	if q.listSessionNarrativeSemanticEventsStmt != nil {
+		if cerr := q.listSessionNarrativeSemanticEventsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSessionNarrativeSemanticEventsStmt: %w", cerr)
+		}
+	}
+	if q.listSessionNarrativeTracesStmt != nil {
+		if cerr := q.listSessionNarrativeTracesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSessionNarrativeTracesStmt: %w", cerr)
+		}
+	}
+	if q.listSessionsWithTraceCountStmt != nil {
+		if cerr := q.listSessionsWithTraceCountStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSessionsWithTraceCountStmt: %w", cerr)
+		}
+	}
+	if q.listSpanEventsByTraceStmt != nil {
+		if cerr := q.listSpanEventsByTraceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSpanEventsByTraceStmt: %w", cerr)
+		}
+	}
+	if q.listSpanSummariesByTraceStmt != nil {
+		if cerr := q.listSpanSummariesByTraceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSpanSummariesByTraceStmt: %w", cerr)
+		}
+	}
+	if q.listTraceIDsAfterStmt != nil {
+		if cerr := q.listTraceIDsAfterStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listTraceIDsAfterStmt: %w", cerr)
+		}
+	}
+	if q.listTraceSessionExternalIDsStmt != nil {
+		if cerr := q.listTraceSessionExternalIDsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listTraceSessionExternalIDsStmt: %w", cerr)
+		}
+	}
+	if q.listTracesStmt != nil {
+		if cerr := q.listTracesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listTracesStmt: %w", cerr)
+		}
+	}
+	if q.listTracesAscStmt != nil {
+		if cerr := q.listTracesAscStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listTracesAscStmt: %w", cerr)
+		}
+	}
+	if q.listTracesBySessionStmt != nil {
+		if cerr := q.listTracesBySessionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listTracesBySessionStmt: %w", cerr)
+		}
+	}
+	if q.listTracesBySessionAscStmt != nil {
+		if cerr := q.listTracesBySessionAscStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listTracesBySessionAscStmt: %w", cerr)
+		}
+	}
+	if q.lockTraceUUIDStmt != nil {
+		if cerr := q.lockTraceUUIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing lockTraceUUIDStmt: %w", cerr)
+		}
+	}
+	if q.recomputeTraceSpanTotalsStmt != nil {
+		if cerr := q.recomputeTraceSpanTotalsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing recomputeTraceSpanTotalsStmt: %w", cerr)
+		}
+	}
+	if q.rollupTraceStmt != nil {
+		if cerr := q.rollupTraceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing rollupTraceStmt: %w", cerr)
+		}
+	}
+	if q.updateEngineTraceSummaryStmt != nil {
+		if cerr := q.updateEngineTraceSummaryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateEngineTraceSummaryStmt: %w", cerr)
+		}
+	}
+	if q.updateProjectStmt != nil {
+		if cerr := q.updateProjectStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateProjectStmt: %w", cerr)
+		}
+	}
+	if q.updateSessionStmt != nil {
+		if cerr := q.updateSessionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateSessionStmt: %w", cerr)
+		}
+	}
+	if q.upsertSessionContextStmt != nil {
+		if cerr := q.upsertSessionContextStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing upsertSessionContextStmt: %w", cerr)
+		}
+	}
+	if q.upsertSpanStmt != nil {
+		if cerr := q.upsertSpanStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing upsertSpanStmt: %w", cerr)
+		}
+	}
+	if q.upsertTraceStmt != nil {
+		if cerr := q.upsertTraceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing upsertTraceStmt: %w", cerr)
+		}
+	}
+	return err
+}
+
+func (q *Queries) exec(ctx context.Context, stmt *sql.Stmt, query string, args ...interface{}) (sql.Result, error) {
+	switch {
+	case stmt != nil && q.tx != nil:
+		return q.tx.StmtContext(ctx, stmt).ExecContext(ctx, args...)
+	case stmt != nil:
+		return stmt.ExecContext(ctx, args...)
+	default:
+		return q.db.ExecContext(ctx, query, args...)
+	}
+}
+
+func (q *Queries) query(ctx context.Context, stmt *sql.Stmt, query string, args ...interface{}) (*sql.Rows, error) {
+	switch {
+	case stmt != nil && q.tx != nil:
+		return q.tx.StmtContext(ctx, stmt).QueryContext(ctx, args...)
+	case stmt != nil:
+		return stmt.QueryContext(ctx, args...)
+	default:
+		return q.db.QueryContext(ctx, query, args...)
+	}
+}
+
+func (q *Queries) queryRow(ctx context.Context, stmt *sql.Stmt, query string, args ...interface{}) *sql.Row {
+	switch {
+	case stmt != nil && q.tx != nil:
+		return q.tx.StmtContext(ctx, stmt).QueryRowContext(ctx, args...)
+	case stmt != nil:
+		return stmt.QueryRowContext(ctx, args...)
+	default:
+		return q.db.QueryRowContext(ctx, query, args...)
+	}
+}
+
 type Queries struct {
-	db DBTX
+	db                                     DBTX
+	tx                                     *sql.Tx
+	claimBatchStmt                         *sql.Stmt
+	countSessionsStmt                      *sql.Stmt
+	countTracesStmt                        *sql.Stmt
+	countTracesBySessionStmt               *sql.Stmt
+	createEngineTraceShellStmt             *sql.Stmt
+	createProjectStmt                      *sql.Stmt
+	createSpanStmt                         *sql.Stmt
+	deleteProjectStmt                      *sql.Stmt
+	getBatchIDStmt                         *sql.Stmt
+	getCompareSemanticCountsStmt           *sql.Stmt
+	getCompareSpanCountsStmt               *sql.Stmt
+	getCompareValidationStmt               *sql.Stmt
+	getOrCreateProjectByNameStmt           *sql.Stmt
+	getOrCreateSessionByExternalIDStmt     *sql.Stmt
+	getProjectStmt                         *sql.Stmt
+	getProjectByNameStmt                   *sql.Stmt
+	getSessionStmt                         *sql.Stmt
+	getSessionNarrativeSummaryStmt         *sql.Stmt
+	getSessionWithTraceCountStmt           *sql.Stmt
+	getSpanPayloadStmt                     *sql.Stmt
+	getTraceStmt                           *sql.Stmt
+	getTraceByExternalIDStmt               *sql.Stmt
+	insertSpanEventStmt                    *sql.Stmt
+	listCompareSemanticEventsStmt          *sql.Stmt
+	listCompareSpansStmt                   *sql.Stmt
+	listProjectsStmt                       *sql.Stmt
+	listSessionNarrativeSemanticEventsStmt *sql.Stmt
+	listSessionNarrativeTracesStmt         *sql.Stmt
+	listSessionsWithTraceCountStmt         *sql.Stmt
+	listSpanEventsByTraceStmt              *sql.Stmt
+	listSpanSummariesByTraceStmt           *sql.Stmt
+	listTraceIDsAfterStmt                  *sql.Stmt
+	listTraceSessionExternalIDsStmt        *sql.Stmt
+	listTracesStmt                         *sql.Stmt
+	listTracesAscStmt                      *sql.Stmt
+	listTracesBySessionStmt                *sql.Stmt
+	listTracesBySessionAscStmt             *sql.Stmt
+	lockTraceUUIDStmt                      *sql.Stmt
+	recomputeTraceSpanTotalsStmt           *sql.Stmt
+	rollupTraceStmt                        *sql.Stmt
+	updateEngineTraceSummaryStmt           *sql.Stmt
+	updateProjectStmt                      *sql.Stmt
+	updateSessionStmt                      *sql.Stmt
+	upsertSessionContextStmt               *sql.Stmt
+	upsertSpanStmt                         *sql.Stmt
+	upsertTraceStmt                        *sql.Stmt
 }
 
 func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 	return &Queries{
-		db: tx,
+		db:                                     tx,
+		tx:                                     tx,
+		claimBatchStmt:                         q.claimBatchStmt,
+		countSessionsStmt:                      q.countSessionsStmt,
+		countTracesStmt:                        q.countTracesStmt,
+		countTracesBySessionStmt:               q.countTracesBySessionStmt,
+		createEngineTraceShellStmt:             q.createEngineTraceShellStmt,
+		createProjectStmt:                      q.createProjectStmt,
+		createSpanStmt:                         q.createSpanStmt,
+		deleteProjectStmt:                      q.deleteProjectStmt,
+		getBatchIDStmt:                         q.getBatchIDStmt,
+		getCompareSemanticCountsStmt:           q.getCompareSemanticCountsStmt,
+		getCompareSpanCountsStmt:               q.getCompareSpanCountsStmt,
+		getCompareValidationStmt:               q.getCompareValidationStmt,
+		getOrCreateProjectByNameStmt:           q.getOrCreateProjectByNameStmt,
+		getOrCreateSessionByExternalIDStmt:     q.getOrCreateSessionByExternalIDStmt,
+		getProjectStmt:                         q.getProjectStmt,
+		getProjectByNameStmt:                   q.getProjectByNameStmt,
+		getSessionStmt:                         q.getSessionStmt,
+		getSessionNarrativeSummaryStmt:         q.getSessionNarrativeSummaryStmt,
+		getSessionWithTraceCountStmt:           q.getSessionWithTraceCountStmt,
+		getSpanPayloadStmt:                     q.getSpanPayloadStmt,
+		getTraceStmt:                           q.getTraceStmt,
+		getTraceByExternalIDStmt:               q.getTraceByExternalIDStmt,
+		insertSpanEventStmt:                    q.insertSpanEventStmt,
+		listCompareSemanticEventsStmt:          q.listCompareSemanticEventsStmt,
+		listCompareSpansStmt:                   q.listCompareSpansStmt,
+		listProjectsStmt:                       q.listProjectsStmt,
+		listSessionNarrativeSemanticEventsStmt: q.listSessionNarrativeSemanticEventsStmt,
+		listSessionNarrativeTracesStmt:         q.listSessionNarrativeTracesStmt,
+		listSessionsWithTraceCountStmt:         q.listSessionsWithTraceCountStmt,
+		listSpanEventsByTraceStmt:              q.listSpanEventsByTraceStmt,
+		listSpanSummariesByTraceStmt:           q.listSpanSummariesByTraceStmt,
+		listTraceIDsAfterStmt:                  q.listTraceIDsAfterStmt,
+		listTraceSessionExternalIDsStmt:        q.listTraceSessionExternalIDsStmt,
+		listTracesStmt:                         q.listTracesStmt,
+		listTracesAscStmt:                      q.listTracesAscStmt,
+		listTracesBySessionStmt:                q.listTracesBySessionStmt,
+		listTracesBySessionAscStmt:             q.listTracesBySessionAscStmt,
+		lockTraceUUIDStmt:                      q.lockTraceUUIDStmt,
+		recomputeTraceSpanTotalsStmt:           q.recomputeTraceSpanTotalsStmt,
+		rollupTraceStmt:                        q.rollupTraceStmt,
+		updateEngineTraceSummaryStmt:           q.updateEngineTraceSummaryStmt,
+		updateProjectStmt:                      q.updateProjectStmt,
+		updateSessionStmt:                      q.updateSessionStmt,
+		upsertSessionContextStmt:               q.upsertSessionContextStmt,
+		upsertSpanStmt:                         q.upsertSpanStmt,
+		upsertTraceStmt:                        q.upsertTraceStmt,
 	}
 }

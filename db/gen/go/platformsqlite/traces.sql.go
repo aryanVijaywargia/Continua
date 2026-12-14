@@ -17,7 +17,7 @@ SELECT COUNT(*) FROM traces WHERE project_id = ?
 `
 
 func (q *Queries) CountTraces(ctx context.Context, projectID uuid.UUID) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countTraces, projectID)
+	row := q.queryRow(ctx, q.countTracesStmt, countTraces, projectID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -35,7 +35,7 @@ type CountTracesBySessionParams struct {
 }
 
 func (q *Queries) CountTracesBySession(ctx context.Context, arg CountTracesBySessionParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countTracesBySession, arg.SessionID, arg.ProjectID)
+	row := q.queryRow(ctx, q.countTracesBySessionStmt, countTracesBySession, arg.SessionID, arg.ProjectID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -108,7 +108,7 @@ type CreateEngineTraceShellParams struct {
 }
 
 func (q *Queries) CreateEngineTraceShell(ctx context.Context, arg CreateEngineTraceShellParams) (Trace, error) {
-	row := q.db.QueryRowContext(ctx, createEngineTraceShell,
+	row := q.queryRow(ctx, q.createEngineTraceShellStmt, createEngineTraceShell,
 		arg.ID,
 		arg.ProjectID,
 		arg.SessionID,
@@ -215,7 +215,7 @@ type GetTraceRow struct {
 }
 
 func (q *Queries) GetTrace(ctx context.Context, arg GetTraceParams) (GetTraceRow, error) {
-	row := q.db.QueryRowContext(ctx, getTrace, arg.ID, arg.ProjectID)
+	row := q.queryRow(ctx, q.getTraceStmt, getTrace, arg.ID, arg.ProjectID)
 	var i GetTraceRow
 	err := row.Scan(
 		&i.Trace.ID,
@@ -278,7 +278,7 @@ type GetTraceByExternalIDParams struct {
 }
 
 func (q *Queries) GetTraceByExternalID(ctx context.Context, arg GetTraceByExternalIDParams) (Trace, error) {
-	row := q.db.QueryRowContext(ctx, getTraceByExternalID, arg.ProjectID, arg.TraceID)
+	row := q.queryRow(ctx, q.getTraceByExternalIDStmt, getTraceByExternalID, arg.ProjectID, arg.TraceID)
 	var i Trace
 	err := row.Scan(
 		&i.ID,
@@ -362,7 +362,7 @@ func (q *Queries) ListTraceSessionExternalIDs(ctx context.Context, arg ListTrace
 	} else {
 		query = strings.Replace(query, "/*SLICE:trace_ids*/?", "NULL", 1)
 	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +406,7 @@ type ListTracesRow struct {
 
 // idx_traces_project_time serves the order of the four trace lists.
 func (q *Queries) ListTraces(ctx context.Context, arg ListTracesParams) ([]ListTracesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listTraces, arg.ProjectID, arg.Offset, arg.Limit)
+	rows, err := q.query(ctx, q.listTracesStmt, listTraces, arg.ProjectID, arg.Offset, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -496,7 +496,7 @@ type ListTracesAscRow struct {
 }
 
 func (q *Queries) ListTracesAsc(ctx context.Context, arg ListTracesAscParams) ([]ListTracesAscRow, error) {
-	rows, err := q.db.QueryContext(ctx, listTracesAsc, arg.ProjectID, arg.Offset, arg.Limit)
+	rows, err := q.query(ctx, q.listTracesAscStmt, listTracesAsc, arg.ProjectID, arg.Offset, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -588,7 +588,7 @@ type ListTracesBySessionRow struct {
 }
 
 func (q *Queries) ListTracesBySession(ctx context.Context, arg ListTracesBySessionParams) ([]ListTracesBySessionRow, error) {
-	rows, err := q.db.QueryContext(ctx, listTracesBySession,
+	rows, err := q.query(ctx, q.listTracesBySessionStmt, listTracesBySession,
 		arg.SessionID,
 		arg.ProjectID,
 		arg.Offset,
@@ -685,7 +685,7 @@ type ListTracesBySessionAscRow struct {
 }
 
 func (q *Queries) ListTracesBySessionAsc(ctx context.Context, arg ListTracesBySessionAscParams) ([]ListTracesBySessionAscRow, error) {
-	rows, err := q.db.QueryContext(ctx, listTracesBySessionAsc,
+	rows, err := q.query(ctx, q.listTracesBySessionAscStmt, listTracesBySessionAsc,
 		arg.SessionID,
 		arg.ProjectID,
 		arg.Offset,
@@ -772,7 +772,7 @@ type LockTraceUUIDParams struct {
 // write transaction holds the database's write lock from BEGIN IMMEDIATE on, so the
 // read alone keeps other writers off the trace until the transaction ends.
 func (q *Queries) LockTraceUUID(ctx context.Context, arg LockTraceUUIDParams) (uuid.UUID, error) {
-	row := q.db.QueryRowContext(ctx, lockTraceUUID, arg.ProjectID, arg.TraceID)
+	row := q.queryRow(ctx, q.lockTraceUUIDStmt, lockTraceUUID, arg.ProjectID, arg.TraceID)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
@@ -805,7 +805,7 @@ type UpdateEngineTraceSummaryParams struct {
 // The IS NOT NULL term matches the WHERE of the partial unique index on engine_run_id,
 // so SQLite can read the row through it.
 func (q *Queries) UpdateEngineTraceSummary(ctx context.Context, arg UpdateEngineTraceSummaryParams) (Trace, error) {
-	row := q.db.QueryRowContext(ctx, updateEngineTraceSummary,
+	row := q.queryRow(ctx, q.updateEngineTraceSummaryStmt, updateEngineTraceSummary,
 		arg.EngineRunStatus,
 		arg.EngineCustomStatus,
 		arg.EngineWaitState,
@@ -980,7 +980,7 @@ type UpsertTraceParams struct {
 // has no rows. That is the fix #552 makes on Postgres, where `NULL || x` is NULL and so
 // drops every later metadata of a trace that arrived without one.
 func (q *Queries) UpsertTrace(ctx context.Context, arg UpsertTraceParams) (Trace, error) {
-	row := q.db.QueryRowContext(ctx, upsertTrace,
+	row := q.queryRow(ctx, q.upsertTraceStmt, upsertTrace,
 		arg.ID,
 		arg.ProjectID,
 		arg.SessionID,

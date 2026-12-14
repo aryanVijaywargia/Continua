@@ -4,14 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	moderncsqlite "modernc.org/sqlite"
 
+	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
 )
 
@@ -70,6 +74,64 @@ func TestOpenConfiguresTheConnections(t *testing.T) {
 
 	require.NoError(t, s.Close())
 	require.NoError(t, s.Close())
+}
+
+// The write connection prepares each query once (#569): more ingest batches add no
+// prepared statement to it, and Close closes the statements. A statement left open
+// would keep its connection, and with it the WAL, open: the last connection to close
+// removes the WAL.
+func TestWriteConnectionPreparesEachQueryOnce(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	s, err := Open(ctx, path)
+	require.NoError(t, err)
+	project, err := s.CreateProject(ctx, "p")
+	require.NoError(t, err)
+
+	processor := ingest.NewProcessor(s)
+	ingestBatch := func(i int) {
+		start := time.UnixMicro(int64(i)).UTC()
+		req := &ingest.IngestRequest{
+			BatchKey: fmt.Sprint(i),
+			Traces:   []ingest.TraceInput{{TraceID: fmt.Sprint(i), StartTime: &start}},
+			Spans:    []ingest.SpanInput{{TraceID: fmt.Sprint(i), SpanID: "s", Name: "s", StartTime: start}},
+			Events:   []ingest.EventInput{{TraceID: fmt.Sprint(i), SpanID: "s", EventTs: &start}},
+		}
+		require.NoError(t, s.WithTx(ctx, func(tx store.Tx) error {
+			if _, err := tx.ClaimBatch(ctx, project.ID, req.BatchKey); err != nil {
+				return err
+			}
+			_, err := processor.ProcessBatch(ctx, tx, project.ID, req)
+			return err
+		}))
+	}
+	// statementBytes is the memory that the prepared statements of the write connection
+	// hold.
+	statementBytes := func() int {
+		conn, err := s.write.Conn(ctx)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, conn.Close()) }()
+		var used int
+		require.NoError(t, conn.Raw(func(driverConn any) (err error) {
+			used, _, err = driverConn.(moderncsqlite.DBStatus).Status(moderncsqlite.DBStatusStmtUsed, false)
+			return err
+		}))
+		return used
+	}
+
+	ingestBatch(0)
+	prepared := statementBytes()
+	require.Positive(t, prepared, "the statements stay prepared between transactions")
+	for i := 1; i <= 200; i++ {
+		ingestBatch(i)
+	}
+	assert.Equal(t, prepared, statementBytes())
+
+	require.NoError(t, s.Close())
+	_, err = s.writeQ.GetProject(ctx, project.ID)
+	require.EqualError(t, err, "sql: statement is closed")
+	assert.NoFileExists(t, path+"-wal")
 }
 
 // fileURI escapes the characters that a file: URI gives a meaning ('?', '#', '%') and a

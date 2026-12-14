@@ -9,12 +9,21 @@
 // rows it read. That is why LockTraceUUID needs no lock of its own. The file is in WAL
 // mode, so readers never wait for the writer.
 //
+// Prepared statements. Open prepares every query once on the write connection, and a
+// write transaction runs those statements (WithTx). Preparing a query at each call cost
+// most of an ingest batch: about 180 µs for UpsertSpan with its span triggers. With
+// the statements prepared once, `make measure` ingests about 13,000 spans/s, against
+// about 4,000 before (#569). The read pool prepares each query at each call: preparing
+// every query on it saved about 17 µs a read but made the server start about 6 ms
+// later. Close closes the statements before the connections.
+//
 // Durability. No acknowledged data is lost: synchronous=FULL syncs the WAL at each
 // commit, so a commit that the store acknowledged survives a crash of the process or of
 // the OS. On Linux it also survives a power loss. On macOS, fsync does not flush the
 // drive's cache, so a power loss can still lose the commits since the last checkpoint,
-// unless fullfsync is on. fullfsync at each commit costs 8.4 ms a batch against 4.8 ms
-// (#453), so checkpoint_fullfsync makes each checkpoint use F_FULLFSYNC instead: one
+// unless fullfsync is on. fullfsync stays off: with it, F_FULLFSYNC at each commit
+// takes `make measure` from about 13,000 to about 3,500 spans/s, below the 10,000 of the
+// plan (#569). checkpoint_fullfsync makes each checkpoint use F_FULLFSYNC instead: one
 // full flush per checkpoint, not per commit (#447).
 //
 // Write gate. Before BEGIN IMMEDIATE, a writer takes a flock on <file>.write.lock.
@@ -94,6 +103,9 @@ type Store struct {
 	read  *sql.DB
 	// q runs the reads on the read pool.
 	q *platformsqlite.Queries
+	// writeQ holds every query prepared once on the write connection. A write
+	// transaction runs them with WithTx.
+	writeQ *platformsqlite.Queries
 
 	stopOptimize chan struct{}
 	optimizeDone chan struct{}
@@ -146,6 +158,9 @@ func (s *Store) open(ctx context.Context) error {
 	if _, err := s.write.ExecContext(ctx, "PRAGMA optimize=0x10002"); err != nil {
 		return fmt.Errorf("gather planner statistics: %w", err)
 	}
+	if s.writeQ, err = platformsqlite.Prepare(ctx, s.write); err != nil {
+		return fmt.Errorf("prepare the queries on the write connection: %w", err)
+	}
 
 	if s.read, err = sql.Open("sqlite", file+readPragmas); err != nil {
 		return fmt.Errorf("open %s for reads: %w", s.path, err)
@@ -190,10 +205,14 @@ func (s *Store) Close() error {
 	return s.closeErr
 }
 
+// closeDBs closes the prepared statements and then both connection pools.
 func (s *Store) closeDBs() error {
 	var err error
+	if s.writeQ != nil {
+		err = s.writeQ.Close()
+	}
 	if s.read != nil {
-		err = s.read.Close()
+		err = errors.Join(err, s.read.Close())
 	}
 	if s.write != nil {
 		err = errors.Join(err, s.write.Close())
@@ -247,7 +266,7 @@ func (s *Store) writeTx(ctx context.Context, fn func(*Tx) error) error {
 
 		// The write lock is held from here to the commit, so a transaction that commits
 		// later reads a later clock, as Postgres's NOW() does for a later transaction.
-		tx := &Tx{q: platformsqlite.New(sqlTx), now: time.Now().UnixMicro()}
+		tx := &Tx{q: s.writeQ.WithTx(sqlTx), now: time.Now().UnixMicro()}
 		if err := fn(tx); err != nil {
 			return conflictOrErr(err)
 		}

@@ -26,7 +26,7 @@ type ListTraceIDsAfterParams struct {
 // A page of trace ids in id order, after the id given: RepairTraceTotals walks every
 // trace with it.
 func (q *Queries) ListTraceIDsAfter(ctx context.Context, arg ListTraceIDsAfterParams) ([]uuid.UUID, error) {
-	rows, err := q.db.QueryContext(ctx, listTraceIDsAfter, arg.After, arg.PageSize)
+	rows, err := q.query(ctx, q.listTraceIDsAfterStmt, listTraceIDsAfter, arg.After, arg.PageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ WHERE traces.id = ?1
 // after it. sqlc's SQLite grammar has no UPDATE ... FROM, so one row-value subquery
 // computes the totals.
 func (q *Queries) RecomputeTraceSpanTotals(ctx context.Context, traceID uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, recomputeTraceSpanTotals, traceID)
+	_, err := q.exec(ctx, q.recomputeTraceSpanTotalsStmt, recomputeTraceSpanTotals, traceID)
 	return err
 }
 
@@ -102,6 +102,6 @@ WHERE id = ?1
 // token totals, span_cost_sum and failed_spans, so the cost of a batch does not grow
 // with the number of spans in the trace (#522).
 func (q *Queries) RollupTrace(ctx context.Context, traceID uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, rollupTrace, traceID)
+	_, err := q.exec(ctx, q.rollupTraceStmt, rollupTrace, traceID)
 	return err
 }
