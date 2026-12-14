@@ -232,8 +232,9 @@ function StepInspector({
       : 'loading';
   const isFailed = span.status === 'FAILED';
   const hasError = isFailed || Boolean(span.error_message);
-  // A failed step opens on its events, where the error event sits in context.
-  const [activeTab, setActiveTab] = useState<StepTab>(isFailed ? 'events' : 'payload');
+  // Null until the user picks a tab. This component is keyed by span, so
+  // each newly selected step starts on its own default tab.
+  const [pickedTab, setPickedTab] = useState<StepTab | null>(null);
   const [showRaw, setShowRaw] = useState(false);
   const spanEvents = useMemo(
     () => events.filter((event) => event.span_id === span.span_id && event.source === 'explicit'),
@@ -250,6 +251,12 @@ function StepInspector({
     { id: 'state', label: 'State diff', count: stateChanges.length || undefined },
     ...(hasError ? [{ id: 'error' as const, label: 'Error' }] : []),
   ];
+  // A failed step opens on its events, where the error sits in context, or on
+  // its Error tab when it has no events. Events can load after the first
+  // render, so the default follows the data until the user picks a tab.
+  const defaultTab: StepTab = isFailed ? (spanEvents.length > 0 ? 'events' : 'error') : 'payload';
+  const activeTab =
+    pickedTab !== null && tabs.some((tab) => tab.id === pickedTab) ? pickedTab : defaultTab;
   const hasPayload = detail.input !== undefined || detail.output !== undefined;
 
   return (
@@ -319,7 +326,7 @@ function StepInspector({
           size="sm"
           tabs={tabs}
           value={activeTab}
-          onChange={setActiveTab}
+          onChange={setPickedTab}
         />
         {activeTab === 'payload' && hasPayload ? (
           <button

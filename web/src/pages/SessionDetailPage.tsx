@@ -17,6 +17,7 @@ import {
   type SessionNarrativeSummary,
   type SessionNarrativeTrace,
 } from '../api/client';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { DEFAULT_PAGE_SIZE, getLastValidOffset } from '../utils/pagination';
 import { buildCanonicalQueryString, type TraceStatusFilter } from '../utils/tracesSearchParams';
 import {
@@ -183,6 +184,11 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
     queryKey: ['session', sessionId, projectQueryKey],
     queryFn: () => fetchSession(sessionId, filters.project_id),
   });
+  useDocumentTitle(
+    sessionQuery.data
+      ? `${sessionQuery.data.name?.trim() || sessionQuery.data.external_id} · Session`
+      : 'Session'
+  );
   const narrativeQuery = useQuery({
     queryKey: ['session-narrative', sessionId, projectQueryKey],
     queryFn: () => fetchSessionNarrative(sessionId, filters.project_id),
