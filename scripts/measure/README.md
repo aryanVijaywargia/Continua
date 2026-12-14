@@ -45,9 +45,26 @@ River is gone since #443. The idle server now sends 0.0 SQL transactions per sec
 | Ingest 5,000 spans (250 batches, 4 clients, sync) | 1.22 s, 4,089 spans/s | 3,822 to 4,089 spans/s |
 | Peak RSS (whole run, includes ingest) | 43.5 MB | 43.5 to 43.7 MB |
 
-Ingest is slower than on Postgres. Most of a batch's time is statement preparation: the sqlc code passes the SQL text on each call, and modernc.org/sqlite prepares it again each time. Preparing `UpsertSpan` (with its span triggers) takes about 180 µs and `UpsertTrace` about 120 µs, so the 20 spans of a batch cost about 3.5 ms of its 4.9 ms. Prepared statements would remove most of that.
+Ingest is slower than on Postgres. Most of a batch's time is statement preparation: the sqlc code passes the SQL text on each call, and modernc.org/sqlite prepares it again each time. Preparing `UpsertSpan` (with its span triggers) takes about 180 µs and `UpsertTrace` about 120 µs, so the 20 spans of a batch cost about 3.5 ms of its 4.9 ms. Prepared statements remove most of that (#569, below).
 
 These runs used `synchronous=NORMAL`. With `synchronous=FULL`, which the store uses since QA of #453, one run gave the same numbers: 12 ms, 26.4 MB idle, 0 bytes, 3,986 spans/s, 44.1 MB peak. On macOS a plain fsync does not flush the drive's cache, so FULL costs little there.
+
+## SQLite with prepared statements (#569)
+
+2026-12-15, same machine, macOS 27, Go 1.25.12, modernc.org/sqlite v1.59.0. The store now prepares every query once on its write connection, and a write transaction runs the prepared statements. Before is commit `82ec380` (the #453 merge), after is commit `8a6d937`; 3 runs each.
+
+| Metric | Before | After |
+|---|---|---|
+| Startup to healthy (median of 3) | 12 ms (12 to 12) | 12 ms (11 to 18) |
+| Idle RSS | 26.4 MB (26.0 to 26.6) | 28.5 MB (28.3 to 28.6) |
+| Idle CPU (30 s) | 0.00 % of one core | 0.00 % of one core |
+| Idle growth of continua.db and its WAL | 0 bytes | 0 bytes |
+| Ingest 5,000 spans (250 batches, 4 clients, sync) | 3,976 spans/s (3,889 to 3,998) | 13,549 spans/s (13,237 to 13,878) |
+| Peak RSS (whole run, includes ingest) | 43.5 MB (43.0 to 43.6) | 44.5 MB (44.0 to 44.6) |
+
+In the process, without HTTP, 2,000 of the same batches from one client took 5.00 ms a batch before (median 4.40 ms) and 1.40 ms after (median 0.81 ms). Idle RSS is about 2 MB higher; the prepared statements that the write connection keeps hold about 0.8 MB of it.
+
+Per-commit `fullfsync` (macOS). With `fullfsync(1)` on the write connection as well, so that each commit waits for `F_FULLFSYNC`, 3 runs gave 3,518 spans/s (3,459 to 3,523). That is below the 10,000 spans/s of the plan, so the store keeps `checkpoint_fullfsync` only: one full flush per checkpoint. The package comment of `internal/store/sqlite` records the decision.
 
 ## Differences from issue #437
 

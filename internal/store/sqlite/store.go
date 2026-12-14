@@ -12,19 +12,20 @@
 // Prepared statements. Open prepares every query once on the write connection, and a
 // write transaction runs those statements (WithTx). Preparing a query at each call cost
 // most of an ingest batch: about 180 µs for UpsertSpan with its span triggers. With
-// the statements prepared once, `make measure` ingests about 13,000 spans/s, against
-// about 4,000 before (#569). The read pool prepares each query at each call: preparing
-// every query on it saved about 17 µs a read but made the server start about 6 ms
-// later. Close closes the statements before the connections.
+// the statements prepared once, `make measure` ingests about 13,500 spans/s, against
+// about 4,000 before (#569). The read pool still prepares a query at each call:
+// preparing every query on it too saved about 17 µs a read, but Open then prepares
+// them on a read connection, and the server starts later. Close closes the statements
+// before the connections.
 //
 // Durability. No acknowledged data is lost: synchronous=FULL syncs the WAL at each
 // commit, so a commit that the store acknowledged survives a crash of the process or of
 // the OS. On Linux it also survives a power loss. On macOS, fsync does not flush the
 // drive's cache, so a power loss can still lose the commits since the last checkpoint,
-// unless fullfsync is on. fullfsync stays off: with it, F_FULLFSYNC at each commit
-// takes `make measure` from about 13,000 to about 3,500 spans/s, below the 10,000 of the
-// plan (#569). checkpoint_fullfsync makes each checkpoint use F_FULLFSYNC instead: one
-// full flush per checkpoint, not per commit (#447).
+// unless fullfsync is on. fullfsync stays off: F_FULLFSYNC at each commit takes `make
+// measure` from about 13,500 to about 3,500 spans/s, below the 10,000 of the plan
+// (#569). checkpoint_fullfsync makes each checkpoint use F_FULLFSYNC instead: one full
+// flush per checkpoint, not per commit (#447).
 //
 // Write gate. Before BEGIN IMMEDIATE, a writer takes a flock on <file>.write.lock.
 // SQLite's busy handler polls with sleeps and keeps no queue, so a writer in one
