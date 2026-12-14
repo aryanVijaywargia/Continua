@@ -1,8 +1,11 @@
 package api
 
 import (
+	"sync"
+
 	"go.uber.org/fx"
 
+	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
@@ -30,6 +33,9 @@ type Server struct {
 	// authToken is CONTINUA_AUTH_TOKEN: when set, every request but the health
 	// probe must send it as a bearer token.
 	authToken string
+	// aiService builds the AI service on the first /api/ai request, so nothing AI
+	// runs at start. It is nil when the /api/ai routes are off (config.AIConfig).
+	aiService func() *ai.Service
 }
 
 // NewServer creates a new API server with the given dependencies.
@@ -61,6 +67,9 @@ func newConfiguredServer(p serverParams) *Server {
 	server := NewServer(p.Store, p.Ingest)
 	server.allowedHosts = append([]string{p.Config.Server.Host}, p.Config.Server.AllowedHosts...)
 	server.authToken = p.Config.Server.AuthToken
+	if p.Config.AI.Enabled {
+		server.aiService = sync.OnceValue(func() *ai.Service { return ai.NewService(p.Store, &p.Config.AI) })
+	}
 	if p.EngineControl != nil {
 		p.EngineControl.completionGrace = p.Config.Engine.LeaseCompletionGrace
 		server.engineControl = p.EngineControl

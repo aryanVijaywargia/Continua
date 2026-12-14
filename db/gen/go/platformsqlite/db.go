@@ -45,6 +45,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.createSpanStmt, err = db.PrepareContext(ctx, createSpan); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateSpan: %w", err)
 	}
+	if q.deleteAISettingStmt, err = db.PrepareContext(ctx, deleteAISetting); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteAISetting: %w", err)
+	}
 	if q.deleteProjectStmt, err = db.PrepareContext(ctx, deleteProject); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteProject: %w", err)
 	}
@@ -93,6 +96,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.insertSpanEventStmt, err = db.PrepareContext(ctx, insertSpanEvent); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertSpanEvent: %w", err)
 	}
+	if q.listAISettingsStmt, err = db.PrepareContext(ctx, listAISettings); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAISettings: %w", err)
+	}
 	if q.listCompareSemanticEventsStmt, err = db.PrepareContext(ctx, listCompareSemanticEvents); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCompareSemanticEvents: %w", err)
 	}
@@ -137,6 +143,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.lockTraceUUIDStmt, err = db.PrepareContext(ctx, lockTraceUUID); err != nil {
 		return nil, fmt.Errorf("error preparing query LockTraceUUID: %w", err)
+	}
+	if q.putAISettingStmt, err = db.PrepareContext(ctx, putAISetting); err != nil {
+		return nil, fmt.Errorf("error preparing query PutAISetting: %w", err)
 	}
 	if q.recomputeTraceSpanTotalsStmt, err = db.PrepareContext(ctx, recomputeTraceSpanTotals); err != nil {
 		return nil, fmt.Errorf("error preparing query RecomputeTraceSpanTotals: %w", err)
@@ -200,6 +209,11 @@ func (q *Queries) Close() error {
 	if q.createSpanStmt != nil {
 		if cerr := q.createSpanStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing createSpanStmt: %w", cerr)
+		}
+	}
+	if q.deleteAISettingStmt != nil {
+		if cerr := q.deleteAISettingStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteAISettingStmt: %w", cerr)
 		}
 	}
 	if q.deleteProjectStmt != nil {
@@ -282,6 +296,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing insertSpanEventStmt: %w", cerr)
 		}
 	}
+	if q.listAISettingsStmt != nil {
+		if cerr := q.listAISettingsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAISettingsStmt: %w", cerr)
+		}
+	}
 	if q.listCompareSemanticEventsStmt != nil {
 		if cerr := q.listCompareSemanticEventsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listCompareSemanticEventsStmt: %w", cerr)
@@ -355,6 +374,11 @@ func (q *Queries) Close() error {
 	if q.lockTraceUUIDStmt != nil {
 		if cerr := q.lockTraceUUIDStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing lockTraceUUIDStmt: %w", cerr)
+		}
+	}
+	if q.putAISettingStmt != nil {
+		if cerr := q.putAISettingStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing putAISettingStmt: %w", cerr)
 		}
 	}
 	if q.recomputeTraceSpanTotalsStmt != nil {
@@ -443,6 +467,7 @@ type Queries struct {
 	createEngineTraceShellStmt             *sql.Stmt
 	createProjectStmt                      *sql.Stmt
 	createSpanStmt                         *sql.Stmt
+	deleteAISettingStmt                    *sql.Stmt
 	deleteProjectStmt                      *sql.Stmt
 	getBatchIDStmt                         *sql.Stmt
 	getCompareSemanticCountsStmt           *sql.Stmt
@@ -459,6 +484,7 @@ type Queries struct {
 	getTraceStmt                           *sql.Stmt
 	getTraceByExternalIDStmt               *sql.Stmt
 	insertSpanEventStmt                    *sql.Stmt
+	listAISettingsStmt                     *sql.Stmt
 	listCompareSemanticEventsStmt          *sql.Stmt
 	listCompareSpansStmt                   *sql.Stmt
 	listProjectsStmt                       *sql.Stmt
@@ -474,6 +500,7 @@ type Queries struct {
 	listTracesBySessionStmt                *sql.Stmt
 	listTracesBySessionAscStmt             *sql.Stmt
 	lockTraceUUIDStmt                      *sql.Stmt
+	putAISettingStmt                       *sql.Stmt
 	recomputeTraceSpanTotalsStmt           *sql.Stmt
 	rollupTraceStmt                        *sql.Stmt
 	updateEngineTraceSummaryStmt           *sql.Stmt
@@ -495,6 +522,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		createEngineTraceShellStmt:             q.createEngineTraceShellStmt,
 		createProjectStmt:                      q.createProjectStmt,
 		createSpanStmt:                         q.createSpanStmt,
+		deleteAISettingStmt:                    q.deleteAISettingStmt,
 		deleteProjectStmt:                      q.deleteProjectStmt,
 		getBatchIDStmt:                         q.getBatchIDStmt,
 		getCompareSemanticCountsStmt:           q.getCompareSemanticCountsStmt,
@@ -511,6 +539,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getTraceStmt:                           q.getTraceStmt,
 		getTraceByExternalIDStmt:               q.getTraceByExternalIDStmt,
 		insertSpanEventStmt:                    q.insertSpanEventStmt,
+		listAISettingsStmt:                     q.listAISettingsStmt,
 		listCompareSemanticEventsStmt:          q.listCompareSemanticEventsStmt,
 		listCompareSpansStmt:                   q.listCompareSpansStmt,
 		listProjectsStmt:                       q.listProjectsStmt,
@@ -526,6 +555,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listTracesBySessionStmt:                q.listTracesBySessionStmt,
 		listTracesBySessionAscStmt:             q.listTracesBySessionAscStmt,
 		lockTraceUUIDStmt:                      q.lockTraceUUIDStmt,
+		putAISettingStmt:                       q.putAISettingStmt,
 		recomputeTraceSpanTotalsStmt:           q.recomputeTraceSpanTotalsStmt,
 		rollupTraceStmt:                        q.rollupTraceStmt,
 		updateEngineTraceSummaryStmt:           q.updateEngineTraceSummaryStmt,

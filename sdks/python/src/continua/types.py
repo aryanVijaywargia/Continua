@@ -11,6 +11,61 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 
+class Source(Enum):
+    """
+    Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+    """
+
+    env = "env"
+    keychain = "keychain"
+    file = "file"
+
+
+class AIKey(BaseModel):
+    set: bool
+    source: Source | None = Field(
+        None,
+        description="Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.",
+    )
+    last4: str | None = Field(
+        None,
+        description="The last 4 characters of the key. A key of 8 characters or fewer shows none.",
+    )
+
+
+class AICapabilities(BaseModel):
+    tools: bool = Field(..., description="Whether the model calls tools.")
+    parallel_tools: bool = Field(
+        ..., description="Whether the model calls more than one tool in one turn."
+    )
+    context_window: int = Field(..., description="The tokens that a request can hold.")
+    cache: bool = Field(
+        ..., description="Whether the provider caches the start of a request."
+    )
+    tested_at: AwareDatetime | None = Field(
+        None,
+        description="When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.",
+    )
+
+
+class AIProviderInfo(BaseModel):
+    name: str
+    base_url: str = Field(
+        ..., description="The endpoint that the provider uses when none is configured."
+    )
+    needs_key: bool
+
+
+class AISettingsUpdate(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    fast_model: str | None = None
+    api_key: str | None = None
+    redact: bool | None = None
+    consent_host: str | None = None
+
+
 class Error(BaseModel):
     code: str
     message: str
@@ -863,6 +918,43 @@ class IngestResponse(BaseModel):
         description="Always 0. A batch is stored or rejected as a whole, and a rejected batch fails the request with `400`.",
     )
     errors: list[str] | None = None
+
+
+class AISettings(BaseModel):
+    provider: str = Field(
+        ...,
+        description="The model provider, one of the `providers`; empty when none is configured.",
+    )
+    base_url: str = Field(
+        ...,
+        description="The provider's endpoint, which is the configured one or the provider's default.",
+    )
+    model: str
+    fast_model: str = Field(
+        ...,
+        description="The model for small, quick steps. When it is empty, `model` serves them.",
+    )
+    from_env: list[str] = Field(
+        ...,
+        description="The settings that the environment sets, which a change cannot touch: `provider`, `base_url`, `model`, `fast_model` and `api_key`.",
+    )
+    api_key: AIKey
+    redact: bool = Field(
+        ...,
+        description="Whether the selected project replaces secrets and personal data with placeholders before they go to a model. It is on unless the project turns it off.",
+    )
+    remote_host: str = Field(
+        ...,
+        description="The host of the provider when it is not this machine; empty for a local model.",
+    )
+    consent_required: bool = Field(
+        ...,
+        description="Whether the user must agree before data goes to `remote_host`.",
+    )
+    capabilities: AICapabilities | None = None
+    providers: list[AIProviderInfo] = Field(
+        ..., description="The providers that the server supports."
+    )
 
 
 class EngineTraceInfo(BaseModel):

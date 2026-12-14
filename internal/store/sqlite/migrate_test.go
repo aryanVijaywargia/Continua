@@ -35,6 +35,15 @@ func versionOf(t *testing.T, db *sql.DB, component string) int {
 	return version
 }
 
+// platformVersion is the schema version of a file with every platform migration: the
+// number of migrations.
+func platformVersion(t *testing.T) int {
+	t.Helper()
+	names, err := fs.Glob(schema.Platform, "*.sql")
+	require.NoError(t, err)
+	return len(names)
+}
+
 func TestMigrateAppliesTheBaselineOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -42,7 +51,7 @@ func TestMigrateAppliesTheBaselineOnce(t *testing.T) {
 	db := openFile(t, path)
 
 	require.NoError(t, sqlite.Migrate(ctx, db, "platform", schema.Platform))
-	assert.Equal(t, 1, versionOf(t, db, "platform"))
+	assert.Equal(t, platformVersion(t), versionOf(t, db, "platform"))
 	var autoVacuum int
 	require.NoError(t, db.QueryRow("PRAGMA auto_vacuum").Scan(&autoVacuum))
 	assert.Equal(t, 2, autoVacuum, "auto_vacuum is INCREMENTAL")
@@ -57,7 +66,7 @@ func TestMigrateAppliesTheBaselineOnce(t *testing.T) {
 	require.NoError(t, sqlite.Migrate(ctx, openFile(t, path), "platform", schema.Platform))
 	require.NoError(t, watcher.QueryRowContext(ctx, "PRAGMA data_version").Scan(&after))
 	assert.Equal(t, before, after)
-	assert.Equal(t, 1, versionOf(t, db, "platform"))
+	assert.Equal(t, platformVersion(t), versionOf(t, db, "platform"))
 }
 
 func TestMigrateKeepsComponentsApart(t *testing.T) {
@@ -68,7 +77,7 @@ func TestMigrateKeepsComponentsApart(t *testing.T) {
 
 	require.NoError(t, sqlite.Migrate(ctx, db, "platform", schema.Platform))
 	require.NoError(t, sqlite.Migrate(ctx, db, "engine", engine))
-	assert.Equal(t, 1, versionOf(t, db, "platform"))
+	assert.Equal(t, platformVersion(t), versionOf(t, db, "platform"))
 	assert.Equal(t, 1, versionOf(t, db, "engine"))
 }
 
@@ -147,7 +156,7 @@ func TestMigrateFromProcessesThatStartTogether(t *testing.T) {
 	for _, err := range errs {
 		require.NoError(t, err)
 	}
-	assert.Equal(t, 1, versionOf(t, db, "platform"))
+	assert.Equal(t, platformVersion(t), versionOf(t, db, "platform"))
 	var autoVacuum int
 	require.NoError(t, db.QueryRow("PRAGMA auto_vacuum").Scan(&autoVacuum))
 	assert.Equal(t, 2, autoVacuum, "auto_vacuum is INCREMENTAL")

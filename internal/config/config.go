@@ -7,8 +7,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/continua-ai/continua/internal/ai/llm"
 )
 
 // Config holds the application configuration, loaded from environment variables only.
@@ -16,6 +19,7 @@ type Config struct {
 	Server   ServerConfig
 	Database DatabaseConfig
 	Engine   EngineConfig
+	AI       AIConfig
 }
 
 // ServerConfig holds HTTP server configuration.
@@ -49,6 +53,24 @@ type EngineConfig struct {
 	LeaseCompletionGrace     time.Duration
 }
 
+// AIConfig holds the AI settings that the environment sets. A value set here wins over
+// the one that Settings stores. The API keys stay out of it: internal/ai reads them when
+// it needs them.
+type AIConfig struct {
+	// Enabled reports that the /api/ai routes exist: CONTINUA_AI_PREVIEW is true and
+	// CONTINUA_AI_DISABLED is not (#625 removes the preview flag).
+	Enabled bool
+	// Provider, BaseURL, Model and FastModel come from CONTINUA_AI_PROVIDER,
+	// CONTINUA_AI_BASE_URL, CONTINUA_AI_MODEL and CONTINUA_AI_FAST_MODEL.
+	Provider  string
+	BaseURL   string
+	Model     string
+	FastModel string
+	// CredentialsFile is $CONTINUA_HOME/credentials.json, which holds the API keys on
+	// a machine without an OS keychain. It is set only when Enabled is.
+	CredentialsFile string
+}
+
 // RetentionEnabled reports whether the maintenance timer runs engine retention.
 func (c EngineConfig) RetentionEnabled() bool {
 	return c.ProjectionRetentionAfter > 0 || c.HistoryRetentionAfter > 0
@@ -77,7 +99,7 @@ func LogLevel(fallback slog.Level) (slog.Level, error) {
 // Load loads configuration from environment variables, all optional: DATABASE_URL
 // (unset: SQLite at $CONTINUA_HOME/continua.db), CONTINUA_HOME (default ~/.continua),
 // HOST (default 127.0.0.1), PORT (default 8080), CONTINUA_ALLOWED_HOSTS,
-// CONTINUA_AUTH_TOKEN, and the engine settings.
+// CONTINUA_AUTH_TOKEN, the engine settings, and the AI settings (loadAIConfig).
 //
 // Load does not check the bind, so commands that serve no requests, such as
 // migrate and demo, run with any HOST. The server loads with LoadServer.
@@ -113,6 +135,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	aiConfig, err := loadAIConfig()
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		Server: ServerConfig{
 			Host:         host,
@@ -122,6 +149,7 @@ func Load() (*Config, error) {
 		},
 		Database: database,
 		Engine:   engineConfig,
+		AI:       aiConfig,
 	}, nil
 }
 
@@ -150,16 +178,16 @@ func LoadServer() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Server.AuthToken == "" && !isLoopbackHost(cfg.Server.Host) {
+	if cfg.Server.AuthToken == "" && !IsLoopbackHost(cfg.Server.Host) {
 		return nil, fmt.Errorf("HOST=%s is not a loopback address: set CONTINUA_AUTH_TOKEN to require "+
 			"`Authorization: Bearer <token>` on every request, or bind HOST=127.0.0.1", cfg.Server.Host)
 	}
 	return cfg, nil
 }
 
-// isLoopbackHost reports whether a HOST value binds only the loopback
-// interface. A wildcard address or any other host name is not loopback.
-func isLoopbackHost(host string) bool {
+// IsLoopbackHost reports whether a host names only the loopback interface: localhost
+// or a loopback address. A wildcard address or any other host name is not loopback.
+func IsLoopbackHost(host string) bool {
 	host = strings.Trim(host, "[]")
 	if strings.EqualFold(host, "localhost") {
 		return true
@@ -183,6 +211,58 @@ func loadAllowedHosts() ([]string, error) {
 		hosts = append(hosts, entry)
 	}
 	return hosts, nil
+}
+
+// loadAIConfig reads the AI settings. With the routes off it reads nothing else, so a
+// bad AI value cannot stop a server that does not use AI.
+func loadAIConfig() (AIConfig, error) {
+	preview, err := loadBool("CONTINUA_AI_PREVIEW")
+	if err != nil {
+		return AIConfig{}, err
+	}
+	disabled, err := loadBool("CONTINUA_AI_DISABLED")
+	if err != nil {
+		return AIConfig{}, err
+	}
+	if !preview || disabled {
+		return AIConfig{}, nil
+	}
+
+	cfg := AIConfig{
+		Enabled:   true,
+		Provider:  strings.TrimSpace(os.Getenv("CONTINUA_AI_PROVIDER")),
+		BaseURL:   strings.TrimSpace(os.Getenv("CONTINUA_AI_BASE_URL")),
+		Model:     strings.TrimSpace(os.Getenv("CONTINUA_AI_MODEL")),
+		FastModel: strings.TrimSpace(os.Getenv("CONTINUA_AI_FAST_MODEL")),
+	}
+	if cfg.Provider != "" {
+		if _, err := llm.LookupSpec(cfg.Provider); err != nil {
+			return AIConfig{}, fmt.Errorf("CONTINUA_AI_PROVIDER: %w", err)
+		}
+	}
+	if cfg.BaseURL != "" {
+		if _, err := llm.ParseBaseURL(cfg.BaseURL); err != nil {
+			return AIConfig{}, fmt.Errorf("CONTINUA_AI_BASE_URL: %w", err)
+		}
+	}
+	home, err := continuaHome()
+	if err != nil {
+		return AIConfig{}, err
+	}
+	cfg.CredentialsFile = filepath.Join(home, "credentials.json")
+	return cfg, nil
+}
+
+func loadBool(key string) (bool, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return false, nil
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("%s must be 1 or 0: %w", key, err)
+	}
+	return value, nil
 }
 
 // loadEngineConfig reads the engine settings. Retention windows are

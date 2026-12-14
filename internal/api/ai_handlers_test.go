@@ -1,0 +1,264 @@
+package api
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/zalando/go-keyring"
+
+	"github.com/continua-ai/continua/internal/config"
+	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/testutil"
+)
+
+// TestMain swaps the OS keychain for go-keyring's in-memory mock: no test reads or
+// writes the real keychain.
+func TestMain(m *testing.M) {
+	keyring.MockInit()
+	os.Exit(m.Run())
+}
+
+// newAIRouter builds the router of a server that cmd/continua would wire with env. On
+// Postgres every suite shares ai_settings, so the settings that these tests write are
+// cleared before and after each test, and the tests do not run in parallel.
+func newAIRouter(t *testing.T, s store.Store, env config.AIConfig, token string) http.Handler {
+	t.Helper()
+	keyring.MockInit()
+	for _, name := range []string{"CONTINUA_AI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"} {
+		t.Setenv(name, "")
+	}
+	reset := func() {
+		require.NoError(t, s.PutAISettings(context.Background(), map[string]string{
+			"provider": "", "base_url": "", "model": "", "fast_model": "", "capabilities": "", "consent/api.openai.com": "",
+		}))
+	}
+	reset()
+	t.Cleanup(reset)
+
+	if env.Enabled {
+		env.CredentialsFile = filepath.Join(t.TempDir(), "credentials.json")
+	}
+	server := newConfiguredServer(serverParams{
+		Store:  s,
+		Config: &config.Config{Server: config.ServerConfig{Host: "127.0.0.1", AuthToken: token}, AI: env},
+	})
+	return newProjectRouter(server, s)
+}
+
+// serveAI sends one request from this machine, unless the test changes RemoteAddr.
+func serveAI(t *testing.T, router http.Handler, method, target, body string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:52100"
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for _, fn := range edit {
+		fn(req)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
+// The /api/ai routes exist only with CONTINUA_AI_PREVIEW=1, and CONTINUA_AI_DISABLED=1
+// removes them always.
+func TestAIRoutesFollowTheTwoFlags(t *testing.T) {
+	s := testutil.NewStore(t)
+	tests := []struct {
+		name, preview, disabled string
+		want                    int
+	}{
+		{name: "neither flag", want: http.StatusNotFound},
+		{name: "preview", preview: "1", want: http.StatusOK},
+		{name: "preview and disabled", preview: "1", disabled: "1", want: http.StatusNotFound},
+		{name: "disabled", disabled: "1", want: http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("CONTINUA_HOME", t.TempDir())
+			t.Setenv("DATABASE_URL", "")
+			t.Setenv("CONTINUA_AI_PREVIEW", tt.preview)
+			t.Setenv("CONTINUA_AI_DISABLED", tt.disabled)
+			cfg, err := config.Load()
+			require.NoError(t, err)
+			router := newAIRouter(t, s, cfg.AI, "")
+
+			assert.Equal(t, tt.want, serveAI(t, router, http.MethodGet, "/api/ai/settings", "").Code)
+			assert.Equal(t, tt.want == http.StatusOK, serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "").Code != http.StatusNotFound)
+		})
+	}
+}
+
+// replayChat serves one OpenAI chat-completions answer with two tool calls.
+func replayChat(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if r.URL.Path != "/v1/chat/completions" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":{"message":"no such route"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"tool_calls":[`+
+			`{"index":0,"id":"a","type":"function","function":{"name":"ping","arguments":"{\"n\":1}"}},`+
+			`{"index":1,"id":"b","type":"function","function":{"name":"ping","arguments":"{\"n\":2}"}}]},"finish_reason":"tool_calls"}]}`+
+			"\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestAISettingsEndpoints(t *testing.T) {
+	s := testutil.NewStore(t)
+	router := newAIRouter(t, s, config.AIConfig{Enabled: true}, "")
+	project := testutil.CreateProject(t, s)
+	settingsURL := "/api/ai/settings?project_id=" + project.ID.String()
+	srv := replayChat(t)
+
+	rec := serveAI(t, router, http.MethodGet, settingsURL, "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	settings := decodeJSONBody[AISettings](t, rec)
+	assert.Empty(t, settings.Provider)
+	assert.True(t, settings.Redact)
+	assert.Len(t, settings.Providers, 6)
+	assert.Equal(t, AIProviderInfo{Name: "anthropic", BaseUrl: "https://api.anthropic.com", NeedsKey: true}, settings.Providers[0])
+
+	rec = serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "")
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Contains(t, rec.Body.String(), "ai_not_configured")
+
+	rec = serveAI(t, router, http.MethodPut, settingsURL, `{"provider":"acme"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "invalid_setting")
+
+	rec = serveAI(t, router, http.MethodPut, settingsURL,
+		`{"provider":"ollama","base_url":"`+srv.URL+`/v1","model":"qwen3:8b","redact":false}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	settings = decodeJSONBody[AISettings](t, rec)
+	assert.Equal(t, "ollama", settings.Provider)
+	assert.Equal(t, srv.URL+"/v1", settings.BaseUrl)
+	assert.False(t, settings.Redact)
+	assert.Empty(t, settings.RemoteHost)
+	assert.False(t, settings.ConsentRequired)
+	assert.Equal(t, &AICapabilities{ContextWindow: 8192}, settings.Capabilities)
+
+	rec = serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	caps := decodeJSONBody[AICapabilities](t, rec)
+	assert.True(t, caps.Tools)
+	assert.True(t, caps.ParallelTools)
+	require.NotNil(t, caps.TestedAt)
+
+	rec = serveAI(t, router, http.MethodGet, settingsURL, "")
+	settings = decodeJSONBody[AISettings](t, rec)
+	assert.Equal(t, &caps, settings.Capabilities, "the measured capabilities are stored")
+
+	rec = serveAI(t, router, http.MethodPut, settingsURL, `{"base_url":"`+srv.URL+`/wrong"}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	rec = serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "")
+	assert.Equal(t, http.StatusBadGateway, rec.Code)
+	assert.Contains(t, rec.Body.String(), "no such route")
+}
+
+// A remote provider needs consent, and the key goes to the keychain: the response
+// shows only its last 4 characters.
+func TestAISettingsKeyAndConsent(t *testing.T) {
+	s := testutil.NewStore(t)
+	router := newAIRouter(t, s, config.AIConfig{Enabled: true}, "")
+
+	rec := serveAI(t, router, http.MethodPut, "/api/ai/settings",
+		`{"provider":"openai","model":"gpt-5.4","api_key":"sk-proj-0123456789abcd"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.NotContains(t, rec.Body.String(), "sk-proj")
+	settings := decodeJSONBody[AISettings](t, rec)
+	source := AIKeySource("keychain")
+	last4 := "abcd"
+	assert.Equal(t, AIKey{Set: true, Source: &source, Last4: &last4}, settings.ApiKey)
+	assert.Equal(t, "api.openai.com", settings.RemoteHost)
+	assert.True(t, settings.ConsentRequired)
+
+	rec = serveAI(t, router, http.MethodPut, "/api/ai/settings", `{"consent_host":"api.openai.com"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.False(t, decodeJSONBody[AISettings](t, rec).ConsentRequired)
+}
+
+// Without the bearer token, an API key is accepted only from this machine.
+func TestAISettingsTakeAKeyOnlyFromLoopbackOrWithTheToken(t *testing.T) {
+	s := testutil.NewStore(t)
+	body := `{"provider":"anthropic","api_key":"sk-ant-api03-0123456789"}`
+	remote := func(r *http.Request) { r.RemoteAddr = "192.0.2.10:40000" }
+
+	router := newAIRouter(t, s, config.AIConfig{Enabled: true}, "")
+	rec := serveAI(t, router, http.MethodPut, "/api/ai/settings", body, remote)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), "remote_api_key")
+	rec = serveAI(t, router, http.MethodPut, "/api/ai/settings", `{"provider":"anthropic"}`, remote)
+	assert.Equal(t, http.StatusOK, rec.Code, "settings without a key are fine")
+
+	router = newAIRouter(t, s, config.AIConfig{Enabled: true}, "s3cret")
+	rec = serveAI(t, router, http.MethodPut, "/api/ai/settings", body, remote,
+		func(r *http.Request) { r.Header.Set("Authorization", "Bearer s3cret") })
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+// A setting that the environment sets cannot change through the API.
+func TestAISettingsKeepTheEnvironment(t *testing.T) {
+	s := testutil.NewStore(t)
+	router := newAIRouter(t, s, config.AIConfig{Enabled: true, Provider: "anthropic", Model: "claude-opus-5-5"}, "")
+
+	rec := serveAI(t, router, http.MethodPut, "/api/ai/settings", `{"model":"claude-sonnet-5-5"}`)
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Contains(t, rec.Body.String(), "set_by_env")
+
+	rec = serveAI(t, router, http.MethodGet, "/api/ai/settings", "")
+	settings := decodeJSONBody[AISettings](t, rec)
+	assert.Equal(t, "claude-opus-5-5", settings.Model)
+	assert.Equal(t, []string{"provider", "model"}, settings.FromEnv)
+}
+
+// aiCallCounter counts the AI settings reads and writes that reach the store.
+type aiCallCounter struct {
+	store.Store
+	calls atomic.Int32
+}
+
+func (c *aiCallCounter) AISettings(ctx context.Context) (map[string]string, error) {
+	c.calls.Add(1)
+	return c.Store.AISettings(ctx)
+}
+
+func (c *aiCallCounter) PutAISettings(ctx context.Context, values map[string]string) error {
+	c.calls.Add(1)
+	return c.Store.PutAISettings(ctx, values)
+}
+
+// A server with AI on runs no AI code and no AI query until the first /api/ai request.
+func TestAIStartsOnTheFirstAIRequest(t *testing.T) {
+	counter := &aiCallCounter{Store: testutil.NewStore(t)}
+	router := newAIRouter(t, counter, config.AIConfig{Enabled: true}, "")
+	counter.calls.Store(0)
+
+	require.Equal(t, http.StatusOK, serveAI(t, router, http.MethodGet, "/api/health", "").Code)
+	require.Equal(t, http.StatusOK, serveAI(t, router, http.MethodGet, "/api/projects", "").Code)
+
+	assert.Zero(t, counter.calls.Load(), "no AI query before an /api/ai request")
+	stacks := make([]byte, 1<<20)
+	stacks = stacks[:runtime.Stack(stacks, true)]
+	assert.NotContains(t, string(stacks), "continua/internal/ai", "no AI goroutine before an /api/ai request")
+
+	require.Equal(t, http.StatusOK, serveAI(t, router, http.MethodGet, "/api/ai/settings", "").Code)
+	assert.Positive(t, counter.calls.Load())
+}

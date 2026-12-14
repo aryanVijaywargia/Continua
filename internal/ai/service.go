@@ -1,0 +1,423 @@
+// Package ai holds the model settings of Continua's AI features: the provider and
+// models, the API keys, the capabilities a connection test measured, the consent to
+// send data to a remote host, and the redaction flag of each project.
+//
+// Nothing here runs at server start: internal/api builds the Service on the first
+// /api/ai request.
+package ai
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/continua-ai/continua/internal/config"
+	"github.com/continua-ai/continua/internal/store"
+)
+
+// The keys of the ai_settings table.
+const (
+	settingProvider     = "provider"
+	settingBaseURL      = "base_url"
+	settingModel        = "model"
+	settingFastModel    = "fast_model"
+	settingCapabilities = "capabilities"
+	// settingAPIKey names the API key in Settings.FromEnv. The key is never stored in
+	// ai_settings.
+	settingAPIKey = "api_key"
+	// consentPrefix + host holds the time the user agreed to send data to host.
+	consentPrefix = "consent/"
+	// redactPrefix + project ID holds "off" for a project that turned redaction off.
+	redactPrefix = "redact/"
+)
+
+var (
+	// ErrInvalidSetting is the error of an Update with a value that cannot be used.
+	ErrInvalidSetting = errors.New("invalid AI setting")
+	// ErrSetByEnv is the error of an Update that changes a setting the environment sets.
+	ErrSetByEnv = errors.New("the environment sets this AI setting")
+	// ErrNotConfigured is the error of a call that needs a model when the settings name
+	// no provider, no model or no API key.
+	ErrNotConfigured = errors.New("no model is configured")
+	// ErrProvider wraps the error of a request that the model provider failed.
+	ErrProvider = errors.New("the model provider failed")
+)
+
+// ConsentError is the error of Provider while the user has not agreed to send data to
+// the provider's remote host.
+type ConsentError struct {
+	Host string
+}
+
+func (e *ConsentError) Error() string {
+	return fmt.Sprintf("the user has not agreed to send data to %s", e.Host)
+}
+
+// Settings are the effective AI settings of a project: each value the environment sets
+// wins over the stored one.
+type Settings struct {
+	Provider string
+	// BaseURL is the provider's endpoint: the stored one, or the provider's default.
+	BaseURL   string
+	Model     string
+	FastModel string
+	// FromEnv names the settings that the environment sets and Update cannot change:
+	// provider, base_url, model, fast_model and api_key.
+	FromEnv []string
+	// KeySource is where the provider's API key comes from; empty means no key.
+	KeySource KeySource
+	// KeyLast4 is the end of the API key, for the user to recognize it. It is empty for
+	// a key too short to show any of.
+	KeyLast4 string
+	// Redact reports that the project redacts secrets and personal data before they go
+	// to a model. It is on unless the project turned it off.
+	Redact bool
+	// RemoteHost is the host of the provider when it is not this machine.
+	RemoteHost string
+	// ConsentRequired reports that the user has not agreed yet to send data to
+	// RemoteHost.
+	ConsentRequired bool
+	// Capabilities are what the model can do; nil without a provider.
+	Capabilities *Capabilities
+}
+
+// Capabilities are what a model can do: the provider's defaults until Test measures
+// tool use for the configured provider, base URL and model.
+type Capabilities struct {
+	llm.Caps
+	// TestedAt is when Test measured Tools and ParallelTools; zero means never.
+	TestedAt time.Time
+}
+
+// Update changes the settings. A nil field stays as it is, and an empty string clears
+// the setting.
+type Update struct {
+	Provider  *string
+	BaseURL   *string
+	Model     *string
+	FastModel *string
+	// APIKey stores the API key of the provider; an empty key deletes the stored one.
+	APIKey *string
+	// Redact turns redaction on or off for the project.
+	Redact *bool
+	// ConsentHost records the user's agreement to send data to this host, which must be
+	// the provider's remote host.
+	ConsentHost *string
+}
+
+// Service reads and changes the AI settings, and builds the configured model.
+type Service struct {
+	store store.Store
+	env   config.AIConfig
+	keys  *keyStore
+}
+
+// NewService returns the service over the settings in s and the environment's env.
+func NewService(s store.Store, env *config.AIConfig) *Service {
+	return &Service{store: s, env: *env, keys: &keyStore{file: env.CredentialsFile}}
+}
+
+// modelConfig is the effective model setup.
+type modelConfig struct {
+	provider, baseURL, model, fastModel string
+	fromEnv                             []string
+	stored                              map[string]string
+}
+
+func (s *Service) load(ctx context.Context) (modelConfig, error) {
+	stored, err := s.store.AISettings(ctx)
+	if err != nil {
+		return modelConfig{}, fmt.Errorf("read the AI settings: %w", err)
+	}
+	return s.effective(stored), nil
+}
+
+func (s *Service) effective(stored map[string]string) modelConfig {
+	cfg := modelConfig{stored: stored}
+	pick := func(name, env string) string {
+		if env != "" {
+			cfg.fromEnv = append(cfg.fromEnv, name)
+			return env
+		}
+		return stored[name]
+	}
+	cfg.provider = pick(settingProvider, s.env.Provider)
+	cfg.baseURL = pick(settingBaseURL, s.env.BaseURL)
+	cfg.model = pick(settingModel, s.env.Model)
+	cfg.fastModel = pick(settingFastModel, s.env.FastModel)
+	if spec, err := llm.LookupSpec(cfg.provider); err == nil && cfg.baseURL == "" {
+		cfg.baseURL = spec.BaseURL
+	}
+	return cfg
+}
+
+// Settings returns the effective settings of the project.
+func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, error) {
+	cfg, err := s.load(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	settings := Settings{
+		Provider:  cfg.provider,
+		BaseURL:   cfg.baseURL,
+		Model:     cfg.model,
+		FastModel: cfg.fastModel,
+		FromEnv:   cfg.fromEnv,
+		Redact:    cfg.stored[redactPrefix+projectID.String()] != "off",
+	}
+	if cfg.provider == "" {
+		return settings, nil
+	}
+
+	key, source, err := s.keys.get(cfg.provider)
+	if err != nil {
+		return Settings{}, err
+	}
+	settings.KeySource = source
+	if len(key) > 8 {
+		settings.KeyLast4 = key[len(key)-4:]
+	}
+	if source == KeyFromEnv {
+		settings.FromEnv = append(settings.FromEnv, settingAPIKey)
+	}
+	settings.RemoteHost = remoteHost(cfg.baseURL)
+	settings.ConsentRequired = settings.RemoteHost != "" && cfg.stored[consentPrefix+settings.RemoteHost] == ""
+	caps := capabilities(&cfg)
+	settings.Capabilities = &caps
+	return settings, nil
+}
+
+// Update applies u, with the project's redaction flag for projectID. It checks every
+// field before it changes any.
+func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) error {
+	cfg, err := s.load(ctx)
+	if err != nil {
+		return err
+	}
+	values := map[string]string{}
+	fields := []struct {
+		name, env string
+		value     *string
+		check     func(string) error
+	}{
+		{settingProvider, s.env.Provider, u.Provider, func(v string) error { _, err := llm.LookupSpec(v); return err }},
+		{settingBaseURL, s.env.BaseURL, u.BaseURL, func(v string) error { _, err := llm.ParseBaseURL(v); return err }},
+		{settingModel, s.env.Model, u.Model, nil},
+		{settingFastModel, s.env.FastModel, u.FastModel, nil},
+	}
+	for _, field := range fields {
+		if field.value == nil {
+			continue
+		}
+		value := strings.TrimSpace(*field.value)
+		if field.env != "" {
+			if value != field.env {
+				return fmt.Errorf("%w: %s", ErrSetByEnv, field.name)
+			}
+			continue
+		}
+		if value != "" && field.check != nil {
+			if err := field.check(value); err != nil {
+				return fmt.Errorf("%w: %s: %w", ErrInvalidSetting, field.name, err)
+			}
+		}
+		values[field.name] = value
+		cfg.stored[field.name] = value
+	}
+	cfg = s.effective(cfg.stored)
+
+	if u.ConsentHost != nil {
+		host := strings.ToLower(strings.TrimSpace(*u.ConsentHost))
+		if remote := remoteHost(cfg.baseURL); host == "" || host != remote {
+			return fmt.Errorf("%w: consent_host %q is not the provider's remote host %q", ErrInvalidSetting, host, remote)
+		}
+		values[consentPrefix+host] = time.Now().UTC().Format(time.RFC3339)
+	}
+	if u.Redact != nil {
+		values[redactPrefix+projectID.String()] = ""
+		if !*u.Redact {
+			values[redactPrefix+projectID.String()] = "off"
+		}
+	}
+	var key string
+	if u.APIKey != nil {
+		key = strings.TrimSpace(*u.APIKey)
+		if cfg.provider == "" {
+			return fmt.Errorf("%w: api_key needs a provider", ErrInvalidSetting)
+		}
+		_, source, err := s.keys.get(cfg.provider)
+		if err != nil {
+			return err
+		}
+		if source == KeyFromEnv {
+			return fmt.Errorf("%w: %s", ErrSetByEnv, settingAPIKey)
+		}
+	}
+
+	if err := s.store.PutAISettings(ctx, values); err != nil {
+		return fmt.Errorf("store the AI settings: %w", err)
+	}
+	switch {
+	case u.APIKey == nil:
+		return nil
+	case key == "":
+		return s.keys.delete(cfg.provider)
+	default:
+		_, err := s.keys.set(cfg.provider, key)
+		return err
+	}
+}
+
+// Provider returns the configured model, or the fast model when fast is set and one is
+// configured. It fails with a *ConsentError until the user agrees to send data to the
+// provider's remote host.
+func (s *Service) Provider(ctx context.Context, fast bool) (llm.Provider, error) {
+	cfg, err := s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if host := remoteHost(cfg.baseURL); host != "" && cfg.stored[consentPrefix+host] == "" {
+		return nil, &ConsentError{Host: host}
+	}
+	model := cfg.model
+	if fast && cfg.fastModel != "" {
+		model = cfg.fastModel
+	}
+	return s.provider(&cfg, model)
+}
+
+func (s *Service) provider(cfg *modelConfig, model string) (llm.Provider, error) {
+	if cfg.provider == "" || model == "" {
+		return nil, ErrNotConfigured
+	}
+	spec, err := llm.LookupSpec(cfg.provider)
+	if err != nil {
+		return nil, err
+	}
+	key, _, err := s.keys.get(cfg.provider)
+	if err != nil {
+		return nil, err
+	}
+	if key == "" && spec.KeyEnv != "" {
+		return nil, fmt.Errorf("%w: %s needs an API key", ErrNotConfigured, cfg.provider)
+	}
+	return llm.New(&llm.Config{
+		Provider: cfg.provider,
+		BaseURL:  cfg.baseURL,
+		APIKey:   key,
+		Model:    model,
+		Caps:     capabilities(cfg).Caps,
+	})
+}
+
+// testTimeout leaves room for a local model that has to load before it answers, which
+// can take a minute on a laptop.
+const testTimeout = 2 * time.Minute
+
+// testRequest asks for two calls of the ping tool in one turn: one call shows that the
+// model uses tools, two that it calls them in parallel.
+var testRequest = llm.Request{
+	System: "You are checking a connection. Answer only with tool calls.",
+	Messages: []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{llm.Text{
+		Text: "Call the ping tool twice in this reply, once with n=1 and once with n=2.",
+	}}}},
+	Tools: []llm.Tool{{
+		Name:        "ping",
+		Description: "Answers pong.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]}`),
+	}},
+	MaxTokens: 4096,
+}
+
+// Test sends one small request to the configured model and stores what it measured:
+// whether the model calls tools, and in parallel. The request holds no user data, so it
+// needs no consent.
+func (s *Service) Test(ctx context.Context) (Capabilities, error) {
+	cfg, err := s.load(ctx)
+	if err != nil {
+		return Capabilities{}, err
+	}
+	provider, err := s.provider(&cfg, cfg.model)
+	if err != nil {
+		return Capabilities{}, err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	defer cancel()
+	stream, err := provider.Stream(ctx, testRequest)
+	if err != nil {
+		return Capabilities{}, fmt.Errorf("%w: %w", ErrProvider, err)
+	}
+	defer stream.Close()
+	calls := 0
+	for stream.Next() {
+		if event := stream.Event(); event.Type == llm.EventToolCall && event.ToolCall.Name == "ping" {
+			calls++
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return Capabilities{}, fmt.Errorf("%w: %w", ErrProvider, err)
+	}
+
+	tested := measured{
+		Provider:      cfg.provider,
+		BaseURL:       cfg.baseURL,
+		Model:         cfg.model,
+		Tools:         calls > 0,
+		ParallelTools: calls > 1,
+		TestedAt:      time.Now().UTC(),
+	}
+	data, err := json.Marshal(tested)
+	if err != nil {
+		return Capabilities{}, err
+	}
+	if err := s.store.PutAISettings(ctx, map[string]string{settingCapabilities: string(data)}); err != nil {
+		return Capabilities{}, fmt.Errorf("store the measured capabilities: %w", err)
+	}
+	cfg.stored[settingCapabilities] = string(data)
+	return capabilities(&cfg), nil
+}
+
+// measured is what Test stored, for the provider, base URL and model it tested.
+type measured struct {
+	Provider      string    `json:"provider"`
+	BaseURL       string    `json:"base_url"`
+	Model         string    `json:"model"`
+	Tools         bool      `json:"tools"`
+	ParallelTools bool      `json:"parallel_tools"`
+	TestedAt      time.Time `json:"tested_at"`
+}
+
+// capabilities returns the provider's defaults, with tool use as Test measured it when
+// it tested this provider, base URL and model.
+func capabilities(cfg *modelConfig) Capabilities {
+	spec, err := llm.LookupSpec(cfg.provider)
+	if err != nil {
+		return Capabilities{}
+	}
+	caps := Capabilities{Caps: spec.Caps}
+	var tested measured
+	if json.Unmarshal([]byte(cfg.stored[settingCapabilities]), &tested) == nil &&
+		tested.Provider == cfg.provider && tested.BaseURL == cfg.baseURL && tested.Model == cfg.model {
+		caps.Tools = tested.Tools
+		caps.ParallelTools = tested.ParallelTools
+		caps.TestedAt = tested.TestedAt
+	}
+	return caps
+}
+
+// remoteHost returns the host of baseURL, or "" when it is this machine.
+func remoteHost(baseURL string) string {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Hostname() == "" || config.IsLoopbackHost(u.Hostname()) {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
+}
