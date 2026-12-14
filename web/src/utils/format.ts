@@ -165,6 +165,9 @@ export interface TraceTiming {
   durationMs: number | null;
 }
 
+/** Shown for a trace recorded without a name; ingest accepts one. */
+export const UNNAMED_TRACE_LABEL = 'Unnamed trace';
+
 /** Tooltip for a terminal trace whose duration is unknown. */
 export const UNAVAILABLE_DURATION_TITLE = 'No end time recorded, so the duration is unavailable.';
 
