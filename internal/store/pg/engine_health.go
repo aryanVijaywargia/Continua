@@ -28,6 +28,16 @@ type EngineWorkerHealth struct {
 	Status        string
 }
 
+// EngineSchemaExists reports whether the engine migrations have created the
+// engine tables in this database, by this process or an earlier one.
+func (s *Store) EngineSchemaExists(ctx context.Context) (bool, error) {
+	var exists bool
+	if err := s.pool.QueryRow(ctx, "SELECT to_regclass('engine.runs') IS NOT NULL").Scan(&exists); err != nil {
+		return false, fmt.Errorf("check engine schema: %w", err)
+	}
+	return exists, nil
+}
+
 func (s *Store) GetEngineHealth(ctx context.Context, scope store.Scope) (EngineHealthSnapshot, error) {
 	filter := projectFilter(scope)
 	queries := enginedb.New(s.pool)
