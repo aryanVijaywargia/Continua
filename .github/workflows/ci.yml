@@ -50,14 +50,7 @@ jobs:
         run: make generate SQLC_CGO=1
 
       - name: Check for drift
-        run: |
-          if [[ -n $(git status --porcelain) ]]; then
-            echo "❌ Generated code is out of sync!"
-            git status --porcelain
-            git diff
-            exit 1
-          fi
-          echo "✅ Generated code is in sync"
+        run: ./scripts/check-clean-tree.sh "make generate"
 
   lint:
     name: Lint
@@ -156,6 +149,9 @@ jobs:
         if: matrix.store == 'postgres'
         run: cd engine && go test -v -race ./...
 
+      - name: Check the tests left the tree clean
+        run: ./scripts/check-clean-tree.sh "go test"
+
       - name: Upload coverage
         uses: codecov/codecov-action@v7
         with:
@@ -182,6 +178,9 @@ jobs:
 
       - name: Run tests
         run: pnpm test
+
+      - name: Check the tests left the tree clean
+        run: ./scripts/check-clean-tree.sh "pnpm test"
 
   test-web-smoke:
     name: Test Web Smoke
@@ -278,12 +277,7 @@ jobs:
         run: make build
 
       - name: Check the build left the tree clean
-        run: |
-          if [[ -n $(git status --porcelain) ]]; then
-            echo "❌ The build changed or created files that git does not ignore:"
-            git status --porcelain
-            exit 1
-          fi
+        run: ./scripts/check-clean-tree.sh "make build"
 
       - name: Build engine
         run: |
