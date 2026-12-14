@@ -1,0 +1,6 @@
+# The image needs only a Linux `continua` binary (deploy/docker/Dockerfile). `make docker`
+# and scripts/docker-smoke.sh build from their own context directory, so this file applies
+# only to a build from the repository root: it sends a `continua` file here, if there is
+# one, and not the whole repository.
+*
+!continua

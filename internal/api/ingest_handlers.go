@@ -23,7 +23,7 @@ type HealthResponse struct {
 func (s *Server) HealthCheck(w http.ResponseWriter, r *http.Request) {
 	resp := HealthResponse{
 		Status:  "ok",
-		Version: "0.1.0",
+		Version: string(s.version),
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
