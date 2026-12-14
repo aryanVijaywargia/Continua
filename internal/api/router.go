@@ -15,7 +15,10 @@ import (
 // bearer token; API routes live under /api/ and /v1/. Every OpenAPI route runs
 // for the project that resolver picks. The SPA is served at "/" for
 // production builds, and its pages load without the token.
-func NewRouter(server *Server, resolver middleware.ProjectResolver) http.Handler {
+//
+// Each mount adds routes outside the OpenAPI group, behind the same host guard and
+// token check: the engine journal prototype (#579) mounts its hand-written routes so.
+func NewRouter(server *Server, resolver middleware.ProjectResolver, mounts ...RouteMount) http.Handler {
 	r := chi.NewRouter()
 
 	// Global middleware
@@ -46,9 +49,16 @@ func NewRouter(server *Server, resolver middleware.ProjectResolver) http.Handler
 		})
 	})
 
+	for _, mount := range mounts {
+		mount(r)
+	}
+
 	// SPA: serve embedded web UI at root for production
 	// In development, Vite serves the UI directly
 	r.Handle("/*", web.Handler())
 
 	return r
 }
+
+// RouteMount adds hand-written routes to the router.
+type RouteMount func(chi.Router)

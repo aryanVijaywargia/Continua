@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	"go.uber.org/fx"
 
@@ -14,8 +15,19 @@ import (
 var Module = fx.Module("api",
 	fx.Provide(newConfiguredServer),
 	fx.Provide(newProjectResolver),
-	fx.Provide(NewRouter),
+	fx.Provide(newRouterWithMounts),
 )
+
+type routerParams struct {
+	fx.In
+	Server   *Server
+	Resolver middleware.ProjectResolver
+	Mounts   []RouteMount `group:"route_mounts"`
+}
+
+func newRouterWithMounts(p routerParams) http.Handler {
+	return NewRouter(p.Server, p.Resolver, p.Mounts...)
+}
 
 // newProjectResolver creates the default project before the server takes its
 // first request, so the project exists from the first start on.

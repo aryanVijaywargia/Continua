@@ -147,7 +147,12 @@ func (s *Store) open(ctx context.Context) error {
 	defer releaseLock(gate)
 
 	file := fileURI(s.path) + "?"
-	if s.write, err = sql.Open("sqlite", file+writePragmas); err != nil {
+	pragmas := writePragmas
+	// Engine v2 prototype (#579, P8): measure F_FULLFSYNC at each commit.
+	if os.Getenv("CONTINUA_SQLITE_FULLFSYNC") == "1" {
+		pragmas += "&_pragma=fullfsync(1)"
+	}
+	if s.write, err = sql.Open("sqlite", file+pragmas); err != nil {
 		return fmt.Errorf("open %s: %w", s.path, err)
 	}
 	s.write.SetMaxOpenConns(1)
@@ -256,6 +261,16 @@ func (s *Store) WithTx(ctx context.Context, fn func(store.Tx) error) error {
 	return s.writeTx(ctx, func(tx *Tx) error { return fn(tx) })
 }
 
+// WithEngineTx runs fn in one write transaction, as WithTx does, and also hands fn the
+// raw transaction: the engine journal prototype (#579) writes its own tables and the
+// step's span in one commit.
+func (s *Store) WithEngineTx(ctx context.Context, fn func(*sql.Tx, store.Tx) error) error {
+	return s.writeTx(ctx, func(tx *Tx) error { return fn(tx.sql, tx) })
+}
+
+// ReadDB returns the query_only read pool, for the engine journal prototype's reads.
+func (s *Store) ReadDB() *sql.DB { return s.read }
+
 // writeTx runs fn in one write transaction and commits when fn returns nil.
 func (s *Store) writeTx(ctx context.Context, fn func(*Tx) error) error {
 	return s.withWriteConn(ctx, func(conn *sql.Conn) error {
@@ -267,7 +282,7 @@ func (s *Store) writeTx(ctx context.Context, fn func(*Tx) error) error {
 
 		// The write lock is held from here to the commit, so a transaction that commits
 		// later reads a later clock, as Postgres's NOW() does for a later transaction.
-		tx := &Tx{q: s.writeQ.WithTx(sqlTx), now: time.Now().UnixMicro()}
+		tx := &Tx{q: s.writeQ.WithTx(sqlTx), sql: sqlTx, now: time.Now().UnixMicro()}
 		if err := fn(tx); err != nil {
 			return conflictOrErr(err)
 		}
@@ -388,6 +403,8 @@ func isUniqueViolation(err error) bool {
 // Tx implements store.Tx on a SQLite write transaction.
 type Tx struct {
 	q *platformsqlite.Queries
+	// sql is the transaction itself, for the engine journal prototype (WithEngineTx).
+	sql *sql.Tx
 	// now is the transaction's clock, in microseconds since the Unix epoch: every row it
 	// writes gets the same time, as with Postgres's NOW().
 	now int64
