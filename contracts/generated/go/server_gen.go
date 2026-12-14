@@ -880,7 +880,10 @@ type IngestEventType string
 
 // IngestRequest defines model for IngestRequest.
 type IngestRequest struct {
-	// BatchKey Unique identifier for idempotency. Same batch_key returns success without reprocessing.
+	// BatchKey Unique identifier for idempotency. A resend of the same batch with the same
+	// batch_key returns `duplicate` without reprocessing. The same batch_key with
+	// other records fails with `409 batch_key_conflict`. The comparison ignores JSON
+	// whitespace and the order of object keys.
 	BatchKey string              `json:"batch_key"`
 	Events   *[]IngestEventInput `json:"events,omitempty"`
 	Spans    *[]IngestSpanInput  `json:"spans,omitempty"`
@@ -901,14 +904,14 @@ type IngestResponse struct {
 	RejectedCount *int32 `json:"rejected_count,omitempty"`
 	SpanCount     *int32 `json:"span_count,omitempty"`
 
-	// Status `ok` when this request stored the batch. `duplicate` when a batch with the same
-	// `batch_key` is already stored; this request stored nothing.
+	// Status `ok` when this request stored the batch. `duplicate` when the same batch with
+	// the same `batch_key` is already stored; this request stored nothing.
 	Status     IngestResponseStatus `json:"status"`
 	TraceCount *int32               `json:"trace_count,omitempty"`
 }
 
-// IngestResponseStatus `ok` when this request stored the batch. `duplicate` when a batch with the same
-// `batch_key` is already stored; this request stored nothing.
+// IngestResponseStatus `ok` when this request stored the batch. `duplicate` when the same batch with
+// the same `batch_key` is already stored; this request stored nothing.
 type IngestResponseStatus string
 
 // IngestSessionContext Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.

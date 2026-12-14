@@ -4,21 +4,27 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log"
 	"log/slog"
 	"math"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/db/schema"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/sqlite"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
@@ -795,4 +801,34 @@ func TestIngest_LateTraceRecordKeepsSettledStatus(t *testing.T) {
 			assert.Equal(t, tc.want, testutil.TraceByExternalID(t, s, projectID, traceID).Status)
 		})
 	}
+}
+
+// A batch that a server stored before ingest kept payload hashes (SQLite schema 0002,
+// Postgres migration 000029) has no hash to compare. A resend of its batch_key stays a
+// duplicate whatever it holds, as before: nothing tells a changed batch from the same
+// one (#379).
+func TestIngest_BatchStoredBeforePayloadHashesStaysADuplicate(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	require.NoError(t, err)
+	initSQL, err := fs.ReadFile(schema.Platform, "0001_init.sql")
+	require.NoError(t, err)
+	require.NoError(t, sqlite.Migrate(ctx, db, "platform", fstest.MapFS{"0001_init.sql": {Data: initSQL}}))
+	projectID := uuid.New()
+	_, err = db.ExecContext(ctx, "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, 'before', 0, 0)", projectID)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx,
+		"INSERT INTO ingest_batches (id, project_id, batch_key, created_at) VALUES (?, ?, 'stored-before', 0)", uuid.New(), projectID)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	s, err := sqlite.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	resp, err := newTestService(s).Ingest(ctx, projectID, &ingest.IngestRequest{
+		BatchKey: "stored-before", Traces: []ingest.TraceInput{{TraceID: "trace-1"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, string(ingest.IngestStatusDuplicate), resp.Status)
 }

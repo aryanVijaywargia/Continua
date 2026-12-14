@@ -30,14 +30,23 @@ sends them is processed the same way.
 ## Idempotency: the `batch_key`
 
 Every ingest request carries a `batch_key`. The server claims a row in `ingest_batches`
-keyed by `(project_id, batch_key)`. If the same `batch_key` is replayed, the server
-answers `200` with `status` `duplicate` and the stored batch's `batch_id`, and stores
-nothing new.
+keyed by `(project_id, batch_key)`, and stores the SHA-256 of the batch with it. The hash
+covers the batch as the server decoded it, so JSON whitespace and the order of object
+keys do not change it.
+
+- If the same batch is sent again with the same `batch_key`, the server answers `200`
+  with `status` `duplicate` and the stored batch's `batch_id`, and stores nothing new.
+- If the `batch_key` comes back with other records, the server answers `409` with code
+  `batch_key_conflict` and a message that names the stored batch. Nothing from the
+  request is stored. Send changed records with a new `batch_key`.
+- A batch stored before the server kept these hashes has none to compare. A request with
+  its `batch_key` is a `duplicate`, whatever it holds.
 
 This means:
 
 - SDK retries are safe: a network blip will not double-ingest.
-- You can re-run a backfill script as long as `batch_key` is stable.
+- You can re-run a backfill script as long as it sends the same records under the same
+  `batch_key`. A changed record under an old key is reported, not dropped.
 
 The Python SDK generates `batch_key` per flush automatically.
 

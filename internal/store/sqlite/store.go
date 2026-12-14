@@ -50,8 +50,6 @@
 //     search, so no word or stem matches (see ListTracesFiltered).
 //   - A JSON document reads back as the text that was stored. Postgres jsonb reformats
 //     it and reorders its keys.
-//   - The metadata of a span or trace merges into stored metadata of NULL as into {}, so
-//     metadata sent after a first record without any is kept; Postgres drops it (#552).
 //   - TryLock takes an OS file lock in place of an advisory lock.
 //   - A NUL character (\u0000) in a JSON document is stored as sent, where Postgres
 //     jsonb rejects it. Ingest rejects every record with a NUL in any of its strings,

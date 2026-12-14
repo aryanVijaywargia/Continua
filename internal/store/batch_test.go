@@ -13,39 +13,42 @@ import (
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-func claimBatch(t *testing.T, s store.Store, projectID uuid.UUID, batchKey string) (store.BatchClaim, error) {
+func claimBatch(t *testing.T, s store.Store, projectID uuid.UUID, batchKey, payloadHash string) (store.BatchClaim, error) {
 	t.Helper()
 	ctx := context.Background()
 	var claim store.BatchClaim
 	err := s.WithTx(ctx, func(tx store.Tx) (err error) {
-		claim, err = tx.ClaimBatch(ctx, projectID, batchKey)
+		claim, err = tx.ClaimBatch(ctx, projectID, batchKey, payloadHash)
 		return err
 	})
 	return claim, err
 }
 
 // A batch_key names one committed batch per project: a second claim of the key gets the
-// first batch, and the same key in another project is a separate batch.
+// first batch and its payload hash, and the same key in another project is a separate
+// batch.
 func TestBatch_ClaimBatch(t *testing.T) {
 	s := testutil.NewStore(t)
 	projectID := testutil.CreateProject(t, s).ID
 	otherProjectID := testutil.CreateProject(t, s).ID
-	claim := func(projectID uuid.UUID) store.BatchClaim {
+	claim := func(projectID uuid.UUID, payloadHash string) store.BatchClaim {
 		t.Helper()
-		claim, err := claimBatch(t, s, projectID, "batch-1")
+		claim, err := claimBatch(t, s, projectID, "batch-1", payloadHash)
 		require.NoError(t, err)
 		return claim
 	}
 
-	first := claim(projectID)
+	first := claim(projectID, "hash-1")
 	assert.True(t, first.Inserted)
 	assert.NotEqual(t, uuid.Nil, first.ID)
+	assert.Equal(t, testutil.StrPtr("hash-1"), first.PayloadHash)
 
-	assert.Equal(t, store.BatchClaim{ID: first.ID, Inserted: false}, claim(projectID))
+	assert.Equal(t, store.BatchClaim{ID: first.ID, PayloadHash: testutil.StrPtr("hash-1")}, claim(projectID, "hash-2"))
 
-	other := claim(otherProjectID)
+	other := claim(otherProjectID, "hash-2")
 	assert.True(t, other.Inserted)
 	assert.NotEqual(t, first.ID, other.ID)
+	assert.Equal(t, testutil.StrPtr("hash-2"), other.PayloadHash)
 }
 
 // Of two concurrent claims of one key, exactly one inserts, and both get its batch.
@@ -61,7 +64,7 @@ func TestBatch_ClaimBatchConcurrentDuplicate(t *testing.T) {
 	for i := range workers {
 		done.Go(func() {
 			<-start
-			results[i], errs[i] = claimBatch(t, s, projectID, "batch-race")
+			results[i], errs[i] = claimBatch(t, s, projectID, "batch-race", "hash")
 		})
 	}
 	close(start)

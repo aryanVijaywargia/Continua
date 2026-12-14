@@ -569,7 +569,9 @@ func TestMigration28DropsRiverTables(t *testing.T) {
 	}
 	assert.Empty(t, riverObjects(), "a fresh migrate creates no River objects")
 
-	require.NoError(t, runMigrationsDown(1))
+	var version int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT version FROM schema_migrations").Scan(&version))
+	require.NoError(t, runMigrationsDown(version-27))
 	assert.Equal(t, []string{
 		"river_client", "river_client_queue", "river_job", "river_job_state", "river_job_state_in_bitmask",
 		"river_leader", "river_migration", "river_queue",
