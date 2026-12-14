@@ -31,3 +31,13 @@ stores it, so data from a finished `flush()` can be read back at once.
 To upgrade, remove `api_key=...` and `ingest_mode=...` from every call, and remove
 calls to `wait_for_batch()`. If you sent data to a project other than `default`,
 pass `project=` or set `CONTINUA_PROJECT`.
+
+Fixed: one value that JSON cannot encode, such as a `datetime`, a set, or `NaN`, no
+longer drops the whole batch (#640).
+
+- The client converts such a value when it sends the record. See "Ingest" in the
+  README for the conversions.
+- A record that still cannot be encoded is dropped alone and logged. The rest of
+  the batch is sent.
+- `SpanContext.set_error()` takes an exception as well as a string, and stores
+  `"TypeName: message"`.

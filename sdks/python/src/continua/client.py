@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import atexit
+import dataclasses
+import datetime
+import decimal
+import enum
 import json
 import logging
+import math
 import random
 import time
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
+from pathlib import PurePath
 from typing import Any
 
 import httpx
+from pydantic import BaseModel
 
 from ._connection import resolve_connection
 from .batch import BatchQueue
@@ -365,8 +372,127 @@ class Continua:
 
 
 def _json_bytes(value: Any) -> bytes:
-    """Encode value the way httpx encodes a json= request body."""
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+    """Encode value the way httpx encodes a json= request body.
+
+    Like httpx, it refuses NaN and infinity: the server's JSON parser rejects them.
+    """
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _encode_item(kind: str, item: dict[str, Any]) -> tuple[dict[str, Any], int] | None:
+    """Return item and its encoded size, or None when it cannot be encoded.
+
+    An item that json cannot encode is replaced by a converted copy (see _json_safe). Only
+    an item that still fails is dropped, with one log record, so the rest of the batch is
+    still sent.
+    """
+    try:
+        return item, len(_json_bytes(item))
+    except Exception:
+        pass
+    try:
+        safe = _json_safe(item, set())
+        return safe, len(_json_bytes(safe))
+    except Exception as e:
+        logger.error("Continua: dropped 1 %s that cannot be encoded as JSON: %s", kind, e)
+        return None
+
+
+def _json_safe(value: Any, open_ids: set[int]) -> Any:
+    """Return a copy of value that json can encode, for a record that failed to encode.
+
+    - NaN and infinity become null, as in JavaScript's JSON.stringify. Text would fail
+      the server's validation of a numeric field such as total_cost.
+    - datetime, date, and time become ISO 8601 text.
+    - Decimal becomes its exact text. The server reads a JSON number as a 64-bit float.
+    - bytes become their UTF-8 text, or "<bytes len=N>" when they are not UTF-8 or hold
+      a NUL. The server rejects a whole request with a NUL in any string.
+    - An exception becomes "TypeName: message". An Enum becomes its value.
+    - A set becomes a list, sorted when its items can be sorted. A tuple becomes a list.
+    - A dataclass or a Pydantic model becomes a dict of its fields.
+    - A dict key that json cannot use becomes str(key).
+    - A container inside itself becomes "<circular reference>".
+    - Anything else becomes str(value), or repr(value) when str() fails.
+
+    open_ids holds the ids of the containers that the conversion is inside.
+    """
+    if value is None or isinstance(value, (str, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, (datetime.date, datetime.time)):
+        return value.isoformat()
+    if isinstance(value, decimal.Decimal):
+        return str(value)
+    if isinstance(value, (bytes, bytearray)):
+        return _bytes_text(bytes(value))
+    if isinstance(value, BaseException):
+        return _exception_text(value)
+    if isinstance(value, enum.Enum):
+        return _json_safe(value.value, open_ids)
+    if isinstance(value, (uuid.UUID, PurePath)):
+        return str(value)
+    if id(value) in open_ids:
+        return "<circular reference>"
+    open_ids.add(id(value))
+    try:
+        return _json_safe_container(value, open_ids)
+    finally:
+        open_ids.discard(id(value))
+
+
+def _json_safe_container(value: Any, open_ids: set[int]) -> Any:
+    """Convert a value that can hold other values, see _json_safe."""
+    if isinstance(value, Mapping):
+        return {_json_key(key): _json_safe(entry, open_ids) for key, entry in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(entry, open_ids) for entry in value]
+    if isinstance(value, (set, frozenset)):
+        entries = [_json_safe(entry, open_ids) for entry in value]
+        try:
+            return sorted(entries)
+        except TypeError:
+            return entries
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        fields = dataclasses.fields(value)
+        return {field.name: _json_safe(getattr(value, field.name), open_ids) for field in fields}
+    if isinstance(value, BaseModel):
+        return _json_safe(value.model_dump(), open_ids)
+    return _text(value)
+
+
+def _json_key(key: Any) -> Any:
+    """Return key if json can use it as an object key, else str(key)."""
+    if key is None or isinstance(key, (str, int)):
+        return key
+    if isinstance(key, float) and math.isfinite(key):
+        return key
+    return _text(key)
+
+
+def _bytes_text(value: bytes) -> str:
+    """Return value as UTF-8 text, or a "<bytes len=N>" placeholder (see _json_safe)."""
+    try:
+        text = value.decode("utf-8")
+    except UnicodeDecodeError:
+        return f"<bytes len={len(value)}>"
+    return f"<bytes len={len(value)}>" if "\x00" in text else text
+
+
+def _exception_text(exc: BaseException) -> str:
+    """Return "TypeName: message", or "TypeName" when the exception has no message."""
+    message = _text(exc)
+    return f"{type(exc).__name__}: {message}" if message else type(exc).__name__
+
+
+def _text(value: Any) -> str:
+    """Return str(value), else repr(value), else a placeholder. It never raises."""
+    for convert in (str, repr):
+        try:
+            return convert(value)
+        except Exception:
+            pass
+    return f"<unprintable {type(value).__name__}>"
 
 
 def _cut_payloads(item: dict[str, Any]) -> dict[str, Any]:
@@ -416,13 +542,17 @@ def _pack_by_size(
 ) -> Iterator[list[tuple[str, dict[str, Any]]]]:
     """Group items, in order, into chunks whose encoded size stays under _MAX_REQUEST_BYTES.
 
-    An item too large to send even alone has its payload fields cut first (see
-    _cut_payloads), because the server would truncate them to 64 KiB anyway.
+    An item that json cannot encode is sent as a converted copy, or dropped when even that
+    fails (see _encode_item). An item too large to send even alone has its payload fields
+    cut first (see _cut_payloads), because the server would truncate them to 64 KiB anyway.
     """
     chunk: list[tuple[str, dict[str, Any]]] = []
     chunk_bytes = 0
     for kind, item in items:
-        size = len(_json_bytes(item))
+        encoded = _encode_item(kind, item)
+        if encoded is None:
+            continue
+        item, size = encoded
         if size > _MAX_REQUEST_BYTES:
             item = _cut_payloads(item)
             size = len(_json_bytes(item))
