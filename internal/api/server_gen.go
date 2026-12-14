@@ -976,12 +976,14 @@ type IngestTraceInput struct {
 	EndTime     *time.Time `json:"end_time,omitempty"`
 	Environment *string    `json:"environment,omitempty"`
 
-	// Input Trace input data (any JSON-serializable value)
-	Input    interface{}             `json:"input,omitempty"`
+	// Input Trace input data (any JSON-serializable value), truncated past 64 KB
+	Input interface{} `json:"input,omitempty"`
+
+	// Metadata Truncated past 64 KB, as a span's metadata is
 	Metadata *map[string]interface{} `json:"metadata,omitempty"`
 	Name     *string                 `json:"name,omitempty"`
 
-	// Output Trace output data (any JSON-serializable value)
+	// Output Trace output data (any JSON-serializable value), truncated past 64 KB
 	Output  interface{} `json:"output,omitempty"`
 	Release *string     `json:"release,omitempty"`
 
@@ -1301,24 +1303,38 @@ type TraceDetail struct {
 	ErrorCount *int               `json:"error_count,omitempty"`
 	Id         openapi_types.UUID `json:"id"`
 
-	// Input Trace input payload (any valid JSON)
-	Input    interface{}             `json:"input,omitempty"`
-	Metadata *map[string]interface{} `json:"metadata,omitempty"`
-	Name     string                  `json:"name"`
+	// Input Trace input payload (any valid JSON), truncated past 64 KB
+	Input interface{} `json:"input,omitempty"`
 
-	// Output Trace output payload (any valid JSON)
-	Output            interface{}         `json:"output,omitempty"`
-	Release           *string             `json:"release,omitempty"`
-	SessionExternalId *string             `json:"session_external_id,omitempty"`
-	SessionId         *openapi_types.UUID `json:"session_id,omitempty"`
-	StartedAt         time.Time           `json:"started_at"`
-	Status            TraceDetailStatus   `json:"status"`
-	Tags              *[]string           `json:"tags,omitempty"`
-	TotalCostUsd      *float32            `json:"total_cost_usd,omitempty"`
-	TotalTokensIn     *int                `json:"total_tokens_in,omitempty"`
-	TotalTokensOut    *int                `json:"total_tokens_out,omitempty"`
-	TraceId           *string             `json:"trace_id,omitempty"`
-	UserId            *string             `json:"user_id,omitempty"`
+	// InputOriginalSizeBytes The size of the input as sent, when it was truncated
+	InputOriginalSizeBytes *int64 `json:"input_original_size_bytes,omitempty"`
+
+	// InputTruncated True when the stored input was truncated
+	InputTruncated        *bool                   `json:"input_truncated,omitempty"`
+	InputTruncationReason *string                 `json:"input_truncation_reason,omitempty"`
+	Metadata              *map[string]interface{} `json:"metadata,omitempty"`
+	Name                  string                  `json:"name"`
+
+	// Output Trace output payload (any valid JSON), truncated past 64 KB
+	Output interface{} `json:"output,omitempty"`
+
+	// OutputOriginalSizeBytes The size of the output as sent, when it was truncated
+	OutputOriginalSizeBytes *int64 `json:"output_original_size_bytes,omitempty"`
+
+	// OutputTruncated True when the stored output was truncated
+	OutputTruncated        *bool               `json:"output_truncated,omitempty"`
+	OutputTruncationReason *string             `json:"output_truncation_reason,omitempty"`
+	Release                *string             `json:"release,omitempty"`
+	SessionExternalId      *string             `json:"session_external_id,omitempty"`
+	SessionId              *openapi_types.UUID `json:"session_id,omitempty"`
+	StartedAt              time.Time           `json:"started_at"`
+	Status                 TraceDetailStatus   `json:"status"`
+	Tags                   *[]string           `json:"tags,omitempty"`
+	TotalCostUsd           *float32            `json:"total_cost_usd,omitempty"`
+	TotalTokensIn          *int                `json:"total_tokens_in,omitempty"`
+	TotalTokensOut         *int                `json:"total_tokens_out,omitempty"`
+	TraceId                *string             `json:"trace_id,omitempty"`
+	UserId                 *string             `json:"user_id,omitempty"`
 }
 
 // TraceDetailStatus defines model for TraceDetail.Status.

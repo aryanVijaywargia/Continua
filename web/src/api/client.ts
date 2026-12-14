@@ -500,7 +500,13 @@ export interface TraceDetail extends Trace {
   environment?: string;
   release?: string;
   input?: JsonValue;
+  input_truncated?: boolean;
+  input_original_size_bytes?: number;
+  input_truncation_reason?: string;
   output?: JsonValue;
+  output_truncated?: boolean;
+  output_original_size_bytes?: number;
+  output_truncation_reason?: string;
   engine?: EngineRunSummary;
 }
 

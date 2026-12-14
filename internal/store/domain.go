@@ -27,15 +27,23 @@ type Trace struct {
 	ProjectID uuid.UUID
 	SessionID *uuid.UUID
 	// TraceID is the external id the producer sent.
-	TraceID          string
-	Name             *string
-	UserID           *string
-	Tags             []string
-	Environment      *string
-	Release          *string
-	Metadata         json.RawMessage
-	Input            json.RawMessage
-	Output           json.RawMessage
+	TraceID     string
+	Name        *string
+	UserID      *string
+	Tags        []string
+	Environment *string
+	Release     *string
+	Metadata    json.RawMessage
+	Input       json.RawMessage
+	Output      json.RawMessage
+
+	InputTruncated          *bool
+	InputOriginalSizeBytes  *int64
+	InputTruncationReason   *string
+	OutputTruncated         *bool
+	OutputOriginalSizeBytes *int64
+	OutputTruncationReason  *string
+
 	Status           string
 	StartTime        *time.Time
 	EndTime          *time.Time
@@ -94,11 +102,19 @@ type UpsertTraceParams struct {
 	Environment *string
 	Release     *string
 	Metadata    json.RawMessage
-	Input       json.RawMessage
-	Output      json.RawMessage
-	Status      string
-	StartTime   *time.Time
-	EndTime     *time.Time
+
+	Input                   json.RawMessage
+	InputTruncated          *bool
+	InputOriginalSizeBytes  *int64
+	InputTruncationReason   *string
+	Output                  json.RawMessage
+	OutputTruncated         *bool
+	OutputOriginalSizeBytes *int64
+	OutputTruncationReason  *string
+
+	Status    string
+	StartTime *time.Time
+	EndTime   *time.Time
 }
 
 // SpanSummary is a span without its payload columns (input, output, thinking,

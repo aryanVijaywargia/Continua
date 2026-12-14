@@ -101,7 +101,9 @@ has:
 - An internal UUID primary key
 - An external `trace_id`
 - Aggregate rollup fields: duration, status, cost, token counts, error counts
-- Trace-level input/output payload fields
+- Trace-level input/output payload fields. Each has the truncation flag, original size,
+  and reason that a span's payload has. Ingest cuts a trace's `input`, `output`, and
+  `metadata` to 64 KiB, as it cuts a span's.
 
 ### Span
 

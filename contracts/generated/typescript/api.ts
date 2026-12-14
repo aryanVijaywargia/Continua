@@ -925,10 +925,26 @@ export interface components {
             tags?: string[];
             environment?: string;
             release?: string;
-            /** @description Trace input payload (any valid JSON) */
+            /** @description Trace input payload (any valid JSON), truncated past 64 KB */
             input?: unknown;
-            /** @description Trace output payload (any valid JSON) */
+            /** @description True when the stored input was truncated */
+            input_truncated?: boolean;
+            /**
+             * Format: int64
+             * @description The size of the input as sent, when it was truncated
+             */
+            input_original_size_bytes?: number;
+            input_truncation_reason?: string;
+            /** @description Trace output payload (any valid JSON), truncated past 64 KB */
             output?: unknown;
+            /** @description True when the stored output was truncated */
+            output_truncated?: boolean;
+            /**
+             * Format: int64
+             * @description The size of the output as sent, when it was truncated
+             */
+            output_original_size_bytes?: number;
+            output_truncation_reason?: string;
             engine?: components["schemas"]["EngineRunSummary"];
         };
         EngineStartSession: {
@@ -1382,10 +1398,11 @@ export interface components {
             tags?: string[];
             environment?: string;
             release?: string;
+            /** @description Truncated past 64 KB, as a span's metadata is */
             metadata?: Record<string, never>;
-            /** @description Trace input data (any JSON-serializable value) */
+            /** @description Trace input data (any JSON-serializable value), truncated past 64 KB */
             input?: unknown;
-            /** @description Trace output data (any JSON-serializable value) */
+            /** @description Trace output data (any JSON-serializable value), truncated past 64 KB */
             output?: unknown;
             /**
              * @default running

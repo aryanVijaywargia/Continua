@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
+	"github.com/continua-ai/continua/pkg/truncation"
 )
 
 func newIngestServer(t *testing.T) (*Server, store.Store, uuid.UUID) {
@@ -353,4 +355,51 @@ func TestIngest_ConflictRetryExhaustionReturnsServiceUnavailable(t *testing.T) {
 
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code, "body: %s", rec.Body.String())
 	assert.Equal(t, "ingest_conflict", decodeJSONBody[Error](t, rec).Code)
+}
+
+// A trace's input and output are truncated past 64 KB like a span's, and the trace
+// read now says so: a flag, the original size and the reason. A patch without the
+// payload keeps its state. Trace metadata went in unbounded; it now has the span
+// metadata bound (#382).
+func TestIngest_TracePayloadTruncationReadsBack(t *testing.T) {
+	server, s, projectID := newIngestServer(t)
+	traceID := "trace-" + uuid.NewString()[:8]
+	large := `"` + strings.Repeat("x", truncation.DefaultMaxBytes+1) + `"`
+	send := func(batchKey, fields string) {
+		t.Helper()
+		rec := invokeIngest(t, server, projectID,
+			`{"batch_key":"`+traceID+batchKey+`","traces":[{"trace_id":"`+traceID+`"`+fields+`}]}`)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	}
+	read := func() TraceDetail {
+		t.Helper()
+		trace := testutil.TraceByExternalID(t, s, projectID, traceID)
+		rec := invokeGetTrace(t, server, projectID, trace.ID)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		return decodeJSONBody[TraceDetail](t, rec)
+	}
+
+	send("-1", `,"input":`+large+`,"output":"small","metadata":{"blob":`+large+`}`)
+	detail := read()
+	assert.Equal(t, testutil.Ptr(true), detail.InputTruncated)
+	assert.Equal(t, testutil.Ptr(int64(len(large))), detail.InputOriginalSizeBytes)
+	assert.Equal(t, testutil.Ptr("size_limit"), detail.InputTruncationReason)
+	assert.Equal(t, testutil.Ptr(false), detail.OutputTruncated)
+	assert.Nil(t, detail.OutputOriginalSizeBytes)
+	assert.Nil(t, detail.OutputTruncationReason)
+	require.NotNil(t, detail.Metadata)
+	metadata, err := json.Marshal(*detail.Metadata)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(metadata), truncation.DefaultMaxBytes)
+
+	send("-2", `,"output":`+large)
+	detail = read()
+	assert.Equal(t, testutil.Ptr(true), detail.InputTruncated, "a patch without input keeps its state")
+	assert.Equal(t, testutil.Ptr(true), detail.OutputTruncated)
+
+	send("-3", `,"input":"small"`)
+	detail = read()
+	assert.Equal(t, testutil.Ptr(false), detail.InputTruncated)
+	assert.Nil(t, detail.InputOriginalSizeBytes)
+	assert.Equal(t, "small", detail.Input)
 }

@@ -926,10 +926,26 @@ class TraceDetail(Trace):
     tags: list[str] | None = None
     environment: str | None = None
     release: str | None = None
-    input: Any | None = Field(None, description="Trace input payload (any valid JSON)")
-    output: Any | None = Field(
-        None, description="Trace output payload (any valid JSON)"
+    input: Any | None = Field(
+        None, description="Trace input payload (any valid JSON), truncated past 64 KB"
     )
+    input_truncated: bool | None = Field(
+        None, description="True when the stored input was truncated"
+    )
+    input_original_size_bytes: int | None = Field(
+        None, description="The size of the input as sent, when it was truncated"
+    )
+    input_truncation_reason: str | None = None
+    output: Any | None = Field(
+        None, description="Trace output payload (any valid JSON), truncated past 64 KB"
+    )
+    output_truncated: bool | None = Field(
+        None, description="True when the stored output was truncated"
+    )
+    output_original_size_bytes: int | None = Field(
+        None, description="The size of the output as sent, when it was truncated"
+    )
+    output_truncation_reason: str | None = None
     engine: EngineRunSummary | None = None
 
 
@@ -1024,12 +1040,16 @@ class IngestTraceInput(BaseModel):
     tags: list[str] | None = None
     environment: str | None = None
     release: str | None = None
-    metadata: dict[str, Any] | None = None
+    metadata: dict[str, Any] | None = Field(
+        None, description="Truncated past 64 KB, as a span's metadata is"
+    )
     input: Any | None = Field(
-        None, description="Trace input data (any JSON-serializable value)"
+        None,
+        description="Trace input data (any JSON-serializable value), truncated past 64 KB",
     )
     output: Any | None = Field(
-        None, description="Trace output data (any JSON-serializable value)"
+        None,
+        description="Trace output data (any JSON-serializable value), truncated past 64 KB",
     )
     status: Status6 | None = Status6.running
     start_time: AwareDatetime | None = None

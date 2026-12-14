@@ -84,6 +84,13 @@ func traceDetailToAPIWithEngine(t *store.TraceRead, engine *EngineRunSummary) Tr
 		TotalCostUsd:      summary.TotalCostUsd,
 		ErrorCount:        summary.ErrorCount,
 		Metadata:          summary.Metadata,
+
+		InputTruncated:          t.InputTruncated,
+		InputOriginalSizeBytes:  t.InputOriginalSizeBytes,
+		InputTruncationReason:   t.InputTruncationReason,
+		OutputTruncated:         t.OutputTruncated,
+		OutputOriginalSizeBytes: t.OutputOriginalSizeBytes,
+		OutputTruncationReason:  t.OutputTruncationReason,
 	}
 
 	if trace.Engine == nil {

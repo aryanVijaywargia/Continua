@@ -481,30 +481,38 @@ func (p *Processor) upsertTrace(
 	input *TraceInput,
 	sessionID *uuid.UUID,
 ) (uuid.UUID, error) {
+	// Metadata, input and output have the bounds of a span's (#382). Metadata went in
+	// unbounded, and the trace read did not say that a payload was truncated.
 	var metadata []byte
 	if input.Metadata != nil {
-		metadata, _ = json.Marshal(input.Metadata)
+		metadata, _, _, _ = processPayload(input.Metadata, truncation.DefaultMaxBytes)
 	}
 
-	inputData, _, _, _ := processPayload(input.Input, truncation.DefaultMaxBytes)
-	outputData, _, _, _ := processPayload(input.Output, truncation.DefaultMaxBytes)
+	inputData, inputTruncated, inputOrigSize, inputTruncReason := processPayload(input.Input, truncation.DefaultMaxBytes)
+	outputData, outputTruncated, outputOrigSize, outputTruncReason := processPayload(input.Output, truncation.DefaultMaxBytes)
 
 	trace, err := tx.UpsertTrace(ctx, &store.UpsertTraceParams{
-		ProjectID:   projectID,
-		SessionID:   sessionID,
-		TraceID:     input.TraceID,
-		Name:        input.Name,
-		NameSource:  int16(input.NameSource),
-		UserID:      input.UserID,
-		Tags:        input.Tags,
-		Environment: input.Environment,
-		Release:     input.Release,
-		Metadata:    metadata,
-		Input:       inputData,
-		Output:      outputData,
-		Status:      defaultString(input.Status, "running"),
-		StartTime:   input.StartTime,
-		EndTime:     input.EndTime,
+		ProjectID:               projectID,
+		SessionID:               sessionID,
+		TraceID:                 input.TraceID,
+		Name:                    input.Name,
+		NameSource:              int16(input.NameSource),
+		UserID:                  input.UserID,
+		Tags:                    input.Tags,
+		Environment:             input.Environment,
+		Release:                 input.Release,
+		Metadata:                metadata,
+		Input:                   inputData,
+		InputTruncated:          &inputTruncated,
+		InputOriginalSizeBytes:  inputOrigSize,
+		InputTruncationReason:   inputTruncReason,
+		Output:                  outputData,
+		OutputTruncated:         &outputTruncated,
+		OutputOriginalSizeBytes: outputOrigSize,
+		OutputTruncationReason:  outputTruncReason,
+		Status:                  defaultString(input.Status, "running"),
+		StartTime:               input.StartTime,
+		EndTime:                 input.EndTime,
 	})
 	if err != nil {
 		return uuid.Nil, err

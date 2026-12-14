@@ -2196,9 +2196,27 @@ components:
             release:
               type: string
             input:
-              description: Trace input payload (any valid JSON)
+              description: Trace input payload (any valid JSON), truncated past 64 KB
+            input_truncated:
+              type: boolean
+              description: True when the stored input was truncated
+            input_original_size_bytes:
+              type: integer
+              format: int64
+              description: The size of the input as sent, when it was truncated
+            input_truncation_reason:
+              type: string
             output:
-              description: Trace output payload (any valid JSON)
+              description: Trace output payload (any valid JSON), truncated past 64 KB
+            output_truncated:
+              type: boolean
+              description: True when the stored output was truncated
+            output_original_size_bytes:
+              type: integer
+              format: int64
+              description: The size of the output as sent, when it was truncated
+            output_truncation_reason:
+              type: string
             engine:
               $ref: '#/components/schemas/EngineRunSummary'
 
@@ -3134,10 +3152,11 @@ components:
           type: string
         metadata:
           type: object
+          description: Truncated past 64 KB, as a span's metadata is
         input:
-          description: Trace input data (any JSON-serializable value)
+          description: Trace input data (any JSON-serializable value), truncated past 64 KB
         output:
-          description: Trace output data (any JSON-serializable value)
+          description: Trace output data (any JSON-serializable value), truncated past 64 KB
         status:
           type: string
           enum: [running, completed, failed]
