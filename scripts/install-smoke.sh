@@ -72,7 +72,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return None
         return super().send_head()
 
-http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(Handler, directory=root)).serve_forever()
+class Server(http.server.ThreadingHTTPServer):
+    # Homebrew can close a download early; that is not a server error.
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
+Server(("127.0.0.1", port), functools.partial(Handler, directory=root)).serve_forever()
 EOF
 pids+=($!)
 for _ in $(seq 1 30); do
