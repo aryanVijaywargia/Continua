@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -42,7 +45,8 @@ func main() {
 }
 
 func newRootCmd() *cobra.Command {
-	serve := serveCmd()
+	var flags serveFlags
+	serve := serveCmd(&flags)
 	rootCmd := &cobra.Command{
 		Use:   "continua",
 		Short: "Continua - AI Agent Observability Platform",
@@ -54,25 +58,52 @@ func newRootCmd() *cobra.Command {
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
+	flags.add(rootCmd)
 
 	rootCmd.AddCommand(serve)
 	rootCmd.AddCommand(demoCmd())
+	rootCmd.AddCommand(doctorCmd())
+	rootCmd.AddCommand(exportCmd())
 	rootCmd.AddCommand(migrateCmd())
 	rootCmd.AddCommand(repairTotalsCmd())
+	rootCmd.AddCommand(resetCmd())
 	rootCmd.AddCommand(versionCmd())
 	return rootCmd
 }
 
-func serveCmd() *cobra.Command {
-	return &cobra.Command{
+// serveFlags are the flags of serve, which continua with no subcommand takes too.
+type serveFlags struct {
+	open bool
+}
+
+func (f *serveFlags) add(cmd *cobra.Command) {
+	cmd.Flags().BoolVar(&f.open, "open", false, "open the console in the default browser once the server listens")
+}
+
+func serveCmd(flags *serveFlags) *cobra.Command {
+	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Start the Continua server",
 		Long: "Start the server: the REST API, OTLP ingest and the embedded console. It applies\n" +
 			"the migrations first.\n\n" + storageHelp,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runServer()
+			serve := serveOptions{out: cmd.OutOrStdout()}
+			if flags.open {
+				serve.openBrowser = openBrowser
+			}
+			return runServer(serve)
 		},
 	}
+	flags.add(cmd)
+	return cmd
+}
+
+// serveOptions are what the serve command adds to the server's start.
+type serveOptions struct {
+	// out receives the server's address and data lines.
+	out io.Writer
+	// openBrowser, when set, opens the console's URL once the server listens (--open).
+	openBrowser func(url string) error
 }
 
 // storageHelp says where the server stores its data, and the address settings.
@@ -82,20 +113,29 @@ const storageHelp = `Storage:
   DATABASE_URL set      Postgres at that URL. The durable engine needs it until the next
                         release.
 
-Address: HOST (default 127.0.0.1) and PORT (default 8080). A HOST that is not a loopback
-address needs CONTINUA_AUTH_TOKEN.`
+Address: HOST (default 127.0.0.1) and PORT (default 8080). When PORT is not set and 8080
+is in use, the server takes the next free port and prints its URL. A HOST that is not a
+loopback address needs CONTINUA_AUTH_TOKEN.`
 
-func runServer() error {
+func runServer(serve serveOptions) error {
 	if err := applyLogLevel(slog.LevelInfo); err != nil {
 		return err
 	}
-	app := newServerApp()
+	app := newServerApp(serve)
 	if err := app.Err(); err != nil {
 		// Drop Fx's chain of constructor names: the cause is what to fix.
 		return dig.RootCause(err)
 	}
-	app.Run()
-	return nil
+	// app.Run would log a failed start and exit; main prints the error once instead.
+	startCtx, cancelStart := context.WithTimeout(context.Background(), app.StartTimeout())
+	defer cancelStart()
+	if err := app.Start(startCtx); err != nil {
+		return err
+	}
+	<-app.Wait()
+	stopCtx, cancelStop := context.WithTimeout(context.Background(), app.StopTimeout())
+	defer cancelStop()
+	return app.Stop(stopCtx)
 }
 
 // applyLogLevel sets the default logger's level from LOG_LEVEL, or to fallback
@@ -109,10 +149,10 @@ func applyLogLevel(fallback slog.Level) error {
 	return nil
 }
 
-func newServerApp(opts ...fx.Option) *fx.App {
+func newServerApp(serve serveOptions, opts ...fx.Option) *fx.App {
 	// Fx lifecycle events log at Debug, so they show only with LOG_LEVEL=debug;
 	// Fx errors always log at Error. constructionErrorFilter drops the
-	// duplicate construction error that runServer returns itself.
+	// duplicate construction or start error that runServer returns itself.
 	logger := fx.WithLogger(func() fxevent.Logger {
 		l := &fxevent.SlogLogger{Logger: slog.Default()}
 		l.UseLogLevel(slog.LevelDebug)
@@ -127,7 +167,7 @@ func newServerApp(opts ...fx.Option) *fx.App {
 
 	return fx.New(
 		logger,
-		fx.Supply(cfg),
+		fx.Supply(cfg, serve),
 
 		// Provide the platform store, and the engine control plane on Postgres
 		storeModule(cfg),
@@ -157,21 +197,22 @@ func storeModule(cfg *config.Config) fx.Option {
 	return fx.Options(pg.Module, enginecontrol.Module, maintenance.Module, api.EngineModule)
 }
 
-// dataLine names the store that the server writes to, so that a user who forgot
+// dataLocation names the store that the server writes to, so that a user who forgot
 // DATABASE_URL sees that the server runs on SQLite. It never shows the password.
-func dataLine(db config.DatabaseConfig) string {
+func dataLocation(db config.DatabaseConfig) string {
 	if db.URL == "" {
-		return "Data: " + db.Path
+		return db.Path
 	}
 	pgCfg, err := pgconn.ParseConfig(db.URL)
 	if err != nil {
-		return "Data: Postgres (DATABASE_URL)"
+		return "Postgres (DATABASE_URL)"
 	}
-	return fmt.Sprintf("Data: Postgres database %s on %s:%d (DATABASE_URL)", pgCfg.Database, pgCfg.Host, pgCfg.Port)
+	return fmt.Sprintf("Postgres database %s on %s:%d (DATABASE_URL)", pgCfg.Database, pgCfg.Host, pgCfg.Port)
 }
 
-// constructionErrorFilter drops Fx's reports of a failed constructor or
-// invoke. fx.New returns that error, and main prints it once.
+// constructionErrorFilter drops Fx's reports of a failed constructor, invoke or
+// start hook. fx.New or app.Start returns that error, and main prints it once. A
+// failed rollback after a failed start still logs.
 type constructionErrorFilter struct{ fxevent.Logger }
 
 func (l constructionErrorFilter) LogEvent(event fxevent.Event) {
@@ -181,6 +222,16 @@ func (l constructionErrorFilter) LogEvent(event fxevent.Event) {
 			return
 		}
 	case *fxevent.Invoked:
+		if e.Err != nil {
+			return
+		}
+	case *fxevent.OnStartExecuted:
+		if e.Err != nil {
+			return
+		}
+	case *fxevent.RollingBack:
+		return
+	case *fxevent.Started:
 		if e.Err != nil {
 			return
 		}
@@ -306,9 +357,8 @@ func closeMigrator(m *migrate.Migrate) {
 }
 
 // startHTTPServer starts the HTTP server with graceful shutdown.
-func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, handler http.Handler) {
+func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, serve serveOptions, handler http.Handler) {
 	server := &http.Server{
-		Addr:         cfg.Server.Address(),
 		Handler:      handler,
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 60 * time.Second,
@@ -317,27 +367,83 @@ func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, handler http.Handler) 
 
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
-			listener, err := net.Listen("tcp", cfg.Server.Address())
+			listener, err := listen(serve.out, &cfg.Server)
 			if err != nil {
-				return fmt.Errorf("listen on %s: %w", cfg.Server.Address(), err)
+				return err
 			}
 
 			addr := listener.Addr().(*net.TCPAddr)
-			fmt.Printf("Continua is running at %s\n", serverURL(addr.IP.String(), strconv.Itoa(addr.Port)))
-			fmt.Println(dataLine(cfg.Database))
+			url := serverURL(addr.IP.String(), strconv.Itoa(addr.Port))
+			fmt.Fprintf(serve.out, "Continua is running at %s\n", url)
+			fmt.Fprintln(serve.out, "Data: "+dataLocation(cfg.Database))
 			go func() {
 				if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					slog.Error("http server stopped unexpectedly", "err", err)
 				}
 			}()
-
+			if serve.openBrowser != nil {
+				if err := serve.openBrowser(url); err != nil {
+					slog.Warn("open_browser_failed", "url", url, "err", err)
+				}
+			}
 			return nil
 		},
 		OnStop: func(ctx context.Context) error {
-			fmt.Println("Stopping HTTP server...")
+			fmt.Fprintln(serve.out, "Stopping HTTP server...")
 			return server.Shutdown(ctx)
 		},
 	})
+}
+
+// portFallbacks is how many ports after the default port the server tries when the
+// default port is in use.
+const portFallbacks = 10
+
+// listen binds the server's address. When PORT is not set and the default port is not
+// available, it binds the first free port of the next portFallbacks, and says so on out:
+// the SDK sends to the default port unless CONTINUA_ENDPOINT names another.
+func listen(out io.Writer, server *config.ServerConfig) (net.Listener, error) {
+	listener, err := net.Listen("tcp", server.Address())
+	if err == nil {
+		return listener, nil
+	}
+	if server.PortSet {
+		return nil, fmt.Errorf("%w: set PORT to a free port, or unset it to take the first free port "+
+			"from %d", err, config.DefaultPort)
+	}
+	for next := config.DefaultPort + 1; next <= config.DefaultPort+portFallbacks; next++ {
+		nextPort := strconv.Itoa(next)
+		if listener, nextErr := net.Listen("tcp", net.JoinHostPort(server.Host, nextPort)); nextErr == nil {
+			fmt.Fprintf(out, "Port %s is not available, so Continua listens on port %s. Point the SDK at "+
+				"it with CONTINUA_ENDPOINT=%s.\n", server.Port, nextPort, serverURL(server.Host, nextPort))
+			return listener, nil
+		}
+	}
+	return nil, fmt.Errorf("%w, and ports %d to %d are not available either: set PORT to a free port",
+		err, config.DefaultPort+1, config.DefaultPort+portFallbacks)
+}
+
+// openBrowser opens url in the default browser. The browser opens after it returns.
+func openBrowser(url string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", url)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// Ends when the opener exits, which it does once it has handed url to the browser.
+	go func() {
+		if err := cmd.Wait(); err != nil {
+			slog.Warn("open_browser_failed", "url", url, "err", err)
+		}
+	}()
+	return nil
 }
 
 // serverURL returns the URL to open for a server on host and port, with no DNS

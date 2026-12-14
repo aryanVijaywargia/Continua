@@ -7,9 +7,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// DefaultPort is the server's port when PORT is not set.
+const DefaultPort = 8080
 
 // Config holds the application configuration, loaded from environment variables only.
 type Config struct {
@@ -22,6 +26,9 @@ type Config struct {
 type ServerConfig struct {
 	Host string
 	Port string
+	// PortSet reports that PORT was set. On DefaultPort the server takes the next free
+	// port when DefaultPort is in use; on a port that PORT names it fails instead.
+	PortSet bool
 	// AllowedHosts are the host names, beyond loopback and Host, that requests may
 	// address in their Host or Origin header. Sourced from CONTINUA_ALLOWED_HOSTS,
 	// a comma-separated list.
@@ -55,7 +62,7 @@ func (c EngineConfig) RetentionEnabled() bool {
 }
 
 // Address returns the server address in host:port format.
-func (s ServerConfig) Address() string {
+func (s *ServerConfig) Address() string {
 	return s.Host + ":" + s.Port
 }
 
@@ -97,8 +104,9 @@ func Load() (*Config, error) {
 	}
 
 	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
+	portSet := port != ""
+	if !portSet {
+		port = strconv.Itoa(DefaultPort)
 	}
 
 	allowedHosts, err := loadAllowedHosts()
@@ -117,6 +125,7 @@ func Load() (*Config, error) {
 		Server: ServerConfig{
 			Host:         host,
 			Port:         port,
+			PortSet:      portSet,
 			AllowedHosts: allowedHosts,
 			AuthToken:    authToken,
 		},

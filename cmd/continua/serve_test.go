@@ -1,0 +1,110 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
+)
+
+// startServer starts the server with serve and returns its handler, and stop, which
+// stops it. The server stops when the test ends.
+func startServer(t *testing.T, serve serveOptions) (handler http.Handler, stop func()) {
+	t.Helper()
+	app := newServerApp(serve, fx.Populate(&handler))
+	require.NoError(t, app.Err())
+	require.NoError(t, app.Start(context.Background()))
+	var once sync.Once
+	stop = func() { once.Do(func() { require.NoError(t, app.Stop(context.Background())) }) }
+	t.Cleanup(stop)
+	return handler, stop
+}
+
+// runCommand runs continua with args and stdin in, and returns what it printed.
+func runCommand(t *testing.T, in io.Reader, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	cmd := newRootCmd()
+	cmd.SetArgs(args)
+	cmd.SetIn(in)
+	cmd.SetOut(&out)
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+var runningAt = regexp.MustCompile(`Continua is running at (http://127\.0\.0\.1:(\d+))\n`)
+
+// requireRunningAt returns the URL and the port of the server's start line in out, and
+// checks that the server answers there.
+func requireRunningAt(t *testing.T, out string) (url string, port int) {
+	t.Helper()
+	match := runningAt.FindStringSubmatch(out)
+	require.NotNil(t, match, out)
+	port, err := strconv.Atoi(match[2])
+	require.NoError(t, err)
+	resp, err := http.Get(match[1] + "/api/health")
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	return match[1], port
+}
+
+// --open opens the console at the URL that the server listens on, once it listens
+// (#467).
+func TestServeOpensTheBrowserAtTheRealURL(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	var out bytes.Buffer
+	var opened []string
+	startServer(t, serveOptions{out: &out, openBrowser: func(url string) error {
+		opened = append(opened, url)
+		return nil
+	}})
+
+	url, port := requireRunningAt(t, out.String())
+	assert.NotZero(t, port, "PORT=0 takes a free port, and the URL names it")
+	assert.Equal(t, []string{url}, opened)
+
+	for _, args := range [][]string{{"serve", "--help"}, {"--help"}} {
+		help, err := runCommand(t, nil, args...)
+		require.NoError(t, err)
+		assert.Contains(t, help, "--open", strings.Join(args, " "))
+	}
+}
+
+// With 8080 taken and PORT not set, the server takes the next free port and prints its
+// URL. With PORT set to a port that is taken, it fails (#467).
+func TestServeTakesTheNextPortWhen8080IsTaken(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	t.Setenv("PORT", "")
+	// A program other than this test may hold 8080: then it is taken too.
+	if taken, err := net.Listen("tcp", "127.0.0.1:8080"); err == nil {
+		t.Cleanup(func() { assert.NoError(t, taken.Close()) })
+	}
+
+	var out bytes.Buffer
+	_, stop := startServer(t, serveOptions{out: &out})
+	url, port := requireRunningAt(t, out.String())
+	assert.Greater(t, port, 8080)
+	assert.LessOrEqual(t, port, 8080+portFallbacks)
+	assert.Contains(t, out.String(), "Port 8080 is not available, so Continua listens on port "+
+		strconv.Itoa(port)+". Point the SDK at it with CONTINUA_ENDPOINT="+url+".\n")
+	stop()
+
+	t.Setenv("PORT", "8080")
+	logs := captureDefaultLog(t)
+	_, err := runCommand(t, nil, "serve")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "127.0.0.1:8080")
+	assert.Contains(t, err.Error(), "set PORT to a free port, or unset it to take the first free port from 8080")
+	assert.NotContains(t, logs.String(), "127.0.0.1:8080", "main prints the error, so Fx must not log it")
+}

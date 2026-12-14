@@ -18,7 +18,7 @@ The server reads configuration from environment variables (see
 | `DATABASE_URL` | unset | Postgres connection string. When it is set, the server stores its data in Postgres and serves the durable engine, which needs Postgres until the next release. Without it, every `/v1/engine/*` request answers `501 engine_unavailable` |
 | `HOST` | `127.0.0.1` | Server bind host |
 | `CONTINUA_AUTH_TOKEN` | unset | Bearer token every API request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. See [Auth](#auth) |
-| `PORT` | `8080` | Server bind port |
+| `PORT` | `8080` | Server bind port. When `PORT` is not set and `8080` is in use, the server takes the next free port up to `8090` and prints its URL. When `PORT` is set, the server uses only that port |
 | `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST`. See [Host and Origin checks](#host-and-origin-checks) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |
 
@@ -267,6 +267,10 @@ token, even when `CONTINUA_AUTH_TOKEN` is set.
 ## Troubleshooting
 
 ### Port `8080` is already in use
+
+When `PORT` is not set, the server listens on the next free port and prints its URL. When
+`PORT` is set, the server does not start. `continua doctor` tells whether a Continua
+server or another program holds the port. To find the program:
 
 ```bash
 lsof -nP -iTCP:8080
