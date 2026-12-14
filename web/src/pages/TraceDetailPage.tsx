@@ -11,7 +11,9 @@ import { SegmentedToggle } from '../components/trace/SegmentedToggle';
 import { useStepDurations } from '../components/trace/useStepDurations';
 import { ReasoningTab } from '../components/ReasoningTab';
 import { TabPanel } from '../components/ui/Tabs';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useMediaQuery } from '../hooks/useMediaQuery';
+import { UNNAMED_TRACE_LABEL } from '../utils/format';
 import { buildTraceLineageChain, getReturnToDestination } from '../utils/traceLineage';
 import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import {
@@ -107,6 +109,7 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
     refetchOnReconnect: false,
   });
   const trace = traceQuery.data ?? null;
+  useDocumentTitle(trace ? `${trace.name.trim() || UNNAMED_TRACE_LABEL} · Trace` : 'Trace');
   const lineageAncestorsQuery = useQuery({
     queryKey: [
       'trace-lineage-ancestors',

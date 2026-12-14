@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import sys
 import uuid
@@ -10,7 +11,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+
+DEFAULT_PROJECT_ID = "11111111-1111-4111-8111-111111111111"
+TEAM_PROJECT_ID = "22222222-2222-4222-8222-222222222222"
 
 
 def load_stress_module():
@@ -407,3 +412,60 @@ def test_extract_response_text_supports_nested_responses_payload():
     }
 
     assert stress.extract_response_text(payload) == "hello\nworld"
+
+
+def test_console_url_defaults_to_the_server_the_flows_write_to(monkeypatch):
+    stress = load_stress_module()
+    monkeypatch.setenv("CONTINUA_ENDPOINT", "http://127.0.0.1:18480/")
+    monkeypatch.delenv("CONTINUA_APP_URL", raising=False)
+
+    assert stress.StressConfig.from_env().continua_app_url == "http://127.0.0.1:18480"
+
+    # CONTINUA_APP_URL points the links at a Vite dev server instead.
+    monkeypatch.setenv("CONTINUA_APP_URL", "http://localhost:3000/")
+
+    assert stress.StressConfig.from_env().continua_app_url == "http://localhost:3000"
+
+
+def test_trace_url_selects_the_project_when_it_is_known():
+    stress = load_stress_module()
+    config = make_config(stress)
+
+    assert config.trace_url("t-1") == "http://app.test/traces/t-1"
+    assert (
+        dataclasses.replace(config, continua_project_id=TEAM_PROJECT_ID).trace_url("t-1")
+        == f"http://app.test/traces/t-1?project_id={TEAM_PROJECT_ID}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("project", "status", "expected"),
+    [
+        (None, 200, DEFAULT_PROJECT_ID),
+        ("team-a", 200, TEAM_PROJECT_ID),
+        ("not-listed", 200, None),
+        ("team-a", 500, None),
+    ],
+)
+def test_read_client_finds_the_project_the_flows_write_to(monkeypatch, project, status, expected):
+    stress = load_stress_module()
+    monkeypatch.delenv("CONTINUA_PROJECT", raising=False)
+    if project is not None:
+        monkeypatch.setenv("CONTINUA_PROJECT", project)
+    projects = {
+        "projects": [
+            {"id": DEFAULT_PROJECT_ID, "name": "default"},
+            {"id": TEAM_PROJECT_ID, "name": "team-a"},
+        ]
+    }
+    transport = httpx.MockTransport(lambda _request: httpx.Response(status, json=projects))
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kwargs: real_client(transport=transport, **kwargs)
+    )
+    read_client = stress.ContinuaReadClient(api_url="http://continua.test")
+
+    try:
+        assert read_client.project_id() == expected
+    finally:
+        read_client.close()
