@@ -73,6 +73,7 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/*_checksums.txt
+            dist/homebrew/Casks/continua.rb
           retention-days: 3
 
   smoke:
@@ -102,6 +103,9 @@ jobs:
       - name: Start the binary and check /api/health and the UI
         run: scripts/release-smoke.sh dist ${{ matrix.target }}
 
+      - name: Install with install.sh and check the installed binary
+        run: scripts/install-smoke.sh dist script
+
   docker:
     name: Docker image
     needs: snapshot
@@ -117,14 +121,44 @@ jobs:
       - name: Check the image keeps its data in a named volume
         run: scripts/docker-smoke.sh dist
 
+  brew:
+    name: Homebrew (${{ matrix.target }})
+    needs: snapshot
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux_amd64
+            runner: ubuntu-latest
+          - target: darwin_amd64
+            runner: macos-15-intel
+          - target: darwin_arm64
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      - name: Tap this repository and install the cask
+        run: |
+          # The Linux runners have Homebrew, but not on PATH.
+          if [ "$RUNNER_OS" = Linux ]; then eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"; fi
+          scripts/install-smoke.sh dist brew
+
   publish:
     name: Publish release
     # Only a tag push publishes: a manual run on a tag stays a snapshot.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [smoke, docker]
+    needs: [smoke, docker, brew]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # GoReleaser opens the pull request that updates Casks/continua.rb on main.
+      pull-requests: write
     steps:
       - uses: actions/checkout@v7
         with:

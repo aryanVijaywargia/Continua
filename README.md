@@ -36,9 +36,28 @@ Two pillars. The **observability** path (REST ingest, SQLite or Postgres storage
   <img src="./assets/screenshots/debugger-hero.png" alt="Continua debugger: failure-first trace view with execution waterfall and span detail" />
 </p>
 
+## Install
+
+From the first published release on, install a release build for macOS or Linux on amd64 or arm64. It needs nothing else.
+
+Homebrew. This repository is the tap:
+
+```bash
+brew tap aryanvijaywargia/continua https://github.com/aryanVijaywargia/Continua
+brew install aryanvijaywargia/continua/continua
+```
+
+Install script. It picks the archive for your OS and CPU, checks its SHA-256 checksum, and copies `continua` to `~/.local/bin` without sudo:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/aryanVijaywargia/Continua/main/install.sh | sh
+```
+
+Or download the archive and the checksum file from the [releases page](https://github.com/aryanVijaywargia/Continua/releases). The [installation guide](./docs-site/guides/installation.mdx) has the options and the manual steps. Then run `continua demo` and `continua` as in the Quickstart below.
+
 ## Quickstart
 
-You need Go and Node with pnpm. Continua needs no database server: it stores its data in SQLite at `~/.continua/continua.db`. Set `CONTINUA_HOME` to keep the file in another directory. The durable engine still needs Postgres until the next release: set `DATABASE_URL` to use it.
+To build from source, you need Go and Node with pnpm. Continua needs no database server: it stores its data in SQLite at `~/.continua/continua.db`. Set `CONTINUA_HOME` to keep the file in another directory. The durable engine still needs Postgres until the next release: set `DATABASE_URL` to use it.
 
 ```bash
 git clone https://github.com/aryanVijaywargia/Continua.git

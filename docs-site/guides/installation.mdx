@@ -1,17 +1,96 @@
 ---
 title: "Installation"
-description: "Run Continua locally: the built binary for a quick start, or native dev for live frontend iteration."
+description: "Run Continua locally: install a release build, build the binary from source, or run native dev for live frontend iteration."
 ---
 
 Continua ships as a single Go binary. It stores its data in SQLite at
 `~/.continua/continua.db`, or in Postgres when `DATABASE_URL` is set. The durable engine
-needs Postgres until the next release. There are two supported
-local setups: the **built binary** (one server process with the UI embedded) and the
-**native dev console** (live Vite reload).
+needs Postgres until the next release. There are three supported
+local setups: a **release build** (Homebrew, the install script, or a download), the
+**built binary** (built from source, with the UI embedded), and the **native dev console**
+(live Vite reload).
+
+## Release build
+
+From the first published release on, each release has a `.tar.gz` archive for macOS and
+Linux and a `.zip` archive for Windows, on amd64 and arm64, and a checksum file. The
+binary embeds the UI and needs nothing else.
+
+### Homebrew
+
+This repository is the Homebrew tap. On macOS or Linux:
+
+```bash
+brew tap aryanvijaywargia/continua https://github.com/aryanVijaywargia/Continua
+brew install aryanvijaywargia/continua/continua
+```
+
+Use the full name `aryanvijaywargia/continua/continua`. Homebrew loads a package from a
+tap outside Homebrew only when you name it in full, or after `brew trust
+aryanvijaywargia/continua`. After the first install, `brew upgrade` updates it.
+`brew uninstall --zap aryanvijaywargia/continua/continua` also removes `~/.continua`, and
+with it the data that Continua stores there.
+
+### Install script
+
+`install.sh` picks the archive for your OS (macOS or Linux) and CPU (amd64 or arm64),
+checks it against the release's SHA-256 checksum file, and copies `continua` to
+`~/.local/bin`. It does not use sudo. If the checksum does not match, it stops with an
+error and installs nothing.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/aryanVijaywargia/Continua/main/install.sh | sh
+```
+
+If `~/.local/bin` is not on your `PATH`, the script prints the line to add. Run the same
+command again to update. Environment variables change what it installs:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CONTINUA_VERSION` | the latest release | The release to install, such as `0.2.0` |
+| `CONTINUA_INSTALL_DIR` | `~/.local/bin` | The directory for the `continua` binary |
+| `CONTINUA_RELEASES_URL` | `https://github.com/aryanVijaywargia/Continua/releases` | Where the releases are, for a mirror |
+
+For example, to install version `0.2.0` into `~/bin`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/aryanVijaywargia/Continua/main/install.sh |
+  CONTINUA_VERSION=0.2.0 CONTINUA_INSTALL_DIR="$HOME/bin" sh
+```
+
+### Manual download
+
+Download the archive for your OS and CPU and the checksum file from the
+[releases page](https://github.com/aryanVijaywargia/Continua/releases), check the
+archive, and unpack `continua`. For example, for version `0.2.0` on Linux amd64:
+
+```bash
+VERSION=0.2.0
+BASE=https://github.com/aryanVijaywargia/Continua/releases/download/v$VERSION
+curl -fsSLO "$BASE/continua_${VERSION}_linux_amd64.tar.gz"
+curl -fsSLO "$BASE/continua_${VERSION}_checksums.txt"
+sha256sum --ignore-missing -c "continua_${VERSION}_checksums.txt"   # macOS: shasum -a 256 --ignore-missing -c
+tar -xzf "continua_${VERSION}_linux_amd64.tar.gz" continua
+mkdir -p ~/.local/bin && mv continua ~/.local/bin/
+```
+
+On Windows, unpack `continua.exe` from the `.zip` archive. The binary is not signed. If
+macOS refuses to run a `continua` that a web browser downloaded, remove the quarantine
+flag with `xattr -d com.apple.quarantine continua`.
+
+### Run
+
+```bash
+continua demo   # loads sample traces into the "demo" project
+continua
+```
+
+The server listens on `http://127.0.0.1:8080`. The [built binary](#built-binary) section
+below explains what `continua demo` and `continua` do.
 
 ## Built binary
 
-Use this path for first contact and to ingest your own traces.
+Use this path to build from source, for first contact and to ingest your own traces.
 
 ### Prerequisites
 
