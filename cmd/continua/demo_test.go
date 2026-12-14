@@ -76,7 +76,7 @@ func TestDemoLoadsTheSampleTracesOnce(t *testing.T) {
 	out = runDemoCommand(t)
 	assert.Contains(t, out, `The sample traces are already in project "demo".`)
 	assert.Equal(t, before, countDemoRows(t, pool), "a second continua demo must add no rows")
-	assert.Contains(t, logs.String(), "batch_duplicate", "LOG_LEVEL=info shows the ingest log lines")
+	assert.Contains(t, logs.String(), "demo_batch_already_loaded", "LOG_LEVEL=info shows the info lines")
 }
 
 // demo serves no requests: it needs no token for a non-loopback HOST, and it

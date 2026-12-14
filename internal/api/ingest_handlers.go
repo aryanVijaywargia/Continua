@@ -23,7 +23,7 @@ type HealthResponse struct {
 func (s *Server) HealthCheck(w http.ResponseWriter, r *http.Request) {
 	resp := HealthResponse{
 		Status:  "ok",
-		Version: "0.1.0",
+		Version: string(s.version),
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -72,6 +72,11 @@ func (s *Server) Ingest(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, ingest.ErrWriteConflict) {
 			writeError(w, http.StatusServiceUnavailable, "ingest_conflict",
 				"The batch conflicted with concurrent writes and was not stored; retry it")
+			return
+		}
+		if errors.Is(err, ingest.ErrBatchKeyConflict) {
+			writeError(w, http.StatusConflict, "batch_key_conflict",
+				err.Error()+". Nothing from this request was stored; send changed records with a new batch_key")
 			return
 		}
 		slog.Error("ingest failed", "err", err)

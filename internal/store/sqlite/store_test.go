@@ -41,7 +41,7 @@ func ingestBatch(ctx context.Context, s store.Store, projectID uuid.UUID, req *i
 		return err
 	}
 	return s.WithTx(ctx, func(tx store.Tx) error {
-		if _, err := tx.ClaimBatch(ctx, projectID, req.BatchKey); err != nil {
+		if _, err := tx.ClaimBatch(ctx, projectID, req.BatchKey, "hash"); err != nil {
 			return err
 		}
 		_, err := processor.ProcessBatch(ctx, tx, projectID, req)

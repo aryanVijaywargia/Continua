@@ -141,7 +141,7 @@ func TestSchemaVersions(t *testing.T) {
 	require.NoError(t, s.Close())
 	versions, err := sqlite.SchemaVersions(ctx, path)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]int{"platform": 1}, versions)
+	assert.Equal(t, map[string]int{"platform": platformVersion(t)}, versions)
 	assert.ElementsMatch(t, []string{"continua.db", "continua.db.write.lock"}, testutil.DirNames(t, filepath.Dir(path)),
 		"SchemaVersions leaves no WAL or shared-memory file")
 }

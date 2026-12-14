@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/db/schema"
 )
 
 // doctor reports the version, the data file, its schema, whether a program has it open,
@@ -32,6 +35,8 @@ func TestDoctorOnSQLite(t *testing.T) {
 	}
 	assert.NoDirExists(t, home, "doctor must not create CONTINUA_HOME")
 
+	platformFiles, err := fs.Glob(schema.Platform, "*.sql")
+	require.NoError(t, err)
 	runDemoCommand(t)
 	var serveOut bytes.Buffer
 	_, stop := startServer(t, serveOptions{out: &serveOut})
@@ -42,7 +47,7 @@ func TestDoctorOnSQLite(t *testing.T) {
 	for _, want := range []string{
 		"Data:     " + filepath.Join(home, "continua.db") + "\n",
 		"Size:     ",
-		"Schema:   platform 1\n",
+		"Schema:   platform " + strconv.Itoa(len(platformFiles)) + "\n",
 		"In use:   yes: a server or another program has the file open\n",
 		"Port:     127.0.0.1:" + strconv.Itoa(port) + " is in use by a Continua server: " + consoleURL + "\n",
 	} {

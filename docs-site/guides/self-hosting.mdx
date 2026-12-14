@@ -136,7 +136,8 @@ docker run -d --name continua -p 8080:8080 \
   for SQLite, and it does not reliably give SQLite the file locks and shared memory that it
   needs.
 - The server runs as user `65532`, not as root. A new named volume takes that owner from
-  the image.
+  the image. A volume that an older image wrote as root needs a new owner first:
+  `docker run --rm -v continua-data:/data busybox chown -R 65532:65532 /data`.
 - The image has no shell, no `/tmp` and no CA certificates. The server needs none of them
   with SQLite. To store the data in Postgres instead, add
   `-e DATABASE_URL="postgres://continua:continua@host.docker.internal:5432/continua?sslmode=disable"`.
@@ -261,8 +262,8 @@ database operation.
 curl https://your-continua-host/api/health
 ```
 
-Returns `{"status":"ok"}` when the server is up. It needs no
-token, even when `CONTINUA_AUTH_TOKEN` is set.
+Returns `{"status":"ok","version":"<version>"}` when the server is up, with the version
+that `continua version` prints. It needs no token, even when `CONTINUA_AUTH_TOKEN` is set.
 
 ## Troubleshooting
 

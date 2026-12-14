@@ -107,6 +107,23 @@ func TestServeOnSQLiteStoresTracesInContinuaHome(t *testing.T) {
 	assert.Equal(t, 1, stored)
 }
 
+// GET /api/health reports the version that the release build sets with
+// -X main.version, which `continua version` prints too (#575).
+func TestHealthReportsBuildVersion(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	built := version
+	version = "1.2.3-test"
+	t.Cleanup(func() { version = built })
+
+	var handler http.Handler
+	app := newServerApp(serveOptions{out: io.Discard}, fx.Populate(&handler))
+	require.NoError(t, app.Err())
+
+	var health api.HealthResponse
+	getJSON(t, handler, "/api/health", &health)
+	assert.Equal(t, api.HealthResponse{Status: "ok", Version: "1.2.3-test"}, health)
+}
+
 // continua demo writes the sample traces to the SQLite file in CONTINUA_HOME, where
 // the server reads them, and a second run adds nothing.
 func TestDemoOnSQLite(t *testing.T) {

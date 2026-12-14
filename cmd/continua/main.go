@@ -167,7 +167,7 @@ func newServerApp(serve serveOptions, opts ...fx.Option) *fx.App {
 
 	return fx.New(
 		logger,
-		fx.Supply(cfg, serve),
+		fx.Supply(cfg, serve, api.BuildVersion(version)),
 
 		// Provide the platform store, and the engine control plane on Postgres
 		storeModule(cfg),
