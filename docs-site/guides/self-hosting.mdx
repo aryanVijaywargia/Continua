@@ -129,6 +129,7 @@ lock, or the SQLite write gate), so each migration runs once. A restart on a cur
 
 The engine schema is Postgres only, and it is not created at start. With `DATABASE_URL`
 the server creates it on the first `/v1/engine/*` request, or at start when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
+`GET /v1/engine/health`, which the web UI polls on every page load, does not create it: without the schema it reports an empty snapshot.
 `continua-engine migrate up` still applies it, for a worker that starts before the server
 gets an engine request.
 

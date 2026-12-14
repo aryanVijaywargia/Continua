@@ -8,9 +8,9 @@ import (
 	"sync/atomic"
 )
 
-// engineSchema applies the engine migrations on the first /v1/engine request,
-// so a server that never uses the engine has no engine schema. A failed
-// attempt is retried on the next request.
+// engineSchema applies the engine migrations on the first /v1/engine request
+// other than the health poll, so a server that never uses the engine has no
+// engine schema. A failed attempt is retried on the next request.
 type engineSchema struct {
 	ready atomic.Bool
 	// turn holds one token. The request that holds it runs the migration.
@@ -50,11 +50,16 @@ func (e *engineSchema) ensure(ctx context.Context) error {
 // (#462).
 const errEngineUnavailable = "engine_unavailable"
 
+// engineHealthPath is the route that the web shell polls on every page load.
+const engineHealthPath = "/v1/engine/health"
+
 // engineMiddleware guards the /v1/engine routes. Without the engine control
 // plane it answers each with 501 engine_unavailable; with it, the first request
-// applies the engine migrations. It runs after the token check, so a request
-// without the token never creates the engine schema, and before the project
-// resolver, so a request that cannot run creates no project.
+// applies the engine migrations. GetEngineHealth handles the schema itself,
+// because the health poll must not create it. The middleware runs after the
+// token check, so a request without the token never creates the engine schema,
+// and before the project resolver, so a request that cannot run creates no
+// project.
 func engineMiddleware(server *Server) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +74,10 @@ func engineMiddleware(server *Server) func(http.Handler) http.Handler {
 				return
 			}
 
+			if r.URL.Path == engineHealthPath {
+				next.ServeHTTP(w, r)
+				return
+			}
 			if err := server.engineSchema.ensure(r.Context()); err != nil {
 				slog.Error("engine schema migration failed", "err", err)
 				writeError(w, http.StatusInternalServerError, "internal_error", "Failed to create the engine schema")

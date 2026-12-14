@@ -79,7 +79,8 @@ make dev-server
 
 The server applies the platform migrations when it starts. To run the durable engine,
 start it with `DATABASE_URL` set to a Postgres database: the server then creates the
-engine schema on the first `/v1/engine/*` request.
+engine schema on the first `/v1/engine/*` request other than `GET /v1/engine/health`,
+so opening the web UI does not create it.
 
 In another terminal:
 
