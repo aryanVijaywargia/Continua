@@ -28,9 +28,14 @@ GO_BUILD_CACHE ?= /tmp/continua-go-build
 GOLANGCI_LINT_CACHE ?= $(CURDIR)/.cache/golangci-lint
 LINT_ENV := GOCACHE=$(GO_BUILD_CACHE) GOLANGCI_LINT_CACHE=$(GOLANGCI_LINT_CACHE)
 
+# GoReleaser builds the release archives (.goreleaser.yaml). It is not a tools/*.mod tool,
+# because it needs a newer Go than this repo: `go install` fetches the Go toolchain that
+# its go.mod names. .github/workflows/release.yml pins the same version.
+GORELEASER_VERSION := v2.20.6
+
 .PHONY: all setup generate build build-engine test test-go test-go-postgres test-js lint lint-go lint-js \
         dev-server dev-web clean help migrate migrate-down e2e e2e-sqlite \
-        docs docs-dev docs-check measure
+        docs docs-dev docs-check measure release-snapshot docker
 
 # Default target
 all: generate build
@@ -104,6 +109,17 @@ build-web: ## Build web UI
 	@cp -r web/dist/* internal/web/static/ 2>/dev/null || mkdir -p internal/web/static
 	@touch internal/web/static/.gitkeep
 	@echo "✅ Web UI built"
+
+# Run the installed binary, not `go run`: `go run` passes its toolchain (the newer Go that
+# GoReleaser needs) on to the builds, which must use the toolchain in go.mod.
+release-snapshot: ## Build every release archive and the checksum file into dist/ with GoReleaser; publishes nothing
+	GOBIN=$(CURDIR)/bin go install github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION)
+	bin/goreleaser release --snapshot --clean
+
+docker: build-web ## Build the Docker image `continua` (deploy/docker/Dockerfile) for this machine's CPU
+	@mkdir -p bin/docker
+	GOOS=linux CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/docker/continua ./cmd/continua
+	docker build -f deploy/docker/Dockerfile -t continua bin/docker
 
 # ============================================================================
 # Testing
