@@ -23,6 +23,7 @@ import (
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
+	"github.com/continua-ai/continua/internal/journal"
 	"github.com/continua-ai/continua/internal/maintenance"
 	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/store/sqlite"
@@ -60,6 +61,8 @@ func newRootCmd() *cobra.Command {
 	rootCmd.AddCommand(migrateCmd())
 	rootCmd.AddCommand(repairTotalsCmd())
 	rootCmd.AddCommand(versionCmd())
+	rootCmd.AddCommand(mcpCmd())
+	rootCmd.AddCommand(runCmd())
 	return rootCmd
 }
 
@@ -152,7 +155,8 @@ func newServerApp(opts ...fx.Option) *fx.App {
 // timer, until the engine moves to SQLite (#462).
 func storeModule(cfg *config.Config) fx.Option {
 	if cfg.Database.URL == "" {
-		return sqlite.Module
+		// The engine v2 prototype's journal (#579) runs on the SQLite file only.
+		return fx.Options(sqlite.Module, journal.Module)
 	}
 	return fx.Options(pg.Module, enginecontrol.Module, maintenance.Module, api.EngineModule)
 }
