@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +100,11 @@ func TestWriteConnectionPreparesEachQueryOnce(t *testing.T) {
 			Events:   []ingest.EventInput{{TraceID: fmt.Sprint(i), SpanID: "s", EventTs: &start}},
 		}
 		require.NoError(t, s.WithTx(ctx, func(tx store.Tx) error {
+			// The transaction runs the statements that Open prepared. Without them
+			// each call prepares its SQL again, and ingest is about 3 times slower (#569).
+			if reflect.ValueOf(tx.(*Tx).q).Elem().FieldByName("upsertSpanStmt").IsNil() {
+				return errors.New("the transaction's queries carry no prepared statements")
+			}
 			if _, err := tx.ClaimBatch(ctx, project.ID, req.BatchKey); err != nil {
 				return err
 			}
