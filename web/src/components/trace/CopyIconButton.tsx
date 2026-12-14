@@ -15,7 +15,7 @@ export function CopyIconButton({
       getValue={getValue}
       idleLabel={<Copy aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.5} />}
       successLabel={<Check aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.5} />}
-      className="h-5 w-5 shrink-0 border-0 bg-transparent px-0 py-0 text-fg-3 shadow-none hover:text-fg"
+      className="h-5 w-5 shrink-0 border-0 bg-transparent !p-0 text-fg-3 shadow-none hover:text-fg"
     />
   );
 }
