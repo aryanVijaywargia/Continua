@@ -206,7 +206,18 @@ describe('SessionsPage', () => {
     });
     expect(router.state.location.search).toBe('?offset=20');
     expect(screen.getByText('conv-latency-456')).toBeInTheDocument();
-    expect(screen.getByTitle(OTHER_SESSION_ID)).toHaveTextContent(OTHER_SESSION_ID.slice(0, 8));
+    expect(screen.getByTitle(OTHER_SESSION_ID)).toHaveTextContent(/^14174001$/);
+  });
+
+  it('shows a different short ID for sessions whose IDs start the same', async () => {
+    // The fixture IDs share their first 8 characters, like UUIDv7 IDs from one minute.
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    renderTraceRoutes(['/sessions']);
+
+    expect(await screen.findByText('conv-checkout-123')).toBeInTheDocument();
+    expect(screen.getByTitle(SESSION_ONE.id)).toHaveTextContent(/^14174000$/);
+    expect(screen.getByTitle(SESSION_TWO.id)).toHaveTextContent(/^14174001$/);
   });
 
   it('opens a session from anywhere on its row and filters by its user', async () => {

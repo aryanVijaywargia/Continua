@@ -211,3 +211,14 @@ export function formatExactTime(dateStr: string | undefined | null): string {
     hour12: false,
   });
 }
+
+/**
+ * The console's short form of an ID: its last 8 characters, e.g. "6a533100".
+ * The end of a UUIDv4 or UUIDv7 is random. The start of a UUIDv7 is a
+ * timestamp, so IDs made in the same minute share their first 8 characters.
+ * Show the full ID in a `title` or a copy control.
+ */
+export function shortId(id: string | null | undefined): string {
+  if (!id) return '—';
+  return id.slice(-8);
+}
