@@ -45,7 +45,8 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - Shared agent reference: `.codex/references/decisions.md`.
 
 ## Project Structure
-- `cmd/continua`: Cobra entrypoint for `serve` (also the default with no subcommand; applies the platform migrations at start), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service; a second run adds nothing), the hidden maintenance command `migrate`, and `version`.
+- `cmd/continua`: Cobra entrypoint for `serve` (also the default with no subcommand; applies the platform migrations at start), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service; a second run adds nothing), `tools` (`list` and `call` the read tools of `internal/tools`; it opens the store read-only and never migrates), the hidden maintenance command `migrate`, and `version`.
+- `internal/tools`: the tool registry generated from OpenAPI, and the dispatcher that calls a tool on the API router in-process, in one project, and shapes the result for a model (size cap, deep links, untrusted payloads).
 - `internal/api`: OpenAPI-backed handlers, auth middleware, mappers, router, timeline helpers.
 - `internal/ingest`: ingest request DTOs, validation, synchronous orchestration, shared write path.
 - `internal/maintenance`: the engine retention timer, once at start and then every 24 h; it starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
@@ -67,7 +68,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - Keep shared ingest validation and DB write-path logic in `internal/ingest/processor.go`.
 - Keep background concerns in `internal/maintenance/`, not in handlers.
 - Keep store methods thin: run a sqlc query and convert its row to a domain struct. Use handwritten SQL only where dynamic filtering genuinely requires it, as in `internal/store/pg/search.go`.
-- Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp` and `internal/store` must not import pgx (`pgtype`, `pgconn` included), modernc.org/sqlite, the sqlc packages `db/gen/go/platform` and `db/gen/go/platformsqlite`, `internal/store/pg` or `internal/store/sqlite`; it uses the `store.Store` interface. The depguard rule `store-boundary` in `.golangci.yml` fails `make lint` if it does. Tests may use them to seed rows. Only `cmd/continua` wires a store: SQLite without `DATABASE_URL`, Postgres with it. The engine control plane is excepted until the engine moves to its own store in Phase 3 (#475): `internal/enginecontrol` and five engine handler files (`engine_activities.go`, `engine_control.go`, `engine_control_helpers.go`, `engine_health.go`, `engine_mapper.go`) use the concrete `*pg.Store`.
+- Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp`, `internal/store` and `internal/tools` must not import pgx (`pgtype`, `pgconn` included), modernc.org/sqlite, the sqlc packages `db/gen/go/platform` and `db/gen/go/platformsqlite`, `internal/store/pg` or `internal/store/sqlite`; it uses the `store.Store` interface. The depguard rule `store-boundary` in `.golangci.yml` fails `make lint` if it does. Tests may use them to seed rows. Only `cmd/continua` wires a store: SQLite without `DATABASE_URL`, Postgres with it. The engine control plane is excepted until the engine moves to its own store in Phase 3 (#475): `internal/enginecontrol` and five engine handler files (`engine_activities.go`, `engine_control.go`, `engine_control_helpers.go`, `engine_health.go`, `engine_mapper.go`) use the concrete `*pg.Store`.
 - Never leak store types directly to API responses. Always map through `internal/api/mapper.go`.
 - Project scoping is resolved by `internal/api/middleware/project.go`; handlers should pull `project_id` from request context, not from request bodies.
 
@@ -84,7 +85,9 @@ Keep this managed block so 'openspec update' can refresh the instructions.
   - `internal/api/server_gen.go`
   - `db/gen/go/platform/*`
   - `db/gen/go/platformsqlite/*`
+  - `internal/tools/registry_gen.go`
 - `make generate` copies the generated Go server types from `contracts/generated/go/server_gen.go` into `internal/api/server_gen.go`.
+- `make generate` runs `tools/toolgen`, which writes the tool registry `internal/tools/registry_gen.go` from the operations that `openapi.yaml` marks with `x-continua-tool`. The comment above `paths:` in `openapi.yaml` describes the extensions. A tool input must be a flat object, or generation fails.
 
 ## Database And Migration Rules
 - The platform runs on SQLite by default and on Postgres when `DATABASE_URL` is set (#453). The engine runs only on Postgres until Phase 3 (#462).

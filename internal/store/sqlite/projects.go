@@ -16,6 +16,11 @@ func (s *Store) GetProject(ctx context.Context, id uuid.UUID) (store.Project, er
 	return projectOrErr(s.q.GetProject(ctx, id))
 }
 
+// GetProjectByName implements store.Store.
+func (s *Store) GetProjectByName(ctx context.Context, name string) (store.Project, error) {
+	return projectOrErr(s.q.GetProjectByName(ctx, name))
+}
+
 // GetOrCreateProjectByName implements store.Store. The read comes first, on the read
 // pool, because every request resolves its project: an upsert per request would take
 // the write lock each time.

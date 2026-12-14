@@ -97,6 +97,13 @@ const (
 // errLocked reports that another open file holds a lock that a caller did not wait for.
 var errLocked = errors.New("sqlite: the lock is held by another open file")
 
+// ErrReadOnly reports a write to a store that OpenReadOnly opened.
+var ErrReadOnly = errors.New("sqlite: the store is open read-only")
+
+// ErrSchemaTooOld reports a file whose schema version is older than the migrations this
+// binary holds. The next continua serve migrates it.
+var ErrSchemaTooOld = errors.New("database schema is older than this binary")
+
 // Store implements store.Store on one SQLite file.
 type Store struct {
 	path  string
@@ -135,6 +142,48 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// Close stops the loop and waits for it.
 	go s.optimizeEvery(optimizeInterval)
 	return s, nil
+}
+
+// OpenReadOnly opens the SQLite file at path for reads only, for a command that must
+// not change a file that the server may be using, such as `continua tools`. It creates
+// no file, applies no migration and runs no background work, and each write fails with
+// ErrReadOnly. The file's schema version must be the one this binary migrates to: an
+// older one fails with ErrSchemaTooOld, a newer one with ErrSchemaTooNew. Close
+// releases the store.
+func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	read, err := sql.Open("sqlite", fileURI(path)+"?mode=ro&"+readPragmas)
+	if err != nil {
+		return nil, fmt.Errorf("open %s for reads: %w", path, err)
+	}
+	read.SetMaxOpenConns(readConns)
+	read.SetMaxIdleConns(readConns)
+	if err := checkSchemaVersion(ctx, read, path); err != nil {
+		return nil, errors.Join(err, read.Close())
+	}
+	return &Store{path: path, read: read, q: platformsqlite.New(read)}, nil
+}
+
+// checkSchemaVersion fails unless the platform schema of the file behind db has the
+// version that this binary migrates to.
+func checkSchemaVersion(ctx context.Context, db *sql.DB, path string) error {
+	migrations, err := fs.Glob(schema.Platform, "*.sql")
+	if err != nil {
+		return fmt.Errorf("list platform migrations: %w", err)
+	}
+	var version int
+	if err := db.QueryRowContext(ctx, "SELECT version FROM schema_versions WHERE component = 'platform'").Scan(&version); err != nil {
+		return fmt.Errorf("read the platform schema version of %s: %w", path, err)
+	}
+	switch {
+	case version > len(migrations):
+		return fmt.Errorf("%w: %s has platform schema version %d, this binary knows %d", ErrSchemaTooNew, path, version, len(migrations))
+	case version < len(migrations):
+		return fmt.Errorf("%w: %s has platform schema version %d, this binary migrates to %d", ErrSchemaTooOld, path, version, len(migrations))
+	}
+	return nil
 }
 
 // open opens both connection pools. It holds the write gate while it opens the first
@@ -199,6 +248,11 @@ func fileURI(path string) string {
 // and returns the first one's result.
 func (s *Store) Close() error {
 	s.closeOnce.Do(func() {
+		if s.write == nil {
+			// OpenReadOnly opened no write connection and started no background work.
+			s.closeErr = s.closeDBs()
+			return
+		}
 		close(s.stopOptimize)
 		<-s.optimizeDone
 		s.closeErr = errors.Join(s.optimize(context.Background()), s.closeDBs())
@@ -281,6 +335,9 @@ func (s *Store) writeTx(ctx context.Context, fn func(*Tx) error) error {
 // withWriteConn runs fn on the write connection, which one writer of this process has
 // at a time, while that writer holds the write gate.
 func (s *Store) withWriteConn(ctx context.Context, fn func(*sql.Conn) error) error {
+	if s.write == nil {
+		return ErrReadOnly
+	}
 	conn, err := s.write.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("take the write connection: %w", err)

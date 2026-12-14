@@ -29,6 +29,7 @@ linters:
             - "**/internal/maintenance/**"
             - "**/internal/otlp/**"
             - "**/internal/store/*.go"
+            - "**/internal/tools/**"
             - "!$test"
             # The engine module has its own internal/store, on Postgres.
             - "!**/engine/internal/store/*.go"

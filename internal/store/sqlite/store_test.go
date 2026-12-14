@@ -78,6 +78,51 @@ func TestOpenSharesTheFileAndCascades(t *testing.T) {
 	require.ErrorIs(t, first.DeleteProject(ctx, project.ID), store.ErrNotFound)
 }
 
+// OpenReadOnly reads a file that the server migrated, while the server has it open too,
+// and writes nothing: no file where there is none, no row, no migration. It refuses a
+// file whose schema version is not this binary's.
+func TestOpenReadOnly(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	missing := filepath.Join(dir, "missing.db")
+	_, err := sqlite.OpenReadOnly(ctx, missing)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.NoFileExists(t, missing)
+
+	path := filepath.Join(dir, "continua.db")
+	server := openStore(t, path)
+	project, err := server.CreateProject(ctx, "p")
+	require.NoError(t, err)
+
+	reader, err := sqlite.OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	found, err := reader.GetProjectByName(ctx, "p")
+	require.NoError(t, err)
+	assert.Equal(t, project.ID, found.ID)
+	_, err = reader.GetOrCreateProjectByName(ctx, "new")
+	require.ErrorIs(t, err, sqlite.ErrReadOnly)
+	require.ErrorIs(t, reader.WithTx(ctx, func(store.Tx) error { return nil }), sqlite.ErrReadOnly)
+	require.NoError(t, reader.Close())
+	_, err = server.GetProjectByName(ctx, "new")
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	db := openFile(t, path)
+	for _, tc := range []struct {
+		shift     int
+		wantErrIs error
+	}{
+		{shift: 1, wantErrIs: sqlite.ErrSchemaTooNew},
+		{shift: -2, wantErrIs: sqlite.ErrSchemaTooOld},
+	} {
+		_, err := db.Exec("UPDATE schema_versions SET version = version + ? WHERE component = 'platform'", tc.shift)
+		require.NoError(t, err)
+		_, err = sqlite.OpenReadOnly(ctx, path)
+		require.ErrorIs(t, err, tc.wantErrIs)
+	}
+}
+
 // Open creates the file's directory, as $CONTINUA_HOME on the first start, readable by
 // its owner only (#453).
 func TestOpenCreatesTheDirectory(t *testing.T) {

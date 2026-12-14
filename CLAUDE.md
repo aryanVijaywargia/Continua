@@ -39,7 +39,7 @@ Use the checked-in code, contracts, and migrations as the authoritative current-
 ## What Exists Today
 
 ### Active platform areas
-- `cmd/continua`: Cobra commands for `serve` (the default; applies platform migrations at start, engine schema on the first `/v1/engine/*` request other than the health poll), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service), hidden `migrate`, `version`
+- `cmd/continua`: Cobra commands for `serve` (the default; applies platform migrations at start, engine schema on the first `/v1/engine/*` request other than the health poll), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service), `tools` (`list` and `call` the read tools of `internal/tools` on a read-only store, with no server), hidden `migrate`, `version`
 - `internal/api`: auth middleware, handlers, mappers, timeline pagination
 - `internal/ingest`: synchronous ingest orchestration and shared write path
 - `internal/maintenance`: the engine retention timer (at start, then every 24 h), only when engine retention is configured
@@ -77,7 +77,7 @@ There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal
 - `internal/ingest/service.go` owns the batch claim and the transaction retry; ingest is synchronous only.
 - `internal/ingest/processor.go` owns shared validation and DB writes, trace totals included.
 - `internal/maintenance` owns the one background goroutine: engine retention, at start and then every 24 h. It starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set. There is no job queue.
-- `internal/store` defines the `store.Store` interface (with `WithTx` for a write transaction and `TryLock` for a cross-process lock) and the domain structs in `domain.go`. `internal/store/pg` implements it: it runs sqlc queries and converts their rows, and its `search.go` and `session_search.go` build dynamic SQL for the list filters. `internal/store/sqlite` is the SQLite implementation; its package comment lists how it differs from Postgres. Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp` and `internal/store` must not import pgx, modernc.org/sqlite, the sqlc packages, `internal/store/pg` or `internal/store/sqlite`: the depguard rule `store-boundary` in `.golangci.yml` checks it. Tests and the engine control plane are excepted: `internal/enginecontrol` and the five `internal/api/engine_*.go` files listed in the rule use the concrete `*pg.Store` until the engine moves to its own store in Phase 3 (#475).
+- `internal/store` defines the `store.Store` interface (with `WithTx` for a write transaction and `TryLock` for a cross-process lock) and the domain structs in `domain.go`. `internal/store/pg` implements it: it runs sqlc queries and converts their rows, and its `search.go` and `session_search.go` build dynamic SQL for the list filters. `internal/store/sqlite` is the SQLite implementation; its package comment lists how it differs from Postgres. Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp`, `internal/store` and `internal/tools` must not import pgx, modernc.org/sqlite, the sqlc packages, `internal/store/pg` or `internal/store/sqlite`: the depguard rule `store-boundary` in `.golangci.yml` checks it. Tests and the engine control plane are excepted: `internal/enginecontrol` and the five `internal/api/engine_*.go` files listed in the rule use the concrete `*pg.Store` until the engine moves to its own store in Phase 3 (#475).
 
 ### Frontend structure
 - `web/src/pages/TracesPage.tsx`: URL-driven trace filters and pagination
@@ -115,8 +115,9 @@ Never hand-edit:
 - `internal/api/server_gen.go`
 - `db/gen/go/platform/*`
 - `db/gen/go/platformsqlite/*`
+- `internal/tools/registry_gen.go`
 
-Note: `make generate` copies the generated Go server code into `internal/api/server_gen.go`.
+Note: `make generate` copies the generated Go server code into `internal/api/server_gen.go`, and `tools/toolgen` writes `internal/tools/registry_gen.go` from the operations that `openapi.yaml` marks with `x-continua-tool`.
 
 ## Current API Surface
 
