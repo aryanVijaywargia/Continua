@@ -48,8 +48,8 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteProjectStmt, err = db.PrepareContext(ctx, deleteProject); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteProject: %w", err)
 	}
-	if q.getBatchIDStmt, err = db.PrepareContext(ctx, getBatchID); err != nil {
-		return nil, fmt.Errorf("error preparing query GetBatchID: %w", err)
+	if q.getBatchStmt, err = db.PrepareContext(ctx, getBatch); err != nil {
+		return nil, fmt.Errorf("error preparing query GetBatch: %w", err)
 	}
 	if q.getCompareSemanticCountsStmt, err = db.PrepareContext(ctx, getCompareSemanticCounts); err != nil {
 		return nil, fmt.Errorf("error preparing query GetCompareSemanticCounts: %w", err)
@@ -207,9 +207,9 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteProjectStmt: %w", cerr)
 		}
 	}
-	if q.getBatchIDStmt != nil {
-		if cerr := q.getBatchIDStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing getBatchIDStmt: %w", cerr)
+	if q.getBatchStmt != nil {
+		if cerr := q.getBatchStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getBatchStmt: %w", cerr)
 		}
 	}
 	if q.getCompareSemanticCountsStmt != nil {
@@ -444,7 +444,7 @@ type Queries struct {
 	createProjectStmt                      *sql.Stmt
 	createSpanStmt                         *sql.Stmt
 	deleteProjectStmt                      *sql.Stmt
-	getBatchIDStmt                         *sql.Stmt
+	getBatchStmt                           *sql.Stmt
 	getCompareSemanticCountsStmt           *sql.Stmt
 	getCompareSpanCountsStmt               *sql.Stmt
 	getCompareValidationStmt               *sql.Stmt
@@ -496,7 +496,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		createProjectStmt:                      q.createProjectStmt,
 		createSpanStmt:                         q.createSpanStmt,
 		deleteProjectStmt:                      q.deleteProjectStmt,
-		getBatchIDStmt:                         q.getBatchIDStmt,
+		getBatchStmt:                           q.getBatchStmt,
 		getCompareSemanticCountsStmt:           q.getCompareSemanticCountsStmt,
 		getCompareSpanCountsStmt:               q.getCompareSpanCountsStmt,
 		getCompareValidationStmt:               q.getCompareValidationStmt,

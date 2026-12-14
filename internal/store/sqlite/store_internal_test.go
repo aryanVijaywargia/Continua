@@ -105,7 +105,7 @@ func TestWriteConnectionPreparesEachQueryOnce(t *testing.T) {
 			if reflect.ValueOf(tx.(*Tx).q).Elem().FieldByName("upsertSpanStmt").IsNil() {
 				return errors.New("the transaction's queries carry no prepared statements")
 			}
-			if _, err := tx.ClaimBatch(ctx, project.ID, req.BatchKey); err != nil {
+			if _, err := tx.ClaimBatch(ctx, project.ID, req.BatchKey, "hash"); err != nil {
 				return err
 			}
 			_, err := processor.ProcessBatch(ctx, tx, project.ID, req)

@@ -282,8 +282,10 @@ func (p SessionContextParams) MetadataJSON() ([]byte, error) {
 }
 
 // BatchClaim is the ingest batch that holds a batch key. Inserted is false when an
-// earlier request claimed the key.
+// earlier request claimed the key. PayloadHash is the hash that the claim stored with
+// the batch; it is nil for a batch stored before ingest kept hashes (#379).
 type BatchClaim struct {
-	ID       uuid.UUID
-	Inserted bool
+	ID          uuid.UUID
+	Inserted    bool
+	PayloadHash *string
 }

@@ -33,6 +33,14 @@ LINT_ENV := GOCACHE=$(GO_BUILD_CACHE) GOLANGCI_LINT_CACHE=$(GOLANGCI_LINT_CACHE)
 # its go.mod names. .github/workflows/release.yml pins the same version.
 GORELEASER_VERSION := v2.20.6
 
+# The -X flags of .goreleaser.yaml, so that `continua version` and GET /api/health name
+# this build. VERSION is the nearest v* tag without its v, as GoReleaser writes it, or the
+# commit when there is no tag. Set it on the command line to override it: make docker VERSION=1.2.3
+VERSION := $(or $(patsubst v%,%,$(shell git describe --tags --match 'v*' --dirty --always)),dev)
+COMMIT := $(or $(shell git rev-parse HEAD),unknown)
+DATE := $(or $(shell TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ),unknown)
+VERSION_LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
+
 .PHONY: all setup generate build build-engine test test-go test-go-postgres test-js lint lint-go lint-js \
         dev-server dev-web clean help migrate migrate-down e2e e2e-sqlite \
         docs docs-dev docs-check measure release-snapshot docker
@@ -94,7 +102,7 @@ build: build-web ## Build the web UI, then the server binary that embeds it
 build-server: ## Build Go server binary
 	@echo "==> Building continua server..."
 	@mkdir -p bin
-	go build -o bin/continua ./cmd/continua
+	go build -ldflags "$(VERSION_LDFLAGS)" -o bin/continua ./cmd/continua
 	@echo "✅ Built bin/continua"
 
 build-engine: ## Build engine binary
@@ -120,7 +128,7 @@ release-snapshot: ## Build every release archive and the checksum file into dist
 
 docker: build-web ## Build the Docker image `continua` (deploy/docker/Dockerfile) for this machine's CPU
 	@mkdir -p bin/docker
-	GOOS=linux CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/docker/continua ./cmd/continua
+	GOOS=linux CGO_ENABLED=0 go build -trimpath -ldflags "-s -w $(VERSION_LDFLAGS)" -o bin/docker/continua ./cmd/continua
 	docker build -f deploy/docker/Dockerfile -t continua bin/docker
 
 # ============================================================================

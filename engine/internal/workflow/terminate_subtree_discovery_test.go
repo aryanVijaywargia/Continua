@@ -116,7 +116,7 @@ func newEngineControlAPI(t *testing.T, pool *pgxpool.Pool) http.Handler {
 	app := fx.New(
 		fx.NopLogger,
 		fx.Supply(platform, fx.Annotate(platform, fx.As(new(platformstore.Store))), (*ingest.Service)(nil),
-			enginecontrol.NewService(platform), &config.Config{}),
+			enginecontrol.NewService(platform), &config.Config{}, api.BuildVersion("test")),
 		api.Module,
 		api.EngineModule,
 		fx.Populate(&handler),

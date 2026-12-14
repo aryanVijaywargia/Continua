@@ -49,15 +49,15 @@ RETURNING *;
 -- numeric to a bigint, in integer arithmetic: a REAL quotient loses digits past 2^53
 -- microseconds.
 --
--- Two fixes of #552, which Postgres does not have yet:
+-- The two fixes of #552, as in ../spans.sql:
 -- - The INSERT writes duration_ms, so a span sent in one record gets the duration that
 --   a second identical record would give it.
 -- - A stored NULL metadata merges as an empty object (json_each(NULL) has no rows), so
 --   it does not drop the metadata of later records. The merge is otherwise
---   `spans.metadata || excluded.metadata`: shallow, and the incoming keys win
---   (traces.sql UpsertTrace has the same merge). Ingest writes metadata through
---   processPayload, which keeps a JSON object or writes {"_truncated":true}, so both
---   sides are objects.
+--   `COALESCE(spans.metadata, '{}') || excluded.metadata`: shallow, and the incoming
+--   keys win (traces.sql UpsertTrace has the same merge). Ingest writes metadata
+--   through processPayload, which keeps a JSON object or writes {"_truncated":true},
+--   so both sides are objects.
 --
 -- The caller binds the write time to now. created_at and updated_at key the live
 -- timeline poll, and the SQLite write transaction excludes other writers, so a batch

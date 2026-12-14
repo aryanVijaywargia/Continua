@@ -12,29 +12,32 @@ import (
 )
 
 const claimBatch = `-- name: ClaimBatch :one
-INSERT INTO ingest_batches (project_id, batch_key)
-VALUES ($1, $2)
+INSERT INTO ingest_batches (project_id, batch_key, payload_hash)
+VALUES ($1, $2, $3)
 ON CONFLICT (project_id, batch_key) DO UPDATE
 SET batch_key = EXCLUDED.batch_key
-RETURNING id, (xmax = 0) AS inserted
+RETURNING id, (xmax = 0) AS inserted, payload_hash
 `
 
 type ClaimBatchParams struct {
-	ProjectID uuid.UUID `json:"project_id"`
-	BatchKey  string    `json:"batch_key"`
+	ProjectID   uuid.UUID `json:"project_id"`
+	BatchKey    string    `json:"batch_key"`
+	PayloadHash *string   `json:"payload_hash"`
 }
 
 type ClaimBatchRow struct {
-	ID       uuid.UUID `json:"id"`
-	Inserted bool      `json:"inserted"`
+	ID          uuid.UUID `json:"id"`
+	Inserted    bool      `json:"inserted"`
+	PayloadHash *string   `json:"payload_hash"`
 }
 
-// Claims batch_key for the project, or returns the batch that already holds it.
-// inserted is false for a duplicate. A concurrent claim of the same key waits for the
-// first claim's transaction, and gets the duplicate only if that transaction commits.
+// Claims batch_key for the project, or returns the batch that already holds it, with
+// its payload hash. inserted is false for a duplicate. A concurrent claim of the same
+// key waits for the first claim's transaction, and gets the duplicate only if that
+// transaction commits.
 func (q *Queries) ClaimBatch(ctx context.Context, arg ClaimBatchParams) (ClaimBatchRow, error) {
-	row := q.db.QueryRow(ctx, claimBatch, arg.ProjectID, arg.BatchKey)
+	row := q.db.QueryRow(ctx, claimBatch, arg.ProjectID, arg.BatchKey, arg.PayloadHash)
 	var i ClaimBatchRow
-	err := row.Scan(&i.ID, &i.Inserted)
+	err := row.Scan(&i.ID, &i.Inserted, &i.PayloadHash)
 	return i, err
 }
