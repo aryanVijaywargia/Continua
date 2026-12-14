@@ -1,5 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAccessibleSummary, type RetrySafetyAssessment } from '../utils/retrySafety';
 import { buildSpanTree, deriveVisibleRows } from '../utils/spanTree';
 import {
@@ -100,5 +100,83 @@ describe('SpanTree retry safety', () => {
     );
 
     expect(screen.queryByLabelText(getAccessibleSummary('unknown'))).not.toBeInTheDocument();
+  });
+});
+
+describe('SpanTree reveal', () => {
+  const scrollIntoView = vi.fn();
+
+  beforeEach(() => {
+    scrollIntoView.mockReset();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+  });
+
+  afterEach(() => {
+    delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+  });
+
+  /** The workspace's reveal path: the selected span and its ancestors. */
+  const revealPathOf = (spanId: string | null) => new Set(spanId ? ['root', spanId] : []);
+
+  function renderTree() {
+    const root = createSpan({ span_id: 'root', name: 'Root span' });
+    const first = createSpan({ span_id: 'first', name: 'First span', parent_span_id: 'root' });
+    const second = createSpan({ span_id: 'second', name: 'Second span', parent_span_id: 'root' });
+    const tree = buildSpanTree([root, first, second]);
+    const element = (
+      selectedSpanId: string | null,
+      {
+        expandedSpanIds = new Set(['root']),
+        revealPath = revealPathOf(selectedSpanId),
+      }: { expandedSpanIds?: Set<string>; revealPath?: Set<string> } = {}
+    ) => (
+      <SpanTree
+        rows={deriveVisibleRows(tree, expandedSpanIds)}
+        expandedSpanIds={expandedSpanIds}
+        selectedSpanId={selectedSpanId}
+        onSelectSpan={vi.fn()}
+        failedSpanIds={new Set()}
+        primaryAncestorPath={new Set()}
+        revealPath={revealPath}
+        inlineErrorPreviews={new Map()}
+      />
+    );
+    return { element, ...render(element(null)) };
+  }
+
+  const rowOf = (name: string) =>
+    screen.getByRole('button', { name: `Select span ${name}` }).closest('li');
+
+  it('scrolls to a new selection once and not again when the rows change', () => {
+    const { element, rerender } = renderTree();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    rerender(element('second'));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'nearest' });
+    expect(scrollIntoView.mock.contexts[0]).toBe(rowOf('Second span'));
+
+    // A live refresh rebuilds the rows and the reveal path.
+    rerender(element('second'));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+    rerender(element('first'));
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(scrollIntoView.mock.contexts[1]).toBe(rowOf('First span'));
+  });
+
+  it('scrolls to a selected span once its collapsed parent expands', () => {
+    const { element, rerender } = renderTree();
+    const revealPath = revealPathOf('second');
+
+    rerender(element('second', { expandedSpanIds: new Set(), revealPath }));
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    rerender(element('second', { revealPath }));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.contexts[0]).toBe(rowOf('Second span'));
   });
 });

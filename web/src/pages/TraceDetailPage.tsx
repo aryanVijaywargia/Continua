@@ -378,8 +378,11 @@ function TraceDetailBody({
       executionContent
     );
 
+  // From md up the shell has no top bar, so the page takes the viewport height:
+  // the header and tabs stay put while the step list, the inspector, and the
+  // other sections scroll in their own panes. Narrow layouts scroll the page.
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className={`relative flex min-h-0 flex-col ${isMediumUp ? 'h-screen' : 'flex-1'}`}>
       <TraceDetailHeader
         isDesktop={isDesktop}
         isNarrow={isNarrow}
