@@ -18,6 +18,7 @@ import {
   engineHealthQueryOptions,
   isEngineUnavailable,
 } from '../components/ui/engineStatus';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { DEFAULT_PAGE_SIZE } from '../utils/pagination';
 import { buildProjectPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import {
@@ -133,6 +134,7 @@ function EngineHealthLink({ projectId }: { projectId?: string }) {
 }
 
 export function EngineRunsPage() {
+  useDocumentTitle('Engine runs');
   const location = useLocation();
   const projectId = getProjectIdFromSearchParams(new URLSearchParams(location.search));
   // The shell polls this cache entry; the page only reads it.
