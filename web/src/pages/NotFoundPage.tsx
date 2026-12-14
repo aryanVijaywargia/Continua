@@ -1,11 +1,13 @@
 import { Link, useLocation } from 'react-router-dom';
 import { PageHeader } from '../components/ui/PageHeader';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import {
   buildProjectPath,
   getProjectIdFromSearchParams,
 } from '../utils/projectSearchParams';
 
 export function NotFoundPage() {
+  useDocumentTitle('Page not found');
   const location = useLocation();
   const projectId = getProjectIdFromSearchParams(new URLSearchParams(location.search));
 
