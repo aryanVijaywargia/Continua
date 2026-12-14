@@ -832,3 +832,33 @@ func TestIngest_BatchStoredBeforePayloadHashesStaysADuplicate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, string(ingest.IngestStatusDuplicate), resp.Status)
 }
+
+// The batch hash used to keep each time's zone offset, so a resend that wrote the same
+// instants with another offset (+01:00 for Z) was a 409 batch_key_conflict.
+func TestIngest_ResendWithOtherZoneOffsetsIsADuplicate(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	svc := newTestService(s)
+	projectID := testutil.CreateProject(t, s).ID
+	start := time.Date(2026, 3, 12, 9, 0, 0, 0, time.UTC)
+	batch := func(zone *time.Location) *ingest.IngestRequest {
+		at := func(d time.Duration) time.Time { return start.Add(d).In(zone) }
+		return &ingest.IngestRequest{
+			BatchKey: "zone-offsets",
+			Traces:   []ingest.TraceInput{{TraceID: "t", StartTime: testutil.Ptr(at(0)), EndTime: testutil.Ptr(at(time.Second))}},
+			Spans: []ingest.SpanInput{{
+				TraceID: "t", SpanID: "s", Name: "op", StartTime: at(0), EndTime: testutil.Ptr(at(time.Second)),
+			}},
+			Events: []ingest.EventInput{{TraceID: "t", SpanID: "s", EventTs: testutil.Ptr(at(time.Millisecond))}},
+		}
+	}
+
+	first, err := svc.Ingest(ctx, projectID, batch(time.UTC))
+	require.NoError(t, err)
+	require.Equal(t, string(ingest.IngestStatusOK), first.Status)
+
+	resent, err := svc.Ingest(ctx, projectID, batch(time.FixedZone("UTC+1", 3600)))
+	require.NoError(t, err)
+	assert.Equal(t, string(ingest.IngestStatusDuplicate), resent.Status)
+	assert.Equal(t, first.BatchID, resent.BatchID)
+}
