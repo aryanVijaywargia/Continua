@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -682,12 +683,51 @@ func TestServeMigratesAnEmptyDatabase(t *testing.T) {
 	assert.Equal(t, http.StatusOK, serveLoopbackRequest(handler, "/api/traces", "").Code)
 	assert.False(t, engineSchemaExists(t, pool), "serve must not create the engine schema before the engine is used")
 
-	assert.Equal(t, http.StatusOK, serveLoopbackRequest(handler, "/v1/engine/health", "").Code)
-	assert.True(t, engineSchemaExists(t, pool), "the first /v1/engine request must create the engine schema")
+	// The web shell polls the engine health on every page load, so the poll must
+	// not count as engine use.
+	rec := serveLoopbackRequest(handler, "/v1/engine/health", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, engineHealthCounts{}, decodeEngineHealthCounts(t, rec), "no engine schema means nothing is running")
+	assert.False(t, engineSchemaExists(t, pool), "the engine health poll must not create the engine schema")
+	var migrationsTable bool
+	require.NoError(t, pool.QueryRow(ctx,
+		"SELECT to_regclass('public.engine_schema_migrations') IS NOT NULL").Scan(&migrationsTable))
+	assert.False(t, migrationsTable, "the engine health poll must not run the engine migrations")
 
-	restart := newServerApp()
+	rec = serveLoopbackRequest(handler, "/v1/engine/definitions", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.True(t, engineSchemaExists(t, pool), "the first other /v1/engine request must create the engine schema")
+
+	var projectID uuid.UUID
+	require.NoError(t, pool.QueryRow(ctx, "SELECT id FROM projects WHERE name = 'default'").Scan(&projectID))
+	_, err = pool.Exec(ctx, `
+		WITH instance AS (
+			INSERT INTO engine.instances (id, project_id, instance_key, definition_name)
+			VALUES (gen_random_uuid(), $1, 'health-after-schema', 'health-test')
+			RETURNING id
+		), run AS (
+			SELECT gen_random_uuid() AS id
+		)
+		INSERT INTO engine.runs (
+			id, project_id, instance_id, run_number, definition_version, status, ready_at, root_run_id, child_depth
+		)
+		SELECT run.id, $1, instance.id, 1, 'v1', 'queued', NOW() - INTERVAL '1 minute', run.id, 0
+		FROM instance, run
+	`, projectID)
+	require.NoError(t, err)
+	rec = serveLoopbackRequest(handler, "/v1/engine/health", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, engineHealthCounts{RunsReady: 1}, decodeEngineHealthCounts(t, rec),
+		"once the schema exists the health poll must report the engine data")
+
+	var restartHandler http.Handler
+	restart := newServerApp(fx.Populate(&restartHandler))
 	require.NoError(t, restart.Err(), "a restart on a current database must start")
 	require.NoError(t, restart.Start(ctx))
+	rec = serveLoopbackRequest(restartHandler, "/v1/engine/health", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, engineHealthCounts{RunsReady: 1}, decodeEngineHealthCounts(t, rec),
+		"a server must report the engine data of a schema that an earlier process created")
 	require.NoError(t, restart.Stop(ctx))
 	require.NoError(t, pool.QueryRow(ctx, "SELECT COUNT(*) FROM projects WHERE name = 'default'").Scan(&defaultProjects))
 	assert.Equal(t, 1, defaultProjects, "a restart must keep the one default project")
@@ -965,6 +1005,26 @@ func requirePlatformSchemaCurrent(t *testing.T, databaseURL string) {
 	require.NoError(t, err)
 	require.False(t, dirty, "platform migration version is dirty")
 	require.ErrorIs(t, migrator.Up(), migrate.ErrNoChange, "platform migrations are pending")
+}
+
+// engineHealthCounts is the part of an engine health response that the serve
+// tests check.
+type engineHealthCounts struct {
+	RunsReady int64
+	Workers   int
+}
+
+func decodeEngineHealthCounts(t *testing.T, rec *httptest.ResponseRecorder) engineHealthCounts {
+	t.Helper()
+	var body struct {
+		Queues struct {
+			RunsReady int64 `json:"runs_ready"`
+		} `json:"queues"`
+		Workers []json.RawMessage `json:"workers"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.NotNil(t, body.Workers, "workers must be a list")
+	return engineHealthCounts{RunsReady: body.Queues.RunsReady, Workers: len(body.Workers)}
 }
 
 func engineSchemaExists(t *testing.T, pool *pgxpool.Pool) bool {

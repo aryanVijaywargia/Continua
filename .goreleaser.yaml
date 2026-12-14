@@ -1,0 +1,43 @@
+# GoReleaser config for the `continua` release archives (#463).
+# A v* tag runs .github/workflows/release.yml, which publishes them as a GitHub release.
+# Test it locally with `make release-snapshot`: it builds every archive and the checksum
+# file into dist/ and publishes nothing.
+version: 2
+
+project_name: continua
+
+before:
+  hooks:
+    # The binary embeds internal/web/static, so build the web UI first.
+    - make build-web
+
+builds:
+  - id: continua
+    main: ./cmd/continua
+    binary: continua
+    env:
+      # Pure Go: the SQLite driver is modernc.org/sqlite, so no C toolchain is needed.
+      - CGO_ENABLED=0
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .Commit }} -X main.date={{ .CommitDate }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: continua
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+snapshot:
+  # The nearest tag can be one that is not a release, such as pre-local-first, so a
+  # snapshot does not take its version from the tag.
+  version_template: "0.0.0-SNAPSHOT-{{ .ShortCommit }}"
+
+release:
+  # A tag such as v0.2.0-rc.1 makes a pre-release.
+  prerelease: auto

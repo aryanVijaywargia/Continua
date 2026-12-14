@@ -41,26 +41,8 @@ A reverse proxy that forwards to a loopback bind such as `127.0.0.1:8080` expose
 route without a credential. Add auth at the proxy, or bind a non-loopback address with
 `CONTINUA_AUTH_TOKEN`.
 
-The Docker image (`deploy/docker/Dockerfile`) sets `HOST=0.0.0.0`, so a container needs
-`CONTINUA_AUTH_TOKEN`: without it the server refuses to start. Build the image from a
-clone of the repository and pass the token when you run it:
-
-```bash
-docker build -f deploy/docker/Dockerfile -t continua .
-docker run -p 8080:8080 \
-  -v continua-data:/data \
-  -e CONTINUA_AUTH_TOKEN="<token>" \
-  continua
-```
-
-The image sets `CONTINUA_HOME=/data`, so the data is in `/data/continua.db`: mount a volume
-there to keep it. To store the data in Postgres instead, add
-`-e DATABASE_URL="postgres://continua:continua@host.docker.internal:5432/continua?sslmode=disable"`.
-
-As above, the UI does not send the token, so with this image only the API is usable.
-
-`continua migrate` and `continua demo` serve no requests, so they need no token, for
-example `docker run -v continua-data:/data continua demo`.
+The Docker image binds every interface, so a container needs `CONTINUA_AUTH_TOKEN`. See
+[Docker](#docker).
 
 ### Host and Origin checks
 
@@ -120,6 +102,50 @@ optionally gzipped, 5MB max. Metrics and logs are not supported: `POST /v1/metri
 `POST /v1/logs` always return `501` with a `google.rpc.Status` in the request's encoding,
 JSON or protobuf.
 
+## Docker
+
+The image (`deploy/docker/Dockerfile`) is `FROM scratch`: it holds the static `continua`
+binary and nothing else. Build it from a clone of the repository. `make docker` builds the
+web UI, a Linux binary for your machine's CPU, and the image `continua`:
+
+```bash
+pnpm install --frozen-lockfile
+make docker
+```
+
+Run it with a named volume and a token:
+
+```bash
+export CONTINUA_AUTH_TOKEN="$(openssl rand -hex 32)"   # clients send this value
+docker volume create continua-data
+docker run -d --name continua -p 8080:8080 \
+  -v continua-data:/data \
+  -e CONTINUA_AUTH_TOKEN \
+  continua
+```
+
+- The image sets `HOST=0.0.0.0`, so `-p` reaches the server. On that bind the server
+  refuses to start without `CONTINUA_AUTH_TOKEN`. `-e CONTINUA_AUTH_TOKEN` passes the value
+  from your shell. API clients send `Authorization: Bearer <token>`, and the console asks
+  for the token on its first `401`. See [Auth](#auth).
+- The image sets `CONTINUA_HOME=/data`, so the data is in `/data/continua.db`. The named
+  volume keeps it when the container restarts, and when you remove the container and run
+  a new one with the same `-v continua-data:/data`.
+- Use a named volume, not a bind mount of a macOS directory such as `-v ~/continua:/data`.
+  Docker Desktop shares a macOS directory through a file-sharing layer. That layer is slow
+  for SQLite, and it does not reliably give SQLite the file locks and shared memory that it
+  needs.
+- The server runs as user `65532`, not as root. A new named volume takes that owner from
+  the image.
+- The image has no shell, no `/tmp` and no CA certificates. The server needs none of them
+  with SQLite. To store the data in Postgres instead, add
+  `-e DATABASE_URL="postgres://continua:continua@host.docker.internal:5432/continua?sslmode=disable"`.
+  With `sslmode=verify-ca` or `verify-full`, mount the CA certificate file and name it with
+  `sslrootcert` in `DATABASE_URL`.
+
+`continua migrate` and `continua demo` serve no requests, so they need no token, for
+example `docker run --rm -v continua-data:/data continua demo`.
+
 ## Migrations
 
 `continua` (or `continua serve`) applies the pending platform migrations before it
@@ -129,6 +155,7 @@ lock, or the SQLite write gate), so each migration runs once. A restart on a cur
 
 The engine schema is Postgres only, and it is not created at start. With `DATABASE_URL`
 the server creates it on the first `/v1/engine/*` request, or at start when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
+`GET /v1/engine/health`, which the web UI polls on every page load, does not create it: without the schema it reports an empty snapshot.
 `continua-engine migrate up` still applies it, for a worker that starts before the server
 gets an engine request.
 
