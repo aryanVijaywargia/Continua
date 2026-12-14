@@ -69,6 +69,10 @@ test.describe('trace inspector with no step selected', () => {
 
     await expect(showRequest).toHaveAttribute('aria-expanded', 'false');
     await expect(showResult).toHaveAttribute('aria-expanded', 'false');
+    // Each cut value ends in a fade and a closing line.
+    const edges = inspector.getByTestId('clamp-edge');
+    await expect(edges).toHaveCount(2);
+    await expect(edges.first()).toHaveCSS('pointer-events', 'none');
     // Result and Details stay on screen under the clamped values.
     await expect(resultHeading).toBeInViewport();
     await expect(details).toBeInViewport();
@@ -79,6 +83,7 @@ test.describe('trace inspector with no step selected', () => {
     await expect(showLess).toHaveAttribute('aria-expanded', 'true');
     // The whole value pushes Result far down.
     await expect(resultHeading).not.toBeInViewport();
+    await expect(edges).toHaveCount(1);
 
     await showLess.click();
     await expect(showRequest).toHaveAttribute('aria-expanded', 'false');

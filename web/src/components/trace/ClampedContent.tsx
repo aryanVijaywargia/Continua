@@ -18,6 +18,11 @@ export function ClampedContent({ children, label }: { children: ReactNode; label
     if (expanded || !region || !content) {
       return;
     }
+    if (typeof ResizeObserver === 'undefined') {
+      // The height cannot be followed, so keep the button: no value is cut off without it.
+      setOverflowing(true);
+      return;
+    }
     const measure = () => setOverflowing(region.scrollHeight > region.clientHeight + 1);
     measure();
     // The content height changes with the panel width and with new data.
@@ -31,9 +36,18 @@ export function ClampedContent({ children, label }: { children: ReactNode; label
       <div
         id={regionId}
         ref={regionRef}
-        className={expanded ? undefined : 'max-h-40 overflow-hidden'}
+        className={expanded ? undefined : 'relative max-h-40 overflow-hidden'}
       >
         <div ref={contentRef}>{children}</div>
+        {!expanded && overflowing ? (
+          // Fades the last lines into the panel and closes the cut box with a line.
+          // It is inset by 1px so that the side borders of the box meet that line.
+          <div
+            aria-hidden="true"
+            data-testid="clamp-edge"
+            className="pointer-events-none absolute inset-x-px bottom-0 h-8 border-b border-line bg-gradient-to-t from-panel"
+          />
+        ) : null}
       </div>
       {expanded || overflowing ? (
         <button

@@ -448,6 +448,9 @@ describe('TraceDetailPage', () => {
       expect(showRequest).toHaveAttribute('aria-expanded', 'false');
       expect(showResult).toHaveAttribute('aria-expanded', 'false');
       expect(clampedRegion(showRequest)).toHaveClass('max-h-40', 'overflow-hidden');
+      const requestEdge = within(clampedRegion(showRequest)).getByTestId('clamp-edge');
+      expect(requestEdge).toHaveAttribute('aria-hidden', 'true');
+      expect(requestEdge).toHaveClass('pointer-events-none');
       expect(clampedRegion(showRequest)).toHaveTextContent('blob');
       expect(clampedRegion(showResult)).toHaveTextContent('rows[0].name');
       expect(within(inspector).getByText('Trace ID')).toBeInTheDocument();
@@ -456,6 +459,7 @@ describe('TraceDetailPage', () => {
       expect(showRequest).toHaveAttribute('aria-expanded', 'true');
       expect(showRequest).toHaveAccessibleName('Show less of the trace request');
       expect(clampedRegion(showRequest)).not.toHaveClass('max-h-40');
+      expect(within(clampedRegion(showRequest)).queryByTestId('clamp-edge')).not.toBeInTheDocument();
       expect(clampedRegion(showResult)).toHaveClass('max-h-40');
 
       showRequest.focus();
@@ -463,6 +467,7 @@ describe('TraceDetailPage', () => {
       expect(showRequest).toHaveAttribute('aria-expanded', 'false');
       expect(showRequest).toHaveAccessibleName('Show all of the trace request');
       expect(clampedRegion(showRequest)).toHaveClass('max-h-40');
+      expect(within(clampedRegion(showRequest)).getByTestId('clamp-edge')).toBeInTheDocument();
     });
 
     it('shows a short request and result with no clamp control', async () => {
@@ -474,6 +479,7 @@ describe('TraceDetailPage', () => {
       expect(await within(inspector).findByText('hello')).toBeInTheDocument();
       expect(within(inspector).getByText('world')).toBeInTheDocument();
       expect(within(inspector).queryByRole('button', { name: /^Show (all|less)/ })).not.toBeInTheDocument();
+      expect(within(inspector).queryByTestId('clamp-edge')).not.toBeInTheDocument();
     });
 
     it('clamps a long input of a selected step', async () => {
