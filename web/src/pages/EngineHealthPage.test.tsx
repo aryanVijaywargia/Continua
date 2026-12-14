@@ -286,6 +286,21 @@ describe('EngineHealthPage', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('shows the next-release notice on a server without the engine (SQLite mode)', async () => {
+    mockedFetchEngineHealth.mockRejectedValue(
+      new ApiError(501, 'engine_unavailable', 'The engine is available in the next release.')
+    );
+
+    renderEngineHealthPage();
+
+    expect(
+      await screen.findByRole('heading', { name: 'The engine is available in the next release' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('Projector lag')).not.toBeInTheDocument();
+    expect(mockedFetchEngineHealth).toHaveBeenCalledTimes(1);
+  });
+
   it('names a network failure without claiming the server answered', async () => {
     mockedFetchEngineHealth.mockRejectedValue(new TypeError('Failed to fetch'));
 

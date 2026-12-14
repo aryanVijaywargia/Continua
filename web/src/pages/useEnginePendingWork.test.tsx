@@ -135,6 +135,7 @@ describe('useEnginePendingWork', () => {
   it.each([
     [404, 'not_found', 'the run is not found'],
     [403, 'origin_not_allowed', 'the server refuses this console'],
+    [501, 'engine_unavailable', 'the server has no engine (SQLite mode)'],
   ])('stops polling after a %i (%s)', async (status, code) => {
     fetchMock.mockImplementation(() =>
       Promise.resolve(

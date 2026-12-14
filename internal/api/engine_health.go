@@ -13,11 +13,6 @@ func (s *Server) GetEngineHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.engineControl == nil {
-		http.NotFound(w, r)
-		return
-	}
-
 	snapshot, err := s.engineControl.platform.GetEngineHealth(r.Context(), scope)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to get engine health")

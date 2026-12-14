@@ -52,7 +52,7 @@ linters:
             - pkg: modernc.org/sqlite
               desc: use the store.Store interface and the domain types of internal/store
             - pkg: github.com/continua-ai/continua/internal/store/sqlite
-              desc: use the store.Store interface; only cmd/continua will wire the SQLite store (#453)
+              desc: use the store.Store interface; only cmd/continua wires the SQLite store (#453)
     gocritic:
       enabled-tags:
         - diagnostic

@@ -13,16 +13,30 @@ export interface EngineStatus {
 }
 
 /**
+ * Reports whether the server has no engine: it stores its data in SQLite (no
+ * DATABASE_URL), and every /v1/engine request answers 501 engine_unavailable.
+ * The engine needs Postgres until the next release.
+ */
+export function isEngineUnavailable(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'engine_unavailable';
+}
+
+/**
  * The engine health query, shared by the shell pill and the Engine health
- * page so both read one cache entry per project. It stops polling on a 403:
- * a server that refuses this console's Host or Origin refuses every poll.
+ * page so both read one cache entry per project. It stops polling on a 403,
+ * since a server that refuses this console's Host or Origin refuses every
+ * poll, and on a server without the engine.
  */
 export function engineHealthQueryOptions(projectId: string | undefined, pollMs: number) {
   return queryOptions({
     queryKey: ['engine-health', projectId ?? null],
     queryFn: fetchEngineHealth,
-    refetchInterval: (query) =>
-      query.state.error instanceof ApiError && query.state.error.status === 403 ? false : pollMs,
+    refetchInterval: (query) => {
+      const error = query.state.error;
+      const final =
+        (error instanceof ApiError && error.status === 403) || isEngineUnavailable(error);
+      return final ? false : pollMs;
+    },
   });
 }
 
@@ -31,6 +45,9 @@ export function describeEngineStatus(
   health: EngineHealthResponse | undefined,
   error: unknown
 ): EngineStatus {
+  if (isEngineUnavailable(error)) {
+    return { tone: 'off', label: 'Engine in next release', short: 'Next release' };
+  }
   if (error) {
     return { tone: 'err', label: 'Engine unreachable', short: 'Unreachable' };
   }

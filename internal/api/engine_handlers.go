@@ -20,10 +20,6 @@ func (s *Server) GetEngineInstance(w http.ResponseWriter, r *http.Request, insta
 	if !ok {
 		return
 	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
-		return
-	}
 
 	result, err := s.engineControl.GetInstance(r.Context(), scope, instanceKey)
 	if err != nil {
@@ -36,10 +32,6 @@ func (s *Server) GetEngineInstance(w http.ResponseWriter, r *http.Request, insta
 
 func (s *Server) ListEngineDefinitions(w http.ResponseWriter, r *http.Request) {
 	if _, ok := scopeFromRequest(w, r); !ok {
-		return
-	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
 		return
 	}
 
@@ -55,10 +47,6 @@ func (s *Server) ListEngineDefinitions(w http.ResponseWriter, r *http.Request) {
 func (s *Server) StartEngineRun(w http.ResponseWriter, r *http.Request) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
-		return
-	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
 		return
 	}
 
@@ -91,10 +79,6 @@ func (s *Server) GetEngineRun(w http.ResponseWriter, r *http.Request, runID open
 	if !ok {
 		return
 	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
-		return
-	}
 
 	result, err := s.engineControl.GetRun(r.Context(), scope, runID)
 	if err != nil {
@@ -108,10 +92,6 @@ func (s *Server) GetEngineRun(w http.ResponseWriter, r *http.Request, runID open
 func (s *Server) CancelEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
-		return
-	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
 		return
 	}
 
@@ -129,10 +109,6 @@ func (s *Server) TerminateEngineRun(w http.ResponseWriter, r *http.Request, runI
 	if !ok {
 		return
 	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
-		return
-	}
 
 	result, err := s.engineControl.TerminateRun(r.Context(), projectID, runID)
 	if err != nil {
@@ -146,10 +122,6 @@ func (s *Server) TerminateEngineRun(w http.ResponseWriter, r *http.Request, runI
 func (s *Server) SuspendEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
-		return
-	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
 		return
 	}
 
@@ -167,10 +139,6 @@ func (s *Server) ResumeEngineRun(w http.ResponseWriter, r *http.Request, runID o
 	if !ok {
 		return
 	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
-		return
-	}
 
 	result, err := s.engineControl.ResumeRun(r.Context(), projectID, runID)
 	if err != nil {
@@ -184,10 +152,6 @@ func (s *Server) ResumeEngineRun(w http.ResponseWriter, r *http.Request, runID o
 func (s *Server) GetEngineRunHistory(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID, params GetEngineRunHistoryParams) {
 	scope, ok := scopeFromRequest(w, r)
 	if !ok {
-		return
-	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
 		return
 	}
 
@@ -214,10 +178,6 @@ func (s *Server) GetEngineRunResult(w http.ResponseWriter, r *http.Request, runI
 	if !ok {
 		return
 	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
-		return
-	}
 
 	result, err := s.engineControl.GetRunResult(r.Context(), scope, runID)
 	if err != nil {
@@ -231,10 +191,6 @@ func (s *Server) GetEngineRunResult(w http.ResponseWriter, r *http.Request, runI
 func (s *Server) PurgeEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
-		return
-	}
-	if s.engineSharedControl == nil {
-		http.NotFound(w, r)
 		return
 	}
 
@@ -257,10 +213,6 @@ func (s *Server) RepairEngineRun(w http.ResponseWriter, r *http.Request, runID o
 	if !ok {
 		return
 	}
-	if s.engineSharedControl == nil {
-		http.NotFound(w, r)
-		return
-	}
 
 	result, err := s.engineSharedControl.RepairRun(r.Context(), projectID, runID)
 	if err != nil {
@@ -274,10 +226,6 @@ func (s *Server) RepairEngineRun(w http.ResponseWriter, r *http.Request, runID o
 func (s *Server) BackfillEngineProjections(w http.ResponseWriter, r *http.Request) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
-		return
-	}
-	if s.engineSharedControl == nil {
-		http.NotFound(w, r)
 		return
 	}
 
@@ -306,10 +254,6 @@ func (s *Server) GetEngineRunPendingWork(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
-		return
-	}
 
 	result, err := s.engineControl.GetRunPendingWork(r.Context(), scope, runID)
 	if err != nil {
@@ -323,10 +267,6 @@ func (s *Server) GetEngineRunPendingWork(w http.ResponseWriter, r *http.Request,
 func (s *Server) SignalEngineRun(w http.ResponseWriter, r *http.Request, runID openapi_types.UUID) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
-		return
-	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
 		return
 	}
 

@@ -191,6 +191,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/definitions:
     get:
@@ -210,6 +212,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/runs:
     post:
@@ -247,6 +251,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/activities/claim:
     post:
@@ -278,6 +284,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/activities/{id}/heartbeat:
     post:
@@ -328,6 +336,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/activities/{id}/complete:
     post:
@@ -374,6 +384,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/activities/{id}/fail:
     post:
@@ -420,6 +432,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/instances/{instance_key}:
     get:
@@ -451,6 +465,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/runs/{run_id}:
     get:
@@ -483,6 +499,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/runs/{run_id}/result:
     get:
@@ -527,6 +545,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/runs/{run_id}/pending-work:
     get:
@@ -559,6 +579,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/runs/{run_id}/history:
     get:
@@ -606,6 +628,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/runs/{run_id}/purge:
     post:
@@ -656,6 +680,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/runs/{run_id}/repair:
     post:
@@ -698,6 +724,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/projections/backfill:
     post:
@@ -736,6 +764,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/runs/{run_id}/signal:
     post:
@@ -786,6 +816,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/runs/{run_id}/suspend:
     post:
@@ -830,6 +862,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/runs/{run_id}/resume:
     post:
@@ -874,6 +908,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/runs/{run_id}/cancel:
     post:
@@ -922,6 +958,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /v1/engine/runs/{run_id}/terminate:
     post:
@@ -960,6 +998,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/EngineUnavailable'
 
   /api/projects:
     get:
@@ -1574,6 +1614,17 @@ paths:
                 $ref: '#/components/schemas/ComparisonTooLargeError'
 
 components:
+  responses:
+    EngineUnavailable:
+      description: |
+        The engine is not available on this server: it stores its data in SQLite (no
+        `DATABASE_URL`), and the engine needs Postgres until the next release. Every
+        `/v1/engine` request gets this answer, with code `engine_unavailable`. Start the
+        server with `DATABASE_URL` set to a Postgres database to use the engine.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
   parameters:
     SelectedProjectId:
       name: project_id

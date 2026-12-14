@@ -29,7 +29,7 @@ GOLANGCI_LINT_CACHE ?= $(CURDIR)/.cache/golangci-lint
 LINT_ENV := GOCACHE=$(GO_BUILD_CACHE) GOLANGCI_LINT_CACHE=$(GOLANGCI_LINT_CACHE)
 
 .PHONY: all setup generate build build-engine test test-go test-go-postgres test-js lint lint-go lint-js \
-        dev-server dev-web clean help migrate migrate-down e2e \
+        dev-server dev-web clean help migrate migrate-down e2e e2e-sqlite \
         docs docs-dev docs-check measure
 
 # Default target
@@ -122,6 +122,7 @@ TEST_DATABASE_URL ?= postgres://continua:continua@localhost:5432/continua_test?s
 test-go-postgres: ## Run the Go tests on Postgres at TEST_DATABASE_URL, the tests that need it included
 	@echo "==> Running Go tests on Postgres..."
 	CONTINUA_TEST_STORE=postgres TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v -race ./...
+	cd engine && TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v -race ./...
 
 test-js: ## Run JavaScript/TypeScript tests
 	@echo "==> Running JS tests..."
@@ -137,7 +138,11 @@ e2e: ## Run E2E tests (requires running server and database)
 	@echo "==> Running E2E tests..."
 	cd sdks/python && uv run python examples/e2e_demo.py
 
-measure: ## Measure startup, idle cost and a 5,000-span ingest (needs Postgres, see scripts/measure)
+e2e-sqlite: ## Build continua, start it with no DATABASE_URL in a temp CONTINUA_HOME, and send a trace with the Python SDK
+	go build -o bin/continua ./cmd/continua
+	cd sdks/python && CONTINUA_BIN="$(CURDIR)/bin/continua" uv run pytest tests/test_local_server_e2e.py -v
+
+measure: ## Measure startup, idle cost and a 5,000-span ingest (SQLite; MEASURE_STORE=postgres for Postgres, see scripts/measure)
 	go run ./scripts/measure
 
 # ============================================================================
@@ -185,7 +190,7 @@ migrate: ## Apply platform migrations (serve also applies them at start)
 	@echo "==> Running migrations..."
 	go run ./cmd/continua migrate up
 
-migrate-down: ## Rollback last migration
+migrate-down: ## Rollback last migration (Postgres, DATABASE_URL)
 	@echo "==> Rolling back migration..."
 	go run ./cmd/continua migrate down 1
 

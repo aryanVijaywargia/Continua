@@ -73,7 +73,7 @@ traces = httpx.get(f"{endpoint}/api/traces", headers=headers).json()
 ```
 
 This package is the client library only. It sends data to a Continua server; it
-does not install or run the Go server, Postgres, or debugger UI.
+does not install or run the Go server or the debugger UI.
 
 ## Ingest
 

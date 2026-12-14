@@ -141,7 +141,8 @@ func TestListEngineDefinitions_ReportsLiveness(t *testing.T) {
 
 	disabledHandler.ServeHTTP(disabledRec, disabledReq)
 
-	require.Equal(t, http.StatusNotFound, disabledRec.Code)
+	require.Equal(t, http.StatusNotImplemented, disabledRec.Code)
+	assert.Equal(t, errEngineUnavailable, decodeJSONBody[Error](t, disabledRec).Code)
 }
 
 func deleteDefinitionCatalogEntry(

@@ -44,17 +44,32 @@ func (e *engineSchema) ensure(ctx context.Context) error {
 	return nil
 }
 
-// engineSchemaMiddleware runs after auth, so a rejected request never
-// creates the engine schema.
-func engineSchemaMiddleware(schema *engineSchema) func(http.Handler) http.Handler {
+// errEngineUnavailable is the code of the 501 that every /v1/engine request gets
+// from a server without the engine control plane: one that stores its data in
+// SQLite (no DATABASE_URL). The engine needs Postgres until it moves to SQLite
+// (#462).
+const errEngineUnavailable = "engine_unavailable"
+
+// engineMiddleware guards the /v1/engine routes. Without the engine control
+// plane it answers each with 501 engine_unavailable; with it, the first request
+// applies the engine migrations. It runs after the token check, so a request
+// without the token never creates the engine schema, and before the project
+// resolver, so a request that cannot run creates no project.
+func engineMiddleware(server *Server) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !strings.HasPrefix(r.URL.Path, "/v1/engine") {
 				next.ServeHTTP(w, r)
 				return
 			}
+			if server.engineControl == nil {
+				writeError(w, http.StatusNotImplemented, errEngineUnavailable,
+					"The engine is available in the next release. To use it now, start the server "+
+						"with DATABASE_URL set to a Postgres database.")
+				return
+			}
 
-			if err := schema.ensure(r.Context()); err != nil {
+			if err := server.engineSchema.ensure(r.Context()); err != nil {
 				slog.Error("engine schema migration failed", "err", err)
 				writeError(w, http.StatusInternalServerError, "internal_error", "Failed to create the engine schema")
 				return

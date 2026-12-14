@@ -63,10 +63,6 @@ func (s *Server) ClaimRemoteActivityTasks(
 	if !ok {
 		return
 	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
-		return
-	}
 
 	var req EngineRemoteActivityClaimRequest
 	if !decodeJSONRequest(w, r, &req) {
@@ -105,10 +101,6 @@ func (s *Server) HeartbeatRemoteActivityTask(
 	if !ok {
 		return
 	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
-		return
-	}
 
 	var req EngineRemoteActivityHeartbeatRequest
 	if !decodeJSONRequest(w, r, &req) {
@@ -138,10 +130,6 @@ func (s *Server) CompleteRemoteActivityTask(
 ) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
-		return
-	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
 		return
 	}
 
@@ -174,10 +162,6 @@ func (s *Server) FailRemoteActivityTask(
 ) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
-		return
-	}
-	if s.engineControl == nil {
-		http.NotFound(w, r)
 		return
 	}
 

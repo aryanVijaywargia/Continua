@@ -73,13 +73,22 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 			))`, sql.Named("query", query), sql.Named("pattern", containsPattern(query)))
 	}
 
+	// A session's traces are few, so with a session the session index drives the read.
+	// The unary + keeps the status off the status index: with the statistics that Open
+	// samples (analysis_limit), the traces without a session look like one session, the
+	// two indexes rate alike, and the status index read every trace of the status: 62 ms
+	// for a session's running traces among 100,000 traces, 0.3 ms with the + (#453).
+	status := "t.status"
+	if filter.SessionID != nil {
+		status = "+t.status"
+	}
 	switch strings.ToLower(filter.Status) {
 	case "running":
-		add("t.status = 'running'")
+		add(status + " = 'running'")
 	case "completed":
-		add("t.status IN ('completed', 'ok')")
+		add(status + " IN ('completed', 'ok')")
 	case "failed", "error":
-		add("t.status IN ('failed', 'error', 'cancelled')")
+		add(status + " IN ('failed', 'error', 'cancelled')")
 	}
 	if filter.StartTimeFrom != nil {
 		add(traceSortTime+" >= @start_from", sql.Named("start_from", filter.StartTimeFrom.UnixMicro()))

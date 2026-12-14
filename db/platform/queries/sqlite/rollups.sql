@@ -43,3 +43,11 @@ SET (total_spans, total_tokens_in, total_tokens_out, span_cost_sum, failed_spans
     WHERE spans.trace_id = traces.id
 )
 WHERE traces.id = sqlc.arg(trace_id);
+
+-- name: ListTraceIDsAfter :many
+-- A page of trace ids in id order, after the id given: RepairTraceTotals walks every
+-- trace with it.
+SELECT id FROM traces
+WHERE id > sqlc.arg(after)
+ORDER BY id
+LIMIT sqlc.arg(page_size);

@@ -208,6 +208,7 @@ describe('client', () => {
     expect(shouldRetryQuery(0, new ApiError(400, 'invalid_request', 'Bad id'))).toBe(false);
     expect(shouldRetryQuery(0, new ApiError(401, 'unauthorized', 'A valid bearer token is required'))).toBe(false);
     expect(shouldRetryQuery(0, new ApiError(503, 'error', 'Unavailable'))).toBe(true);
+    expect(shouldRetryQuery(0, new ApiError(501, 'engine_unavailable', 'Next release'))).toBe(false);
     expect(shouldRetryQuery(0, new TypeError('Failed to fetch'))).toBe(true);
     expect(shouldRetryQuery(3, new TypeError('Failed to fetch'))).toBe(false);
   });

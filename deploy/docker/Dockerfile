@@ -40,6 +40,11 @@ RUN apk add --no-cache ca-certificates tzdata
 # CONTINUA_AUTH_TOKEN: pass it with `docker run -e CONTINUA_AUTH_TOKEN=<token>`.
 ENV HOST=0.0.0.0
 
+# Without DATABASE_URL the server stores its data in /data/continua.db. Mount a
+# volume there to keep it: `docker run -v continua-data:/data ...`.
+ENV CONTINUA_HOME=/data
+VOLUME /data
+
 COPY --from=go-builder /continua /usr/local/bin/continua
 
 EXPOSE 8080

@@ -37,8 +37,8 @@ func NewRouter(server *Server, resolver middleware.ProjectResolver) http.Handler
 
 	// All OpenAPI routes run for one project
 	r.Group(func(r chi.Router) {
+		r.Use(engineMiddleware(server))
 		r.Use(middleware.ResolveProject(resolver))
-		r.Use(engineSchemaMiddleware(server.engineSchema))
 
 		// Mount OpenAPI handlers
 		HandlerWithOptions(server, ChiServerOptions{

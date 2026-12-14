@@ -118,6 +118,7 @@ func newEngineControlAPI(t *testing.T, pool *pgxpool.Pool) http.Handler {
 		fx.Supply(platform, fx.Annotate(platform, fx.As(new(platformstore.Store))), (*ingest.Service)(nil),
 			enginecontrol.NewService(platform), &config.Config{}),
 		api.Module,
+		api.EngineModule,
 		fx.Populate(&handler),
 	)
 	if err := app.Err(); err != nil {

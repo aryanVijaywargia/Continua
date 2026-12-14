@@ -385,6 +385,31 @@ func TestBaselineListsTracesInIndexOrder(t *testing.T) {
 	}
 }
 
+// TestBaselineCountsASessionsStatusFromTheSessionIndex checks the plan of a status and
+// session filter in search.go with the statistics that Open samples (analysis_limit) at
+// 100,000 traces, half of them without a session. The sample of the session index then
+// sees one session, and the session and status indexes rate alike. Without the unary +
+// on the status, the count read idx_traces_status: every running trace (#453).
+func TestBaselineCountsASessionsStatusFromTheSessionIndex(t *testing.T) {
+	t.Parallel()
+	db := newBaseline(t)
+	_, err := db.Exec(`ANALYZE;
+		DELETE FROM sqlite_stat1;
+		INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES
+			('traces', 'idx_traces_project_session', '100000 1001 1001 1 1'),
+			('traces', 'idx_traces_project_time', '100000 1001 1 1'),
+			('traces', 'idx_traces_status', '100000 1001 1001 1 1');
+		ANALYZE sqlite_schema`)
+	require.NoError(t, err)
+
+	var id, parent, notUsed int
+	var plan string
+	require.NoError(t, db.QueryRow("EXPLAIN QUERY PLAN SELECT COUNT(*) FROM traces t "+
+		"WHERE t.project_id = ?1 AND +t.status = 'running' AND t.session_id = ?2", "p", "s").
+		Scan(&id, &parent, &notUsed, &plan))
+	assert.Equal(t, "SEARCH t USING INDEX idx_traces_project_session (project_id=? AND session_id=?)", plan)
+}
+
 // TestBaselineBumpsTraceVersionOnSpanWrite covers the triggers that replace the
 // Postgres version trigger. An upsert that updates fires only the UPDATE trigger.
 func TestBaselineBumpsTraceVersionOnSpanWrite(t *testing.T) {

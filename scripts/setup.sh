@@ -59,6 +59,6 @@ make setup
 echo ""
 echo "✅ Setup complete!"
 echo ""
-echo "Next steps (with DATABASE_URL set to a Postgres 16 database):"
+echo "Next steps (data goes to ~/.continua/continua.db; set DATABASE_URL to use Postgres):"
 echo "  make dev-server   - Start Go backend"
 echo "  make dev-web      - Start web UI"

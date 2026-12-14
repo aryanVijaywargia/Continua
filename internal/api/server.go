@@ -1,6 +1,8 @@
 package api
 
 import (
+	"go.uber.org/fx"
+
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
@@ -42,21 +44,28 @@ func NewServer(s store.Store, ingestService *ingest.Service) *Server {
 	}
 }
 
-func newConfiguredServer(
-	s store.Store,
-	ingestService *ingest.Service,
-	engineControl *engineControlService,
-	shared *enginecontrol.Service,
-	cfg *config.Config,
-) *Server {
-	server := NewServer(s, ingestService)
-	server.engineControl = engineControl
-	server.engineSharedControl = shared
-	server.engineSchema = newEngineSchema(engineControl.migrateSchema)
-	if cfg != nil {
-		server.engineControl.completionGrace = cfg.Engine.LeaseCompletionGrace
-		server.allowedHosts = append([]string{cfg.Server.Host}, cfg.Server.AllowedHosts...)
-		server.authToken = cfg.Server.AuthToken
+// serverParams are what the server that cmd/continua wires takes. The engine
+// control plane comes only with Postgres (DATABASE_URL); without it every
+// /v1/engine request answers 501 engine_unavailable.
+type serverParams struct {
+	fx.In
+
+	Store         store.Store
+	Ingest        *ingest.Service
+	Config        *config.Config
+	EngineControl *engineControlService  `optional:"true"`
+	EngineShared  *enginecontrol.Service `optional:"true"`
+}
+
+func newConfiguredServer(p serverParams) *Server {
+	server := NewServer(p.Store, p.Ingest)
+	server.allowedHosts = append([]string{p.Config.Server.Host}, p.Config.Server.AllowedHosts...)
+	server.authToken = p.Config.Server.AuthToken
+	if p.EngineControl != nil {
+		p.EngineControl.completionGrace = p.Config.Engine.LeaseCompletionGrace
+		server.engineControl = p.EngineControl
+		server.engineSharedControl = p.EngineShared
+		server.engineSchema = newEngineSchema(p.EngineControl.migrateSchema)
 	}
 	return server
 }

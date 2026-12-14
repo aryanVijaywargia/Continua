@@ -103,9 +103,6 @@ type Service struct {
 }
 
 func NewService(platformStore *pg.Store) *Service {
-	if platformStore == nil {
-		return nil
-	}
 	return &Service{platform: platformStore}
 }
 

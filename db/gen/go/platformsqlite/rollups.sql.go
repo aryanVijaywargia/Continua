@@ -11,6 +11,43 @@ import (
 	"github.com/google/uuid"
 )
 
+const listTraceIDsAfter = `-- name: ListTraceIDsAfter :many
+SELECT id FROM traces
+WHERE id > ?1
+ORDER BY id
+LIMIT ?2
+`
+
+type ListTraceIDsAfterParams struct {
+	After    uuid.UUID
+	PageSize int64
+}
+
+// A page of trace ids in id order, after the id given: RepairTraceTotals walks every
+// trace with it.
+func (q *Queries) ListTraceIDsAfter(ctx context.Context, arg ListTraceIDsAfterParams) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, listTraceIDsAfter, arg.After, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recomputeTraceSpanTotals = `-- name: RecomputeTraceSpanTotals :exec
 UPDATE traces
 SET (total_spans, total_tokens_in, total_tokens_out, span_cost_sum, failed_spans) = (

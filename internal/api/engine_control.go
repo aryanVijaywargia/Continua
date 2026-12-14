@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"go.uber.org/fx"
 
 	platformdb "github.com/continua-ai/continua/db/gen/go/platform"
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
@@ -171,14 +172,14 @@ func (e *engineAPIError) Error() string {
 	return e.Code + ": " + e.Message
 }
 
+// EngineModule provides the engine control plane of the API. cmd/continua wires it
+// only with the Postgres store.
+var EngineModule = fx.Module("api-engine", fx.Provide(newEngineControlService))
+
 // newEngineControlService builds the engine control plane on the Postgres store: it runs
 // the engine's own queries, and its own statements in the store's transactions. The
 // engine stays on Postgres until it moves to its own store in Phase 3 (#475).
 func newEngineControlService(platformStore *pg.Store) *engineControlService {
-	if platformStore == nil {
-		return nil
-	}
-
 	return &engineControlService{
 		platform: platformStore,
 		engine:   enginedb.New(platformStore.Pool()),

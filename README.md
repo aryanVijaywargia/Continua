@@ -28,9 +28,9 @@
 
 ---
 
-Continua is a self-hosted **durable execution engine for AI agents, with built-in observability**. It runs agent workflows durably: they survive restarts and crashes through event-sourced history and replay, with activities, retries, timers, signals, and child workflows; and it captures every run as traces, spans, sessions, and events you inspect in an embedded React debugger. Self-hosted on your own infrastructure: a Go platform server plus the `continua-engine` worker runtime, sharing one Postgres.
+Continua is a self-hosted **durable execution engine for AI agents, with built-in observability**. It runs agent workflows durably: they survive restarts and crashes through event-sourced history and replay, with activities, retries, timers, signals, and child workflows; and it captures every run as traces, spans, sessions, and events you inspect in an embedded React debugger. Self-hosted on your own infrastructure: one Go binary stores its data in SQLite by default, or in Postgres when `DATABASE_URL` is set. The `continua-engine` worker runtime needs Postgres until the next release.
 
-Two pillars, one Postgres. The **observability** path (REST ingest, Postgres storage, read APIs, the failure-first debugger, and the Python SDK) is production-shaped: trace runs, inspect spans and payloads, compare session attempts, and keep enough durable state to understand why an agent failed, stalled, retried, or diverged. The **durable engine** runs Go-defined workflows end-to-end today (preview); see the [roadmap & status](./docs-site/roadmap.mdx) for exactly what's shippable versus preview.
+Two pillars. The **observability** path (REST ingest, SQLite or Postgres storage, read APIs, the failure-first debugger, and the Python SDK) is production-shaped: trace runs, inspect spans and payloads, compare session attempts, and keep enough durable state to understand why an agent failed, stalled, retried, or diverged. The **durable engine** runs Go-defined workflows end-to-end today (preview); see the [roadmap & status](./docs-site/roadmap.mdx) for exactly what's shippable versus preview.
 
 <p align="center">
   <img src="./assets/screenshots/debugger-hero.png" alt="Continua debugger: failure-first trace view with execution waterfall and span detail" />
@@ -38,7 +38,7 @@ Two pillars, one Postgres. The **observability** path (REST ingest, Postgres sto
 
 ## Quickstart
 
-You need Go, Node with pnpm, and a Postgres 16 database. For now Continua stores its data in Postgres, so it needs a `DATABASE_URL`; SQLite storage is planned. The `DATABASE_URL` below assumes a `continua` user with password `continua` and a `continua` database.
+You need Go and Node with pnpm. Continua needs no database server: it stores its data in SQLite at `~/.continua/continua.db`. Set `CONTINUA_HOME` to keep the file in another directory. The durable engine still needs Postgres until the next release: set `DATABASE_URL` to use it.
 
 ```bash
 git clone https://github.com/aryanVijaywargia/Continua.git
@@ -46,12 +46,11 @@ cd Continua
 pnpm install --frozen-lockfile
 make build   # builds the web UI, then bin/continua with the UI embedded
 
-export DATABASE_URL="postgres://continua:continua@localhost:5432/continua?sslmode=disable"
 ./bin/continua demo   # loads sample traces into the "demo" project
 ./bin/continua
 ```
 
-`continua demo` loads three sample agent traces into the `demo` project and prints the link to them. A second run adds nothing. `continua` applies migrations at start and serves the console and the API at:
+`continua demo` loads three sample agent traces into the `demo` project and prints the link to them. A second run adds nothing. `continua` creates `~/.continua/continua.db`, applies migrations at start, and serves the console and the API at:
 
 ```text
 http://127.0.0.1:8080
@@ -98,21 +97,21 @@ It's most useful when you need to answer: what failed first, what changed during
 flowchart LR
   client["Python SDK or custom client"]
   ingest["REST ingest"]
-  postgres[("Postgres")]
+  store[("SQLite (default) or Postgres")]
   readapi["REST read APIs"]
   ui["Embedded React debugger"]
 
-  client --> ingest --> postgres
-  postgres --> readapi --> ui
+  client --> ingest --> store
+  store --> readapi --> ui
 ```
 
-A request hits the ingest API, gets validated, and lands in Postgres in one transaction before the API answers. Each ingest transaction also writes the trace totals. The debugger reads everything back through REST and polls `GET /api/traces/{id}/events` for live trace detail. There is no live WebSocket runtime in the current checkout.
+A request hits the ingest API, gets validated, and lands in the database in one transaction before the API answers. Each ingest transaction also writes the trace totals. The debugger reads everything back through REST and polls `GET /api/traces/{id}/events` for live trace detail. There is no live WebSocket runtime in the current checkout.
 
-Alongside the platform server, the **`continua-engine` worker runtime** executes durable workflows: it claims runs, drives activities / timers / signals, and replays event-sourced history to recover across restarts, then projects run state back into the same Postgres so the debugger's engine-runs console can read it. Workflow execution is preview: Go-defined workflows, driven through the always-on `/v1/engine/*` control plane. See the [engine concept guide](./docs-site/concepts/engine-foundation.mdx).
+Alongside the platform server, the **`continua-engine` worker runtime** executes durable workflows: it claims runs, drives activities / timers / signals, and replays event-sourced history to recover across restarts, then projects run state back into the platform's Postgres so the debugger's engine-runs console can read it. The engine needs the server to run with `DATABASE_URL` until the next release. Workflow execution is preview: Go-defined workflows, driven through the always-on `/v1/engine/*` control plane. See the [engine concept guide](./docs-site/concepts/engine-foundation.mdx).
 
 ![Continua ingest flow](./assets/diagrams/ingest-flow.svg)
 
-Stack: Go 1.25+ (Chi, Fx), PostgreSQL 16+ (sqlc), Vite/React/TypeScript with TanStack Query for the UI, OpenAPI 3 contracts driving generated Go/TS/Python types.
+Stack: Go 1.25+ (Chi, Fx), SQLite (modernc.org/sqlite) or PostgreSQL 16+, through sqlc, Vite/React/TypeScript with TanStack Query for the UI, OpenAPI 3 contracts driving generated Go/TS/Python types.
 
 ![Continua data model](./assets/diagrams/data-model.svg)
 
@@ -159,7 +158,7 @@ The full REST contract lives in [`contracts/openapi/openapi.yaml`](./contracts/o
 
 ## Configuration & development
 
-The platform server is configured via environment variables read by [`internal/config/config.go`](./internal/config/config.go). `DATABASE_URL` is required. See the [installation guide](./docs-site/guides/installation.mdx) for the full list, the native development path (Go / React / SDK), and operational tunables.
+The platform server is configured via environment variables read by [`internal/config/config.go`](./internal/config/config.go). None is required: without `DATABASE_URL` the server stores its data in SQLite at `$CONTINUA_HOME/continua.db` (default `~/.continua`). With `DATABASE_URL` it stores its data in Postgres, which the durable engine needs until the next release. See the [installation guide](./docs-site/guides/installation.mdx) for the full list, the native development path (Go / React / SDK), and operational tunables.
 
 After changing OpenAPI, sqlc queries, or migrations that affect generated types, run `make generate`.
 
@@ -167,7 +166,7 @@ After changing OpenAPI, sqlc queries, or migrations that affect generated types,
 
 Continua is in alpha. The authoritative status breakdown of what's shippable, what's preview, and what's coming next lives at [`docs-site/roadmap.mdx`](./docs-site/roadmap.mdx).
 
-Shippable today: REST ingest, Postgres persistence, trace/session/timeline/compare read APIs, the embedded React debugger (incl. engine runs console), project management, and the Python SDK.
+Shippable today: REST ingest, SQLite or Postgres persistence, trace/session/timeline/compare read APIs, the embedded React debugger (incl. engine runs console), project management, and the Python SDK.
 
 Preview: durable engine workflow execution: the `continua-engine` worker runtime runs Go-defined workflows end-to-end with crash-recovery (event-sourced history + replay, activities, timers, signals, child workflows), but authoring is Go-only and the `/v1/engine/*` REST contract is not frozen. To run your own workflows, build a Go worker that embeds `engine/pkg/runtime` ([guide](./docs-site/guides/run-your-own-workflows.mdx)); `continua-engine serve` runs only the built-in demo definitions.
 
@@ -204,4 +203,4 @@ Continua is released under the [MIT License](./LICENSE).
 
 ---
 
-<sub>Made with Go · Chi · Fx · Postgres · sqlc · React · Vite · TanStack Query · OpenAPI.</sub>
+<sub>Made with Go · Chi · Fx · SQLite · Postgres · sqlc · React · Vite · TanStack Query · OpenAPI.</sub>

@@ -8,11 +8,16 @@ import {
   type Trace,
 } from '../api/client';
 import { Btn } from '../components/DebuggerKit';
+import { EngineUnavailableNotice } from '../components/EngineUnavailableNotice';
 import { PaginationControls } from '../components/PaginationControls';
 import { EngineStatusPill } from '../components/ui/EngineStatusPill';
 import { PageHeader } from '../components/ui/PageHeader';
 import { TabPanel, Tabs } from '../components/ui/Tabs';
-import { describeEngineStatus, engineHealthQueryOptions } from '../components/ui/engineStatus';
+import {
+  describeEngineStatus,
+  engineHealthQueryOptions,
+  isEngineUnavailable,
+} from '../components/ui/engineStatus';
 import { DEFAULT_PAGE_SIZE } from '../utils/pagination';
 import { buildProjectPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import {
@@ -128,6 +133,22 @@ function EngineHealthLink({ projectId }: { projectId?: string }) {
 }
 
 export function EngineRunsPage() {
+  const location = useLocation();
+  const projectId = getProjectIdFromSearchParams(new URLSearchParams(location.search));
+  // The shell polls this cache entry; the page only reads it.
+  const healthQuery = useQuery({ ...engineHealthQueryOptions(projectId, 0), refetchInterval: false });
+  if (isEngineUnavailable(healthQuery.error)) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <PageHeader description="Preview." title="Engine runs" />
+        <EngineUnavailableNotice />
+      </div>
+    );
+  }
+  return <EngineRuns />;
+}
+
+function EngineRuns() {
   const location = useLocation();
   const navigate = useNavigate();
   const searchParams = new URLSearchParams(location.search);

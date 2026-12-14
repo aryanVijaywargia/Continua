@@ -2,13 +2,16 @@
 
 `make measure` records what the Continua server costs on this machine, so each phase of the local-first plan has a number to beat.
 
-It needs a running Postgres server. Set `MEASURE_POSTGRES_URL` to a database on that server (default `postgres://continua:continua@localhost:5432/postgres?sslmode=disable`). The user must be able to create databases. The tool builds `./cmd/continua` into a temp directory, creates its own database, runs `continua migrate up`, and drops the database at the end. A run takes about 45 seconds.
+The tool builds `./cmd/continua` into a temp directory and runs `continua migrate up`. By default it measures the server a user runs: no `DATABASE_URL`, data in SQLite in a temp `CONTINUA_HOME`. A run takes about 45 seconds.
+
+`MEASURE_STORE=postgres make measure` measures the server on Postgres. It needs a running Postgres server: set `MEASURE_POSTGRES_URL` to a database on that server (default `postgres://continua:continua@localhost:5432/postgres?sslmode=disable`). The user must be able to create databases. The tool creates its own database and drops it at the end.
 
 | Metric | How |
 |---|---|
 | Startup to healthy | From process start to the first `200` from `/api/health`. Median of 3 starts. |
 | Idle RSS and CPU | One server, from 11 s after it is healthy (Postgres has then flushed the startup statistics) for 30 s. `ps` on macOS, `/proc` on Linux. |
-| Idle SQL transactions | `xact_commit + xact_rollback` of the database in `pg_stat_database`, over the same 30 s. |
+| Idle growth of continua.db and its WAL | SQLite: the change in the size of `continua.db` and `continua.db-wal` over the same 30 s. A commit appends its pages to the WAL, so an idle server that writes grows it. |
+| Idle SQL transactions | Postgres: `xact_commit + xact_rollback` of the database in `pg_stat_database`, over the same 30 s. |
 | Ingest | 250 `POST /v1/ingest` batches from 4 clients to the same server. One batch is 1 trace, 20 spans and 10 events, about 31 KB of JSON. |
 | Peak RSS | Maximum resident memory of that server process over its whole run (startup, idle and ingest), from the OS after it exits. |
 
@@ -29,9 +32,25 @@ The idle SQL load is River: it polls each of its 4 queues once a second, plus le
 
 River is gone since #443. The idle server now sends 0.0 SQL transactions per second, also with engine retention on: its timer runs at start, inside the 11 s before the idle window, and then every 24 h.
 
+## SQLite (no `DATABASE_URL`, #453)
+
+2026-12-12, commit `e0725b4` plus #453. Same machine, macOS 27, Go 1.25.12, modernc.org/sqlite v1.59.0. A Postgres run on the same day gave startup 30 ms, idle RSS 28.4 MB, 0.0 SQL transactions per second, 15,002 spans/s and peak RSS 37.1 MB.
+
+| Metric | Value | Range over 3 runs |
+|---|---|---|
+| Startup to healthy (median of 3) | 12 ms | 11 to 13 ms |
+| Idle RSS | 26.2 MB | 26.2 to 26.3 MB |
+| Idle CPU (30 s) | 0.00 % of one core | 0.00 % |
+| Idle growth of continua.db and its WAL | 0 bytes | 0 bytes |
+| Ingest 5,000 spans (250 batches, 4 clients, sync) | 1.22 s, 4,089 spans/s | 3,822 to 4,089 spans/s |
+| Peak RSS (whole run, includes ingest) | 43.5 MB | 43.5 to 43.7 MB |
+
+Ingest is slower than on Postgres. Most of a batch's time is statement preparation: the sqlc code passes the SQL text on each call, and modernc.org/sqlite prepares it again each time. Preparing `UpsertSpan` (with its span triggers) takes about 180 µs and `UpsertTrace` about 120 µs, so the 20 spans of a batch cost about 3.5 ms of its 4.9 ms. Prepared statements would remove most of that.
+
+These runs used `synchronous=NORMAL`. With `synchronous=FULL`, which the store uses since QA of #453, one run gave the same numbers: 12 ms, 26.4 MB idle, 0 bytes, 3,986 spans/s, 44.1 MB peak. On macOS a plain fsync does not flush the drive's cache, so FULL costs little there.
+
 ## Differences from issue #437
 
-- No SQLite mode yet. The SQLite store does not exist; add the switch (no `DATABASE_URL`) with #453.
 - The idle window is 30 s, not 60 s, so a run takes about 45 s. River polls at a steady rate, and 30 s gives the same 4.4 per second as the 60 s manual measurement behind the plan.
 - It counts transactions, not statements. `pg_stat_database` counts transactions for each database; a statement count needs the `pg_stat_statements` extension, which a default Postgres does not load.
 - Peak RSS is the high-water mark of the server process over the whole run, not a sample taken after the ingest. The ingest sets the peak (idle RSS is about 27 MB), and the OS value is exact.
