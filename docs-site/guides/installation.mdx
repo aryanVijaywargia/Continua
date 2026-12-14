@@ -67,7 +67,7 @@ make e2e
 | `continua doctor` | Prints the version, the data file and its size, the schema versions, whether a server or another program has the file open, whether the port is free or a Continua server answers on it, and whether the engine is available. It changes nothing. It exits with status 1 when it finds a problem that stops the server from starting |
 | `continua reset` | Deletes `continua.db` in `CONTINUA_HOME` with every trace in it, and its `-wal`, `-shm` and `.write.lock` files. It deletes no other file. It asks first; `--yes` deletes without asking, and is necessary when stdin is not a terminal. It refuses while a server or another program has the file open. SQLite only |
 | `continua export <trace>` | Writes one trace, with its spans, their payloads and events, its session and its project, to a new SQLite file: `<trace>.continua.db`, or the path that `-o` gives. `<trace>` is the id in the trace's URL, or its `trace_id`. To open the file, copy it to an empty directory as `continua.db` and start `continua` with `CONTINUA_HOME` set to that directory. SQLite only |
-| `continua version` | Prints the version |
+| `continua version` or `continua --version` | Prints the version, the commit and the build date |
 
 ## Native dev console
 

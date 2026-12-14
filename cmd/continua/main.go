@@ -52,12 +52,17 @@ func newRootCmd() *cobra.Command {
 		Short: "Continua - AI Agent Observability Platform",
 		Long: "Continua helps you debug AI agents by capturing and replaying their execution traces.\n" +
 			"With no subcommand it starts the server, as `continua serve` does.\n\n" + storageHelp,
-		// continua with no subcommand starts the server.
+		// continua with no subcommand starts the server. An argument that names no
+		// subcommand fails as an unknown command: Cobra checks that on a root command
+		// with subcommands.
 		RunE: serve.RunE,
+		// --version prints the line that continua version prints.
+		Version: versionLine(),
 		// main prints the error once, and a failed start is not a usage mistake.
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
+	rootCmd.SetVersionTemplate("{{.Version}}\n")
 	flags.add(rootCmd)
 
 	rootCmd.AddCommand(serve)
@@ -86,6 +91,8 @@ func serveCmd(flags *serveFlags) *cobra.Command {
 		Short: "Start the Continua server",
 		Long: "Start the server: the REST API, OTLP ingest and the embedded console. It applies\n" +
 			"the migrations first.\n\n" + storageHelp,
+		// serve takes no argument: continua serve 9000 must not start on 8080.
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			serve := serveOptions{out: cmd.OutOrStdout()}
 			if flags.open {
@@ -460,8 +467,14 @@ func versionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
 		Short: "Print version information",
+		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
-			fmt.Printf("continua %s (commit: %s, built: %s)\n", version, commit, date)
+			fmt.Fprintln(cmd.OutOrStdout(), versionLine())
 		},
 	}
+}
+
+// versionLine is what continua version and continua --version print.
+func versionLine() string {
+	return fmt.Sprintf("continua %s (commit: %s, built: %s)", version, commit, date)
 }

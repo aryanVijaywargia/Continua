@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -107,4 +108,49 @@ func TestServeTakesTheNextPortWhen8080IsTaken(t *testing.T) {
 	assert.Contains(t, err.Error(), "127.0.0.1:8080")
 	assert.Contains(t, err.Error(), "set PORT to a free port, or unset it to take the first free port from 8080")
 	assert.NotContains(t, logs.String(), "127.0.0.1:8080", "main prints the error, so Fx must not log it")
+}
+
+// An argument that names no subcommand is a usage error, and starts no server:
+// continua serve 9000 must not start on 8080 (#639).
+func TestServeRefusesArguments(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"serve", "9000"}, want: `unknown command "9000" for "continua serve"`},
+		{args: []string{"serve", "--open", "extra"}, want: `unknown command "extra" for "continua serve"`},
+		{args: []string{"extra"}, want: `unknown command "extra" for "continua"`},
+		{args: []string{"--open", "extra"}, want: `unknown command "extra" for "continua"`},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			home := setSQLiteServeTestEnv(t)
+			done := make(chan error, 1)
+			go func() {
+				_, err := runCommand(t, nil, tc.args...)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				require.EqualError(t, err, tc.want)
+			case <-time.After(10 * time.Second):
+				t.Fatalf("continua %s started the server", strings.Join(tc.args, " "))
+			}
+			assert.NoDirExists(t, home, "the server must not start")
+		})
+	}
+}
+
+// continua --version and -v print the line that continua version prints (#639).
+func TestVersionFlagPrintsTheVersionLine(t *testing.T) {
+	built := [3]string{version, commit, date}
+	version, commit, date = "1.2.3-test", "abc123", "2026-12-15"
+	t.Cleanup(func() { version, commit, date = built[0], built[1], built[2] })
+
+	for _, args := range [][]string{{"version"}, {"--version"}, {"-v"}} {
+		out, err := runCommand(t, nil, args...)
+		require.NoError(t, err)
+		assert.Equal(t, "continua 1.2.3-test (commit: abc123, built: 2026-12-15)\n", out, args)
+	}
+	_, err := runCommand(t, nil, "version", "extra")
+	require.EqualError(t, err, `unknown command "extra" for "continua version"`)
 }
