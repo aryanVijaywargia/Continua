@@ -42,11 +42,16 @@ const (
 
 // Defines values for CompareSpanSummaryKind.
 const (
-	CompareSpanSummaryKindAGENT  CompareSpanSummaryKind = "AGENT"
-	CompareSpanSummaryKindCHAIN  CompareSpanSummaryKind = "CHAIN"
-	CompareSpanSummaryKindCUSTOM CompareSpanSummaryKind = "CUSTOM"
-	CompareSpanSummaryKindLLM    CompareSpanSummaryKind = "LLM"
-	CompareSpanSummaryKindTOOL   CompareSpanSummaryKind = "TOOL"
+	CompareSpanSummaryKindAGENT      CompareSpanSummaryKind = "AGENT"
+	CompareSpanSummaryKindCHAIN      CompareSpanSummaryKind = "CHAIN"
+	CompareSpanSummaryKindCUSTOM     CompareSpanSummaryKind = "CUSTOM"
+	CompareSpanSummaryKindEMBEDDING  CompareSpanSummaryKind = "EMBEDDING"
+	CompareSpanSummaryKindEVALUATOR  CompareSpanSummaryKind = "EVALUATOR"
+	CompareSpanSummaryKindGENERATION CompareSpanSummaryKind = "GENERATION"
+	CompareSpanSummaryKindGUARDRAIL  CompareSpanSummaryKind = "GUARDRAIL"
+	CompareSpanSummaryKindLLM        CompareSpanSummaryKind = "LLM"
+	CompareSpanSummaryKindRETRIEVAL  CompareSpanSummaryKind = "RETRIEVAL"
+	CompareSpanSummaryKindTOOL       CompareSpanSummaryKind = "TOOL"
 )
 
 // Defines values for CompareSpanSummaryStatus.
@@ -201,11 +206,16 @@ const (
 
 // Defines values for SpanKind.
 const (
-	SpanKindAGENT  SpanKind = "AGENT"
-	SpanKindCHAIN  SpanKind = "CHAIN"
-	SpanKindCUSTOM SpanKind = "CUSTOM"
-	SpanKindLLM    SpanKind = "LLM"
-	SpanKindTOOL   SpanKind = "TOOL"
+	SpanKindAGENT      SpanKind = "AGENT"
+	SpanKindCHAIN      SpanKind = "CHAIN"
+	SpanKindCUSTOM     SpanKind = "CUSTOM"
+	SpanKindEMBEDDING  SpanKind = "EMBEDDING"
+	SpanKindEVALUATOR  SpanKind = "EVALUATOR"
+	SpanKindGENERATION SpanKind = "GENERATION"
+	SpanKindGUARDRAIL  SpanKind = "GUARDRAIL"
+	SpanKindLLM        SpanKind = "LLM"
+	SpanKindRETRIEVAL  SpanKind = "RETRIEVAL"
+	SpanKindTOOL       SpanKind = "TOOL"
 )
 
 // Defines values for SpanStatus.
@@ -342,10 +352,12 @@ type CompareSessionHeader struct {
 
 // CompareSpanSummary defines model for CompareSpanSummary.
 type CompareSpanSummary struct {
-	CostUsd      *float32                 `json:"cost_usd,omitempty"`
-	EndedAt      *time.Time               `json:"ended_at,omitempty"`
-	ErrorMessage *string                  `json:"error_message,omitempty"`
-	Id           openapi_types.UUID       `json:"id"`
+	CostUsd      *float32           `json:"cost_usd,omitempty"`
+	EndedAt      *time.Time         `json:"ended_at,omitempty"`
+	ErrorMessage *string            `json:"error_message,omitempty"`
+	Id           openapi_types.UUID `json:"id"`
+
+	// Kind The span's ingest type in upper case; the default type is CUSTOM
 	Kind         CompareSpanSummaryKind   `json:"kind"`
 	LatencyMs    *int                     `json:"latency_ms,omitempty"`
 	Model        *string                  `json:"model,omitempty"`
@@ -358,7 +370,7 @@ type CompareSpanSummary struct {
 	TokensOut    *int                     `json:"tokens_out,omitempty"`
 }
 
-// CompareSpanSummaryKind defines model for CompareSpanSummary.Kind.
+// CompareSpanSummaryKind The span's ingest type in upper case; the default type is CUSTOM
 type CompareSpanSummaryKind string
 
 // CompareSpanSummaryStatus defines model for CompareSpanSummary.Status.
@@ -1161,18 +1173,20 @@ type Span struct {
 	HasInput bool `json:"has_input"`
 
 	// HasOutput True when the span has a stored output payload
-	HasOutput               bool               `json:"has_output"`
-	Id                      openapi_types.UUID `json:"id"`
-	InputOriginalSizeBytes  *int64             `json:"input_original_size_bytes,omitempty"`
-	InputTruncated          *bool              `json:"input_truncated,omitempty"`
-	InputTruncationReason   *string            `json:"input_truncation_reason,omitempty"`
-	Kind                    SpanKind           `json:"kind"`
-	LatencyMs               *int               `json:"latency_ms,omitempty"`
-	Model                   *string            `json:"model,omitempty"`
-	Name                    string             `json:"name"`
-	OutputOriginalSizeBytes *int64             `json:"output_original_size_bytes,omitempty"`
-	OutputTruncated         *bool              `json:"output_truncated,omitempty"`
-	OutputTruncationReason  *string            `json:"output_truncation_reason,omitempty"`
+	HasOutput              bool               `json:"has_output"`
+	Id                     openapi_types.UUID `json:"id"`
+	InputOriginalSizeBytes *int64             `json:"input_original_size_bytes,omitempty"`
+	InputTruncated         *bool              `json:"input_truncated,omitempty"`
+	InputTruncationReason  *string            `json:"input_truncation_reason,omitempty"`
+
+	// Kind The span's ingest type in upper case; the default type is CUSTOM
+	Kind                    SpanKind `json:"kind"`
+	LatencyMs               *int     `json:"latency_ms,omitempty"`
+	Model                   *string  `json:"model,omitempty"`
+	Name                    string   `json:"name"`
+	OutputOriginalSizeBytes *int64   `json:"output_original_size_bytes,omitempty"`
+	OutputTruncated         *bool    `json:"output_truncated,omitempty"`
+	OutputTruncationReason  *string  `json:"output_truncation_reason,omitempty"`
 
 	// ParentSpanId External parent span identifier
 	ParentSpanId *string `json:"parent_span_id,omitempty"`
@@ -1187,7 +1201,7 @@ type Span struct {
 	TraceId   openapi_types.UUID `json:"trace_id"`
 }
 
-// SpanKind defines model for Span.Kind.
+// SpanKind The span's ingest type in upper case; the default type is CUSTOM
 type SpanKind string
 
 // SpanStatus defines model for Span.Status.

@@ -130,7 +130,7 @@ func spanToAPI(sp *store.SpanSummary) Span {
 		TraceId:   sp.TraceID,
 		SpanId:    sp.SpanID, // External span ID for tree building
 		Name:      sp.Name,
-		Kind:      SpanKind(mapSpanKind(sp.Type)),
+		Kind:      SpanKind(store.SpanKind(sp.Type)),
 		Status:    SpanStatus(mapSpanStatus(sp.Status)),
 		StartedAt: sp.StartTime,
 		EndedAt:   sp.EndTime,
@@ -642,21 +642,6 @@ func sessionNarrativeEventsToAPI(events []store.SessionNarrativeSemanticEvent) [
 
 func mapTimelineTraceStatus(status string) TimelineResponseTraceStatus {
 	return TimelineResponseTraceStatus(mapTraceStatus(status))
-}
-
-func mapSpanKind(spanType string) string {
-	switch spanType {
-	case "llm":
-		return "LLM"
-	case "tool":
-		return "TOOL"
-	case "chain":
-		return "CHAIN"
-	case "agent":
-		return "AGENT"
-	default:
-		return "CUSTOM"
-	}
 }
 
 func mapSpanStatus(status string) string {

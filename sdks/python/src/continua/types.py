@@ -415,10 +415,19 @@ class EngineControlResponse(BaseModel):
 
 
 class Kind(Enum):
+    """
+    The span's ingest type in upper case; the default type is CUSTOM
+    """
+
     LLM = "LLM"
     TOOL = "TOOL"
     CHAIN = "CHAIN"
     AGENT = "AGENT"
+    RETRIEVAL = "RETRIEVAL"
+    EMBEDDING = "EMBEDDING"
+    GENERATION = "GENERATION"
+    EVALUATOR = "EVALUATOR"
+    GUARDRAIL = "GUARDRAIL"
     CUSTOM = "CUSTOM"
 
 
@@ -446,7 +455,10 @@ class Span(BaseModel):
         None, description="External parent span identifier"
     )
     name: str
-    kind: Kind
+    kind: Kind = Field(
+        ...,
+        description="The span's ingest type in upper case; the default type is CUSTOM",
+    )
     status: Status2
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -622,7 +634,10 @@ class CompareSpanSummary(BaseModel):
     span_id: str
     parent_span_id: str | None = None
     name: str
-    kind: Kind
+    kind: Kind = Field(
+        ...,
+        description="The span's ingest type in upper case; the default type is CUSTOM",
+    )
     status: Status5
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None

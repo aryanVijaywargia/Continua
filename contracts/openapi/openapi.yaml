@@ -2558,7 +2558,8 @@ components:
           type: string
         kind:
           type: string
-          enum: [LLM, TOOL, CHAIN, AGENT, CUSTOM]
+          enum: [LLM, TOOL, CHAIN, AGENT, RETRIEVAL, EMBEDDING, GENERATION, EVALUATOR, GUARDRAIL, CUSTOM]
+          description: The span's ingest type in upper case; the default type is CUSTOM
         status:
           type: string
           enum: [SCHEDULED, STARTED, COMPLETED, FAILED]
@@ -3055,7 +3056,8 @@ components:
           type: string
         kind:
           type: string
-          enum: [LLM, TOOL, CHAIN, AGENT, CUSTOM]
+          enum: [LLM, TOOL, CHAIN, AGENT, RETRIEVAL, EMBEDDING, GENERATION, EVALUATOR, GUARDRAIL, CUSTOM]
+          description: The span's ingest type in upper case; the default type is CUSTOM
         status:
           type: string
           enum: [SCHEDULED, STARTED, COMPLETED, FAILED]

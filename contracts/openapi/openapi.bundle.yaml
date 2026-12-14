@@ -2691,7 +2691,13 @@ components:
             - TOOL
             - CHAIN
             - AGENT
+            - RETRIEVAL
+            - EMBEDDING
+            - GENERATION
+            - EVALUATOR
+            - GUARDRAIL
             - CUSTOM
+          description: The span's ingest type in upper case; the default type is CUSTOM
         status:
           type: string
           enum:
@@ -3213,7 +3219,13 @@ components:
             - TOOL
             - CHAIN
             - AGENT
+            - RETRIEVAL
+            - EMBEDDING
+            - GENERATION
+            - EVALUATOR
+            - GUARDRAIL
             - CUSTOM
+          description: The span's ingest type in upper case; the default type is CUSTOM
         status:
           type: string
           enum:

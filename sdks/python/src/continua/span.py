@@ -18,7 +18,16 @@ _current_span: ContextVar[SpanContext | None] = ContextVar(
 )
 
 SpanKind = Literal[
-    "llm", "tool", "agent", "chain", "retrieval", "embedding", "generation", "default"
+    "llm",
+    "tool",
+    "agent",
+    "chain",
+    "retrieval",
+    "embedding",
+    "generation",
+    "evaluator",
+    "guardrail",
+    "default",
 ]
 _MAX_EVENT_SEQUENCE = 2_147_483_647
 # The server rejects the whole batch when a span carries a token count outside

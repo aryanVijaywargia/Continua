@@ -115,8 +115,9 @@ has:
 - A `trace_id` foreign key to the owning trace
 - An external `span_id` (TEXT)
 - An external `parent_span_id` (TEXT, no foreign key) for tree reconstruction
-- A `type` column for the span kind (`llm`, `tool`, `retrieval`, `agent`, `custom`); the
-  read API exposes this column as `kind`
+- A `type` column for the span kind (`default`, `llm`, `tool`, `agent`, `chain`,
+  `retrieval`, `embedding`, `generation`, `evaluator`, `guardrail`); the read API exposes
+  this column as `kind`, in upper case, with `default` as `CUSTOM`
 - `status`, `level`, timing, cost/token fields, model/provider fields, metadata, and
   span-level payloads
 

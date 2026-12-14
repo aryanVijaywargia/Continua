@@ -515,13 +515,26 @@ export interface TraceList {
   total: number;
 }
 
+/** A span's ingest type in upper case; the default type is CUSTOM. */
+export type SpanKind =
+  | 'LLM'
+  | 'TOOL'
+  | 'CHAIN'
+  | 'AGENT'
+  | 'RETRIEVAL'
+  | 'EMBEDDING'
+  | 'GENERATION'
+  | 'EVALUATOR'
+  | 'GUARDRAIL'
+  | 'CUSTOM';
+
 export interface Span {
   id: string;
   trace_id: string;
   span_id: string; // External span ID for tree building
   parent_span_id?: string;
   name: string;
-  kind: 'LLM' | 'TOOL' | 'CHAIN' | 'AGENT' | 'CUSTOM';
+  kind: SpanKind;
   status: 'SCHEDULED' | 'STARTED' | 'COMPLETED' | 'FAILED';
   started_at: string;
   ended_at?: string;
@@ -700,7 +713,7 @@ export interface CompareSpanSummary {
   span_id: string;
   parent_span_id?: string;
   name: string;
-  kind: 'LLM' | 'TOOL' | 'CHAIN' | 'AGENT' | 'CUSTOM';
+  kind: SpanKind;
   status: 'SCHEDULED' | 'STARTED' | 'COMPLETED' | 'FAILED';
   started_at: string;
   ended_at?: string;

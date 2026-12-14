@@ -1121,8 +1121,11 @@ export interface components {
             /** @description External parent span identifier */
             parent_span_id?: string;
             name: string;
-            /** @enum {string} */
-            kind: "LLM" | "TOOL" | "CHAIN" | "AGENT" | "CUSTOM";
+            /**
+             * @description The span's ingest type in upper case; the default type is CUSTOM
+             * @enum {string}
+             */
+            kind: "LLM" | "TOOL" | "CHAIN" | "AGENT" | "RETRIEVAL" | "EMBEDDING" | "GENERATION" | "EVALUATOR" | "GUARDRAIL" | "CUSTOM";
             /** @enum {string} */
             status: "SCHEDULED" | "STARTED" | "COMPLETED" | "FAILED";
             /** Format: date-time */
@@ -1351,8 +1354,11 @@ export interface components {
             span_id: string;
             parent_span_id?: string;
             name: string;
-            /** @enum {string} */
-            kind: "LLM" | "TOOL" | "CHAIN" | "AGENT" | "CUSTOM";
+            /**
+             * @description The span's ingest type in upper case; the default type is CUSTOM
+             * @enum {string}
+             */
+            kind: "LLM" | "TOOL" | "CHAIN" | "AGENT" | "RETRIEVAL" | "EMBEDDING" | "GENERATION" | "EVALUATOR" | "GUARDRAIL" | "CUSTOM";
             /** @enum {string} */
             status: "SCHEDULED" | "STARTED" | "COMPLETED" | "FAILED";
             /** Format: date-time */

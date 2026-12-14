@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -151,6 +152,17 @@ type SpanSummary struct {
 	PromptTokens     *int64
 	CompletionTokens *int64
 	TotalCost        *float64
+}
+
+// SpanKind is the read API's kind of a span type: the type in upper case, and CUSTOM for
+// the default type and for any type that ingest does not accept.
+func SpanKind(spanType string) string {
+	switch spanType {
+	case "llm", "tool", "chain", "agent", "retrieval", "embedding", "generation", "evaluator", "guardrail":
+		return strings.ToUpper(spanType)
+	default:
+		return "CUSTOM"
+	}
 }
 
 // SpanPayload is the payload of one span. Each field is nil when the span has none.
