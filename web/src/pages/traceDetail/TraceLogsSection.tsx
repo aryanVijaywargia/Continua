@@ -10,12 +10,16 @@ import {
   type LogLine,
 } from '../../utils/traceLogs';
 import { InspectorEmptyState } from './CompactPayloadInspector';
+import { OpenStepButton } from './OpenStepButton';
 import { TimelineNotLoaded } from './TimelineNotLoaded';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
-/** Explicit log events with level filters, search, tail, copy, and download. */
-export function TraceLogsSection() {
-  const { events, selectSpanAndShowDetails, spanIndex, timelineLoad } = useTraceDetailWorkspace();
+/**
+ * Explicit log events with level filters, search, tail, copy, and download.
+ * The step name of a line opens the step with `onOpenStep`.
+ */
+export function TraceLogsSection({ onOpenStep }: { onOpenStep: (spanId: string) => void }) {
+  const { events, spanIndex, timelineLoad } = useTraceDetailWorkspace();
   const [search, setSearch] = useState('');
   const [activeLevels, setActiveLevels] = useState<Record<LogLevel, boolean>>({
     info: true,
@@ -161,7 +165,7 @@ export function TraceLogsSection() {
           <div className="p-6 text-[var(--c-text-muted)]">No log lines match the current filters.</div>
         ) : (
           filtered.map((line, index) => {
-            const canSelect = Boolean(line.spanId && spanIndex.has(line.spanId));
+            const canOpenStep = Boolean(line.spanId && spanIndex.has(line.spanId));
             const rowBg =
               line.level === 'error'
                 ? 'rgba(239,68,68,0.05)'
@@ -195,14 +199,8 @@ export function TraceLogsSection() {
                 >
                   {line.level}
                 </span>
-                {canSelect ? (
-                  <button
-                    type="button"
-                    onClick={() => selectSpanAndShowDetails(line.spanId!)}
-                    className="truncate text-left text-[var(--c-text-secondary)] hover:text-[var(--c-accent-text)]"
-                  >
-                    <StepName name={line.source} />
-                  </button>
+                {canOpenStep ? (
+                  <OpenStepButton name={line.source} onOpen={() => onOpenStep(line.spanId!)} />
                 ) : (
                   <span className="truncate text-[var(--c-text-secondary)]">
                     <StepName name={line.source} />

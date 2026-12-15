@@ -359,9 +359,9 @@ function TraceDetailBody({
           <TraceSectionSurface
             flush
             title="Timeline"
-            description="Chronological trace events with step selection preserved."
+            description="Chronological trace events. Click a step name to open the step in Execution."
           >
-            <TraceTimelineSection />
+            <TraceTimelineSection onOpenStep={jumpToSpan} />
           </TraceSectionSurface>
         ) : (
           <TraceSectionSurface
@@ -369,7 +369,7 @@ function TraceDetailBody({
             title="Logs"
             description="Explicit logs, errors, exceptions, decisions, effects, and waits recorded by the trace."
           >
-            <TraceLogsSection />
+            <TraceLogsSection onOpenStep={jumpToSpan} />
           </TraceSectionSurface>
         )}
       </div>

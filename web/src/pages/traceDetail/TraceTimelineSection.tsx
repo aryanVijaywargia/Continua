@@ -13,6 +13,7 @@ import {
 } from '../../utils/timelineRows';
 import { deriveWaterfallWindow } from '../../utils/waterfallTime';
 import { InspectorEmptyState } from './CompactPayloadInspector';
+import { OpenStepButton } from './OpenStepButton';
 import { TimelineNotLoaded } from './TimelineNotLoaded';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
@@ -28,10 +29,12 @@ const TIMELINE_FILTERS: Array<{ id: TimelineRowType | 'all'; label: string }> = 
 // goes on its own line under the offset, type, level, and span.
 const WIDE_COLUMNS = 'lg:grid-cols-[90px_70px_70px_220px_minmax(0,1fr)]';
 
-/** Chronological trace events with a zoomable phase ribbon and type filters. */
-export function TraceTimelineSection() {
-  const { events, nowMs, selectSpanAndShowDetails, spanIndex, spans, timelineLoad, trace } =
-    useTraceDetailWorkspace();
+/**
+ * Chronological trace events with a zoomable phase ribbon and type filters.
+ * The step name of an event opens the step with `onOpenStep`.
+ */
+export function TraceTimelineSection({ onOpenStep }: { onOpenStep: (spanId: string) => void }) {
+  const { events, nowMs, spanIndex, spans, timelineLoad, trace } = useTraceDetailWorkspace();
   const [zoom, setZoom] = useState(1);
   const [filter, setFilter] = useState<TimelineRowType | 'all'>('all');
 
@@ -208,20 +211,11 @@ export function TraceTimelineSection() {
           </InspectorEmptyState>
         ) : (
           filteredRows.map((row) => {
-            const canSelectSpan = Boolean(row.spanId && spanIndex.has(row.spanId));
+            const canOpenStep = Boolean(row.spanId && spanIndex.has(row.spanId));
             return (
-              <button
+              <div
                 key={row.id}
-                type="button"
-                disabled={!canSelectSpan}
-                onClick={
-                  canSelectSpan
-                    ? () => selectSpanAndShowDetails(row.spanId!)
-                    : undefined
-                }
-                className={`grid w-full grid-cols-[auto_auto_auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-0.5 border-b border-[var(--c-border-subtle)] px-4 py-1.5 text-left text-xs transition lg:gap-0 ${WIDE_COLUMNS} ${
-                  canSelectSpan ? 'cursor-pointer hover:bg-[var(--c-row-hover-bg)]' : 'cursor-default'
-                }`}
+                className={`grid grid-cols-[auto_auto_auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-0.5 border-b border-[var(--c-border-subtle)] px-4 py-1.5 text-xs lg:gap-0 ${WIDE_COLUMNS}`}
               >
                 <span className="font-mono tabular-nums text-[var(--c-text-muted)]">
                   {formatOffset(row.offsetMs)}
@@ -238,9 +232,13 @@ export function TraceTimelineSection() {
                 >
                   {row.level}
                 </span>
-                <span className="truncate font-mono text-[var(--c-text-secondary)]">
-                  <StepName name={row.spanName} />
-                </span>
+                {canOpenStep ? (
+                  <OpenStepButton name={row.spanName} onOpen={() => onOpenStep(row.spanId!)} />
+                ) : (
+                  <span className="truncate font-mono text-[var(--c-text-secondary)]">
+                    <StepName name={row.spanName} />
+                  </span>
+                )}
                 <span className="col-span-full min-w-0 break-words text-[var(--c-text-primary)] lg:col-auto">
                   {row.message}
                   {row.meta ? (
@@ -249,7 +247,7 @@ export function TraceTimelineSection() {
                     </span>
                   ) : null}
                 </span>
-              </button>
+              </div>
             );
           })
         )}

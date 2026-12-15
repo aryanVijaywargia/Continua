@@ -1945,35 +1945,113 @@ describe('TraceDetailPage tab in the URL', () => {
     expect(screen.getByRole('link', { name: '← Session' })).toHaveAttribute('href', returnTo);
   });
 
-  it('keeps the tab when a step is selected from the Events timeline', async () => {
-    const user = userEvent.setup();
-    const rootSpan = createSpan({ span_id: 'root', name: 'Root span' });
-    const childSpan = createSpan({ span_id: 'child', name: 'Child span', parent_span_id: 'root' });
-    fetchMock.mockImplementation(
-      buildFetchHandler({
-        spans: () => jsonResponse({ spans: [rootSpan, childSpan] }),
-        timeline: () =>
-          jsonResponse({
-            events: [
-              createTimelineEvent({
-                span_id: 'child',
-                span_name: 'Child span',
-                event_type: 'effect',
-                message: 'Called checkout tool',
-              }),
-            ],
-            trace_status: 'COMPLETED',
-            has_more: false,
-          }),
-      })
+  describe('the step of an event on the Events tab (#667)', () => {
+    const returnTo = `/sessions/${SESSION_ID}?project_id=${PROJECT_ID}`;
+    const OPEN_STEP = 'Open step checkout.tool in Execution';
+    const VIEW_BUTTON = { timeline: 'Timeline view', logs: 'Logs and errors' } as const;
+
+    /** checkout.tool records one message; the trace records one with no step. */
+    function renderEvents(eventsView: keyof typeof VIEW_BUTTON) {
+      fetchMock.mockImplementation(
+        buildFetchHandler({
+          spans: () =>
+            jsonResponse({
+              spans: [
+                createSpan({ span_id: 'root', name: 'support_agent.run' }),
+                createSpan({ span_id: 'checkout', name: 'checkout.tool', parent_span_id: 'root' }),
+              ],
+            }),
+          timeline: () =>
+            jsonResponse({
+              events: [
+                createTimelineEvent({
+                  span_id: 'checkout',
+                  span_name: 'checkout.tool',
+                  message: 'Called checkout tool',
+                }),
+                createTimelineEvent({ message: 'Trace-level note' }),
+              ],
+              trace_status: 'COMPLETED',
+              has_more: false,
+            }),
+        })
+      );
+      const view = eventsView === 'logs' ? '&events_view=logs' : '';
+      return renderTraceRoutes([
+        {
+          pathname: `/traces/${TRACE_ONE.id}`,
+          search: `?project_id=${PROJECT_ID}&tab=events${view}`,
+          state: { returnTo },
+        },
+      ]).router;
+    }
+
+    function expectStepOnExecution(router: ReturnType<typeof renderTraceRoutes>['router']) {
+      const search = currentSearch(router);
+      expect(search.get('span')).toBe('checkout');
+      expect(search.has('tab')).toBe(false);
+      expect(search.get('project_id')).toBe(PROJECT_ID);
+      // As Jump to failure and the Metrics controls: one replaced entry with the Back state.
+      expect(router.state.historyAction).toBe('REPLACE');
+      expect(router.state.location.state).toEqual({ returnTo });
+      const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+      expect(within(inspector).getByRole('heading', { name: 'checkout.tool' })).toBeInTheDocument();
+    }
+
+    it.each(['timeline', 'logs'] as const)(
+      'opens the step on the Execution tab from the %s view, and Events opens that view again',
+      async (eventsView) => {
+        const user = userEvent.setup();
+        const router = renderEvents(eventsView);
+
+        await user.click(await screen.findByRole('button', { name: OPEN_STEP }));
+
+        expectStepOnExecution(router);
+        expect(sectionTab('Execution')).toHaveAttribute('aria-selected', 'true');
+
+        await user.click(sectionTab(/Events/));
+        expect(screen.getByRole('button', { name: VIEW_BUTTON[eventsView] })).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        );
+      }
     );
 
-    const { router } = renderTraceRoutes([`/traces/${TRACE_ONE.id}?tab=events`]);
+    it.each(['timeline', 'logs'] as const)(
+      'gives only an event of a step a control in the %s view, keeps the message text, and opens the step from the keyboard',
+      async (eventsView) => {
+        const user = userEvent.setup();
+        const router = renderEvents(eventsView);
+        const message = await screen.findByText('Called checkout tool');
 
-    await user.click(await screen.findByRole('button', { name: /Called checkout tool/ }));
-    expect(currentSearch(router).get('span')).toBe('child');
-    expect(currentSearch(router).get('tab')).toBe('events');
-    expect(sectionTab(/Events/)).toHaveAttribute('aria-selected', 'true');
+        // A message is text to select and copy, not a control.
+        expect(message.closest('button')).toBeNull();
+        expect(screen.getByText('Trace-level note').closest('button')).toBeNull();
+        await user.click(message);
+        expect(currentSearch(router).has('span')).toBe(false);
+        expect(sectionTab(/Events/)).toHaveAttribute('aria-selected', 'true');
+
+        const stepControls = screen.getAllByRole('button', { name: /^Open step/ });
+        expect(stepControls).toHaveLength(1);
+        stepControls[0].focus();
+        await user.keyboard('{Enter}');
+
+        expectStepOnExecution(router);
+        expect(sectionTab('Execution')).toHaveAttribute('aria-selected', 'true');
+      }
+    );
+
+    it('opens the step, not the step list, at narrow width', async () => {
+      setMatchMediaMatches(false);
+      const user = userEvent.setup();
+      const router = renderEvents('logs');
+
+      await user.click(await screen.findByRole('button', { name: OPEN_STEP }));
+
+      expectStepOnExecution(router);
+      expect(sectionTab('Steps')).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('button', { name: 'Back to steps' })).toBeInTheDocument();
+    });
   });
 
   it.each([
