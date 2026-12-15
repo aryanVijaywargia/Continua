@@ -359,7 +359,7 @@ function TraceDetailBody({
           <TraceSectionSurface
             flush
             title="Timeline"
-            description="Chronological trace events. Click a step name to open the step in Execution."
+            description="Chronological trace events. Select a step name to open the step."
           >
             <TraceTimelineSection onOpenStep={jumpToSpan} />
           </TraceSectionSurface>

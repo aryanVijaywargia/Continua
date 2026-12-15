@@ -1947,7 +1947,7 @@ describe('TraceDetailPage tab in the URL', () => {
 
   describe('the step of an event on the Events tab (#667)', () => {
     const returnTo = `/sessions/${SESSION_ID}?project_id=${PROJECT_ID}`;
-    const OPEN_STEP = 'Open step checkout.tool in Execution';
+    const OPEN_STEP = 'Open step checkout.tool';
     const VIEW_BUTTON = { timeline: 'Timeline view', logs: 'Logs and errors' } as const;
 
     /** checkout.tool records one message; the trace records one with no step. */
