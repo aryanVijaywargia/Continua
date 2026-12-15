@@ -256,7 +256,15 @@ describe('ExecutionWaterfall time axis (#633)', () => {
   const at = (ms: number) => new Date(Date.parse('2026-03-14T10:00:00.000Z') + ms).toISOString();
 
   /** Measures durations with the page's own hook, so the test uses the page's clock. */
-  function LiveWaterfall({ spans, traceEndedAt }: { spans: Span[]; traceEndedAt?: string }) {
+  function LiveWaterfall({
+    spans,
+    traceEndedAt,
+    traceRunning = false,
+  }: {
+    spans: Span[];
+    traceEndedAt?: string;
+    traceRunning?: boolean;
+  }) {
     const durations = useStepDurations(spans);
     const rows = deriveVisibleRows(
       buildSpanTree(spans),
@@ -273,8 +281,23 @@ describe('ExecutionWaterfall time axis (#633)', () => {
         revealTarget={null}
         traceStartedAt={spans[0].started_at}
         traceEndedAt={traceEndedAt}
+        traceRunning={traceRunning}
       />
     );
+  }
+
+  /** A root step that ended at 2 s and a child that started at 1 s and was never closed. */
+  function traceWithOpenStep(): Span[] {
+    return [
+      createSpan({ span_id: 'root', name: 'agent.run', started_at: at(0), ended_at: at(2000) }),
+      createSpan({
+        span_id: 'child',
+        name: 'tool_left_open',
+        status: 'STARTED',
+        parent_span_id: 'root',
+        started_at: at(1000),
+      }),
+    ].map((span) => ({ ...span, latency_ms: undefined }));
   }
 
   /** A root step and a child that starts 1 s later; neither has ended or has a recorded duration. */
@@ -305,7 +328,7 @@ describe('ExecutionWaterfall time axis (#633)', () => {
   });
 
   it('runs the axis of a running trace to the time the Duration column measures to', () => {
-    render(<LiveWaterfall spans={runningTrace()} />);
+    render(<LiveWaterfall spans={runningTrace()} traceRunning />);
 
     // The root step has run for 1m 45s, so the axis ends at 1.75 min.
     expect(screen.getByText('1m 45s')).toBeInTheDocument();
@@ -334,8 +357,29 @@ describe('ExecutionWaterfall time axis (#633)', () => {
     expect(tickLabels()).toEqual(['0ms', '500ms', '1.0s', '1.5s', '2.0s']);
   });
 
+  it('ends a finished trace without an end time at its last activity, even with an open step', () => {
+    // A terminal trace without an end has no known duration (getTraceTiming).
+    render(<LiveWaterfall spans={traceWithOpenStep()} traceRunning={false} />);
+
+    expect(tickLabels()).toEqual(['0ms', '500ms', '1.0s', '1.5s', '2.0s']);
+    expect(screen.getByText('derived')).toHaveAttribute(
+      'title',
+      'Computed from recorded start and end timestamps.'
+    );
+  });
+
+  it('does not say the axis runs to the last update for a finished trace with an open step', () => {
+    render(<LiveWaterfall spans={traceWithOpenStep()} traceEndedAt={at(2000)} traceRunning={false} />);
+
+    expect(tickLabels()).toEqual(['0ms', '500ms', '1.0s', '1.5s', '2.0s']);
+    expect(screen.getByText('derived')).toHaveAttribute(
+      'title',
+      'Computed from recorded start and end timestamps.'
+    );
+  });
+
   it('stacks the derived badge over the Duration label, outside the time axis', () => {
-    render(<LiveWaterfall spans={runningTrace()} />);
+    render(<LiveWaterfall spans={runningTrace()} traceRunning />);
 
     const badge = screen.getByText('derived');
     expect(badge.parentElement).toHaveClass('flex-col');

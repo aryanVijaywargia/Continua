@@ -24,6 +24,11 @@ interface ExecutionWaterfallProps {
   onToggleExpand?: (spanId: string) => void;
   traceEndedAt?: string;
   traceStartedAt?: string;
+  /**
+   * True when the trace is running (see `getTraceTiming`). Only then does the
+   * time axis run to the time the running steps are measured to.
+   */
+  traceRunning?: boolean;
 }
 
 export const WATERFALL_ROW_HEIGHT = 30;
@@ -63,8 +68,10 @@ export function ExecutionWaterfall({
   onToggleExpand,
   traceEndedAt,
   traceStartedAt,
+  traceRunning = false,
 }: ExecutionWaterfallProps) {
-  const { runningUntilMs } = durations;
+  // A step left open in a finished trace does not stretch the axis to now.
+  const runningUntilMs = traceRunning ? durations.runningUntilMs : null;
   const range = useMemo(
     () =>
       deriveWaterfallWindow({ traceStartedAt, traceEndedAt, spans, events, runningUntilMs }),
@@ -113,7 +120,7 @@ export function ExecutionWaterfall({
     <section aria-label="Execution steps" className="flex h-full min-h-0 flex-col overflow-x-auto">
       <div className="flex min-h-0 min-w-[640px] flex-1 flex-col">
         <div
-          className={`grid min-h-7 shrink-0 items-center ${GRID_COLUMNS} border-b border-line py-1 pl-5 pr-3 font-mono text-[11px] text-fg-3`}
+          className={`grid h-9 shrink-0 items-end ${GRID_COLUMNS} border-b border-line py-1 pl-5 pr-3 font-mono text-[11px] leading-none text-fg-3`}
         >
           <span>Step</span>
           <span aria-hidden="true" data-testid="time-axis" className="mx-3 flex justify-between">
@@ -122,12 +129,13 @@ export function ExecutionWaterfall({
             ))}
           </span>
           {/* The badge sits above the label: side by side they overflow the
-              narrow column onto the last time label (#633). */}
-          <span className="flex flex-col items-end gap-0.5">
+              narrow column onto the last time label (#633). The header keeps
+              its height with or without the badge, so the list does not move. */}
+          <span className="flex flex-col items-end">
             {durations.allDerived ? (
               <DerivedTag title={runningUntilMs === null ? DERIVED_TITLE : RUNNING_DERIVED_TITLE} />
             ) : null}
-            <span className="leading-none">Duration</span>
+            <span>Duration</span>
           </span>
           <span className="text-right">Tokens</span>
           <span className="text-right">Cost</span>

@@ -15,6 +15,7 @@ import {
 import { SegmentedToggle } from '../../components/trace/SegmentedToggle';
 import { spanKindBarColor } from '../../components/trace/traceSteps';
 import type { StepDurations } from '../../components/trace/useStepDurations';
+import { getTraceTiming } from '../../utils/format';
 import { deriveVisibleRows, flattenPreorder } from '../../utils/spanTree';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
@@ -199,6 +200,7 @@ export function TraceExecutionView({ durations }: { durations: StepDurations }) 
             onToggleExpand={onToggleExpand}
             traceEndedAt={trace.ended_at}
             traceStartedAt={trace.started_at}
+            traceRunning={getTraceTiming(trace).running}
           />
         </div>
       ) : (

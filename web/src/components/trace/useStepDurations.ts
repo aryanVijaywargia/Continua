@@ -14,7 +14,9 @@ export interface StepDurations {
 
 /**
  * Durations for every step, keyed by `span_id`. Running steps are measured up
- * to the time the span list last changed, so live polling moves them forward.
+ * to the time the span list last changed. A refetch that returns equal spans
+ * keeps the same list (React Query structural sharing), so the time does not
+ * move then.
  */
 export function useStepDurations(spans: Span[]): StepDurations {
   return useMemo(() => {
