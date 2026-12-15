@@ -10,7 +10,14 @@ import { DerivedTag, HonestyNote } from './DataState';
 import { SpanKindTag } from './ui/SpanKindTag';
 import { StepName } from './ui/TraceName';
 import { StepDepthMark } from './trace/StepDepthMark';
-import { getStepBarLayout, getStepIndent, spanKindBarColor, UNKNOWN_DURATION } from './trace/traceSteps';
+import {
+  getStepBarLayout,
+  getStepIndent,
+  isNotClosedStep,
+  NOT_CLOSED_TITLE,
+  spanKindBarColor,
+  UNKNOWN_DURATION,
+} from './trace/traceSteps';
 import type { StepDurations } from './trace/useStepDurations';
 
 interface ExecutionWaterfallProps {
@@ -43,6 +50,7 @@ const GRID_COLUMNS =
 const EMPTY_EXPANDED = new Set<string>();
 const DERIVED_TITLE = 'Computed from recorded start and end timestamps.';
 const RUNNING_DERIVED_TITLE = `${DERIVED_TITLE} Running steps and the time axis end at the last update.`;
+const NOT_CLOSED_DERIVED_TITLE = `${DERIVED_TITLE} A step with no recorded end is measured to the trace end.`;
 const GRIDLINES: CSSProperties = {
   background: 'linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / 25% 100%',
 };
@@ -83,6 +91,10 @@ export function ExecutionWaterfall({
     [events, runningUntilMs, spans, traceEndedAt, traceStartedAt]
   );
   const ticks = useMemo(() => (range ? buildWaterfallTicks(range) : []), [range]);
+  const anyNotClosed = useMemo(
+    () => spans.some((span) => isNotClosedStep(span, traceRunning)),
+    [spans, traceRunning]
+  );
   const perRowDerived = durations.anyDerived && !durations.allDerived;
 
   const {
@@ -140,7 +152,15 @@ export function ExecutionWaterfall({
               its height with or without the badge, so the list does not move. */}
           <span className="flex flex-col items-end">
             {durations.allDerived ? (
-              <DerivedTag title={runningUntilMs === null ? DERIVED_TITLE : RUNNING_DERIVED_TITLE} />
+              <DerivedTag
+                title={
+                  runningUntilMs !== null
+                    ? RUNNING_DERIVED_TITLE
+                    : anyNotClosed
+                      ? NOT_CLOSED_DERIVED_TITLE
+                      : DERIVED_TITLE
+                }
+              />
             ) : null}
             <span>Duration</span>
           </span>
@@ -232,7 +252,10 @@ export function ExecutionWaterfall({
 
                   <span className="pointer-events-none relative z-10 text-right font-mono text-xs tabular-nums text-fg-2">
                     {perRowDerived && duration.derived ? (
-                      <span title={DERIVED_TITLE} className="underline decoration-dotted underline-offset-2">
+                      <span
+                        title={isNotClosedStep(span, traceRunning) ? NOT_CLOSED_TITLE : DERIVED_TITLE}
+                        className="underline decoration-dotted underline-offset-2"
+                      >
                         {formatDerivedDuration(duration.ms)}
                       </span>
                     ) : (

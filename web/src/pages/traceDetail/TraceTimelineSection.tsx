@@ -11,7 +11,6 @@ import {
   type TimelineRowLevel,
   type TimelineRowType,
 } from '../../utils/timelineRows';
-import { deriveWaterfallWindow } from '../../utils/waterfallTime';
 import { InspectorEmptyState } from './CompactPayloadInspector';
 import { OpenStepButton } from './OpenStepButton';
 import { TimelineNotLoaded } from './TimelineNotLoaded';
@@ -34,7 +33,7 @@ const WIDE_COLUMNS = 'lg:grid-cols-[90px_70px_70px_220px_minmax(0,1fr)]';
  * The step name of an event opens the step with `onOpenStep`.
  */
 export function TraceTimelineSection({ onOpenStep }: { onOpenStep: (spanId: string) => void }) {
-  const { events, nowMs, spanIndex, spans, timelineLoad, trace } = useTraceDetailWorkspace();
+  const { events, spanIndex, spans, timelineLoad, trace, traceEndMs } = useTraceDetailWorkspace();
   const [zoom, setZoom] = useState(1);
   const [filter, setFilter] = useState<TimelineRowType | 'all'>('all');
 
@@ -46,18 +45,6 @@ export function TraceTimelineSection({ onOpenStep }: { onOpenStep: (spanId: stri
   // A terminal trace without an end time is bounded by its last recorded activity.
   // A running trace ends where the header and the steps are measured to.
   const boundedByActivity = !running && !trace.ended_at;
-  const traceEndMs = useMemo(
-    () =>
-      running
-        ? nowMs
-        : (deriveWaterfallWindow({
-            traceStartedAt: trace.started_at,
-            traceEndedAt: trace.ended_at,
-            spans,
-            events,
-          })?.endMs ?? traceStartMs),
-    [events, nowMs, running, spans, trace.ended_at, trace.started_at, traceStartMs]
-  );
   const totalMs = Math.max(traceEndMs - traceStartMs, 1);
 
   const rootSpanId = useMemo(() => findRootSpanId(spans), [spans]);
