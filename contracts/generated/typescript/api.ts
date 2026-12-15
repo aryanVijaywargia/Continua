@@ -442,6 +442,513 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List runs
+         * @description Lists runs, newest first. Without the engine schema the list is empty.
+         */
+        get: operations["listRuns"];
+        put?: never;
+        /**
+         * Create a run
+         * @description Creates a journal run. A second request with the same `name` and `run_key`
+         *     returns the run that the first created.
+         *
+         */
+        post: operations["createRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a run with its steps and gates */
+        get: operations["getRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish a run
+         * @description Marks the run `completed` or `failed`. `continua run` calls it when its command exits.
+         */
+        post: operations["finishRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a run
+         * @description Marks the run `cancelled` and cancels its pending gates.
+         */
+        post: operations["cancelRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fork a run from a step
+         * @description Creates an `armed` replay run with this run as its source. Recorded steps up to
+         *     `through_seq` form the replay set: a matching call gets the recorded (or
+         *     overridden) result and nothing goes upstream. The response has the command
+         *     that starts the agent on the new run.
+         *
+         */
+        post: operations["forkRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Drop the rest of a run's replay set
+         * @description "Go live": the run drops its unconsumed replay set, and later calls follow the normal policy.
+         */
+        post: operations["releaseRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}/calls:begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin a call
+         * @description Journals one tool, model or step call before it runs, and tells the caller what
+         *     to do: `execute` it upstream, use the `replay` result, `wait` on a gate, or
+         *     `deny` it. The step and its span commit in one transaction. A repeated begin
+         *     with the same `client_call_id` returns the first answer.
+         *
+         */
+        post: operations["beginCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}/calls/{seq}:complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record the result of a call
+         * @description Records the full result of a step that `beginCall` answered with `execute`, and
+         *     closes its span. An executor also reports a compensation with it.
+         *
+         */
+        post: operations["completeCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}/calls/{seq}:abandon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Abandon a call before it goes upstream
+         * @description The caller did not send the call upstream, for example because the agent closed
+         *     its stream after the caller claimed an approval. Only the claimant can abandon,
+         *     and only a `running` step. The step becomes `abandoned`, which a retry treats as
+         *     not run, and a `consumed` gate becomes `approved` again.
+         *
+         */
+        post: operations["abandonCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls:resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve the run of a call, then begin it
+         * @description For a caller with no run id. The server picks the run from, in order: the trace
+         *     context (`traceparent`, or baggage `continua.run`); the executor's process chain,
+         *     when it matches a `continua run` process; then the executor's own connection,
+         *     where a gap of 10 minutes between calls starts a new run. It creates the run when
+         *     none matches, then answers as `beginCall` does.
+         *
+         */
+        post: operations["resolveCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plan or start the undo of a run's steps
+         * @description Plans the compensations of the chosen completed write steps in reverse
+         *     completion order, and with `dry_run: false` queues them. Executors run them one
+         *     at a time and the plan stops at the first failure. A second undo of the same
+         *     steps plans nothing new.
+         *
+         */
+        post: operations["undoRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}/undo/{seq}:done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Tick or skip one item of an undo plan
+         * @description Records that the user did a manual compensation by hand, or skips the item, so
+         *     the rest of the plan can go on. `seq` is the original step.
+         *
+         */
+        post: operations["markUndoDone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payloads/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a full journal payload by hash
+         * @description Returns the stored bytes of a payload that a `PayloadRef` names by `sha256`:
+         *     the full value, never truncated. Spans keep only a truncated copy.
+         *
+         */
+        get: operations["getPayload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/gates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List gates
+         * @description Lists gates, newest first. Without the engine schema the list is empty.
+         */
+        get: operations["listGates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/gates/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count gates
+         * @description Counts gates for the navigation badge. It is a read: without the engine schema
+         *     it returns 0 and does not create the schema.
+         *
+         */
+        get: operations["countGates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/gates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a gate */
+        get: operations["getGate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/gates/{id}/wait": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Wait for the decision on a gate
+         * @description Long poll for the caller that holds the gate. It returns `200` with the gate as
+         *     soon as the gate is no longer `pending`, or `204` when `wait_ms` passes first.
+         *
+         */
+        get: operations["waitGate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/gates/{id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide a gate
+         * @description The first decision wins. The same `decision_id` again returns `200` with the
+         *     stored decision. A different decision on a decided gate returns `409` with the
+         *     stored one.
+         *
+         */
+        post: operations["decideGate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/executors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register an executor
+         * @description An executor is a process that runs calls with the user's environment: a shim, a
+         *     CLI undo run, or an SDK process. Registering the same `executor_id` again
+         *     updates the record, for example with `client_info` after the agent's
+         *     `initialize`.
+         *
+         */
+        post: operations["registerExecutor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/executors/{id}/attach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Hold an executor's attachment open
+         * @description The executor keeps this request open for its whole life. The server answers
+         *     `200` at once, then writes a newline every 10 s and never ends the body itself.
+         *     When the connection drops, the server marks the executor's `running` steps
+         *     `in_doubt` at once, except during the start grace after a server start.
+         *
+         */
+        get: operations["attachExecutor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/executors/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Wait for a compensation to run
+         * @description Long poll. It returns `200` with the next compensation for one of the
+         *     executor's servers, or `204` when `wait_ms` passes first. A compensation goes
+         *     only to an executor whose `upstream_argv` (or `upstream_url`) and `cwd` equal
+         *     those of the original step's executor.
+         *
+         */
+        post: operations["pollExecutor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the active policy */
+        get: operations["getPolicy"];
+        /**
+         * Store a new policy version
+         * @description Stores the document as the next version and makes it active.
+         */
+        put: operations["putPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/policy:test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Evaluate the active policy for one call
+         * @description Returns the verdict, the effect and the rule that the active policy gives the call. It journals nothing.
+         */
+        post: operations["testPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -1550,6 +2057,600 @@ export interface components {
             rejected_count?: number;
             errors?: string[];
         };
+        /** @description A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+         *     in `value`. A larger value is stored once by content hash: `sha256` names it, and
+         *     getPayload returns it. A span keeps only a truncated copy.
+         *      */
+        PayloadRef: {
+            /** @description The value (any valid JSON), when it is stored inline */
+            value?: unknown;
+            /** @description The SHA-256 of the value's bytes in lowercase hex, when it is stored by hash */
+            sha256?: string;
+            /**
+             * Format: int64
+             * @description The size of the value's JSON bytes
+             */
+            size_bytes: number;
+        };
+        /** @description One process. The start time tells a process apart from a later one with the same pid. */
+        ProcessIdentity: {
+            /** Format: int64 */
+            pid: number;
+            /**
+             * Format: int64
+             * @description The process start time, in Unix milliseconds, as the OS reports it
+             */
+            start_time: number;
+        };
+        /** @description W3C trace context that the agent or SDK propagates */
+        TraceContext: {
+            traceparent: string;
+            tracestate?: string;
+            /** @description W3C baggage. The entry `continua.run=<run id>` names the run. */
+            baggage?: string;
+        };
+        /**
+         * @description `gateway`: an MCP shim, the HTTP front or `continua run` created the run.
+         *     `sdk`: an SDK wrapper created it.
+         *
+         * @enum {string}
+         */
+        RunOrigin: "gateway" | "sdk";
+        /**
+         * @description `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
+         *     join it. `waiting_gate`: a call waits on a gate.
+         *
+         * @enum {string}
+         */
+        RunStatus: "armed" | "open" | "waiting_gate" | "completed" | "failed" | "cancelled";
+        /** @enum {string} */
+        RunMode: "live" | "replay";
+        /** @description The command that started the agent. The server stores no environment value. */
+        RunLaunch: {
+            argv: string[];
+            cwd: string;
+        };
+        CreateRunRequest: {
+            origin: components["schemas"]["RunOrigin"];
+            name: string;
+            /** @description With `name`, makes the create idempotent. The same name and key return the same run. */
+            run_key?: string;
+            /** @description Groups the runs of the shims of one agent process */
+            capture_group?: string;
+            launch?: components["schemas"]["RunLaunch"];
+            /** @description The `continua run` process. A shim with no run id sends its process chain,
+             *     and the server binds the shim to this run when the chain has this process.
+             *      */
+            process?: components["schemas"]["ProcessIdentity"];
+            trace_context?: components["schemas"]["TraceContext"];
+        };
+        /** @description A result that a fork serves in place of the recorded one */
+        RunOverride: {
+            /** Format: int64 */
+            seq: number;
+            output: components["schemas"]["PayloadRef"];
+        };
+        Run: {
+            /** Format: uuid */
+            id: string;
+            origin: components["schemas"]["RunOrigin"];
+            name: string;
+            run_key?: string;
+            status: components["schemas"]["RunStatus"];
+            mode: components["schemas"]["RunMode"];
+            /**
+             * Format: uuid
+             * @description The run that a fork or replay run replays
+             */
+            source_run_id?: string;
+            /**
+             * Format: int64
+             * @description The last source step in the replay set. Absent means the whole source run.
+             */
+            replay_through_seq?: number;
+            /** @description True after "go live" dropped the rest of the replay set */
+            replay_released: boolean;
+            overrides?: components["schemas"]["RunOverride"][];
+            capture_group?: string;
+            launch?: components["schemas"]["RunLaunch"];
+            /** Format: int64 */
+            policy_version?: number;
+            /**
+             * Format: uuid
+             * @description The run's trace (`traces.id`)
+             */
+            trace_id: string;
+            /** Format: uuid */
+            session_id?: string;
+            output?: components["schemas"]["PayloadRef"];
+            error?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: date-time */
+            last_call_at?: string;
+        };
+        RunList: {
+            runs: components["schemas"]["Run"][];
+            total: number;
+        };
+        RunDetail: components["schemas"]["Run"] & {
+            steps: components["schemas"]["RunStep"][];
+            gates: components["schemas"]["Gate"][];
+        };
+        FinishRunRequest: {
+            /** @enum {string} */
+            status: "completed" | "failed";
+            /** @description The run output (any valid JSON) */
+            output?: unknown;
+            error?: string;
+        };
+        ForkOverride: {
+            /**
+             * Format: int64
+             * @description The source step whose recorded result the fork replaces
+             */
+            seq: number;
+            /** @description The result to serve (any valid JSON) */
+            output: unknown;
+        };
+        ForkRunRequest: {
+            /**
+             * Format: int64
+             * @description The last source step to replay. Absent means the whole run.
+             */
+            through_seq?: number;
+            overrides?: components["schemas"]["ForkOverride"][];
+            /**
+             * @description Undo the source run's steps after `through_seq` before the fork starts
+             * @default false
+             */
+            undo_after: boolean;
+            /** @description Arm the fork for the next run of this capture group */
+            capture_group?: string;
+            launch?: components["schemas"]["RunLaunch"];
+            /** @description The `continua run --fork` process that binds the fork */
+            process?: components["schemas"]["ProcessIdentity"];
+        };
+        ForkRunResponse: {
+            run: components["schemas"]["Run"];
+            /** @description The shell command that starts the agent on the fork. Absent when the source run has no recorded launch. */
+            launch_command?: string;
+        };
+        StepRef: {
+            /** Format: uuid */
+            run_id: string;
+            /** Format: int64 */
+            seq: number;
+        };
+        /** @enum {string} */
+        CallKind: "mcp" | "tool" | "model" | "step";
+        /**
+         * @description The call kinds, and `undo` for a compensation
+         * @enum {string}
+         */
+        StepKind: "mcp" | "tool" | "model" | "step" | "undo";
+        /** @enum {string} */
+        StepEffect: "read" | "write";
+        /**
+         * @description `in_doubt`: the call may have run, and no result arrived. `replayed`: the step
+         *     served a recorded result. `pending`: a compensation waits for an executor.
+         *     `abandoned`: the caller gave the call up before it went upstream. `superseded`:
+         *     a retried call took over the step's gate.
+         *
+         * @enum {string}
+         */
+        StepStatus: "awaiting_gate" | "running" | "completed" | "failed" | "in_doubt" | "replayed" | "pending" | "abandoned" | "superseded";
+        /** @enum {string} */
+        UndoState: "none" | "available" | "manual" | "irreversible" | "queued" | "done" | "failed";
+        RunStep: {
+            /** Format: uuid */
+            run_id: string;
+            /**
+             * Format: int64
+             * @description The order of begin in the run, for display and for "fork through step N"
+             */
+            seq: number;
+            /** @description `{server}/{tool}:{args_hash[0:16]}#{occurrence}`, or `{step_name}#{occurrence}` */
+            step_key: string;
+            kind: components["schemas"]["StepKind"];
+            server?: string;
+            tool?: string;
+            step_name?: string;
+            /** @description SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores */
+            args_hash?: string;
+            effect: components["schemas"]["StepEffect"];
+            status: components["schemas"]["StepStatus"];
+            pass_id?: string;
+            /** Format: int32 */
+            occurrence?: number;
+            input?: components["schemas"]["PayloadRef"];
+            /** @description The arguments that went upstream, when a human edited them at a gate */
+            effective_input?: components["schemas"]["PayloadRef"];
+            output?: components["schemas"]["PayloadRef"];
+            is_error: boolean;
+            error?: string;
+            /** Format: int32 */
+            attempt: number;
+            client_call_id?: string;
+            executor_id?: string;
+            /** @description The recorded step whose result a `replayed` step served */
+            source?: components["schemas"]["StepRef"];
+            /** @description True for a model step whose call differed from the recorded one */
+            diverged: boolean;
+            gate_id?: string;
+            /**
+             * Format: int64
+             * @description For an `undo` step, the step it compensates
+             */
+            compensates_seq?: number;
+            /**
+             * Format: int64
+             * @description The order in which the run's steps completed. Undo runs in reverse of it.
+             */
+            completion_order?: number;
+            undo_state: components["schemas"]["UndoState"];
+            /** Format: int64 */
+            policy_version?: number;
+            policy_rule?: string;
+            /** @description The external id of the step's span */
+            span_id: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            ended_at?: string;
+        };
+        CallBeginRequest: {
+            /** @description The caller's id for this call. A repeated begin with the same id returns the first answer. */
+            client_call_id: string;
+            /** @description The registered executor that runs the call */
+            executor_id: string;
+            /** @description One pass of a caller over the run, such as one shim process or one SDK attempt */
+            pass_id: string;
+            /**
+             * Format: int32
+             * @description The caller counts it: the number of earlier calls in this pass with the same
+             *     call key, plus one. It starts again at 1 in a new run. The server does not
+             *     count it.
+             *
+             */
+            occurrence: number;
+            /** @description The JSON-RPC id of the agent's request, as text */
+            jsonrpc_id?: string;
+            kind: components["schemas"]["CallKind"];
+            /** @description The MCP server name. Required for kind `mcp`. */
+            server?: string;
+            /** @description The tool name. Required for kinds `mcp` and `tool`. */
+            tool?: string;
+            /** @description An SDK step name. The step key is then `{step_name}#{occurrence}`. */
+            step_name?: string;
+            /** @description The call's arguments (any valid JSON) */
+            args: unknown;
+            /** @description The effect that the caller knows, from the tool's `readOnlyHint` or the SDK
+             *     decorator. A policy rule wins over it.
+             *      */
+            effect_hint?: components["schemas"]["StepEffect"];
+            trace_context?: components["schemas"]["TraceContext"];
+        };
+        /** @enum {string} */
+        CallAction: "execute" | "replay" | "wait" | "deny";
+        CallBeginResponse: {
+            /** Format: uuid */
+            run_id: string;
+            /** Format: int64 */
+            seq: number;
+            step_key: string;
+            action: components["schemas"]["CallAction"];
+            /** @description The external id of the step's span */
+            span_id: string;
+            /** @description For `execute`. The caller sends it upstream in `_meta`. */
+            idempotency_key?: string;
+            /** @description For `execute`. The arguments to send upstream; a human may have edited them at a gate. */
+            effective_args?: unknown;
+            /** @description For `replay`. The recorded result (any valid JSON). */
+            result?: unknown;
+            /** @description For `replay`. The recorded error flag. */
+            is_error?: boolean;
+            /** @description For `replay`. True when the result comes from an earlier pass of this run, not from a source run. */
+            resumed?: boolean;
+            /** @description For `replay`. The recorded step. */
+            source?: components["schemas"]["StepRef"];
+            /** @description For `wait`. The gate the call waits on. */
+            gate?: components["schemas"]["Gate"];
+            /**
+             * Format: int64
+             * @description For `wait`. How long to hold the agent's call before it returns the error
+             *     that tells the agent to retry.
+             *
+             */
+            hold_for_ms?: number;
+            /** @description For `deny`. Why the call does not run. */
+            reason?: string;
+        };
+        CallCompleteRequest: {
+            client_call_id: string;
+            /** @description The full upstream result (any valid JSON) */
+            result?: unknown;
+            /**
+             * @description The result's error flag (MCP `isError`)
+             * @default false
+             */
+            is_error: boolean;
+            /** @description A transport or protocol error, when there is no result */
+            error?: string;
+        };
+        CallAbandonRequest: {
+            client_call_id: string;
+        };
+        /** @enum {string} */
+        GateKind: "approval" | "divergence" | "in_doubt";
+        /**
+         * @description An `approved` gate becomes `consumed` when a call claims it, and `approved` again when that call is abandoned.
+         * @enum {string}
+         */
+        GateStatus: "pending" | "approved" | "rejected" | "expired" | "cancelled" | "consumed";
+        /**
+         * @description `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+         * @enum {string}
+         */
+        GateVerdict: "approve" | "reject" | "use_recorded" | "supply_result" | "go_live";
+        /**
+         * @description `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
+         *     the run. `run_tool`: this tool for the rest of the run.
+         *
+         * @enum {string}
+         */
+        GateScope: "once" | "run_tool_args" | "run_tool";
+        GateDecision: {
+            decision_id: string;
+            verdict: components["schemas"]["GateVerdict"];
+            scope: components["schemas"]["GateScope"];
+            edited_args?: components["schemas"]["PayloadRef"];
+            /** @description The result that a human supplied */
+            result?: components["schemas"]["PayloadRef"];
+            /** Format: int64 */
+            candidate_seq?: number;
+            comment?: string;
+            /** @description `local` on a loopback bind, else the name of the token */
+            decided_by: string;
+            /** Format: date-time */
+            decided_at: string;
+        };
+        Gate: {
+            id: string;
+            kind: components["schemas"]["GateKind"];
+            status: components["schemas"]["GateStatus"];
+            /**
+             * Format: uuid
+             * @description The run of the step that holds the gate. A retried call that adopts the gate becomes its holder.
+             */
+            run_id: string;
+            /** Format: int64 */
+            seq: number;
+            /**
+             * Format: uuid
+             * @description The run that opened the gate. Adoption does not change it.
+             */
+            origin_run_id: string;
+            server?: string;
+            tool?: string;
+            args_hash?: string;
+            input?: components["schemas"]["PayloadRef"];
+            /** @description For a divergence gate, the unconsumed recorded steps of the source run that the call can use */
+            candidates?: number[];
+            /** Format: int64 */
+            policy_version?: number;
+            policy_rule?: string;
+            /** @enum {string} */
+            on_timeout: "deny" | "allow";
+            /** Format: date-time */
+            requested_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            decision?: components["schemas"]["GateDecision"];
+        };
+        GateList: {
+            gates: components["schemas"]["Gate"][];
+            total: number;
+        };
+        GateCount: {
+            count: number;
+        };
+        GateDecisionRequest: {
+            /** @description The decider's id for this decision. The same id again is a no-op. */
+            decision_id: string;
+            verdict: components["schemas"]["GateVerdict"];
+            /** @description With `approve`, the arguments to send upstream in place of the agent's (any valid JSON) */
+            edited_args?: unknown;
+            /** @description With `supply_result`, the result to give the agent (any valid JSON) */
+            result?: unknown;
+            /**
+             * Format: int64
+             * @description With `use_recorded`, the recorded step to use
+             */
+            candidate_seq?: number;
+            scope?: components["schemas"]["GateScope"];
+            comment?: string;
+        };
+        GateConflictError: {
+            code: string;
+            message: string;
+            gate?: components["schemas"]["Gate"];
+        };
+        /** @enum {string} */
+        ExecutorKind: "shim" | "cli" | "sdk";
+        /** @description The MCP `clientInfo` that the agent sent in `initialize` */
+        ClientInfo: {
+            name: string;
+            version?: string;
+        };
+        ExecutorRegisterRequest: {
+            executor_id: string;
+            kind: components["schemas"]["ExecutorKind"];
+            /** @description The MCP server name. A shim sends it. */
+            server?: string;
+            /** @description The command of a stdio upstream */
+            upstream_argv?: string[];
+            /** @description The URL of an HTTP upstream (`continua mcp wrap --url`) */
+            upstream_url?: string;
+            cwd: string;
+            /** @description The executor's ancestor processes, parent first */
+            pid_chain: components["schemas"]["ProcessIdentity"][];
+            client_info?: components["schemas"]["ClientInfo"];
+            capture_group?: string;
+            /**
+             * Format: uuid
+             * @description The run from `CONTINUA_RUN_ID`, when the executor has it
+             */
+            run_id?: string;
+        };
+        Executor: {
+            executor_id: string;
+            kind: components["schemas"]["ExecutorKind"];
+            server?: string;
+            upstream_argv?: string[];
+            upstream_url?: string;
+            cwd: string;
+            pid_chain: components["schemas"]["ProcessIdentity"][];
+            client_info?: components["schemas"]["ClientInfo"];
+            capture_group?: string;
+            /**
+             * Format: uuid
+             * @description The run the executor is bound to, from `CONTINUA_RUN_ID` or a process chain match
+             */
+            run_id?: string;
+            /** @description True while the executor holds attachExecutor open */
+            attached: boolean;
+            /** Format: date-time */
+            registered_at: string;
+        };
+        ExecutorPollRequest: {
+            executor_id: string;
+            servers: string[];
+            /** @default 25000 */
+            wait_ms: number;
+        };
+        /** @description One compensation to run upstream. The executor reports its result with
+         *     completeCall on `run_id` and `seq`, with this `client_call_id`.
+         *      */
+        ExecutorWork: {
+            /** Format: uuid */
+            run_id: string;
+            /**
+             * Format: int64
+             * @description The compensation step
+             */
+            seq: number;
+            client_call_id: string;
+            server: string;
+            tool: string;
+            /** @description The compensator's arguments (any valid JSON) */
+            args: unknown;
+            /** @description `undo:{run_id}:{seq}`. The executor sends it upstream in `_meta`. */
+            idempotency_key: string;
+            /** Format: int32 */
+            attempt: number;
+        };
+        /** @description The policy document: `version`, `defaults`, and rules per server under
+         *     `servers`. The first matching rule of a server wins. Verdicts are `allow`,
+         *     `deny` and `require_approval`; the default is `allow`, and a server can set
+         *     `default: {verdict: require_approval}`.
+         *      */
+        PolicyDocument: Record<string, never>;
+        Policy: {
+            /**
+             * Format: int64
+             * @description The stored version. 0 means no policy is stored, and `doc` is the built-in default.
+             */
+            version: number;
+            doc: components["schemas"]["PolicyDocument"];
+            /** Format: date-time */
+            created_at?: string;
+        };
+        PutPolicyRequest: {
+            doc: components["schemas"]["PolicyDocument"];
+        };
+        /** @enum {string} */
+        PolicyVerdict: "allow" | "deny" | "require_approval";
+        PolicyTestRequest: {
+            server: string;
+            tool: string;
+            /** @description The call's arguments (any valid JSON) */
+            args: unknown;
+            /** @description The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it. */
+            read_only_hint?: boolean;
+        };
+        PolicyTestResponse: {
+            verdict: components["schemas"]["PolicyVerdict"];
+            effect: components["schemas"]["StepEffect"];
+            /** Format: int64 */
+            policy_version: number;
+            /** @description Where the matching rule is in the document. Absent when a default decided. */
+            rule?: string;
+            /** @description The matching rule's `undo` declaration (any valid JSON) */
+            undo?: unknown;
+        };
+        /** @description Give `from_seq` or `seqs`, not both. */
+        UndoRequest: {
+            /**
+             * Format: int64
+             * @description Undo the completed write steps with this `seq` or a later one
+             */
+            from_seq?: number;
+            /** @description Undo these steps */
+            seqs?: number[];
+            /**
+             * @description Return the plan and queue nothing
+             * @default false
+             */
+            dry_run: boolean;
+        };
+        /**
+         * @description `manual`: the user must do it by hand and tick it. `cannot_undo`: no
+         *     compensator, or the tool is irreversible. `in_doubt`: decide the step's gate
+         *     first; the plan waits.
+         *
+         * @enum {string}
+         */
+        UndoItemState: "planned" | "queued" | "running" | "done" | "failed" | "manual" | "cannot_undo" | "in_doubt" | "skipped";
+        UndoPlanItem: {
+            /**
+             * Format: int64
+             * @description The original step
+             */
+            seq: number;
+            server?: string;
+            tool?: string;
+            /** Format: int64 */
+            completion_order?: number;
+            state: components["schemas"]["UndoItemState"];
+            /**
+             * Format: int64
+             * @description The `undo` step, once it is queued
+             */
+            compensation_seq?: number;
+            /** @description For a `manual` item, what the user must do */
+            instruction?: string;
+            reason?: string;
+        };
+        UndoPlan: {
+            /** Format: uuid */
+            run_id: string;
+            dry_run: boolean;
+            /** @description In the order the compensations run, reverse completion order */
+            items: components["schemas"]["UndoPlanItem"][];
+        };
+        UndoDoneRequest: {
+            /**
+             * @description `done`: the user did the compensation by hand. `skipped`: leave this step as it is and go on.
+             * @enum {string}
+             */
+            outcome: "done" | "skipped";
+            note?: string;
+        };
     };
     responses: {
         /** @description The engine is not available on this server: it stores its data in SQLite (no
@@ -1565,10 +2666,66 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description The request is not valid */
+        InvalidRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Unauthorized - missing or invalid bearer token */
+        Unauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The run, step, gate, executor or payload does not exist */
+        NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The request conflicts with the engine's state, for example a call on a finished
+         *     run. Code `engine_owned_elsewhere` means that another `continua` process owns the
+         *     engine of this home.
+         *      */
+        EngineConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description This server does not implement the endpoint yet. Engine v2 is in development, and
+         *     each of its endpoints answers `501` with code `not_implemented` until it is built.
+         *      */
+        NotImplemented: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
     };
     parameters: {
         /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
         SelectedProjectId: string;
+        /** @description The run id */
+        RunId: string;
+        /** @description The step's `seq` in the run */
+        StepSeq: number;
+        /** @description The gate id */
+        GateId: string;
     };
     requestBodies: never;
     headers: never;
@@ -2729,6 +3886,767 @@ export interface operations {
                 };
             };
             501: components["responses"]["EngineUnavailable"];
+        };
+    };
+    listRuns: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+                status?: components["schemas"]["RunStatus"];
+                origin?: components["schemas"]["RunOrigin"];
+                name?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of runs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    createRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRunRequest"];
+            };
+        };
+        responses: {
+            /** @description The run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    getRun: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run, its steps in `seq` order, and its gates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    finishRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinishRunRequest"];
+            };
+        };
+        responses: {
+            /** @description The finished run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    cancelRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cancelled run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    forkRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForkRunRequest"];
+            };
+        };
+        responses: {
+            /** @description The armed run and its launch command */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForkRunResponse"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    releaseRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The released run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    beginCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description What the caller does with the call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallBeginResponse"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    completeCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+                /** @description The step's `seq` in the run */
+                seq: components["parameters"]["StepSeq"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallCompleteRequest"];
+            };
+        };
+        responses: {
+            /** @description The completed step */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunStep"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    abandonCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+                /** @description The step's `seq` in the run */
+                seq: components["parameters"]["StepSeq"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallAbandonRequest"];
+            };
+        };
+        responses: {
+            /** @description The abandoned step */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunStep"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    resolveCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description The run that the call joined, and what the caller does with the call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallBeginResponse"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    undoRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoRequest"];
+            };
+        };
+        responses: {
+            /** @description The undo plan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoPlan"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    markUndoDone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+                /** @description The step's `seq` in the run */
+                seq: components["parameters"]["StepSeq"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoDoneRequest"];
+            };
+        };
+        responses: {
+            /** @description The undo plan after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoPlan"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    getPayload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The SHA-256 of the payload's bytes, in lowercase hex */
+                sha256: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The payload (any valid JSON) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    listGates: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+                status?: components["schemas"]["GateStatus"];
+                kind?: components["schemas"]["GateKind"];
+                run_id?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of gates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    countGates: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+                status?: components["schemas"]["GateStatus"];
+                kind?: components["schemas"]["GateKind"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The number of gates that match */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateCount"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    getGate: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The gate id */
+                id: components["parameters"]["GateId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The gate */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Gate"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    waitGate: {
+        parameters: {
+            query?: {
+                /** @description How long to wait for a decision, in milliseconds */
+                wait_ms?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The gate id */
+                id: components["parameters"]["GateId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The decided, expired or cancelled gate */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Gate"];
+                };
+            };
+            /** @description The gate is still pending */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    decideGate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The gate id */
+                id: components["parameters"]["GateId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GateDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description The gate with its decision */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Gate"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description The gate has a different decision (code `gate_decided`), or another
+             *     `continua` process owns the engine (code `engine_owned_elsewhere`). With
+             *     `gate_decided` the body has the gate and its stored decision.
+             *      */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateConflictError"];
+                };
+            };
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    registerExecutor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExecutorRegisterRequest"];
+            };
+        };
+        responses: {
+            /** @description The executor */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Executor"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    attachExecutor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The executor id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attachment, held open; the body is newlines only */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    pollExecutor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExecutorPollRequest"];
+            };
+        };
+        responses: {
+            /** @description One compensation to run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutorWork"];
+                };
+            };
+            /** @description No compensation is waiting */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    getPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The active policy document and its version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Policy"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    putPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutPolicyRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored policy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Policy"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    testPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyTestRequest"];
+            };
+        };
+        responses: {
+            /** @description The policy result for the call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyTestResponse"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            501: components["responses"]["NotImplemented"];
         };
     };
     listProjects: {
