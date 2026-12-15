@@ -117,7 +117,12 @@ def span(
 | `"retrieval"` | A retrieval / search step (vector store, BM25, etc.). |
 | `"embedding"` | An embedding model call. |
 | `"generation"` | A non-chat generation step (image, audio, structured output). |
+| `"evaluator"` | A step that scores or grades an output. |
+| `"guardrail"` | A safety or policy check on an input or output. |
 | `"default"` | Anything that doesn't fit the categories above. |
+
+The read API returns the kind in upper case, such as `EMBEDDING`, and `default` as
+`CUSTOM`.
 
 ### `SpanContext` event methods
 

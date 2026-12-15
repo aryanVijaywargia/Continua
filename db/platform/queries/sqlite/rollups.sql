@@ -16,13 +16,13 @@ SET
         WHEN failed_spans = 0 AND status IN ('failed', 'error', 'cancelled') THEN 1
         ELSE failed_spans
     END,
-    -- Milliseconds rounded half away from zero, as Postgres rounds a numeric to a
-    -- bigint. Integer arithmetic keeps every digit; a REAL quotient does not past 2^53
-    -- microseconds.
+    -- Milliseconds rounded half up, as Postgres rounds a numeric to a bigint. Integer
+    -- arithmetic keeps every digit; a REAL quotient does not past 2^53 microseconds. A
+    -- trace that ends before it starts has no duration: records of other batches can
+    -- set the two times so (#382).
     duration_ms = CASE
-        WHEN end_time IS NOT NULL AND start_time IS NOT NULL
-        THEN (end_time - start_time + CASE WHEN end_time >= start_time THEN 500 ELSE -500 END) / 1000
-        ELSE duration_ms
+        WHEN end_time IS NULL OR start_time IS NULL THEN duration_ms
+        WHEN end_time >= start_time THEN (end_time - start_time + 500) / 1000
     END
 WHERE id = sqlc.arg(trace_id);
 
@@ -30,13 +30,15 @@ WHERE id = sqlc.arg(trace_id);
 -- Recompute the span totals that the span triggers keep from every span of the trace:
 -- the repair for totals that a write outside the triggers left wrong. Run RollupTrace
 -- after it. sqlc's SQLite grammar has no UPDATE ... FROM, so one row-value subquery
--- computes the totals.
+-- computes the totals. The token totals stop at the INTEGER maximum, as in the span
+-- triggers (0003). SUM fails on an integer overflow, so they are a TOTAL, a REAL: exact
+-- up to 2^53 tokens.
 UPDATE traces
 SET (total_spans, total_tokens_in, total_tokens_out, span_cost_sum, failed_spans) = (
     SELECT
         COUNT(*),
-        COALESCE(SUM(spans.prompt_tokens), 0),
-        COALESCE(SUM(spans.completion_tokens), 0),
+        CAST(min(TOTAL(spans.prompt_tokens), 9223372036854775807) AS INTEGER),
+        CAST(min(TOTAL(spans.completion_tokens), 9223372036854775807) AS INTEGER),
         COALESCE(SUM(spans.total_cost), 0),
         COUNT(CASE WHEN spans.status IN ('failed', 'error') THEN 1 END)
     FROM spans

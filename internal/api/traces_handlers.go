@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -16,6 +17,15 @@ import (
 func (s *Server) ListTraces(w http.ResponseWriter, r *http.Request, params ListTracesParams) {
 	scope, ok := scopeFromRequest(w, r)
 	if !ok {
+		return
+	}
+	if err := cmp.Or(
+		enumParamError("sort_by", params.SortBy, StartedAt),
+		enumParamError("sort_dir", params.SortDir, ListTracesParamsSortDirAsc, ListTracesParamsSortDirDesc),
+		enumParamError("status", params.Status,
+			ListTracesParamsStatusRunning, ListTracesParamsStatusCompleted, ListTracesParamsStatusFailed),
+	); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
 

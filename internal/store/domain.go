@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,15 +28,23 @@ type Trace struct {
 	ProjectID uuid.UUID
 	SessionID *uuid.UUID
 	// TraceID is the external id the producer sent.
-	TraceID          string
-	Name             *string
-	UserID           *string
-	Tags             []string
-	Environment      *string
-	Release          *string
-	Metadata         json.RawMessage
-	Input            json.RawMessage
-	Output           json.RawMessage
+	TraceID     string
+	Name        *string
+	UserID      *string
+	Tags        []string
+	Environment *string
+	Release     *string
+	Metadata    json.RawMessage
+	Input       json.RawMessage
+	Output      json.RawMessage
+
+	InputTruncated          *bool
+	InputOriginalSizeBytes  *int64
+	InputTruncationReason   *string
+	OutputTruncated         *bool
+	OutputOriginalSizeBytes *int64
+	OutputTruncationReason  *string
+
 	Status           string
 	StartTime        *time.Time
 	EndTime          *time.Time
@@ -94,11 +103,19 @@ type UpsertTraceParams struct {
 	Environment *string
 	Release     *string
 	Metadata    json.RawMessage
-	Input       json.RawMessage
-	Output      json.RawMessage
-	Status      string
-	StartTime   *time.Time
-	EndTime     *time.Time
+
+	Input                   json.RawMessage
+	InputTruncated          *bool
+	InputOriginalSizeBytes  *int64
+	InputTruncationReason   *string
+	Output                  json.RawMessage
+	OutputTruncated         *bool
+	OutputOriginalSizeBytes *int64
+	OutputTruncationReason  *string
+
+	Status    string
+	StartTime *time.Time
+	EndTime   *time.Time
 }
 
 // SpanSummary is a span without its payload columns (input, output, thinking,
@@ -135,6 +152,17 @@ type SpanSummary struct {
 	PromptTokens     *int64
 	CompletionTokens *int64
 	TotalCost        *float64
+}
+
+// SpanKind is the read API's kind of a span type: the type in upper case, and CUSTOM for
+// the default type and for any type that ingest does not accept.
+func SpanKind(spanType string) string {
+	switch spanType {
+	case "llm", "tool", "chain", "agent", "retrieval", "embedding", "generation", "evaluator", "guardrail":
+		return strings.ToUpper(spanType)
+	default:
+		return "CUSTOM"
+	}
 }
 
 // SpanPayload is the payload of one span. Each field is nil when the span has none.
