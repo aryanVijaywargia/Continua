@@ -207,7 +207,8 @@ export function TraceDetailWorkspaceProvider({
     hasTimelineSnapshot: timelineLoad.hasSnapshot,
   });
   const retrySafetyAnalysisRaw = useRetrySafetyAnalysis(spans, events);
-  const showRetrySafety = timelineStatus === 'FAILED';
+  // Retry safety reads the effect events: with none loaded, it has no verdict.
+  const showRetrySafety = timelineStatus === 'FAILED' && timelineLoad.hasSnapshot;
   const retrySafetyAnalysis = showRetrySafety ? retrySafetyAnalysisRaw : null;
   const visibleRetrySafetyAssessments = showRetrySafety
     ? retrySafetyAnalysisRaw.spanAssessments

@@ -9,14 +9,14 @@ import { SpanBreadcrumb } from './SpanBreadcrumb';
 interface FailureSummaryProps {
   summary: FailureSummaryData;
   /** False while the trace events are not loaded: the error event count is not known. */
-  eventsLoaded?: boolean;
+  eventsLoaded: boolean;
   onJumpToPrimaryFailedSpan: (spanId: string) => void;
   traceRetrySafety?: RetrySafetyAssessment | null;
 }
 
 export function FailureSummary({
   summary,
-  eventsLoaded = true,
+  eventsLoaded,
   onJumpToPrimaryFailedSpan,
   traceRetrySafety = null,
 }: FailureSummaryProps) {

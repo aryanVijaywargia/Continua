@@ -1,4 +1,4 @@
-import { useState, type ButtonHTMLAttributes } from 'react';
+import { useRef, useState, type ButtonHTMLAttributes } from 'react';
 import { Link } from 'react-router-dom';
 import { Download, PanelRight, RotateCcw, Zap } from 'lucide-react';
 import type { Trace } from '../../api/client';
@@ -33,7 +33,7 @@ function HeaderButton({ children, className = '', ...props }: ButtonHTMLAttribut
     <button
       type="button"
       {...props}
-      className={`inline-flex h-7 items-center gap-1.5 rounded-[3px] border border-line-strong px-2.5 text-xs text-fg-2 hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
+      className={`inline-flex h-7 items-center gap-1.5 rounded-[3px] border border-line-strong px-2.5 text-xs text-fg-2 hover:bg-hover hover:text-fg aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${className}`}
     >
       {children}
     </button>
@@ -67,12 +67,20 @@ export function TraceDetailHeader({
     useTraceDetailWorkspace();
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  // Set at once on a click, so a second click before the next render does nothing.
+  const exportingRef = useRef(false);
 
   // The export waits while the events load, so the button shows that it is busy.
+  // It stays enabled (aria-disabled), so keyboard focus stays on it.
   const handleExport = async () => {
+    if (exportingRef.current) {
+      return;
+    }
+    exportingRef.current = true;
     setExportError(null);
     setIsExporting(true);
     const error = await exportTrace();
+    exportingRef.current = false;
     setIsExporting(false);
     setExportError(error);
   };
@@ -177,7 +185,7 @@ export function TraceDetailHeader({
               Not exported. Error loading events: {exportError}
             </span>
           ) : null}
-          <HeaderButton disabled={isExporting} onClick={handleExport}>
+          <HeaderButton aria-disabled={isExporting || undefined} onClick={handleExport}>
             <Download aria-hidden="true" className="h-3.5 w-3.5" />
             {isExporting ? 'Exporting…' : 'Export JSON'}
           </HeaderButton>

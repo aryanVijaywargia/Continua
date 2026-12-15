@@ -75,7 +75,10 @@ export interface TraceDetailWorkspaceValue {
   traceCostSeries: TraceCostSeries | null;
   openWaits: OpenWait[];
   waitStallAssessment: WaitStallAssessment | null;
-  /** Non-null only while the trace is FAILED (retry safety is failure-scoped). */
+  /**
+   * Non-null only while the trace is FAILED (retry safety is failure-scoped)
+   * and its events are loaded (the verdict reads the effect events).
+   */
   retrySafetyAnalysis: RetrySafetyAnalysis | null;
   visibleRetrySafetyAssessments: ReadonlyMap<string, RetrySafetyAssessment>;
 

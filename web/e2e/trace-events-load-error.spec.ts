@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Download, type Page, type Route } from '@playwright/test';
 import type { Span, TimelineEvent } from '../src/api/client';
 import { TRACE_DETAIL } from '../src/test/traceFixtures';
 
@@ -139,10 +139,17 @@ test('Export JSON writes no empty timeline when the events do not load (#673)', 
   await mockTrace(page, timeline);
   await page.clock.install();
   await page.goto(`/traces/${TRACE_ID}?project_id=${PROJECT_ID}`);
+  const downloads: Download[] = [];
+  page.on('download', (download) => downloads.push(download));
 
   // The first load is still retrying: the export waits for it.
-  await page.getByRole('button', { name: 'Export JSON' }).click();
-  await expect(page.getByRole('button', { name: 'Exporting…' })).toBeDisabled();
+  const exportButton = page.getByRole('button', { name: 'Export JSON' });
+  await exportButton.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Exporting…' })).toHaveAttribute(
+    'aria-disabled',
+    'true'
+  );
 
   const exportAlert = page.getByRole('alert').filter({ hasText: 'Not exported' });
   await expect(async () => {
@@ -151,12 +158,16 @@ test('Export JSON writes no empty timeline when the events do not load (#673)', 
       timeout: 200,
     });
   }).toPass({ timeout: 10_000 });
+  expect(downloads).toHaveLength(0);
+  // The button stayed enabled while it waited, so keyboard focus stayed on it.
+  await expect(exportButton).toBeFocused();
 
   timeline.failing = false;
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export JSON' }).click();
+  await page.keyboard.press('Enter');
   const file = JSON.parse(await readFile(await (await download).path(), 'utf8'));
 
   expect(file.timeline).toHaveLength(EVENT_COUNT);
+  expect(downloads).toHaveLength(1);
   await expect(exportAlert).toHaveCount(0);
 });
