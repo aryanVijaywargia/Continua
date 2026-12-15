@@ -9,16 +9,19 @@ from typing import Callable, Iterator
 
 import pytest
 
-from tests.support import assert_event_metadata
-
 from continua.client import Continua
 from continua.span import (
-    SpanContext,
     _MAX_EVENT_SEQUENCE,
+    SpanContext,
     get_current_span,
     span,
 )
 from continua.trace import TraceContext
+from tests.support import (
+    assert_event_metadata,
+    install_stepping_back_clock,
+    parse_rfc3339_timestamp,
+)
 
 
 class StubClient:
@@ -254,6 +257,22 @@ def test_span_helper_function():
             assert s.name == "test_span"
             assert s.kind == "tool"
             assert s.metadata == {"key": "value"}
+
+
+def test_span_and_trace_end_times_survive_wall_clock_step_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wall clock that steps back mid-span still yields end_time >= start_time."""
+    install_stepping_back_clock(monkeypatch, "continua.trace", "continua.span")
+    stub_client = StubClient()
+
+    with traced_span(stub_client) as s:
+        s.log("work")
+
+    for record in (stub_client.spans[-1], stub_client.traces[-1]):
+        start_time = parse_rfc3339_timestamp(record["start_time"])
+        end_time = parse_rfc3339_timestamp(record["end_time"])
+        assert end_time > start_time
 
 
 def test_explicit_events_receive_monotonic_sequence_and_timestamps():

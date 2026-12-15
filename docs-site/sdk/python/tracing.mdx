@@ -171,6 +171,13 @@ The SDK uses Python `contextvars` internally:
 This means context propagates correctly across function calls, including async code that
 preserves `contextvars`. Threads need explicit context propagation.
 
+## Timestamps
+
+A trace or span takes `start_time` from the wall clock when it opens. Its `end_time`
+is `start_time` plus the elapsed time from `time.monotonic()`. If the wall clock steps
+back while the block runs (an NTP correction, a VM resume), `end_time` is still not
+before `start_time`, so the server accepts the record.
+
 ## Common patterns
 
 ### Manual trace boundary
