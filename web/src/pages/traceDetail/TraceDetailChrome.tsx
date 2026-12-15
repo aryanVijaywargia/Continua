@@ -1,9 +1,8 @@
 import type { ReactNode } from 'react';
 import type { TraceDetail } from '../../api/client';
 import { Tabs, type TabItem } from '../../components/ui/Tabs';
+import type { TraceDetailSectionId } from '../../utils/traceDetailSearchParams';
 import { describeEngineWaitState } from '../engineWaitState';
-
-export type TraceDetailSectionId = 'execution' | 'events' | 'metrics' | 'engine' | 'replay';
 
 /** Shared by the section tabs and their panel. */
 export const TRACE_SECTION_TABS_ID = 'trace-section';
