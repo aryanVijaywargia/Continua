@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -37,6 +39,13 @@ func TestDoctorOnSQLite(t *testing.T) {
 
 	platformFiles, err := fs.Glob(schema.Platform, "*.sql")
 	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(home, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "continua.db"), nil, 0o600))
+	out, err = runCommand(t, nil, "doctor")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "Schema:   not migrated yet: continua applies platform "+
+		strconv.Itoa(len(platformFiles))+" at the next start\n")
+
 	runDemoCommand(t)
 	var serveOut bytes.Buffer
 	_, stop := startServer(t, serveOptions{out: &serveOut})
@@ -95,4 +104,11 @@ func TestDoctorOnPostgres(t *testing.T) {
 	assert.Regexp(t, `Schema:   platform \d+\n`, out)
 	assert.Contains(t, out, "Schema:   engine: none yet\n")
 	assert.Contains(t, out, "Size:     ")
+
+	_, err = db.pool.Exec(context.Background(), "UPDATE schema_migrations SET version = 999999")
+	require.NoError(t, err)
+	out, err = runCommand(t, nil, "doctor")
+	require.EqualError(t, err, "doctor found 1 problem(s)")
+	assert.Regexp(t, `Schema:   PROBLEM: platform 999999: this binary knows platform \d+, so it cannot migrate `+
+		`the database: run a newer continua\n`, out)
 }

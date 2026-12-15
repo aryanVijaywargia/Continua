@@ -46,8 +46,13 @@ func fileSize(path string) (int64, error) {
 // the file in WAL mode, and a connection in WAL mode holds a shared lock on the file for
 // as long as it is open, idle or not; InUse asks for an exclusive lock without waiting.
 // A connection that opens the file while InUse holds that lock, for a moment, waits for
-// it (busy_timeout). A file that does not exist is not in use, and InUse does not create
-// it.
+// it (busy_timeout). A file that does not exist, is not an SQLite database or is damaged
+// is not in use: no server can open it. InUse does not create the file.
+//
+// When no connection has the file open, InUse's own connection is the last to close, and
+// SQLite then moves a WAL that a crash left behind into the file, as the next start
+// would. The driver offers no way to stop that (SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE), and a
+// read-only connection cannot take the exclusive lock.
 func InUse(ctx context.Context, path string) (inUse bool, err error) {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -61,19 +66,24 @@ func InUse(ctx context.Context, path string) (inUse bool, err error) {
 	defer func() { err = errors.Join(err, db.Close()) }()
 	var tables int
 	err = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&tables)
-	if isBusy(err) {
+	switch {
+	case isBusy(err):
 		return true, nil
-	}
-	if err != nil {
+	case err == nil, isNotADatabase(err):
+		return false, nil
+	default:
 		return false, fmt.Errorf("lock %s: %w", path, err)
 	}
-	return false, nil
 }
 
-// Delete deletes the SQLite file at path, its WAL and shared-memory files, and its write
-// gate, and no other file. It refuses with ErrInUse, and deletes nothing, while a
-// connection has the file open (InUse) or a writer holds the write gate. A file that does
-// not exist is not an error.
+// Delete deletes the SQLite file at path and its WAL and shared-memory files, and no
+// other file. It refuses with ErrInUse, and deletes nothing, while a connection has the
+// file open (InUse) or a writer holds the write gate. A file that does not exist is not
+// an error.
+//
+// Delete keeps the gate's empty file. A process that waits for the gate holds that file
+// open; were a new file to take its place, that process and a later one would each hold
+// a gate.
 func Delete(ctx context.Context, path string) error {
 	gate, err := tryLockPath(gatePath(path))
 	if errors.Is(err, errLocked) {
@@ -82,20 +92,9 @@ func Delete(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	err = deleteUnlessInUse(ctx, path)
-	// Windows removes no open file, so the gate closes before its file goes.
-	releaseLock(gate)
-	if err != nil {
-		return err
-	}
-	return removeIfExists(gatePath(path))
-}
-
-// deleteUnlessInUse deletes the file at path, its WAL and its shared-memory file, unless
-// a connection has the file open. Its caller holds the write gate, which a store takes
-// before its first connection to the file, so no store connects between the check and
-// the deletes.
-func deleteUnlessInUse(ctx context.Context, path string) error {
+	// A store creates the file and opens its first connection while it holds the gate,
+	// so none connects between the check and the deletes.
+	defer releaseLock(gate)
 	inUse, err := InUse(ctx, path)
 	if err != nil {
 		return err
@@ -117,21 +116,31 @@ func removeIfExists(path string) error {
 }
 
 // SchemaVersions returns the schema version that Migrate recorded for each component in
-// the SQLite file at path. It neither creates nor migrates the file. A read-only
-// connection would leave the shared-memory file behind when no other connection has the
-// file open; this query-only one removes it at close, as a store does.
+// the SQLite file at path, and no version for a file that Migrate has not run on, such
+// as an empty one. It neither creates nor migrates the file. A read-only connection
+// would leave the shared-memory file behind when no other connection has the file open;
+// this query-only one removes it at close, as a store does, and so moves a WAL that a
+// crash left behind into the file (see InUse).
 func SchemaVersions(ctx context.Context, path string) (versions map[string]int, err error) {
 	db, err := sql.Open("sqlite", fileURI(path)+"?mode=rw&_pragma=busy_timeout(5000)&_pragma=query_only(1)")
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
+	versions = make(map[string]int)
+	var tables int
+	if err := db.QueryRowContext(ctx,
+		"SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'schema_versions'").Scan(&tables); err != nil {
+		return nil, fmt.Errorf("read the schema versions of %s: %w", path, err)
+	}
+	if tables == 0 {
+		return versions, nil
+	}
 	rows, err := db.QueryContext(ctx, "SELECT component, version FROM schema_versions")
 	if err != nil {
 		return nil, fmt.Errorf("read the schema versions of %s: %w", path, err)
 	}
 	defer func() { err = errors.Join(err, rows.Close()) }()
-	versions = make(map[string]int)
 	for rows.Next() {
 		var component string
 		var version int

@@ -7,7 +7,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -26,13 +28,18 @@ console shows in the trace's URL, or its trace_id. The file is <trace>.continua.
 current directory unless -o names another path; export does not overwrite a file.
 
 To open the trace, put the file in an empty directory as continua.db and start continua
-with CONTINUA_HOME set to that directory. export reads the trace in one transaction, so
-the server may keep running.
+with CONTINUA_HOME set to that directory. export opens the data file as a server does: it
+first applies the migrations that the file does not have yet. It reads the trace in one
+transaction, so the server may keep running. Ctrl-C stops export, and export then
+deletes the file that it began.
 
 With DATABASE_URL export refuses: it reads the SQLite store only.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runExport(cmd.Context(), cmd.OutOrStdout(), args[0], output)
+			// ExportTrace deletes its unfinished file when ctx ends.
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return runExport(ctx, cmd.OutOrStdout(), args[0], output)
 		},
 	}
 	cmd.Flags().StringVarP(&output, "output", "o", "", "the file to write (default <trace>.continua.db)")

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/api"
+	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
 // An exported trace, put in a new CONTINUA_HOME as continua.db, reads back through the
@@ -77,7 +79,7 @@ func TestExportOpensInANewHome(t *testing.T) {
 // writes no file for a trace it cannot find, overwrites no file, and refuses a trace_id
 // that two projects share.
 func TestExportRefusals(t *testing.T) {
-	setSQLiteServeTestEnv(t)
+	home := setSQLiteServeTestEnv(t)
 	t.Setenv("LOG_LEVEL", "")
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -96,6 +98,16 @@ func TestExportRefusals(t *testing.T) {
 	_, err = runCommand(t, nil, "export", "no-such-trace", "-o", "missing.db")
 	require.ErrorContains(t, err, `no trace has id or trace_id "no-such-trace"`)
 	assert.NoFileExists(t, filepath.Join(dir, "missing.db"))
+
+	// Ctrl-C cancels the context, and export deletes the file that it began.
+	s, err := sqlite.Open(context.Background(), filepath.Join(home, "continua.db"))
+	require.NoError(t, err)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = s.ExportTrace(cancelled, "demo-code-review-agent", "cancelled.db")
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NoFileExists(t, filepath.Join(dir, "cancelled.db"))
+	require.NoError(t, s.Close())
 
 	source, stop := startServer(t, serveOptions{out: &bytes.Buffer{}})
 	batch := `{"batch_key":"second-project","traces":[{"trace_id":"demo-code-review-agent","name":"copy"}]}`

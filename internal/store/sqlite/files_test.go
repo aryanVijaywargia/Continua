@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -77,10 +78,14 @@ func TestInUse(t *testing.T) {
 	require.NoError(t, stdin.Close())
 	require.NoError(t, holder.Wait())
 	requireInUse(false, "the other process closed its store")
+
+	require.NoError(t, os.WriteFile(path, bytes.Repeat([]byte("not a database "), 512), 0o600))
+	requireInUse(false, "a file that is not a database")
 }
 
-// Delete deletes the file and its companions, and no other file in the directory. While
-// a store has the file open it refuses and deletes nothing (#467).
+// Delete deletes the file, its WAL and its shared-memory file, and no other file in the
+// directory: it keeps the write gate's file. While a store has the file open it refuses
+// and deletes nothing. A file that is not a database goes too (#467).
 func TestDelete(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -102,10 +107,15 @@ func TestDelete(t *testing.T) {
 
 	require.NoError(t, s.Close())
 	require.NoError(t, sqlite.Delete(ctx, path))
-	assert.ElementsMatch(t, others, testutil.DirNames(t, dir))
+	remain := append([]string{"continua.db.write.lock"}, others...)
+	assert.ElementsMatch(t, remain, testutil.DirNames(t, dir))
 
 	require.NoError(t, sqlite.Delete(ctx, path), "a file that does not exist")
-	assert.ElementsMatch(t, others, testutil.DirNames(t, dir))
+	assert.ElementsMatch(t, remain, testutil.DirNames(t, dir))
+
+	require.NoError(t, os.WriteFile(path, bytes.Repeat([]byte("not a database "), 512), 0o600))
+	require.NoError(t, sqlite.Delete(ctx, path), "a file that is not a database")
+	assert.ElementsMatch(t, remain, testutil.DirNames(t, dir))
 }
 
 // Sizes counts the file and its WAL, and 0 for a file that does not exist.
@@ -127,7 +137,7 @@ func TestSizes(t *testing.T) {
 }
 
 // SchemaVersions reads the versions that Open recorded, from a file that no connection
-// has open, and creates no file.
+// has open, and creates no file. An empty file has no version yet.
 func TestSchemaVersions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -136,10 +146,16 @@ func TestSchemaVersions(t *testing.T) {
 	require.Error(t, err)
 	require.NoFileExists(t, path)
 
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	versions, err := sqlite.SchemaVersions(ctx, path)
+	require.NoError(t, err)
+	assert.Empty(t, versions, "an empty file")
+	require.NoError(t, os.Remove(path))
+
 	s, err := sqlite.Open(ctx, path)
 	require.NoError(t, err)
 	require.NoError(t, s.Close())
-	versions, err := sqlite.SchemaVersions(ctx, path)
+	versions, err = sqlite.SchemaVersions(ctx, path)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int{"platform": platformVersion(t)}, versions)
 	assert.ElementsMatch(t, []string{"continua.db", "continua.db.write.lock"}, testutil.DirNames(t, filepath.Dir(path)),

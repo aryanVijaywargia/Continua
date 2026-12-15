@@ -406,13 +406,17 @@ func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, serve serveOptions, ha
 // default port is in use.
 const portFallbacks = 10
 
-// listen binds the server's address. When PORT is not set and the default port is not
-// available, it binds the first free port of the next portFallbacks, and says so on out:
-// the SDK sends to the default port unless CONTINUA_ENDPOINT names another.
+// listen binds the server's address. When PORT is not set and another program holds the
+// default port, it binds the first free port of the next portFallbacks, and says so on
+// out: the SDK sends to the default port unless CONTINUA_ENDPOINT names another. Any
+// other listen error stops the start.
 func listen(out io.Writer, server *config.ServerConfig) (net.Listener, error) {
 	listener, err := net.Listen("tcp", server.Address())
 	if err == nil {
 		return listener, nil
+	}
+	if !portUnavailable(err) {
+		return nil, err
 	}
 	if server.PortSet {
 		return nil, fmt.Errorf("%w: set PORT to a free port, or unset it to take the first free port "+
@@ -420,14 +424,29 @@ func listen(out io.Writer, server *config.ServerConfig) (net.Listener, error) {
 	}
 	for next := config.DefaultPort + 1; next <= config.DefaultPort+portFallbacks; next++ {
 		nextPort := strconv.Itoa(next)
-		if listener, nextErr := net.Listen("tcp", net.JoinHostPort(server.Host, nextPort)); nextErr == nil {
-			fmt.Fprintf(out, "Port %s is not available, so Continua listens on port %s. Point the SDK at "+
-				"it with CONTINUA_ENDPOINT=%s.\n", server.Port, nextPort, serverURL(server.Host, nextPort))
+		listener, nextErr := net.Listen("tcp", net.JoinHostPort(server.Host, nextPort))
+		if nextErr == nil {
+			fmt.Fprintf(out, "Port %s is not available (%v), so Continua listens on port %s. Point the SDK "+
+				"at it with CONTINUA_ENDPOINT=%s.\n", server.Port, listenCause(err), nextPort,
+				serverURL(server.Host, nextPort))
 			return listener, nil
+		}
+		if !portUnavailable(nextErr) {
+			return nil, nextErr
 		}
 	}
 	return nil, fmt.Errorf("%w, and ports %d to %d are not available either: set PORT to a free port",
 		err, config.DefaultPort+1, config.DefaultPort+portFallbacks)
+}
+
+// listenCause returns the system's reason for a failed listen, such as "address already
+// in use", or err itself when it holds none.
+func listenCause(err error) error {
+	var sysErr *os.SyscallError
+	if errors.As(err, &sysErr) {
+		return sysErr.Err
+	}
+	return err
 }
 
 // openBrowser opens url in the default browser. The browser opens after it returns.

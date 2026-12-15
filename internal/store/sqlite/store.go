@@ -123,9 +123,6 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create the directory of %s: %w", path, err)
 	}
-	if err := createOwnerOnly(path); err != nil {
-		return nil, err
-	}
 	s := &Store{path: path, stopOptimize: make(chan struct{}), optimizeDone: make(chan struct{})}
 	if err := s.open(ctx); err != nil {
 		return nil, errors.Join(err, s.closeDBs())
@@ -135,14 +132,19 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return s, nil
 }
 
-// open opens both connection pools. It holds the write gate while it opens the first
-// connection, migrates and gathers statistics, as a write transaction would.
+// open opens both connection pools. It holds the write gate while it creates the file,
+// opens the first connection, migrates and gathers statistics, as a write transaction
+// would. A reset that deletes the file holds the gate too, so the file that the store
+// opens is the one that it created with mode 0600, or one that was there before.
 func (s *Store) open(ctx context.Context) error {
 	gate, err := s.lockGate(ctx)
 	if err != nil {
 		return err
 	}
 	defer releaseLock(gate)
+	if err := createOwnerOnly(s.path); err != nil {
+		return err
+	}
 
 	file := fileURI(s.path) + "?"
 	if s.write, err = sql.Open("sqlite", file+writePragmas); err != nil {
@@ -380,6 +382,17 @@ func conflictOrErr(err error) error {
 		return &store.ConflictError{Code: "SQLITE_BUSY", Err: err}
 	}
 	return err
+}
+
+// isNotADatabase reports whether err says that the file is not an SQLite database, or is
+// a damaged one: SQLITE_NOTADB or SQLITE_CORRUPT.
+func isNotADatabase(err error) bool {
+	var sqliteErr *moderncsqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		return false
+	}
+	code := sqliteErr.Code() & 0xff
+	return code == sqlite3.SQLITE_NOTADB || code == sqlite3.SQLITE_CORRUPT
 }
 
 // isBusy reports whether err is SQLite's SQLITE_BUSY, or one of its extended codes: a

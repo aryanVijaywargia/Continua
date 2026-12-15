@@ -39,7 +39,7 @@ Use the checked-in code, contracts, and migrations as the authoritative current-
 ## What Exists Today
 
 ### Active platform areas
-- `cmd/continua`: Cobra commands for `serve` (the default; applies platform migrations at start, engine schema on the first `/v1/engine/*` request other than the health poll; `--open` opens the console; without `PORT` it takes the next free port when 8080 is in use), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service), `doctor` (version, data file, schema versions, port and engine status), `reset` (deletes the SQLite file and its companions; SQLite only), `export <trace>` (one trace into its own SQLite file; SQLite only), hidden `migrate` and `repair-totals`, `version`
+- `cmd/continua`: Cobra commands for `serve` (the default; applies platform migrations at start, engine schema on the first `/v1/engine/*` request other than the health poll; `--open` opens the console; without `PORT` it takes the next free port when 8080 is in use), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service), `doctor` (version, data file, schema versions, port and engine status), `reset` (deletes the SQLite file and its WAL and shared-memory files; SQLite only), `export <trace>` (one trace into its own SQLite file; SQLite only), hidden `migrate` and `repair-totals`, `version`
 - `internal/api`: auth middleware, handlers, mappers, timeline pagination
 - `internal/ingest`: synchronous ingest orchestration and shared write path
 - `internal/maintenance`: the engine retention timer (at start, then every 24 h), only when engine retention is configured

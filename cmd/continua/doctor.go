@@ -18,24 +18,34 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/spf13/cobra"
 
+	pgmigrations "github.com/continua-ai/continua/db/platform/migrations/postgres"
 	"github.com/continua-ai/continua/db/schema"
+	enginemigrations "github.com/continua-ai/continua/engine/db/migrations/postgres"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
-// doctorTimeout bounds each check that waits on another process: the database
-// connection and the health request.
-const doctorTimeout = 5 * time.Second
+const (
+	// doctorTimeout bounds the database connection.
+	doctorTimeout = 5 * time.Second
+	// healthTimeout bounds a health request: a server on this machine answers at once,
+	// and another program on the port may never answer.
+	healthTimeout = 2 * time.Second
+)
 
 func doctorCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
 		Short: "Check the version, the data, the port and the engine",
 		Long: `Print the version, where the data is and its size, the schema versions, whether
-the port is free or a Continua server answers on it, and whether the durable engine is
-available. doctor changes nothing: it does not create the SQLite file and applies no
-migration. It exits with status 1 when a check finds a problem that stops the server
-from starting.`,
+a program has the SQLite file open, whether the port is free or a Continua server answers
+on it, and whether the durable engine is available. It exits with status 1 when a check
+finds a problem that stops the server or the engine from starting.
+
+doctor writes no data: it does not create the SQLite file and applies no migration. When
+no program has the file open and a crash left its WAL file behind, SQLite moves that WAL
+into the file as doctor's check closes it, as the next start would. The data stays the
+same.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDoctor(cmd.Context(), cmd.OutOrStdout())
@@ -102,6 +112,8 @@ func doctorSQLite(ctx context.Context, r *doctorReport, path string) {
 	switch platform := versions["platform"]; {
 	case err != nil:
 		r.problem("Schema", "%v", err)
+	case len(versions) == 0:
+		r.line("Schema", "not migrated yet: continua applies platform %d at the next start", len(known))
 	case platform > len(known):
 		r.problem("Schema", "%s: this binary knows platform %d, so it cannot open the file: "+
 			"run a newer continua", schemaLine(versions), len(known))
@@ -151,13 +163,24 @@ func doctorPostgres(ctx context.Context, r *doctorReport, db config.DatabaseConf
 	} else {
 		r.line("Size", "%s", byteSize(size))
 	}
-	for _, component := range []struct{ name, table string }{
-		{name: "platform", table: "schema_migrations"},
-		{name: "engine", table: "engine_schema_migrations"},
+	for _, component := range []struct {
+		name, table string
+		source      fs.FS
+		// when says when continua applies the component's pending migrations.
+		when string
+	}{
+		{name: "platform", table: "schema_migrations", source: pgmigrations.Migrations, when: "at the next start"},
+		{name: "engine", table: "engine_schema_migrations", source: enginemigrations.Migrations,
+			when: "at the first engine request"},
 	} {
+		known, err := latestMigration(component.source)
+		if err != nil {
+			r.problem("Schema", "%s: %v", component.name, err)
+			continue
+		}
 		var exists, dirty bool
 		var version int64
-		err := conn.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", component.table).Scan(&exists)
+		err = conn.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", component.table).Scan(&exists)
 		if err == nil && exists {
 			err = conn.QueryRow(ctx, "SELECT version, dirty FROM "+component.table).Scan(&version, &dirty)
 		}
@@ -168,10 +191,34 @@ func doctorPostgres(ctx context.Context, r *doctorReport, db config.DatabaseConf
 			r.line("Schema", "%s: none yet", component.name)
 		case dirty:
 			r.problem("Schema", "%s %d is dirty: a migration failed (see continua migrate force)", component.name, version)
+		case version > known:
+			r.problem("Schema", "%[1]s %[2]d: this binary knows %[1]s %[3]d, so it cannot migrate the database: "+
+				"run a newer continua", component.name, version, known)
+		case version < known:
+			r.line("Schema", "%[1]s %[2]d: continua applies %[1]s %[3]d %[4]s", component.name, version, known,
+				component.when)
 		default:
 			r.line("Schema", "%s %d", component.name, version)
 		}
 	}
+}
+
+// latestMigration returns the highest version of the golang-migrate files in source.
+func latestMigration(source fs.FS) (int64, error) {
+	names, err := fs.Glob(source, "*.up.sql")
+	if err != nil {
+		return 0, err
+	}
+	var latest int64
+	for _, name := range names {
+		number, _, _ := strings.Cut(name, "_")
+		version, err := strconv.ParseInt(number, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("migration %s: %w", name, err)
+		}
+		latest = max(latest, version)
+	}
+	return latest, nil
 }
 
 // doctorPort reports whether the server's port is free, and which server answers on it
@@ -194,13 +241,22 @@ func doctorPort(ctx context.Context, r *doctorReport, server *config.ServerConfi
 	case server.PortSet:
 		r.problem("Port", "%s is in use by another program, and PORT is set, so continua cannot start: %v", address, err)
 	default:
+		// A server that started without PORT took the first free port after it (listen).
+		for next := config.DefaultPort + 1; next <= config.DefaultPort+portFallbacks; next++ {
+			nextURL := serverURL(server.Host, strconv.Itoa(next))
+			if continuaAnswers(ctx, nextURL) {
+				r.line("Port", "%s is in use by another program, and a Continua server answers on port %d: %s",
+					address, next, nextURL)
+				return
+			}
+		}
 		r.line("Port", "%s is in use by another program: continua takes the next free port", address)
 	}
 }
 
 // continuaAnswers reports whether a Continua server answers the health request at url.
 func continuaAnswers(ctx context.Context, url string) bool {
-	ctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/api/health", http.NoBody)
 	if err != nil {

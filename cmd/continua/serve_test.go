@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
+
+	"github.com/continua-ai/continua/internal/config"
 )
 
 // startServer starts the server with serve and returns its handler, and stop, which
@@ -89,7 +91,9 @@ func TestServeTakesTheNextPortWhen8080IsTaken(t *testing.T) {
 	t.Setenv("PORT", "")
 	// A program other than this test may hold 8080: then it is taken too.
 	if taken, err := net.Listen("tcp", "127.0.0.1:8080"); err == nil {
-		t.Cleanup(func() { assert.NoError(t, taken.Close()) })
+		other := &http.Server{Handler: http.NotFoundHandler(), ReadHeaderTimeout: time.Second}
+		go func() { _ = other.Serve(taken) }()
+		t.Cleanup(func() { assert.NoError(t, other.Close()) })
 	}
 
 	var out bytes.Buffer
@@ -97,17 +101,31 @@ func TestServeTakesTheNextPortWhen8080IsTaken(t *testing.T) {
 	url, port := requireRunningAt(t, out.String())
 	assert.Greater(t, port, 8080)
 	assert.LessOrEqual(t, port, 8080+portFallbacks)
-	assert.Contains(t, out.String(), "Port 8080 is not available, so Continua listens on port "+
-		strconv.Itoa(port)+". Point the SDK at it with CONTINUA_ENDPOINT="+url+".\n")
+	assert.Regexp(t, `Port 8080 is not available \([^)]+\), so Continua listens on port `+strconv.Itoa(port)+
+		`\. Point the SDK at it with CONTINUA_ENDPOINT=`+regexp.QuoteMeta(url)+`\.\n`, out.String())
+	doctorOut, err := runCommand(t, nil, "doctor")
+	require.NoError(t, err, doctorOut)
+	assert.Contains(t, doctorOut, "Port:     127.0.0.1:8080 is in use by another program, and a Continua "+
+		"server answers on port "+strconv.Itoa(port)+": "+url+"\n")
 	stop()
 
 	t.Setenv("PORT", "8080")
 	logs := captureDefaultLog(t)
-	_, err := runCommand(t, nil, "serve")
+	_, err = runCommand(t, nil, "serve")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "127.0.0.1:8080")
 	assert.Contains(t, err.Error(), "set PORT to a free port, or unset it to take the first free port from 8080")
 	assert.NotContains(t, logs.String(), "127.0.0.1:8080", "main prints the error, so Fx must not log it")
+}
+
+// Only a port that another socket holds makes the server take another port: any other
+// listen error stops the start (#467).
+func TestListenFallsBackOnlyWhenThePortIsTaken(t *testing.T) {
+	// 192.0.2.1 is a documentation address, which no interface of this machine has.
+	_, err := listen(io.Discard, &config.ServerConfig{Host: "192.0.2.1", Port: "8080"})
+	require.Error(t, err)
+	assert.False(t, portUnavailable(err), err.Error())
+	assert.NotContains(t, err.Error(), "8081")
 }
 
 // An argument that names no subcommand is a usage error, and starts no server:
