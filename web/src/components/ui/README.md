@@ -10,7 +10,7 @@ Building blocks for the debugger redesign. Use these before you add a page-local
 - `TraceName` / `StepName` (`TraceName.tsx`) — a trace's or a step's name, or a muted "Unnamed trace" / "Unnamed step" when the name is missing, empty, or only white space. For plain text (tab titles, options, tooltips, `aria-label`), use `traceLabel` / `stepLabel` from `utils/format.ts`.
 - `SpanKindTag` — mono span-kind label (AGENT, LLM, TOOL, RETR, EMBED, STATE) in its kind color.
 - `PageHeader` / `PageHeaderStats` — breadcrumb, title row (status, title, description, actions), and a stats strip.
-- `NotFoundState` / `LoadErrorState` (`PageState.tsx`) — a whole page with no record (heading, one line, a link out), and a page that failed to load (error text, Retry).
+- `NotFoundState` / `LoadErrorState` (`PageState.tsx`) — a whole page with no record (heading, one line, a link out), and a page that failed to load (error text, Retry). In a pane, give `LoadErrorState` the pane's padding with `className`.
 - `EngineStatusPill` + `describeEngineStatus` (`engineStatus.ts`) — shell engine health ("Engine healthy · lag 0"); `short` is the label without "Engine" ("Healthy").
 - `engineHealthQueryOptions` (`engineStatus.ts`) — the engine health query key and fetch; pass your poll interval.
 

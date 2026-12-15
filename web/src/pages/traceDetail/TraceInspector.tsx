@@ -28,6 +28,7 @@ import { appendProjectToPath } from '../../utils/projectSearchParams';
 import type { RetrySafetyAssessment } from '../../utils/retrySafety';
 import { extractStateChanges } from '../../utils/stateChanges';
 import { CompactPayloadInspector, InspectorEmptyState } from './CompactPayloadInspector';
+import { TimelineNotLoaded } from './TimelineNotLoaded';
 import { TraceStatePanels } from './TraceStatePanels';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
@@ -219,6 +220,7 @@ function StepInspector({
     spanIndex,
     spans,
     projectId,
+    timelineLoad,
     trace,
     traceId,
   } = useTraceDetailWorkspace();
@@ -261,7 +263,7 @@ function StepInspector({
   const tabs: Array<TabItem<StepTab>> = [
     { id: 'payload', label: 'Payload' },
     { id: 'attributes', label: 'Attributes' },
-    { id: 'events', label: 'Events', count: spanEvents.length },
+    { id: 'events', label: 'Events', count: timelineLoad.hasSnapshot ? spanEvents.length : undefined },
     { id: 'state', label: 'State diff', count: stateChanges.length || undefined },
     ...(hasError ? [{ id: 'error' as const, label: 'Error' }] : []),
   ];
@@ -436,19 +438,23 @@ function StepInspector({
                 </li>
               ))}
             </ol>
-          ) : (
+          ) : timelineLoad.hasSnapshot ? (
             <InspectorEmptyState>
               No events were recorded for this step.
               {hasError ? ' The error message is on the Error tab.' : null}
             </InspectorEmptyState>
+          ) : (
+            <TimelineNotLoaded />
           )
         ) : null}
 
         {activeTab === 'state' ? (
           stateChanges.length > 0 ? (
             <StateDiffViewer changes={stateChanges} />
-          ) : (
+          ) : timelineLoad.hasSnapshot ? (
             <InspectorEmptyState>No state changes were recorded for this step.</InspectorEmptyState>
+          ) : (
+            <TimelineNotLoaded />
           )
         ) : null}
 

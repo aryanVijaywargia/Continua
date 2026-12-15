@@ -26,7 +26,8 @@ export function TraceDetailTabs({
   replayPreviewEnabled,
 }: {
   activeSection: TraceDetailSectionId;
-  eventCount: number;
+  /** Leave it out while the count is not known; the tab then shows no count. */
+  eventCount?: number;
   hasEngine: boolean;
   /** Narrow layouts call the execution tab "Steps". */
   isNarrow: boolean;

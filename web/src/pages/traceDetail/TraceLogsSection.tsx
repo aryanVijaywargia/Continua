@@ -10,11 +10,12 @@ import {
   type LogLine,
 } from '../../utils/traceLogs';
 import { InspectorEmptyState } from './CompactPayloadInspector';
+import { TimelineNotLoaded } from './TimelineNotLoaded';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
 /** Explicit log events with level filters, search, tail, copy, and download. */
 export function TraceLogsSection() {
-  const { events, selectSpanAndShowDetails, spanIndex } = useTraceDetailWorkspace();
+  const { events, selectSpanAndShowDetails, spanIndex, timelineLoad } = useTraceDetailWorkspace();
   const [search, setSearch] = useState('');
   const [activeLevels, setActiveLevels] = useState<Record<LogLevel, boolean>>({
     info: true,
@@ -69,6 +70,10 @@ export function TraceLogsSection() {
       // ignore — clipboard might not be available
     }
   };
+
+  if (!timelineLoad.hasSnapshot) {
+    return <TimelineNotLoaded className="px-5 py-4" />;
+  }
 
   if (lines.length === 0) {
     return (
