@@ -9,7 +9,7 @@ This guide gets you from zero to a trace visible in the debugger in under five m
 
 - Git
 - Go 1.25+, Node.js 20+ and pnpm 9+
-- A free local port `8080`
+- Local port `8080`, or `continua` takes the next free port and prints its URL
 
 ## 1. Start Continua
 
@@ -31,7 +31,8 @@ adds nothing.
 at `~/.continua/continua.db` (set `CONTINUA_HOME` to keep the file in another directory).
 It applies migrations, creates the `default` project, and listens on
 `http://127.0.0.1:8080`. On this loopback bind, the debugger and the API need no
-credential, and there is no API key.
+credential, and there is no API key. `./bin/continua --open` also opens the debugger in
+your browser. `continua doctor` checks the setup.
 
 Open the debugger:
 

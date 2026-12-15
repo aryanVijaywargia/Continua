@@ -207,6 +207,30 @@ def test_set_llm_response_out_of_range_tokens_raises(tokens_in, tokens_out):
             assert "model" not in s._build_span_data()
 
 
+@pytest.mark.parametrize("cost", [-0.01, 1_000_000])
+def test_set_cost_out_of_range_raises(cost):
+    """The server rejects a whole batch with a cost outside 0..999999.999999, so reject it here."""
+    with TraceContext(name="test_trace"):
+        with span("llm_call", kind="llm") as s:
+            with pytest.raises(ValueError, match="cost must be between 0 and 999999.999999"):
+                s.set_cost(cost)
+            with pytest.raises(ValueError, match="cost must be between 0 and 999999.999999"):
+                s.set_llm_response("gpt-4", [], "ok", cost=cost, emit_effect=False)
+            data = s._build_span_data()
+    assert "total_cost" not in data
+    assert "model" not in data
+
+
+def test_set_cost_accepts_the_bounds():
+    """Zero and 999999.999999 are valid costs."""
+    with TraceContext(name="test_trace"):
+        with span("llm_call", kind="llm") as s:
+            s.set_cost(0)
+            assert s._build_span_data()["total_cost"] == 0
+            s.set_cost(999_999.999999)
+            assert s._build_span_data()["total_cost"] == 999_999.999999
+
+
 def test_set_tokens_accepts_the_bounds():
     """Zero and 1e12 are valid token counts."""
     with TraceContext(name="test_trace"):

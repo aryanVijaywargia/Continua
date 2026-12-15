@@ -240,6 +240,8 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 		       t.engine_latest_history_id, t.engine_last_projected_history_id, t.engine_projection_updated_at, t.engine_instance_key,
 		       t.engine_run_status, t.engine_custom_status, t.engine_wait_state, t.engine_pending_activity_tasks, t.engine_pending_inbox_items,
 		       t.engine_parent_run_id, t.engine_root_run_id, t.engine_child_key, t.engine_child_depth,
+		       t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason,
+		       t.output_truncated, t.output_original_size_bytes, t.output_truncation_reason,
 		       sess.external_id AS session_external_id%s%s
 		%s
 		WHERE %s
@@ -272,6 +274,8 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 			&trace.EngineLatestHistoryID, &trace.EngineLastProjectedHistoryID, &trace.EngineProjectionUpdatedAt, &trace.EngineInstanceKey,
 			&trace.EngineRunStatus, &trace.EngineCustomStatus, &trace.EngineWaitState, &trace.EnginePendingActivityTasks, &trace.EnginePendingInboxItems,
 			&trace.EngineParentRunID, &trace.EngineRootRunID, &trace.EngineChildKey, &trace.EngineChildDepth,
+			&trace.InputTruncated, &trace.InputOriginalSizeBytes, &trace.InputTruncationReason,
+			&trace.OutputTruncated, &trace.OutputOriginalSizeBytes, &trace.OutputTruncationReason,
 			&sessionExternalID,
 		}
 		if hasSearchQuery {

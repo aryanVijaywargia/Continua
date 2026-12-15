@@ -78,11 +78,11 @@ func TestRollupTrace(t *testing.T) {
 			name: "failed spans are the count for a failed trace", status: "error",
 			spans: []span{{"failed", nil, nil, nil}, {"failed", nil, nil, nil}}, want: totals{spans: 2, errors: 2},
 		},
-		// Postgres assigns the numeric milliseconds to a bigint, which rounds half away
-		// from zero.
+		// Postgres assigns the numeric milliseconds to a bigint, which rounds half up.
 		{name: "rounds half up", status: "completed", startTime: i64(t0), endTime: i64(t0 + 1500), want: totals{durationMs: i64(2)}},
 		{name: "rounds down", status: "completed", startTime: i64(t0), endTime: i64(t0 + 1499), want: totals{durationMs: i64(1)}},
-		{name: "rounds a negative half away from zero", status: "completed", startTime: i64(t0 + 1500), endTime: i64(t0), want: totals{durationMs: i64(-2)}},
+		// Records of other batches can set an end before the start (#382).
+		{name: "an end before the start has no duration", status: "completed", startTime: i64(t0 + 1500), endTime: i64(t0), want: totals{}},
 		{name: "no end keeps no duration", status: "running", startTime: i64(t0), want: totals{}},
 	}
 	for _, tt := range tests {

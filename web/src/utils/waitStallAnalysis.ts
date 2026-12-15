@@ -66,7 +66,17 @@ const EXECUTION_EVIDENCE_SPAN_STATUSES = new Set<Span['status']>([
   'COMPLETED',
   'FAILED',
 ]);
-const GENERIC_ACTIVE_KINDS = new Set<Span['kind']>(['AGENT', 'CHAIN', 'CUSTOM']);
+// Every kind except LLM and TOOL, which get their own classifications.
+const GENERIC_ACTIVE_KINDS = new Set<Span['kind']>([
+  'AGENT',
+  'CHAIN',
+  'RETRIEVAL',
+  'EMBEDDING',
+  'GENERATION',
+  'EVALUATOR',
+  'GUARDRAIL',
+  'CUSTOM',
+]);
 
 export function computeOpenWaits(events: TimelineEvent[]): OpenWait[] {
   const sortedEvents = [...events].sort(compareTimelineEvents);

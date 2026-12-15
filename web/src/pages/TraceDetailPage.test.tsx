@@ -442,6 +442,27 @@ describe('TraceDetailPage', () => {
     expect(screen.getByText('Output payload was truncated before storage.')).toBeInTheDocument();
   });
 
+  it('shows truncation metadata for a truncated trace request and result', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () =>
+          jsonResponse({
+            ...TRACE_DETAIL,
+            input_truncated: true,
+            input_original_size_bytes: 70_000,
+            input_truncation_reason: 'size_limit',
+            output_truncated: false,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    expect(await screen.findByText('Trace request was truncated before storage.')).toBeInTheDocument();
+    expect(screen.getByText(/Reason: size limit/)).toBeInTheDocument();
+    expect(screen.queryByText('Result was truncated before storage.')).not.toBeInTheDocument();
+  });
+
   it('exposes the replay preview only when the explicit feature flag is enabled', async () => {
     vi.stubEnv('VITE_CONTINUA_REPLAY_PREVIEW', '1');
     fetchMock.mockImplementation(buildFetchHandler());
@@ -1242,6 +1263,109 @@ describe('TraceDetailPage', () => {
     await user.click(screen.getByRole('button', { name: 'Select step Root span' }));
 
     expect(getTraceDetailRequests()).toHaveLength(1);
+  });
+});
+
+describe('TraceDetailPage load states', () => {
+  const PROJECT_ID = '11111111-1111-4111-8111-111111111111';
+  const UNKNOWN_TRACE_ID = '99999999-9999-4999-8999-999999999999';
+
+  function serverError(): Response {
+    return jsonResponse({ code: 'internal_error', message: 'Database unavailable' }, 500);
+  }
+
+  it('shows a not-found state that links back to Traces in the same project', async () => {
+    const notFound = () => jsonResponse({ code: 'not_found', message: 'Trace not found' }, 404);
+    fetchMock.mockImplementation(buildFetchHandler({ detail: notFound, spans: notFound }));
+
+    renderTraceRoutes([`/traces/${UNKNOWN_TRACE_ID}?project_id=${PROJECT_ID}`]);
+
+    expect(await screen.findByRole('heading', { name: 'Trace not found' })).toBeInTheDocument();
+    expect(
+      screen.getByText('This trace does not exist in this project, or it was removed.')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Traces' })).toHaveAttribute(
+      'href',
+      `/traces?project_id=${PROJECT_ID}`
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(document.title).toBe('Trace · Continua');
+  });
+
+  it('shows the not-found state for an id that is not a UUID', async () => {
+    const invalidId = () =>
+      new Response(
+        "Invalid format for parameter id: error unmarshaling 'not-a-uuid' text as *uuid.UUID\n",
+        { status: 400, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
+      );
+    fetchMock.mockImplementation(
+      buildFetchHandler({ detail: invalidId, spans: invalidId, timeline: invalidId })
+    );
+
+    renderTraceRoutes(['/traces/not-a-uuid']);
+
+    expect(await screen.findByRole('heading', { name: 'Trace not found' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Traces' })).toHaveAttribute('href', '/traces');
+    expect(screen.queryByText(/Unknown error/)).not.toBeInTheDocument();
+  });
+
+  it('shows a load error with Retry, and Retry loads the trace and its timeline', async () => {
+    const user = userEvent.setup();
+    let failing = true;
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () => (failing ? serverError() : jsonResponse(TRACE_DETAIL)),
+        timeline: () =>
+          failing
+            ? serverError()
+            : jsonResponse({
+                events: [createTimelineEvent({ event_type: 'log', message: 'Charged card' })],
+                trace_status: 'COMPLETED',
+                has_more: false,
+              }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Error loading trace: Database unavailable');
+    expect(screen.queryByRole('heading', { name: 'Trace not found' })).not.toBeInTheDocument();
+
+    failing = false;
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByRole('heading', { name: 'Checkout Trace' })).toBeInTheDocument();
+    expect(screen.queryByText(/Error loading trace/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Events 1' })).toBeInTheDocument();
+  });
+
+  it('keeps a loaded trace when a later refetch fails', async () => {
+    let failing = false;
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () =>
+          failing
+            ? jsonResponse({ code: 'not_found', message: 'Trace not found' }, 404)
+            : jsonResponse(TRACE_DETAIL),
+        spans: () =>
+          failing
+            ? serverError()
+            : jsonResponse({ spans: [createSpan({ span_id: 'root', name: 'Root span' })] }),
+      })
+    );
+
+    const { queryClient } = renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+    expect(await screen.findByRole('button', { name: 'Select step Root span' })).toBeInTheDocument();
+
+    failing = true;
+    await act(() => queryClient.refetchQueries({ queryKey: ['trace', TRACE_ONE.id] }));
+    await act(() => queryClient.refetchQueries({ queryKey: ['spans', TRACE_ONE.id] }));
+
+    expect(screen.getByRole('heading', { name: 'Checkout Trace' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Select step Root span' })).toBeInTheDocument();
+    expect(screen.queryByText(/Error loading/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Trace not found' })).not.toBeInTheDocument();
   });
 });
 
