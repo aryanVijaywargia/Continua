@@ -2,6 +2,7 @@
 
 import json
 import logging
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -64,11 +65,14 @@ def test_ingest_with_flush_sends_immediately():
         call_args = mock_client.post.call_args
         assert call_args[0][0] == "/v1/ingest"
 
-        payload = call_args[1]["json"]
+        payload = json.loads(call_args.kwargs["content"])
         assert len(payload["traces"]) == 1
         assert len(payload["spans"]) == 1
         assert "batch_key" in payload
-        assert call_args[1].keys() == {"json"}, "no query parameter and no per-request header"
+        assert call_args.kwargs.keys() == {"content", "headers"}, "no query parameter"
+        assert call_args.kwargs["headers"] == {"Content-Type": "application/json"}, (
+            "the content type is the only per-request header, as httpx sets it for json="
+        )
 
         # Cleanup
         client._batch.shutdown()
@@ -135,8 +139,9 @@ def _ingest_response(status_code: int, body: dict | None = None) -> httpx.Respon
     )
 
 
-def _encoded_size(payload: dict) -> int:
-    return len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+def _bodies(mock_client: MagicMock) -> list[bytes]:
+    """Return the request body bytes of each POST, in order."""
+    return [call.kwargs["content"] for call in mock_client.post.call_args_list]
 
 
 @pytest.fixture
@@ -154,11 +159,7 @@ def mocked_client():
 
 
 def _sent_items(mock_client: MagicMock, kind: str) -> list[dict]:
-    return [
-        item
-        for call in mock_client.post.call_args_list
-        for item in call.kwargs["json"].get(kind, [])
-    ]
+    return [item for body in _bodies(mock_client) for item in json.loads(body).get(kind, [])]
 
 
 def test_flush_splits_a_batch_over_the_server_body_limit(mocked_client):
@@ -172,9 +173,9 @@ def test_flush_splits_a_batch_over_the_server_body_limit(mocked_client):
 
     client.ingest(traces=[{"trace_id": "t1", "name": "small"}], spans=spans, flush=True)
 
-    payloads = [call.kwargs["json"] for call in mock_client.post.call_args_list]
+    payloads = [json.loads(body) for body in _bodies(mock_client)]
     assert len(payloads) > 1
-    assert all(_encoded_size(payload) < _SERVER_BODY_LIMIT for payload in payloads)
+    assert all(len(body) < _SERVER_BODY_LIMIT for body in _bodies(mock_client))
     assert len({payload["batch_key"] for payload in payloads}) == len(payloads)
     # Traces go first so every later request can reference them.
     assert payloads[0]["traces"] == [{"trace_id": "t1", "name": "small"}]
@@ -189,7 +190,7 @@ def test_payload_too_large_response_splits_and_retries(mocked_client):
         items = [
             item.get("span_id", item["trace_id"])
             for kind in ("traces", "spans", "events")
-            for item in kwargs["json"].get(kind, [])
+            for item in json.loads(kwargs["content"]).get(kind, [])
         ]
         if len(items) > 1:
             return _ingest_response(413, {"error": "batch exceeds 5MB limit"})
@@ -206,6 +207,34 @@ def test_payload_too_large_response_splits_and_retries(mocked_client):
     assert accepted == ["t1", "s0", "s1"]
 
 
+def test_a_retry_sends_the_same_bytes_and_batch_key(mocked_client):
+    client, mock_client = mocked_client
+    mock_client.post.side_effect = [httpx.ConnectError("refused"), _ingest_response(200)]
+
+    with patch("continua.client.time.sleep"):
+        client.ingest(traces=[{"trace_id": "t1", "name": "small"}], flush=True)
+
+    first, second = _bodies(mock_client)
+    assert first == second
+
+
+def test_the_measured_bytes_are_sent_when_the_caller_changes_the_record_later(mocked_client):
+    """The body is built from the bytes measured for each record, so it is not encoded again."""
+    from continua.client import _pack_by_size
+
+    client, mock_client = mocked_client
+    mock_client.post.return_value = _ingest_response(200)
+    span = {"trace_id": "t1", "span_id": "s1", "name": "step", "metadata": {"k": "v"}}
+
+    [chunk] = _pack_by_size([("spans", span)])
+    span["metadata"]["when"] = datetime.now(timezone.utc)
+    client._send_chunk(chunk)
+
+    assert _sent_items(mock_client, "spans") == [
+        {"trace_id": "t1", "span_id": "s1", "name": "step", "metadata": {"k": "v"}}
+    ]
+
+
 def test_single_item_over_the_body_limit_is_sent_with_a_cut_payload(mocked_client):
     client, mock_client = mocked_client
     mock_client.post.return_value = _ingest_response(200)
@@ -217,8 +246,7 @@ def test_single_item_over_the_body_limit_is_sent_with_a_cut_payload(mocked_clien
         flush=True,
     )
 
-    payloads = [call.kwargs["json"] for call in mock_client.post.call_args_list]
-    assert all(_encoded_size(payload) < _SERVER_BODY_LIMIT for payload in payloads)
+    assert all(len(body) < _SERVER_BODY_LIMIT for body in _bodies(mock_client))
     assert _sent_items(mock_client, "traces") == [{"trace_id": "t1", "name": "small"}]
     [span] = _sent_items(mock_client, "spans")
     assert span["input"] == "q"
@@ -254,8 +282,7 @@ def test_single_item_with_oversized_object_fields_keeps_them_objects(mocked_clie
         flush=True,
     )
 
-    payloads = [call.kwargs["json"] for call in mock_client.post.call_args_list]
-    assert all(_encoded_size(payload) < _SERVER_BODY_LIMIT for payload in payloads)
+    assert all(len(body) < _SERVER_BODY_LIMIT for body in _bodies(mock_client))
     [event] = _sent_items(mock_client, "events")
     assert event["payload"]["key"] == "plan"
     assert event["payload"]["blob"] == "z" * (128 * 1024)

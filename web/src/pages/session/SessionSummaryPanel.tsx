@@ -2,8 +2,14 @@ import type { ReactNode } from 'react';
 import type { Session, SessionNarrativeTrace } from '../../api/client';
 import { CopyButton } from '../../components/CopyButton';
 import { DateTime } from '../../components/ui/DateTime';
-import { formatCost, formatDateTime, formatDuration, formatTokens } from '../../utils/format';
-import { isUsageUnverified, shortId } from './sessionDisplay';
+import {
+  formatCost,
+  formatDateTime,
+  formatDuration,
+  formatTokens,
+  shortId,
+} from '../../utils/format';
+import { isUsageUnverified } from './sessionDisplay';
 import {
   buildAxisTicks,
   buildTurnMarkers,

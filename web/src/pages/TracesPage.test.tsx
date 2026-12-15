@@ -193,7 +193,7 @@ describe('TracesPage', () => {
                 ...TRACE_ONE,
                 engine: {
                   run_id: '123e4567-e89b-12d3-a456-426614174100',
-                  definition_name: 'checkout',
+                  definition_name: 'checkout_flow',
                   definition_version: 'v1',
                   projection_state: 'up_to_date',
                 },
@@ -207,7 +207,7 @@ describe('TracesPage', () => {
     renderTraceRoutes(['/traces']);
 
     expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
-    expect(within(getTraceRow('Checkout Trace')).getByText('checkout')).toBeInTheDocument();
+    expect(within(getTraceRow('Checkout Trace')).getByText('checkout_flow')).toBeInTheDocument();
   });
 
   it('exports the current trace page as JSON', async () => {
@@ -242,7 +242,9 @@ describe('TracesPage', () => {
     renderTraceRoutes(['/traces']);
 
     expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
-    expect(within(getTraceRow('Checkout Trace')).queryByText('checkout')).not.toBeInTheDocument();
+    expect(
+      within(getTraceRow('Checkout Trace')).queryByText('checkout_flow')
+    ).not.toBeInTheDocument();
   });
 
   it('pre-populates controls from a deep link and issues the filtered request', async () => {
@@ -967,9 +969,7 @@ describe('TracesPage', () => {
 
     renderTraceRoutes(['/traces']);
 
-    const link = await screen.findByRole('link', {
-      name: `Unnamed trace ${TRACE_ONE.id.slice(0, 8)}`,
-    });
+    const link = await screen.findByRole('link', { name: 'Unnamed trace checkout' });
     expect(link).toHaveTextContent('Unnamed trace');
     expect(link).toHaveAttribute('href', `/traces/${TRACE_ONE.id}`);
   });
@@ -1007,12 +1007,58 @@ describe('TracesPage', () => {
     expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
 
     const row = getTraceRow('Checkout Trace');
-    expect(within(row).getByText(TRACE_ONE.id.slice(0, 8))).toHaveAttribute('title', TRACE_ONE.id);
+    expect(within(row).getByText('checkout')).toHaveAttribute('title', TRACE_ONE.id);
     expect(within(row).getByRole('link', { name: SESSION_EXTERNAL_ID })).toHaveAttribute(
       'href',
       `/sessions/${SESSION_ID}`
     );
     expect(within(row).getByText('2 failed')).toBeInTheDocument();
+  });
+
+  it('shows the random end of UUIDv7 trace and session IDs, so rows from one minute differ', async () => {
+    // UUIDv7 IDs from the same minute share their first 8 characters.
+    const firstTraceId = '01a276da-fbbc-795a-9071-2bf46a533100';
+    const secondTraceId = '01a276da-fbd8-760a-a3ce-1a1637c94708';
+    const firstSessionId = '01a276da-fb90-7c11-8e2f-5d0c1e2f3a4b';
+    const secondSessionId = '01a276da-fba4-7d22-9f30-6e1d2f304b5c';
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        list: () =>
+          jsonResponse({
+            traces: [
+              {
+                ...TRACE_ONE,
+                id: firstTraceId,
+                session_id: firstSessionId,
+                session_external_id: undefined,
+              },
+              {
+                ...TRACE_TWO,
+                id: secondTraceId,
+                session_id: secondSessionId,
+                session_external_id: undefined,
+              },
+            ],
+            total: 2,
+          }),
+      })
+    );
+
+    renderTraceRoutes(['/traces']);
+    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+
+    const firstRow = getTraceRow('Checkout Trace');
+    expect(within(firstRow).getByText('6a533100')).toHaveAttribute('title', firstTraceId);
+    expect(within(firstRow).getByRole('link', { name: '1e2f3a4b' })).toHaveAttribute(
+      'title',
+      firstSessionId
+    );
+    const secondRow = getTraceRow('Latency Trace');
+    expect(within(secondRow).getByText('37c94708')).toHaveAttribute('title', secondTraceId);
+    expect(within(secondRow).getByRole('link', { name: '2f304b5c' })).toHaveAttribute(
+      'title',
+      secondSessionId
+    );
   });
 
   it('opens a trace from anywhere on its row and keeps the list as the return URL', async () => {

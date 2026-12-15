@@ -6,12 +6,18 @@ import { PaginationControls } from '../../components/PaginationControls';
 import { TraceName } from '../../components/ui/TraceName';
 import { DateTime } from '../../components/ui/DateTime';
 import { StatusPill } from '../../components/ui/StatusPill';
-import { formatCost, formatDerivedDuration, formatTokens, getTraceTiming } from '../../utils/format';
+import {
+  formatCost,
+  formatDerivedDuration,
+  formatTokens,
+  getTraceTiming,
+  shortId,
+} from '../../utils/format';
 import { DEFAULT_PAGE_SIZE } from '../../utils/pagination';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import { isTerminalTraceStatus } from '../sessionCompareUtils';
 import { CompareRoleButton } from './SessionCompareBar';
-import { isUsageUnverified, shortId } from './sessionDisplay';
+import { isUsageUnverified } from './sessionDisplay';
 import type {
   CompareRole,
   HistoryMode,
