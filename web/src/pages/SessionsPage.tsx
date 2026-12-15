@@ -20,7 +20,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useSessionsSearchParams } from '../hooks/useSessionsSearchParams';
 import { DEFAULT_PAGE_SIZE, getLastValidOffset } from '../utils/pagination';
 import { buildSessionsQueryString } from '../utils/sessionsSearchParams';
-import { shortId } from './session/sessionDisplay';
+import { shortId } from '../utils/format';
 import { appendProjectToPath } from '../utils/projectSearchParams';
 import { downloadJsonFile } from '../utils/downloadJson';
 
