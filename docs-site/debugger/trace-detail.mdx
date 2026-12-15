@@ -26,6 +26,10 @@ The URL also keeps the section tab (`tab=events`, `tab=metrics`, `tab=engine`) a
 Events view (`events_view=logs`). Execution and the timeline are the defaults, so they add
 nothing to the URL. A reload or a copied link opens the same tab.
 
+For a running trace, the time axis of the waterfall runs to the last update, and the
+Duration column measures running steps to the same time. A `derived` mark above the
+Duration column shows that the durations come from the recorded start and end times.
+
 ## How the timeline works
 
 The timeline merges two sources:
