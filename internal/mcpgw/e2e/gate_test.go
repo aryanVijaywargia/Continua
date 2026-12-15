@@ -145,36 +145,50 @@ func TestP2ServerKillDuringHold(t *testing.T) {
 // P3. kill -9 the agent and the shim during a hold, approve, restart and repeat: the
 // retried call adopts the gate, and the file has one line.
 func TestP3AgentKillDuringHold(t *testing.T) {
-	e := newEnv(t)
-	e.putPolicy(policy(journal.VerdictApproval))
-	calls := []map[string]any{{"tool": "append_line", "args": map[string]any{"path": e.counter, "line": "p3"}}}
-	probe1, probe2 := filepath.Join(e.dir, "probe1.jsonl"), filepath.Join(e.dir, "probe2.jsonl")
-	a := e.startPy(calls, e.shimArgs("--hold-for", "120s", "--probe", probe1), nil)
-	a.next("ready", 60*time.Second)
-	g := e.pendingGate(journal.GateApproval)
-	// The Python SDK starts the server in its own session, so the agent's process group
-	// does not hold the shim: kill both.
-	a.kill()
-	killPID(int(probeEvents(t, probe1, "start")[0]["pid"].(float64)))
-	e.decide(g.ID, journal.VerdictApprove, nil)
+	// The Python SDK starts the server in its own session, so killing the agent's process
+	// group leaves the shim alive to see EOF. "agent_only" keeps that; "agent_and_shim"
+	// kills the shim too. The decision lands at once, racing the shim's exit.
+	for _, killShim := range []bool{true, false} {
+		name := "agent_only"
+		if killShim {
+			name = "agent_and_shim"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.putPolicy(policy(journal.VerdictApproval))
+			calls := []map[string]any{{"tool": "append_line", "args": map[string]any{"path": e.counter, "line": "p3"}}}
+			probe1, probe2 := filepath.Join(e.dir, "probe1.jsonl"), filepath.Join(e.dir, "probe2.jsonl")
+			a := e.startPy(calls, e.shimArgs("--hold-for", "120s", "--probe", probe1), nil)
+			a.next("ready", 60*time.Second)
+			g := e.pendingGate(journal.GateApproval)
+			a.kill()
+			if killShim {
+				killPID(int(probeEvents(t, probe1, "start")[0]["pid"].(float64)))
+			}
+			e.decide(g.ID, journal.VerdictApprove, nil)
 
-	b := e.startPy(calls, e.shimArgs("--hold-for", "120s", "--probe", probe2), nil)
-	ev := b.next("result", 60*time.Second)
-	if ev["event"] != "result" || ev["is_error"] != false {
-		t.Fatalf("the retried call failed: %v", ev)
+			b := e.startPy(calls, e.shimArgs("--hold-for", "120s", "--probe", probe2), nil)
+			ev := b.next("result", 60*time.Second)
+			if ev["event"] != "result" || ev["is_error"] != false {
+				t.Fatalf("the retried call failed: %v", ev)
+			}
+			b.wait()
+			if got := e.counterLines(); !slices.Equal(got, []string{"p3"}) {
+				t.Fatalf("counter %v", got)
+			}
+			first, second := e.run(probeRunID(t, probe1)), e.run(probeRunID(t, probe2))
+			gate := second.Gates[0]
+			firstStatus := first.Steps[0].Status
+			// The first shim either lost the race (its step is superseded) or claimed the
+			// approval and handed it back (its step failed, abandoned before upstream).
+			if gate.ID != g.ID || gate.Status != journal.GateConsumed || second.Steps[0].Status != journal.StatusCompleted ||
+				(firstStatus != journal.StatusSuperseded && firstStatus != journal.StatusFailed) {
+				t.Fatalf("first %+v second %+v", first.Steps, second)
+			}
+			result(t, "retried call (new run) adopted gate %s; first step %s; upstream appends %d; counter %d line",
+				g.ID, firstStatus, e.upstreamCalls()["append_line"], len(e.counterLines()))
+		})
 	}
-	b.wait()
-	if got := e.counterLines(); !slices.Equal(got, []string{"p3"}) {
-		t.Fatalf("counter %v", got)
-	}
-	first, second := e.run(probeRunID(t, probe1)), e.run(probeRunID(t, probe2))
-	gate := second.Gates[0]
-	if gate.ID != g.ID || gate.Status != journal.GateConsumed || second.Steps[0].Status != journal.StatusCompleted ||
-		first.Steps[0].Status != journal.StatusSuperseded {
-		t.Fatalf("first %+v second %+v", first.Steps, second)
-	}
-	result(t, "retried call (new run) adopted gate %s; first step %s; upstream appends %d; counter %d line",
-		g.ID, first.Steps[0].Status, e.upstreamCalls()["append_line"], len(e.counterLines()))
 }
 
 // P4. Replay with --replay R: the write tool's external counter does not change, and
