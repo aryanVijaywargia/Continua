@@ -1688,6 +1688,175 @@ describe('TraceDetailPage tab in the URL', () => {
     expect(screen.getByRole('heading', { name: 'Child span' })).toBeInTheDocument();
   });
 
+  describe('a state panel or Metrics control that selects a step (#655)', () => {
+    const returnTo = `/sessions/${SESSION_ID}?project_id=${PROJECT_ID}`;
+
+    /** refund-1 fails first, an unsafe effect makes refund-2 the decisive span, plan records a decision. */
+    function mockFailedTrace() {
+      fetchMock.mockImplementation(
+        buildFetchHandler({
+          spans: () => jsonResponse({ spans: createFailedRefundSpans() }),
+          timeline: () =>
+            jsonResponse({
+              events: [
+                createTimelineEvent({
+                  span_id: 'plan',
+                  span_name: 'plan',
+                  event_type: 'decision',
+                  payload: { question: 'Which tool runs next?', chosen: 'refund' },
+                }),
+                createTimelineEvent({
+                  span_id: 'refund-2',
+                  span_name: 'refund.create',
+                  event_type: 'effect',
+                  payload: {
+                    effect_kind: 'api_call',
+                    has_external_side_effect: true,
+                    idempotent: false,
+                  },
+                }),
+              ],
+              trace_status: 'FAILED',
+              has_more: false,
+            }),
+        })
+      );
+    }
+
+    /** The open model call is the step the Running state panel links to. */
+    function mockRunningTrace() {
+      fetchMock.mockImplementation(
+        buildFetchHandler({
+          detail: () =>
+            jsonResponse({ ...TRACE_DETAIL, status: 'RUNNING', ended_at: undefined, error_count: 0 }),
+          spans: () =>
+            jsonResponse({
+              spans: [
+                createSpan({
+                  span_id: 'root',
+                  name: 'support_agent.run',
+                  kind: 'AGENT',
+                  status: 'STARTED',
+                }),
+                createSpan({
+                  span_id: 'model',
+                  name: 'model.call',
+                  kind: 'LLM',
+                  parent_span_id: 'root',
+                  status: 'STARTED',
+                }),
+              ],
+            }),
+          timeline: () => jsonResponse({ events: [], trace_status: 'RUNNING', has_more: false }),
+        })
+      );
+    }
+
+    async function clickControl(
+      mockTrace: () => void,
+      control: string | RegExp,
+      tabParam = '&tab=metrics'
+    ) {
+      const user = userEvent.setup();
+      mockTrace();
+      const { router } = renderTraceRoutes([
+        {
+          pathname: `/traces/${TRACE_ONE.id}`,
+          search: `?project_id=${PROJECT_ID}${tabParam}&span=root`,
+          state: { returnTo },
+        },
+      ]);
+      await user.click(await screen.findByRole('button', { name: control }));
+      return router;
+    }
+
+    function expectStepInInspector(
+      router: ReturnType<typeof renderTraceRoutes>['router'],
+      spanId: string,
+      stepName: string
+    ) {
+      const search = currentSearch(router);
+      expect(search.get('span')).toBe(spanId);
+      expect(search.has('tab')).toBe(false);
+      expect(search.get('project_id')).toBe(PROJECT_ID);
+      expect(router.state.historyAction).toBe('REPLACE');
+      expect(router.state.location.state).toEqual({ returnTo });
+      const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+      expect(within(inspector).getByRole('heading', { name: stepName })).toBeInTheDocument();
+    }
+
+    // [control, trace, accessible name, span id, step name]
+    const statePanelControls = [
+      [
+        'Jump to failed span',
+        mockFailedTrace,
+        'Jump to failed span refund.create',
+        'refund-1',
+        'refund.create',
+      ],
+      [
+        'Jump to decisive span',
+        mockFailedTrace,
+        'Jump to decisive span refund.create',
+        'refund-2',
+        'refund.create',
+      ],
+      ['a Running state step link', mockRunningTrace, 'Jump to model.call', 'model', 'model.call'],
+    ] satisfies Array<[string, () => void, string | RegExp, string, string]>;
+    const controls = [
+      ...statePanelControls,
+      ['a Reasoning decision', mockFailedTrace, /Which tool runs next\?/, 'plan', 'plan'],
+    ] satisfies Array<[string, () => void, string | RegExp, string, string]>;
+
+    it.each(controls)(
+      'shows the step on the Execution tab after %s',
+      async (_control, mockTrace, control, spanId, stepName) => {
+        const router = await clickControl(mockTrace, control);
+
+        expectStepInInspector(router, spanId, stepName);
+        expect(sectionTab('Execution')).toHaveAttribute('aria-selected', 'true');
+      }
+    );
+
+    it.each(controls)(
+      'opens the step, not the step list, at narrow width after %s',
+      async (_control, mockTrace, control, spanId, stepName) => {
+        setMatchMediaMatches(false);
+        const router = await clickControl(mockTrace, control);
+
+        expectStepInInspector(router, spanId, stepName);
+        expect(sectionTab('Steps')).toHaveAttribute('aria-selected', 'true');
+        expect(screen.getByRole('button', { name: 'Back to steps' })).toBeInTheDocument();
+      }
+    );
+
+    it.each(statePanelControls)(
+      'opens the step from the narrow step list after %s',
+      async (_control, mockTrace, control, spanId, stepName) => {
+        setMatchMediaMatches(false);
+        const router = await clickControl(mockTrace, control, '');
+
+        expectStepInInspector(router, spanId, stepName);
+        expect(sectionTab('Steps')).toHaveAttribute('aria-selected', 'true');
+        expect(screen.getByRole('button', { name: 'Back to steps' })).toBeInTheDocument();
+      }
+    );
+
+    it('keeps the step link in the inspector summary selecting the step in place', async () => {
+      const user = userEvent.setup();
+      mockRunningTrace();
+      const { router } = renderTraceRoutes([
+        { pathname: `/traces/${TRACE_ONE.id}`, search: `?project_id=${PROJECT_ID}`, state: { returnTo } },
+      ]);
+
+      const inspector = await screen.findByRole('complementary', { name: 'Inspector' });
+      await user.click(await within(inspector).findByRole('button', { name: 'Jump to model.call' }));
+
+      expectStepInInspector(router, 'model', 'model.call');
+      expect(sectionTab('Execution')).toHaveAttribute('aria-selected', 'true');
+    });
+  });
+
   it('opens the tab from the URL at narrow width and goes back to Steps', async () => {
     const user = userEvent.setup();
     setMatchMediaMatches(false);
