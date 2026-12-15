@@ -56,7 +56,9 @@ interface SeenRequest {
 
 /**
  * A server with the AI routes, or without them when settings is null. A PUT
- * applies the update the way the server does for the fields these tests use.
+ * applies the update the way the server does for the fields these tests use:
+ * a new provider has its own key, and its default endpoint unless the body
+ * names one.
  */
 function fakeServer(
   settings: AISettings | null,
@@ -81,12 +83,19 @@ function fakeServer(
     }
     if (url.pathname === '/api/ai/settings' && method === 'PUT' && body) {
       const { api_key: key, consent_host: consentHost, ...fields } = body;
-      current = {
-        ...current,
-        ...fields,
-        ...(key ? { api_key: { set: true, source: 'keychain', last4: key.slice(-4) } } : {}),
-        ...(consentHost ? { consent_required: false } : {}),
-      };
+      const next: AISettings = { ...current, ...fields };
+      if (fields.provider !== undefined && fields.provider !== current.provider) {
+        next.api_key = { set: false };
+        next.base_url =
+          fields.base_url ?? PROVIDERS.find((p) => p.name === fields.provider)?.base_url ?? '';
+      }
+      if (key !== undefined) {
+        next.api_key = key ? { set: true, source: 'keychain', last4: key.slice(-4) } : { set: false };
+      }
+      if (consentHost) {
+        next.consent_required = false;
+      }
+      current = next;
       return jsonResponse(current);
     }
     if (url.pathname === '/api/ai/settings') {
@@ -133,6 +142,31 @@ describe('AISettingsSection', () => {
     expect(screen.queryByLabelText('Provider')).not.toBeInTheDocument();
   });
 
+  it('shows a load error with Retry when the settings fail to load', async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    const fetchMock = vi.fn(async (input: RequestInput) => {
+      const url = new URL(readRequestUrl(input), 'http://localhost');
+      if (url.pathname === '/api/ai/settings') {
+        return fail
+          ? jsonResponse({ code: 'internal_error', message: 'Failed to handle the AI settings' }, 500)
+          : jsonResponse(OPENAI);
+      }
+      throw new Error(`Unhandled request: ${url.pathname}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { section } = await renderAISection();
+
+    expect(await section.findByRole('alert')).toHaveTextContent(
+      'The AI settings failed to load: Failed to handle the AI settings'
+    );
+    fail = false;
+    await user.click(section.getByRole('button', { name: 'Retry' }));
+
+    expect(await section.findByLabelText('Model')).toHaveValue('gpt-5');
+    expect(section.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('offers the providers when no model is configured and prefills each default base URL', async () => {
     const user = userEvent.setup();
     const { sent } = fakeServer(UNCONFIGURED);
@@ -165,6 +199,100 @@ describe('AISettingsSection', () => {
     expect(section.queryByText('No model configured')).not.toBeInTheDocument();
   });
 
+  it('starts a new provider with no model, and a switch back restores the saved values', async () => {
+    const user = userEvent.setup();
+    const { sent } = fakeServer({ ...OPENAI, fast_model: 'gpt-5-mini' });
+    const { section } = await renderAISection();
+
+    await user.selectOptions(section.getByLabelText('Provider'), 'ollama');
+    expect(section.getByLabelText('Base URL')).toHaveValue('http://localhost:11434/v1');
+    expect(section.getByLabelText('Model')).toHaveValue('');
+    expect(section.getByLabelText('Fast model')).toHaveValue('');
+
+    await user.selectOptions(section.getByLabelText('Provider'), 'openai');
+    expect(section.getByLabelText('Base URL')).toHaveValue('https://api.openai.com/v1');
+    expect(section.getByLabelText('Model')).toHaveValue('gpt-5');
+    expect(section.getByLabelText('Fast model')).toHaveValue('gpt-5-mini');
+    expect(section.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    await user.selectOptions(section.getByLabelText('Provider'), 'ollama');
+    await user.clear(section.getByLabelText('Base URL'));
+    await user.type(section.getByLabelText('Base URL'), 'http://192.168.1.9:11434/v1');
+    await user.type(section.getByLabelText('Model'), 'llama3.2');
+    await user.click(section.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(section.getByRole('status')).toHaveTextContent('Saved.'));
+    expect(sent('PUT', '/api/ai/settings').map((request) => request.body)).toEqual([
+      {
+        provider: 'ollama',
+        base_url: 'http://192.168.1.9:11434/v1',
+        model: 'llama3.2',
+        fast_model: '',
+      },
+    ]);
+    expect(section.getByLabelText('Base URL')).toHaveValue('http://192.168.1.9:11434/v1');
+  });
+
+  it('keeps a model that the environment sets when the provider changes', async () => {
+    const user = userEvent.setup();
+    const { sent } = fakeServer({ ...OPENAI, from_env: ['model'] });
+    const { section } = await renderAISection();
+
+    await user.selectOptions(section.getByLabelText('Provider'), 'ollama');
+    expect(section.getByLabelText('Model')).toHaveValue('gpt-5');
+    await user.click(section.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(sent('PUT', '/api/ai/settings')).toHaveLength(1));
+    expect(sent('PUT', '/api/ai/settings')[0].body).toEqual({ provider: 'ollama' });
+  });
+
+  it('shows the key state of the saved provider only', async () => {
+    const user = userEvent.setup();
+    fakeServer({
+      ...OPENAI,
+      from_env: ['api_key'],
+      api_key: { set: true, source: 'env', last4: '9xyz' },
+    });
+    const { section } = await renderAISection();
+    expect(section.getByLabelText('API key')).toHaveAttribute('readonly');
+
+    await user.selectOptions(section.getByLabelText('Provider'), 'anthropic');
+    expect(section.getByLabelText('API key')).not.toHaveAttribute('readonly');
+    expect(section.getByLabelText('API key')).toHaveAttribute('placeholder', 'Paste the API key');
+    expect(section.getByLabelText('API key')).toHaveAccessibleDescription(
+      'Save to see whether this provider already has a key.'
+    );
+
+    await user.selectOptions(section.getByLabelText('Provider'), 'openai');
+    expect(section.getByLabelText('API key')).toHaveAttribute('readonly');
+    expect(section.getByLabelText('API key')).toHaveAccessibleDescription(
+      'Set from the environment, ends in ••••9xyz.'
+    );
+  });
+
+  it('explains a key that the environment sets for the new provider', async () => {
+    const user = userEvent.setup();
+    fakeServer(OPENAI);
+    const { section } = await renderAISection();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse(
+          { code: 'set_by_env', message: 'the environment sets this AI setting: api_key' },
+          409
+        )
+      )
+    );
+
+    await user.selectOptions(section.getByLabelText('Provider'), 'anthropic');
+    await user.type(section.getByLabelText('API key'), 'sk-ant-test-0000');
+    await user.click(section.getByRole('button', { name: 'Save' }));
+
+    expect(await section.findByRole('alert')).toHaveTextContent(
+      'Save failed: an environment variable on the server sets the API key of this provider. Clear the API key field and save again.'
+    );
+  });
+
   it('shows the fields that the environment sets as read-only, with a note', async () => {
     const user = userEvent.setup();
     const { sent } = fakeServer({
@@ -189,6 +317,7 @@ describe('AISettingsSection', () => {
         'Environment variables set the read-only fields. Change them where the server starts.'
       )
     ).toBeInTheDocument();
+    expect(section.queryByRole('button', { name: 'Remove stored key' })).not.toBeInTheDocument();
 
     expect(section.getByLabelText('Base URL')).not.toHaveAttribute('readonly');
     await user.type(section.getByLabelText('Fast model'), 'gpt-5-mini');
@@ -202,10 +331,13 @@ describe('AISettingsSection', () => {
     const user = userEvent.setup();
     const newKey = 'sk-test-continua-new-key-5678';
     const { requests, sent } = fakeServer(OPENAI);
-    const { section } = await renderAISection();
+    const { queryClient, section } = await renderAISection();
 
     const keyInput = section.getByLabelText('API key');
     expect(keyInput).toHaveAttribute('type', 'password');
+    expect(keyInput).toHaveAttribute('autocomplete', 'new-password');
+    expect(keyInput).toHaveAttribute('data-1p-ignore');
+    expect(keyInput).toHaveAttribute('data-lpignore');
     expect(keyInput).toHaveValue('');
     expect(keyInput).toHaveAccessibleDescription('Set from the OS keychain, ends in ••••a1b2.');
 
@@ -225,6 +357,32 @@ describe('AISettingsSection', () => {
     expect(requests.every((request) => !request.url.href.includes(newKey))).toBe(true);
     expect(JSON.stringify({ ...window.localStorage })).not.toContain(newKey);
     expect(JSON.stringify({ ...window.sessionStorage })).not.toContain(newKey);
+    expect(
+      JSON.stringify(queryClient.getQueryCache().getAll().map((query) => query.state))
+    ).not.toContain(newKey);
+  });
+
+  it('removes a stored key after a confirmation', async () => {
+    const user = userEvent.setup();
+    const { sent } = fakeServer(OPENAI);
+    const { section } = await renderAISection();
+
+    await user.click(section.getByRole('button', { name: 'Remove stored key' }));
+    expect(section.getByText('Remove the key from the OS keychain?')).toBeInTheDocument();
+    await user.click(section.getByRole('button', { name: 'Cancel' }));
+    expect(sent('PUT', '/api/ai/settings')).toHaveLength(0);
+
+    await user.click(section.getByRole('button', { name: 'Remove stored key' }));
+    await user.click(section.getByRole('button', { name: 'Remove' }));
+
+    await waitFor(() =>
+      expect(section.getByRole('status')).toHaveTextContent('The key is removed.')
+    );
+    expect(sent('PUT', '/api/ai/settings').map((request) => request.body)).toEqual([
+      { api_key: '' },
+    ]);
+    expect(section.getByLabelText('API key')).toHaveAccessibleDescription('No key saved.');
+    expect(section.queryByRole('button', { name: 'Remove stored key' })).not.toBeInTheDocument();
   });
 
   it('saves the changes, tests the connection and shows what the model can do', async () => {
@@ -271,6 +429,26 @@ describe('AISettingsSection', () => {
     expect(section.getByText(/^Not tested yet/)).toBeInTheDocument();
   });
 
+  it('does not test when saving the changes fails', async () => {
+    const user = userEvent.setup();
+    const { sent } = fakeServer(OPENAI);
+    const { section } = await renderAISection();
+    await user.clear(section.getByLabelText('Base URL'));
+    await user.type(section.getByLabelText('Base URL'), 'ftp://example.com');
+    const failing = vi.fn(async () =>
+      jsonResponse({ code: 'invalid_setting', message: 'invalid AI setting: base_url' }, 400)
+    );
+    vi.stubGlobal('fetch', failing);
+
+    await user.click(section.getByRole('button', { name: 'Test connection' }));
+
+    expect(await section.findByRole('alert')).toHaveTextContent(
+      'Save failed: invalid AI setting: base_url'
+    );
+    expect(failing).toHaveBeenCalledTimes(1);
+    expect(sent('POST', '/api/ai/settings/test')).toHaveLength(0);
+  });
+
   it('warns when the model does not call tools', async () => {
     const user = userEvent.setup();
     fakeServer(OPENAI, () => jsonResponse({ ...MEASURED, tools: false }));
@@ -293,7 +471,11 @@ describe('AISettingsSection', () => {
     await user.click(section.getByRole('button', { name: 'Test connection' }));
     let dialog = await screen.findByRole('dialog', { name: 'Send data to api.openai.com?' });
     expect(await within(dialog).findByText('Checkout agents')).toBeInTheDocument();
-    expect(dialog).toHaveTextContent('Redaction is on');
+    expect(dialog).toHaveTextContent('The connection test sends your API key to api.openai.com.');
+    expect(dialog).toHaveTextContent(
+      'The consent covers this host for all projects, not only Checkout agents.'
+    );
+    expect(dialog).toHaveTextContent('Redaction is on for Checkout agents');
 
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -312,6 +494,26 @@ describe('AISettingsSection', () => {
     ]);
     expect(sent('POST', '/api/ai/settings/test')).toHaveLength(1);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('does not mention an API key in the consent for a host without one', async () => {
+    const user = userEvent.setup();
+    fakeServer({
+      ...OPENAI,
+      provider: 'ollama',
+      base_url: 'http://192.168.1.9:11434/v1',
+      model: 'llama3.2',
+      api_key: { set: false },
+      remote_host: '192.168.1.9',
+      consent_required: true,
+    });
+    const { section } = await renderAISection();
+
+    await user.click(section.getByRole('button', { name: 'Test connection' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Send data to 192.168.1.9?' });
+    expect(dialog).toHaveTextContent('the AI features can send trace data to 192.168.1.9');
+    expect(dialog).not.toHaveTextContent('API key');
   });
 
   it('asks for consent when the server says the test needs it', async () => {

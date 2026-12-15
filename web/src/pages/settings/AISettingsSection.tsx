@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
-import { RefreshCw, ShieldAlert, X } from 'lucide-react';
+import { Lock, RefreshCw, ShieldAlert, X } from 'lucide-react';
 import {
   ApiError,
   fetchAISettings,
@@ -45,7 +45,7 @@ const KEY_SOURCE_LABELS = {
 
 function fieldClass(readOnly: boolean): string {
   return `h-8 w-full min-w-0 rounded-[3px] border border-line-strong px-2 font-mono text-[13px] outline-none focus-visible:border-accent ${
-    readOnly ? 'bg-code text-fg-2' : 'bg-panel text-fg'
+    readOnly ? 'cursor-not-allowed border-dashed bg-code text-fg-2' : 'bg-panel text-fg'
   }`;
 }
 
@@ -155,10 +155,11 @@ function AISettingsForm({
   // The new key lives only in this state until Save sends it; the server
   // never returns it.
   const [apiKey, setApiKey] = useState('');
-  const [busy, setBusy] = useState<'save' | 'test' | 'redact' | null>(null);
+  const [busy, setBusy] = useState<'save' | 'test' | 'redact' | 'key' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [consentOpen, setConsentOpen] = useState(false);
+  const [confirmRemoveKey, setConfirmRemoveKey] = useState(false);
   const redactNoteId = useId();
 
   const locked = (field: ModelField | 'api_key') => settings.from_env.includes(field);
@@ -167,8 +168,12 @@ function AISettingsForm({
   const providerInfo = settings.providers.find((p) => p.name === provider);
   const update = buildUpdate(settings, draft, apiKey);
   const dirty = Object.keys(update).length > 0;
+  // The key state in settings belongs to the saved provider: each provider has
+  // its own key.
   const savedProvider = provider === settings.provider;
+  const keyLocked = savedProvider && locked('api_key');
   const showKey = providerInfo?.needs_key || (savedProvider && settings.api_key.set);
+  const canRemoveKey = savedProvider && settings.api_key.set && settings.api_key.source !== 'env';
   // Only OpenAI-compatible and local providers take another endpoint.
   const baseURLFixed = locked('base_url') || provider === 'anthropic';
 
@@ -177,14 +182,21 @@ function AISettingsForm({
     setNotice('');
   };
 
+  // A new provider starts at its default endpoint with no model; the saved
+  // provider gets its saved values back.
   const changeProvider = (name: string) => {
+    const saved = name === settings.provider;
+    const defaults: Record<Exclude<ModelField, 'provider'>, string> = {
+      base_url: settings.providers.find((p) => p.name === name)?.base_url ?? '',
+      model: '',
+      fast_model: '',
+    };
     setDraft((current) => {
-      const next = { ...current, provider: name };
-      if (!locked('base_url')) {
-        next.base_url =
-          name === settings.provider
-            ? settings.base_url
-            : (settings.providers.find((p) => p.name === name)?.base_url ?? '');
+      const next: Draft = { ...current, provider: name };
+      for (const field of ['base_url', 'model', 'fast_model'] as const) {
+        if (!locked(field)) {
+          next[field] = saved ? settings[field] : defaults[field];
+        }
       }
       return next;
     });
@@ -199,7 +211,11 @@ function AISettingsForm({
       setApiKey('');
       return next;
     } catch (err) {
-      setError(`Save failed: ${errorMessage(err)}`);
+      setError(
+        err instanceof ApiError && err.code === 'set_by_env' && update.api_key !== undefined
+          ? 'Save failed: an environment variable on the server sets the API key of this provider. Clear the API key field and save again.'
+          : `Save failed: ${errorMessage(err)}`
+      );
       return null;
     }
   };
@@ -237,7 +253,7 @@ function AISettingsForm({
   };
 
   // A test runs on the saved settings, so it saves unsaved changes first. The
-  // test sends the key, so a remote host needs consent before it.
+  // test can send the key, so a remote host needs consent before it.
   const handleTest = async () => {
     start('test');
     const current = dirty ? await save() : settings;
@@ -271,6 +287,18 @@ function AISettingsForm({
     setBusy(null);
   };
 
+  const removeKey = async () => {
+    setConfirmRemoveKey(false);
+    start('key');
+    try {
+      setSettings(await updateAISettings({ api_key: '' }));
+      setNotice('The key is removed.');
+    } catch (err) {
+      setError(`Removing the key failed: ${errorMessage(err)}`);
+    }
+    setBusy(null);
+  };
+
   const envNote = (field: ModelField) => (locked(field) ? `Set by ${FIELD_ENV[field]}` : undefined);
   const hostedProviders = settings.providers.filter((p) => p.needs_key);
   const localProviders = settings.providers.filter((p) => !p.needs_key);
@@ -291,11 +319,10 @@ function AISettingsForm({
           disabled={busy !== null}
           className="m-0 grid min-w-0 gap-3 border-0 p-0 sm:grid-cols-2"
         >
-          <Field label="Provider" note={envNote('provider')}>
+          <Field label="Provider" note={envNote('provider')} readOnly={locked('provider')}>
             {(control) => (
               <select
                 {...control}
-                className={fieldClass(locked('provider'))}
                 disabled={locked('provider')}
                 value={provider}
                 onChange={(event) => changeProvider(event.target.value)}
@@ -321,11 +348,10 @@ function AISettingsForm({
 
           {provider ? (
             <>
-              <Field label="Base URL" note={envNote('base_url')}>
+              <Field label="Base URL" note={envNote('base_url')} readOnly={baseURLFixed}>
                 {(control) => (
                   <input
                     {...control}
-                    className={fieldClass(baseURLFixed)}
                     readOnly={baseURLFixed}
                     spellCheck={false}
                     value={value('base_url')}
@@ -333,11 +359,10 @@ function AISettingsForm({
                   />
                 )}
               </Field>
-              <Field label="Model" note={envNote('model')}>
+              <Field label="Model" note={envNote('model')} readOnly={locked('model')}>
                 {(control) => (
                   <input
                     {...control}
-                    className={fieldClass(locked('model'))}
                     readOnly={locked('model')}
                     spellCheck={false}
                     value={value('model')}
@@ -348,11 +373,11 @@ function AISettingsForm({
               <Field
                 label="Fast model"
                 note={envNote('fast_model') ?? 'When empty, the model above does the quick steps.'}
+                readOnly={locked('fast_model')}
               >
                 {(control) => (
                   <input
                     {...control}
-                    className={fieldClass(locked('fast_model'))}
                     readOnly={locked('fast_model')}
                     spellCheck={false}
                     value={value('fast_model')}
@@ -361,20 +386,30 @@ function AISettingsForm({
                 )}
               </Field>
               {showKey ? (
-                <Field label="API key" note={savedProvider ? describeKey(settings.api_key) : undefined}>
+                <Field
+                  label="API key"
+                  note={
+                    savedProvider
+                      ? describeKey(settings.api_key)
+                      : 'Save to see whether this provider already has a key.'
+                  }
+                  readOnly={keyLocked}
+                >
                   {(control) => (
                     <input
                       {...control}
-                      autoComplete="off"
-                      className={fieldClass(locked('api_key'))}
+                      // Keep password managers from offering to save or fill the key.
+                      autoComplete="new-password"
+                      data-1p-ignore="true"
+                      data-lpignore="true"
                       placeholder={
-                        locked('api_key')
+                        keyLocked
                           ? ''
                           : savedProvider && settings.api_key.set
                             ? 'Enter a new key to replace it'
                             : 'Paste the API key'
                       }
-                      readOnly={locked('api_key')}
+                      readOnly={keyLocked}
                       spellCheck={false}
                       type="password"
                       value={apiKey}
@@ -389,6 +424,32 @@ function AISettingsForm({
             </>
           ) : null}
         </fieldset>
+
+        {canRemoveKey && settings.api_key.source ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-fg-2">
+            {confirmRemoveKey ? (
+              <>
+                <span>Remove the key from {KEY_SOURCE_LABELS[settings.api_key.source]}?</span>
+                <Btn kind="secondary" size="sm" type="button" onClick={() => void removeKey()}>
+                  Remove
+                </Btn>
+                <Btn kind="ghost" size="sm" type="button" onClick={() => setConfirmRemoveKey(false)}>
+                  Cancel
+                </Btn>
+              </>
+            ) : (
+              <Btn
+                kind="ghost"
+                size="sm"
+                type="button"
+                disabled={busy !== null}
+                onClick={() => setConfirmRemoveKey(true)}
+              >
+                Remove stored key
+              </Btn>
+            )}
+          </div>
+        ) : null}
 
         {settings.from_env.length > 0 ? (
           <p className="m-0 text-xs text-fg-3">
@@ -447,6 +508,7 @@ function AISettingsForm({
       {consentOpen ? (
         <ConsentDialog
           host={settings.remote_host}
+          keySet={settings.api_key.set}
           projectId={projectId}
           redact={settings.redact}
           onAccept={() => void acceptConsent()}
@@ -461,20 +523,23 @@ function Field({
   children,
   label,
   note,
+  readOnly = false,
 }: {
-  children: (control: { id: string; 'aria-describedby'?: string }) => ReactNode;
+  children: (control: { id: string; className: string; 'aria-describedby'?: string }) => ReactNode;
   label: string;
   note?: string;
+  readOnly?: boolean;
 }) {
   const id = useId();
   const noteId = `${id}-note`;
 
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <label htmlFor={id} className="text-xs text-fg-2">
+      <label htmlFor={id} className="inline-flex items-center gap-1 text-xs text-fg-2">
         {label}
+        {readOnly ? <Lock aria-hidden="true" className="h-3 w-3 text-fg-3" /> : null}
       </label>
-      {children({ id, 'aria-describedby': note ? noteId : undefined })}
+      {children({ id, className: fieldClass(readOnly), 'aria-describedby': note ? noteId : undefined })}
       {note ? (
         <p id={noteId} className="m-0 text-[11px] text-fg-3">
           {note}
@@ -521,12 +586,14 @@ function Capability({ label, value }: { label: string; value: ReactNode }) {
 
 function ConsentDialog({
   host,
+  keySet,
   projectId,
   redact,
   onAccept,
   onCancel,
 }: {
   host: string;
+  keySet: boolean;
   projectId?: string;
   redact: boolean;
   onAccept: () => void;
@@ -537,6 +604,8 @@ function ConsentDialog({
   const projectName =
     projectsQuery.data?.projects.find((project) => project.id === projectId)?.name ??
     'this project';
+  const hostName = <span className="font-mono text-fg">{host}</span>;
+  const project = <span className="font-semibold text-fg">{projectName}</span>;
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -562,15 +631,19 @@ function ConsentDialog({
             <h2 id={titleId} className="m-0 text-[15px] font-semibold">
               Send data to {host}?
             </h2>
+            {keySet ? (
+              <p className="m-0 mt-1.5 text-[13px] text-fg-2">
+                The connection test sends your API key to {hostName}.
+              </p>
+            ) : null}
             <p className="m-0 mt-1.5 text-[13px] text-fg-2">
-              The test sends your API key to <span className="font-mono text-fg">{host}</span>.
-              After that, the AI features send trace data from the project{' '}
-              <span className="font-semibold text-fg">{projectName}</span> to it.
+              After you agree, the AI features can send trace data to {hostName}. The consent
+              covers this host for all projects, not only {project}.
             </p>
             <p className="m-0 mt-1.5 text-xs text-fg-3">
               {redact
-                ? 'Redaction is on: secrets and PII become placeholders first.'
-                : 'Redaction is off for this project.'}
+                ? `Redaction is on for ${projectName}: secrets and PII become placeholders first.`
+                : `Redaction is off for ${projectName}.`}
             </p>
           </div>
           <button
