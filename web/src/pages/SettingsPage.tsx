@@ -2,6 +2,7 @@ import { useId, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { forgetAccessToken, getAccessToken } from '../api/client';
 import { Btn } from '../components/DebuggerKit';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useTheme } from '../hooks/useTheme';
 import { PageHeader } from '../components/ui/PageHeader';
 import {
@@ -17,6 +18,7 @@ const THEME_OPTIONS = [
 ] as const;
 
 export function SettingsPage() {
+  useDocumentTitle('Settings');
   const location = useLocation();
   const { mode, resolvedTheme, setMode } = useTheme();
   const projectId = getProjectIdFromSearchParams(new URLSearchParams(location.search));

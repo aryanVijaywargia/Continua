@@ -12,6 +12,7 @@ import { fetchTraces } from '../api/client';
 import { Kbd } from '../components/DebuggerKit';
 import { PaginationControls } from '../components/PaginationControls';
 import { TabPanel, Tabs } from '../components/ui/Tabs';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useTracesSearchParams } from '../hooks/useTracesSearchParams';
 import { downloadJsonFile } from '../utils/downloadJson';
 import { DEFAULT_PAGE_SIZE, getLastValidOffset } from '../utils/pagination';
@@ -151,6 +152,7 @@ function getErrorMessage(error: unknown): string {
 }
 
 export function TracesPage() {
+  useDocumentTitle('Traces');
   const location = useLocation();
   const { filters, setFilters, clearAll, clearChip } = useTracesSearchParams();
   const search = useDraftFilter('q', filters, setFilters);
