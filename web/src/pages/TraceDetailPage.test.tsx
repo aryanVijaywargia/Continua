@@ -1579,7 +1579,7 @@ describe('TraceDetailPage tab in the URL', () => {
     expect(screen.getByRole('heading', { name: 'Child span' })).toBeInTheDocument();
   });
 
-  describe('a Metrics control that selects a step (#655)', () => {
+  describe('a state panel or Metrics control that selects a step (#655)', () => {
     const returnTo = `/sessions/${SESSION_ID}?project_id=${PROJECT_ID}`;
 
     /** refund-1 fails first, an unsafe effect makes refund-2 the decisive span, plan records a decision. */
@@ -1643,13 +1643,17 @@ describe('TraceDetailPage tab in the URL', () => {
       );
     }
 
-    async function clickOnMetrics(mockTrace: () => void, control: string | RegExp) {
+    async function clickControl(
+      mockTrace: () => void,
+      control: string | RegExp,
+      tabParam = '&tab=metrics'
+    ) {
       const user = userEvent.setup();
       mockTrace();
       const { router } = renderTraceRoutes([
         {
           pathname: `/traces/${TRACE_ONE.id}`,
-          search: `?project_id=${PROJECT_ID}&tab=metrics&span=root`,
+          search: `?project_id=${PROJECT_ID}${tabParam}&span=root`,
           state: { returnTo },
         },
       ]);
@@ -1673,7 +1677,7 @@ describe('TraceDetailPage tab in the URL', () => {
     }
 
     // [control, trace, accessible name, span id, step name]
-    const controls = [
+    const statePanelControls = [
       [
         'Jump to failed span',
         mockFailedTrace,
@@ -1688,14 +1692,17 @@ describe('TraceDetailPage tab in the URL', () => {
         'refund-2',
         'refund.create',
       ],
-      ['a Reasoning decision', mockFailedTrace, /Which tool runs next\?/, 'plan', 'plan'],
       ['a Running state step link', mockRunningTrace, 'Jump to model.call', 'model', 'model.call'],
+    ] satisfies Array<[string, () => void, string | RegExp, string, string]>;
+    const controls = [
+      ...statePanelControls,
+      ['a Reasoning decision', mockFailedTrace, /Which tool runs next\?/, 'plan', 'plan'],
     ] satisfies Array<[string, () => void, string | RegExp, string, string]>;
 
     it.each(controls)(
       'shows the step on the Execution tab after %s',
       async (_control, mockTrace, control, spanId, stepName) => {
-        const router = await clickOnMetrics(mockTrace, control);
+        const router = await clickControl(mockTrace, control);
 
         expectStepInInspector(router, spanId, stepName);
         expect(sectionTab('Execution')).toHaveAttribute('aria-selected', 'true');
@@ -1706,7 +1713,19 @@ describe('TraceDetailPage tab in the URL', () => {
       'opens the step, not the step list, at narrow width after %s',
       async (_control, mockTrace, control, spanId, stepName) => {
         setMatchMediaMatches(false);
-        const router = await clickOnMetrics(mockTrace, control);
+        const router = await clickControl(mockTrace, control);
+
+        expectStepInInspector(router, spanId, stepName);
+        expect(sectionTab('Steps')).toHaveAttribute('aria-selected', 'true');
+        expect(screen.getByRole('button', { name: 'Back to steps' })).toBeInTheDocument();
+      }
+    );
+
+    it.each(statePanelControls)(
+      'opens the step from the narrow step list after %s',
+      async (_control, mockTrace, control, spanId, stepName) => {
+        setMatchMediaMatches(false);
+        const router = await clickControl(mockTrace, control, '');
 
         expectStepInInspector(router, spanId, stepName);
         expect(sectionTab('Steps')).toHaveAttribute('aria-selected', 'true');

@@ -10,7 +10,7 @@ import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 export function TraceStatePanels({
   onSelectSpan,
 }: {
-  /** Replaces selecting the step in place, for a tab that cannot show the step. */
+  /** Replaces selecting the step in place, where the step is not on screen. */
   onSelectSpan?: (spanId: string) => void;
 }) {
   const {
