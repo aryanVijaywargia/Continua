@@ -82,6 +82,20 @@ seconds or when `batch_size` items are queued. `flush()` sends what is queued no
 The server answers a batch only after it stores it, so data from a finished
 `flush()` can be read back at once.
 
+Inputs, outputs, and metadata can hold values that JSON cannot encode. The client
+converts them when it sends the record: a `datetime` becomes ISO 8601 text, a set
+becomes a list, a dataclass or Pydantic model becomes an object, a NumPy array
+becomes a list, and `NaN` or infinity becomes `null`. A `Decimal` becomes its
+exact text. Other values become `str(value)`. A NUL character in a string becomes
+U+FFFD, because the server rejects a request with a NUL.
+
+The cost, the token counts, `sequence`, and `depth` stay JSON numbers: a
+`Decimal` there becomes a float, a NumPy integer becomes an int, and a value
+that is not a finite number becomes `null`.
+
+If a record still cannot be encoded, the client drops only that record and logs
+an `ERROR` on the `continua` logger. The rest of the batch is sent.
+
 ## Development
 
 ```bash

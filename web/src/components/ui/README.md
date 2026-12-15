@@ -18,6 +18,7 @@ Building blocks for the debugger redesign. Use these before you add a page-local
 - `formatRelativeTime` — compact "42s ago", "3m ago", "in 18h"; a calendar day after 7 days.
 - `formatDuration` — "212ms", "14.21s", "2m 08s", "2h 14m", "6d 0h 17m".
 - `formatDerivedDuration` — `formatDuration`, but "<10ms" for durations derived from timestamps.
+- `shortId` — the last 8 characters of an ID ("6a533100"). Put the full ID in a `title` or a copy control.
 
 ## Tokens (`styles/globals.css`, Tailwind names in `tailwind.config.js`)
 

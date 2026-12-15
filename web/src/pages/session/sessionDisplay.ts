@@ -1,15 +1,7 @@
 /**
- * Display helpers shared by the sessions list, session detail, and session
- * compare pages. They format recorded values; they never invent missing ones.
+ * Display helpers shared by the session detail and session compare pages.
+ * They format recorded values; they never invent missing ones.
  */
-
-/** First eight characters of an ID, the way the console abbreviates IDs. */
-export function shortId(id: string | null | undefined): string {
-  if (!id) {
-    return '—';
-  }
-  return id.slice(0, 8);
-}
 
 /** Local wall-clock time with milliseconds, e.g. "02:05:24.889". */
 export function formatClockTime(dateStr: string | null | undefined): string {
