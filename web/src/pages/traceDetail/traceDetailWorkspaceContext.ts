@@ -25,6 +25,19 @@ export interface PendingWorkState {
   errorMessage: string;
 }
 
+/** Timeline request state, fetched once by the page and shared here. */
+export interface TimelineLoadState {
+  /**
+   * False until the full timeline has loaded. Until then `events` is empty,
+   * but that does not mean the trace has no events.
+   */
+  hasSnapshot: boolean;
+  /** Why the timeline did not load, or why the last refresh of loaded events failed. */
+  error: string | null;
+  /** Loads the full timeline again. */
+  retry: () => void;
+}
+
 /**
  * The one provider seam for the trace-detail workspace: loaded trace data,
  * the analyses derived from it, URL-derived span selection, the
@@ -41,6 +54,7 @@ export interface TraceDetailWorkspaceValue {
   spans: Span[];
   events: TimelineEvent[];
   timelineStatus: TimelineTraceStatus | null;
+  timelineLoad: TimelineLoadState;
   pendingWork: PendingWorkState;
 
   // Navigation context shared across the page's sections.
