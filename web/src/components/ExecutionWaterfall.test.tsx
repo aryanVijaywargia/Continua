@@ -20,7 +20,7 @@ function buildDurations(spans: Span[]): StepDurations {
   const nowMs = Date.parse('2026-03-14T10:00:10.000Z');
   const byId = new Map<string, StepDuration>();
   for (const span of spans) {
-    byId.set(span.span_id, getStepDuration(span, nowMs));
+    byId.set(span.span_id, getStepDuration(span, nowMs, false));
   }
   const values = [...byId.values()];
   return {
@@ -363,7 +363,7 @@ describe('ExecutionWaterfall time axis (#633)', () => {
     traceEndedAt?: string;
     traceRunning?: boolean;
   }) {
-    const durations = useStepDurations(spans, Date.parse(at(105_000)));
+    const durations = useStepDurations(spans, Date.parse(at(105_000)), traceRunning);
     const rows = deriveVisibleRows(
       buildSpanTree(spans),
       new Set(spans.map((span) => span.span_id))
@@ -453,7 +453,7 @@ describe('ExecutionWaterfall time axis (#633)', () => {
     expect(tickLabels()).toEqual(['0ms', '500ms', '1.0s', '1.5s', '2.0s']);
     expect(screen.getByText('derived')).toHaveAttribute(
       'title',
-      'Computed from recorded start and end timestamps.'
+      'Computed from recorded start and end timestamps. A step with no recorded end is measured to the trace end.'
     );
   });
 
@@ -463,7 +463,7 @@ describe('ExecutionWaterfall time axis (#633)', () => {
     expect(tickLabels()).toEqual(['0ms', '500ms', '1.0s', '1.5s', '2.0s']);
     expect(screen.getByText('derived')).toHaveAttribute(
       'title',
-      'Computed from recorded start and end timestamps.'
+      'Computed from recorded start and end timestamps. A step with no recorded end is measured to the trace end.'
     );
   });
 

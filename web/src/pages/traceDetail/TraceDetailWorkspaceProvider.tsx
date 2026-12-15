@@ -23,6 +23,7 @@ import {
   buildFailureAnalysis,
   buildSpanIndex,
 } from '../../utils/failureAnalysis';
+import { getTraceTiming } from '../../utils/format';
 import {
   buildReasoningEntries,
   buildTraceCostSeries,
@@ -35,6 +36,7 @@ import {
 } from '../../utils/spanTree';
 import { serializeSpanParam } from '../../utils/traceDetailSearchParams';
 import { computeOpenWaits } from '../../utils/waitStallAnalysis';
+import { deriveWaterfallWindow } from '../../utils/waterfallTime';
 import { useRetrySafetyAnalysis } from '../useRetrySafetyAnalysis';
 import { useWaitStallAnalysis } from '../useWaitStallAnalysis';
 import {
@@ -88,6 +90,20 @@ export function TraceDetailWorkspaceProvider({
   const [activeMobileTab, setActiveMobileTab] =
     useState<MobileWorkspaceTabId>('summary');
 
+  const { running } = getTraceTiming(trace);
+  // Without a time range no step has a start, so the fallback measures nothing.
+  const traceEndMs = useMemo(
+    () =>
+      running
+        ? nowMs
+        : (deriveWaterfallWindow({
+            traceStartedAt: trace.started_at,
+            traceEndedAt: trace.ended_at,
+            spans,
+            events,
+          })?.endMs ?? nowMs),
+    [events, nowMs, running, spans, trace.ended_at, trace.started_at]
+  );
   const spanIndex = useMemo(() => buildSpanIndex(spans), [spans]);
   const failureAnalysis = useMemo(
     () => buildFailureAnalysis(spans, events, spanIndex),
@@ -263,6 +279,7 @@ export function TraceDetailWorkspaceProvider({
       projectId,
       returnTo,
       nowMs,
+      traceEndMs,
       spanIndex,
       spanTree,
       expandableSpanIds,
@@ -301,6 +318,7 @@ export function TraceDetailWorkspaceProvider({
       projectId,
       returnTo,
       nowMs,
+      traceEndMs,
       spanIndex,
       spanTree,
       expandableSpanIds,

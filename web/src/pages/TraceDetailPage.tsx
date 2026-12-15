@@ -16,7 +16,7 @@ import { TabPanel } from '../components/ui/Tabs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTraceDetailSectionParams } from '../hooks/useTraceDetailSearchParams';
-import { traceLabel } from '../utils/format';
+import { getTraceTiming, traceLabel } from '../utils/format';
 import { buildTraceLineageChain, getReturnToDestination } from '../utils/traceLineage';
 import { buildProjectPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import {
@@ -272,7 +272,6 @@ function TraceDetailBody({
 }) {
   const {
     events,
-    nowMs,
     projectId,
     reasoningEntries,
     returnTo,
@@ -282,6 +281,7 @@ function TraceDetailBody({
     timelineLoad,
     timelineStatus,
     trace,
+    traceEndMs,
   } = useTraceDetailWorkspace();
   const isDesktop = useMediaQuery(DESKTOP_MEDIA_QUERY);
   const isMediumUp = useMediaQuery(MEDIUM_MEDIA_QUERY);
@@ -296,7 +296,8 @@ function TraceDetailBody({
   const [isNarrowStepOpen, setIsNarrowStepOpen] = useState(false);
   const [isTraceContextOpen, setIsTraceContextOpen] = useState(false);
   const replayPreviewEnabled = isReplayPreviewEnabled();
-  const durations = useStepDurations(spans, nowMs);
+  // A step left open in a finished trace ends with the trace, not at the clock (#669).
+  const durations = useStepDurations(spans, traceEndMs, getTraceTiming(trace).running);
   // A tab this trace does not have shows Execution; the URL stays as it is.
   const activeSection =
     (section === 'engine' && !trace.engine) || (section === 'replay' && !replayPreviewEnabled)

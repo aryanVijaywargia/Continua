@@ -30,7 +30,7 @@ function setup() {
   });
   const fast = createSpan({ span_id: 'fast', name: 'fast', kind: 'LLM', parent_span_id: 'root', latency_ms: 2 });
   const spans = [root, plan, tool, failed, fast];
-  const durations = new Map(spans.map((span) => [span.span_id, getStepDuration(span, 0)]));
+  const durations = new Map(spans.map((span) => [span.span_id, getStepDuration(span, 0, false)]));
   const rows = flattenPreorder(buildSpanTree(spans));
   const run = (filters: Partial<StepFilters>, selected: string | null = null) =>
     filterStepRows(rows, buildSpanIndex(spans), { ...NO_STEP_FILTERS, ...filters }, durations, selected).map(

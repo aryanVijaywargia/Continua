@@ -9,7 +9,7 @@ export interface StepDuration {
   ms: number | null;
   /** True when the value is computed from timestamps, not recorded. */
   derived: boolean;
-  /** True when the step has not ended yet. */
+  /** True when the step has not ended yet and its trace still runs. */
   running: boolean;
 }
 
@@ -27,12 +27,25 @@ function isLiveStatus(status: Span['status']): boolean {
   return status === 'STARTED' || status === 'SCHEDULED';
 }
 
+/** Tooltip for the derived duration of a step that was never closed. */
+export const NOT_CLOSED_TITLE = 'No end recorded; measured to the trace end.';
+
+/**
+ * True for a step that is still open when its trace is no longer running: it
+ * has a live status and no end, but it does not run any more (#669).
+ */
+export function isNotClosedStep(span: Span, traceRunning: boolean): boolean {
+  return !traceRunning && !span.ended_at && isLiveStatus(span.status);
+}
+
 /**
  * The duration of one step. A recorded `latency_ms` wins; otherwise the value
  * is derived from the recorded start and end timestamps. A step that has not
- * ended yet is measured up to `nowMs`.
+ * ended yet is measured up to `nowMs`. It is running only while the trace
+ * runs; in a finished trace it was not closed, and a step that starts at or
+ * after `nowMs` (the trace end) has no duration.
  */
-export function getStepDuration(span: Span, nowMs: number): StepDuration {
+export function getStepDuration(span: Span, nowMs: number, traceRunning: boolean): StepDuration {
   if (span.latency_ms != null && Number.isFinite(span.latency_ms)) {
     return { ms: span.latency_ms, derived: false, running: false };
   }
@@ -43,7 +56,12 @@ export function getStepDuration(span: Span, nowMs: number): StepDuration {
     return { ms: Math.max(0, endMs - startMs), derived: true, running: false };
   }
   if (startMs !== null && isLiveStatus(span.status)) {
-    return { ms: Math.max(0, nowMs - startMs), derived: true, running: true };
+    if (traceRunning) {
+      return { ms: Math.max(0, nowMs - startMs), derived: true, running: true };
+    }
+    if (nowMs > startMs) {
+      return { ms: nowMs - startMs, derived: true, running: false };
+    }
   }
 
   return { ms: null, derived: false, running: false };

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, type ReactNode } from 'react';
 import type { Span } from '../../api/client';
+import { isNotClosedStep } from '../../components/trace/traceSteps';
 import type { StepDurations } from '../../components/trace/useStepDurations';
 import { StepName } from '../../components/ui/TraceName';
 import { formatCost, formatDuration, formatTokens, getTraceTiming } from '../../utils/format';
@@ -46,7 +47,11 @@ export function TraceMetricsSection({ durations }: { durations: StepDurations })
 
   const totalSpans = spans.length;
   const failedSpans = spans.filter((span) => span.status === 'FAILED').length;
-  const runningSpans = spans.filter((span) => span.status === 'STARTED').length;
+  const timing = getTraceTiming(trace, nowMs);
+  // A step left open in a finished trace is not running (#669).
+  const runningSpans = spans.filter(
+    (span) => span.status === 'STARTED' && !isNotClosedStep(span, timing.running)
+  ).length;
   const completedSpans = spans.filter((span) => span.status === 'COMPLETED').length;
   const latencyOf = useCallback(
     (span: Span) => durations.byId.get(span.span_id)?.ms ?? null,
@@ -70,7 +75,6 @@ export function TraceMetricsSection({ durations }: { durations: StepDurations })
     (event) => event.event_type === 'error' || event.event_type === 'exception',
   ).length;
 
-  const timing = getTraceTiming(trace, nowMs);
   const errorRate = totalSpans === 0 ? 0 : (failedSpans / totalSpans) * 100;
   const tokensIn = trace.total_tokens_in ?? 0;
   const tokensOut = trace.total_tokens_out ?? 0;

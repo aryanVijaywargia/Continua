@@ -15,7 +15,12 @@ import { ClampedContent } from '../../components/trace/ClampedContent';
 import { CopyIconButton } from '../../components/trace/CopyIconButton';
 import { toChatMessages } from '../../components/trace/chatMessages';
 import { ReadablePayloadView } from '../../components/trace/ReadablePayloadView';
-import { UNKNOWN_DURATION, type StepDuration } from '../../components/trace/traceSteps';
+import {
+  isNotClosedStep,
+  NOT_CLOSED_TITLE,
+  UNKNOWN_DURATION,
+  type StepDuration,
+} from '../../components/trace/traceSteps';
 import { countAttempts, formatStartOffset } from '../../components/trace/traceSummary';
 import type { StepDurations } from '../../components/trace/useStepDurations';
 import { DateTime } from '../../components/ui/DateTime';
@@ -248,6 +253,7 @@ function StepInspector({
       ? 'error'
       : 'loading';
   const isFailed = span.status === 'FAILED';
+  const notClosed = isNotClosedStep(span, getTraceTiming(trace).running);
   const hasError = isFailed || Boolean(span.error_message);
   // Null until the user picks a tab. This component is keyed by span, so
   // each newly selected step starts on its own default tab.
@@ -295,7 +301,7 @@ function StepInspector({
             <StepName name={span.name} />
           </h2>
           <StatusPill
-            status={span.status}
+            status={notClosed ? 'NOT_CLOSED' : span.status}
             label={span.status === 'COMPLETED' ? 'OK' : undefined}
             className="text-xs"
           />
@@ -314,7 +320,12 @@ function StepInspector({
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 font-mono text-xs text-fg-2">
           <span className="inline-flex items-center gap-1.5">
             {formatDerivedDuration(duration.ms)}
-            {duration.derived ? <DerivedTag label="duration derived" /> : null}
+            {duration.derived ? (
+              <DerivedTag
+                label="duration derived"
+                title={notClosed ? NOT_CLOSED_TITLE : undefined}
+              />
+            ) : null}
           </span>
           {startOffset ? <span>start {startOffset}</span> : null}
           {span.model ? <span>{span.model}</span> : null}
