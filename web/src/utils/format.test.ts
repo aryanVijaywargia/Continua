@@ -6,6 +6,7 @@ import {
   formatDuration,
   formatRelativeTime,
   getTraceTiming,
+  shortId,
 } from './format';
 
 describe('formatDuration', () => {
@@ -96,5 +97,29 @@ describe('getTraceTiming', () => {
     const timing = getTraceTiming({ status: 'RUNNING', started_at: startedAt });
     expect(timing.running).toBe(true);
     expect(timing.durationMs).toBeGreaterThan(0);
+  });
+});
+
+describe('shortId', () => {
+  it.each([
+    ['UUIDv4', '123e4567-e89b-42d3-a456-426614174000', '14174000'],
+    ['UUIDv7', '01a276da-fbbc-795a-9071-2bf46a533100', '6a533100'],
+  ])('shows the last 8 characters of a %s', (_kind, id, expected) => {
+    expect(shortId(id)).toBe(expected);
+  });
+
+  it('tells apart UUIDv7 IDs that were made in the same minute', () => {
+    const first = '01a276da-fbbc-795a-9071-2bf46a533100';
+    const second = '01a276da-fbd8-760a-a3ce-1a1637c94708';
+
+    expect(shortId(first)).not.toBe(shortId(second));
+  });
+
+  it.each(['run-7', '12345678'])('keeps an ID of 8 characters or fewer: %s', (id) => {
+    expect(shortId(id)).toBe(id);
+  });
+
+  it.each([null, undefined, ''])('shows a dash for %s', (id) => {
+    expect(shortId(id)).toBe('—');
   });
 });
