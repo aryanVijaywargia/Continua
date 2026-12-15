@@ -1,8 +1,9 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
-import type { Span } from '../src/api/client';
+import type { Span, TimelineEvent } from '../src/api/client';
 import { TRACE_DETAIL } from '../src/test/traceFixtures';
 
-// A trace whose 60 steps form one chain: step N is the child of step N-1 (#631).
+// A failed trace whose 60 steps form one chain: step N is the child of step
+// N-1, and the deepest step failed after an unsafe effect (#631).
 const PROJECT_ID = '11111111-1111-1111-1111-111111111111';
 const TRACE_ID = 'trace-deep';
 const TRACE_NAME = 'Deep research agent';
@@ -17,7 +18,8 @@ const STEP_TEMPLATES: { name: string; kind: Span['kind'] }[] = [
 
 const at = (ms: number) => new Date(START_MS + ms).toISOString();
 const stepName = (n: number) => `${STEP_TEMPLATES[n % STEP_TEMPLATES.length].name}.${n}`;
-const DEEPEST_NAME = stepName(DEPTH - 1);
+const DEEPEST = DEPTH - 1;
+const DEEPEST_NAME = stepName(DEEPEST);
 
 function buildSpans(): Span[] {
   return Array.from({ length: DEPTH }, (_, n): Span => ({
@@ -27,24 +29,45 @@ function buildSpans(): Span[] {
     parent_span_id: n === 0 ? undefined : `d-${n - 1}`,
     name: stepName(n),
     kind: STEP_TEMPLATES[n % STEP_TEMPLATES.length].kind,
-    status: 'COMPLETED',
+    status: n === DEEPEST ? 'FAILED' : 'COMPLETED',
     started_at: at(n * 10),
     ended_at: at(DEPTH * 20 - n * 10),
     latency_ms: DEPTH * 20 - n * 20,
+    error_message: n === DEEPEST ? 'Refund API timed out after 30 s' : undefined,
     has_input: false,
     has_output: false,
   }));
 }
 
 const SPANS = buildSpans();
+// A non-idempotent external call makes the retry "unsafe".
+const EVENTS: TimelineEvent[] = [
+  {
+    id: 'event-refund-effect',
+    trace_id: TRACE_ID,
+    span_id: `d-${DEEPEST}`,
+    span_name: DEEPEST_NAME,
+    event_type: 'effect',
+    timestamp: at(DEEPEST * 10 + 5),
+    source: 'explicit',
+    level: 'info',
+    message: 'Called the refund API',
+    payload: {
+      effect_kind: 'api_call',
+      has_external_side_effect: true,
+      effect_id: 'effect-refund',
+      idempotent: false,
+    },
+  },
+];
 const TRACE = {
   ...TRACE_DETAIL,
   id: TRACE_ID,
   name: TRACE_NAME,
-  status: 'COMPLETED',
+  status: 'FAILED',
   started_at: at(0),
   ended_at: at(DEPTH * 20),
-  error_count: 0,
+  error_count: 1,
 };
 
 async function fulfillJson(route: Route, data: unknown, status = 200) {
@@ -77,7 +100,7 @@ async function mockDeepTrace(page: Page) {
       return fulfillJson(route, { spans: SPANS });
     }
     if (pathname === `/api/traces/${TRACE_ID}/events`) {
-      return fulfillJson(route, { events: [], trace_status: 'COMPLETED', has_more: false });
+      return fulfillJson(route, { events: EVENTS, trace_status: 'FAILED', has_more: false });
     }
     if (pathname.endsWith('/payload')) {
       return fulfillJson(route, {});
@@ -90,11 +113,22 @@ async function mockDeepTrace(page: Page) {
   );
 }
 
-/** The name is on screen and at least `minWidth` px of it is not cut away. */
-async function expectReadableName(name: Locator, minWidth: number) {
+/** The deepest step's name is on screen with at least 80 px of it shown, beside its depth. */
+async function expectDeepestStepReadable(steps: Locator) {
+  const name = steps.getByText(DEEPEST_NAME, { exact: true });
   await expect(name).toBeInViewport();
   const box = await name.boundingBox();
-  expect(box?.width ?? 0).toBeGreaterThanOrEqual(minWidth);
+  expect(box?.width ?? 0).toBeGreaterThanOrEqual(80);
+  await expect(steps.getByTitle(`Depth ${DEEPEST}`, { exact: true })).toBeVisible();
+}
+
+/** The pane that scrolls the list does not scroll sideways. */
+async function expectNoSidewaysScroll(list: Locator) {
+  const overflow = await list.evaluate((element) => {
+    const pane = element.parentElement;
+    return pane ? pane.scrollWidth - pane.clientWidth : 0;
+  });
+  expect(overflow).toBeLessThanOrEqual(1);
 }
 
 test.describe('trace detail with deeply nested steps', () => {
@@ -104,29 +138,33 @@ test.describe('trace detail with deeply nested steps', () => {
     await mockDeepTrace(page);
   });
 
-  test('keeps the name of the deepest step readable', async ({ page }) => {
-    await page.goto(`/traces/${TRACE_ID}?project_id=${PROJECT_ID}&span=d-${DEPTH - 1}`);
+  test('keeps the name of the deepest failed step readable', async ({ page }) => {
+    await page.goto(`/traces/${TRACE_ID}?project_id=${PROJECT_ID}&span=d-${DEEPEST}`);
     await expect(page.getByRole('heading', { level: 1, name: TRACE_NAME })).toBeVisible();
-
+    const viewToggle = page.getByRole('group', { name: 'Execution view' });
     const waterfall = page.getByRole('region', { name: 'Execution steps' });
-    const deepestRow = waterfall.getByRole('button', { name: `Select step ${DEEPEST_NAME}`, exact: true });
-    await expect(deepestRow).toHaveAttribute('aria-current', 'true');
-    await expectReadableName(waterfall.getByText(DEEPEST_NAME, { exact: true }), 80);
-    await expect(waterfall.getByTitle(`Depth ${DEPTH - 1}`, { exact: true })).toBeVisible();
-
-    await page
-      .getByRole('group', { name: 'Execution view' })
-      .getByRole('button', { name: 'Tree' })
-      .click();
     const tree = page.getByRole('list', { name: 'Span tree' });
-    await expectReadableName(tree.getByText(DEEPEST_NAME, { exact: true }), 80);
 
-    // The waterfall keeps the name readable in a narrow window as well.
+    const waterfallRow = waterfall.getByRole('button', { name: `Select step ${DEEPEST_NAME}`, exact: true });
+    await expect(waterfallRow).toHaveAttribute('aria-current', 'true');
+    await expect(waterfallRow).toHaveAccessibleDescription(`Depth ${DEEPEST}`);
+    await expectDeepestStepReadable(waterfall);
+
+    await viewToggle.getByRole('button', { name: 'Tree' }).click();
+    const treeRow = tree.getByRole('button', { name: `Select span ${DEEPEST_NAME}`, exact: true });
+    await expect(treeRow).toHaveAccessibleDescription(new RegExp(`^Depth ${DEEPEST}`));
+    await expect(treeRow.getByText('Failed', { exact: true })).toBeVisible();
+    await expect(treeRow.getByText('Retry unsafe', { exact: true })).toBeVisible();
+    await expectDeepestStepReadable(tree);
+    await expectNoSidewaysScroll(tree);
+
+    // Both views keep the name readable in a narrow window as well. A view
+    // reveals the selected step when it opens, not when the window resizes.
     await page.setViewportSize({ width: 800, height: 1000 });
-    await page
-      .getByRole('group', { name: 'Execution view' })
-      .getByRole('button', { name: 'Waterfall' })
-      .click();
-    await expectReadableName(waterfall.getByText(DEEPEST_NAME, { exact: true }), 80);
+    await viewToggle.getByRole('button', { name: 'Waterfall' }).click();
+    await expectDeepestStepReadable(waterfall);
+    await viewToggle.getByRole('button', { name: 'Tree' }).click();
+    await expectDeepestStepReadable(tree);
+    await expectNoSidewaysScroll(tree);
   });
 });

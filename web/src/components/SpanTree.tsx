@@ -30,10 +30,16 @@ interface SpanTreeProps {
   spanAssessments?: ReadonlyMap<string, RetrySafetyAssessment>;
 }
 
+const INDENT_PER_DEPTH_PX = 16;
 // Beside the indent a row holds its 8 px base indent and 12 px end padding,
-// the toggle, the button's 6 px padding, the depth mark, the kind tag, three
-// 8 px gaps, and the duration with its 8 px padding.
-const ROW_INDENT = { perDepthPx: 16, partsPx: 8 + 12 + 16 + 6 + 28 + 40 + 3 * 8 + 8 + 48 };
+// the depth mark with its 4 px margin, the toggle, the button's 6 px padding,
+// the kind tag, two 8 px gaps, and the duration with its 8 px padding.
+const ROW_PARTS_PX = 8 + 12 + 28 + 4 + 16 + 6 + 40 + 2 * 8 + 8 + 48;
+// The badges a row can show after its name, each with its 8 px gap. The
+// widths are a little over those of "Failure path", "Failed", and "Retry unsafe".
+const FAILURE_PATH_TAG_PX = 72 + 8;
+const FAILED_PILL_PX = 56 + 8;
+const RETRY_SAFETY_BADGE_PX = 80 + 8;
 const EMPTY_SPAN_ASSESSMENTS = new Map<string, RetrySafetyAssessment>();
 
 /**
@@ -80,6 +86,24 @@ export function SpanTree({
     return <div className="p-4 text-center text-sm text-fg-3">No spans found for this trace.</div>;
   }
 
+  // An "unknown" verdict is explained on the failure banner and the step's
+  // Error tab, not repeated on every failed row.
+  const shownRetrySafety = (spanId: string) => {
+    const assessment = failedSpanIds.has(spanId) ? spanAssessments.get(spanId) : undefined;
+    return assessment && assessment.classification !== 'unknown' ? assessment : undefined;
+  };
+  // One indent limit for the whole list, with room for the widest badges that
+  // a row shows, so that a step never sits left of its parent.
+  const badgesPx = rows.reduce((widest, { span }) => {
+    const width = failedSpanIds.has(span.span_id)
+      ? FAILED_PILL_PX + (shownRetrySafety(span.span_id) ? RETRY_SAFETY_BADGE_PX : 0)
+      : primaryAncestorPath.has(span.span_id)
+        ? FAILURE_PATH_TAG_PX
+        : 0;
+    return Math.max(widest, width);
+  }, 0);
+  const indentLayout = { perDepthPx: INDENT_PER_DEPTH_PX, partsPx: ROW_PARTS_PX + badgesPx };
+
   return (
     <ul ref={measureList} aria-label="Span tree">
       {rows.map((row) => {
@@ -90,14 +114,11 @@ export function SpanTree({
         const isOnFailurePath = !isFailed && primaryAncestorPath.has(span.span_id);
         const errorPreview = inlineErrorPreviews.get(span.span_id);
         const rowStateId = `span-row-state-${span.id}`;
-        const indent = getStepIndent(row.depth, listWidth, ROW_INDENT);
+        const indent = getStepIndent(row.depth, listWidth, indentLayout);
         const depthId = `span-row-depth-${span.id}`;
         const isMatch = matchedSpanIds?.has(span.span_id) ?? false;
         const shouldDim = matchedSpanIds !== null && !isMatch;
-        // An "unknown" verdict is explained on the failure banner and the
-        // step's Error tab, not repeated on every failed row.
-        const retrySafety = isFailed ? spanAssessments.get(span.span_id) : undefined;
-        const showRetrySafety = retrySafety && retrySafety.classification !== 'unknown';
+        const retrySafety = shownRetrySafety(span.span_id);
 
         return (
           <li
@@ -114,6 +135,9 @@ export function SpanTree({
             } ${shouldDim ? 'opacity-45' : ''}`}
             style={{ paddingLeft: `${8 + indent.indentPx}px` }}
           >
+            {indent.capped ? (
+              <StepDepthMark depth={row.depth} id={depthId} className="mr-1 mt-1.5" />
+            ) : null}
             {row.hasChildren && onToggleExpand ? (
               <button
                 type="button"
@@ -143,7 +167,6 @@ export function SpanTree({
               onClick={() => onSelectSpan(span.span_id)}
             >
               <span className="flex w-full min-w-0 items-center gap-2">
-                {indent.capped ? <StepDepthMark depth={row.depth} id={depthId} /> : null}
                 <SpanKindTag kind={span.kind} className="w-10 shrink-0" />
                 <span
                   title={span.name}
@@ -159,7 +182,7 @@ export function SpanTree({
                   </span>
                 ) : null}
                 {isFailed ? <StatusPill status="FAILED" className="shrink-0 text-[11.5px]" /> : null}
-                {showRetrySafety ? (
+                {retrySafety ? (
                   <RetrySafetyBadge
                     classification={retrySafety.classification}
                     variant="compact"

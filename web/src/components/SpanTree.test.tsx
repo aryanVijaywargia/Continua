@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAccessibleSummary, type RetrySafetyAssessment } from '../utils/retrySafety';
 import { buildSpanTree, deriveVisibleRows } from '../utils/spanTree';
@@ -188,7 +189,12 @@ describe('SpanTree deep nesting', () => {
     vi.restoreAllMocks();
   });
 
-  function renderChain(length: number) {
+  function renderChain(
+    length: number,
+    failure: Partial<
+      Pick<ComponentProps<typeof SpanTree>, 'failedSpanIds' | 'primaryAncestorPath' | 'spanAssessments'>
+    > = {}
+  ) {
     const spans = createSpanChain(length);
     const expandedSpanIds = new Set(spans.map((span) => span.span_id));
     render(
@@ -202,13 +208,19 @@ describe('SpanTree deep nesting', () => {
         primaryAncestorPath={new Set()}
         revealPath={new Set()}
         inlineErrorPreviews={new Map()}
+        {...failure}
       />
     );
     return spans;
   }
 
-  const rowOf = (name: string) =>
-    screen.getByRole('button', { name: `Select span ${name}` }).closest('li');
+  function rowOf(name: string): HTMLElement {
+    const row = screen.getByRole('button', { name: `Select span ${name}` }).closest('li');
+    if (!row) {
+      throw new Error(`The row of ${name} is not rendered.`);
+    }
+    return row;
+  }
 
   it('stops indenting where a name would get less than 120 px and shows the real depth', () => {
     // 600 px leaves 290 px of indent (18 levels) beside the other parts of a row.
@@ -223,6 +235,30 @@ describe('SpanTree deep nesting', () => {
     const deepest = screen.getByRole('button', { name: `Select span ${spans[59].name}` });
     expect(deepest).toHaveAccessibleDescription(/^Depth 59/);
     expect(within(deepest).getByTitle(spans[59].name)).toHaveClass('truncate');
+    // The mark comes before the toggle, so the lines under the name stay aligned.
+    expect(rowOf(spans[59].name).firstElementChild).toBe(screen.getByTitle('Depth 59'));
+  });
+
+  it('keeps room for the name of a deep failed step beside its badges', () => {
+    // "Failed" and "Retry unsafe" take 152 px, so 600 px leaves 142 px of
+    // indent (8 levels) for every row.
+    mockElementWidth(600);
+    const spans = renderChain(60, {
+      failedSpanIds: new Set(['d-59']),
+      primaryAncestorPath: new Set(Array.from({ length: 60 }, (_, n) => `d-${n}`)),
+      spanAssessments: new Map<string, RetrySafetyAssessment>([
+        ['d-59', { classification: 'unsafe', reason: 'mutating_non_idempotent', decisiveSpanId: 'd-59' }],
+      ]),
+    });
+
+    expect(rowOf(spans[8].name)).toHaveStyle({ paddingLeft: `${8 + 8 * 16}px` });
+    expect(rowOf(spans[58].name)).toHaveStyle({ paddingLeft: `${8 + 8 * 16}px` });
+    expect(within(rowOf(spans[58].name)).getByText('Failure path')).toBeInTheDocument();
+    const deepest = rowOf(spans[59].name);
+    expect(deepest).toHaveStyle({ paddingLeft: `${8 + 8 * 16}px` });
+    expect(within(deepest).getByText('Failed')).toBeInTheDocument();
+    expect(within(deepest).getByLabelText(getAccessibleSummary('unsafe'))).toBeInTheDocument();
+    expect(within(deepest).getByTitle('Depth 59')).toBeInTheDocument();
   });
 
   it('indents shallow steps as before', () => {

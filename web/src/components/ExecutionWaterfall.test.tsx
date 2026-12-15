@@ -304,6 +304,9 @@ describe('ExecutionWaterfall deep nesting', () => {
 
     rerender(element('d-59'));
     expect(expectStep(59)).toBe(true);
+    expect(
+      screen.getByRole('button', { name: 'Select step tool.search_documents.59' })
+    ).toHaveAccessibleDescription('Depth 59');
     expect(screen.getByTitle('tool.search_documents.59 · depth 59')).toContainElement(
       screen.getByRole('button', { name: 'Select step tool.search_documents.59' })
     );

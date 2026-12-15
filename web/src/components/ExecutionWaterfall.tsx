@@ -142,6 +142,7 @@ export function ExecutionWaterfall({
               const bar = getStepBarLayout(span, duration, range);
               const isExpanded = expandedSpanIds.has(span.span_id);
               const indent = getStepIndent(row.depth, stepColumnWidth, STEP_INDENT);
+              const depthId = `step-depth-${span.id}`;
               const tokens = (span.tokens_in ?? 0) + (span.tokens_out ?? 0);
               const barStyle: CSSProperties = {
                 left: `${bar.leftPercent}%`,
@@ -165,6 +166,7 @@ export function ExecutionWaterfall({
                     type="button"
                     aria-label={`Select step ${span.name}`}
                     aria-current={isSelected ? 'true' : undefined}
+                    aria-describedby={indent.capped ? depthId : undefined}
                     onClick={() => onSelectSpan(span.span_id)}
                     className={`absolute inset-0 z-0 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
                       isSelected ? '' : 'hover:bg-hover'
@@ -190,7 +192,7 @@ export function ExecutionWaterfall({
                         )}
                       </button>
                     ) : null}
-                    {indent.capped ? <StepDepthMark depth={row.depth} /> : null}
+                    {indent.capped ? <StepDepthMark depth={row.depth} id={depthId} /> : null}
                     <SpanKindTag kind={span.kind} className="w-10 shrink-0" />
                     <span
                       className={`min-w-0 truncate font-mono text-xs ${isFailed ? 'text-err' : 'text-fg'}`}
