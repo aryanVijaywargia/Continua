@@ -1,11 +1,13 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { Span } from '../api/client';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSpanTree, deriveVisibleRows } from '../utils/spanTree';
 import {
   createSpan,
+  createSpanChain,
   resetTestEntityCounter,
 } from '../test/traceFixtures';
+import { mockElementWidth } from '../test/elementWidth';
 import {
   DERIVED_DURATION_NOTE,
   ExecutionWaterfall,
@@ -247,5 +249,74 @@ describe('ExecutionWaterfall reveal', () => {
 
     rerender(element('step-50'));
     expect(stepList().scrollTop).toBeGreaterThan(0);
+  });
+});
+
+describe('ExecutionWaterfall deep nesting', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The Step cell that holds a step's name, or null when the row is not rendered. */
+  function stepCell(name: string): HTMLElement | null {
+    return screen.queryByText(name, { exact: true })?.parentElement ?? null;
+  }
+
+  it('stops indenting where a name would get less than 120 px and shows the real depth', () => {
+    mockElementWidth(290);
+    const spans = createSpanChain(60);
+    const tree = buildSpanTree(spans);
+    const element = (revealTarget: string | null) => (
+      <ExecutionWaterfall
+        events={[]}
+        rows={deriveVisibleRows(tree, new Set(spans.map((span) => span.span_id)))}
+        spans={spans}
+        durations={buildDurations(spans)}
+        selectedSpanId={revealTarget}
+        onSelectSpan={vi.fn()}
+        revealTarget={revealTarget}
+        traceStartedAt={spans[0].started_at}
+        traceEndedAt={spans[0].ended_at}
+      />
+    );
+    const { rerender } = render(element(null));
+
+    // 290 px leaves 84 px of indent (6 levels) beside the toggle, depth mark,
+    // kind tag, and a 120 px name.
+    const expectStep = (depth: number) => {
+      const cell = stepCell(spans[depth].name);
+      if (!cell) {
+        return false;
+      }
+      expect(cell.style.paddingLeft).toBe(`${Math.min(depth, 6) * 14}px`);
+      if (depth > 6) {
+        expect(within(cell).getByText(`Depth ${depth}`)).toHaveClass('sr-only');
+      } else {
+        expect(within(cell).queryByText(/^Depth/)).not.toBeInTheDocument();
+      }
+      return true;
+    };
+    expect(spans.filter((_, depth) => expectStep(depth)).length).toBeGreaterThan(20);
+    // A row's tooltip names the step in full, with the depth once the indent stops.
+    expect(screen.getByTitle(spans[3].name)).toContainElement(
+      screen.getByRole('button', { name: `Select step ${spans[3].name}` })
+    );
+
+    rerender(element('d-59'));
+    expect(expectStep(59)).toBe(true);
+    expect(screen.getByTitle('tool.search_documents.59 · depth 59')).toContainElement(
+      screen.getByRole('button', { name: 'Select step tool.search_documents.59' })
+    );
+  });
+
+  it('indents shallow steps as before', () => {
+    mockElementWidth(290);
+    const spans = createSpanChain(7);
+    renderWaterfall(spans);
+
+    spans.forEach((span, depth) => {
+      expect(stepCell(span.name)?.style.paddingLeft).toBe(`${depth * 14}px`);
+    });
+    expect(screen.queryByText(/^Depth/)).not.toBeInTheDocument();
   });
 });

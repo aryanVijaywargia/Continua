@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useElementWidth } from '../hooks/useElementWidth';
 import { formatCost, formatDuration, formatTokens } from '../utils/format';
 import {
   getAccessibleSummary,
@@ -8,6 +9,8 @@ import {
 } from '../utils/retrySafety';
 import type { SpanTreeRow } from '../utils/spanTree';
 import { RetrySafetyBadge } from './RetrySafetyBadge';
+import { StepDepthMark } from './trace/StepDepthMark';
+import { getStepIndent } from './trace/traceSteps';
 import { SpanKindTag } from './ui/SpanKindTag';
 import { StatusPill } from './ui/StatusPill';
 
@@ -27,7 +30,10 @@ interface SpanTreeProps {
   spanAssessments?: ReadonlyMap<string, RetrySafetyAssessment>;
 }
 
-const INDENT_PER_DEPTH_PX = 16;
+// Beside the indent a row holds its 8 px base indent and 12 px end padding,
+// the toggle, the button's 6 px padding, the depth mark, the kind tag, three
+// 8 px gaps, and the duration with its 8 px padding.
+const ROW_INDENT = { perDepthPx: 16, partsPx: 8 + 12 + 16 + 6 + 28 + 40 + 3 * 8 + 8 + 48 };
 const EMPTY_SPAN_ASSESSMENTS = new Map<string, RetrySafetyAssessment>();
 
 /**
@@ -51,6 +57,7 @@ export function SpanTree({
 }: SpanTreeProps) {
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
   const revealedSpanId = useRef<string | null>(null);
+  const [listWidth, measureList] = useElementWidth<HTMLUListElement>();
 
   // Scroll to each newly selected span once its row has rendered (its
   // ancestors may expand a render later). A later change of the rows (expand,
@@ -74,7 +81,7 @@ export function SpanTree({
   }
 
   return (
-    <ul aria-label="Span tree">
+    <ul ref={measureList} aria-label="Span tree">
       {rows.map((row) => {
         const { span } = row;
         const isExpanded = expandedSpanIds.has(span.span_id);
@@ -83,6 +90,8 @@ export function SpanTree({
         const isOnFailurePath = !isFailed && primaryAncestorPath.has(span.span_id);
         const errorPreview = inlineErrorPreviews.get(span.span_id);
         const rowStateId = `span-row-state-${span.id}`;
+        const indent = getStepIndent(row.depth, listWidth, ROW_INDENT);
+        const depthId = `span-row-depth-${span.id}`;
         const isMatch = matchedSpanIds?.has(span.span_id) ?? false;
         const shouldDim = matchedSpanIds !== null && !isMatch;
         // An "unknown" verdict is explained on the failure banner and the
@@ -103,7 +112,7 @@ export function SpanTree({
             className={`relative flex items-start border-b border-line pr-3 ${
               isSelected ? 'bg-sel shadow-[inset_3px_0_0_var(--mark)]' : ''
             } ${shouldDim ? 'opacity-45' : ''}`}
-            style={{ paddingLeft: `${8 + row.depth * INDENT_PER_DEPTH_PX}px` }}
+            style={{ paddingLeft: `${8 + indent.indentPx}px` }}
           >
             {row.hasChildren && onToggleExpand ? (
               <button
@@ -129,13 +138,15 @@ export function SpanTree({
                 isSelected ? '' : 'hover:bg-hover'
               }`}
               aria-label={`Select span ${span.name}`}
-              aria-describedby={rowStateId}
+              aria-describedby={indent.capped ? `${depthId} ${rowStateId}` : rowStateId}
               aria-pressed={isSelected}
               onClick={() => onSelectSpan(span.span_id)}
             >
               <span className="flex w-full min-w-0 items-center gap-2">
+                {indent.capped ? <StepDepthMark depth={row.depth} id={depthId} /> : null}
                 <SpanKindTag kind={span.kind} className="w-10 shrink-0" />
                 <span
+                  title={span.name}
                   className={`min-w-0 truncate font-mono text-xs ${
                     isMatch ? 'bg-warn-bg text-fg' : isFailed ? 'text-err' : 'text-fg'
                   }`}

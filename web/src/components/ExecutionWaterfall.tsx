@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { Span, TimelineEvent } from '../api/client';
+import { useElementWidth } from '../hooks/useElementWidth';
 import { useVirtualRows } from '../hooks/useVirtualRows';
 import { formatCost, formatDerivedDuration, formatTokens } from '../utils/format';
 import type { SpanTreeRow } from '../utils/spanTree';
 import { buildWaterfallTicks, deriveWaterfallWindow } from '../utils/waterfallTime';
 import { DerivedTag, HonestyNote } from './DataState';
 import { SpanKindTag } from './ui/SpanKindTag';
-import { getStepBarLayout, spanKindBarColor, UNKNOWN_DURATION } from './trace/traceSteps';
+import { StepDepthMark } from './trace/StepDepthMark';
+import { getStepBarLayout, getStepIndent, spanKindBarColor, UNKNOWN_DURATION } from './trace/traceSteps';
 import type { StepDurations } from './trace/useStepDurations';
 
 interface ExecutionWaterfallProps {
@@ -27,7 +29,9 @@ interface ExecutionWaterfallProps {
 }
 
 export const WATERFALL_ROW_HEIGHT = 30;
-const INDENT_PER_DEPTH_PX = 14;
+// The toggle sits in the indent (4 px net with its gap); the depth mark and
+// the kind tag follow, each with a 6 px gap.
+const STEP_INDENT = { perDepthPx: 14, partsPx: 4 + 28 + 6 + 40 + 6 };
 const GRID_COLUMNS =
   'grid-cols-[minmax(200px,290px)_minmax(160px,1fr)_66px_62px_58px]';
 const EMPTY_EXPANDED = new Set<string>();
@@ -78,6 +82,8 @@ export function ExecutionWaterfall({
     scrollToIndex,
     virtualRows,
   } = useVirtualRows({ estimatedRowHeight: WATERFALL_ROW_HEIGHT, rows });
+  // Every row's Step cell is as wide as the column; the first row measures it.
+  const [stepColumnWidth, measureStepColumn] = useElementWidth<HTMLSpanElement>();
 
   // Scroll to each new reveal target once its row is in the list (its
   // ancestors may expand a render later). A later change of the rows (expand,
@@ -128,13 +134,14 @@ export function ExecutionWaterfall({
 
         <div ref={containerRef} className="min-h-0 flex-1 overflow-y-auto" onScroll={onScroll}>
           <div style={{ paddingBottom: `${paddingBottom}px`, paddingTop: `${paddingTop}px` }}>
-            {virtualRows.map(({ row }) => {
+            {virtualRows.map(({ row }, position) => {
               const { span } = row;
               const duration = durations.byId.get(span.span_id) ?? UNKNOWN_DURATION;
               const isSelected = span.span_id === selectedSpanId;
               const isFailed = span.status === 'FAILED';
               const bar = getStepBarLayout(span, duration, range);
               const isExpanded = expandedSpanIds.has(span.span_id);
+              const indent = getStepIndent(row.depth, stepColumnWidth, STEP_INDENT);
               const tokens = (span.tokens_in ?? 0) + (span.tokens_out ?? 0);
               const barStyle: CSSProperties = {
                 left: `${bar.leftPercent}%`,
@@ -148,6 +155,7 @@ export function ExecutionWaterfall({
                 <div
                   key={span.id}
                   data-selected={isSelected ? 'true' : undefined}
+                  title={indent.capped ? `${span.name} · depth ${row.depth}` : span.name}
                   className={`group relative grid ${GRID_COLUMNS} items-center border-b border-line pl-5 pr-3 ${
                     isSelected ? 'bg-sel shadow-[inset_3px_0_0_var(--mark)]' : ''
                   }`}
@@ -163,8 +171,9 @@ export function ExecutionWaterfall({
                     }`}
                   />
                   <span
+                    ref={position === 0 ? measureStepColumn : undefined}
                     className="pointer-events-none relative z-10 flex min-w-0 items-center gap-1.5"
-                    style={{ paddingLeft: `${row.depth * INDENT_PER_DEPTH_PX}px` }}
+                    style={{ paddingLeft: `${indent.indentPx}px` }}
                   >
                     {row.hasChildren && onToggleExpand ? (
                       <button
@@ -181,6 +190,7 @@ export function ExecutionWaterfall({
                         )}
                       </button>
                     ) : null}
+                    {indent.capped ? <StepDepthMark depth={row.depth} /> : null}
                     <SpanKindTag kind={span.kind} className="w-10 shrink-0" />
                     <span
                       className={`min-w-0 truncate font-mono text-xs ${isFailed ? 'text-err' : 'text-fg'}`}

@@ -77,6 +77,35 @@ export function getStepBarLayout(
   };
 }
 
+/** A step name keeps at least this width before the indent stops growing. */
+const MIN_STEP_NAME_PX = 120;
+
+interface StepIndentLayout {
+  /** Indent for each level of depth. */
+  perDepthPx: number;
+  /** Width the other parts of the name cell take: toggle, depth mark, kind tag, gaps. */
+  partsPx: number;
+}
+
+/**
+ * The indent of a step at `depth` in a name cell `widthPx` wide: one step of
+ * indent for each level, but never so much that the name gets less than
+ * MIN_STEP_NAME_PX. A `capped` step is deeper than its indent shows. A width
+ * that is not measured yet (0) caps nothing.
+ */
+export function getStepIndent(
+  depth: number,
+  widthPx: number,
+  { partsPx, perDepthPx }: StepIndentLayout
+): { capped: boolean; indentPx: number } {
+  const maxLevels =
+    widthPx > 0
+      ? Math.max(0, Math.floor((widthPx - partsPx - MIN_STEP_NAME_PX) / perDepthPx))
+      : depth;
+  const levels = Math.min(depth, maxLevels);
+  return { capped: levels < depth, indentPx: levels * perDepthPx };
+}
+
 /** Formats a step's share of the whole trace, e.g. "44%" or "<1%". */
 export function formatShareOfTrace(ms: number | null, traceMs: number | null): string | null {
   if (ms === null || traceMs === null || traceMs <= 0) {

@@ -4,8 +4,10 @@ import { getAccessibleSummary, type RetrySafetyAssessment } from '../utils/retry
 import { buildSpanTree, deriveVisibleRows } from '../utils/spanTree';
 import {
   createSpan,
+  createSpanChain,
   resetTestEntityCounter,
 } from '../test/traceFixtures';
+import { mockElementWidth } from '../test/elementWidth';
 import { SpanTree } from './SpanTree';
 
 beforeEach(() => {
@@ -178,5 +180,58 @@ describe('SpanTree reveal', () => {
     rerender(element('second', { revealPath }));
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView.mock.contexts[0]).toBe(rowOf('Second span'));
+  });
+});
+
+describe('SpanTree deep nesting', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function renderChain(length: number) {
+    const spans = createSpanChain(length);
+    const expandedSpanIds = new Set(spans.map((span) => span.span_id));
+    render(
+      <SpanTree
+        rows={deriveVisibleRows(buildSpanTree(spans), expandedSpanIds)}
+        expandedSpanIds={expandedSpanIds}
+        selectedSpanId={null}
+        onSelectSpan={vi.fn()}
+        onToggleExpand={vi.fn()}
+        failedSpanIds={new Set()}
+        primaryAncestorPath={new Set()}
+        revealPath={new Set()}
+        inlineErrorPreviews={new Map()}
+      />
+    );
+    return spans;
+  }
+
+  const rowOf = (name: string) =>
+    screen.getByRole('button', { name: `Select span ${name}` }).closest('li');
+
+  it('stops indenting where a name would get less than 120 px and shows the real depth', () => {
+    // 600 px leaves 290 px of indent (18 levels) beside the other parts of a row.
+    mockElementWidth(600);
+    const spans = renderChain(60);
+
+    spans.forEach((span, depth) => {
+      expect(rowOf(span.name)).toHaveStyle({ paddingLeft: `${8 + Math.min(depth, 18) * 16}px` });
+    });
+    expect(screen.queryByTitle('Depth 18')).not.toBeInTheDocument();
+    expect(screen.getByTitle('Depth 19')).toBeInTheDocument();
+    const deepest = screen.getByRole('button', { name: `Select span ${spans[59].name}` });
+    expect(deepest).toHaveAccessibleDescription(/^Depth 59/);
+    expect(within(deepest).getByTitle(spans[59].name)).toHaveClass('truncate');
+  });
+
+  it('indents shallow steps as before', () => {
+    mockElementWidth(600);
+    const spans = renderChain(5);
+
+    spans.forEach((span, depth) => {
+      expect(rowOf(span.name)).toHaveStyle({ paddingLeft: `${8 + depth * 16}px` });
+    });
+    expect(screen.queryByText(/^Depth/)).not.toBeInTheDocument();
   });
 });
