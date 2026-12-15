@@ -143,6 +143,13 @@ describe('SessionComparePage', () => {
 
     const candidateSelect = await screen.findByRole('combobox', { name: 'Candidate trace' });
     expect(candidateSelect).toHaveValue(SESSION_COMPARE.candidate.id);
+    // The two trace IDs share their first 8 characters, so the label shows the end.
+    expect(
+      within(candidateSelect).getByRole('option', { name: '14174000 · Alpha Narrative · 3.00s' })
+    ).toHaveValue(SESSION_COMPARE.baseline.id);
+    expect(
+      within(candidateSelect).getByRole('option', { name: '14174001 · Checkout Narrative · 2.00s' })
+    ).toHaveValue(SESSION_COMPARE.candidate.id);
 
     await user.selectOptions(candidateSelect, SESSION_COMPARE.baseline.id);
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -13,6 +13,7 @@ import { ReasoningTab } from '../components/ReasoningTab';
 import { TabPanel } from '../components/ui/Tabs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useMediaQuery } from '../hooks/useMediaQuery';
+import { useTraceDetailSectionParams } from '../hooks/useTraceDetailSearchParams';
 import { UNNAMED_TRACE_LABEL } from '../utils/format';
 import { buildTraceLineageChain, getReturnToDestination } from '../utils/traceLineage';
 import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
@@ -28,7 +29,6 @@ import {
   TraceDetailTabs,
   TRACE_SECTION_TABS_ID,
   TraceSectionSurface,
-  type TraceDetailSectionId,
 } from './traceDetail/TraceDetailChrome';
 import { TraceDetailHeader } from './traceDetail/TraceDetailHeader';
 import { TraceDetailWorkspaceProvider } from './traceDetail/TraceDetailWorkspaceProvider';
@@ -214,9 +214,10 @@ const EVENTS_VIEW_OPTIONS = [
 ] as const;
 
 /**
- * Layout and section switching for a loaded trace. Owns only page-local UI
- * state (active section, events view, narrow step view, trace-context
- * overlay); everything else comes from the workspace context.
+ * Layout and section switching for a loaded trace. The active section and the
+ * events view live in the URL (`tab=events`, `events_view=logs`). Owns only
+ * page-local UI state (narrow step view, trace-context overlay); everything
+ * else comes from the workspace context.
  */
 function TraceDetailBody({
   childTraces,
@@ -237,7 +238,6 @@ function TraceDetailBody({
     reasoningEntries,
     returnTo,
     selectSpan,
-    selectSpanAndShowDetails,
     selectedSpanId,
     spans,
     timelineStatus,
@@ -246,26 +246,25 @@ function TraceDetailBody({
   const isDesktop = useMediaQuery(DESKTOP_MEDIA_QUERY);
   const isMediumUp = useMediaQuery(MEDIUM_MEDIA_QUERY);
   const isNarrow = !isMediumUp;
-  const [activeSection, setActiveSection] =
-    useState<TraceDetailSectionId>('execution');
-  const [eventsView, setEventsView] = useState<'timeline' | 'logs'>('timeline');
+  const {
+    section,
+    eventsView,
+    setSection: setActiveSection,
+    setEventsView,
+    showSpanInExecution,
+  } = useTraceDetailSectionParams();
   const [isNarrowStepOpen, setIsNarrowStepOpen] = useState(false);
   const [isTraceContextOpen, setIsTraceContextOpen] = useState(false);
   const replayPreviewEnabled = isReplayPreviewEnabled();
   const durations = useStepDurations(spans);
-
-  useEffect(() => {
-    if (activeSection === 'engine' && !trace.engine) {
-      setActiveSection('execution');
-    }
-    if (activeSection === 'replay' && !replayPreviewEnabled) {
-      setActiveSection('execution');
-    }
-  }, [activeSection, replayPreviewEnabled, trace.engine]);
+  // A tab this trace does not have shows Execution; the URL stays as it is.
+  const activeSection =
+    (section === 'engine' && !trace.engine) || (section === 'replay' && !replayPreviewEnabled)
+      ? 'execution'
+      : section;
 
   const jumpToSpan = (spanId: string) => {
-    selectSpanAndShowDetails(spanId);
-    setActiveSection('execution');
+    showSpanInExecution(spanId);
     setIsNarrowStepOpen(true);
   };
 
@@ -352,13 +351,7 @@ function TraceDetailBody({
             trace={trace}
           />
           <TraceMetricsSection durations={durations} />
-          <ReasoningTab
-            entries={reasoningEntries}
-            onSelectSpan={(spanId) => {
-              selectSpanAndShowDetails(spanId);
-              setActiveSection('execution');
-            }}
-          />
+          <ReasoningTab entries={reasoningEntries} onSelectSpan={showSpanInExecution} />
         </div>
       </TraceSectionSurface>
     ) : activeSection === 'engine' ? (
@@ -381,8 +374,17 @@ function TraceDetailBody({
       executionContent
     );
 
+  // From md up the shell has no top bar, so the page takes the viewport height:
+  // the header and tabs stay put while the step list, the inspector, and the
+  // other sections scroll in their own panes. 100dvh follows a touch browser's
+  // collapsing address bar; 100vh is the fallback. Below 40rem the page
+  // scrolls, so the step list keeps about 10 rows. Narrow layouts scroll the page.
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div
+      className={`relative flex flex-col ${
+        isMediumUp ? 'h-screen min-h-[40rem] supports-[height:100dvh]:h-dvh' : 'min-h-0 flex-1'
+      }`}
+    >
       <TraceDetailHeader
         isDesktop={isDesktop}
         isNarrow={isNarrow}

@@ -1,8 +1,14 @@
 import { useCallback, useEffect } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import {
+  parseEventsViewParam,
+  parseSectionParam,
   parseSpanParam,
+  serializeEventsViewParam,
+  serializeSectionParam,
   serializeSpanParam,
+  type TraceDetailSectionId,
+  type TraceEventsView,
 } from '../utils/traceDetailSearchParams';
 
 export function useTraceDetailSearchParams() {
@@ -31,5 +37,31 @@ export function useTraceDetailSearchParams() {
   return {
     spanParam,
     setSpanParam,
+  };
+}
+
+/**
+ * The trace detail tab (`tab`) and the Events view (`events_view`). The
+ * defaults, Execution and the timeline, add nothing to the URL. Like span
+ * changes, these replace the history entry and keep its state.
+ */
+export function useTraceDetailSectionParams() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { state } = useLocation();
+  const replaceSearchParams = (next: URLSearchParams) =>
+    setSearchParams(next, { replace: true, state });
+
+  return {
+    section: parseSectionParam(searchParams),
+    eventsView: parseEventsViewParam(searchParams),
+    setSection: (section: TraceDetailSectionId) =>
+      replaceSearchParams(serializeSectionParam(searchParams, section)),
+    setEventsView: (view: TraceEventsView) =>
+      replaceSearchParams(serializeEventsViewParam(searchParams, view)),
+    /** Selects a step and opens Execution in one URL write, so neither change drops the other. */
+    showSpanInExecution: (spanId: string) =>
+      replaceSearchParams(
+        serializeSectionParam(serializeSpanParam(searchParams, spanId), 'execution')
+      ),
   };
 }

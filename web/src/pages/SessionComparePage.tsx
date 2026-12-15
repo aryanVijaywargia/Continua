@@ -19,7 +19,7 @@ import {
   type SessionCompareResponse,
 } from '../api/client';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { formatCost, formatDerivedDuration } from '../utils/format';
+import { formatCost, formatDerivedDuration, shortId } from '../utils/format';
 import {
   buildCompareSearchParams,
   getCompareReturnToDestination,
@@ -27,12 +27,7 @@ import {
 } from './sessionCompareUtils';
 import { appendProjectToPath, normalizeProjectId } from '../utils/projectSearchParams';
 import { CompareStepTable } from './session/CompareStepTable';
-import {
-  formatSignedMs,
-  formatSignedPercent,
-  isUsageUnverified,
-  shortId,
-} from './session/sessionDisplay';
+import { formatSignedMs, formatSignedPercent, isUsageUnverified } from './session/sessionDisplay';
 
 function queryErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Unknown error';
