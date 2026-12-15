@@ -220,6 +220,24 @@ describe('SessionsPage', () => {
     expect(screen.getByTitle(SESSION_TWO.id)).toHaveTextContent(/^14174001$/);
   });
 
+  it('names a session with a blank name and external ID "Unnamed session" (#674)', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionsList: () =>
+          jsonResponse({
+            sessions: [{ ...SESSION_ONE, name: undefined, external_id: '   ' }],
+            total: 1,
+          }),
+      })
+    );
+
+    renderTraceRoutes(['/sessions']);
+
+    const link = await screen.findByRole('link', { name: 'Unnamed session' });
+    expect(link).toHaveAttribute('href', `/sessions/${SESSION_ONE.id}`);
+    expect(screen.getByText('Unnamed session')).toHaveClass('text-fg-3');
+  });
+
   it('opens a session from anywhere on its row and filters by its user', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(buildFetchHandler());

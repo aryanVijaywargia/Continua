@@ -170,17 +170,39 @@ export interface TraceTiming {
 /** Shown for a trace recorded without a name; ingest accepts one. */
 export const UNNAMED_TRACE_LABEL = 'Unnamed trace';
 
+/** Shown for a step without a usable name; ingest accepts a name of only white space. */
+export const UNNAMED_STEP_LABEL = 'Unnamed step';
+
 /**
- * A trace's name without its outer white space, or null when the name is
+ * A recorded name without its outer white space, or null when the name is
  * missing, empty, or only white space.
  */
-export function recordedTraceName(name: string | null | undefined): string | null {
+export function recordedName(name: string | null | undefined): string | null {
   return name?.trim() || null;
 }
 
 /** The text that stands for a trace: its name, else UNNAMED_TRACE_LABEL. */
 export function traceLabel(name: string | null | undefined): string {
-  return recordedTraceName(name) ?? UNNAMED_TRACE_LABEL;
+  return recordedName(name) ?? UNNAMED_TRACE_LABEL;
+}
+
+/** The text that stands for a step: its name, else UNNAMED_STEP_LABEL. */
+export function stepLabel(name: string | null | undefined): string {
+  return recordedName(name) ?? UNNAMED_STEP_LABEL;
+}
+
+/** Shown for a session without a usable name or external ID; ingest accepts an ID of only white space. */
+export const UNNAMED_SESSION_LABEL = 'Unnamed session';
+
+/**
+ * The text that stands for a session: its name, else its external ID, else
+ * UNNAMED_SESSION_LABEL. Display only: links and queries keep the recorded ID.
+ */
+export function sessionLabel(
+  name: string | null | undefined,
+  externalId: string | null | undefined
+): string {
+  return recordedName(name) ?? recordedName(externalId) ?? UNNAMED_SESSION_LABEL;
 }
 
 /** Tooltip for a terminal trace whose duration is unknown. */

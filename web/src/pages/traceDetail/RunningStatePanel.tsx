@@ -5,6 +5,7 @@ import {
   formatRelativeTime,
 } from '../../utils/format';
 import { DateTime } from '../../components/ui/DateTime';
+import { StepName } from '../../components/ui/TraceName';
 import {
   formatRunningStateBasis,
   getRunningStatePanelTone,
@@ -56,7 +57,7 @@ export function RunningStatePanel({
             className="rounded-full border border-current/20 bg-[var(--continua-surface-elevated)]/70 px-3 py-1.5 text-xs font-medium transition hover:bg-[var(--continua-surface-elevated)]"
             onClick={() => onSelectSpan(assessment.decisiveSpanId!)}
           >
-            Jump to {assessment.decisiveSpanName ?? assessment.decisiveSpanId}
+            Jump to <StepName name={assessment.decisiveSpanName ?? assessment.decisiveSpanId} />
           </button>
         ) : null}
       </div>
@@ -166,7 +167,7 @@ function OpenWaitRow({
             className="rounded-full border border-current/20 bg-[var(--continua-surface-elevated)]/70 px-3 py-1.5 text-xs font-medium transition hover:bg-[var(--continua-surface-elevated)]"
             onClick={() => onSelectSpan(openWait.event.span_id!)}
           >
-            Jump to {openWait.event.span_name ?? openWait.event.span_id}
+            Jump to <StepName name={openWait.event.span_name ?? openWait.event.span_id} />
           </button>
         ) : null}
       </div>

@@ -156,6 +156,27 @@ describe('ExecutionWaterfall', () => {
     expect(screen.getByText('No steps match these filters.')).toBeInTheDocument();
   });
 
+  it.each(['', '   '])('labels a step named %j "Unnamed step" in muted text (#674)', (name) => {
+    const rootSpan = createSpan({
+      span_id: 'root',
+      name: 'agent.run',
+      started_at: '2026-03-14T10:00:00.000Z',
+      ended_at: '2026-03-14T10:00:02.000Z',
+    });
+    const blankSpan = createSpan({
+      span_id: 'blank',
+      name,
+      parent_span_id: rootSpan.span_id,
+      started_at: '2026-03-14T10:00:01.000Z',
+      ended_at: '2026-03-14T10:00:02.000Z',
+    });
+    renderWaterfall([rootSpan, blankSpan]);
+
+    const row = screen.getByRole('button', { name: 'Select step Unnamed step' }).parentElement!;
+    expect(row).toHaveAttribute('title', 'Unnamed step');
+    expect(within(row).getByText('Unnamed step')).toHaveClass('text-fg-3');
+  });
+
   it('shows an empty state without steps', () => {
     render(
       <ExecutionWaterfall

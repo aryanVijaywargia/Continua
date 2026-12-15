@@ -101,6 +101,12 @@ describe('timelineRowMessage', () => {
     ).toBe('Span failed · Charge card');
   });
 
+  it.each(['', '   '])('leaves out a span name of %j (#674)', (span_name) => {
+    expect(timelineRowMessage(createTimelineEvent({ event_type: 'span_started', span_name }))).toBe(
+      'Span started'
+    );
+  });
+
   it('names a snapshot marker as a milestone, not a checkpoint', () => {
     expect(timelineRowMessage(createTimelineEvent({ event_type: 'snapshot_marker' }))).toBe(
       'Snapshot marker'

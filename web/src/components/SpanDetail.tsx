@@ -11,6 +11,7 @@ import {
 import { DateTime } from './ui/DateTime';
 import { SpanKindTag } from './ui/SpanKindTag';
 import { StatusPill } from './ui/StatusPill';
+import { StepName } from './ui/TraceName';
 import type { BreadcrumbSegment } from '../utils/failureAnalysis';
 import {
   formatInlineSemanticValue,
@@ -78,7 +79,9 @@ export function SpanDetail({
 
       {isFull ? (
         <div className="flex flex-col gap-2">
-          <h2 className="font-mono text-sm font-medium text-fg">{span.name}</h2>
+          <h2 className="font-mono text-sm font-medium text-fg">
+            <StepName name={span.name} />
+          </h2>
           <div className="flex items-center gap-2">
             <SpanKindTag boxed kind={span.kind} />
             <StatusPill status={span.status} className="text-xs" />

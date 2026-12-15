@@ -10,11 +10,12 @@ import { hasRecordedUsage } from '../../components/trace/traceSteps';
 import { DateTime } from '../../components/ui/DateTime';
 import { PageHeader, PageHeaderStats } from '../../components/ui/PageHeader';
 import { StatusPill } from '../../components/ui/StatusPill';
-import { TraceName } from '../../components/ui/TraceName';
+import { SessionName, TraceName } from '../../components/ui/TraceName';
 import {
   formatCost,
   formatDerivedDuration,
   getTraceTiming,
+  sessionLabel,
   UNAVAILABLE_DURATION_TITLE,
 } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
@@ -121,10 +122,10 @@ export function TraceDetailHeader({
             value: (
               <Link
                 to={appendProjectToPath(`/sessions/${trace.session_id}`, projectId)}
-                aria-label={`Open session ${trace.session_external_id ?? trace.session_id}`}
+                aria-label={`Open session ${sessionLabel(undefined, trace.session_external_id ?? trace.session_id)}`}
                 className="text-accent hover:underline"
               >
-                {trace.session_external_id ?? trace.session_id}
+                <SessionName externalId={trace.session_external_id ?? trace.session_id} />
               </Link>
             ),
           },

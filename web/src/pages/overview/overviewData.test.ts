@@ -247,6 +247,19 @@ describe('groupFailures', () => {
       ['trace:', '', 2],
     ]);
   });
+
+  it('puts failed steps without a usable name in one group (#674)', () => {
+    const groups = groupFailures(
+      ['', '   '].map((name, index) => ({
+        trace: { ...TRACE_ONE, id: `t-${index}` },
+        spans: [createSpan({ kind: 'TOOL', name, status: 'FAILED' })],
+      }))
+    );
+
+    expect(groups.map((group) => [group.key, group.step, group.traceCount])).toEqual([
+      ['TOOL:', '', 2],
+    ]);
+  });
 });
 
 describe('step figures', () => {

@@ -1,4 +1,5 @@
 import type { TimelineEvent } from '../api/client';
+import { stepLabel } from './format';
 
 export type LogLevel = 'info' | 'warn' | 'error' | 'debug';
 
@@ -24,8 +25,9 @@ export function deriveLogLevel(event: TimelineEvent): LogLevel {
   return 'info';
 }
 
+/** A step's event comes from its step, also when the step name is blank. */
 export function deriveLogSource(event: TimelineEvent): string {
-  if (event.span_name) return event.span_name;
+  if (event.span_name !== undefined) return event.span_name;
   if (event.event_type === 'snapshot_marker') return 'engine.checkpoint';
   if (event.event_type === 'state_change') return 'engine.state';
   if (event.event_type === 'decision') return 'engine.decision';
@@ -61,7 +63,7 @@ export function formatLogLinesAsText(lines: LogLine[]): string {
   return lines
     .map(
       (line) =>
-        `${line.hms} ${line.level.toUpperCase().padEnd(5)} ${line.source} — ${line.message}`
+        `${line.hms} ${line.level.toUpperCase().padEnd(5)} ${stepLabel(line.source)} — ${line.message}`
     )
     .join('\n');
 }

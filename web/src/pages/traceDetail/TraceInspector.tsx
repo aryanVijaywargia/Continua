@@ -22,6 +22,7 @@ import { DateTime } from '../../components/ui/DateTime';
 import { SpanKindTag } from '../../components/ui/SpanKindTag';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { TabPanel, Tabs, type TabItem } from '../../components/ui/Tabs';
+import { SessionName, StepName } from '../../components/ui/TraceName';
 import { formatCost, formatDerivedDuration, formatTokens, getTraceTiming } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import type { RetrySafetyAssessment } from '../../utils/retrySafety';
@@ -156,7 +157,7 @@ function TraceSummaryInspector() {
                   state={{ returnTo }}
                   className="font-mono text-accent hover:underline"
                 >
-                  {trace.session_external_id ?? trace.session_id}
+                  <SessionName externalId={trace.session_external_id ?? trace.session_id} />
                 </Link>
               ) : (
                 <span className="text-fg-3">No session</span>
@@ -290,7 +291,7 @@ function StepInspector({
         <div className="flex items-center gap-2">
           <SpanKindTag boxed kind={span.kind} />
           <h2 className="m-0 min-w-0 flex-1 truncate font-mono text-sm font-medium text-fg">
-            {span.name}
+            <StepName name={span.name} />
           </h2>
           <StatusPill
             status={span.status}

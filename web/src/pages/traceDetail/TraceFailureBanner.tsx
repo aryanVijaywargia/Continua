@@ -1,5 +1,6 @@
 import { AlertTriangle } from 'lucide-react';
 import { countAttempts, getStepPosition } from '../../components/trace/traceSummary';
+import { StepName } from '../../components/ui/TraceName';
 import { getReasonExplanation, getRetrySafetyLabel } from '../../utils/retrySafety';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
@@ -28,7 +29,7 @@ export function TraceFailureBanner({ onJumpToSpan }: { onJumpToSpan: (spanId: st
       {primaryFailedSpan ? (
         <>
           <span className="min-w-0 flex-[1_1_280px] font-mono text-xs text-fg-2">
-            {primaryFailedSpan.name}
+            <StepName name={primaryFailedSpan.name} />
             {errorPreview ? ` → ${errorPreview}` : null}
             {attempts > 1 ? (
               <span title="Counted from back-to-back sibling steps with the same name after a failure.">

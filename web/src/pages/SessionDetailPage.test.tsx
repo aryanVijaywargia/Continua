@@ -180,6 +180,64 @@ describe('SessionDetailPage', () => {
     );
   });
 
+  it.each(['', '   '])(
+    'labels a turn step named %j "Unnamed step" and lists no name for a session with that name (#674)',
+    async (name) => {
+      fetchMock.mockImplementation(
+        buildFetchHandler({
+          sessionDetail: () => jsonResponse({ ...SESSION_ONE, name }),
+          spans: (url) =>
+            jsonResponse({
+              spans: url.pathname.includes(TRACE_ONE.id)
+                ? [
+                    createSpan({ span_id: 'root', name: 'support_agent.run', kind: 'AGENT' }),
+                    createSpan({
+                      span_id: 'blank',
+                      parent_span_id: 'root',
+                      name,
+                      kind: 'TOOL',
+                      status: 'FAILED',
+                      error_message: 'StripeError: charge_already_refunded',
+                    }),
+                  ]
+                : [],
+            }),
+        })
+      );
+
+      renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+      expect(
+        await screen.findByRole('heading', { level: 1, name: SESSION_EXTERNAL_ID })
+      ).toBeInTheDocument();
+      const panel = screen.getByRole('complementary', { name: 'Session summary' });
+      expect(within(panel).getByText('external_id')).toBeInTheDocument();
+      expect(within(panel).queryByText('name')).not.toBeInTheDocument();
+
+      const failedTurn = await screen.findByRole('article', { name: 'Turn 2' });
+      const step = await within(failedTurn).findByRole('link', { name: /Unnamed step/ });
+      expect(within(step).getByText('Unnamed step')).toHaveClass('text-fg-3');
+      expect(within(failedTurn).getByText('Failed step:').textContent).toBe(
+        'Failed step: Unnamed step'
+      );
+    }
+  );
+
+  it('titles a session with a blank name and external ID "Unnamed session" (#674)', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionDetail: () => jsonResponse({ ...SESSION_ONE, name: undefined, external_id: '   ' }),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Unnamed session' });
+    expect(within(heading).getByText('Unnamed session')).toHaveClass('text-fg-3');
+    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(breadcrumb).getByText('Unnamed session')).toHaveClass('text-fg-3');
+  });
+
   it('links Compare to the two most recent finished traces when nothing is selected', async () => {
     fetchMock.mockImplementation(
       buildFetchHandler({
