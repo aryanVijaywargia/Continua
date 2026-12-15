@@ -10,6 +10,7 @@ const TRACE_NAME = 'Refund trace';
 const STARTED_AT = '2026-03-14T10:00:00.000Z';
 const ENDED_AT = '2026-03-14T10:00:05.000Z';
 const STEP_NAME = 'payments.gateway.confirm_charge_with_retry_and_backoff';
+const OPEN_STEP = `Open step ${STEP_NAME}`;
 const MESSAGE = 'Charge confirmed by the payment gateway after one retry';
 // One word of 172 characters: wider than the message column at 1440 px.
 const LONG_MESSAGE = `Callback https://payments.example.com/v1/charges/confirm?token=${'a1b2c3d4e5'.repeat(12)}`;
@@ -223,13 +224,41 @@ for (const layout of TWO_LINE_LAYOUTS) {
       await expectLine(panel.getByText('+2.00s', { exact: true }), message, 'below');
       await expect(panel.getByText('Message', { exact: true })).toBeHidden();
       await expect(panel.getByRole('slider', { name: 'Zoom' })).toBeInViewport({ ratio: 1 });
-      // A row is still a button that its text names.
-      await expect(
-        panel.getByRole('button', { name: `+2.00s log info ${STEP_NAME} ${MESSAGE}` })
-      ).toBeEnabled();
+      // The step of an event is the control that opens it (#667).
+      await expect(panel.getByRole('button', { name: OPEN_STEP }).first()).toBeInViewport();
       if (layout.viewport) {
         await expectPageFits(page);
       }
+    });
+
+    test('opens the step of a timeline event in the step inspector (#667)', async ({ page }) => {
+      const panel = await openEvents(page, 'timeline');
+      const control = panel.getByRole('button', { name: OPEN_STEP }).first();
+      await control.scrollIntoViewIfNeeded();
+      // The control is at least 24 px tall, and a tap at its top or bottom edge reaches it.
+      const tap = await control.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const reaches = (y: number) =>
+          element.contains(document.elementFromPoint(box.left + box.width / 2, y));
+        return { height: box.height, edgesReach: reaches(box.top + 1) && reaches(box.bottom - 1) };
+      });
+      expect(tap.height).toBeGreaterThanOrEqual(24);
+      expect(tap.edgesReach).toBe(true);
+      await control.click();
+
+      // Narrow layouts call the Execution tab "Steps".
+      const executionTab = layout.viewport ? 'Execution' : 'Steps';
+      await expect(
+        page
+          .getByRole('tablist', { name: 'Trace detail sections' })
+          .getByRole('tab', { name: executionTab })
+      ).toHaveAttribute('aria-selected', 'true');
+      await expect(
+        page.getByRole('complementary', { name: 'Inspector' }).getByRole('heading', { name: STEP_NAME })
+      ).toBeInViewport();
+      const search = new URL(page.url()).searchParams;
+      expect(search.get('span')).toBe('step');
+      expect(search.has('tab')).toBe(false);
     });
   });
 }
