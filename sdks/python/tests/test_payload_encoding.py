@@ -12,6 +12,7 @@ from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from pathlib import PurePosixPath
 from typing import Any
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -66,6 +67,19 @@ class FakeScalar:
 
     def item(self) -> float:
         return self.value
+
+
+class SelfList:
+    """tolist() returns another SelfList, so it never ends in a list."""
+
+    calls = 0
+
+    def tolist(self) -> SelfList:
+        SelfList.calls += 1
+        return SelfList()
+
+    def __str__(self) -> str:
+        return "self list"
 
 
 class FakeInt:
@@ -206,6 +220,32 @@ def test_a_set_that_cannot_be_sorted_is_sent_as_a_list(bodies: list[dict[str, An
 
     [sent_span] = _sent(bodies, "spans")
     assert sorted(sent_span["input"], key=str) == [1, "a"]
+
+
+def test_a_mock_becomes_text_without_converting_what_its_methods_return(
+    bodies: list[dict[str, Any]],
+) -> None:
+    """A mock answers tolist() with another mock, which used to repeat to the recursion limit."""
+    mocks = [MagicMock() for _ in range(20)]
+
+    _send_span_input({"one": mocks[0], "many": mocks})
+
+    [sent_span] = _sent(bodies, "spans")
+    assert sent_span["input"]["one"] == str(mocks[0])
+    assert sent_span["input"]["many"] == [str(mock) for mock in mocks]
+    for mock in mocks:
+        mock.tolist.return_value.tolist.assert_not_called()
+        mock.item.return_value.item.assert_not_called()
+
+
+def test_a_tolist_that_does_not_return_a_list_is_not_used(bodies: list[dict[str, Any]]) -> None:
+    SelfList.calls = 0
+
+    _send_span_input(SelfList())
+
+    [sent_span] = _sent(bodies, "spans")
+    assert sent_span["input"] == "self list"
+    assert SelfList.calls == 1
 
 
 def test_a_circular_reference_is_cut(bodies: list[dict[str, Any]]) -> None:

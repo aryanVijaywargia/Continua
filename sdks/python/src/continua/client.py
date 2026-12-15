@@ -470,8 +470,10 @@ def _json_safe(value: Any, open_ids: set[int]) -> Any:
     - An exception becomes "TypeName: message". An Enum becomes its value.
     - A set becomes a list, sorted when its items can be sorted. A tuple becomes a list.
     - A dataclass or a Pydantic model becomes a dict of its fields.
-    - An object with tolist() or item(), such as a NumPy array or scalar, becomes what
-      that method returns, converted in turn.
+    - A NumPy array or scalar becomes a list or a plain value: an object whose tolist()
+      returns a plain list or tuple becomes that list, and an object whose item() returns
+      a plain int, float, bool, str, or None becomes that value. Any other result is not
+      used.
     - A dict key that json cannot use becomes str(key).
     - A container inside itself becomes "<circular reference>".
     - Anything else becomes str(value), or repr(value) when str() fails.
@@ -522,14 +524,17 @@ def _json_safe_container(value: Any, open_ids: set[int]) -> Any:
         return {field.name: _json_safe(getattr(value, field.name), open_ids) for field in fields}
     if isinstance(value, BaseModel):
         converted = _call(value, "model_dump")
-    else:
-        # A NumPy array has tolist(); a NumPy scalar has both. Text would cut a long array.
-        converted = _call(value, "tolist")
-        if converted is _FAILED:
-            converted = _call(value, "item")
-    if converted is _FAILED:
-        return _text(value)
-    return _json_safe(converted, open_ids)
+        return _text(value) if converted is _FAILED else _json_safe(converted, open_ids)
+    # A NumPy array has tolist(); a NumPy scalar has item(). Text would cut a long array.
+    # Only a plain result is used, and never converted again: a mock answers every method
+    # with another mock, which would repeat to the recursion limit.
+    converted = _call(value, "tolist")
+    if type(converted) in (list, tuple):
+        return [_json_safe(entry, open_ids) for entry in converted]
+    converted = _call(value, "item")
+    if type(converted) in (int, float, bool, str, type(None)):
+        return _json_safe(converted, open_ids)
+    return _text(value)
 
 
 # The result of _call when the method is missing or raises.
