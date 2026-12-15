@@ -51,7 +51,7 @@ export function TraceDetailTabs({
 
   return (
     <Tabs
-      className="border-b border-line px-2 md:px-3.5"
+      className="shrink-0 border-b border-line px-2 md:px-3.5"
       idPrefix={TRACE_SECTION_TABS_ID}
       label="Trace detail sections"
       tabs={tabs}

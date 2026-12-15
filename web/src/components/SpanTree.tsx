@@ -50,16 +50,24 @@ export function SpanTree({
   spanAssessments = EMPTY_SPAN_ASSESSMENTS,
 }: SpanTreeProps) {
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
+  const revealedSpanId = useRef<string | null>(null);
 
+  // Scroll to each newly selected span once its row has rendered (its
+  // ancestors may expand a render later). A later change of the rows (expand,
+  // filters, live refresh) keeps the operator's scroll position.
   useEffect(() => {
     const targetSpanId =
       selectedSpanId && revealPath.has(selectedSpanId) ? selectedSpanId : null;
-    if (!targetSpanId) {
+    if (targetSpanId === revealedSpanId.current) {
       return;
     }
-
-    rowRefs.current.get(targetSpanId)?.scrollIntoView?.({ block: 'nearest' });
-  }, [revealPath, selectedSpanId]);
+    const row = targetSpanId ? rowRefs.current.get(targetSpanId) : undefined;
+    if (targetSpanId && !row) {
+      return;
+    }
+    revealedSpanId.current = targetSpanId;
+    row?.scrollIntoView?.({ block: 'nearest' });
+  }, [revealPath, rows, selectedSpanId]);
 
   if (rows.length === 0) {
     return <div className="p-4 text-center text-sm text-fg-3">No spans found for this trace.</div>;
