@@ -226,15 +226,25 @@ export function TraceDetailWorkspaceProvider({
     ).toString();
   }, [location.pathname, location.search, selectedSpanId]);
 
-  const exportTrace = useCallback(() => {
+  const exportTrace = useCallback(async () => {
+    let timeline = events;
+    // Until the timeline loads, `events` is empty: never export that as "no events".
+    if (!timelineLoad.hasSnapshot) {
+      const loaded = await timelineLoad.load();
+      if ('error' in loaded) {
+        return loaded.error;
+      }
+      timeline = loaded.events;
+    }
     downloadJsonFile(`continua-trace-${traceId}.json`, {
       exported_at: new Date().toISOString(),
       trace,
       spans,
-      timeline: events,
+      timeline,
       selected_span_id: selectedSpanId,
     });
-  }, [events, selectedSpanId, spans, trace, traceId]);
+    return null;
+  }, [events, selectedSpanId, spans, timelineLoad, trace, traceId]);
 
   const value = useMemo<TraceDetailWorkspaceValue>(
     () => ({

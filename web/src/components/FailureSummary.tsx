@@ -8,16 +8,20 @@ import { SpanBreadcrumb } from './SpanBreadcrumb';
 
 interface FailureSummaryProps {
   summary: FailureSummaryData;
+  /** False while the trace events are not loaded: the error event count is not known. */
+  eventsLoaded?: boolean;
   onJumpToPrimaryFailedSpan: (spanId: string) => void;
   traceRetrySafety?: RetrySafetyAssessment | null;
 }
 
 export function FailureSummary({
   summary,
+  eventsLoaded = true,
   onJumpToPrimaryFailedSpan,
   traceRetrySafety = null,
 }: FailureSummaryProps) {
   const primaryFailedSpan = summary.primaryFailedSpan;
+  const errorEvents = eventsLoaded ? String(summary.errorEventCount) : 'Not loaded';
   const decisiveSpanDiffers =
     Boolean(traceRetrySafety?.decisiveSpanId) &&
     traceRetrySafety?.decisiveSpanId !== primaryFailedSpan?.span_id;
@@ -80,7 +84,7 @@ export function FailureSummary({
 
             <dl className="m-0 flex flex-wrap gap-x-6 gap-y-2">
               <SummaryStat label="Failed spans" value={String(summary.failedSpanCount)} />
-              <SummaryStat label="Error events" value={String(summary.errorEventCount)} />
+              <SummaryStat label="Error events" value={errorEvents} />
               <SummaryStat
                 label="Failure timestamp"
                 value={<DateTime value={summary.failureTimestamp} />}
@@ -102,7 +106,7 @@ export function FailureSummary({
             </p>
             <dl className="m-0 flex flex-wrap gap-x-6 gap-y-2">
               <SummaryStat label="Failed spans" value={String(summary.failedSpanCount)} />
-              <SummaryStat label="Error events" value={String(summary.errorEventCount)} />
+              <SummaryStat label="Error events" value={errorEvents} />
             </dl>
             {retrySafety}
           </>

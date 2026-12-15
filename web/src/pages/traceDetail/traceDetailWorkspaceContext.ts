@@ -36,6 +36,11 @@ export interface TimelineLoadState {
   error: string | null;
   /** Loads the full timeline again. */
   retry: () => void;
+  /**
+   * Waits for the full timeline: the load in progress, or a new load. Resolves
+   * with the events, or with the error when the load fails.
+   */
+  load: () => Promise<{ events: TimelineEvent[] } | { error: string }>;
 }
 
 /**
@@ -95,7 +100,12 @@ export interface TraceDetailWorkspaceValue {
   /** Selects and, on mobile, switches the workspace to the summary tab. */
   selectSpanAndShowDetails: (spanId: string) => void;
   buildCopyTraceUrl: () => string;
-  exportTrace: () => void;
+  /**
+   * Writes the trace JSON file. When the timeline is not loaded, it waits for
+   * the load first. If the load fails, it writes no file and resolves with the
+   * error; else it resolves with null.
+   */
+  exportTrace: () => Promise<string | null>;
 
   // Mobile workspace tab.
   activeMobileTab: MobileWorkspaceTabId;

@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react';
+import { useState, type ButtonHTMLAttributes } from 'react';
 import { Link } from 'react-router-dom';
 import { Download, PanelRight, RotateCcw, Zap } from 'lucide-react';
 import type { Trace } from '../../api/client';
@@ -33,7 +33,7 @@ function HeaderButton({ children, className = '', ...props }: ButtonHTMLAttribut
     <button
       type="button"
       {...props}
-      className={`inline-flex h-7 items-center gap-1.5 rounded-[3px] border border-line-strong px-2.5 text-xs text-fg-2 hover:bg-hover hover:text-fg ${className}`}
+      className={`inline-flex h-7 items-center gap-1.5 rounded-[3px] border border-line-strong px-2.5 text-xs text-fg-2 hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
     >
       {children}
     </button>
@@ -65,6 +65,17 @@ export function TraceDetailHeader({
 }) {
   const { buildCopyTraceUrl, exportTrace, projectId, returnTo, spans, timelineStatus, trace } =
     useTraceDetailWorkspace();
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  // The export waits while the events load, so the button shows that it is busy.
+  const handleExport = async () => {
+    setExportError(null);
+    setIsExporting(true);
+    const error = await exportTrace();
+    setIsExporting(false);
+    setExportError(error);
+  };
 
   const label = returnLabel(returnTo);
   const status = timelineStatus ?? trace.status;
@@ -158,9 +169,17 @@ export function TraceDetailHeader({
               Replay
             </HeaderButton>
           ) : null}
-          <HeaderButton onClick={exportTrace}>
+          {exportError ? (
+            <span
+              role="alert"
+              className="rounded-[3px] border border-err-line bg-err-bg px-2.5 py-1 text-xs text-err"
+            >
+              Not exported. Error loading events: {exportError}
+            </span>
+          ) : null}
+          <HeaderButton disabled={isExporting} onClick={handleExport}>
             <Download aria-hidden="true" className="h-3.5 w-3.5" />
-            Export JSON
+            {isExporting ? 'Exporting…' : 'Export JSON'}
           </HeaderButton>
           <HeaderButton
             aria-expanded={isTraceContextOpen}

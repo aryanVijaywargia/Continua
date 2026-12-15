@@ -40,7 +40,7 @@ const METRIC_TONE_TEXT: Record<MetricTone, string> = {
  * else end minus start. Spans with no measurable duration are left out.
  */
 export function TraceMetricsSection({ durations }: { durations: StepDurations }) {
-  const { events, spans, trace, traceCostSeries } = useTraceDetailWorkspace();
+  const { events, spans, timelineLoad, trace, traceCostSeries } = useTraceDetailWorkspace();
 
   const totalSpans = spans.length;
   const failedSpans = spans.filter((span) => span.status === 'FAILED').length;
@@ -182,7 +182,10 @@ export function TraceMetricsSection({ durations }: { durations: StepDurations })
       sortedLatencies.length > 0 ? formatDuration(totalLatencyMs / sortedLatencies.length) : '—',
     ],
     ['Span kinds', spanKindCounts.length > 0 ? spanKindCounts.join(', ') : '—'],
-    ['Explicit events', `${explicitEventCount} · ${errorEventCount} error`],
+    [
+      'Explicit events',
+      timelineLoad.hasSnapshot ? `${explicitEventCount} · ${errorEventCount} error` : 'Not loaded',
+    ],
   ];
 
   const engineSignals: Array<[string, string]> = trace.engine

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import type { Span, TimelineEvent } from '../src/api/client';
 import { TRACE_DETAIL } from '../src/test/traceFixtures';
@@ -131,4 +132,31 @@ test('shows the events load error with Retry, and Retry loads the events', async
   await expect(panel.getByText('Event 0', { exact: true })).toBeAttached();
   await expect(eventsTab).toHaveAccessibleName(`Events ${EVENT_COUNT}`);
   await expect(alert).toHaveCount(0);
+});
+
+test('Export JSON writes no empty timeline when the events do not load (#673)', async ({ page }) => {
+  const timeline = { failing: true };
+  await mockTrace(page, timeline);
+  await page.clock.install();
+  await page.goto(`/traces/${TRACE_ID}?project_id=${PROJECT_ID}`);
+
+  // The first load is still retrying: the export waits for it.
+  await page.getByRole('button', { name: 'Export JSON' }).click();
+  await expect(page.getByRole('button', { name: 'Exporting…' })).toBeDisabled();
+
+  const exportAlert = page.getByRole('alert').filter({ hasText: 'Not exported' });
+  await expect(async () => {
+    await page.clock.runFor(4_000);
+    await expect(exportAlert).toContainText('Not exported. Error loading events: boom', {
+      timeout: 200,
+    });
+  }).toPass({ timeout: 10_000 });
+
+  timeline.failing = false;
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export JSON' }).click();
+  const file = JSON.parse(await readFile(await (await download).path(), 'utf8'));
+
+  expect(file.timeline).toHaveLength(EVENT_COUNT);
+  await expect(exportAlert).toHaveCount(0);
 });
