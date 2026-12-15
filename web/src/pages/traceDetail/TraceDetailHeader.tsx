@@ -50,7 +50,6 @@ export function TraceDetailHeader({
   isTraceContextOpen,
   lineageChain,
   lineageLoading,
-  nowMs,
   onShowReplay,
   onToggleTraceContext,
   replayPreviewEnabled,
@@ -60,13 +59,11 @@ export function TraceDetailHeader({
   isTraceContextOpen: boolean;
   lineageChain: Trace[];
   lineageLoading: boolean;
-  /** The time a running trace is measured up to, as its running steps are. */
-  nowMs: number;
   onShowReplay: () => void;
   onToggleTraceContext: () => void;
   replayPreviewEnabled: boolean;
 }) {
-  const { buildCopyTraceUrl, exportTrace, projectId, returnTo, spans, timelineStatus, trace } =
+  const { buildCopyTraceUrl, exportTrace, nowMs, projectId, returnTo, spans, timelineStatus, trace } =
     useTraceDetailWorkspace();
 
   const label = returnLabel(returnTo);

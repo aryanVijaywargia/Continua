@@ -24,7 +24,7 @@ const TIMELINE_FILTERS: Array<{ id: TimelineRowType | 'all'; label: string }> = 
 
 /** Chronological trace events with a zoomable phase ribbon and type filters. */
 export function TraceTimelineSection() {
-  const { events, selectSpanAndShowDetails, spanIndex, spans, timelineLoad, trace } =
+  const { events, nowMs, selectSpanAndShowDetails, spanIndex, spans, timelineLoad, trace } =
     useTraceDetailWorkspace();
   const [zoom, setZoom] = useState(1);
   const [filter, setFilter] = useState<TimelineRowType | 'all'>('all');
@@ -35,18 +35,19 @@ export function TraceTimelineSection() {
   );
   const { running } = getTraceTiming(trace);
   // A terminal trace without an end time is bounded by its last recorded activity.
+  // A running trace ends where the header and the steps are measured to.
   const boundedByActivity = !running && !trace.ended_at;
   const traceEndMs = useMemo(
     () =>
       running
-        ? Date.now()
+        ? nowMs
         : (deriveWaterfallWindow({
             traceStartedAt: trace.started_at,
             traceEndedAt: trace.ended_at,
             spans,
             events,
           })?.endMs ?? traceStartMs),
-    [events, running, spans, trace.ended_at, trace.started_at, traceStartMs]
+    [events, nowMs, running, spans, trace.ended_at, trace.started_at, traceStartMs]
   );
   const totalMs = Math.max(traceEndMs - traceStartMs, 1);
 

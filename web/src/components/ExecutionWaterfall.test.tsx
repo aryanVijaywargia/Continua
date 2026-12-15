@@ -27,7 +27,6 @@ function buildDurations(spans: Span[]): StepDurations {
     byId,
     anyDerived: values.some((value) => value.derived),
     allDerived: values.length > 0 && values.every((value) => value.derived),
-    nowMs,
     runningUntilMs: values.some((value) => value.running) ? nowMs : null,
   };
 }

@@ -8,9 +8,7 @@ export interface StepDurations {
   anyDerived: boolean;
   /** True when every known duration is computed from timestamps. */
   allDerived: boolean;
-  /** The time running steps and a running trace are measured up to. */
-  nowMs: number;
-  /** `nowMs` when at least one step is running, else null. */
+  /** The time running steps are measured up to; null when no step is running. */
   runningUntilMs: number | null;
 }
 
@@ -43,7 +41,6 @@ export function useStepDurations(spans: Span[], nowMs: number): StepDurations {
       byId,
       anyDerived: derivedCount > 0,
       allDerived: knownCount > 0 && derivedCount === knownCount,
-      nowMs,
       runningUntilMs: anyRunning ? nowMs : null,
     };
   }, [nowMs, spans]);
