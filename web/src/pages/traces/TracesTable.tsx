@@ -4,14 +4,14 @@ import { ArrowDown, ArrowUp, Zap } from 'lucide-react';
 import type { Trace } from '../../api/client';
 import { DateTime } from '../../components/ui/DateTime';
 import { StatusPill } from '../../components/ui/StatusPill';
-import { TraceName } from '../../components/ui/TraceName';
+import { SessionName, TraceName } from '../../components/ui/TraceName';
 import {
   formatCost,
   formatDerivedDuration,
   formatDuration,
   formatTokens,
   getTraceTiming,
-  recordedTraceName,
+  recordedName,
   shortId,
   UNAVAILABLE_DURATION_TITLE,
   UNNAMED_TRACE_LABEL,
@@ -198,7 +198,7 @@ function TraceRow({
         <div className="flex min-w-0 flex-col gap-px">
           {/* Ingest accepts traces without a name; the detail link still needs text. */}
           <Link
-            aria-label={recordedTraceName(trace.name) ?? `${UNNAMED_TRACE_LABEL} ${shortId(trace.id)}`}
+            aria-label={recordedName(trace.name) ?? `${UNNAMED_TRACE_LABEL} ${shortId(trace.id)}`}
             to={tracePath}
             state={{ returnTo }}
             className="min-w-0 truncate font-mono text-xs text-fg hover:text-accent"
@@ -223,10 +223,10 @@ function TraceRow({
           {trace.session_id ? (
             <Link
               to={appendProjectToPath(`/sessions/${trace.session_id}`, projectId)}
-              title={trace.session_external_id ?? trace.session_id}
+              title={recordedName(trace.session_external_id) ?? trace.session_id}
               className="block truncate font-mono text-xs text-accent hover:underline"
             >
-              {trace.session_external_id ?? shortId(trace.session_id)}
+              <SessionName externalId={trace.session_external_id ?? shortId(trace.session_id)} />
             </Link>
           ) : (
             <span className="font-mono text-xs text-fg-3">none</span>

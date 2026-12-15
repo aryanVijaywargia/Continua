@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useElementWidth } from '../hooks/useElementWidth';
-import { formatCost, formatDuration, formatTokens } from '../utils/format';
+import { formatCost, formatDuration, formatTokens, stepLabel } from '../utils/format';
 import {
   getAccessibleSummary,
   getReasonExplanation,
@@ -13,6 +13,7 @@ import { StepDepthMark } from './trace/StepDepthMark';
 import { getStepIndent } from './trace/traceSteps';
 import { SpanKindTag } from './ui/SpanKindTag';
 import { StatusPill } from './ui/StatusPill';
+import { StepName } from './ui/TraceName';
 
 interface SpanTreeProps {
   rows: SpanTreeRow[];
@@ -119,6 +120,7 @@ export function SpanTree({
         const isMatch = matchedSpanIds?.has(span.span_id) ?? false;
         const shouldDim = matchedSpanIds !== null && !isMatch;
         const retrySafety = shownRetrySafety(span.span_id);
+        const label = stepLabel(span.name);
 
         return (
           <li
@@ -142,7 +144,7 @@ export function SpanTree({
               <button
                 type="button"
                 className="relative z-10 mt-[7px] inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] text-fg-3 hover:text-fg"
-                aria-label={`${isExpanded ? 'Collapse' : 'Expand'} span ${span.name}`}
+                aria-label={`${isExpanded ? 'Collapse' : 'Expand'} span ${label}`}
                 aria-expanded={isExpanded}
                 onClick={() => onToggleExpand(span.span_id)}
               >
@@ -161,7 +163,7 @@ export function SpanTree({
               className={`flex min-w-0 flex-1 flex-col gap-1 py-1.5 pl-1.5 text-left focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
                 isSelected ? '' : 'hover:bg-hover'
               }`}
-              aria-label={`Select span ${span.name}`}
+              aria-label={`Select span ${label}`}
               aria-describedby={indent.capped ? `${depthId} ${rowStateId}` : rowStateId}
               aria-pressed={isSelected}
               onClick={() => onSelectSpan(span.span_id)}
@@ -169,12 +171,12 @@ export function SpanTree({
               <span className="flex w-full min-w-0 items-center gap-2">
                 <SpanKindTag kind={span.kind} className="w-10 shrink-0" />
                 <span
-                  title={span.name}
+                  title={label}
                   className={`min-w-0 truncate font-mono text-xs ${
                     isMatch ? 'bg-warn-bg text-fg' : isFailed ? 'text-err' : 'text-fg'
                   }`}
                 >
-                  {span.name}
+                  <StepName name={span.name} />
                 </span>
                 {isOnFailurePath ? (
                   <span className="shrink-0 rounded-[3px] border border-warn-line px-1 text-[10.5px] text-warn">

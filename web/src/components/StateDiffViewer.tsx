@@ -1,5 +1,6 @@
 import { JsonViewer } from './JsonViewer';
 import { DateTime } from './ui/DateTime';
+import { StepName } from './ui/TraceName';
 import {
   formatInlineSemanticValue,
   isStructuredSemanticValue,
@@ -55,7 +56,7 @@ function StateChangeCard({ change }: { change: ExtractedStateChange }) {
     <div className="rounded-[3px] border border-line bg-ground px-3 py-2.5">
       <div className="font-mono text-[13px] font-medium text-fg">{change.key}</div>
       <div className="mt-0.5 text-xs text-fg-3">
-        {change.event.span_name ?? change.event.span_id ?? 'Trace'}
+        <StepName name={change.event.span_name ?? change.event.span_id ?? 'Trace'} />
         {' · '}
         <DateTime value={change.event.timestamp} />
       </div>

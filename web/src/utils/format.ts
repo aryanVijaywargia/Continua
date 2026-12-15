@@ -147,15 +147,17 @@ export function formatTimestamp(dateStr: string | undefined | null): string {
 }
 
 /**
- * Calculate duration from start and end times.
+ * Calculate duration from start and end times. Without an end time the
+ * duration runs to `nowMs`.
  */
 export function calculateDuration(
   startedAt: string | undefined,
-  endedAt: string | undefined | null
+  endedAt: string | undefined | null,
+  nowMs = Date.now()
 ): number | null {
   if (!startedAt) return null;
   const start = new Date(startedAt).getTime();
-  const end = endedAt ? new Date(endedAt).getTime() : Date.now();
+  const end = endedAt ? new Date(endedAt).getTime() : nowMs;
   return end - start;
 }
 
@@ -168,17 +170,39 @@ export interface TraceTiming {
 /** Shown for a trace recorded without a name; ingest accepts one. */
 export const UNNAMED_TRACE_LABEL = 'Unnamed trace';
 
+/** Shown for a step without a usable name; ingest accepts a name of only white space. */
+export const UNNAMED_STEP_LABEL = 'Unnamed step';
+
 /**
- * A trace's name without its outer white space, or null when the name is
+ * A recorded name without its outer white space, or null when the name is
  * missing, empty, or only white space.
  */
-export function recordedTraceName(name: string | null | undefined): string | null {
+export function recordedName(name: string | null | undefined): string | null {
   return name?.trim() || null;
 }
 
 /** The text that stands for a trace: its name, else UNNAMED_TRACE_LABEL. */
 export function traceLabel(name: string | null | undefined): string {
-  return recordedTraceName(name) ?? UNNAMED_TRACE_LABEL;
+  return recordedName(name) ?? UNNAMED_TRACE_LABEL;
+}
+
+/** The text that stands for a step: its name, else UNNAMED_STEP_LABEL. */
+export function stepLabel(name: string | null | undefined): string {
+  return recordedName(name) ?? UNNAMED_STEP_LABEL;
+}
+
+/** Shown for a session without a usable name or external ID; ingest accepts an ID of only white space. */
+export const UNNAMED_SESSION_LABEL = 'Unnamed session';
+
+/**
+ * The text that stands for a session: its name, else its external ID, else
+ * UNNAMED_SESSION_LABEL. Display only: links and queries keep the recorded ID.
+ */
+export function sessionLabel(
+  name: string | null | undefined,
+  externalId: string | null | undefined
+): string {
+  return recordedName(name) ?? recordedName(externalId) ?? UNNAMED_SESSION_LABEL;
 }
 
 /** Tooltip for a terminal trace whose duration is unknown. */
@@ -186,17 +210,20 @@ export const UNAVAILABLE_DURATION_TITLE = 'No end time recorded, so the duration
 
 /**
  * Status decides whether a missing end time means "still running". A RUNNING
- * trace without an end runs its duration to now; a terminal trace without an
- * end has no known duration.
+ * trace without an end runs its duration to `nowMs` (default: now); a terminal
+ * trace without an end has no known duration.
  */
 export function getTraceTiming(
-  trace: Pick<Trace, 'status' | 'started_at' | 'ended_at'>
+  trace: Pick<Trace, 'status' | 'started_at' | 'ended_at'>,
+  nowMs?: number
 ): TraceTiming {
   const running = trace.status === 'RUNNING' && !trace.ended_at;
   return {
     running,
     durationMs:
-      running || trace.ended_at ? calculateDuration(trace.started_at, trace.ended_at) : null,
+      running || trace.ended_at
+        ? calculateDuration(trace.started_at, trace.ended_at, nowMs)
+        : null,
   };
 }
 

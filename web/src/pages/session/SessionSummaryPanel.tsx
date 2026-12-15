@@ -7,6 +7,7 @@ import {
   formatDateTime,
   formatDuration,
   formatTokens,
+  recordedName,
   shortId,
 } from '../../utils/format';
 import { isUsageUnverified } from './sessionDisplay';
@@ -192,7 +193,7 @@ function Attributes({ range, session }: { range: SessionTimeRange | null; sessio
           </span>
         </Attribute>
         <Attribute label="external_id">{session.external_id}</Attribute>
-        {session.name ? <Attribute label="name">{session.name}</Attribute> : null}
+        {recordedName(session.name) ? <Attribute label="name">{session.name}</Attribute> : null}
         <Attribute label="user">
           {session.user_id ?? <span className="font-sans text-warn">Not recorded</span>}
         </Attribute>

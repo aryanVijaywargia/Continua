@@ -3,6 +3,7 @@ import { formatInlineSemanticValue } from '../utils/eventSemantics';
 import { type DecisionTraceEntry } from '../utils/reasoning';
 import { formatTimelineTime } from '../utils/timeline';
 import { DecisionValuePill } from './DecisionValuePill';
+import { StepName } from './ui/TraceName';
 
 interface ReasoningTabProps {
   entries: DecisionTraceEntry[];
@@ -66,7 +67,7 @@ export function ReasoningTab({ entries, notLoaded, onSelectSpan }: ReasoningTabP
                 <div className="min-w-28 rounded-md border border-[var(--c-border)] bg-[var(--c-table-head-bg)] px-3 py-2 text-xs font-medium uppercase tracking-[0.08em] text-[var(--c-text-secondary)]">
                   <div>{formatTimelineTime(entry.event.timestamp)}</div>
                   <div className="mt-1 truncate text-[10px] text-[var(--c-text-muted)]">
-                    {entry.spanName}
+                    <StepName name={entry.spanName} />
                   </div>
                 </div>
 

@@ -4,6 +4,7 @@
  * one.
  */
 
+import type { components } from '@continua/contracts/generated/typescript/api';
 import {
   buildCanonicalQueryString,
   type FetchTracesParams,
@@ -1083,4 +1084,26 @@ export async function backfillEngineProjections(
     '/v1/engine/projections/backfill',
     withJsonBody(request)
   );
+}
+
+export type AISettings = components['schemas']['AISettings'];
+export type AISettingsUpdate = components['schemas']['AISettingsUpdate'];
+export type AICapabilities = components['schemas']['AICapabilities'];
+
+/** The AI settings of the page's project. A server without AI answers 404. */
+export async function fetchAISettings(): Promise<AISettings> {
+  return fetchAPI<AISettings>('/api/ai/settings');
+}
+
+/** Changes the fields that update names. The API key goes in the body only. */
+export async function updateAISettings(update: AISettingsUpdate): Promise<AISettings> {
+  return fetchAPI<AISettings>('/api/ai/settings', {
+    method: 'PUT',
+    body: JSON.stringify(update),
+  });
+}
+
+/** Sends one small request to the configured model and returns what it can do. */
+export async function testAISettings(): Promise<AICapabilities> {
+  return fetchAPI<AICapabilities>('/api/ai/settings/test', withJsonBody());
 }

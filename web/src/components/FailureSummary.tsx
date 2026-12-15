@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
 import type { FailureSummary as FailureSummaryData } from '../utils/failureAnalysis';
+import { stepLabel } from '../utils/format';
 import type { RetrySafetyAssessment } from '../utils/retrySafety';
 import { DateTime } from './ui/DateTime';
 import { SpanKindTag } from './ui/SpanKindTag';
+import { StepName } from './ui/TraceName';
 import { RetrySafetyDetail } from './RetrySafetyBadge';
 import { SpanBreadcrumb } from './SpanBreadcrumb';
 
@@ -33,12 +35,16 @@ export function FailureSummary({
       {decisiveSpanDiffers && traceRetrySafety.decisiveSpanId ? (
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-xs text-fg-2">
-            Determined by failed span <span className="font-medium text-fg">{decisiveSpanLabel}</span>.
+            Determined by failed span{' '}
+            <span className="font-medium text-fg">
+              <StepName name={decisiveSpanLabel} />
+            </span>
+            .
           </p>
           <button
             type="button"
             className="rounded-[3px] border border-line-strong px-2.5 py-1 text-xs text-fg-2 hover:bg-hover hover:text-fg"
-            aria-label={`Jump to decisive span ${decisiveSpanLabel}`}
+            aria-label={`Jump to decisive span ${stepLabel(decisiveSpanLabel)}`}
             onClick={() => onJumpToPrimaryFailedSpan(traceRetrySafety.decisiveSpanId!)}
           >
             Jump to decisive span
@@ -63,7 +69,7 @@ export function FailureSummary({
                 <div className="flex flex-wrap items-center gap-2">
                   <SpanKindTag boxed kind={primaryFailedSpan.kind} />
                   <h3 className="min-w-0 break-words font-mono text-[13px] font-medium text-fg">
-                    {primaryFailedSpan.name}
+                    <StepName name={primaryFailedSpan.name} />
                   </h3>
                 </div>
                 <p className={`mt-1.5 text-xs ${summary.errorPreview ? 'text-fg-2' : 'text-fg-3'}`}>
@@ -75,7 +81,7 @@ export function FailureSummary({
               <button
                 type="button"
                 className="shrink-0 rounded-[3px] border border-err-line px-2.5 py-1 text-xs font-medium text-err hover:bg-err-bg"
-                aria-label={`Jump to failed span ${primaryFailedSpan.name}`}
+                aria-label={`Jump to failed span ${stepLabel(primaryFailedSpan.name)}`}
                 onClick={() => onJumpToPrimaryFailedSpan(primaryFailedSpan.span_id)}
               >
                 Jump to failed span

@@ -58,6 +58,8 @@ interface TraceDetailWorkspaceProviderProps {
   pendingWork: PendingWorkState;
   projectId: string | undefined;
   returnTo: string;
+  /** The time of the last successful span fetch (see the context field). */
+  nowMs: number;
   children: ReactNode;
 }
 
@@ -78,6 +80,7 @@ export function TraceDetailWorkspaceProvider({
   pendingWork,
   projectId,
   returnTo,
+  nowMs,
   children,
 }: TraceDetailWorkspaceProviderProps) {
   const location = useLocation();
@@ -205,6 +208,7 @@ export function TraceDetailWorkspaceProvider({
     events,
     engineWait: trace.engine?.status === 'WAITING' ? trace.engine.wait_state : null,
     hasTimelineSnapshot: timelineLoad.hasSnapshot,
+    nowMs,
   });
   const retrySafetyAnalysisRaw = useRetrySafetyAnalysis(spans, events);
   // Retry safety reads the effect events: with none loaded, it has no verdict.
@@ -258,6 +262,7 @@ export function TraceDetailWorkspaceProvider({
       pendingWork,
       projectId,
       returnTo,
+      nowMs,
       spanIndex,
       spanTree,
       expandableSpanIds,
@@ -295,6 +300,7 @@ export function TraceDetailWorkspaceProvider({
       pendingWork,
       projectId,
       returnTo,
+      nowMs,
       spanIndex,
       spanTree,
       expandableSpanIds,

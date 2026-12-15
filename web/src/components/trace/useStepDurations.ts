@@ -14,13 +14,12 @@ export interface StepDurations {
 
 /**
  * Durations for every step, keyed by `span_id`. Running steps are measured up
- * to the time the span list last changed. A refetch that returns equal spans
- * keeps the same list (React Query structural sharing), so the time does not
- * move then.
+ * to `nowMs`. The trace page passes the time of the last successful span fetch
+ * (`dataUpdatedAt`), so the values move at every poll, also when the poll
+ * returns equal spans and React Query keeps the same list.
  */
-export function useStepDurations(spans: Span[]): StepDurations {
+export function useStepDurations(spans: Span[], nowMs: number): StepDurations {
   return useMemo(() => {
-    const nowMs = Date.now();
     const byId = new Map<string, StepDuration>();
     let derivedCount = 0;
     let knownCount = 0;
@@ -44,5 +43,5 @@ export function useStepDurations(spans: Span[]): StepDurations {
       allDerived: knownCount > 0 && derivedCount === knownCount,
       runningUntilMs: anyRunning ? nowMs : null,
     };
-  }, [spans]);
+  }, [nowMs, spans]);
 }

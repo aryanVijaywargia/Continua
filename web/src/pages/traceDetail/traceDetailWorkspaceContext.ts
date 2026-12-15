@@ -66,6 +66,13 @@ export interface TraceDetailWorkspaceValue {
   projectId: string | undefined;
   returnTo: string;
 
+  /**
+   * The time a running trace and its running steps are measured up to: the
+   * last successful span fetch. Every poll moves it, also when the poll
+   * returns equal spans; a finished trace does not poll, so it stays.
+   */
+  nowMs: number;
+
   // Derived indices and analyses.
   spanIndex: ReadonlyMap<string, Span>;
   spanTree: SpanTreeNode[];

@@ -1,6 +1,6 @@
 import type { Span, Trace } from '../../api/client';
 import { findPrimaryFailedSpan } from '../../utils/failureAnalysis';
-import { formatDuration, recordedTraceName } from '../../utils/format';
+import { formatDuration, recordedName } from '../../utils/format';
 
 export type OverviewRange = '24h' | '7d' | '30d' | 'all';
 
@@ -183,7 +183,7 @@ export interface NameDurations extends DurationStats {
 export function durationsByName(traces: Trace[]): NameDurations[] {
   const byName = new Map<string, Trace[]>();
   for (const trace of traces) {
-    const name = recordedTraceName(trace.name) ?? '';
+    const name = recordedName(trace.name) ?? '';
     const group = byName.get(name);
     if (group) {
       group.push(trace);
@@ -222,8 +222,8 @@ export interface FailureGroup {
   /** The failing step's kind; undefined when the trace recorded no failed step. */
   kind?: Span['kind'];
   /**
-   * The failing step's name. When no step failed: the trace name without
-   * outer white space, or '' for a trace without a name.
+   * The failing step's name, or the trace name when no step failed; without
+   * outer white space, or '' when there is no usable name.
    */
   step: string;
   /** Error message of the most recent failure in the group. */
@@ -240,8 +240,8 @@ export function groupFailures(samples: Array<{ trace: Trace; spans: Span[] }>): 
   const groups = new Map<string, FailureGroup>();
   for (const { spans, trace } of samples) {
     const span = findPrimaryFailedSpan(spans);
-    const traceName = recordedTraceName(trace.name) ?? '';
-    const key = span ? `${span.kind}:${span.name}` : `trace:${traceName}`;
+    const step = recordedName(span ? span.name : trace.name) ?? '';
+    const key = span ? `${span.kind}:${step}` : `trace:${step}`;
     const seenAt = span
       ? (span.ended_at ?? span.started_at)
       : (trace.ended_at ?? trace.started_at);
@@ -251,7 +251,7 @@ export function groupFailures(samples: Array<{ trace: Trace; spans: Span[] }>): 
       groups.set(key, {
         key,
         kind: span?.kind,
-        step: span?.name ?? traceName,
+        step,
         error,
         traceCount: 1,
         lastSeen: seenAt,

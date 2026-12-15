@@ -10,11 +10,12 @@ import { hasRecordedUsage } from '../../components/trace/traceSteps';
 import { DateTime } from '../../components/ui/DateTime';
 import { PageHeader, PageHeaderStats } from '../../components/ui/PageHeader';
 import { StatusPill } from '../../components/ui/StatusPill';
-import { TraceName } from '../../components/ui/TraceName';
+import { SessionName, TraceName } from '../../components/ui/TraceName';
 import {
   formatCost,
   formatDerivedDuration,
   getTraceTiming,
+  sessionLabel,
   UNAVAILABLE_DURATION_TITLE,
 } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
@@ -63,7 +64,7 @@ export function TraceDetailHeader({
   onToggleTraceContext: () => void;
   replayPreviewEnabled: boolean;
 }) {
-  const { buildCopyTraceUrl, exportTrace, projectId, returnTo, spans, timelineStatus, trace } =
+  const { buildCopyTraceUrl, exportTrace, nowMs, projectId, returnTo, spans, timelineStatus, trace } =
     useTraceDetailWorkspace();
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -87,7 +88,7 @@ export function TraceDetailHeader({
 
   const label = returnLabel(returnTo);
   const status = timelineStatus ?? trace.status;
-  const durationMs = getTraceTiming({ ...trace, status }).durationMs;
+  const durationMs = getTraceTiming({ ...trace, status }, nowMs).durationMs;
   const failedSteps = spans.filter((span) => span.status === 'FAILED').length;
   const models = summarizeModels(spans);
   const totalTokens = (trace.total_tokens_in ?? 0) + (trace.total_tokens_out ?? 0);
@@ -140,10 +141,10 @@ export function TraceDetailHeader({
             value: (
               <Link
                 to={appendProjectToPath(`/sessions/${trace.session_id}`, projectId)}
-                aria-label={`Open session ${trace.session_external_id ?? trace.session_id}`}
+                aria-label={`Open session ${sessionLabel(undefined, trace.session_external_id ?? trace.session_id)}`}
                 className="text-accent hover:underline"
               >
-                {trace.session_external_id ?? trace.session_id}
+                <SessionName externalId={trace.session_external_id ?? trace.session_id} />
               </Link>
             ),
           },
