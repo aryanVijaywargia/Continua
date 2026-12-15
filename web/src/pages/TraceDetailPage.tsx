@@ -4,19 +4,21 @@ import { useQuery } from '@tanstack/react-query';
 import {
   fetchSpans,
   fetchTrace,
+  isRecordNotFoundError,
   type Span,
   type Trace,
 } from '../api/client';
 import { SegmentedToggle } from '../components/trace/SegmentedToggle';
 import { useStepDurations } from '../components/trace/useStepDurations';
 import { ReasoningTab } from '../components/ReasoningTab';
+import { LoadErrorState, NotFoundState } from '../components/ui/PageState';
 import { TabPanel } from '../components/ui/Tabs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTraceDetailSectionParams } from '../hooks/useTraceDetailSearchParams';
 import { UNNAMED_TRACE_LABEL } from '../utils/format';
 import { buildTraceLineageChain, getReturnToDestination } from '../utils/traceLineage';
-import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
+import { buildProjectPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import {
   RUNNING_SPANS_REFRESH_INTERVAL_MS,
   useTraceTimeline,
@@ -25,7 +27,6 @@ import { useEnginePendingWork } from './useEnginePendingWork';
 import {
   DefinitionVersionMismatchBanner,
   TraceDetailEmptyState,
-  TraceDetailErrorState,
   TraceDetailTabs,
   TRACE_SECTION_TABS_ID,
   TraceSectionSurface,
@@ -164,19 +165,36 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
     return <TraceDetailEmptyState>Loading trace...</TraceDetailEmptyState>;
   }
 
-  if (traceQuery.error) {
+  const retryLoad = () => {
+    void traceQuery.refetch();
+    void spansQuery.refetch();
+    void timeline.refetch();
+  };
+
+  // A refetch that fails after the page loaded keeps the loaded page.
+  if (!trace && traceQuery.error) {
+    if (isRecordNotFoundError(traceQuery.error)) {
+      return (
+        <NotFoundState
+          title="Trace not found"
+          description="This trace does not exist in this project, or it was removed."
+          linkLabel="Go to Traces"
+          linkTo={buildProjectPath('/traces', currentProjectId)}
+        />
+      );
+    }
     return (
-      <TraceDetailErrorState>
+      <LoadErrorState retrying={traceQuery.isFetching} onRetry={retryLoad}>
         Error loading trace: {queryErrorMessage(traceQuery.error)}
-      </TraceDetailErrorState>
+      </LoadErrorState>
     );
   }
 
-  if (spansQuery.error) {
+  if (!spansQuery.data && spansQuery.error) {
     return (
-      <TraceDetailErrorState>
+      <LoadErrorState retrying={spansQuery.isFetching} onRetry={retryLoad}>
         Error loading spans: {queryErrorMessage(spansQuery.error)}
-      </TraceDetailErrorState>
+      </LoadErrorState>
     );
   }
 

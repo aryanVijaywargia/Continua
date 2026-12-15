@@ -747,3 +747,95 @@ describe('SessionDetailPage', () => {
     });
   });
 });
+
+describe('SessionDetailPage load states', () => {
+  const PROJECT_ID = '11111111-1111-4111-8111-111111111111';
+  const UNKNOWN_SESSION_ID = '99999999-9999-4999-8999-999999999999';
+
+  it('shows a not-found state that links back to Sessions in the same project', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionDetail: () => jsonResponse({ code: 'not_found', message: 'Session not found' }, 404),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${UNKNOWN_SESSION_ID}?project_id=${PROJECT_ID}`]);
+
+    expect(await screen.findByRole('heading', { name: 'Session not found' })).toBeInTheDocument();
+    expect(
+      screen.getByText('This session does not exist in this project, or it was removed.')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Sessions' })).toHaveAttribute(
+      'href',
+      `/sessions?project_id=${PROJECT_ID}`
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(document.title).toBe('Session · Continua');
+  });
+
+  it('shows the not-found state for an id that is not a UUID', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionDetail: () =>
+          new Response(
+            "Invalid format for parameter id: error unmarshaling 'not-a-uuid' text as *uuid.UUID\n",
+            { status: 400, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
+          ),
+      })
+    );
+
+    renderTraceRoutes(['/sessions/not-a-uuid']);
+
+    expect(await screen.findByRole('heading', { name: 'Session not found' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Sessions' })).toHaveAttribute(
+      'href',
+      '/sessions'
+    );
+    expect(screen.queryByText(/Unknown error/)).not.toBeInTheDocument();
+  });
+
+  it('shows a load error with Retry, and Retry loads the session', async () => {
+    const user = userEvent.setup();
+    let failing = true;
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionDetail: () =>
+          failing
+            ? jsonResponse({ code: 'internal_error', message: 'Database unavailable' }, 500)
+            : jsonResponse(SESSION_ONE),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Error loading session: Database unavailable');
+
+    failing = false;
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByRole('heading', { name: 'Checkout Session' })).toBeInTheDocument();
+    expect(screen.queryByText(/Error loading session/)).not.toBeInTheDocument();
+  });
+
+  it('keeps a loaded session when a later refetch fails', async () => {
+    let failing = false;
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionDetail: () =>
+          failing
+            ? jsonResponse({ code: 'not_found', message: 'Session not found' }, 404)
+            : jsonResponse(SESSION_ONE),
+      })
+    );
+
+    const { queryClient } = renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+    expect(await screen.findByRole('heading', { name: 'Checkout Session' })).toBeInTheDocument();
+
+    failing = true;
+    await act(() => queryClient.refetchQueries({ queryKey: ['session', SESSION_ID] }));
+
+    expect(screen.getByRole('heading', { name: 'Checkout Session' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Session not found' })).not.toBeInTheDocument();
+  });
+});
