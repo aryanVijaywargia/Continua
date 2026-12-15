@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  type Span,
   type SpanPayload,
   type TimelineEvent,
   type TraceDetail,
@@ -11,6 +12,7 @@ import { downloadJsonFile } from '../utils/downloadJson';
 import { getReasonExplanation } from '../utils/retrySafety';
 import { SELECT_STEP_HINT } from './traceDetail/TraceInspector';
 import {
+  RUNNING_SPANS_REFRESH_INTERVAL_MS,
   TIMELINE_POLL_INTERVAL_MS,
 } from './useTraceTimeline';
 import {
@@ -1962,5 +1964,191 @@ describe('TraceDetailPage tab in the URL', () => {
     await user.click(sectionTab('Steps'));
     expect(currentSearch(router).has('tab')).toBe(false);
     expect(sectionTab('Steps')).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+describe('TraceDetailPage running clock (#668)', () => {
+  const START_MS = Date.parse('2026-03-14T10:00:00.000Z');
+  const at = (ms: number) => new Date(START_MS + ms).toISOString();
+
+  /** Steps without a recorded duration, so the page derives every value. */
+  function withoutLatency(spans: Span[]): Span[] {
+    return spans.map((span) => ({ ...span, latency_ms: undefined }));
+  }
+
+  /** A root step and a child that starts 1 s later; neither has ended. */
+  function runningSpans(): Span[] {
+    return withoutLatency([
+      createSpan({ span_id: 'root', name: 'agent.run', kind: 'AGENT', status: 'STARTED', started_at: at(0) }),
+      createSpan({
+        span_id: 'child',
+        name: 'tool_in_flight',
+        kind: 'TOOL',
+        status: 'STARTED',
+        parent_span_id: 'root',
+        started_at: at(1000),
+      }),
+    ]);
+  }
+
+  /** An approval wait that the root step entered 45 s after the start and that is still open. */
+  const OPEN_WAIT = createTimelineEvent({
+    id: 'wait-approval',
+    span_id: 'root',
+    span_name: 'agent.run',
+    event_type: 'wait',
+    timestamp: at(45_000),
+    payload: { wait_kind: 'human_approval', phase: 'entered', wait_id: 'approval-1' },
+  });
+
+  /** Serves the trace; every span fetch returns equal data and the live poll finds no new events. */
+  function mockTrace(status: 'RUNNING' | 'COMPLETED', spans: Span[], events: TimelineEvent[] = []) {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () =>
+          jsonResponse({
+            ...TRACE_DETAIL,
+            status,
+            started_at: at(0),
+            ended_at: status === 'RUNNING' ? undefined : at(2000),
+            error_count: 0,
+          }),
+        spans: () => jsonResponse({ spans }),
+        timeline: (url) =>
+          jsonResponse({
+            events: url.searchParams.has('after') ? [] : events,
+            trace_status: status,
+            has_more: false,
+            poll_cursor: 'cursor-1',
+          }),
+      })
+    );
+  }
+
+  /** Sets the page clock, then fetches the spans again; the fetch returns equal spans. */
+  async function refetchSpansAt(queryClient: ReturnType<typeof renderTraceRoutes>['queryClient'], ms: number) {
+    vi.setSystemTime(START_MS + ms);
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ['spans', TRACE_ONE.id] });
+    });
+  }
+
+  const steps = () => screen.getByRole('region', { name: 'Execution steps' });
+  const tickLabels = () =>
+    Array.from(within(steps()).getByTestId('time-axis').children).map((tick) => tick.textContent);
+  const headerDuration = () =>
+    screen.getByText('Duration', { selector: 'dt' }).nextElementSibling?.textContent;
+  const rowDurations = () =>
+    Array.from(steps().querySelectorAll('[data-testid="step-bar"]')).map(
+      (bar) => bar.parentElement?.nextElementSibling?.textContent
+    );
+  const sectionTab = (name: string) =>
+    within(screen.getByRole('tablist', { name: 'Trace detail sections' })).getByRole('tab', { name });
+  /** The Running state panel shows each value under its label. */
+  const runningState = () =>
+    Object.fromEntries(
+      ['Runtime', 'Inactivity', 'Open duration'].map((label) => [
+        label,
+        screen.getByText(label, { selector: 'div' }).nextElementSibling?.textContent,
+      ])
+    );
+
+  it('moves running steps, the axis end, and the trace duration to each span fetch', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(START_MS + 105_000);
+    mockTrace('RUNNING', runningSpans());
+
+    const { queryClient } = renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    await screen.findByRole('button', { name: 'Select step tool_in_flight' });
+    expect(rowDurations()).toEqual(['1m 45s', '1m 44s']);
+    expect(tickLabels()).toEqual(['0ms', '26.3s', '52.5s', '1.3m', '1.8m']);
+    expect(headerDuration()).toBe('1m 45s');
+
+    // One poll interval later the poll returns the same spans.
+    await refetchSpansAt(queryClient, 105_000 + RUNNING_SPANS_REFRESH_INTERVAL_MS);
+
+    await waitFor(() => expect(rowDurations()).toEqual(['2m 00s', '1m 59s']));
+    expect(countSpanRequests()).toBe(2);
+    expect(tickLabels()).toEqual(['0ms', '30.0s', '1.0m', '1.5m', '2.0m']);
+    expect(headerDuration()).toBe('2m 00s');
+  });
+
+  it('measures the Running state panel to the same time as the trace duration', async () => {
+    const user = userEvent.setup();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(START_MS + 105_000);
+    mockTrace('RUNNING', runningSpans(), [OPEN_WAIT]);
+
+    const { queryClient } = renderTraceRoutes([`/traces/${TRACE_ONE.id}?tab=metrics`]);
+
+    await screen.findByText('Open duration');
+    const atFirstFetch = { Runtime: '1m 45s', Inactivity: '1m 00s', 'Open duration': '1m 00s' };
+    expect(runningState()).toEqual(atFirstFetch);
+    expect(headerDuration()).toBe('1m 45s');
+
+    // Ten seconds pass without a span fetch; switching tabs renders the panel again.
+    vi.setSystemTime(START_MS + 115_000);
+    await user.click(sectionTab('Execution'));
+    await user.click(sectionTab('Metrics'));
+    await screen.findByText('Open duration');
+    expect(runningState()).toEqual(atFirstFetch);
+    expect(headerDuration()).toBe('1m 45s');
+
+    await refetchSpansAt(queryClient, 120_000);
+
+    await waitFor(() => expect(headerDuration()).toBe('2m 00s'));
+    expect(runningState()).toEqual({ Runtime: '2m 00s', Inactivity: '1m 15s', 'Open duration': '1m 15s' });
+  });
+
+  it('moves the end of the Events timeline of a running trace to each span fetch', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(START_MS + 105_000);
+    mockTrace('RUNNING', runningSpans(), [OPEN_WAIT]);
+
+    const { queryClient } = renderTraceRoutes([`/traces/${TRACE_ONE.id}?tab=events`]);
+
+    const timeline = await screen.findByRole('tabpanel');
+    expect(await within(timeline).findByText('1m 45s')).toBeInTheDocument();
+    // The first live poll gives the events a new list. Let it land before the
+    // clock moves, so only the span fetch can move the axis.
+    await waitFor(() => expect(countRequests(/\/events$/, 'after')).toBeGreaterThanOrEqual(3));
+    expect(within(timeline).getByText('1m 45s')).toBeInTheDocument();
+
+    await refetchSpansAt(queryClient, 120_000);
+
+    expect(await within(timeline).findByText('2m 00s')).toBeInTheDocument();
+    expect(within(timeline).queryByText('1m 45s')).not.toBeInTheDocument();
+  });
+
+  it('does not poll or change a finished trace, also with a step left open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(START_MS + 105_000);
+    mockTrace(
+      'COMPLETED',
+      withoutLatency([
+        createSpan({ span_id: 'root', name: 'agent.run', started_at: at(0), ended_at: at(2000) }),
+        createSpan({
+          span_id: 'child',
+          name: 'tool_left_open',
+          status: 'STARTED',
+          parent_span_id: 'root',
+          started_at: at(1000),
+        }),
+      ])
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    await screen.findByRole('button', { name: 'Select step tool_left_open' });
+    const before = { rows: rowDurations(), ticks: tickLabels(), header: headerDuration() };
+    expect(before.header).toBe('2.00s');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RUNNING_SPANS_REFRESH_INTERVAL_MS * 2);
+    });
+
+    expect(countSpanRequests()).toBe(1);
+    expect({ rows: rowDurations(), ticks: tickLabels(), header: headerDuration() }).toEqual(before);
   });
 });

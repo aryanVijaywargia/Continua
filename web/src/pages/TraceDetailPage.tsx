@@ -225,6 +225,7 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
       pendingWork={pendingWork}
       projectId={currentProjectId}
       returnTo={returnTo}
+      nowMs={spansQuery.dataUpdatedAt || Date.now()}
     >
       <TraceDetailBody
         childTraces={childTraces}
@@ -263,6 +264,7 @@ function TraceDetailBody({
 }) {
   const {
     events,
+    nowMs,
     projectId,
     reasoningEntries,
     returnTo,
@@ -286,7 +288,7 @@ function TraceDetailBody({
   const [isNarrowStepOpen, setIsNarrowStepOpen] = useState(false);
   const [isTraceContextOpen, setIsTraceContextOpen] = useState(false);
   const replayPreviewEnabled = isReplayPreviewEnabled();
-  const durations = useStepDurations(spans);
+  const durations = useStepDurations(spans, nowMs);
   // A tab this trace does not have shows Execution; the URL stays as it is.
   const activeSection =
     (section === 'engine' && !trace.engine) || (section === 'replay' && !replayPreviewEnabled)

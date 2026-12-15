@@ -63,12 +63,12 @@ export function TraceDetailHeader({
   onToggleTraceContext: () => void;
   replayPreviewEnabled: boolean;
 }) {
-  const { buildCopyTraceUrl, exportTrace, projectId, returnTo, spans, timelineStatus, trace } =
+  const { buildCopyTraceUrl, exportTrace, nowMs, projectId, returnTo, spans, timelineStatus, trace } =
     useTraceDetailWorkspace();
 
   const label = returnLabel(returnTo);
   const status = timelineStatus ?? trace.status;
-  const durationMs = getTraceTiming({ ...trace, status }).durationMs;
+  const durationMs = getTraceTiming({ ...trace, status }, nowMs).durationMs;
   const failedSteps = spans.filter((span) => span.status === 'FAILED').length;
   const models = summarizeModels(spans);
   const totalTokens = (trace.total_tokens_in ?? 0) + (trace.total_tokens_out ?? 0);

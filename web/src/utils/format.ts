@@ -147,15 +147,17 @@ export function formatTimestamp(dateStr: string | undefined | null): string {
 }
 
 /**
- * Calculate duration from start and end times.
+ * Calculate duration from start and end times. Without an end time the
+ * duration runs to `nowMs`.
  */
 export function calculateDuration(
   startedAt: string | undefined,
-  endedAt: string | undefined | null
+  endedAt: string | undefined | null,
+  nowMs = Date.now()
 ): number | null {
   if (!startedAt) return null;
   const start = new Date(startedAt).getTime();
-  const end = endedAt ? new Date(endedAt).getTime() : Date.now();
+  const end = endedAt ? new Date(endedAt).getTime() : nowMs;
   return end - start;
 }
 
@@ -186,17 +188,20 @@ export const UNAVAILABLE_DURATION_TITLE = 'No end time recorded, so the duration
 
 /**
  * Status decides whether a missing end time means "still running". A RUNNING
- * trace without an end runs its duration to now; a terminal trace without an
- * end has no known duration.
+ * trace without an end runs its duration to `nowMs` (default: now); a terminal
+ * trace without an end has no known duration.
  */
 export function getTraceTiming(
-  trace: Pick<Trace, 'status' | 'started_at' | 'ended_at'>
+  trace: Pick<Trace, 'status' | 'started_at' | 'ended_at'>,
+  nowMs?: number
 ): TraceTiming {
   const running = trace.status === 'RUNNING' && !trace.ended_at;
   return {
     running,
     durationMs:
-      running || trace.ended_at ? calculateDuration(trace.started_at, trace.ended_at) : null,
+      running || trace.ended_at
+        ? calculateDuration(trace.started_at, trace.ended_at, nowMs)
+        : null,
   };
 }
 

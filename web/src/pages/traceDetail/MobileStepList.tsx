@@ -18,9 +18,9 @@ export function MobileStepList({
   durations: StepDurations;
   onOpenStep: (spanId: string) => void;
 }) {
-  const { selectedSpanId, spans, trace } = useTraceDetailWorkspace();
+  const { nowMs, selectedSpanId, spans, trace } = useTraceDetailWorkspace();
   const [showFast, setShowFast] = useState(false);
-  const traceMs = getTraceTiming(trace).durationMs;
+  const traceMs = getTraceTiming(trace, nowMs).durationMs;
 
   const { fast, slow } = useMemo(() => {
     const sorted = [...spans].sort(

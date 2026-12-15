@@ -12,6 +12,7 @@ import {
   resolveDeclaredWaitKind,
 } from '../../utils/runningStateSummary';
 import type { OpenWait, WaitStallAssessment } from '../../utils/waitStallAnalysis';
+import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
 export function RunningStatePanel({
   assessment,
@@ -26,6 +27,8 @@ export function RunningStatePanel({
   spanIndex: ReadonlyMap<string, Span>;
   onSelectSpan: (spanId: string) => void;
 }) {
+  // Open waits run to the time the header and the steps are measured to.
+  const { nowMs } = useTraceDetailWorkspace();
   const waitKind = resolveDeclaredWaitKind(assessment, events);
   const panelTone = getRunningStatePanelTone(assessment.classification);
   const summary = getRunningStateSummary(assessment);
@@ -109,6 +112,7 @@ export function RunningStatePanel({
             {orderedOpenWaits.map((openWait) => (
               <OpenWaitRow
                 key={openWait.event.id}
+                nowMs={nowMs}
                 openWait={openWait}
                 spanIndex={spanIndex}
                 onSelectSpan={onSelectSpan}
@@ -122,17 +126,19 @@ export function RunningStatePanel({
 }
 
 function OpenWaitRow({
+  nowMs,
   openWait,
   spanIndex,
   onSelectSpan,
 }: {
+  nowMs: number;
   openWait: OpenWait;
   spanIndex: ReadonlyMap<string, Span>;
   onSelectSpan: (spanId: string) => void;
 }) {
   const waitTitle =
     openWait.details.waitKind === 'human_approval' ? 'Approval gate' : 'Wait gate';
-  const openDurationMs = calculateDuration(openWait.event.timestamp, undefined);
+  const openDurationMs = calculateDuration(openWait.event.timestamp, undefined, nowMs);
   const hasNavigableSpan = Boolean(
     openWait.event.span_id && spanIndex.has(openWait.event.span_id)
   );
