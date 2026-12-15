@@ -46,6 +46,7 @@ import { TraceTimelineSection } from './traceDetail/TraceTimelineSection';
 import { MobileStepList } from './traceDetail/MobileStepList';
 import { TraceInspector } from './traceDetail/TraceInspector';
 import { TraceStatePanels } from './traceDetail/TraceStatePanels';
+import { TimelineNotLoaded } from './traceDetail/TimelineNotLoaded';
 import {
   fetchDirectChildTraces,
   fetchTraceLineageAncestors,
@@ -169,6 +170,13 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
       hasSnapshot: timeline.hasSnapshot,
       error: timeline.error,
       retry: () => void refetchTimeline(),
+      load: async () => {
+        // With no timeline loaded, a refetch joins the load in progress.
+        const result = await refetchTimeline();
+        return result.data
+          ? { events: result.data.events }
+          : { error: queryErrorMessage(result.error) };
+      },
     }),
     [refetchTimeline, timeline.error, timeline.hasSnapshot]
   );
@@ -403,7 +411,11 @@ function TraceDetailBody({
             trace={trace}
           />
           <TraceMetricsSection durations={durations} />
-          <ReasoningTab entries={reasoningEntries} onSelectSpan={jumpToSpan} />
+          <ReasoningTab
+            entries={reasoningEntries}
+            notLoaded={timelineLoad.hasSnapshot ? null : <TimelineNotLoaded className="p-4" />}
+            onSelectSpan={jumpToSpan}
+          />
         </div>
       </TraceSectionSurface>
     ) : activeSection === 'engine' ? (

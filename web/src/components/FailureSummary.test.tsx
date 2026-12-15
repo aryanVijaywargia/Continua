@@ -25,6 +25,7 @@ describe('FailureSummary retry safety', () => {
       render(
         <FailureSummary
           summary={createSummary()}
+          eventsLoaded
           onJumpToPrimaryFailedSpan={vi.fn()}
           traceRetrySafety={createAssessment({ classification, reason })}
         />
@@ -45,6 +46,7 @@ describe('FailureSummary retry safety', () => {
     render(
       <FailureSummary
         summary={createSummary()}
+        eventsLoaded
         onJumpToPrimaryFailedSpan={onJump}
         traceRetrySafety={createAssessment({
           classification: 'unsafe',
@@ -72,6 +74,7 @@ describe('FailureSummary retry safety', () => {
     render(
       <FailureSummary
         summary={createSummary()}
+        eventsLoaded
         onJumpToPrimaryFailedSpan={vi.fn()}
       />
     );

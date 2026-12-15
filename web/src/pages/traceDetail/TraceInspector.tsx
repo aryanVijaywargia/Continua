@@ -221,6 +221,7 @@ function StepInspector({
     spans,
     projectId,
     timelineLoad,
+    timelineStatus,
     trace,
     traceId,
   } = useTraceDetailWorkspace();
@@ -462,6 +463,7 @@ function StepInspector({
           <StepErrorPane
             attempts={countAttempts(spans, span)}
             retrySafety={retrySafetyAnalysis?.spanAssessments.get(span.span_id) ?? null}
+            retrySafetyNotLoaded={timelineStatus === 'FAILED' && !timelineLoad.hasSnapshot}
             span={span}
           />
         ) : null}
@@ -473,10 +475,13 @@ function StepInspector({
 function StepErrorPane({
   attempts,
   retrySafety,
+  retrySafetyNotLoaded,
   span,
 }: {
   attempts: number;
   retrySafety: RetrySafetyAssessment | null;
+  /** The trace failed, but the events that retry safety reads are not loaded. */
+  retrySafetyNotLoaded: boolean;
   span: Span;
 }) {
   return (
@@ -498,6 +503,8 @@ function StepErrorPane({
       ) : null}
       {retrySafety ? (
         <RetrySafetyDetail assessment={retrySafety} title="Retry safety" />
+      ) : retrySafetyNotLoaded ? (
+        <p className="text-xs text-fg-3">Retry safety is not known until the events load.</p>
       ) : (
         <p className="text-xs text-fg-3">Retry safety is assessed only when the whole trace failed.</p>
       )}

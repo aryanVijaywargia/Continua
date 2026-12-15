@@ -367,8 +367,11 @@ describe('TraceDetailPage', () => {
 
     const banner = await screen.findByRole('region', { name: 'Failure' });
     expect(banner).toHaveTextContent('Failed at step 3 of 4');
-    expect(banner).toHaveTextContent(
-      'refund.create → StripeError: charge_already_refunded · 2 attempts · retry safety unknown'
+    // Retry safety shows once the events have loaded.
+    await waitFor(() =>
+      expect(banner).toHaveTextContent(
+        'refund.create → StripeError: charge_already_refunded · 2 attempts · retry safety unknown'
+      )
     );
     const header = screen.getByRole('heading', { name: 'Checkout Trace' }).closest('header') as HTMLElement;
     expect(within(header).getByText('Steps').nextElementSibling).toHaveTextContent('4 · 3 failed');
@@ -1609,6 +1612,236 @@ describe('TraceDetailPage load states', () => {
     expect(screen.getByText('Charged card')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(eventsTab()).toHaveAccessibleName('Events 1');
+  });
+
+  describe('events that are not loaded are not zero events (#673)', () => {
+    /**
+     * A decision on plan, then an error and an unsafe effect on refund-1: three
+     * explicit events, one of them an error. The effect makes refund-1 "retry unsafe".
+     */
+    function refundTimeline(traceStatus = 'FAILED') {
+      return jsonResponse({
+        events: [
+          createTimelineEvent({
+            span_id: 'plan',
+            span_name: 'plan',
+            event_type: 'decision',
+            payload: { question: 'Which tool runs next?', chosen: 'refund' },
+          }),
+          createTimelineEvent({
+            span_id: 'refund-1',
+            span_name: 'refund.create',
+            event_type: 'error',
+            message: 'charge_already_refunded',
+          }),
+          createTimelineEvent({
+            span_id: 'refund-1',
+            span_name: 'refund.create',
+            event_type: 'effect',
+            payload: { effect_kind: 'api_call', has_external_side_effect: true, idempotent: false },
+          }),
+        ],
+        trace_status: traceStatus,
+        has_more: false,
+      });
+    }
+
+    /** The value beside a label in a stat list (Span signals, Failure Summary). */
+    function statValue(label: string) {
+      return screen.getByText(label).nextElementSibling;
+    }
+
+    function reasoningPanel() {
+      return screen.getByRole('heading', { name: 'Reasoning' }).closest('section') as HTMLElement;
+    }
+
+    function traceHeader() {
+      return screen.getByRole('heading', { name: 'Checkout Trace' }).closest('header') as HTMLElement;
+    }
+
+    function exportedTimeline() {
+      const [, data] = vi.mocked(downloadJsonFile).mock.calls[0];
+      return (data as { timeline: TimelineEvent[] }).timeline;
+    }
+
+    it('shows "not loaded" in Metrics and the Failure Summary, and Retry shows the true counts', async () => {
+      const user = userEvent.setup();
+      let failing = true;
+      fetchMock.mockImplementation(
+        buildFetchHandler({
+          spans: () => jsonResponse({ spans: createFailedRefundSpans() }),
+          timeline: () =>
+            failing ? jsonResponse({ code: 'internal', message: 'boom' }, 500) : refundTimeline(),
+        })
+      );
+
+      renderTraceRoutes([`/traces/${TRACE_ONE.id}?tab=metrics`]);
+      await screen.findByRole('heading', { name: 'Reasoning' });
+
+      const alert = await within(reasoningPanel()).findByRole('alert');
+      expect(alert).toHaveTextContent('Error loading events: boom');
+      expect(screen.queryByText(/No reasoning decisions/)).not.toBeInTheDocument();
+      expect(statValue('Explicit events')).toHaveTextContent('Not loaded');
+      expect(statValue('Error events')).toHaveTextContent('Not loaded');
+      // Retry safety reads the effect events, so it gives no verdict yet.
+      const banner = screen.getByRole('region', { name: 'Failure' });
+      expect(banner).not.toHaveTextContent(/retry/i);
+      expect(screen.queryByText('Trace retry safety')).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(getReasonExplanation('no_effect_events'))
+      ).not.toBeInTheDocument();
+
+      failing = false;
+      await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+
+      expect(
+        await screen.findByRole('button', { name: /Which tool runs next\?/ })
+      ).toBeInTheDocument();
+      expect(within(reasoningPanel()).queryByRole('alert')).not.toBeInTheDocument();
+      expect(statValue('Explicit events')).toHaveTextContent('3 · 1 error');
+      expect(statValue('Error events')).toHaveTextContent('1');
+      expect(banner).toHaveTextContent('retry unsafe');
+      expect(screen.getByText('Trace retry safety')).toBeInTheDocument();
+      expect(
+        screen.getByText(getReasonExplanation('mutating_non_idempotent'))
+      ).toBeInTheDocument();
+    });
+
+    it('gives no retry safety verdict for a failed step while the events are not loaded', async () => {
+      const user = userEvent.setup();
+      fetchMock.mockImplementation(
+        buildFetchHandler({
+          spans: () => jsonResponse({ spans: createFailedRefundSpans() }),
+          timeline: () => jsonResponse({ code: 'internal', message: 'boom' }, 500),
+        })
+      );
+
+      renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+      // The failed step opens in the inspector, on its Error tab.
+      const errorTab = await screen.findByRole('tab', { name: 'Error' });
+      const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+      await user.click(within(inspector).getByRole('tab', { name: 'Events' }));
+      expect(await within(inspector).findByRole('alert')).toHaveTextContent(
+        'Error loading events: boom'
+      );
+
+      await user.click(errorTab);
+      expect(
+        within(inspector).getByText('Retry safety is not known until the events load.')
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(getReasonExplanation('no_effect_events'))
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(/assessed only when the whole trace failed/)).not.toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Failure' })).not.toHaveTextContent(/retry/i);
+    });
+
+    it('shows a loading line in Metrics while the events load, and the empty texts for a trace with no events', async () => {
+      const timeline = createDeferredResponse();
+      fetchMock.mockImplementation(
+        buildFetchHandler({
+          spans: () => jsonResponse({ spans: createFailedRefundSpans() }),
+          timeline: () => timeline.promise,
+        })
+      );
+
+      renderTraceRoutes([`/traces/${TRACE_ONE.id}?tab=metrics`]);
+      await screen.findByRole('heading', { name: 'Reasoning' });
+
+      expect(within(reasoningPanel()).getByText('Loading events...')).toBeInTheDocument();
+      expect(screen.queryByText(/No reasoning decisions/)).not.toBeInTheDocument();
+      expect(statValue('Explicit events')).toHaveTextContent('Not loaded');
+      expect(statValue('Error events')).toHaveTextContent('Not loaded');
+
+      timeline.resolve(jsonResponse({ events: [], trace_status: 'FAILED', has_more: false }));
+
+      expect(
+        await screen.findByText('No reasoning decisions recorded for this trace.')
+      ).toBeInTheDocument();
+      expect(statValue('Explicit events')).toHaveTextContent('0 · 0 error');
+      expect(statValue('Error events')).toHaveTextContent('0');
+    });
+
+    it('does not export an empty timeline after a failed load, and exports the events once they load', async () => {
+      const user = userEvent.setup();
+      let failing = true;
+      fetchMock.mockImplementation(
+        buildFetchHandler({
+          timeline: () =>
+            failing ? jsonResponse({ code: 'internal', message: 'boom' }, 500) : refundTimeline(),
+        })
+      );
+
+      renderTraceRoutes([`/traces/${TRACE_ONE.id}?tab=events`]);
+      expect(await screen.findByRole('alert')).toHaveTextContent('Error loading events: boom');
+
+      // Export loads the events again; that load fails too.
+      const exportButton = screen.getByRole('button', { name: 'Export JSON' });
+      exportButton.focus();
+      await user.keyboard('{Enter}');
+
+      expect(await within(traceHeader()).findByRole('alert')).toHaveTextContent(
+        'Not exported. Error loading events: boom'
+      );
+      expect(downloadJsonFile).not.toHaveBeenCalled();
+      // The button was never disabled, so keyboard focus stayed on it.
+      expect(exportButton).toHaveFocus();
+      expect(exportButton).toHaveAccessibleName('Export JSON');
+
+      failing = false;
+      await user.keyboard('{Enter}');
+
+      await waitFor(() => expect(downloadJsonFile).toHaveBeenCalledTimes(1));
+      expect(exportedTimeline()).toEqual([
+        expect.objectContaining({ event_type: 'decision' }),
+        expect.objectContaining({ event_type: 'error' }),
+        expect.objectContaining({ event_type: 'effect' }),
+      ]);
+      expect(within(traceHeader()).queryByRole('alert')).not.toBeInTheDocument();
+      // The export's load is the page's load: the Events tab shows the events too.
+      expect(eventsTab()).toHaveAccessibleName('Events 3');
+    });
+
+    it('waits for the events that are loading before it exports', async () => {
+      const user = userEvent.setup();
+      const timeline = createDeferredResponse();
+      fetchMock.mockImplementation(buildFetchHandler({ timeline: () => timeline.promise }));
+
+      renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+      await screen.findByRole('heading', { name: 'Checkout Trace' });
+
+      await user.click(screen.getByRole('button', { name: 'Export JSON' }));
+
+      const exporting = screen.getByRole('button', { name: 'Exporting…' });
+      expect(exporting).toHaveAttribute('aria-disabled', 'true');
+      expect(downloadJsonFile).not.toHaveBeenCalled();
+      // A second activation while the export waits does nothing.
+      await user.click(exporting);
+
+      timeline.resolve(refundTimeline());
+
+      expect(await screen.findByRole('button', { name: 'Export JSON' })).not.toHaveAttribute(
+        'aria-disabled'
+      );
+      expect(downloadJsonFile).toHaveBeenCalledTimes(1);
+      expect(exportedTimeline()).toHaveLength(3);
+      // The export joined the load in progress; it did not start a second one.
+      expect(countRequests(/\/events$/)).toBe(1);
+    });
+
+    it('exports an empty timeline for a trace that has no events', async () => {
+      const user = userEvent.setup();
+      fetchMock.mockImplementation(buildFetchHandler());
+
+      renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+      await waitFor(() => expect(eventsTab()).toHaveAccessibleName('Events 0'));
+
+      await user.click(screen.getByRole('button', { name: 'Export JSON' }));
+
+      expect(downloadJsonFile).toHaveBeenCalledTimes(1);
+      expect(exportedTimeline()).toEqual([]);
+    });
   });
 });
 
