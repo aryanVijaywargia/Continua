@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -162,6 +163,29 @@ func TestRepairTraceTotals(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, repaired)
 	assert.Equal(t, want, listTraces())
+}
+
+// The repair's token totals stop at the INTEGER maximum, as the span triggers' do.
+// Its SUM failed on an integer overflow (#382).
+func TestRepairTraceTotals_TokenTotalsStopAtTheMaximum(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, filepath.Join(t.TempDir(), "continua.db"))
+	projectID := testutil.CreateProject(t, s).ID
+	traceID := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{ProjectID: projectID, TraceID: "huge-tokens"}).ID
+	for _, spanID := range []string{"a", "b"} {
+		testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
+			ProjectID: projectID, TraceID: traceID, SpanID: spanID, Name: spanID,
+			Type: "llm", Status: "completed", Level: "default", StartTime: t0Time(),
+			PromptTokens: testutil.Ptr[int64](1 << 62), CompletionTokens: testutil.Ptr[int64](1),
+		})
+	}
+
+	_, err := s.RepairTraceTotals(ctx)
+	require.NoError(t, err)
+	trace := testutil.TraceByExternalID(t, s, projectID, "huge-tokens")
+	assert.Equal(t, int64(math.MaxInt64), trace.TotalTokensIn)
+	assert.Equal(t, int64(2), trace.TotalTokensOut)
 }
 
 // TryLock has one holder across the stores, as across processes, that open one file.

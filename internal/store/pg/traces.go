@@ -48,6 +48,12 @@ func traceFromRow(row *platform.Trace) store.Trace {
 		Metadata:                     row.Metadata,
 		Input:                        row.Input,
 		Output:                       row.Output,
+		InputTruncated:               row.InputTruncated,
+		InputOriginalSizeBytes:       row.InputOriginalSizeBytes,
+		InputTruncationReason:        row.InputTruncationReason,
+		OutputTruncated:              row.OutputTruncated,
+		OutputOriginalSizeBytes:      row.OutputOriginalSizeBytes,
+		OutputTruncationReason:       row.OutputTruncationReason,
 		Status:                       row.Status,
 		StartTime:                    timePtr(row.StartTime),
 		EndTime:                      timePtr(row.EndTime),
@@ -229,6 +235,13 @@ func (t *Tx) UpsertTrace(ctx context.Context, params *store.UpsertTraceParams) (
 		Status:      params.Status,
 		StartTime:   pgTimeOrNull(params.StartTime),
 		EndTime:     pgTimeOrNull(params.EndTime),
+
+		InputTruncated:          params.InputTruncated,
+		InputOriginalSizeBytes:  params.InputOriginalSizeBytes,
+		InputTruncationReason:   params.InputTruncationReason,
+		OutputTruncated:         params.OutputTruncated,
+		OutputOriginalSizeBytes: params.OutputOriginalSizeBytes,
+		OutputTruncationReason:  params.OutputTruncationReason,
 	})
 	if err != nil {
 		return store.Trace{}, err

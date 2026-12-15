@@ -11,8 +11,9 @@ SELECT
     COUNT(t.id) FILTER (
         WHERE COALESCE(LOWER(t.status), '') IN ('failed', 'error', 'cancelled')
     ) AS failed_trace_count,
-    COALESCE(SUM(t.total_tokens_in)::bigint, 0::bigint) AS total_tokens_in,
-    COALESCE(SUM(t.total_tokens_out)::bigint, 0::bigint) AS total_tokens_out,
+    -- The token sums stop at the bigint maximum, as a trace's totals do (rollups.sql).
+    LEAST(COALESCE(SUM(t.total_tokens_in), 0), 9223372036854775807)::bigint AS total_tokens_in,
+    LEAST(COALESCE(SUM(t.total_tokens_out), 0), 9223372036854775807)::bigint AS total_tokens_out,
     COALESCE(SUM(t.total_cost), 0)::numeric AS total_cost_usd,
     COALESCE(
         MIN(COALESCE(t.start_time, t.server_received_at))::timestamptz,

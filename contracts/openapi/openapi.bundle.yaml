@@ -1294,6 +1294,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TraceList'
+        '400':
+          description: A query parameter is malformed or names a value the enum does not list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
           content:
@@ -1512,6 +1518,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SessionList'
+        '400':
+          description: A query parameter is malformed or names a value the enum does not list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
           content:
@@ -2533,9 +2545,27 @@ components:
             release:
               type: string
             input:
-              description: Trace input payload (any valid JSON)
+              description: Trace input payload (any valid JSON), truncated past 64 KB
+            input_truncated:
+              type: boolean
+              description: True when the stored input was truncated
+            input_original_size_bytes:
+              type: integer
+              format: int64
+              description: The size of the input as sent, when it was truncated
+            input_truncation_reason:
+              type: string
             output:
-              description: Trace output payload (any valid JSON)
+              description: Trace output payload (any valid JSON), truncated past 64 KB
+            output_truncated:
+              type: boolean
+              description: True when the stored output was truncated
+            output_original_size_bytes:
+              type: integer
+              format: int64
+              description: The size of the output as sent, when it was truncated
+            output_truncation_reason:
+              type: string
             engine:
               $ref: '#/components/schemas/EngineRunSummary'
     EngineStartSession:
@@ -2933,7 +2963,13 @@ components:
             - TOOL
             - CHAIN
             - AGENT
+            - RETRIEVAL
+            - EMBEDDING
+            - GENERATION
+            - EVALUATOR
+            - GUARDRAIL
             - CUSTOM
+          description: The span's ingest type in upper case; the default type is CUSTOM
         status:
           type: string
           enum:
@@ -3455,7 +3491,13 @@ components:
             - TOOL
             - CHAIN
             - AGENT
+            - RETRIEVAL
+            - EMBEDDING
+            - GENERATION
+            - EVALUATOR
+            - GUARDRAIL
             - CUSTOM
+          description: The span's ingest type in upper case; the default type is CUSTOM
         status:
           type: string
           enum:
@@ -3554,10 +3596,11 @@ components:
           type: string
         metadata:
           type: object
+          description: Truncated past 64 KB, as a span's metadata is
         input:
-          description: Trace input data (any JSON-serializable value)
+          description: Trace input data (any JSON-serializable value), truncated past 64 KB
         output:
-          description: Trace output data (any JSON-serializable value)
+          description: Trace output data (any JSON-serializable value), truncated past 64 KB
         status:
           type: string
           enum:
@@ -3571,6 +3614,7 @@ components:
         end_time:
           type: string
           format: date-time
+          description: Must not be before start_time when the record sets both.
     IngestSessionContext:
       type: object
       description: |
@@ -3638,6 +3682,7 @@ components:
         end_time:
           type: string
           format: date-time
+          description: Must not be before start_time.
         input:
           description: Span input data (any JSON-serializable value)
         output:
@@ -3666,6 +3711,8 @@ components:
         total_cost:
           type: number
           format: double
+          minimum: 0
+          maximum: 999999.999999
         metadata:
           type: object
         sequence:

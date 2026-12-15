@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"testing"
 	"time"
@@ -107,6 +108,26 @@ func TestBuildSessionNarrative_SummaryCostCanPassOneMillionDollars(t *testing.T)
 	assert.InDelta(t, 1_200_000.75, requireCost(t, narrative.Summary.TotalCostUsd), 0.0001)
 	require.Len(t, narrative.Traces, 2)
 	assert.InDelta(t, 1_200_000.5, requireCost(t, narrative.Traces[0].TotalCostUsd), 0.0001)
+}
+
+// A trace's token totals stop at the bigint maximum, so the session's sum of them
+// stops there too. The sum of two such traces failed the summary read (#382).
+func TestBuildSessionNarrative_SummaryTokensStopAtTheBigintMaximum(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	projectID := testutil.CreateProject(t, s).ID
+	session := testutil.UpsertSession(t, s, projectID, "session-huge-tokens", store.SessionContextParams{})
+	base := time.Date(2099, 3, 20, 9, 0, 0, 0, time.UTC)
+	for _, traceID := range []string{"trace-a", "trace-b"} {
+		trace := createNarrativeTrace(t, s, projectID, session.ID, traceID, traceID, "ok", base, nil, nil)
+		createUsageSpan(t, s, projectID, trace.ID, "usage", base, 1<<62, 1<<62, 0)
+	}
+
+	narrative, err := store.BuildSessionNarrative(ctx, s, projectID, session.ID, 100)
+	require.NoError(t, err)
+
+	assert.Equal(t, int64(math.MaxInt64), narrative.Summary.TotalTokensIn)
+	assert.Equal(t, int64(math.MaxInt64), narrative.Summary.TotalTokensOut)
 }
 
 func TestBuildSessionNarrative_UnknownStatusCountsAsRunning(t *testing.T) {

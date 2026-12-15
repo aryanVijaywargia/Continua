@@ -49,11 +49,16 @@ const (
 
 // Defines values for CompareSpanSummaryKind.
 const (
-	CompareSpanSummaryKindAGENT  CompareSpanSummaryKind = "AGENT"
-	CompareSpanSummaryKindCHAIN  CompareSpanSummaryKind = "CHAIN"
-	CompareSpanSummaryKindCUSTOM CompareSpanSummaryKind = "CUSTOM"
-	CompareSpanSummaryKindLLM    CompareSpanSummaryKind = "LLM"
-	CompareSpanSummaryKindTOOL   CompareSpanSummaryKind = "TOOL"
+	CompareSpanSummaryKindAGENT      CompareSpanSummaryKind = "AGENT"
+	CompareSpanSummaryKindCHAIN      CompareSpanSummaryKind = "CHAIN"
+	CompareSpanSummaryKindCUSTOM     CompareSpanSummaryKind = "CUSTOM"
+	CompareSpanSummaryKindEMBEDDING  CompareSpanSummaryKind = "EMBEDDING"
+	CompareSpanSummaryKindEVALUATOR  CompareSpanSummaryKind = "EVALUATOR"
+	CompareSpanSummaryKindGENERATION CompareSpanSummaryKind = "GENERATION"
+	CompareSpanSummaryKindGUARDRAIL  CompareSpanSummaryKind = "GUARDRAIL"
+	CompareSpanSummaryKindLLM        CompareSpanSummaryKind = "LLM"
+	CompareSpanSummaryKindRETRIEVAL  CompareSpanSummaryKind = "RETRIEVAL"
+	CompareSpanSummaryKindTOOL       CompareSpanSummaryKind = "TOOL"
 )
 
 // Defines values for CompareSpanSummaryStatus.
@@ -208,11 +213,16 @@ const (
 
 // Defines values for SpanKind.
 const (
-	SpanKindAGENT  SpanKind = "AGENT"
-	SpanKindCHAIN  SpanKind = "CHAIN"
-	SpanKindCUSTOM SpanKind = "CUSTOM"
-	SpanKindLLM    SpanKind = "LLM"
-	SpanKindTOOL   SpanKind = "TOOL"
+	SpanKindAGENT      SpanKind = "AGENT"
+	SpanKindCHAIN      SpanKind = "CHAIN"
+	SpanKindCUSTOM     SpanKind = "CUSTOM"
+	SpanKindEMBEDDING  SpanKind = "EMBEDDING"
+	SpanKindEVALUATOR  SpanKind = "EVALUATOR"
+	SpanKindGENERATION SpanKind = "GENERATION"
+	SpanKindGUARDRAIL  SpanKind = "GUARDRAIL"
+	SpanKindLLM        SpanKind = "LLM"
+	SpanKindRETRIEVAL  SpanKind = "RETRIEVAL"
+	SpanKindTOOL       SpanKind = "TOOL"
 )
 
 // Defines values for SpanStatus.
@@ -430,10 +440,12 @@ type CompareSessionHeader struct {
 
 // CompareSpanSummary defines model for CompareSpanSummary.
 type CompareSpanSummary struct {
-	CostUsd      *float32                 `json:"cost_usd,omitempty"`
-	EndedAt      *time.Time               `json:"ended_at,omitempty"`
-	ErrorMessage *string                  `json:"error_message,omitempty"`
-	Id           openapi_types.UUID       `json:"id"`
+	CostUsd      *float32           `json:"cost_usd,omitempty"`
+	EndedAt      *time.Time         `json:"ended_at,omitempty"`
+	ErrorMessage *string            `json:"error_message,omitempty"`
+	Id           openapi_types.UUID `json:"id"`
+
+	// Kind The span's ingest type in upper case; the default type is CUSTOM
 	Kind         CompareSpanSummaryKind   `json:"kind"`
 	LatencyMs    *int                     `json:"latency_ms,omitempty"`
 	Model        *string                  `json:"model,omitempty"`
@@ -446,7 +458,7 @@ type CompareSpanSummary struct {
 	TokensOut    *int                     `json:"tokens_out,omitempty"`
 }
 
-// CompareSpanSummaryKind defines model for CompareSpanSummary.Kind.
+// CompareSpanSummaryKind The span's ingest type in upper case; the default type is CUSTOM
 type CompareSpanSummaryKind string
 
 // CompareSpanSummaryStatus defines model for CompareSpanSummary.Status.
@@ -1011,9 +1023,11 @@ type IngestSessionContext struct {
 
 // IngestSpanInput defines model for IngestSpanInput.
 type IngestSpanInput struct {
-	CompletionTokens *int64     `json:"completion_tokens,omitempty"`
-	Depth            *int32     `json:"depth,omitempty"`
-	EndTime          *time.Time `json:"end_time,omitempty"`
+	CompletionTokens *int64 `json:"completion_tokens,omitempty"`
+	Depth            *int32 `json:"depth,omitempty"`
+
+	// EndTime Must not be before start_time.
+	EndTime *time.Time `json:"end_time,omitempty"`
 
 	// Input Span input data (any JSON-serializable value)
 	Input    interface{}             `json:"input,omitempty"`
@@ -1058,15 +1072,18 @@ type IngestSpanInputType string
 
 // IngestTraceInput defines model for IngestTraceInput.
 type IngestTraceInput struct {
+	// EndTime Must not be before start_time when the record sets both.
 	EndTime     *time.Time `json:"end_time,omitempty"`
 	Environment *string    `json:"environment,omitempty"`
 
-	// Input Trace input data (any JSON-serializable value)
-	Input    interface{}             `json:"input,omitempty"`
+	// Input Trace input data (any JSON-serializable value), truncated past 64 KB
+	Input interface{} `json:"input,omitempty"`
+
+	// Metadata Truncated past 64 KB, as a span's metadata is
 	Metadata *map[string]interface{} `json:"metadata,omitempty"`
 	Name     *string                 `json:"name,omitempty"`
 
-	// Output Trace output data (any JSON-serializable value)
+	// Output Trace output data (any JSON-serializable value), truncated past 64 KB
 	Output  interface{} `json:"output,omitempty"`
 	Release *string     `json:"release,omitempty"`
 
@@ -1244,18 +1261,20 @@ type Span struct {
 	HasInput bool `json:"has_input"`
 
 	// HasOutput True when the span has a stored output payload
-	HasOutput               bool               `json:"has_output"`
-	Id                      openapi_types.UUID `json:"id"`
-	InputOriginalSizeBytes  *int64             `json:"input_original_size_bytes,omitempty"`
-	InputTruncated          *bool              `json:"input_truncated,omitempty"`
-	InputTruncationReason   *string            `json:"input_truncation_reason,omitempty"`
-	Kind                    SpanKind           `json:"kind"`
-	LatencyMs               *int               `json:"latency_ms,omitempty"`
-	Model                   *string            `json:"model,omitempty"`
-	Name                    string             `json:"name"`
-	OutputOriginalSizeBytes *int64             `json:"output_original_size_bytes,omitempty"`
-	OutputTruncated         *bool              `json:"output_truncated,omitempty"`
-	OutputTruncationReason  *string            `json:"output_truncation_reason,omitempty"`
+	HasOutput              bool               `json:"has_output"`
+	Id                     openapi_types.UUID `json:"id"`
+	InputOriginalSizeBytes *int64             `json:"input_original_size_bytes,omitempty"`
+	InputTruncated         *bool              `json:"input_truncated,omitempty"`
+	InputTruncationReason  *string            `json:"input_truncation_reason,omitempty"`
+
+	// Kind The span's ingest type in upper case; the default type is CUSTOM
+	Kind                    SpanKind `json:"kind"`
+	LatencyMs               *int     `json:"latency_ms,omitempty"`
+	Model                   *string  `json:"model,omitempty"`
+	Name                    string   `json:"name"`
+	OutputOriginalSizeBytes *int64   `json:"output_original_size_bytes,omitempty"`
+	OutputTruncated         *bool    `json:"output_truncated,omitempty"`
+	OutputTruncationReason  *string  `json:"output_truncation_reason,omitempty"`
 
 	// ParentSpanId External parent span identifier
 	ParentSpanId *string `json:"parent_span_id,omitempty"`
@@ -1270,7 +1289,7 @@ type Span struct {
 	TraceId   openapi_types.UUID `json:"trace_id"`
 }
 
-// SpanKind defines model for Span.Kind.
+// SpanKind The span's ingest type in upper case; the default type is CUSTOM
 type SpanKind string
 
 // SpanStatus defines model for Span.Status.
@@ -1386,24 +1405,38 @@ type TraceDetail struct {
 	ErrorCount *int               `json:"error_count,omitempty"`
 	Id         openapi_types.UUID `json:"id"`
 
-	// Input Trace input payload (any valid JSON)
-	Input    interface{}             `json:"input,omitempty"`
-	Metadata *map[string]interface{} `json:"metadata,omitempty"`
-	Name     string                  `json:"name"`
+	// Input Trace input payload (any valid JSON), truncated past 64 KB
+	Input interface{} `json:"input,omitempty"`
 
-	// Output Trace output payload (any valid JSON)
-	Output            interface{}         `json:"output,omitempty"`
-	Release           *string             `json:"release,omitempty"`
-	SessionExternalId *string             `json:"session_external_id,omitempty"`
-	SessionId         *openapi_types.UUID `json:"session_id,omitempty"`
-	StartedAt         time.Time           `json:"started_at"`
-	Status            TraceDetailStatus   `json:"status"`
-	Tags              *[]string           `json:"tags,omitempty"`
-	TotalCostUsd      *float32            `json:"total_cost_usd,omitempty"`
-	TotalTokensIn     *int                `json:"total_tokens_in,omitempty"`
-	TotalTokensOut    *int                `json:"total_tokens_out,omitempty"`
-	TraceId           *string             `json:"trace_id,omitempty"`
-	UserId            *string             `json:"user_id,omitempty"`
+	// InputOriginalSizeBytes The size of the input as sent, when it was truncated
+	InputOriginalSizeBytes *int64 `json:"input_original_size_bytes,omitempty"`
+
+	// InputTruncated True when the stored input was truncated
+	InputTruncated        *bool                   `json:"input_truncated,omitempty"`
+	InputTruncationReason *string                 `json:"input_truncation_reason,omitempty"`
+	Metadata              *map[string]interface{} `json:"metadata,omitempty"`
+	Name                  string                  `json:"name"`
+
+	// Output Trace output payload (any valid JSON), truncated past 64 KB
+	Output interface{} `json:"output,omitempty"`
+
+	// OutputOriginalSizeBytes The size of the output as sent, when it was truncated
+	OutputOriginalSizeBytes *int64 `json:"output_original_size_bytes,omitempty"`
+
+	// OutputTruncated True when the stored output was truncated
+	OutputTruncated        *bool               `json:"output_truncated,omitempty"`
+	OutputTruncationReason *string             `json:"output_truncation_reason,omitempty"`
+	Release                *string             `json:"release,omitempty"`
+	SessionExternalId      *string             `json:"session_external_id,omitempty"`
+	SessionId              *openapi_types.UUID `json:"session_id,omitempty"`
+	StartedAt              time.Time           `json:"started_at"`
+	Status                 TraceDetailStatus   `json:"status"`
+	Tags                   *[]string           `json:"tags,omitempty"`
+	TotalCostUsd           *float32            `json:"total_cost_usd,omitempty"`
+	TotalTokensIn          *int                `json:"total_tokens_in,omitempty"`
+	TotalTokensOut         *int                `json:"total_tokens_out,omitempty"`
+	TraceId                *string             `json:"trace_id,omitempty"`
+	UserId                 *string             `json:"user_id,omitempty"`
 }
 
 // TraceDetailStatus defines model for TraceDetail.Status.

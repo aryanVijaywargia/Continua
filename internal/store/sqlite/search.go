@@ -29,7 +29,9 @@ const traceColumns = `t.id, t.project_id, t.session_id, t.trace_id, t.name, t.na
 	t.engine_parent_run_id, t.engine_root_run_id, t.engine_child_key, t.engine_child_depth, t.engine_instance_key,
 	t.engine_definition_name, t.engine_definition_version, t.engine_run_status, t.engine_custom_status,
 	t.engine_wait_state, t.engine_pending_activity_tasks, t.engine_pending_inbox_items, t.engine_projection_state,
-	t.engine_latest_history_id, t.engine_last_projected_history_id, t.engine_projection_updated_at`
+	t.engine_latest_history_id, t.engine_last_projected_history_id, t.engine_projection_updated_at,
+	t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason, t.output_truncated,
+	t.output_original_size_bytes, t.output_truncation_reason`
 
 // traceSortTime is the time that the trace lists order by: the start, or the time the
 // server received the trace.
@@ -225,5 +227,7 @@ func traceFields(row *platformsqlite.Trace) []any {
 		&row.EngineDefinitionName, &row.EngineDefinitionVersion, &row.EngineRunStatus, &row.EngineCustomStatus,
 		&row.EngineWaitState, &row.EnginePendingActivityTasks, &row.EnginePendingInboxItems, &row.EngineProjectionState,
 		&row.EngineLatestHistoryID, &row.EngineLastProjectedHistoryID, &row.EngineProjectionUpdatedAt,
+		&row.InputTruncated, &row.InputOriginalSizeBytes, &row.InputTruncationReason, &row.OutputTruncated,
+		&row.OutputOriginalSizeBytes, &row.OutputTruncationReason,
 	}
 }

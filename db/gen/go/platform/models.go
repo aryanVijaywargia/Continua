@@ -158,4 +158,10 @@ type Trace struct {
 	EngineChildKey               *string            `json:"engine_child_key"`
 	EngineChildDepth             *int32             `json:"engine_child_depth"`
 	NameSource                   int16              `json:"name_source"`
+	InputTruncated               *bool              `json:"input_truncated"`
+	InputOriginalSizeBytes       *int64             `json:"input_original_size_bytes"`
+	InputTruncationReason        *string            `json:"input_truncation_reason"`
+	OutputTruncated              *bool              `json:"output_truncated"`
+	OutputOriginalSizeBytes      *int64             `json:"output_original_size_bytes"`
+	OutputTruncationReason       *string            `json:"output_truncation_reason"`
 }
