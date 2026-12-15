@@ -10,6 +10,7 @@ import { hasRecordedUsage } from '../../components/trace/traceSteps';
 import { DateTime } from '../../components/ui/DateTime';
 import { PageHeader, PageHeaderStats } from '../../components/ui/PageHeader';
 import { StatusPill } from '../../components/ui/StatusPill';
+import { TraceName } from '../../components/ui/TraceName';
 import {
   formatCost,
   formatDerivedDuration,
@@ -172,7 +173,7 @@ export function TraceDetailHeader({
         </>
       }
       status={<StatusPill boxed status={status} />}
-      title={trace.name}
+      title={<TraceName name={trace.name} />}
       description={
         <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px]">
           <DateTime value={trace.started_at} />

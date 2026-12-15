@@ -24,6 +24,7 @@ import {
   formatCost,
   formatDerivedDuration,
   formatTokens,
+  traceLabel,
 } from '../utils/format';
 import {
   buildCompareSearchParams,
@@ -122,7 +123,9 @@ function resolveHeaderCompareTarget({
     kind: 'link',
     baselineId: baseline.id,
     candidateId: candidate.id,
-    title: `Compare the two most recent finished traces: ${baseline.name} → ${candidate.name}`,
+    title:
+      'Compare the two most recent finished traces: ' +
+      `${traceLabel(baseline.name)} → ${traceLabel(candidate.name)}`,
   };
 }
 
