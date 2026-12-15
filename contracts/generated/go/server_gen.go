@@ -19,6 +19,13 @@ const (
 	BearerAuthScopes = "bearerAuth.Scopes"
 )
 
+// Defines values for AIKeySource.
+const (
+	Env      AIKeySource = "env"
+	File     AIKeySource = "file"
+	Keychain AIKeySource = "keychain"
+)
+
 // Defines values for CompareDiffStatus.
 const (
 	BaselineOnly  CompareDiffStatus = "baseline_only"
@@ -42,11 +49,16 @@ const (
 
 // Defines values for CompareSpanSummaryKind.
 const (
-	CompareSpanSummaryKindAGENT  CompareSpanSummaryKind = "AGENT"
-	CompareSpanSummaryKindCHAIN  CompareSpanSummaryKind = "CHAIN"
-	CompareSpanSummaryKindCUSTOM CompareSpanSummaryKind = "CUSTOM"
-	CompareSpanSummaryKindLLM    CompareSpanSummaryKind = "LLM"
-	CompareSpanSummaryKindTOOL   CompareSpanSummaryKind = "TOOL"
+	CompareSpanSummaryKindAGENT      CompareSpanSummaryKind = "AGENT"
+	CompareSpanSummaryKindCHAIN      CompareSpanSummaryKind = "CHAIN"
+	CompareSpanSummaryKindCUSTOM     CompareSpanSummaryKind = "CUSTOM"
+	CompareSpanSummaryKindEMBEDDING  CompareSpanSummaryKind = "EMBEDDING"
+	CompareSpanSummaryKindEVALUATOR  CompareSpanSummaryKind = "EVALUATOR"
+	CompareSpanSummaryKindGENERATION CompareSpanSummaryKind = "GENERATION"
+	CompareSpanSummaryKindGUARDRAIL  CompareSpanSummaryKind = "GUARDRAIL"
+	CompareSpanSummaryKindLLM        CompareSpanSummaryKind = "LLM"
+	CompareSpanSummaryKindRETRIEVAL  CompareSpanSummaryKind = "RETRIEVAL"
+	CompareSpanSummaryKindTOOL       CompareSpanSummaryKind = "TOOL"
 )
 
 // Defines values for CompareSpanSummaryStatus.
@@ -201,11 +213,16 @@ const (
 
 // Defines values for SpanKind.
 const (
-	SpanKindAGENT  SpanKind = "AGENT"
-	SpanKindCHAIN  SpanKind = "CHAIN"
-	SpanKindCUSTOM SpanKind = "CUSTOM"
-	SpanKindLLM    SpanKind = "LLM"
-	SpanKindTOOL   SpanKind = "TOOL"
+	SpanKindAGENT      SpanKind = "AGENT"
+	SpanKindCHAIN      SpanKind = "CHAIN"
+	SpanKindCUSTOM     SpanKind = "CUSTOM"
+	SpanKindEMBEDDING  SpanKind = "EMBEDDING"
+	SpanKindEVALUATOR  SpanKind = "EVALUATOR"
+	SpanKindGENERATION SpanKind = "GENERATION"
+	SpanKindGUARDRAIL  SpanKind = "GUARDRAIL"
+	SpanKindLLM        SpanKind = "LLM"
+	SpanKindRETRIEVAL  SpanKind = "RETRIEVAL"
+	SpanKindTOOL       SpanKind = "TOOL"
 )
 
 // Defines values for SpanStatus.
@@ -313,6 +330,87 @@ const (
 	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
 )
 
+// AICapabilities defines model for AICapabilities.
+type AICapabilities struct {
+	// Cache Whether the provider caches the start of a request.
+	Cache bool `json:"cache"`
+
+	// ContextWindow The tokens that a request can hold.
+	ContextWindow int `json:"context_window"`
+
+	// ParallelTools Whether the model calls more than one tool in one turn.
+	ParallelTools bool `json:"parallel_tools"`
+
+	// TestedAt When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.
+	TestedAt *time.Time `json:"tested_at,omitempty"`
+
+	// Tools Whether the model calls tools.
+	Tools bool `json:"tools"`
+}
+
+// AIKey defines model for AIKey.
+type AIKey struct {
+	// Last4 The last 4 characters of the key. A key of 8 characters or fewer shows none.
+	Last4 *string `json:"last4,omitempty"`
+	Set   bool    `json:"set"`
+
+	// Source Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+	Source *AIKeySource `json:"source,omitempty"`
+}
+
+// AIKeySource Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+type AIKeySource string
+
+// AIProviderInfo defines model for AIProviderInfo.
+type AIProviderInfo struct {
+	// BaseUrl The endpoint that the provider uses when none is configured.
+	BaseUrl  string `json:"base_url"`
+	Name     string `json:"name"`
+	NeedsKey bool   `json:"needs_key"`
+}
+
+// AISettings defines model for AISettings.
+type AISettings struct {
+	ApiKey AIKey `json:"api_key"`
+
+	// BaseUrl The provider's endpoint, which is the configured one or the provider's default.
+	BaseUrl      string          `json:"base_url"`
+	Capabilities *AICapabilities `json:"capabilities,omitempty"`
+
+	// ConsentRequired Whether the user must agree before data goes to `remote_host`.
+	ConsentRequired bool `json:"consent_required"`
+
+	// FastModel The model for small, quick steps. When it is empty, `model` serves them.
+	FastModel string `json:"fast_model"`
+
+	// FromEnv The settings that the environment sets, which a change cannot touch: `provider`, `base_url`, `model`, `fast_model` and `api_key`.
+	FromEnv []string `json:"from_env"`
+	Model   string   `json:"model"`
+
+	// Provider The model provider, one of the `providers`; empty when none is configured.
+	Provider string `json:"provider"`
+
+	// Providers The providers that the server supports.
+	Providers []AIProviderInfo `json:"providers"`
+
+	// Redact Whether the selected project replaces secrets and personal data with placeholders before they go to a model. It is on unless the project turns it off.
+	Redact bool `json:"redact"`
+
+	// RemoteHost The host of the provider when it is not this machine; empty for a local model.
+	RemoteHost string `json:"remote_host"`
+}
+
+// AISettingsUpdate defines model for AISettingsUpdate.
+type AISettingsUpdate struct {
+	ApiKey      *string `json:"api_key,omitempty"`
+	BaseUrl     *string `json:"base_url,omitempty"`
+	ConsentHost *string `json:"consent_host,omitempty"`
+	FastModel   *string `json:"fast_model,omitempty"`
+	Model       *string `json:"model,omitempty"`
+	Provider    *string `json:"provider,omitempty"`
+	Redact      *bool   `json:"redact,omitempty"`
+}
+
 // CompareDiffStatus defines model for CompareDiffStatus.
 type CompareDiffStatus string
 
@@ -342,10 +440,12 @@ type CompareSessionHeader struct {
 
 // CompareSpanSummary defines model for CompareSpanSummary.
 type CompareSpanSummary struct {
-	CostUsd      *float32                 `json:"cost_usd,omitempty"`
-	EndedAt      *time.Time               `json:"ended_at,omitempty"`
-	ErrorMessage *string                  `json:"error_message,omitempty"`
-	Id           openapi_types.UUID       `json:"id"`
+	CostUsd      *float32           `json:"cost_usd,omitempty"`
+	EndedAt      *time.Time         `json:"ended_at,omitempty"`
+	ErrorMessage *string            `json:"error_message,omitempty"`
+	Id           openapi_types.UUID `json:"id"`
+
+	// Kind The span's ingest type in upper case; the default type is CUSTOM
 	Kind         CompareSpanSummaryKind   `json:"kind"`
 	LatencyMs    *int                     `json:"latency_ms,omitempty"`
 	Model        *string                  `json:"model,omitempty"`
@@ -358,7 +458,7 @@ type CompareSpanSummary struct {
 	TokensOut    *int                     `json:"tokens_out,omitempty"`
 }
 
-// CompareSpanSummaryKind defines model for CompareSpanSummary.Kind.
+// CompareSpanSummaryKind The span's ingest type in upper case; the default type is CUSTOM
 type CompareSpanSummaryKind string
 
 // CompareSpanSummaryStatus defines model for CompareSpanSummary.Status.
@@ -923,9 +1023,11 @@ type IngestSessionContext struct {
 
 // IngestSpanInput defines model for IngestSpanInput.
 type IngestSpanInput struct {
-	CompletionTokens *int64     `json:"completion_tokens,omitempty"`
-	Depth            *int32     `json:"depth,omitempty"`
-	EndTime          *time.Time `json:"end_time,omitempty"`
+	CompletionTokens *int64 `json:"completion_tokens,omitempty"`
+	Depth            *int32 `json:"depth,omitempty"`
+
+	// EndTime Must not be before start_time.
+	EndTime *time.Time `json:"end_time,omitempty"`
 
 	// Input Span input data (any JSON-serializable value)
 	Input    interface{}             `json:"input,omitempty"`
@@ -970,15 +1072,18 @@ type IngestSpanInputType string
 
 // IngestTraceInput defines model for IngestTraceInput.
 type IngestTraceInput struct {
+	// EndTime Must not be before start_time when the record sets both.
 	EndTime     *time.Time `json:"end_time,omitempty"`
 	Environment *string    `json:"environment,omitempty"`
 
-	// Input Trace input data (any JSON-serializable value)
-	Input    interface{}             `json:"input,omitempty"`
+	// Input Trace input data (any JSON-serializable value), truncated past 64 KB
+	Input interface{} `json:"input,omitempty"`
+
+	// Metadata Truncated past 64 KB, as a span's metadata is
 	Metadata *map[string]interface{} `json:"metadata,omitempty"`
 	Name     *string                 `json:"name,omitempty"`
 
-	// Output Trace output data (any JSON-serializable value)
+	// Output Trace output data (any JSON-serializable value), truncated past 64 KB
 	Output  interface{} `json:"output,omitempty"`
 	Release *string     `json:"release,omitempty"`
 
@@ -1156,18 +1261,20 @@ type Span struct {
 	HasInput bool `json:"has_input"`
 
 	// HasOutput True when the span has a stored output payload
-	HasOutput               bool               `json:"has_output"`
-	Id                      openapi_types.UUID `json:"id"`
-	InputOriginalSizeBytes  *int64             `json:"input_original_size_bytes,omitempty"`
-	InputTruncated          *bool              `json:"input_truncated,omitempty"`
-	InputTruncationReason   *string            `json:"input_truncation_reason,omitempty"`
-	Kind                    SpanKind           `json:"kind"`
-	LatencyMs               *int               `json:"latency_ms,omitempty"`
-	Model                   *string            `json:"model,omitempty"`
-	Name                    string             `json:"name"`
-	OutputOriginalSizeBytes *int64             `json:"output_original_size_bytes,omitempty"`
-	OutputTruncated         *bool              `json:"output_truncated,omitempty"`
-	OutputTruncationReason  *string            `json:"output_truncation_reason,omitempty"`
+	HasOutput              bool               `json:"has_output"`
+	Id                     openapi_types.UUID `json:"id"`
+	InputOriginalSizeBytes *int64             `json:"input_original_size_bytes,omitempty"`
+	InputTruncated         *bool              `json:"input_truncated,omitempty"`
+	InputTruncationReason  *string            `json:"input_truncation_reason,omitempty"`
+
+	// Kind The span's ingest type in upper case; the default type is CUSTOM
+	Kind                    SpanKind `json:"kind"`
+	LatencyMs               *int     `json:"latency_ms,omitempty"`
+	Model                   *string  `json:"model,omitempty"`
+	Name                    string   `json:"name"`
+	OutputOriginalSizeBytes *int64   `json:"output_original_size_bytes,omitempty"`
+	OutputTruncated         *bool    `json:"output_truncated,omitempty"`
+	OutputTruncationReason  *string  `json:"output_truncation_reason,omitempty"`
 
 	// ParentSpanId External parent span identifier
 	ParentSpanId *string `json:"parent_span_id,omitempty"`
@@ -1182,7 +1289,7 @@ type Span struct {
 	TraceId   openapi_types.UUID `json:"trace_id"`
 }
 
-// SpanKind defines model for Span.Kind.
+// SpanKind The span's ingest type in upper case; the default type is CUSTOM
 type SpanKind string
 
 // SpanStatus defines model for Span.Status.
@@ -1298,24 +1405,38 @@ type TraceDetail struct {
 	ErrorCount *int               `json:"error_count,omitempty"`
 	Id         openapi_types.UUID `json:"id"`
 
-	// Input Trace input payload (any valid JSON)
-	Input    interface{}             `json:"input,omitempty"`
-	Metadata *map[string]interface{} `json:"metadata,omitempty"`
-	Name     string                  `json:"name"`
+	// Input Trace input payload (any valid JSON), truncated past 64 KB
+	Input interface{} `json:"input,omitempty"`
 
-	// Output Trace output payload (any valid JSON)
-	Output            interface{}         `json:"output,omitempty"`
-	Release           *string             `json:"release,omitempty"`
-	SessionExternalId *string             `json:"session_external_id,omitempty"`
-	SessionId         *openapi_types.UUID `json:"session_id,omitempty"`
-	StartedAt         time.Time           `json:"started_at"`
-	Status            TraceDetailStatus   `json:"status"`
-	Tags              *[]string           `json:"tags,omitempty"`
-	TotalCostUsd      *float32            `json:"total_cost_usd,omitempty"`
-	TotalTokensIn     *int                `json:"total_tokens_in,omitempty"`
-	TotalTokensOut    *int                `json:"total_tokens_out,omitempty"`
-	TraceId           *string             `json:"trace_id,omitempty"`
-	UserId            *string             `json:"user_id,omitempty"`
+	// InputOriginalSizeBytes The size of the input as sent, when it was truncated
+	InputOriginalSizeBytes *int64 `json:"input_original_size_bytes,omitempty"`
+
+	// InputTruncated True when the stored input was truncated
+	InputTruncated        *bool                   `json:"input_truncated,omitempty"`
+	InputTruncationReason *string                 `json:"input_truncation_reason,omitempty"`
+	Metadata              *map[string]interface{} `json:"metadata,omitempty"`
+	Name                  string                  `json:"name"`
+
+	// Output Trace output payload (any valid JSON), truncated past 64 KB
+	Output interface{} `json:"output,omitempty"`
+
+	// OutputOriginalSizeBytes The size of the output as sent, when it was truncated
+	OutputOriginalSizeBytes *int64 `json:"output_original_size_bytes,omitempty"`
+
+	// OutputTruncated True when the stored output was truncated
+	OutputTruncated        *bool               `json:"output_truncated,omitempty"`
+	OutputTruncationReason *string             `json:"output_truncation_reason,omitempty"`
+	Release                *string             `json:"release,omitempty"`
+	SessionExternalId      *string             `json:"session_external_id,omitempty"`
+	SessionId              *openapi_types.UUID `json:"session_id,omitempty"`
+	StartedAt              time.Time           `json:"started_at"`
+	Status                 TraceDetailStatus   `json:"status"`
+	Tags                   *[]string           `json:"tags,omitempty"`
+	TotalCostUsd           *float32            `json:"total_cost_usd,omitempty"`
+	TotalTokensIn          *int                `json:"total_tokens_in,omitempty"`
+	TotalTokensOut         *int                `json:"total_tokens_out,omitempty"`
+	TraceId                *string             `json:"trace_id,omitempty"`
+	UserId                 *string             `json:"user_id,omitempty"`
 }
 
 // TraceDetailStatus defines model for TraceDetail.Status.
@@ -1337,6 +1458,18 @@ type SelectedProjectId = openapi_types.UUID
 
 // EngineUnavailable defines model for EngineUnavailable.
 type EngineUnavailable = Error
+
+// GetAISettingsParams defines parameters for GetAISettings.
+type GetAISettingsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// UpdateAISettingsParams defines parameters for UpdateAISettings.
+type UpdateAISettingsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
 
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
@@ -1503,6 +1636,9 @@ type GetEngineRunHistoryParams struct {
 
 // OTLPTracesJSONBody defines parameters for OTLPTraces.
 type OTLPTracesJSONBody = openapi_types.File
+
+// UpdateAISettingsJSONRequestBody defines body for UpdateAISettings for application/json ContentType.
+type UpdateAISettingsJSONRequestBody = AISettingsUpdate
 
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
@@ -1700,6 +1836,15 @@ func (a EngineWaitState) MarshalJSON() ([]byte, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// Read the AI settings
+	// (GET /api/ai/settings)
+	GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams)
+	// Change the AI settings
+	// (PUT /api/ai/settings)
+	UpdateAISettings(w http.ResponseWriter, r *http.Request, params UpdateAISettingsParams)
+	// Test the connection to the configured model
+	// (POST /api/ai/settings/test)
+	TestAISettings(w http.ResponseWriter, r *http.Request)
 	// List all projects in the deployment
 	// (GET /api/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
@@ -1810,6 +1955,24 @@ type ServerInterface interface {
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
 
 type Unimplemented struct{}
+
+// Read the AI settings
+// (GET /api/ai/settings)
+func (_ Unimplemented) GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Change the AI settings
+// (PUT /api/ai/settings)
+func (_ Unimplemented) UpdateAISettings(w http.ResponseWriter, r *http.Request, params UpdateAISettingsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Test the connection to the configured model
+// (POST /api/ai/settings/test)
+func (_ Unimplemented) TestAISettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
 
 // List all projects in the deployment
 // (GET /api/projects)
@@ -2029,6 +2192,92 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetAISettings operation middleware
+func (siw *ServerInterfaceWrapper) GetAISettings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAISettingsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAISettings(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAISettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAISettings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateAISettingsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAISettings(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestAISettings operation middleware
+func (siw *ServerInterfaceWrapper) TestAISettings(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestAISettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListProjects operation middleware
 func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.Request) {
@@ -3516,6 +3765,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/settings", wrapper.GetAISettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/ai/settings", wrapper.UpdateAISettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/settings/test", wrapper.TestAISettings)
+	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/projects", wrapper.ListProjects)
 	})

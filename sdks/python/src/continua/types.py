@@ -11,6 +11,61 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 
+class Source(Enum):
+    """
+    Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+    """
+
+    env = "env"
+    keychain = "keychain"
+    file = "file"
+
+
+class AIKey(BaseModel):
+    set: bool
+    source: Source | None = Field(
+        None,
+        description="Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.",
+    )
+    last4: str | None = Field(
+        None,
+        description="The last 4 characters of the key. A key of 8 characters or fewer shows none.",
+    )
+
+
+class AICapabilities(BaseModel):
+    tools: bool = Field(..., description="Whether the model calls tools.")
+    parallel_tools: bool = Field(
+        ..., description="Whether the model calls more than one tool in one turn."
+    )
+    context_window: int = Field(..., description="The tokens that a request can hold.")
+    cache: bool = Field(
+        ..., description="Whether the provider caches the start of a request."
+    )
+    tested_at: AwareDatetime | None = Field(
+        None,
+        description="When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.",
+    )
+
+
+class AIProviderInfo(BaseModel):
+    name: str
+    base_url: str = Field(
+        ..., description="The endpoint that the provider uses when none is configured."
+    )
+    needs_key: bool
+
+
+class AISettingsUpdate(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    fast_model: str | None = None
+    api_key: str | None = None
+    redact: bool | None = None
+    consent_host: str | None = None
+
+
 class Error(BaseModel):
     code: str
     message: str
@@ -415,10 +470,19 @@ class EngineControlResponse(BaseModel):
 
 
 class Kind(Enum):
+    """
+    The span's ingest type in upper case; the default type is CUSTOM
+    """
+
     LLM = "LLM"
     TOOL = "TOOL"
     CHAIN = "CHAIN"
     AGENT = "AGENT"
+    RETRIEVAL = "RETRIEVAL"
+    EMBEDDING = "EMBEDDING"
+    GENERATION = "GENERATION"
+    EVALUATOR = "EVALUATOR"
+    GUARDRAIL = "GUARDRAIL"
     CUSTOM = "CUSTOM"
 
 
@@ -446,7 +510,10 @@ class Span(BaseModel):
         None, description="External parent span identifier"
     )
     name: str
-    kind: Kind
+    kind: Kind = Field(
+        ...,
+        description="The span's ingest type in upper case; the default type is CUSTOM",
+    )
     status: Status2
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -622,7 +689,10 @@ class CompareSpanSummary(BaseModel):
     span_id: str
     parent_span_id: str | None = None
     name: str
-    kind: Kind
+    kind: Kind = Field(
+        ...,
+        description="The span's ingest type in upper case; the default type is CUSTOM",
+    )
     status: Status5
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -693,7 +763,9 @@ class IngestSpanInput(BaseModel):
     status_message: str | None = None
     level: Level | None = Level.default
     start_time: AwareDatetime
-    end_time: AwareDatetime | None = None
+    end_time: AwareDatetime | None = Field(
+        None, description="Must not be before start_time."
+    )
     input: Any | None = Field(
         None, description="Span input data (any JSON-serializable value)"
     )
@@ -711,7 +783,7 @@ class IngestSpanInput(BaseModel):
         ge=0,
         le=1000000000000,
     )
-    total_cost: float | None = None
+    total_cost: float | None = Field(None, ge=0.0, le=999999.999999)
     metadata: dict[str, Any] | None = None
     sequence: int | None = None
     depth: int | None = None
@@ -865,6 +937,43 @@ class IngestResponse(BaseModel):
     errors: list[str] | None = None
 
 
+class AISettings(BaseModel):
+    provider: str = Field(
+        ...,
+        description="The model provider, one of the `providers`; empty when none is configured.",
+    )
+    base_url: str = Field(
+        ...,
+        description="The provider's endpoint, which is the configured one or the provider's default.",
+    )
+    model: str
+    fast_model: str = Field(
+        ...,
+        description="The model for small, quick steps. When it is empty, `model` serves them.",
+    )
+    from_env: list[str] = Field(
+        ...,
+        description="The settings that the environment sets, which a change cannot touch: `provider`, `base_url`, `model`, `fast_model` and `api_key`.",
+    )
+    api_key: AIKey
+    redact: bool = Field(
+        ...,
+        description="Whether the selected project replaces secrets and personal data with placeholders before they go to a model. It is on unless the project turns it off.",
+    )
+    remote_host: str = Field(
+        ...,
+        description="The host of the provider when it is not this machine; empty for a local model.",
+    )
+    consent_required: bool = Field(
+        ...,
+        description="Whether the user must agree before data goes to `remote_host`.",
+    )
+    capabilities: AICapabilities | None = None
+    providers: list[AIProviderInfo] = Field(
+        ..., description="The providers that the server supports."
+    )
+
+
 class EngineTraceInfo(BaseModel):
     run_id: UUID
     definition_name: str
@@ -924,10 +1033,26 @@ class TraceDetail(Trace):
     tags: list[str] | None = None
     environment: str | None = None
     release: str | None = None
-    input: Any | None = Field(None, description="Trace input payload (any valid JSON)")
-    output: Any | None = Field(
-        None, description="Trace output payload (any valid JSON)"
+    input: Any | None = Field(
+        None, description="Trace input payload (any valid JSON), truncated past 64 KB"
     )
+    input_truncated: bool | None = Field(
+        None, description="True when the stored input was truncated"
+    )
+    input_original_size_bytes: int | None = Field(
+        None, description="The size of the input as sent, when it was truncated"
+    )
+    input_truncation_reason: str | None = None
+    output: Any | None = Field(
+        None, description="Trace output payload (any valid JSON), truncated past 64 KB"
+    )
+    output_truncated: bool | None = Field(
+        None, description="True when the stored output was truncated"
+    )
+    output_original_size_bytes: int | None = Field(
+        None, description="The size of the output as sent, when it was truncated"
+    )
+    output_truncation_reason: str | None = None
     engine: EngineRunSummary | None = None
 
 
@@ -1022,16 +1147,22 @@ class IngestTraceInput(BaseModel):
     tags: list[str] | None = None
     environment: str | None = None
     release: str | None = None
-    metadata: dict[str, Any] | None = None
+    metadata: dict[str, Any] | None = Field(
+        None, description="Truncated past 64 KB, as a span's metadata is"
+    )
     input: Any | None = Field(
-        None, description="Trace input data (any JSON-serializable value)"
+        None,
+        description="Trace input data (any JSON-serializable value), truncated past 64 KB",
     )
     output: Any | None = Field(
-        None, description="Trace output data (any JSON-serializable value)"
+        None,
+        description="Trace output data (any JSON-serializable value), truncated past 64 KB",
     )
     status: Status6 | None = Status6.running
     start_time: AwareDatetime | None = None
-    end_time: AwareDatetime | None = None
+    end_time: AwareDatetime | None = Field(
+        None, description="Must not be before start_time when the record sets both."
+    )
 
 
 class SessionNarrativeResponse(BaseModel):

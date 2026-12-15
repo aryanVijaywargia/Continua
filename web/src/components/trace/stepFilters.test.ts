@@ -69,6 +69,9 @@ describe('step filter helpers', () => {
     const params = new URLSearchParams('span=s1&errors=1&kinds=LLM,BOGUS,TOOL');
     const filters = parseStepFilters(params);
     expect(filters).toEqual({ errorsOnly: true, slowOnly: false, kinds: new Set(['LLM', 'TOOL']) });
+    expect(parseStepFilters(new URLSearchParams('kinds=RETRIEVAL,GUARDRAIL')).kinds).toEqual(
+      new Set(['RETRIEVAL', 'GUARDRAIL'])
+    );
 
     const next = serializeStepFilters(params, { ...filters, errorsOnly: false, slowOnly: true });
     expect(next.toString()).toBe('span=s1&kinds=LLM%2CTOOL&slow=1');

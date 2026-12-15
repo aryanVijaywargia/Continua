@@ -74,7 +74,9 @@ s.set_tokens(prompt=120, completion=48)
 
 ### `set_cost(cost)`
 
-Record the span's cost in USD.
+Record the span's cost in USD. The cost must be between 0 and 999,999.999999; a value
+outside that range raises `ValueError`, because the server rejects the whole batch.
+`set_llm_response` applies the same range to its `cost`.
 
 ```python
 s.set_cost(0.0042)

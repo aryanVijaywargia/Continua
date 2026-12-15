@@ -24,6 +24,11 @@ interface ExecutionWaterfallProps {
   onToggleExpand?: (spanId: string) => void;
   traceEndedAt?: string;
   traceStartedAt?: string;
+  /**
+   * True when the trace is running (see `getTraceTiming`). Only then does the
+   * time axis run to the time the running steps are measured to.
+   */
+  traceRunning?: boolean;
 }
 
 export const WATERFALL_ROW_HEIGHT = 30;
@@ -32,6 +37,7 @@ const GRID_COLUMNS =
   'grid-cols-[minmax(200px,290px)_minmax(160px,1fr)_66px_62px_58px]';
 const EMPTY_EXPANDED = new Set<string>();
 const DERIVED_TITLE = 'Computed from recorded start and end timestamps.';
+const RUNNING_DERIVED_TITLE = `${DERIVED_TITLE} Running steps and the time axis end at the last update.`;
 const GRIDLINES: CSSProperties = {
   background: 'linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / 25% 100%',
 };
@@ -62,10 +68,14 @@ export function ExecutionWaterfall({
   onToggleExpand,
   traceEndedAt,
   traceStartedAt,
+  traceRunning = false,
 }: ExecutionWaterfallProps) {
+  // A step left open in a finished trace does not stretch the axis to now.
+  const runningUntilMs = traceRunning ? durations.runningUntilMs : null;
   const range = useMemo(
-    () => deriveWaterfallWindow({ traceStartedAt, traceEndedAt, spans, events }),
-    [events, spans, traceEndedAt, traceStartedAt]
+    () =>
+      deriveWaterfallWindow({ traceStartedAt, traceEndedAt, spans, events, runningUntilMs }),
+    [events, runningUntilMs, spans, traceEndedAt, traceStartedAt]
   );
   const ticks = useMemo(() => (range ? buildWaterfallTicks(range) : []), [range]);
   const perRowDerived = durations.anyDerived && !durations.allDerived;
@@ -110,17 +120,22 @@ export function ExecutionWaterfall({
     <section aria-label="Execution steps" className="flex h-full min-h-0 flex-col overflow-x-auto">
       <div className="flex min-h-0 min-w-[640px] flex-1 flex-col">
         <div
-          className={`grid h-7 shrink-0 items-center ${GRID_COLUMNS} border-b border-line pl-5 pr-3 font-mono text-[11px] text-fg-3`}
+          className={`grid h-9 shrink-0 items-end ${GRID_COLUMNS} border-b border-line py-1 pl-5 pr-3 font-mono text-[11px] leading-none text-fg-3`}
         >
           <span>Step</span>
-          <span aria-hidden="true" className="mx-3 flex justify-between">
+          <span aria-hidden="true" data-testid="time-axis" className="mx-3 flex justify-between">
             {ticks.map((tick) => (
               <span key={tick.leftPercent}>{tick.label}</span>
             ))}
           </span>
-          <span className="flex items-center justify-end gap-1">
-            {durations.allDerived ? <DerivedTag /> : null}
-            Duration
+          {/* The badge sits above the label: side by side they overflow the
+              narrow column onto the last time label (#633). The header keeps
+              its height with or without the badge, so the list does not move. */}
+          <span className="flex flex-col items-end">
+            {durations.allDerived ? (
+              <DerivedTag title={runningUntilMs === null ? DERIVED_TITLE : RUNNING_DERIVED_TITLE} />
+            ) : null}
+            <span>Duration</span>
           </span>
           <span className="text-right">Tokens</span>
           <span className="text-right">Cost</span>

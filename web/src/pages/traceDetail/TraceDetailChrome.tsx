@@ -17,14 +17,6 @@ export function TraceDetailEmptyState({ children }: { children: ReactNode }) {
   );
 }
 
-export function TraceDetailErrorState({ children }: { children: ReactNode }) {
-  return (
-    <div className="app-page">
-      <div className="app-alert-error">{children}</div>
-    </div>
-  );
-}
-
 export function TraceDetailTabs({
   activeSection,
   eventCount,

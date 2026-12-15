@@ -88,7 +88,7 @@ func runDemo(ctx context.Context, out io.Writer) (err error) {
 	} else {
 		fmt.Fprintf(out, "Loaded %d sample traces into project %q.\n", added, demoProjectName)
 	}
-	fmt.Fprintf(out, "With the server running (`continua`), open %s/traces?project_id=%s\n",
+	fmt.Fprintf(out, "With the server running (`continua`) at its default URL, open %s/traces?project_id=%s\n",
 		serverURL(cfg.Server.Host, cfg.Server.Port), project.ID)
 	return nil
 }

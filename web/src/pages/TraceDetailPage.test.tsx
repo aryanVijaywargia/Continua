@@ -414,6 +414,97 @@ describe('TraceDetailPage', () => {
     expect(within(messages).getByText('I was charged twice.')).toBeInTheDocument();
   });
 
+  describe('long trace request and result', () => {
+    const longDetail: TraceDetail = {
+      ...TRACE_DETAIL,
+      status: 'COMPLETED',
+      input: {
+        blob: 'The customer asked for a refund on order 1042 after the second charge.\n'
+          .repeat(1_000)
+          .slice(0, 65_536),
+      },
+      output: { rows: Array.from({ length: 2_000 }, (_, index) => ({ id: index, name: `row ${index}` })) },
+    };
+
+    // jsdom has no layout: text over 1,000 characters is taller than the clamp.
+    beforeEach(() => {
+      vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+        return (this.textContent?.length ?? 0) > 1_000 ? 5_000 : 100;
+      });
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(160);
+    });
+
+    function clampedRegion(button: HTMLElement): HTMLElement {
+      return document.getElementById(button.getAttribute('aria-controls') ?? '') as HTMLElement;
+    }
+
+    it('clamps a long request and result and shows all of a value on request', async () => {
+      const user = userEvent.setup();
+      fetchMock.mockImplementation(buildFetchHandler({ detail: () => jsonResponse(longDetail) }));
+
+      renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+      const inspector = await screen.findByRole('complementary', { name: 'Inspector' });
+      const showRequest = await within(inspector).findByRole('button', {
+        name: 'Show all of the trace request',
+      });
+      const showResult = within(inspector).getByRole('button', { name: 'Show all of the result' });
+      expect(showRequest).toHaveAttribute('aria-expanded', 'false');
+      expect(showResult).toHaveAttribute('aria-expanded', 'false');
+      expect(clampedRegion(showRequest)).toHaveClass('max-h-40', 'overflow-hidden');
+      const requestEdge = within(clampedRegion(showRequest)).getByTestId('clamp-edge');
+      expect(requestEdge).toHaveAttribute('aria-hidden', 'true');
+      expect(requestEdge).toHaveClass('pointer-events-none');
+      expect(clampedRegion(showRequest)).toHaveTextContent('blob');
+      expect(clampedRegion(showResult)).toHaveTextContent('rows[0].name');
+      expect(within(inspector).getByText('Trace ID')).toBeInTheDocument();
+
+      await user.click(showRequest);
+      expect(showRequest).toHaveAttribute('aria-expanded', 'true');
+      expect(showRequest).toHaveAccessibleName('Show less of the trace request');
+      expect(clampedRegion(showRequest)).not.toHaveClass('max-h-40');
+      expect(within(clampedRegion(showRequest)).queryByTestId('clamp-edge')).not.toBeInTheDocument();
+      expect(clampedRegion(showResult)).toHaveClass('max-h-40');
+
+      showRequest.focus();
+      await user.keyboard('{Enter}');
+      expect(showRequest).toHaveAttribute('aria-expanded', 'false');
+      expect(showRequest).toHaveAccessibleName('Show all of the trace request');
+      expect(clampedRegion(showRequest)).toHaveClass('max-h-40');
+      expect(within(clampedRegion(showRequest)).getByTestId('clamp-edge')).toBeInTheDocument();
+    });
+
+    it('shows a short request and result with no clamp control', async () => {
+      fetchMock.mockImplementation(buildFetchHandler());
+
+      renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+      const inspector = await screen.findByRole('complementary', { name: 'Inspector' });
+      expect(await within(inspector).findByText('hello')).toBeInTheDocument();
+      expect(within(inspector).getByText('world')).toBeInTheDocument();
+      expect(within(inspector).queryByRole('button', { name: /^Show (all|less)/ })).not.toBeInTheDocument();
+      expect(within(inspector).queryByTestId('clamp-edge')).not.toBeInTheDocument();
+    });
+
+    it('clamps a long input of a selected step', async () => {
+      const span = createSpan({ span_id: 'big', name: 'big step', has_input: true, has_output: true });
+      fetchMock.mockImplementation(
+        buildFetchHandler({
+          spans: () => jsonResponse({ spans: [span] }),
+          spanPayload: () =>
+            jsonResponse({ input: longDetail.input, output: { answer: 'short' } }),
+        })
+      );
+
+      renderTraceRoutes([`/traces/${TRACE_ONE.id}?span=big`]);
+
+      const showInput = await screen.findByRole('button', { name: 'Show all of the input' });
+      expect(showInput).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByText('short')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Show all of the output' })).not.toBeInTheDocument();
+    });
+  });
+
   it('shows truncation metadata inside the active span inspector', async () => {
     const truncatedSpan = createSpan({
       span_id: 'truncated',
@@ -440,6 +531,27 @@ describe('TraceDetailPage', () => {
     expect(await screen.findByRole('heading', { name: 'Truncated payload span' })).toBeInTheDocument();
     expect(await screen.findByText('Input payload was truncated before storage.')).toBeInTheDocument();
     expect(screen.getByText('Output payload was truncated before storage.')).toBeInTheDocument();
+  });
+
+  it('shows truncation metadata for a truncated trace request and result', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () =>
+          jsonResponse({
+            ...TRACE_DETAIL,
+            input_truncated: true,
+            input_original_size_bytes: 70_000,
+            input_truncation_reason: 'size_limit',
+            output_truncated: false,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    expect(await screen.findByText('Trace request was truncated before storage.')).toBeInTheDocument();
+    expect(screen.getByText(/Reason: size limit/)).toBeInTheDocument();
+    expect(screen.queryByText('Result was truncated before storage.')).not.toBeInTheDocument();
   });
 
   it('exposes the replay preview only when the explicit feature flag is enabled', async () => {
@@ -1242,6 +1354,109 @@ describe('TraceDetailPage', () => {
     await user.click(screen.getByRole('button', { name: 'Select step Root span' }));
 
     expect(getTraceDetailRequests()).toHaveLength(1);
+  });
+});
+
+describe('TraceDetailPage load states', () => {
+  const PROJECT_ID = '11111111-1111-4111-8111-111111111111';
+  const UNKNOWN_TRACE_ID = '99999999-9999-4999-8999-999999999999';
+
+  function serverError(): Response {
+    return jsonResponse({ code: 'internal_error', message: 'Database unavailable' }, 500);
+  }
+
+  it('shows a not-found state that links back to Traces in the same project', async () => {
+    const notFound = () => jsonResponse({ code: 'not_found', message: 'Trace not found' }, 404);
+    fetchMock.mockImplementation(buildFetchHandler({ detail: notFound, spans: notFound }));
+
+    renderTraceRoutes([`/traces/${UNKNOWN_TRACE_ID}?project_id=${PROJECT_ID}`]);
+
+    expect(await screen.findByRole('heading', { name: 'Trace not found' })).toBeInTheDocument();
+    expect(
+      screen.getByText('This trace does not exist in this project, or it was removed.')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Traces' })).toHaveAttribute(
+      'href',
+      `/traces?project_id=${PROJECT_ID}`
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(document.title).toBe('Trace · Continua');
+  });
+
+  it('shows the not-found state for an id that is not a UUID', async () => {
+    const invalidId = () =>
+      new Response(
+        "Invalid format for parameter id: error unmarshaling 'not-a-uuid' text as *uuid.UUID\n",
+        { status: 400, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
+      );
+    fetchMock.mockImplementation(
+      buildFetchHandler({ detail: invalidId, spans: invalidId, timeline: invalidId })
+    );
+
+    renderTraceRoutes(['/traces/not-a-uuid']);
+
+    expect(await screen.findByRole('heading', { name: 'Trace not found' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Traces' })).toHaveAttribute('href', '/traces');
+    expect(screen.queryByText(/Unknown error/)).not.toBeInTheDocument();
+  });
+
+  it('shows a load error with Retry, and Retry loads the trace and its timeline', async () => {
+    const user = userEvent.setup();
+    let failing = true;
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () => (failing ? serverError() : jsonResponse(TRACE_DETAIL)),
+        timeline: () =>
+          failing
+            ? serverError()
+            : jsonResponse({
+                events: [createTimelineEvent({ event_type: 'log', message: 'Charged card' })],
+                trace_status: 'COMPLETED',
+                has_more: false,
+              }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Error loading trace: Database unavailable');
+    expect(screen.queryByRole('heading', { name: 'Trace not found' })).not.toBeInTheDocument();
+
+    failing = false;
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByRole('heading', { name: 'Checkout Trace' })).toBeInTheDocument();
+    expect(screen.queryByText(/Error loading trace/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Events 1' })).toBeInTheDocument();
+  });
+
+  it('keeps a loaded trace when a later refetch fails', async () => {
+    let failing = false;
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () =>
+          failing
+            ? jsonResponse({ code: 'not_found', message: 'Trace not found' }, 404)
+            : jsonResponse(TRACE_DETAIL),
+        spans: () =>
+          failing
+            ? serverError()
+            : jsonResponse({ spans: [createSpan({ span_id: 'root', name: 'Root span' })] }),
+      })
+    );
+
+    const { queryClient } = renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+    expect(await screen.findByRole('button', { name: 'Select step Root span' })).toBeInTheDocument();
+
+    failing = true;
+    await act(() => queryClient.refetchQueries({ queryKey: ['trace', TRACE_ONE.id] }));
+    await act(() => queryClient.refetchQueries({ queryKey: ['spans', TRACE_ONE.id] }));
+
+    expect(screen.getByRole('heading', { name: 'Checkout Trace' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Select step Root span' })).toBeInTheDocument();
+    expect(screen.queryByText(/Error loading/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Trace not found' })).not.toBeInTheDocument();
   });
 });
 

@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,23 +28,13 @@ func (s *Store) GetSessionNarrativeSummary(ctx context.Context, projectID, sessi
 		return store.SessionNarrativeSummary{}, fmt.Errorf("get session narrative summary: %w", err)
 	}
 
-	totalTokensIn, err := int64FromAny(row.TotalTokensIn)
-	if err != nil {
-		return store.SessionNarrativeSummary{}, fmt.Errorf("decode narrative total_tokens_in: %w", err)
-	}
-
-	totalTokensOut, err := int64FromAny(row.TotalTokensOut)
-	if err != nil {
-		return store.SessionNarrativeSummary{}, fmt.Errorf("decode narrative total_tokens_out: %w", err)
-	}
-
 	return store.SessionNarrativeSummary{
 		TotalTraceCount:     row.TotalTraceCount,
 		RunningTraceCount:   row.RunningTraceCount,
 		CompletedTraceCount: row.CompletedTraceCount,
 		FailedTraceCount:    row.FailedTraceCount,
-		TotalTokensIn:       totalTokensIn,
-		TotalTokensOut:      totalTokensOut,
+		TotalTokensIn:       row.TotalTokensIn,
+		TotalTokensOut:      row.TotalTokensOut,
 		TotalCostUsd:        numericPtr(row.TotalCostUsd),
 		StartedAt:           nullableNarrativeTimeFromAny(row.StartedAt),
 		LastActivityAt:      nullableNarrativeTimeFromAny(row.LastActivityAt),
@@ -156,35 +144,4 @@ func derefInt32(value *int32) int32 {
 		return 0
 	}
 	return *value
-}
-
-func int64FromAny(value any) (int64, error) {
-	switch v := value.(type) {
-	case nil:
-		return 0, nil
-	case int64:
-		return v, nil
-	case int32:
-		return int64(v), nil
-	case int:
-		return int64(v), nil
-	case uint64:
-		if v > math.MaxInt64 {
-			return 0, fmt.Errorf("uint64 %d exceeds int64", v)
-		}
-		return int64(v), nil
-	case float64:
-		return int64(v), nil
-	case string:
-		return strconv.ParseInt(v, 10, 64)
-	case []byte:
-		return strconv.ParseInt(string(v), 10, 64)
-	case pgtype.Int8:
-		if !v.Valid {
-			return 0, nil
-		}
-		return v.Int64, nil
-	default:
-		return 0, fmt.Errorf("unsupported int64 source type %T", value)
-	}
 }

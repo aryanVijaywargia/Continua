@@ -1294,6 +1294,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TraceList'
+        '400':
+          description: A query parameter is malformed or names a value the enum does not list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
           content:
@@ -1512,6 +1518,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SessionList'
+        '400':
+          description: A query parameter is malformed or names a value the enum does not list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
           content:
@@ -1641,6 +1653,145 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ComparisonTooLargeError'
+  /api/ai/settings:
+    get:
+      operationId: getAISettings
+      summary: Read the AI settings
+      description: |
+        Returns the model provider, its endpoint and models, where the API key comes from
+        (never the key: only its last 4 characters), what the model can do, the redaction
+        flag of the selected project, and whether the user must agree before data goes to
+        the provider's host.
+
+        The `/api/ai` routes exist only when the server runs with `CONTINUA_AI_PREVIEW=1`,
+        and `CONTINUA_AI_DISABLED=1` removes them always. Without them, the server answers
+        404.
+      tags:
+        - AI
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: The effective AI settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AISettings'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      operationId: updateAISettings
+      summary: Change the AI settings
+      description: |
+        Changes the fields that the body names. A field left out stays as it is, and an
+        empty string clears the setting.
+
+        `api_key` goes to the OS keychain, or to `$CONTINUA_HOME/credentials.json` (mode
+        0600) where no keychain exists, and never to the database. An empty `api_key`
+        deletes the stored key.
+
+        On a server without a bearer token, only a client on the same machine that connects
+        straight to the server (with no `Forwarded` or `X-Forwarded-For` header) can change
+        the settings. A new `provider` without a `base_url` resets the endpoint to the
+        provider's default.
+
+        `redact` applies to the selected project. `consent_host` records that the user
+        agrees to send data to the provider's host: it must be the `remote_host` of the
+        settings. A setting in `from_env` comes from the environment and cannot change.
+      tags:
+        - AI
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AISettingsUpdate'
+      responses:
+        '200':
+          description: The AI settings after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AISettings'
+        '400':
+          description: A value that cannot be used, with code `invalid_setting`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: A change from a client that is not on this machine, on a server without a bearer token, with code `remote_change`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: A change to a setting that the environment sets, with code `set_by_env`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/ai/settings/test:
+    post:
+      operationId: testAISettings
+      summary: Test the connection to the configured model
+      description: |
+        Sends one small request, which holds no user data, to the configured model and
+        asks for two tool calls in one turn. The answer shows whether the model calls
+        tools, and in parallel. The server stores the result for this provider, endpoint
+        and model, and the settings return it in `capabilities`.
+
+        The request carries the API key, so a remote host needs the user's consent first,
+        and on a server without a bearer token only a client on the same machine can run
+        a test.
+      tags:
+        - AI
+      responses:
+        '200':
+          description: What the model can do, as the test measured it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AICapabilities'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: A test from a client that is not on this machine, on a server without a bearer token, with code `remote_change`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: |
+            No provider, model or API key is configured, with code `ai_not_configured`; or
+            the user has not agreed to send data to the provider's remote host, with code
+            `consent_required`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: The model provider failed the request, with code `provider_error` and the provider's message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   responses:
     EngineUnavailable:
@@ -1667,6 +1818,127 @@ components:
       scheme: bearer
       description: The value of CONTINUA_AUTH_TOKEN. The server checks it only when CONTINUA_AUTH_TOKEN is set, which a non-loopback bind requires; on a loopback bind without it, requests need no credential.
   schemas:
+    AISettings:
+      type: object
+      required:
+        - provider
+        - base_url
+        - model
+        - fast_model
+        - from_env
+        - api_key
+        - redact
+        - remote_host
+        - consent_required
+        - providers
+      properties:
+        provider:
+          type: string
+          description: The model provider, one of the `providers`; empty when none is configured.
+        base_url:
+          type: string
+          description: The provider's endpoint, which is the configured one or the provider's default.
+        model:
+          type: string
+        fast_model:
+          type: string
+          description: The model for small, quick steps. When it is empty, `model` serves them.
+        from_env:
+          type: array
+          description: 'The settings that the environment sets, which a change cannot touch: `provider`, `base_url`, `model`, `fast_model` and `api_key`.'
+          items:
+            type: string
+        api_key:
+          $ref: '#/components/schemas/AIKey'
+        redact:
+          type: boolean
+          description: Whether the selected project replaces secrets and personal data with placeholders before they go to a model. It is on unless the project turns it off.
+        remote_host:
+          type: string
+          description: The host of the provider when it is not this machine; empty for a local model.
+        consent_required:
+          type: boolean
+          description: Whether the user must agree before data goes to `remote_host`.
+        capabilities:
+          $ref: '#/components/schemas/AICapabilities'
+        providers:
+          type: array
+          description: The providers that the server supports.
+          items:
+            $ref: '#/components/schemas/AIProviderInfo'
+    AIKey:
+      type: object
+      required:
+        - set
+      properties:
+        set:
+          type: boolean
+        source:
+          type: string
+          enum:
+            - env
+            - keychain
+            - file
+          description: 'Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.'
+        last4:
+          type: string
+          description: The last 4 characters of the key. A key of 8 characters or fewer shows none.
+    AICapabilities:
+      type: object
+      required:
+        - tools
+        - parallel_tools
+        - context_window
+        - cache
+      properties:
+        tools:
+          type: boolean
+          description: Whether the model calls tools.
+        parallel_tools:
+          type: boolean
+          description: Whether the model calls more than one tool in one turn.
+        context_window:
+          type: integer
+          description: The tokens that a request can hold.
+        cache:
+          type: boolean
+          description: Whether the provider caches the start of a request.
+        tested_at:
+          type: string
+          format: date-time
+          description: When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.
+    AIProviderInfo:
+      type: object
+      required:
+        - name
+        - base_url
+        - needs_key
+      properties:
+        name:
+          type: string
+        base_url:
+          type: string
+          description: The endpoint that the provider uses when none is configured.
+        needs_key:
+          type: boolean
+    AISettingsUpdate:
+      type: object
+      properties:
+        provider:
+          type: string
+        base_url:
+          type: string
+        model:
+          type: string
+        fast_model:
+          type: string
+        api_key:
+          type: string
+          writeOnly: true
+        redact:
+          type: boolean
+        consent_host:
+          type: string
     Error:
       type: object
       required:
@@ -2273,9 +2545,27 @@ components:
             release:
               type: string
             input:
-              description: Trace input payload (any valid JSON)
+              description: Trace input payload (any valid JSON), truncated past 64 KB
+            input_truncated:
+              type: boolean
+              description: True when the stored input was truncated
+            input_original_size_bytes:
+              type: integer
+              format: int64
+              description: The size of the input as sent, when it was truncated
+            input_truncation_reason:
+              type: string
             output:
-              description: Trace output payload (any valid JSON)
+              description: Trace output payload (any valid JSON), truncated past 64 KB
+            output_truncated:
+              type: boolean
+              description: True when the stored output was truncated
+            output_original_size_bytes:
+              type: integer
+              format: int64
+              description: The size of the output as sent, when it was truncated
+            output_truncation_reason:
+              type: string
             engine:
               $ref: '#/components/schemas/EngineRunSummary'
     EngineStartSession:
@@ -2673,7 +2963,13 @@ components:
             - TOOL
             - CHAIN
             - AGENT
+            - RETRIEVAL
+            - EMBEDDING
+            - GENERATION
+            - EVALUATOR
+            - GUARDRAIL
             - CUSTOM
+          description: The span's ingest type in upper case; the default type is CUSTOM
         status:
           type: string
           enum:
@@ -3195,7 +3491,13 @@ components:
             - TOOL
             - CHAIN
             - AGENT
+            - RETRIEVAL
+            - EMBEDDING
+            - GENERATION
+            - EVALUATOR
+            - GUARDRAIL
             - CUSTOM
+          description: The span's ingest type in upper case; the default type is CUSTOM
         status:
           type: string
           enum:
@@ -3294,10 +3596,11 @@ components:
           type: string
         metadata:
           type: object
+          description: Truncated past 64 KB, as a span's metadata is
         input:
-          description: Trace input data (any JSON-serializable value)
+          description: Trace input data (any JSON-serializable value), truncated past 64 KB
         output:
-          description: Trace output data (any JSON-serializable value)
+          description: Trace output data (any JSON-serializable value), truncated past 64 KB
         status:
           type: string
           enum:
@@ -3311,6 +3614,7 @@ components:
         end_time:
           type: string
           format: date-time
+          description: Must not be before start_time when the record sets both.
     IngestSessionContext:
       type: object
       description: |
@@ -3378,6 +3682,7 @@ components:
         end_time:
           type: string
           format: date-time
+          description: Must not be before start_time.
         input:
           description: Span input data (any JSON-serializable value)
         output:
@@ -3406,6 +3711,8 @@ components:
         total_cost:
           type: number
           format: double
+          minimum: 0
+          maximum: 999999.999999
         metadata:
           type: object
         sequence:

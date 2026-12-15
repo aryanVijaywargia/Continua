@@ -64,10 +64,10 @@ return to this summary.
 Reasoning tokens (Claude-style `set_tokens` with a reasoning bucket) appear in the
 **Reasoning** panel of the Metrics section.
 
-Payloads larger than the configured truncation threshold are stored with a marker; the
-inspector shows a [`TruncationBanner`](https://github.com/aryanVijaywargia/Continua/blob/main/web/src/components/TruncationBanner.tsx)
-explaining what was cut and why. Use server config to tune the truncation threshold if
-needed.
+Ingest stores a payload larger than 64 KiB truncated. The inspector then shows a
+[`TruncationBanner`](https://github.com/aryanVijaywargia/Continua/blob/main/web/src/components/TruncationBanner.tsx)
+with the original size and the reason, on a step's input and output and on the trace
+request and result.
 
 ## Failure-first navigation
 

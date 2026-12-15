@@ -101,6 +101,15 @@ export function shouldRetryQuery(failureCount: number, error: Error): boolean {
   return failureCount < 3;
 }
 
+/**
+ * True when a read of one record by the id in the page URL found no record:
+ * 404, or 400 because the id is not a UUID. The console sends only a valid
+ * project_id, so a 400 for such a read is about the id.
+ */
+export function isRecordNotFoundError(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 404 || error.status === 400);
+}
+
 export interface ComparisonTooLargeErrorDetail {
   baseline_span_count: number;
   candidate_span_count: number;
@@ -155,18 +164,55 @@ export async function fetchAPI<T>(path: string, options: RequestInit = {}): Prom
     if (response.status === 404) {
       throw new ApiError(404, 'not_found', 'Resource not found');
     }
-    const error = await response
-      .json()
-      .catch(() => ({ message: 'Unknown error', code: 'error' }));
-    throw new ApiError(
-      response.status,
-      error.code || 'error',
-      error.message || 'Request failed',
-      error.detail
-    );
+    throw await readErrorResponse(response);
   }
 
   return response.json();
+}
+
+const MAX_ERROR_TEXT_LENGTH = 200;
+
+interface ErrorBody {
+  code?: string;
+  message?: string;
+  detail?: unknown;
+}
+
+/**
+ * The error for a failed answer. API handlers answer JSON with a code and a
+ * message. The router answers plain text, for example for an id that is not
+ * a UUID: then the message is that text, or the status when the body is empty
+ * or an HTML page.
+ */
+async function readErrorResponse(response: Response): Promise<ApiError> {
+  const text = (await response.text().catch(() => '')).trim();
+  const body = parseErrorBody(text);
+  if (body) {
+    return new ApiError(
+      response.status,
+      body.code || 'error',
+      body.message || 'Request failed',
+      body.detail
+    );
+  }
+
+  const isHtml = response.headers.get('Content-Type')?.includes('text/html') ?? false;
+  if (!text || isHtml) {
+    const status = `HTTP ${response.status} ${response.statusText}`.trim();
+    return new ApiError(response.status, 'error', status);
+  }
+  const message =
+    text.length > MAX_ERROR_TEXT_LENGTH ? `${text.slice(0, MAX_ERROR_TEXT_LENGTH)}…` : text;
+  return new ApiError(response.status, 'error', message);
+}
+
+function parseErrorBody(text: string): ErrorBody | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === 'object' && value !== null ? (value as ErrorBody) : null;
+  } catch {
+    return null;
+  }
 }
 
 function buildRequestUrl(path: string): URL {
@@ -500,7 +546,13 @@ export interface TraceDetail extends Trace {
   environment?: string;
   release?: string;
   input?: JsonValue;
+  input_truncated?: boolean;
+  input_original_size_bytes?: number;
+  input_truncation_reason?: string;
   output?: JsonValue;
+  output_truncated?: boolean;
+  output_original_size_bytes?: number;
+  output_truncation_reason?: string;
   engine?: EngineRunSummary;
 }
 
@@ -509,13 +561,26 @@ export interface TraceList {
   total: number;
 }
 
+/** A span's ingest type in upper case; the default type is CUSTOM. */
+export type SpanKind =
+  | 'LLM'
+  | 'TOOL'
+  | 'CHAIN'
+  | 'AGENT'
+  | 'RETRIEVAL'
+  | 'EMBEDDING'
+  | 'GENERATION'
+  | 'EVALUATOR'
+  | 'GUARDRAIL'
+  | 'CUSTOM';
+
 export interface Span {
   id: string;
   trace_id: string;
   span_id: string; // External span ID for tree building
   parent_span_id?: string;
   name: string;
-  kind: 'LLM' | 'TOOL' | 'CHAIN' | 'AGENT' | 'CUSTOM';
+  kind: SpanKind;
   status: 'SCHEDULED' | 'STARTED' | 'COMPLETED' | 'FAILED';
   started_at: string;
   ended_at?: string;
@@ -694,7 +759,7 @@ export interface CompareSpanSummary {
   span_id: string;
   parent_span_id?: string;
   name: string;
-  kind: 'LLM' | 'TOOL' | 'CHAIN' | 'AGENT' | 'CUSTOM';
+  kind: SpanKind;
   status: 'SCHEDULED' | 'STARTED' | 'COMPLETED' | 'FAILED';
   started_at: string;
   ended_at?: string;

@@ -120,9 +120,14 @@ RETURNING *;
 INSERT INTO traces (
     project_id, session_id, trace_id, name, user_id, tags,
     environment, release, metadata, input, output,
-    status, start_time, end_time, name_source
+    status, start_time, end_time, name_source,
+    input_truncated, input_original_size_bytes, input_truncation_reason,
+    output_truncated, output_original_size_bytes, output_truncation_reason
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+    $16, $17, $18, $19, $20, $21
+)
 ON CONFLICT (project_id, trace_id) DO UPDATE SET
     -- A trace keeps the first session it is filed under; a later session only files a
     -- trace that has none yet. Moving the trace used to leave the first session listing
@@ -160,6 +165,14 @@ ON CONFLICT (project_id, trace_id) DO UPDATE SET
     END,
     input = COALESCE(EXCLUDED.input, traces.input),
     output = COALESCE(EXCLUDED.output, traces.output),
+    -- A payload's truncation state travels with the payload: a patch without one keeps
+    -- the stored state, as on spans.
+    input_truncated = CASE WHEN EXCLUDED.input IS NULL THEN traces.input_truncated ELSE EXCLUDED.input_truncated END,
+    input_original_size_bytes = CASE WHEN EXCLUDED.input IS NULL THEN traces.input_original_size_bytes ELSE EXCLUDED.input_original_size_bytes END,
+    input_truncation_reason = CASE WHEN EXCLUDED.input IS NULL THEN traces.input_truncation_reason ELSE EXCLUDED.input_truncation_reason END,
+    output_truncated = CASE WHEN EXCLUDED.output IS NULL THEN traces.output_truncated ELSE EXCLUDED.output_truncated END,
+    output_original_size_bytes = CASE WHEN EXCLUDED.output IS NULL THEN traces.output_original_size_bytes ELSE EXCLUDED.output_original_size_bytes END,
+    output_truncation_reason = CASE WHEN EXCLUDED.output IS NULL THEN traces.output_truncation_reason ELSE EXCLUDED.output_truncation_reason END,
     -- A settled trace is never reopened: not by a status-less upsert (every OTLP export,
     -- since OTLP has no trace-completion concept) and not by a start record that lands
     -- after the end record (the Python SDK sends them in separate, concurrent batches).
