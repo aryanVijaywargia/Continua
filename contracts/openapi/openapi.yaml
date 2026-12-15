@@ -1281,6 +1281,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TraceList'
+        '400':
+          description: A query parameter is malformed or names a value the enum does not list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
           content:
@@ -1495,6 +1501,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SessionList'
+        '400':
+          description: A query parameter is malformed or names a value the enum does not list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
           content:
