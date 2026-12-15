@@ -23,6 +23,7 @@ import {
   type EngineStatus,
   type EngineStatusTone,
 } from '../components/ui/engineStatus';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import {
   buildProjectPath,
   getProjectIdFromSearchParams,
@@ -273,6 +274,7 @@ function HealthMetrics({
 }
 
 export function EngineHealthPage() {
+  useDocumentTitle('Engine health');
   const location = useLocation();
   const projectId = getProjectIdFromSearchParams(new URLSearchParams(location.search));
   const healthQuery = useQuery(engineHealthQueryOptions(projectId, POLL_INTERVAL_MS));

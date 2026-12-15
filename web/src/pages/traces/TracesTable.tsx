@@ -11,6 +11,7 @@ import {
   formatTokens,
   getTraceTiming,
   UNAVAILABLE_DURATION_TITLE,
+  UNNAMED_TRACE_LABEL,
 } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import type { SortDirection } from '../../utils/tracesSearchParams';
@@ -195,12 +196,12 @@ function TraceRow({
         <div className="flex min-w-0 flex-col gap-px">
           {/* Ingest accepts traces without a name; the detail link still needs text. */}
           <Link
-            aria-label={trace.name || `Unnamed trace ${shortTraceId(trace.id)}`}
+            aria-label={trace.name || `${UNNAMED_TRACE_LABEL} ${shortTraceId(trace.id)}`}
             to={tracePath}
             state={{ returnTo }}
             className="min-w-0 truncate font-mono text-xs text-fg hover:text-accent"
           >
-            {trace.name || 'Unnamed trace'}
+            {trace.name || UNNAMED_TRACE_LABEL}
           </Link>
           <div className="flex min-w-0 items-center gap-2 text-xs text-fg-2">
             <span className="shrink-0 font-mono text-[11px] text-fg-3" title={trace.id}>
