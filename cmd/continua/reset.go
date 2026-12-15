@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store/sqlite"
@@ -39,14 +40,10 @@ With DATABASE_URL reset refuses: it does not delete a Postgres database.`,
 }
 
 // isTerminal reports whether in is a terminal, where a person can answer reset's
-// question.
+// question. Another character device, such as the null device, is not one.
 func isTerminal(in io.Reader) bool {
 	f, ok := in.(*os.File)
-	if !ok {
-		return false
-	}
-	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return ok && term.IsTerminal(int(f.Fd()))
 }
 
 // runReset deletes the SQLite file and its companions once the user confirms on in, a
