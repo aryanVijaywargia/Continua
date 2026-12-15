@@ -945,7 +945,7 @@ describe('TracesPage', () => {
   it.each([
     ['an empty', ''],
     ['a white-space-only', '   '],
-  ])('shows the muted unnamed-trace label for a trace with %s name', async (_kind, name) => {
+  ])('gives a trace with %s name a visible, named link to its detail', async (_kind, name) => {
     fetchMock.mockImplementation(
       buildFetchHandler({
         list: () => jsonResponse({ traces: [{ ...TRACE_ONE, name }], total: 1 }),
@@ -954,23 +954,9 @@ describe('TracesPage', () => {
 
     renderTraceRoutes(['/traces']);
 
-    // The accessible name adds the short trace ID.
-    const link = await screen.findByRole('link', { name: /^Unnamed trace \S+$/ });
+    const link = await screen.findByRole('link', { name: 'Unnamed trace checkout' });
     expect(link).toHaveTextContent(/^Unnamed trace$/);
     expect(within(link).getByText('Unnamed trace')).toHaveClass('text-fg-3');
-  });
-
-  it('gives a trace without a name a visible, named link to its detail', async () => {
-    fetchMock.mockImplementation(
-      buildFetchHandler({
-        list: () => jsonResponse({ traces: [{ ...TRACE_ONE, name: '' }], total: 1 }),
-      })
-    );
-
-    renderTraceRoutes(['/traces']);
-
-    const link = await screen.findByRole('link', { name: 'Unnamed trace checkout' });
-    expect(link).toHaveTextContent('Unnamed trace');
     expect(link).toHaveAttribute('href', `/traces/${TRACE_ONE.id}`);
   });
 

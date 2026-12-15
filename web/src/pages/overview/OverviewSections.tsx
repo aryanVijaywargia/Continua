@@ -226,7 +226,11 @@ export function NeedsAttention({
                     <th scope="row" className="overflow-hidden border-b border-line py-[9px] pl-4 pr-2 font-normal">
                       <Link
                         to={groupLink(group)}
-                        title={`Traces with failures that mention ${group.step}`}
+                        title={
+                          group.step
+                            ? `Traces with failures that mention ${group.step}`
+                            : 'Traces with failures'
+                        }
                         className="flex min-w-0 items-center gap-2 text-fg hover:text-accent"
                       >
                         <SpanKindTag kind={group.kind ?? 'trace'} />
