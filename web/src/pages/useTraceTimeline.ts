@@ -142,6 +142,8 @@ export function useTraceTimeline(traceId: string, projectId?: string) {
     hasSnapshot: timelineSnapshot !== null,
     isLive: pollingEnabled,
     isLoading: !timelineSnapshot && timelineBootstrapQuery.isLoading,
+    /** Loads the full timeline again, for a Retry after the page failed to load. */
+    refetch: timelineBootstrapQuery.refetch,
     error: queryErrorMessage(
       selectTimelineError(
         timelineSnapshot,
