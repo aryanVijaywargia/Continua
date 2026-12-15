@@ -35,6 +35,9 @@ describe('SpanKindTag', () => {
     ['LLM', 'LLM'],
     ['tool', 'TOOL'],
     ['retrieval', 'RETR'],
+    ['GENERATION', 'GEN'],
+    ['EVALUATOR', 'EVAL'],
+    ['GUARDRAIL', 'GUARD'],
     ['STATE', 'STATE'],
     ['CUSTOM', 'CUSTOM'],
   ])('shows %s as %s', (kind, label) => {

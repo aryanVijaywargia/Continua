@@ -62,12 +62,13 @@ A record is invalid when:
 
 - a required field is missing or blank (`trace_id`, `span_id`, a span's `name` and `start_time`)
 - an enum field holds a value the [API reference](/api-reference) does not list
-  (`status`, a span's `type` and `level`, an event's `level`)
+  (`status`, a span's `type` and `level`, an event's `event_type` and `level`)
 - a timestamp is before 1970-01-01 or on or after 9999-01-01
-- a span's `end_time` is before its `start_time`
+- a trace's or a span's `end_time` is before its `start_time`
 - a string or payload holds a NUL character (`\u0000`), which Postgres cannot store (both
   stores reject it)
-- a span's `total_cost` is 1,000,000 or more
+- a span's `total_cost` is negative or 1,000,000 or more
+- a span's token count is negative or more than 1,000,000,000,000
 - an id or key is longer than 512 bytes (`batch_key`, `trace_id`, `session_id`,
   `session.user_id`, `span_id`, `parent_span_id`, an event's `idempotency_key`)
 

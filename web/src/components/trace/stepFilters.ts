@@ -19,7 +19,18 @@ export function hasStepFilters(filters: StepFilters): boolean {
   return filters.errorsOnly || filters.slowOnly || filters.kinds.size > 0;
 }
 
-const SPAN_KINDS: ReadonlySet<string> = new Set<Span['kind']>(['LLM', 'TOOL', 'AGENT', 'CHAIN', 'CUSTOM']);
+const SPAN_KINDS: ReadonlySet<string> = new Set<Span['kind']>([
+  'LLM',
+  'TOOL',
+  'AGENT',
+  'CHAIN',
+  'RETRIEVAL',
+  'EMBEDDING',
+  'GENERATION',
+  'EVALUATOR',
+  'GUARDRAIL',
+  'CUSTOM',
+]);
 
 /** Reads the step filters from the URL: `errors=1`, `slow=1`, `kinds=LLM,TOOL`. */
 export function parseStepFilters(searchParams: URLSearchParams): StepFilters {

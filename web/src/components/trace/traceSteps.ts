@@ -239,11 +239,14 @@ export function toReadablePayload(value: unknown): ReadablePayload {
 
 const KIND_BAR_COLORS: Partial<Record<Span['kind'], string>> = {
   LLM: 'var(--kind-llm)',
+  GENERATION: 'var(--kind-llm)',
   TOOL: 'var(--kind-tool)',
   AGENT: 'var(--kind-agent)',
+  RETRIEVAL: 'var(--kind-retr)',
+  EMBEDDING: 'var(--kind-embed)',
 };
 
-/** The waterfall bar color of a span kind; CHAIN and CUSTOM use the neutral bar. */
+/** The waterfall bar color of a span kind; the other kinds use the neutral bar. */
 export function spanKindBarColor(kind: Span['kind']): string {
   return KIND_BAR_COLORS[kind] ?? 'var(--bar)';
 }

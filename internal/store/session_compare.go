@@ -937,7 +937,7 @@ func newSessionCompareSpanRecord(row *SessionCompareSpan) *sessionCompareSpanRec
 		SpanID:       row.SpanID,
 		ParentSpanID: row.ParentSpanID,
 		Name:         row.Name,
-		Kind:         normalizeCompareSpanKind(row.Type),
+		Kind:         SpanKind(row.Type),
 		Status:       normalizeCompareSpanStatus(row.Status),
 		StartedAt:    row.StartTime,
 		EndedAt:      row.EndTime,
@@ -1100,21 +1100,6 @@ func normalizeCompareTraceStatus(status string) string {
 		return "FAILED"
 	default:
 		return "RUNNING"
-	}
-}
-
-func normalizeCompareSpanKind(kind string) string {
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "llm":
-		return "LLM"
-	case "tool":
-		return "TOOL"
-	case "chain":
-		return "CHAIN"
-	case "agent":
-		return "AGENT"
-	default:
-		return "CUSTOM"
 	}
 }
 
