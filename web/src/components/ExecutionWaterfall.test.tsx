@@ -14,18 +14,20 @@ import {
   WATERFALL_ROW_HEIGHT,
 } from './ExecutionWaterfall';
 import { getStepDuration, type StepDuration } from './trace/traceSteps';
-import type { StepDurations } from './trace/useStepDurations';
+import { useStepDurations, type StepDurations } from './trace/useStepDurations';
 
 function buildDurations(spans: Span[]): StepDurations {
+  const nowMs = Date.parse('2026-03-14T10:00:10.000Z');
   const byId = new Map<string, StepDuration>();
   for (const span of spans) {
-    byId.set(span.span_id, getStepDuration(span, Date.parse('2026-03-14T10:00:10.000Z')));
+    byId.set(span.span_id, getStepDuration(span, nowMs));
   }
   const values = [...byId.values()];
   return {
     byId,
     anyDerived: values.some((value) => value.derived),
     allDerived: values.length > 0 && values.every((value) => value.derived),
+    runningUntilMs: values.some((value) => value.running) ? nowMs : null,
   };
 }
 
@@ -321,5 +323,142 @@ describe('ExecutionWaterfall deep nesting', () => {
       expect(stepCell(span.name)?.style.paddingLeft).toBe(`${depth * 14}px`);
     });
     expect(screen.queryByText(/^Depth/)).not.toBeInTheDocument();
+  });
+});
+
+describe('ExecutionWaterfall time axis (#633)', () => {
+  const at = (ms: number) => new Date(Date.parse('2026-03-14T10:00:00.000Z') + ms).toISOString();
+
+  /** Measures durations with the page's own hook, so the test uses the page's clock. */
+  function LiveWaterfall({
+    spans,
+    traceEndedAt,
+    traceRunning = false,
+  }: {
+    spans: Span[];
+    traceEndedAt?: string;
+    traceRunning?: boolean;
+  }) {
+    const durations = useStepDurations(spans);
+    const rows = deriveVisibleRows(
+      buildSpanTree(spans),
+      new Set(spans.map((span) => span.span_id))
+    );
+    return (
+      <ExecutionWaterfall
+        events={[]}
+        rows={rows}
+        spans={spans}
+        durations={durations}
+        selectedSpanId={null}
+        onSelectSpan={vi.fn()}
+        revealTarget={null}
+        traceStartedAt={spans[0].started_at}
+        traceEndedAt={traceEndedAt}
+        traceRunning={traceRunning}
+      />
+    );
+  }
+
+  /** A root step that ended at 2 s and a child that started at 1 s and was never closed. */
+  function traceWithOpenStep(): Span[] {
+    return [
+      createSpan({ span_id: 'root', name: 'agent.run', started_at: at(0), ended_at: at(2000) }),
+      createSpan({
+        span_id: 'child',
+        name: 'tool_left_open',
+        status: 'STARTED',
+        parent_span_id: 'root',
+        started_at: at(1000),
+      }),
+    ].map((span) => ({ ...span, latency_ms: undefined }));
+  }
+
+  /** A root step and a child that starts 1 s later; neither has ended or has a recorded duration. */
+  function runningTrace(): Span[] {
+    return [
+      createSpan({ span_id: 'root', name: 'agent.run', kind: 'AGENT', status: 'STARTED', started_at: at(0) }),
+      createSpan({
+        span_id: 'child',
+        name: 'tool_in_flight',
+        kind: 'TOOL',
+        status: 'STARTED',
+        parent_span_id: 'root',
+        started_at: at(1000),
+      }),
+    ].map((span) => ({ ...span, latency_ms: undefined }));
+  }
+
+  const tickLabels = () =>
+    Array.from(screen.getByTestId('time-axis').children).map((tick) => tick.textContent);
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse(at(105_000)));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('runs the axis of a running trace to the time the Duration column measures to', () => {
+    render(<LiveWaterfall spans={runningTrace()} traceRunning />);
+
+    // The root step has run for 1m 45s, so the axis ends at 1.75 min.
+    expect(screen.getByText('1m 45s')).toBeInTheDocument();
+    expect(tickLabels()).toEqual(['0ms', '26.3s', '52.5s', '1.3m', '1.8m']);
+
+    // Both running bars reach the right edge of the axis.
+    const [rootBar, childBar] = screen.getAllByTestId('step-bar');
+    expect(parseFloat(rootBar.style.width)).toBeCloseTo(100);
+    expect(parseFloat(childBar.style.width)).toBeGreaterThan(90);
+    expect(parseFloat(childBar.style.left) + parseFloat(childBar.style.width)).toBeCloseTo(100);
+  });
+
+  it('keeps the axis of a finished trace on its recorded end', () => {
+    const spans = [
+      createSpan({ span_id: 'root', name: 'agent.run', started_at: at(0), ended_at: at(2000) }),
+      createSpan({
+        span_id: 'child',
+        name: 'tool',
+        parent_span_id: 'root',
+        started_at: at(1000),
+        ended_at: at(1500),
+      }),
+    ].map((span) => ({ ...span, latency_ms: undefined }));
+    render(<LiveWaterfall spans={spans} traceEndedAt={at(2000)} />);
+
+    expect(tickLabels()).toEqual(['0ms', '500ms', '1.0s', '1.5s', '2.0s']);
+  });
+
+  it('ends a finished trace without an end time at its last activity, even with an open step', () => {
+    // A terminal trace without an end has no known duration (getTraceTiming).
+    render(<LiveWaterfall spans={traceWithOpenStep()} traceRunning={false} />);
+
+    expect(tickLabels()).toEqual(['0ms', '500ms', '1.0s', '1.5s', '2.0s']);
+    expect(screen.getByText('derived')).toHaveAttribute(
+      'title',
+      'Computed from recorded start and end timestamps.'
+    );
+  });
+
+  it('does not say the axis runs to the last update for a finished trace with an open step', () => {
+    render(<LiveWaterfall spans={traceWithOpenStep()} traceEndedAt={at(2000)} traceRunning={false} />);
+
+    expect(tickLabels()).toEqual(['0ms', '500ms', '1.0s', '1.5s', '2.0s']);
+    expect(screen.getByText('derived')).toHaveAttribute(
+      'title',
+      'Computed from recorded start and end timestamps.'
+    );
+  });
+
+  it('stacks the derived badge over the Duration label, outside the time axis', () => {
+    render(<LiveWaterfall spans={runningTrace()} traceRunning />);
+
+    const badge = screen.getByText('derived');
+    expect(badge.parentElement).toHaveClass('flex-col');
+    expect(badge.nextElementSibling).toHaveTextContent(/^Duration$/);
+    expect(screen.getByTestId('time-axis')).not.toContainElement(badge);
+    expect(badge).toHaveAttribute('title', expect.stringContaining('time axis'));
   });
 });

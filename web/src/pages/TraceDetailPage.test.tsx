@@ -414,6 +414,97 @@ describe('TraceDetailPage', () => {
     expect(within(messages).getByText('I was charged twice.')).toBeInTheDocument();
   });
 
+  describe('long trace request and result', () => {
+    const longDetail: TraceDetail = {
+      ...TRACE_DETAIL,
+      status: 'COMPLETED',
+      input: {
+        blob: 'The customer asked for a refund on order 1042 after the second charge.\n'
+          .repeat(1_000)
+          .slice(0, 65_536),
+      },
+      output: { rows: Array.from({ length: 2_000 }, (_, index) => ({ id: index, name: `row ${index}` })) },
+    };
+
+    // jsdom has no layout: text over 1,000 characters is taller than the clamp.
+    beforeEach(() => {
+      vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+        return (this.textContent?.length ?? 0) > 1_000 ? 5_000 : 100;
+      });
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(160);
+    });
+
+    function clampedRegion(button: HTMLElement): HTMLElement {
+      return document.getElementById(button.getAttribute('aria-controls') ?? '') as HTMLElement;
+    }
+
+    it('clamps a long request and result and shows all of a value on request', async () => {
+      const user = userEvent.setup();
+      fetchMock.mockImplementation(buildFetchHandler({ detail: () => jsonResponse(longDetail) }));
+
+      renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+      const inspector = await screen.findByRole('complementary', { name: 'Inspector' });
+      const showRequest = await within(inspector).findByRole('button', {
+        name: 'Show all of the trace request',
+      });
+      const showResult = within(inspector).getByRole('button', { name: 'Show all of the result' });
+      expect(showRequest).toHaveAttribute('aria-expanded', 'false');
+      expect(showResult).toHaveAttribute('aria-expanded', 'false');
+      expect(clampedRegion(showRequest)).toHaveClass('max-h-40', 'overflow-hidden');
+      const requestEdge = within(clampedRegion(showRequest)).getByTestId('clamp-edge');
+      expect(requestEdge).toHaveAttribute('aria-hidden', 'true');
+      expect(requestEdge).toHaveClass('pointer-events-none');
+      expect(clampedRegion(showRequest)).toHaveTextContent('blob');
+      expect(clampedRegion(showResult)).toHaveTextContent('rows[0].name');
+      expect(within(inspector).getByText('Trace ID')).toBeInTheDocument();
+
+      await user.click(showRequest);
+      expect(showRequest).toHaveAttribute('aria-expanded', 'true');
+      expect(showRequest).toHaveAccessibleName('Show less of the trace request');
+      expect(clampedRegion(showRequest)).not.toHaveClass('max-h-40');
+      expect(within(clampedRegion(showRequest)).queryByTestId('clamp-edge')).not.toBeInTheDocument();
+      expect(clampedRegion(showResult)).toHaveClass('max-h-40');
+
+      showRequest.focus();
+      await user.keyboard('{Enter}');
+      expect(showRequest).toHaveAttribute('aria-expanded', 'false');
+      expect(showRequest).toHaveAccessibleName('Show all of the trace request');
+      expect(clampedRegion(showRequest)).toHaveClass('max-h-40');
+      expect(within(clampedRegion(showRequest)).getByTestId('clamp-edge')).toBeInTheDocument();
+    });
+
+    it('shows a short request and result with no clamp control', async () => {
+      fetchMock.mockImplementation(buildFetchHandler());
+
+      renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+      const inspector = await screen.findByRole('complementary', { name: 'Inspector' });
+      expect(await within(inspector).findByText('hello')).toBeInTheDocument();
+      expect(within(inspector).getByText('world')).toBeInTheDocument();
+      expect(within(inspector).queryByRole('button', { name: /^Show (all|less)/ })).not.toBeInTheDocument();
+      expect(within(inspector).queryByTestId('clamp-edge')).not.toBeInTheDocument();
+    });
+
+    it('clamps a long input of a selected step', async () => {
+      const span = createSpan({ span_id: 'big', name: 'big step', has_input: true, has_output: true });
+      fetchMock.mockImplementation(
+        buildFetchHandler({
+          spans: () => jsonResponse({ spans: [span] }),
+          spanPayload: () =>
+            jsonResponse({ input: longDetail.input, output: { answer: 'short' } }),
+        })
+      );
+
+      renderTraceRoutes([`/traces/${TRACE_ONE.id}?span=big`]);
+
+      const showInput = await screen.findByRole('button', { name: 'Show all of the input' });
+      expect(showInput).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByText('short')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Show all of the output' })).not.toBeInTheDocument();
+    });
+  });
+
   it('shows truncation metadata inside the active span inspector', async () => {
     const truncatedSpan = createSpan({
       span_id: 'truncated',

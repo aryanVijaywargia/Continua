@@ -11,6 +11,7 @@ import { SpanDetail } from '../../components/SpanDetail';
 import { StateDiffViewer } from '../../components/StateDiffViewer';
 import { TruncationBanner } from '../../components/TruncationBanner';
 import { ChatMessagesView } from '../../components/trace/ChatMessagesView';
+import { ClampedContent } from '../../components/trace/ClampedContent';
 import { CopyIconButton } from '../../components/trace/CopyIconButton';
 import { toChatMessages } from '../../components/trace/chatMessages';
 import { ReadablePayloadView } from '../../components/trace/ReadablePayloadView';
@@ -89,7 +90,8 @@ function TraceSummaryInspector() {
   const externalTraceId = trace.trace_id ?? trace.id;
 
   return (
-    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-3.5">
+    // relative: absolutely positioned content (such as sr-only text) stays inside this scroller.
+    <div className="relative min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-3.5">
       <p className="text-xs text-fg-2">{SELECT_STEP_HINT}</p>
 
       <TraceStatePanels />
@@ -103,7 +105,7 @@ function TraceSummaryInspector() {
           reason={trace.input_truncation_reason}
         />
         {hasInput ? (
-          <PayloadValue value={trace.input} showRaw={false} />
+          <PayloadValue label="trace request" value={trace.input} showRaw={false} />
         ) : (
           <InspectorEmptyState>No request payload was recorded for this trace.</InspectorEmptyState>
         )}
@@ -118,7 +120,7 @@ function TraceSummaryInspector() {
           reason={trace.output_truncation_reason}
         />
         {hasOutput ? (
-          <PayloadValue value={trace.output} showRaw={false} />
+          <PayloadValue label="result" value={trace.output} showRaw={false} />
         ) : (
           <InspectorEmptyState>No result payload was recorded for this trace.</InspectorEmptyState>
         )}
@@ -354,7 +356,11 @@ function StepInspector({
         ) : null}
       </div>
 
-      <TabPanel className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5" id={activeTab} idPrefix={STEP_TABS_ID}>
+      <TabPanel
+        className="relative min-h-0 flex-1 overflow-y-auto px-4 py-3.5"
+        id={activeTab}
+        idPrefix={STEP_TABS_ID}
+      >
         {activeTab === 'payload' ? (
           <div className="flex flex-col gap-4">
             <PayloadSection
@@ -492,12 +498,16 @@ function StepErrorPane({
   );
 }
 
-function PayloadValue({ showRaw, value }: { showRaw: boolean; value: unknown }) {
+function PayloadValue({ label, showRaw, value }: { label: string; showRaw: boolean; value: unknown }) {
   const messages = useMemo(() => toChatMessages(value), [value]);
   if (showRaw) {
     return <PayloadInspector data={value} />;
   }
-  return messages ? <ChatMessagesView messages={messages} /> : <ReadablePayloadView value={value} />;
+  return (
+    <ClampedContent label={label}>
+      {messages ? <ChatMessagesView messages={messages} /> : <ReadablePayloadView value={value} />}
+    </ClampedContent>
+  );
 }
 
 function PayloadSection({
@@ -522,7 +532,7 @@ function PayloadSection({
     body = (
       <>
         {truncation}
-        <PayloadValue showRaw={showRaw} value={value} />
+        <PayloadValue label={title.toLowerCase()} showRaw={showRaw} value={value} />
       </>
     );
   } else if (hasPayload && loadState === 'loading') {
