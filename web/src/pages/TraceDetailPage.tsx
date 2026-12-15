@@ -263,6 +263,8 @@ function TraceDetailBody({
       ? 'execution'
       : section;
 
+  // Shows the step from any tab: Execution and the step in one URL write, and
+  // on a narrow layout the step itself, not the step list.
   const jumpToSpan = (spanId: string) => {
     showSpanInExecution(spanId);
     setIsNarrowStepOpen(true);
@@ -337,7 +339,7 @@ function TraceDetailBody({
         description="Trace state, lineage, reasoning, and aggregate latency, token, cost, and state-change signals."
       >
         <div className="grid gap-4">
-          <TraceStatePanels />
+          <TraceStatePanels onSelectSpan={jumpToSpan} />
           <TraceLineageCard
             childTraces={childTraces}
             childTracesLoading={childTracesLoading}
@@ -351,7 +353,7 @@ function TraceDetailBody({
             trace={trace}
           />
           <TraceMetricsSection durations={durations} />
-          <ReasoningTab entries={reasoningEntries} onSelectSpan={showSpanInExecution} />
+          <ReasoningTab entries={reasoningEntries} onSelectSpan={jumpToSpan} />
         </div>
       </TraceSectionSurface>
     ) : activeSection === 'engine' ? (

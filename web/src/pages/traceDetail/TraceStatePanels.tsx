@@ -7,7 +7,12 @@ import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
  * Failure-first trace state: pending engine work, the failure summary, and
  * the running-state assessment. Renders nothing when none of them applies.
  */
-export function TraceStatePanels() {
+export function TraceStatePanels({
+  onSelectSpan,
+}: {
+  /** Replaces selecting the step in place, for a tab that cannot show the step. */
+  onSelectSpan?: (spanId: string) => void;
+}) {
   const {
     events,
     failureAnalysis,
@@ -20,6 +25,7 @@ export function TraceStatePanels() {
     trace,
     waitStallAssessment,
   } = useTraceDetailWorkspace();
+  const selectStep = onSelectSpan ?? selectSpanAndShowDetails;
 
   const showFailure = timelineStatus === 'FAILED';
   if (!trace.engine && !showFailure && !waitStallAssessment) {
@@ -40,7 +46,7 @@ export function TraceStatePanels() {
       {showFailure ? (
         <FailureSummary
           summary={failureAnalysis.summary}
-          onJumpToPrimaryFailedSpan={selectSpanAndShowDetails}
+          onJumpToPrimaryFailedSpan={selectStep}
           traceRetrySafety={retrySafetyAnalysis?.traceAssessment ?? null}
         />
       ) : null}
@@ -51,7 +57,7 @@ export function TraceStatePanels() {
           events={events}
           openWaits={openWaits}
           spanIndex={spanIndex}
-          onSelectSpan={selectSpanAndShowDetails}
+          onSelectSpan={selectStep}
         />
       ) : null}
     </div>
