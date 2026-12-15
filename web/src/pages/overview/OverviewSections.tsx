@@ -4,7 +4,7 @@ import { Check, ChevronDown } from 'lucide-react';
 import type { Trace } from '../../api/client';
 import { DateTime } from '../../components/ui/DateTime';
 import { SpanKindTag } from '../../components/ui/SpanKindTag';
-import { TraceName } from '../../components/ui/TraceName';
+import { StepName, TraceName } from '../../components/ui/TraceName';
 import { formatCost, formatDuration } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import {
@@ -236,7 +236,7 @@ export function NeedsAttention({
                         <SpanKindTag kind={group.kind ?? 'trace'} />
                         <span className="truncate">
                           {/* A group without a step kind is named by its trace. */}
-                          {group.kind ? group.step : <TraceName name={group.step} />}
+                          {group.kind ? <StepName name={group.step} /> : <TraceName name={group.step} />}
                         </span>
                       </Link>
                     </th>

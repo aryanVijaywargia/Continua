@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { formatDuration, getTraceTiming } from '../../utils/format';
+import { StepName } from '../../components/ui/TraceName';
+import { formatDuration, getTraceTiming, stepLabel } from '../../utils/format';
 import {
   buildTimelinePhases,
   buildTimelineRows,
@@ -229,7 +230,7 @@ export function TraceTimelineSection() {
                   {row.level}
                 </span>
                 <span className="truncate font-mono text-[var(--c-text-secondary)]">
-                  {row.spanName}
+                  <StepName name={row.spanName} />
                 </span>
                 <span className="min-w-0 text-[var(--c-text-primary)]">
                   {row.message}
@@ -277,7 +278,7 @@ function TimelinePhaseRibbon({
               background: tone.bg,
               borderLeft: `2px solid ${tone.border}`,
             }}
-            title={`${phase.name} · ${formatDuration(phase.durationMs)}`}
+            title={`${stepLabel(phase.name)} · ${formatDuration(phase.durationMs)}`}
           />
         );
       })}

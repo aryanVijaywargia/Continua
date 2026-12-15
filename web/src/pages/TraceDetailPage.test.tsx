@@ -297,6 +297,32 @@ describe('TraceDetailPage', () => {
     expect(within(heading).getByText('Unnamed trace')).toHaveClass('text-fg-3');
   });
 
+  it.each([
+    ['an empty', ''],
+    ['a white-space-only', '   '],
+  ])('labels a failed step with %s name "Unnamed step" (#674)', async (_kind, name) => {
+    const spans = createFailedRefundSpans().map((span) =>
+      span.name === 'refund.create' ? { ...span, name } : span
+    );
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans }),
+        timeline: () => jsonResponse({ events: [], trace_status: 'FAILED', has_more: false }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    // A failed trace opens on its failing step.
+    const heading = await screen.findByRole('heading', { level: 2, name: 'Unnamed step' });
+    expect(within(heading).getByText('Unnamed step')).toHaveClass('text-fg-3');
+    const steps = screen.getByRole('region', { name: 'Execution steps' });
+    expect(within(steps).getAllByRole('button', { name: 'Select step Unnamed step' })).toHaveLength(2);
+    const banner = screen.getByRole('region', { name: 'Failure' });
+    expect(banner).toHaveTextContent('Unnamed step → StripeError: charge_already_refunded · 2 attempts');
+    expect(within(banner).getByText('Unnamed step')).toHaveClass('text-fg-3');
+  });
+
   it('opens a failed trace on the failing step under a failure banner, on its Events tab', async () => {
     const user = userEvent.setup();
     const spans = createFailedRefundSpans();

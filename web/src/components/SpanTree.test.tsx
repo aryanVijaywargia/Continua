@@ -106,6 +106,33 @@ describe('SpanTree retry safety', () => {
   });
 });
 
+describe('SpanTree step names', () => {
+  it.each(['', '   '])('labels a step named %j "Unnamed step" in muted text (#674)', (name) => {
+    const blankSpan = createSpan({ span_id: 'blank', name });
+    const childSpan = createSpan({ span_id: 'child', name: 'tool.call', parent_span_id: 'blank' });
+    const expandedSpanIds = new Set([blankSpan.span_id]);
+
+    render(
+      <SpanTree
+        rows={deriveVisibleRows(buildSpanTree([blankSpan, childSpan]), expandedSpanIds)}
+        expandedSpanIds={expandedSpanIds}
+        selectedSpanId={null}
+        onSelectSpan={vi.fn()}
+        onToggleExpand={vi.fn()}
+        failedSpanIds={new Set()}
+        primaryAncestorPath={new Set()}
+        revealPath={new Set()}
+        inlineErrorPreviews={new Map()}
+      />
+    );
+
+    const row = screen.getByRole('button', { name: 'Select span Unnamed step' });
+    expect(within(row).getByTitle('Unnamed step')).toBeInTheDocument();
+    expect(within(row).getByText('Unnamed step')).toHaveClass('text-fg-3');
+    expect(screen.getByRole('button', { name: 'Collapse span Unnamed step' })).toBeInTheDocument();
+  });
+});
+
 describe('SpanTree reveal', () => {
   const scrollIntoView = vi.fn();
 

@@ -20,7 +20,13 @@ import {
   type SessionCompareResponse,
 } from '../api/client';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { formatCost, formatDerivedDuration, shortId, traceLabel } from '../utils/format';
+import {
+  formatCost,
+  formatDerivedDuration,
+  recordedName,
+  shortId,
+  traceLabel,
+} from '../utils/format';
 import {
   buildCompareSearchParams,
   getCompareReturnToDestination,
@@ -158,7 +164,7 @@ function SessionCompareContent({ sessionId }: { sessionId: string }) {
           { label: 'Session', to: returnTo },
           { label: 'Compare' },
         ]}
-        title={comparison.session.name ?? comparison.session.external_id}
+        title={recordedName(comparison.session.name) ?? comparison.session.external_id}
         description={
           <span className="flex flex-wrap items-center gap-2 text-[12px]">
             <span>Compare two traces from this session</span>

@@ -11,7 +11,7 @@ import {
   formatDuration,
   formatTokens,
   getTraceTiming,
-  recordedTraceName,
+  recordedName,
   shortId,
   UNAVAILABLE_DURATION_TITLE,
   UNNAMED_TRACE_LABEL,
@@ -198,7 +198,7 @@ function TraceRow({
         <div className="flex min-w-0 flex-col gap-px">
           {/* Ingest accepts traces without a name; the detail link still needs text. */}
           <Link
-            aria-label={recordedTraceName(trace.name) ?? `${UNNAMED_TRACE_LABEL} ${shortId(trace.id)}`}
+            aria-label={recordedName(trace.name) ?? `${UNNAMED_TRACE_LABEL} ${shortId(trace.id)}`}
             to={tracePath}
             state={{ returnTo }}
             className="min-w-0 truncate font-mono text-xs text-fg hover:text-accent"

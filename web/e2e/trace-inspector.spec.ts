@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
-import { TRACE_DETAIL, TRACE_ONE } from '../src/test/traceFixtures';
+import type { Span } from '../src/api/client';
+import { TRACE_DETAIL, TRACE_ONE, createSpan } from '../src/test/traceFixtures';
 
 const PROJECT_ID = '11111111-1111-1111-1111-111111111111';
 const TRACE_PATH = `/traces/${TRACE_ONE.id}?project_id=${PROJECT_ID}`;
@@ -23,7 +24,7 @@ async function fulfillJson(route: Route, data: unknown, status = 200) {
   await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
 }
 
-async function mockTraceDetail(page: Page, detail: unknown) {
+async function mockTraceDetail(page: Page, detail: unknown, spans: Span[] = []) {
   await page.addInitScript(() => {
     window.localStorage.setItem('continua_theme_mode', 'light');
   });
@@ -45,7 +46,10 @@ async function mockTraceDetail(page: Page, detail: unknown) {
       });
     }
     if (/^\/api\/traces\/[^/]+\/spans$/.test(pathname)) {
-      return fulfillJson(route, { spans: [] });
+      return fulfillJson(route, { spans });
+    }
+    if (pathname.endsWith('/payload')) {
+      return fulfillJson(route, {});
     }
     if (/^\/api\/traces\/[^/]+\/events$/.test(pathname)) {
       return fulfillJson(route, { events: [], trace_status: 'COMPLETED', has_more: false });
@@ -124,5 +128,24 @@ test.describe('trace inspector with no step selected', () => {
     await expect(inspector.getByText('hello', { exact: true })).toBeVisible();
     await expect(inspector.getByText('world', { exact: true })).toBeVisible();
     await expect(inspector.getByRole('button', { name: /^Show (all|less)/ })).toHaveCount(0);
+  });
+});
+
+test.describe('a step with a white-space-only name (#674)', () => {
+  test.skip(({ isMobile }) => isMobile, 'Checks the wide layout.');
+
+  test('is labeled "Unnamed step" in its row and the inspector', async ({ page }) => {
+    const step = createSpan({ span_id: 'blank', name: '   ', kind: 'TOOL' });
+    await mockTraceDetail(page, { ...TRACE_DETAIL, status: 'COMPLETED' }, [step]);
+    await page.goto(`${TRACE_PATH}&span=${step.span_id}`);
+
+    const row = page
+      .getByRole('region', { name: 'Execution steps' })
+      .getByRole('button', { name: 'Select step Unnamed step', exact: true });
+    await expect(row).toHaveAttribute('aria-current', 'true');
+    const heading = page
+      .getByRole('complementary', { name: 'Inspector' })
+      .getByRole('heading', { level: 2, name: 'Unnamed step', exact: true });
+    await expect(heading).toBeVisible();
   });
 });

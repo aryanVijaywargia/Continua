@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Copy as CopyIcon, Download, Search } from 'lucide-react';
+import { StepName } from '../../components/ui/TraceName';
 import { downloadTextFile } from '../../utils/downloadText';
 import {
   LOG_LEVELS,
@@ -194,10 +195,12 @@ export function TraceLogsSection() {
                     onClick={() => selectSpanAndShowDetails(line.spanId!)}
                     className="truncate text-left text-[var(--c-text-secondary)] hover:text-[var(--c-accent-text)]"
                   >
-                    {line.source}
+                    <StepName name={line.source} />
                   </button>
                 ) : (
-                  <span className="truncate text-[var(--c-text-secondary)]">{line.source}</span>
+                  <span className="truncate text-[var(--c-text-secondary)]">
+                    <StepName name={line.source} />
+                  </span>
                 )}
                 <span className="whitespace-pre-wrap text-[var(--c-text-primary)]">
                   {line.message}

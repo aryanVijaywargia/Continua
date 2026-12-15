@@ -11,7 +11,7 @@ import {
 import { DateTime } from '../../components/ui/DateTime';
 import { SpanKindTag } from '../../components/ui/SpanKindTag';
 import { StatusPill } from '../../components/ui/StatusPill';
-import { TraceName } from '../../components/ui/TraceName';
+import { StepName, TraceName } from '../../components/ui/TraceName';
 import { findPrimaryFailedSpan } from '../../utils/failureAnalysis';
 import {
   formatCost,
@@ -378,7 +378,9 @@ function StepsRow({
                 }`}
               >
                 <SpanKindTag kind={step.kind} className={failed ? '!text-err' : ''} />
-                <span className="min-w-0 truncate">{step.name}</span>
+                <span className="min-w-0 truncate">
+                  <StepName name={step.name} />
+                </span>
                 <span className={`shrink-0 ${failed ? '' : 'text-fg-3'}`}>{stepLabel(step)}</span>
               </Link>
             </li>
@@ -424,7 +426,10 @@ function ErrorRow({
         </p>
         {failedSpan ? (
           <p className="text-xs text-fg-2">
-            Failed step: <span className="font-mono">{failedSpan.name}</span>
+            Failed step:{' '}
+            <span className="font-mono">
+              <StepName name={failedSpan.name} />
+            </span>
           </p>
         ) : null}
         <Link

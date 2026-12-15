@@ -3,11 +3,12 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { Span, TimelineEvent } from '../api/client';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useVirtualRows } from '../hooks/useVirtualRows';
-import { formatCost, formatDerivedDuration, formatTokens } from '../utils/format';
+import { formatCost, formatDerivedDuration, formatTokens, stepLabel } from '../utils/format';
 import type { SpanTreeRow } from '../utils/spanTree';
 import { buildWaterfallTicks, deriveWaterfallWindow } from '../utils/waterfallTime';
 import { DerivedTag, HonestyNote } from './DataState';
 import { SpanKindTag } from './ui/SpanKindTag';
+import { StepName } from './ui/TraceName';
 import { StepDepthMark } from './trace/StepDepthMark';
 import { getStepBarLayout, getStepIndent, spanKindBarColor, UNKNOWN_DURATION } from './trace/traceSteps';
 import type { StepDurations } from './trace/useStepDurations';
@@ -159,6 +160,7 @@ export function ExecutionWaterfall({
               const indent = getStepIndent(row.depth, stepColumnWidth, STEP_INDENT);
               const depthId = `step-depth-${span.id}`;
               const tokens = (span.tokens_in ?? 0) + (span.tokens_out ?? 0);
+              const label = stepLabel(span.name);
               const barStyle: CSSProperties = {
                 left: `${bar.leftPercent}%`,
                 width: `${bar.widthPercent}%`,
@@ -171,7 +173,7 @@ export function ExecutionWaterfall({
                 <div
                   key={span.id}
                   data-selected={isSelected ? 'true' : undefined}
-                  title={indent.capped ? `${span.name} · depth ${row.depth}` : span.name}
+                  title={indent.capped ? `${label} · depth ${row.depth}` : label}
                   className={`group relative grid ${GRID_COLUMNS} items-center border-b border-line pl-5 pr-3 ${
                     isSelected ? 'bg-sel shadow-[inset_3px_0_0_var(--mark)]' : ''
                   }`}
@@ -179,7 +181,7 @@ export function ExecutionWaterfall({
                 >
                   <button
                     type="button"
-                    aria-label={`Select step ${span.name}`}
+                    aria-label={`Select step ${label}`}
                     aria-current={isSelected ? 'true' : undefined}
                     aria-describedby={indent.capped ? depthId : undefined}
                     onClick={() => onSelectSpan(span.span_id)}
@@ -195,7 +197,7 @@ export function ExecutionWaterfall({
                     {row.hasChildren && onToggleExpand ? (
                       <button
                         type="button"
-                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${span.name}`}
+                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${label}`}
                         aria-expanded={isExpanded}
                         onClick={() => onToggleExpand(span.span_id)}
                         className="pointer-events-auto -ml-[18px] inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] text-fg-3 hover:text-fg"
@@ -212,7 +214,7 @@ export function ExecutionWaterfall({
                     <span
                       className={`min-w-0 truncate font-mono text-xs ${isFailed ? 'text-err' : 'text-fg'}`}
                     >
-                      {span.name}
+                      <StepName name={span.name} />
                     </span>
                   </span>
 

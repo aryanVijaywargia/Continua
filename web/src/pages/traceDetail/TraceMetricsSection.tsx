@@ -1,6 +1,7 @@
 import { useCallback, useMemo, type ReactNode } from 'react';
 import type { Span } from '../../api/client';
 import type { StepDurations } from '../../components/trace/useStepDurations';
+import { StepName } from '../../components/ui/TraceName';
 import { formatCost, formatDuration, formatTokens, getTraceTiming } from '../../utils/format';
 import {
   bucketLatencies,
@@ -229,7 +230,9 @@ export function TraceMetricsSection({ durations }: { durations: StepDurations })
                     className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
                     style={{ background: statusToneFromSpan(row.status) }}
                   />
-                  <span className="truncate">{row.name}</span>
+                  <span className="truncate">
+                    <StepName name={row.name} />
+                  </span>
                 </div>
                 <div className="relative h-1.5 overflow-hidden rounded-full bg-[var(--c-surface-muted)]">
                   <div
