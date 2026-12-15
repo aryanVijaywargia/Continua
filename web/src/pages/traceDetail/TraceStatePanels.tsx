@@ -21,6 +21,7 @@ export function TraceStatePanels({
     retrySafetyAnalysis,
     selectSpanAndShowDetails,
     spanIndex,
+    timelineLoad,
     timelineStatus,
     trace,
     waitStallAssessment,
@@ -46,6 +47,7 @@ export function TraceStatePanels({
       {showFailure ? (
         <FailureSummary
           summary={failureAnalysis.summary}
+          eventsLoaded={timelineLoad.hasSnapshot}
           onJumpToPrimaryFailedSpan={selectStep}
           traceRetrySafety={retrySafetyAnalysis?.traceAssessment ?? null}
         />

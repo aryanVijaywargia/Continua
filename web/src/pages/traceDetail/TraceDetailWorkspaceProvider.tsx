@@ -211,7 +211,8 @@ export function TraceDetailWorkspaceProvider({
     nowMs,
   });
   const retrySafetyAnalysisRaw = useRetrySafetyAnalysis(spans, events);
-  const showRetrySafety = timelineStatus === 'FAILED';
+  // Retry safety reads the effect events: with none loaded, it has no verdict.
+  const showRetrySafety = timelineStatus === 'FAILED' && timelineLoad.hasSnapshot;
   const retrySafetyAnalysis = showRetrySafety ? retrySafetyAnalysisRaw : null;
   const visibleRetrySafetyAssessments = showRetrySafety
     ? retrySafetyAnalysisRaw.spanAssessments
@@ -230,15 +231,25 @@ export function TraceDetailWorkspaceProvider({
     ).toString();
   }, [location.pathname, location.search, selectedSpanId]);
 
-  const exportTrace = useCallback(() => {
+  const exportTrace = useCallback(async () => {
+    let timeline = events;
+    // Until the timeline loads, `events` is empty: never export that as "no events".
+    if (!timelineLoad.hasSnapshot) {
+      const loaded = await timelineLoad.load();
+      if ('error' in loaded) {
+        return loaded.error;
+      }
+      timeline = loaded.events;
+    }
     downloadJsonFile(`continua-trace-${traceId}.json`, {
       exported_at: new Date().toISOString(),
       trace,
       spans,
-      timeline: events,
+      timeline,
       selected_span_id: selectedSpanId,
     });
-  }, [events, selectedSpanId, spans, trace, traceId]);
+    return null;
+  }, [events, selectedSpanId, spans, timelineLoad, trace, traceId]);
 
   const value = useMemo<TraceDetailWorkspaceValue>(
     () => ({
