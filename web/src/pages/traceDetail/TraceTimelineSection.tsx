@@ -22,9 +22,10 @@ const TIMELINE_FILTERS: Array<{ id: TimelineRowType | 'all'; label: string }> = 
   { id: 'log', label: 'Logs' },
 ];
 
-// From md up each event is one row under a header. Below md the header is
-// hidden and the message goes on its own line under the offset, type, level, and span.
-const WIDE_COLUMNS = 'md:grid-cols-[90px_70px_70px_220px_minmax(0,1fr)]';
+// From lg up each event is one row under a header. Below lg the fixed columns
+// leave the message too little room, so the header is hidden and the message
+// goes on its own line under the offset, type, level, and span.
+const WIDE_COLUMNS = 'lg:grid-cols-[90px_70px_70px_220px_minmax(0,1fr)]';
 
 /** Chronological trace events with a zoomable phase ribbon and type filters. */
 export function TraceTimelineSection() {
@@ -101,7 +102,7 @@ export function TraceTimelineSection() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--c-border-subtle)] px-4 py-2.5">
-        <div className="flex gap-1 rounded-md border border-[var(--c-border)] bg-[var(--c-surface-muted)] p-0.5">
+        <div className="flex flex-wrap gap-1 rounded-md border border-[var(--c-border)] bg-[var(--c-surface-muted)] p-0.5">
           {timelineFilters.map((option) => {
             const active = filter === option.id;
             return (
@@ -190,7 +191,7 @@ export function TraceTimelineSection() {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div
-          className={`sticky top-0 z-[1] hidden border-b border-[var(--c-border)] bg-[var(--c-table-head-bg)] px-4 py-1.5 text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--c-text-muted)] md:grid ${WIDE_COLUMNS}`}
+          className={`sticky top-0 z-[1] hidden border-b border-[var(--c-border)] bg-[var(--c-table-head-bg)] px-4 py-1.5 text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--c-text-muted)] lg:grid ${WIDE_COLUMNS}`}
         >
           <span>Offset</span>
           <span>Type</span>
@@ -216,7 +217,7 @@ export function TraceTimelineSection() {
                     ? () => selectSpanAndShowDetails(row.spanId!)
                     : undefined
                 }
-                className={`grid w-full grid-cols-[auto_auto_auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-0.5 border-b border-[var(--c-border-subtle)] px-4 py-1.5 text-left text-xs transition md:gap-0 ${WIDE_COLUMNS} ${
+                className={`grid w-full grid-cols-[auto_auto_auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-0.5 border-b border-[var(--c-border-subtle)] px-4 py-1.5 text-left text-xs transition lg:gap-0 ${WIDE_COLUMNS} ${
                   canSelectSpan ? 'cursor-pointer hover:bg-[var(--c-row-hover-bg)]' : 'cursor-default'
                 }`}
               >
@@ -238,7 +239,7 @@ export function TraceTimelineSection() {
                 <span className="truncate font-mono text-[var(--c-text-secondary)]">
                   {row.spanName}
                 </span>
-                <span className="col-span-full min-w-0 text-[var(--c-text-primary)] max-md:break-words md:col-auto">
+                <span className="col-span-full min-w-0 break-words text-[var(--c-text-primary)] lg:col-auto">
                   {row.message}
                   {row.meta ? (
                     <span className="ml-2.5 font-mono text-[11px] text-[var(--c-text-muted)]">

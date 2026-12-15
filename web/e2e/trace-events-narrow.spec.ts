@@ -2,7 +2,8 @@ import { expect, test, type Locator, type Page, type Route } from '@playwright/t
 import type { Span, TimelineEvent } from '../src/api/client';
 import { TRACE_DETAIL } from '../src/test/traceFixtures';
 
-// The Events tab shows the message of each log line and timeline event on a phone (#672).
+// The Events tab shows the message of each log line and timeline event on a phone
+// and a tablet, and a long word in a message never makes the list scroll sideways (#672).
 const PROJECT_ID = '11111111-1111-1111-1111-111111111111';
 const TRACE_ID = 'trace-narrow-events';
 const TRACE_NAME = 'Refund trace';
@@ -10,9 +11,8 @@ const STARTED_AT = '2026-03-14T10:00:00.000Z';
 const ENDED_AT = '2026-03-14T10:00:05.000Z';
 const STEP_NAME = 'payments.gateway.confirm_charge_with_retry_and_backoff';
 const MESSAGE = 'Charge confirmed by the payment gateway after one retry';
-// One word that is wider than a phone screen.
-const LONG_MESSAGE =
-  'Callback https://payments.example.com/v1/charges/ch_3Nf8x2LkdjfQ9a8s7d6f5g4h3j2k1l0/confirm';
+// One word of 172 characters: wider than the message column at 1440 px.
+const LONG_MESSAGE = `Callback https://payments.example.com/v1/charges/confirm?token=${'a1b2c3d4e5'.repeat(12)}`;
 
 const SPANS: Span[] = [
   {
@@ -128,65 +128,111 @@ async function openEvents(page: Page, view: 'logs' | 'timeline') {
   return page.getByRole('tabpanel', { name: /^Events/ });
 }
 
-/** The text is on screen, at least half the screen wide, and ends inside it. */
-async function expectReadable(page: Page, text: Locator) {
-  await expect(text).toBeInViewport();
-  const box = await text.boundingBox();
-  const { width } = page.viewportSize()!;
-  expect(box!.x).toBeGreaterThanOrEqual(0);
-  expect(box!.width).toBeGreaterThan(width / 2);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(width);
-}
-
-/** Neither the page nor the list that holds the text scrolls sideways. */
-async function expectNoSidewaysScroll(text: Locator) {
-  const overflow = await text.evaluate((element) => {
-    let pane = element.parentElement;
-    while (pane && getComputedStyle(pane).overflowY !== 'auto') {
-      pane = pane.parentElement;
+/** Measures the text against the scrolling list that holds it, and the list and the page. */
+function measure(text: Locator) {
+  return text.evaluate((element) => {
+    let list = element.parentElement;
+    while (list && getComputedStyle(list).overflowY !== 'auto') {
+      list = list.parentElement;
     }
+    if (!list) {
+      throw new Error('The text is not in a scrolling list.');
+    }
+    const box = element.getBoundingClientRect();
+    const listBox = list.getBoundingClientRect();
     return {
-      pane: pane ? pane.scrollWidth - pane.clientWidth : 'no scrolling list',
-      page: document.documentElement.scrollWidth - window.innerWidth,
+      halfListWide: box.width > listBox.width / 2,
+      insideList: box.left >= listBox.left && box.right <= listBox.right,
+      listSideways: list.scrollWidth - list.clientWidth,
+      pageSideways: document.documentElement.scrollWidth - window.innerWidth,
     };
   });
-  expect(overflow).toEqual({ pane: 0, page: 0 });
 }
 
-/** Two elements start on the same line of a row. */
-async function expectSameLine(first: Locator, second: Locator) {
+/** The text is on screen, wider than half of its list and inside it, and nothing scrolls sideways. */
+async function expectReadable(text: Locator) {
+  await expect(text).toBeInViewport();
+  expect(await measure(text)).toEqual({
+    halfListWide: true,
+    insideList: true,
+    listSideways: 0,
+    pageSideways: 0,
+  });
+}
+
+/** A text that is too wide for its line wraps: neither its list nor the page scrolls sideways. */
+async function expectNoSidewaysScroll(text: Locator) {
+  const { listSideways, pageSideways } = await measure(text);
+  expect({ listSideways, pageSideways }).toEqual({ listSideways: 0, pageSideways: 0 });
+}
+
+/** The second element starts on the same line as the first, or on a line below it. */
+async function expectLine(first: Locator, second: Locator, where: 'same' | 'below') {
   const [a, b] = await Promise.all([first.boundingBox(), second.boundingBox()]);
-  expect(Math.abs(a!.y - b!.y)).toBeLessThan(4);
+  if (where === 'same') {
+    expect(Math.abs(a!.y - b!.y)).toBeLessThan(4);
+  } else {
+    expect(b!.y).toBeGreaterThanOrEqual(a!.y + a!.height);
+  }
 }
 
-test.describe('trace events on a phone', () => {
-  test.beforeEach(async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'mobile-chromium', 'Checks the narrow layout.');
-    await mockTrace(page);
-  });
+/** From md up the trace page takes the window height and does not scroll. */
+async function expectPageFits(page: Page) {
+  expect(
+    await page.evaluate(() => ({
+      x: document.documentElement.scrollWidth - window.innerWidth,
+      y: document.documentElement.scrollHeight - window.innerHeight,
+    }))
+  ).toEqual({ x: 0, y: 0 });
+}
 
-  test('shows the message of each log line without a sideways scroll', async ({ page }) => {
-    const panel = await openEvents(page, 'logs');
-    const message = panel.getByText(MESSAGE, { exact: true });
-    await expectReadable(page, message);
-    await expectReadable(page, panel.getByText(LONG_MESSAGE, { exact: true }));
-    await expect(panel.getByRole('button', { name: STEP_NAME }).first()).toBeInViewport();
-    await expectNoSidewaysScroll(message);
-  });
+// Below lg (1024 px) a row has two lines: the message is under the step.
+const TWO_LINE_LAYOUTS = [
+  { title: 'on a phone', project: 'mobile-chromium', viewport: undefined },
+  { title: 'at 768 px', project: 'desktop-chromium', viewport: { width: 768, height: 900 } },
+];
 
-  test('shows the message of each timeline event without a sideways scroll', async ({ page }) => {
-    const panel = await openEvents(page, 'timeline');
-    const message = panel.getByText(MESSAGE, { exact: true });
-    await expectReadable(page, message);
-    await expectReadable(page, panel.getByText(LONG_MESSAGE, { exact: true }));
-    await expect(panel.getByRole('slider', { name: 'Zoom' })).toBeInViewport({ ratio: 1 });
-    await expectNoSidewaysScroll(message);
-    // A row is still a button that its text names.
-    await expect(
-      panel.getByRole('button', { name: `+2.00s log info ${STEP_NAME} ${MESSAGE}` })
-    ).toBeEnabled();
+for (const layout of TWO_LINE_LAYOUTS) {
+  test.describe(`trace events ${layout.title}`, () => {
+    test.beforeEach(async ({ page }, testInfo) => {
+      test.skip(testInfo.project.name !== layout.project, `Runs on ${layout.project}.`);
+      if (layout.viewport) {
+        await page.setViewportSize(layout.viewport);
+      }
+      await mockTrace(page);
+    });
+
+    test('shows the message of each log line under its step', async ({ page }) => {
+      const panel = await openEvents(page, 'logs');
+      const message = panel.getByText(MESSAGE, { exact: true });
+      const step = panel.getByRole('button', { name: STEP_NAME }).first();
+      await expectReadable(message);
+      await expectReadable(panel.getByText(LONG_MESSAGE, { exact: true }));
+      await expect(step).toBeInViewport();
+      await expectLine(step, message, 'below');
+      if (layout.viewport) {
+        await expectPageFits(page);
+      }
+    });
+
+    test('shows the message of each timeline event under its span', async ({ page }) => {
+      const panel = await openEvents(page, 'timeline');
+      const message = panel.getByText(MESSAGE, { exact: true });
+      await expectReadable(message);
+      await expectReadable(panel.getByText(LONG_MESSAGE, { exact: true }));
+      await expectLine(panel.getByText('+2.00s', { exact: true }), message, 'below');
+      await expect(panel.getByText('Message', { exact: true })).toBeHidden();
+      await expect(panel.getByRole('slider', { name: 'Zoom' })).toBeInViewport({ ratio: 1 });
+      // A row is still a button that its text names.
+      await expect(
+        panel.getByRole('button', { name: `+2.00s log info ${STEP_NAME} ${MESSAGE}` })
+      ).toBeEnabled();
+      if (layout.viewport) {
+        await expectPageFits(page);
+      }
+    });
   });
-});
+}
 
 test.describe('trace events on a wide screen', () => {
   test.beforeEach(async ({ page }, testInfo) => {
@@ -194,27 +240,24 @@ test.describe('trace events on a wide screen', () => {
     await mockTrace(page);
   });
 
-  for (const width of [768, 1024, 1440]) {
+  for (const width of [1024, 1440]) {
     test(`keeps each event on one line at ${width} px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
-      const pageOverflow = () =>
-        page.evaluate(() => ({
-          x: document.documentElement.scrollWidth - window.innerWidth,
-          y: document.documentElement.scrollHeight - window.innerHeight,
-        }));
 
       let panel = await openEvents(page, 'logs');
       let message = panel.getByText(MESSAGE, { exact: true });
       await expect(message).toBeInViewport();
-      await expectSameLine(panel.getByRole('button', { name: STEP_NAME }).first(), message);
-      expect(await pageOverflow()).toEqual({ x: 0, y: 0 });
+      await expectLine(panel.getByRole('button', { name: STEP_NAME }).first(), message, 'same');
+      await expectNoSidewaysScroll(panel.getByText(LONG_MESSAGE, { exact: true }));
+      await expectPageFits(page);
 
       panel = await openEvents(page, 'timeline');
       message = panel.getByText(MESSAGE, { exact: true });
       await expect(panel.getByText('Message', { exact: true })).toBeVisible();
       await expect(message).toBeInViewport();
-      await expectSameLine(panel.getByText('+2.00s', { exact: true }), message);
-      expect(await pageOverflow()).toEqual({ x: 0, y: 0 });
+      await expectLine(panel.getByText('+2.00s', { exact: true }), message, 'same');
+      await expectNoSidewaysScroll(panel.getByText(LONG_MESSAGE, { exact: true }));
+      await expectPageFits(page);
     });
   }
 });
