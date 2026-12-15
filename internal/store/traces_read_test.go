@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -241,4 +242,37 @@ func traceIDStrings(traces []store.TraceRead) []string {
 		ids[i] = traces[i].ID.String()
 	}
 	return ids
+}
+
+// Every trace read returns the payload truncation state that the upsert wrote (#382).
+func TestTraceReads_ReturnPayloadTruncation(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	projectID := testutil.CreateProject(t, s).ID
+	scope := store.BoundScope(projectID)
+	written := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
+		ProjectID: projectID, TraceID: "truncated", Name: testutil.Ptr("truncated"),
+		Input: json.RawMessage(`{"_truncated":true}`), InputTruncated: testutil.Ptr(true),
+		InputOriginalSizeBytes: testutil.Ptr[int64](70_000), InputTruncationReason: testutil.Ptr("size_limit"),
+		Output: json.RawMessage(`"small"`), OutputTruncated: testutil.Ptr(false),
+	})
+
+	read, err := s.GetTrace(ctx, scope, written.ID)
+	require.NoError(t, err)
+	listed, err := s.ListTraces(ctx, scope, 10, 0, store.SortDirectionDesc)
+	require.NoError(t, err)
+	filtered, err := s.ListTracesFiltered(ctx, store.TraceFilter{Scope: scope, Query: "truncated", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.Len(t, filtered.Traces, 1)
+	for name, trace := range map[string]store.Trace{
+		"upsert": written, "get": read.Trace, "list": listed[0].Trace, "filtered list": filtered.Traces[0].Trace,
+	} {
+		assert.Equal(t, testutil.Ptr(true), trace.InputTruncated, name)
+		assert.Equal(t, testutil.Ptr[int64](70_000), trace.InputOriginalSizeBytes, name)
+		assert.Equal(t, testutil.Ptr("size_limit"), trace.InputTruncationReason, name)
+		assert.Equal(t, testutil.Ptr(false), trace.OutputTruncated, name)
+		assert.Nil(t, trace.OutputOriginalSizeBytes, name)
+		assert.Nil(t, trace.OutputTruncationReason, name)
+	}
 }

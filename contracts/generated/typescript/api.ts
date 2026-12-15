@@ -925,10 +925,26 @@ export interface components {
             tags?: string[];
             environment?: string;
             release?: string;
-            /** @description Trace input payload (any valid JSON) */
+            /** @description Trace input payload (any valid JSON), truncated past 64 KB */
             input?: unknown;
-            /** @description Trace output payload (any valid JSON) */
+            /** @description True when the stored input was truncated */
+            input_truncated?: boolean;
+            /**
+             * Format: int64
+             * @description The size of the input as sent, when it was truncated
+             */
+            input_original_size_bytes?: number;
+            input_truncation_reason?: string;
+            /** @description Trace output payload (any valid JSON), truncated past 64 KB */
             output?: unknown;
+            /** @description True when the stored output was truncated */
+            output_truncated?: boolean;
+            /**
+             * Format: int64
+             * @description The size of the output as sent, when it was truncated
+             */
+            output_original_size_bytes?: number;
+            output_truncation_reason?: string;
             engine?: components["schemas"]["EngineRunSummary"];
         };
         EngineStartSession: {
@@ -1105,8 +1121,11 @@ export interface components {
             /** @description External parent span identifier */
             parent_span_id?: string;
             name: string;
-            /** @enum {string} */
-            kind: "LLM" | "TOOL" | "CHAIN" | "AGENT" | "CUSTOM";
+            /**
+             * @description The span's ingest type in upper case; the default type is CUSTOM
+             * @enum {string}
+             */
+            kind: "LLM" | "TOOL" | "CHAIN" | "AGENT" | "RETRIEVAL" | "EMBEDDING" | "GENERATION" | "EVALUATOR" | "GUARDRAIL" | "CUSTOM";
             /** @enum {string} */
             status: "SCHEDULED" | "STARTED" | "COMPLETED" | "FAILED";
             /** Format: date-time */
@@ -1335,8 +1354,11 @@ export interface components {
             span_id: string;
             parent_span_id?: string;
             name: string;
-            /** @enum {string} */
-            kind: "LLM" | "TOOL" | "CHAIN" | "AGENT" | "CUSTOM";
+            /**
+             * @description The span's ingest type in upper case; the default type is CUSTOM
+             * @enum {string}
+             */
+            kind: "LLM" | "TOOL" | "CHAIN" | "AGENT" | "RETRIEVAL" | "EMBEDDING" | "GENERATION" | "EVALUATOR" | "GUARDRAIL" | "CUSTOM";
             /** @enum {string} */
             status: "SCHEDULED" | "STARTED" | "COMPLETED" | "FAILED";
             /** Format: date-time */
@@ -1382,10 +1404,11 @@ export interface components {
             tags?: string[];
             environment?: string;
             release?: string;
+            /** @description Truncated past 64 KB, as a span's metadata is */
             metadata?: Record<string, never>;
-            /** @description Trace input data (any JSON-serializable value) */
+            /** @description Trace input data (any JSON-serializable value), truncated past 64 KB */
             input?: unknown;
-            /** @description Trace output data (any JSON-serializable value) */
+            /** @description Trace output data (any JSON-serializable value), truncated past 64 KB */
             output?: unknown;
             /**
              * @default running
@@ -1394,7 +1417,10 @@ export interface components {
             status: "running" | "completed" | "failed";
             /** Format: date-time */
             start_time?: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Must not be before start_time when the record sets both.
+             */
             end_time?: string;
         };
         /** @description Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
@@ -1430,7 +1456,10 @@ export interface components {
             level: "debug" | "default" | "warning" | "error";
             /** Format: date-time */
             start_time: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Must not be before start_time.
+             */
             end_time?: string;
             /** @description Span input data (any JSON-serializable value) */
             input?: unknown;
@@ -2957,6 +2986,15 @@ export interface operations {
                     "application/json": components["schemas"]["TraceList"];
                 };
             };
+            /** @description A query parameter is malformed or names a value the enum does not list */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Unauthorized - missing or invalid credentials */
             401: {
                 headers: {
@@ -3184,6 +3222,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionList"];
+                };
+            };
+            /** @description A query parameter is malformed or names a value the enum does not list */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Unauthorized - missing or invalid credentials */

@@ -548,6 +548,30 @@ describe('classifyRunningTrace', () => {
     expect(assessment?.reason).toBe('open_generic_span');
   });
 
+  // These kinds came back as CUSTOM before the read API returned every ingest kind.
+  it.each(['RETRIEVAL', 'EMBEDDING', 'GENERATION', 'EVALUATOR', 'GUARDRAIL'] as const)(
+    'keeps an open %s span a generic open span',
+    (kind) => {
+      const assessment = classifyRunningTrace({
+        traceStatus: 'RUNNING',
+        traceStartedAt: RUNNING_STARTED_AT,
+        spans: [
+          createSpan({
+            span_id: 'generic-1',
+            name: 'Generic span',
+            kind,
+            status: 'STARTED',
+            started_at: '2026-03-14T10:01:00.000Z',
+          }),
+        ],
+        events: [],
+        now: STALE_NOW,
+      });
+
+      expect(assessment?.reason).toBe('open_generic_span');
+    }
+  );
+
   it('lets the stale heuristic beat unknown', () => {
     const assessment = classifyRunningTrace({
       traceStatus: 'RUNNING',
