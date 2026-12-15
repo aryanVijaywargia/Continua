@@ -16,6 +16,7 @@ import {
 import { DateTime } from '../components/ui/DateTime';
 import { PageHeader } from '../components/ui/PageHeader';
 import { PaginationControls } from '../components/PaginationControls';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useSessionsSearchParams } from '../hooks/useSessionsSearchParams';
 import { DEFAULT_PAGE_SIZE, getLastValidOffset } from '../utils/pagination';
 import { buildSessionsQueryString } from '../utils/sessionsSearchParams';
@@ -32,6 +33,7 @@ function normalizeDraft(value: string): string {
 }
 
 export function SessionsPage() {
+  useDocumentTitle('Sessions');
   return <SessionsContent />;
 }
 

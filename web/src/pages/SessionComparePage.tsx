@@ -18,6 +18,7 @@ import {
   isComparisonTooLargeError,
   type SessionCompareResponse,
 } from '../api/client';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { formatCost, formatDerivedDuration, shortId } from '../utils/format';
 import {
   buildCompareSearchParams,
@@ -83,6 +84,12 @@ function SessionCompareContent({ sessionId }: { sessionId: string }) {
       fetchSessionComparison(sessionId, baselineTraceId!, candidateTraceId!, projectId),
     enabled: Boolean(baselineTraceId && candidateTraceId),
   });
+  const comparedSession = comparisonQuery.data?.session;
+  useDocumentTitle(
+    comparedSession
+      ? `Compare · ${comparedSession.name?.trim() || comparedSession.external_id}`
+      : 'Compare'
+  );
 
   // The narrative lists the session's traces, which feed the two pickers.
   const narrativeQuery = useQuery({
