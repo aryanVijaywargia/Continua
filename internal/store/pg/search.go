@@ -41,12 +41,20 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	if hasSearchQuery {
 		searchArgNum = argNum
 		fromClause = fmt.Sprintf("%s CROSS JOIN (SELECT plainto_tsquery('english', $%d) AS search_query) q", fromClause, searchArgNum)
+		// The console shows the internal id whole in the trace URL and in part in the
+		// list (#654). Only a query that can be a part of a UUID reads it. The text of a
+		// uuid is lower case, and LIKE on it is cheaper than ILIKE.
+		idMatch := ""
+		if store.CanBePartOfID(searchQuery) {
+			idMatch = fmt.Sprintf("OR t.id::text LIKE lower($%d)", searchArgNum+1)
+		}
 		// Search generated FTS vectors plus ID-style fields that operators paste
 		// from related screens.
 		// Use EXISTS for efficient span search with proper project scoping
 		whereClauses = append(whereClauses, fmt.Sprintf(`(
 			t.search_vector @@ q.search_query
 			OR t.trace_id ILIKE $%[1]d
+			%[2]s
 			OR COALESCE(t.name, '') ILIKE $%[1]d
 			OR COALESCE(t.user_id, '') ILIKE $%[1]d
 			OR COALESCE(sess.external_id, '') ILIKE $%[1]d
@@ -60,7 +68,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 					OR s.span_id ILIKE $%[1]d
 				)
 			)
-		)`, searchArgNum+1))
+		)`, searchArgNum+1, idMatch))
 		args = append(args, searchQuery, "%"+escapeLike(searchQuery)+"%")
 		argNum += 2
 	}

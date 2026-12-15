@@ -40,13 +40,14 @@ const traceSortTime = "COALESCE(t.start_time, t.server_received_at)"
 // ListTracesFiltered implements store.Store.
 //
 // A search query matches, as a substring, a trace's trace_id, name, user_id or session
-// external id, or the name or span_id of one of its spans. Matching folds the case of
-// ASCII letters only. Postgres also matches the words of trace names, user ids and span
-// names by full-text search, which splits the text and the query into word stems: there
-// "checkout_flow" matches the name "Checkout Flow", and "checkouts" matches "checkout";
-// here neither does. The results come in this order: traces with a field equal to the
-// query, then traces with a field that contains it, then traces that match through a
-// span only; newest first in each group.
+// external id, or the name or span_id of one of its spans. A query of 8 to 36 hex
+// digits and dashes also matches the internal id (store.CanBePartOfID). Matching folds
+// the case of ASCII letters only. Postgres also matches the words of trace names, user
+// ids and span names by full-text search, which splits the text and the query into word
+// stems: there "checkout_flow" matches the name "Checkout Flow", and "checkouts" matches
+// "checkout"; here neither does. The results come in this order: traces with a field
+// equal to the query, then traces with a field that contains it, then traces that match
+// through a span only; newest first in each group.
 //
 //nolint:gocritic // hugeParam: store.Store takes TraceFilter by value.
 func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter) (store.TraceSearchResult, error) {
@@ -63,8 +64,13 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	}
 
 	query := strings.TrimSpace(filter.Query)
+	// The console shows the internal id whole in the trace URL and in part in the list (#654).
+	idEqual, idContains := "", ""
+	if store.CanBePartOfID(query) {
+		idEqual, idContains = " OR t.id = @query COLLATE NOCASE", ` OR t.id LIKE @pattern ESCAPE '\'`
+	}
 	if query != "" {
-		add(`(t.trace_id LIKE @pattern ESCAPE '\'
+		add(`(t.trace_id LIKE @pattern ESCAPE '\'`+idContains+`
 			OR t.name LIKE @pattern ESCAPE '\'
 			OR t.user_id LIKE @pattern ESCAPE '\'
 			OR sess.external_id LIKE @pattern ESCAPE '\'
@@ -141,9 +147,9 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	orderBy := fmt.Sprintf("%[1]s %[2]s, t.id %[2]s", traceSortTime, direction)
 	if query != "" {
 		orderBy = `CASE
-				WHEN t.trace_id = @query COLLATE NOCASE OR t.name = @query COLLATE NOCASE
+				WHEN t.trace_id = @query COLLATE NOCASE` + idEqual + ` OR t.name = @query COLLATE NOCASE
 					OR t.user_id = @query COLLATE NOCASE OR sess.external_id = @query COLLATE NOCASE THEN 0
-				WHEN t.trace_id LIKE @pattern ESCAPE '\' OR t.name LIKE @pattern ESCAPE '\'
+				WHEN t.trace_id LIKE @pattern ESCAPE '\'` + idContains + ` OR t.name LIKE @pattern ESCAPE '\'
 					OR t.user_id LIKE @pattern ESCAPE '\' OR sess.external_id LIKE @pattern ESCAPE '\' THEN 1
 				ELSE 2
 			END, ` + orderBy

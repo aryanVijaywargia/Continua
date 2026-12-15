@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -441,6 +442,73 @@ func TestSearch_QueryWildcardsMatchLiterally(t *testing.T) {
 			assert.Equal(t, []uuid.UUID{literal.ID}, traceIDs(results.Traces))
 		})
 	}
+}
+
+// The console shows a trace's internal id whole in the trace URL and in part (8
+// characters) in the ID column of the list. Both find the trace, in any case. A shorter
+// part of an id matches no trace by its id. The other fields still match (#654).
+func TestSearch_ByInternalTraceID(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	projectID := testutil.CreateProject(t, s).ID
+	target := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
+		ProjectID: projectID,
+		TraceID:   "ext-target",
+		Name:      testutil.StrPtr("checkout"),
+	})
+	other := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
+		ProjectID: projectID,
+		TraceID:   "ext-other",
+		Name:      testutil.StrPtr("payment"),
+	})
+	id := target.ID.String()
+
+	for _, tc := range []struct {
+		name  string
+		query string
+		byID  bool // the query finds the traces whose id contains it
+	}{
+		{"full id", id, true},
+		{"last 8 characters", id[len(id)-8:], true},
+		{"first 8 characters", id[:8], true},
+		{"upper case", strings.ToUpper(id), true},
+		// The version digit, which every id has. No name or trace_id has a digit.
+		{"1 character", id[14:15], false},
+		{"last 7 characters", id[len(id)-7:], false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			results, err := s.ListTracesFiltered(ctx, store.TraceFilter{
+				Scope: store.BoundScope(projectID),
+				Query: tc.query,
+				Limit: 10,
+			})
+			require.NoError(t, err)
+			// The SQLite store makes UUIDv7 ids, whose first characters are the time:
+			// traces made in the same minute share them.
+			var want []uuid.UUID
+			for _, trace := range []store.Trace{target, other} {
+				if tc.byID && strings.Contains(trace.ID.String(), strings.ToLower(tc.query)) {
+					want = append(want, trace.ID)
+				}
+			}
+			if tc.byID {
+				assert.Contains(t, want, target.ID)
+			}
+			assert.ElementsMatch(t, want, traceIDs(results.Traces))
+			assert.Equal(t, int64(len(want)), results.Total)
+		})
+	}
+
+	t.Run("name", func(t *testing.T) {
+		results, err := s.ListTracesFiltered(ctx, store.TraceFilter{
+			Scope: store.BoundScope(projectID),
+			Query: "payment",
+			Limit: 10,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []uuid.UUID{other.ID}, traceIDs(results.Traces))
+		assert.Equal(t, int64(1), results.Total)
+	})
 }
 
 // TestSearch_FilterByMinDuration tests minimum duration filtering.

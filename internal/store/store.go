@@ -65,6 +65,13 @@ type Store interface {
 	ListSessionCompareSpans(ctx context.Context, traceIDs []uuid.UUID) ([]SessionCompareSpan, error)
 	ListSessionCompareSemanticEvents(ctx context.Context, traceIDs []uuid.UUID) ([]SessionCompareSemanticEvent, error)
 
+	// AISettings returns the stored AI settings (internal/ai), by key. API keys are
+	// never among them.
+	AISettings(ctx context.Context) (map[string]string, error)
+	// PutAISettings stores each value under its key, in one write transaction. An empty
+	// value deletes the key.
+	PutAISettings(ctx context.Context, values map[string]string) error
+
 	// WithTx runs fn in one write transaction. The writes commit when fn returns nil;
 	// otherwise none of them do, and WithTx returns fn's error. When the database
 	// aborts the transaction for a conflict with a concurrent one, the error is a

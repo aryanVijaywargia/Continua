@@ -263,3 +263,64 @@ func TestLoadServer_AuthToken(t *testing.T) {
 		})
 	}
 }
+
+// The /api/ai routes exist only with CONTINUA_AI_PREVIEW, and CONTINUA_AI_DISABLED removes
+// them always. With the routes off, the other AI variables are not read.
+func TestLoad_AIFlags(t *testing.T) {
+	userHome := t.TempDir()
+	tests := []struct {
+		name     string
+		preview  string
+		disabled string
+		provider string
+		want     config.AIConfig
+		wantErr  string
+	}{
+		{name: "off by default"},
+		{name: "preview on", preview: "1", provider: "ollama", want: config.AIConfig{
+			Enabled: true, Provider: "ollama", Model: "qwen3:8b",
+			CredentialsFile: filepath.Join(userHome, ".continua", "credentials.json"),
+		}},
+		{name: "disabled wins", preview: "1", disabled: "1", provider: "ollama"},
+		{name: "a bad provider with the routes off is not read", provider: "acme"},
+		{name: "a bad provider", preview: "1", provider: "acme", wantErr: "CONTINUA_AI_PROVIDER"},
+		{name: "a bad flag", preview: "yes please", wantErr: "CONTINUA_AI_PREVIEW must be 1 or 0"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("HOME", userHome)
+			t.Setenv("USERPROFILE", userHome)
+			t.Setenv("CONTINUA_HOME", "")
+			t.Setenv("DATABASE_URL", "")
+			t.Setenv("CONTINUA_AI_PREVIEW", tt.preview)
+			t.Setenv("CONTINUA_AI_DISABLED", tt.disabled)
+			t.Setenv("CONTINUA_AI_PROVIDER", tt.provider)
+			t.Setenv("CONTINUA_AI_BASE_URL", "")
+			t.Setenv("CONTINUA_AI_MODEL", "qwen3:8b")
+			t.Setenv("CONTINUA_AI_FAST_MODEL", "")
+
+			cfg, err := config.Load()
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.AI)
+		})
+	}
+}
+
+func TestLoad_AIBaseURL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("CONTINUA_HOME", t.TempDir())
+	t.Setenv("CONTINUA_AI_PREVIEW", "1")
+	t.Setenv("CONTINUA_AI_BASE_URL", "http://192.168.1.20:11434/v1")
+
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, "http://192.168.1.20:11434/v1", cfg.AI.BaseURL)
+
+	t.Setenv("CONTINUA_AI_BASE_URL", "192.168.1.20:11434")
+	_, err = config.Load()
+	require.ErrorContains(t, err, "CONTINUA_AI_BASE_URL")
+}
