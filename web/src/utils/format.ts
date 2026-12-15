@@ -189,6 +189,20 @@ export function stepLabel(name: string | null | undefined): string {
   return recordedName(name) ?? UNNAMED_STEP_LABEL;
 }
 
+/** Shown for a session without a usable name or external ID; ingest accepts an ID of only white space. */
+export const UNNAMED_SESSION_LABEL = 'Unnamed session';
+
+/**
+ * The text that stands for a session: its name, else its external ID, else
+ * UNNAMED_SESSION_LABEL. Display only: links and queries keep the recorded ID.
+ */
+export function sessionLabel(
+  name: string | null | undefined,
+  externalId: string | null | undefined
+): string {
+  return recordedName(name) ?? recordedName(externalId) ?? UNNAMED_SESSION_LABEL;
+}
+
 /** Tooltip for a terminal trace whose duration is unknown. */
 export const UNAVAILABLE_DURATION_TITLE = 'No end time recorded, so the duration is unavailable.';
 

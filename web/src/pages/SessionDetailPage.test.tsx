@@ -223,6 +223,21 @@ describe('SessionDetailPage', () => {
     }
   );
 
+  it('titles a session with a blank name and external ID "Unnamed session" (#674)', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionDetail: () => jsonResponse({ ...SESSION_ONE, name: undefined, external_id: '   ' }),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Unnamed session' });
+    expect(within(heading).getByText('Unnamed session')).toHaveClass('text-fg-3');
+    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(breadcrumb).getByText('Unnamed session')).toHaveClass('text-fg-3');
+  });
+
   it('links Compare to the two most recent finished traces when nothing is selected', async () => {
     fetchMock.mockImplementation(
       buildFetchHandler({

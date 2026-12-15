@@ -73,6 +73,25 @@ describe('page titles', () => {
     );
   });
 
+  it('uses the unnamed-session wording for a session with a blank name and external ID (#674)', async () => {
+    const blankSession = { ...SESSION_ONE, name: ' ', external_id: '   ' };
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionDetail: () => jsonResponse(blankSession),
+        sessionCompare: () =>
+          jsonResponse({ ...SESSION_COMPARE, session: { ...SESSION_COMPARE.session, ...blankSession } }),
+      })
+    );
+    const { unmount } = renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+    await waitFor(() => expect(document.title).toBe('Unnamed session · Session · Continua'));
+    unmount();
+
+    renderTraceRoutes([
+      `/sessions/${SESSION_ID}/compare?baseline_trace_id=${SESSION_COMPARE.baseline.id}&candidate_trace_id=${SESSION_COMPARE.candidate.id}`,
+    ]);
+    await waitFor(() => expect(document.title).toBe('Compare · Unnamed session · Continua'));
+  });
+
   it('names the compare page by its session', async () => {
     fetchMock.mockImplementation(
       buildFetchHandler({ sessionCompare: () => jsonResponse(SESSION_COMPARE) })

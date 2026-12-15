@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, Zap } from 'lucide-react';
 import type { Trace } from '../../api/client';
 import { DateTime } from '../../components/ui/DateTime';
 import { StatusPill } from '../../components/ui/StatusPill';
-import { TraceName } from '../../components/ui/TraceName';
+import { SessionName, TraceName } from '../../components/ui/TraceName';
 import {
   formatCost,
   formatDerivedDuration,
@@ -223,10 +223,10 @@ function TraceRow({
           {trace.session_id ? (
             <Link
               to={appendProjectToPath(`/sessions/${trace.session_id}`, projectId)}
-              title={trace.session_external_id ?? trace.session_id}
+              title={recordedName(trace.session_external_id) ?? trace.session_id}
               className="block truncate font-mono text-xs text-accent hover:underline"
             >
-              {trace.session_external_id ?? shortId(trace.session_id)}
+              <SessionName externalId={trace.session_external_id ?? shortId(trace.session_id)} />
             </Link>
           ) : (
             <span className="font-mono text-xs text-fg-3">none</span>

@@ -9,7 +9,7 @@ import { Btn } from '../components/DebuggerKit';
 import { DateTime } from '../components/ui/DateTime';
 import { PageHeader } from '../components/ui/PageHeader';
 import { StatusPill } from '../components/ui/StatusPill';
-import { TraceName } from '../components/ui/TraceName';
+import { SessionName, TraceName } from '../components/ui/TraceName';
 import {
   ApiError,
   type CompareTraceHeader,
@@ -23,7 +23,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import {
   formatCost,
   formatDerivedDuration,
-  recordedName,
+  sessionLabel,
   shortId,
   traceLabel,
 } from '../utils/format';
@@ -94,7 +94,7 @@ function SessionCompareContent({ sessionId }: { sessionId: string }) {
   const comparedSession = comparisonQuery.data?.session;
   useDocumentTitle(
     comparedSession
-      ? `Compare · ${comparedSession.name?.trim() || comparedSession.external_id}`
+      ? `Compare · ${sessionLabel(comparedSession.name, comparedSession.external_id)}`
       : 'Compare'
   );
 
@@ -164,7 +164,9 @@ function SessionCompareContent({ sessionId }: { sessionId: string }) {
           { label: 'Session', to: returnTo },
           { label: 'Compare' },
         ]}
-        title={recordedName(comparison.session.name) ?? comparison.session.external_id}
+        title={
+          <SessionName name={comparison.session.name} externalId={comparison.session.external_id} />
+        }
         description={
           <span className="flex flex-wrap items-center gap-2 text-[12px]">
             <span>Compare two traces from this session</span>

@@ -9,6 +9,7 @@ import { PageHeader, PageHeaderStats } from '../components/ui/PageHeader';
 import { LoadErrorState, NotFoundState } from '../components/ui/PageState';
 import { StatusPill } from '../components/ui/StatusPill';
 import { TabPanel, Tabs, type TabItem } from '../components/ui/Tabs';
+import { SessionName } from '../components/ui/TraceName';
 import {
   ApiError,
   fetchSession,
@@ -27,6 +28,8 @@ import {
   formatCost,
   formatDerivedDuration,
   formatTokens,
+  recordedName,
+  sessionLabel,
   traceLabel,
 } from '../utils/format';
 import {
@@ -192,7 +195,7 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
   });
   useDocumentTitle(
     sessionQuery.data
-      ? `${sessionQuery.data.name?.trim() || sessionQuery.data.external_id} · Session`
+      ? `${sessionLabel(sessionQuery.data.name, sessionQuery.data.external_id)} · Session`
       : 'Session'
   );
   const narrativeQuery = useQuery({
@@ -460,14 +463,14 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
           headerCompare.candidateId
         ).toString()
       : '';
-  const title = session.name?.trim() || session.external_id;
+  const externalId = recordedName(session.external_id);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         breadcrumbs={[
           { label: 'Sessions', to: returnTo },
-          { label: session.external_id, mono: true },
+          { label: <SessionName externalId={session.external_id} />, mono: Boolean(externalId) },
         ]}
         actions={
           <Btn kind="secondary" leadingIcon={Download} size="sm" onClick={handleExportSession}>
@@ -480,10 +483,10 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
           ) : null
         }
         title={
-          session.name?.trim() ? (
-            title
+          recordedName(session.name) || !externalId ? (
+            <SessionName name={session.name} externalId={session.external_id} />
           ) : (
-            <span className="font-mono text-lg font-medium">{title}</span>
+            <span className="font-mono text-lg font-medium">{externalId}</span>
           )
         }
         description={

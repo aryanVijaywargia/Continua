@@ -298,6 +298,20 @@ describe('TraceDetailPage', () => {
     expect(within(heading).getByText('Unnamed trace')).toHaveClass('text-fg-3');
   });
 
+  it('links a session with a white-space-only external ID as "Unnamed session" (#674)', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () => jsonResponse({ ...TRACE_DETAIL, session_external_id: '   ' }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const link = await screen.findByRole('link', { name: 'Open session Unnamed session' });
+    expect(link).toHaveAttribute('href', `/sessions/${SESSION_ID}`);
+    expect(within(link).getByText('Unnamed session')).toHaveClass('text-fg-3');
+  });
+
   it.each([
     ['an empty', ''],
     ['a white-space-only', '   '],

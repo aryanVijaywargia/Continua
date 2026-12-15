@@ -588,4 +588,21 @@ describe('SessionComparePage', () => {
       expect(within(toggle.closest('tr')!).getByText('Unnamed step')).toHaveClass('text-fg-3');
     }
   );
+
+  it('titles a session with a blank name and external ID "Unnamed session" (#674)', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionCompare: () =>
+          jsonResponse({
+            ...SESSION_COMPARE,
+            session: { ...SESSION_COMPARE.session, name: undefined, external_id: '   ' },
+          }),
+      })
+    );
+
+    renderTraceRoutes([COMPARE_URL]);
+
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Unnamed session' });
+    expect(within(heading).getByText('Unnamed session')).toHaveClass('text-fg-3');
+  });
 });

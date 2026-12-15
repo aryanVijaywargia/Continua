@@ -1001,6 +1001,23 @@ describe('TracesPage', () => {
     expect(within(row).getByText('2 failed')).toBeInTheDocument();
   });
 
+  it('links a session with a white-space-only external ID as "Unnamed session" (#674)', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        list: () =>
+          jsonResponse({ traces: [{ ...TRACE_ONE, session_external_id: '   ' }], total: 1 }),
+      })
+    );
+
+    renderTraceRoutes(['/traces']);
+    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+
+    const link = within(getTraceRow('Checkout Trace')).getByRole('link', { name: 'Unnamed session' });
+    expect(link).toHaveAttribute('href', `/sessions/${SESSION_ID}`);
+    expect(link).toHaveAttribute('title', SESSION_ID);
+    expect(within(link).getByText('Unnamed session')).toHaveClass('text-fg-3');
+  });
+
   it('shows the random end of UUIDv7 trace and session IDs, so rows from one minute differ', async () => {
     // UUIDv7 IDs from the same minute share their first 8 characters.
     const firstTraceId = '01a276da-fbbc-795a-9071-2bf46a533100';

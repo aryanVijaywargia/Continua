@@ -334,7 +334,7 @@ function MessageRow({
   return null;
 }
 
-function stepLabel(step: TurnStep): string {
+function stepMeta(step: TurnStep): string {
   if (step.failedCount > 0) {
     return step.failedCount > 1 ? `failed ×${step.failedCount}` : 'failed';
   }
@@ -381,7 +381,7 @@ function StepsRow({
                 <span className="min-w-0 truncate">
                   <StepName name={step.name} />
                 </span>
-                <span className={`shrink-0 ${failed ? '' : 'text-fg-3'}`}>{stepLabel(step)}</span>
+                <span className={`shrink-0 ${failed ? '' : 'text-fg-3'}`}>{stepMeta(step)}</span>
               </Link>
             </li>
           );
