@@ -11,6 +11,7 @@ import {
 import { DateTime } from '../../components/ui/DateTime';
 import { SpanKindTag } from '../../components/ui/SpanKindTag';
 import { StatusPill } from '../../components/ui/StatusPill';
+import { TraceName } from '../../components/ui/TraceName';
 import { findPrimaryFailedSpan } from '../../utils/failureAnalysis';
 import {
   formatCost,
@@ -161,7 +162,7 @@ function TurnCard({
           state={{ returnTo }}
           className="min-w-0 max-w-full truncate hover:text-fg hover:underline"
         >
-          {trace.name}
+          <TraceName name={trace.name} />
         </Link>
         <span className="flex-1" />
         <span>{formatDerivedDuration(durationMs)}</span>

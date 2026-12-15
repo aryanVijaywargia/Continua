@@ -9,6 +9,7 @@ import { Btn } from '../components/DebuggerKit';
 import { DateTime } from '../components/ui/DateTime';
 import { PageHeader } from '../components/ui/PageHeader';
 import { StatusPill } from '../components/ui/StatusPill';
+import { TraceName } from '../components/ui/TraceName';
 import {
   ApiError,
   type CompareTraceHeader,
@@ -19,7 +20,7 @@ import {
   type SessionCompareResponse,
 } from '../api/client';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { formatCost, formatDerivedDuration, shortId } from '../utils/format';
+import { formatCost, formatDerivedDuration, shortId, traceLabel } from '../utils/format';
 import {
   buildCompareSearchParams,
   getCompareReturnToDestination,
@@ -246,7 +247,7 @@ function buildTraceOptions(
       trace.status === 'RUNNING' ? 'running' : formatDerivedDuration(trace.duration_ms);
     options.push({
       id,
-      label: `${shortId(id)} · ${trace.name} · ${duration}`,
+      label: `${shortId(id)} · ${traceLabel(trace.name)} · ${duration}`,
       running: trace.status === 'RUNNING',
     });
   };
@@ -440,7 +441,7 @@ function CompareTraceCard({
               state={{ returnTo: currentCompareUrl }}
               className="text-[14px] font-semibold text-accent hover:underline"
             >
-              {trace.name}
+              <TraceName name={trace.name} />
             </Link>
             {trace.engine ? <EngineBadge projectionState={trace.engine.projection_state} /> : null}
           </div>

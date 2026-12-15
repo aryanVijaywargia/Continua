@@ -168,6 +168,19 @@ export interface TraceTiming {
 /** Shown for a trace recorded without a name; ingest accepts one. */
 export const UNNAMED_TRACE_LABEL = 'Unnamed trace';
 
+/**
+ * A trace's name without its outer white space, or null when the name is
+ * missing, empty, or only white space.
+ */
+export function recordedTraceName(name: string | null | undefined): string | null {
+  return name?.trim() || null;
+}
+
+/** The text that stands for a trace: its name, else UNNAMED_TRACE_LABEL. */
+export function traceLabel(name: string | null | undefined): string {
+  return recordedTraceName(name) ?? UNNAMED_TRACE_LABEL;
+}
+
 /** Tooltip for a terminal trace whose duration is unknown. */
 export const UNAVAILABLE_DURATION_TITLE = 'No end time recorded, so the duration is unavailable.';
 

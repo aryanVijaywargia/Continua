@@ -139,6 +139,20 @@ describe('durations', () => {
       ['classify', 2, 1000, 2000],
     ]);
   });
+
+  it('puts names that differ only in white space, and traces without a name, in one row each', () => {
+    const rows = durationsByName([
+      endedAfter(1, { name: '' }),
+      endedAfter(2, { name: '   ' }),
+      endedAfter(3, { name: 'checkout' }),
+      endedAfter(4, { name: '  checkout  ' }),
+    ]);
+
+    expect(rows.map((row) => [row.name, row.count])).toEqual([
+      ['checkout', 2],
+      ['', 2],
+    ]);
+  });
 });
 
 describe('summarizeUsage', () => {
@@ -220,6 +234,17 @@ describe('groupFailures', () => {
         traceCount: 1,
         lastSeen: '2026-03-14T08:00:00.000Z',
       },
+    ]);
+  });
+
+  it('puts failed traces without a name and with no failed step in one group', () => {
+    const groups = groupFailures([
+      { trace: { ...TRACE_ONE, id: 'a', name: '' }, spans: [] },
+      { trace: { ...TRACE_ONE, id: 'b', name: '   ' }, spans: [] },
+    ]);
+
+    expect(groups.map((group) => [group.key, group.step, group.traceCount])).toEqual([
+      ['trace:', '', 2],
     ]);
   });
 });

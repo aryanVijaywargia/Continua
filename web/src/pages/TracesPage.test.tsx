@@ -942,17 +942,21 @@ describe('TracesPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('gives a trace without a name a visible, named link to its detail', async () => {
+  it.each([
+    ['an empty', ''],
+    ['a white-space-only', '   '],
+  ])('gives a trace with %s name a visible, named link to its detail', async (_kind, name) => {
     fetchMock.mockImplementation(
       buildFetchHandler({
-        list: () => jsonResponse({ traces: [{ ...TRACE_ONE, name: '' }], total: 1 }),
+        list: () => jsonResponse({ traces: [{ ...TRACE_ONE, name }], total: 1 }),
       })
     );
 
     renderTraceRoutes(['/traces']);
 
     const link = await screen.findByRole('link', { name: 'Unnamed trace checkout' });
-    expect(link).toHaveTextContent('Unnamed trace');
+    expect(link).toHaveTextContent(/^Unnamed trace$/);
+    expect(within(link).getByText('Unnamed trace')).toHaveClass('text-fg-3');
     expect(link).toHaveAttribute('href', `/traces/${TRACE_ONE.id}`);
   });
 

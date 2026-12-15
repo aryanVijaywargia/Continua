@@ -279,6 +279,24 @@ describe('TraceDetailPage', () => {
     expect(screen.getByRole('region', { name: 'Execution steps' })).toBeInTheDocument();
   });
 
+  it.each([
+    ['an empty', 'desktop', '', true],
+    ['an empty', 'narrow', '', false],
+    ['a white-space-only', 'desktop', '   ', true],
+    ['a white-space-only', 'narrow', '   ', false],
+  ])('titles a trace with %s name "Unnamed trace" in the %s layout', async (_kind, _layout, name, wide) => {
+    setMatchMediaMatches(wide);
+    fetchMock.mockImplementation(
+      buildFetchHandler({ detail: () => jsonResponse({ ...TRACE_DETAIL, name }) })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Unnamed trace' });
+    expect(heading).toHaveTextContent(/^Unnamed trace$/);
+    expect(within(heading).getByText('Unnamed trace')).toHaveClass('text-fg-3');
+  });
+
   it('opens a failed trace on the failing step under a failure banner, on its Events tab', async () => {
     const user = userEvent.setup();
     const spans = createFailedRefundSpans();

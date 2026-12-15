@@ -4,6 +4,7 @@ import { Check, ChevronDown } from 'lucide-react';
 import type { Trace } from '../../api/client';
 import { DateTime } from '../../components/ui/DateTime';
 import { SpanKindTag } from '../../components/ui/SpanKindTag';
+import { TraceName } from '../../components/ui/TraceName';
 import { formatCost, formatDuration } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import {
@@ -225,11 +226,18 @@ export function NeedsAttention({
                     <th scope="row" className="overflow-hidden border-b border-line py-[9px] pl-4 pr-2 font-normal">
                       <Link
                         to={groupLink(group)}
-                        title={`Traces with failures that mention ${group.step}`}
+                        title={
+                          group.step
+                            ? `Traces with failures that mention ${group.step}`
+                            : 'Traces with failures'
+                        }
                         className="flex min-w-0 items-center gap-2 text-fg hover:text-accent"
                       >
                         <SpanKindTag kind={group.kind ?? 'trace'} />
-                        <span className="truncate">{group.step}</span>
+                        <span className="truncate">
+                          {/* A group without a step kind is named by its trace. */}
+                          {group.kind ? group.step : <TraceName name={group.step} />}
+                        </span>
                       </Link>
                     </th>
                     <td className="overflow-hidden border-b border-line px-2 py-[9px]">
@@ -309,7 +317,9 @@ export function DurationByName({
               title={`${row.count} completed ${row.count === 1 ? 'trace' : 'traces'}`}
               className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 font-mono text-xs sm:grid-cols-[minmax(96px,190px)_minmax(0,1fr)_auto]"
             >
-              <span className="truncate text-fg">{row.name}</span>
+              <span className="truncate text-fg">
+                <TraceName name={row.name} />
+              </span>
               <span className="order-last col-span-2 h-2 sm:order-none sm:col-span-1">
                 <span
                   className="block h-2 min-w-[4px] rounded-sm bg-bar"
@@ -394,7 +404,7 @@ export function RunningNow({
                   state={{ returnTo }}
                   className="min-w-0 flex-1 truncate text-fg hover:text-accent"
                 >
-                  {trace.name}
+                  <TraceName name={trace.name} />
                 </Link>
                 <span className={`shrink-0 ${waiting ? 'text-warn' : 'text-fg-2'}`}>
                   {waiting

@@ -7,6 +7,7 @@ Building blocks for the debugger redesign. Use these before you add a page-local
 - `DateTime` — local date-time ("Today 14:02:11"); the UTC ISO value is the `title` tooltip. `relative` shows "3m ago".
 - `Tabs` / `TabPanel` — accessible tablist (`role="tab"`, `aria-selected`, arrow/Home/End keys); pair them with the same `idPrefix`.
 - `StatusPill` — run and span status (OK, Failed, Running, Waiting, Cancelled, Completed); `boxed` for header use.
+- `TraceName` — a trace's name, or a muted "Unnamed trace" when the name is missing, empty, or only white space. For plain text (tab titles, options, tooltips), use `traceLabel` from `utils/format.ts`.
 - `SpanKindTag` — mono span-kind label (AGENT, LLM, TOOL, RETR, EMBED, STATE) in its kind color.
 - `PageHeader` / `PageHeaderStats` — breadcrumb, title row (status, title, description, actions), and a stats strip.
 - `NotFoundState` / `LoadErrorState` (`PageState.tsx`) — a whole page with no record (heading, one line, a link out), and a page that failed to load (error text, Retry).
