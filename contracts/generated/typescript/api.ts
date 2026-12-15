@@ -652,10 +652,146 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the AI settings
+         * @description Returns the model provider, its endpoint and models, where the API key comes from
+         *     (never the key: only its last 4 characters), what the model can do, the redaction
+         *     flag of the selected project, and whether the user must agree before data goes to
+         *     the provider's host.
+         *
+         *     The `/api/ai` routes exist only when the server runs with `CONTINUA_AI_PREVIEW=1`,
+         *     and `CONTINUA_AI_DISABLED=1` removes them always. Without them, the server answers
+         *     404.
+         *
+         */
+        get: operations["getAISettings"];
+        /**
+         * Change the AI settings
+         * @description Changes the fields that the body names. A field left out stays as it is, and an
+         *     empty string clears the setting.
+         *
+         *     `api_key` goes to the OS keychain, or to `$CONTINUA_HOME/credentials.json` (mode
+         *     0600) where no keychain exists, and never to the database. An empty `api_key`
+         *     deletes the stored key.
+         *
+         *     On a server without a bearer token, only a client on the same machine that connects
+         *     straight to the server (with no `Forwarded` or `X-Forwarded-For` header) can change
+         *     the settings. A new `provider` without a `base_url` resets the endpoint to the
+         *     provider's default.
+         *
+         *     `redact` applies to the selected project. `consent_host` records that the user
+         *     agrees to send data to the provider's host: it must be the `remote_host` of the
+         *     settings. A setting in `from_env` comes from the environment and cannot change.
+         *
+         */
+        put: operations["updateAISettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/settings/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test the connection to the configured model
+         * @description Sends one small request, which holds no user data, to the configured model and
+         *     asks for two tool calls in one turn. The answer shows whether the model calls
+         *     tools, and in parallel. The server stores the result for this provider, endpoint
+         *     and model, and the settings return it in `capabilities`.
+         *
+         *     The request carries the API key, so a remote host needs the user's consent first,
+         *     and on a server without a bearer token only a client on the same machine can run
+         *     a test.
+         *
+         */
+        post: operations["testAISettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AISettings: {
+            /** @description The model provider, one of the `providers`; empty when none is configured. */
+            provider: string;
+            /** @description The provider's endpoint, which is the configured one or the provider's default. */
+            base_url: string;
+            model: string;
+            /** @description The model for small, quick steps. When it is empty, `model` serves them. */
+            fast_model: string;
+            /** @description The settings that the environment sets, which a change cannot touch: `provider`, `base_url`, `model`, `fast_model` and `api_key`. */
+            from_env: string[];
+            api_key: components["schemas"]["AIKey"];
+            /** @description Whether the selected project replaces secrets and personal data with placeholders before they go to a model. It is on unless the project turns it off. */
+            redact: boolean;
+            /** @description The host of the provider when it is not this machine; empty for a local model. */
+            remote_host: string;
+            /** @description Whether the user must agree before data goes to `remote_host`. */
+            consent_required: boolean;
+            capabilities?: components["schemas"]["AICapabilities"];
+            /** @description The providers that the server supports. */
+            providers: components["schemas"]["AIProviderInfo"][];
+        };
+        AIKey: {
+            set: boolean;
+            /**
+             * @description Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+             * @enum {string}
+             */
+            source?: "env" | "keychain" | "file";
+            /** @description The last 4 characters of the key. A key of 8 characters or fewer shows none. */
+            last4?: string;
+        };
+        AICapabilities: {
+            /** @description Whether the model calls tools. */
+            tools: boolean;
+            /** @description Whether the model calls more than one tool in one turn. */
+            parallel_tools: boolean;
+            /** @description The tokens that a request can hold. */
+            context_window: number;
+            /** @description Whether the provider caches the start of a request. */
+            cache: boolean;
+            /**
+             * Format: date-time
+             * @description When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.
+             */
+            tested_at?: string;
+        };
+        AIProviderInfo: {
+            name: string;
+            /** @description The endpoint that the provider uses when none is configured. */
+            base_url: string;
+            needs_key: boolean;
+        };
+        AISettingsUpdate: {
+            provider?: string;
+            base_url?: string;
+            model?: string;
+            fast_model?: string;
+            api_key?: string;
+            redact?: boolean;
+            consent_host?: string;
+        };
         Error: {
             code: string;
             message: string;
@@ -3389,6 +3525,160 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComparisonTooLargeError"];
+                };
+            };
+        };
+    };
+    getAISettings: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The effective AI settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISettings"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateAISettings: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AISettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The AI settings after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISettings"];
+                };
+            };
+            /** @description A value that cannot be used, with code `invalid_setting` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A change from a client that is not on this machine, on a server without a bearer token, with code `remote_change` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A change to a setting that the environment sets, with code `set_by_env` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    testAISettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the model can do, as the test measured it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AICapabilities"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A test from a client that is not on this machine, on a server without a bearer token, with code `remote_change` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No provider, model or API key is configured, with code `ai_not_configured`; or
+             *     the user has not agreed to send data to the provider's remote host, with code
+             *     `consent_required`
+             *      */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The model provider failed the request, with code `provider_error` and the provider's message */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
