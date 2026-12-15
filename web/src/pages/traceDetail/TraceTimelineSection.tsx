@@ -12,6 +12,7 @@ import {
 } from '../../utils/timelineRows';
 import { deriveWaterfallWindow } from '../../utils/waterfallTime';
 import { InspectorEmptyState } from './CompactPayloadInspector';
+import { TimelineNotLoaded } from './TimelineNotLoaded';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
 const TIMELINE_FILTERS: Array<{ id: TimelineRowType | 'all'; label: string }> = [
@@ -23,7 +24,7 @@ const TIMELINE_FILTERS: Array<{ id: TimelineRowType | 'all'; label: string }> = 
 
 /** Chronological trace events with a zoomable phase ribbon and type filters. */
 export function TraceTimelineSection() {
-  const { events, selectSpanAndShowDetails, spanIndex, spans, trace } =
+  const { events, selectSpanAndShowDetails, spanIndex, spans, timelineLoad, trace } =
     useTraceDetailWorkspace();
   const [zoom, setZoom] = useState(1);
   const [filter, setFilter] = useState<TimelineRowType | 'all'>('all');
@@ -72,6 +73,10 @@ export function TraceTimelineSection() {
     });
     return counts;
   }, [rows]);
+
+  if (!timelineLoad.hasSnapshot) {
+    return <TimelineNotLoaded className="px-5 py-4" />;
+  }
 
   const filteredRows = filter === 'all' ? rows : rows.filter((row) => row.type === filter);
 
