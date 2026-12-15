@@ -103,10 +103,13 @@ func TestServeTakesTheNextPortWhen8080IsTaken(t *testing.T) {
 	assert.LessOrEqual(t, port, 8080+portFallbacks)
 	assert.Regexp(t, `Port 8080 is not available \([^)]+\), so Continua listens on port `+strconv.Itoa(port)+
 		`\. Point the SDK at it with CONTINUA_ENDPOINT=`+regexp.QuoteMeta(url)+`\.\n`, out.String())
+	// Another Continua server on this machine may answer on 8080 or a port after it: doctor
+	// lists each one, and does not claim that any uses this data folder (#665).
 	doctorOut, err := runCommand(t, nil, "doctor")
 	require.NoError(t, err, doctorOut)
-	assert.Contains(t, doctorOut, "Port:     127.0.0.1:8080 is in use by another program, and a Continua "+
-		"server answers on port "+strconv.Itoa(port)+": "+url+"\n")
+	assert.Regexp(t, `Port:     127\.0\.0\.1:8080 is in use, so continua takes the next free port: `+
+		`(a Continua server answers at|Continua servers answer at) (\S+, )*`+regexp.QuoteMeta(url)+
+		`[ ,].*may use another data folder\)\n`, doctorOut)
 	stop()
 
 	t.Setenv("PORT", "8080")
