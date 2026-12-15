@@ -9,7 +9,8 @@ import (
 )
 
 // The SPA fallback answers every path the router did not claim. Only a page read may
-// get the SPA; an API path or a write must fail visibly instead of a 200 HTML page.
+// get the SPA; a write must fail visibly instead of a 200 HTML page. The API router
+// answers the paths under /api/ and /v1/ (internal/api router_errors_test.go).
 func TestHandlerServesTheSPAOnlyForPageReads(t *testing.T) {
 	t.Parallel()
 
@@ -21,10 +22,6 @@ func TestHandlerServesTheSPAOnlyForPageReads(t *testing.T) {
 		{http.MethodGet, "/traces", http.StatusOK},
 		{http.MethodHead, "/traces", http.StatusOK},
 		{http.MethodPost, "/traces", http.StatusMethodNotAllowed},
-		{http.MethodGet, "/v1/ingest", http.StatusNotFound},
-		{http.MethodPut, "/v1/ingest", http.StatusNotFound},
-		{http.MethodPost, "/v1/unknown", http.StatusNotFound},
-		{http.MethodGet, "/api/unknown", http.StatusNotFound},
 	}
 	handler := Handler()
 	for _, tt := range tests {

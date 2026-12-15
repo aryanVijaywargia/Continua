@@ -18,7 +18,7 @@ Use this path for first contact and to ingest your own traces.
 - Git
 - Go 1.25+
 - Node.js 20+ and pnpm 9+ (to build the UI)
-- A free local port `8080`
+- Local port `8080`, or `continua` takes the next free port
 
 ### Run
 
@@ -40,7 +40,8 @@ does not need to run. A second run adds nothing.
 `~/.continua/continua.db` (set `CONTINUA_HOME` to keep it in another directory), applies
 the database migrations, creates the `default` project, and listens on
 `http://127.0.0.1:8080`. On
-this loopback bind, the UI and the API need no credential.
+this loopback bind, the UI and the API need no credential. `continua --open` also opens the
+UI in your browser once the server listens.
 
 Health check:
 
@@ -56,6 +57,17 @@ the `default` project:
 ```bash
 make e2e
 ```
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `continua` or `continua serve` | Starts the server. `--open` opens the UI in the default browser once the server listens. When `PORT` is not set and another program holds `8080`, the server listens on the next free port up to `8090` and prints its URL and the reason; set `CONTINUA_ENDPOINT` to that URL for the SDK. When `PORT` is set and the port is in use, the server does not start |
+| `continua demo` | Loads three sample traces into the `demo` project |
+| `continua doctor` | Prints the version, the data file and its size, the schema versions, whether a server or another program has the file open, whether the port is free or a Continua server answers on it (when another program holds `8080`, also on `8081` to `8090`), and whether the engine is available. It exits with status 1 when it finds a problem that stops the server or the engine from starting, such as a schema newer than the binary. It writes no data and applies no migration. When no program has the file open and a crash left a WAL, SQLite moves that WAL into the file as doctor closes it, as the next start would |
+| `continua reset` | Deletes `continua.db` in `CONTINUA_HOME` with every trace in it, and its `-wal` and `-shm` files, also when `continua.db` is not an SQLite database. It deletes no other file, and keeps the empty `.write.lock` file. It asks first; `--yes` deletes without asking, and is necessary when stdin is not a terminal. It refuses while a server or another program has the file open. SQLite only |
+| `continua export <trace>` | Writes one trace, with its spans, their payloads and events, its session and its project, to a new SQLite file: `<trace>.continua.db`, or the path that `-o` gives. `<trace>` is the id in the trace's URL, or its `trace_id`. To open the file, copy it to an empty directory as `continua.db` and start `continua` with `CONTINUA_HOME` set to that directory. Like a start, export first applies the migrations that the data file does not have yet. Ctrl-C stops it and deletes the unfinished file. SQLite only |
+| `continua version` or `continua --version` | Prints the version, the commit and the build date |
 
 ## Native dev console
 
@@ -119,7 +131,7 @@ No variable is required. Common optional variables:
 | `DATABASE_URL` | unset | Postgres connection string. When it is set, the server stores its data in Postgres and serves the durable engine, which needs Postgres until the next release |
 | `HOST` | `127.0.0.1` | Server bind host |
 | `CONTINUA_AUTH_TOKEN` | unset | Bearer token every API request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. The debugger console asks for it |
-| `PORT` | `8080` | Server bind port |
+| `PORT` | `8080` | Server bind port. When `PORT` is not set and `8080` is in use, the server takes the next free port up to `8090`. When `PORT` is set, the server uses only that port |
 | `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |
 
@@ -143,7 +155,9 @@ always on.
 
 ## Troubleshooting
 
-Port `8080` is already in use:
+Port `8080` is already in use: when `PORT` is not set, `continua` listens on the next free
+port and prints its URL. `continua doctor` tells whether a Continua server or another
+program holds the port. To find the program:
 
 ```bash
 lsof -nP -iTCP:8080

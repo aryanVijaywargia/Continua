@@ -9,7 +9,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from .client import _get_client_if_initialized
+from .client import _exception_text, _get_client_if_initialized
 from .trace import get_current_trace
 
 # Context variable for the current span
@@ -18,7 +18,16 @@ _current_span: ContextVar[SpanContext | None] = ContextVar(
 )
 
 SpanKind = Literal[
-    "llm", "tool", "agent", "chain", "retrieval", "embedding", "generation", "default"
+    "llm",
+    "tool",
+    "agent",
+    "chain",
+    "retrieval",
+    "embedding",
+    "generation",
+    "evaluator",
+    "guardrail",
+    "default",
 ]
 _MAX_EVENT_SEQUENCE = 2_147_483_647
 # The server rejects the whole batch when a span carries a token count outside
@@ -26,10 +35,20 @@ _MAX_EVENT_SEQUENCE = 2_147_483_647
 _MAX_TOKEN_COUNT = 1_000_000_000_000
 
 
+# The same holds for a cost outside 0..999999.999999, the range of the server's
+# NUMERIC(12,6) span cost.
+_MAX_COST = 999_999.999999
+
+
 def _check_token_counts(**counts: int | None) -> None:
     for name, value in counts.items():
         if value is not None and not 0 <= value <= _MAX_TOKEN_COUNT:
             raise ValueError(f"{name} must be between 0 and {_MAX_TOKEN_COUNT}, got {value}")
+
+
+def _check_cost(cost: float | None) -> None:
+    if cost is not None and not 0 <= cost <= _MAX_COST:
+        raise ValueError(f"cost must be between 0 and {_MAX_COST}, got {cost}")
 
 
 def get_current_span() -> SpanContext | None:
@@ -132,16 +151,22 @@ class SpanContext:
         self._total_tokens = total or ((prompt or 0) + (completion or 0))
 
     def set_cost(self, cost: float) -> None:
-        """Set the cost for this span."""
+        """Set the cost for this span, from 0 to 999999.999999."""
+        _check_cost(cost)
         self._total_cost = cost
 
     def set_metadata(self, key: str, value: Any) -> None:
         """Set a metadata value."""
         self.metadata[key] = value
 
-    def set_error(self, message: str) -> None:
-        """Mark this span as failed with an error message."""
+    def set_error(self, message: str | BaseException) -> None:
+        """Mark this span as failed with an error message.
+
+        An exception is stored as "TypeName: message".
+        """
         self.status = "failed"
+        if isinstance(message, BaseException):
+            message = _exception_text(message)
         self.status_message = message
 
     def set_llm_response(
@@ -170,6 +195,7 @@ class SpanContext:
                 helper is used on the span
         """
         _check_token_counts(tokens_in=tokens_in, tokens_out=tokens_out)
+        _check_cost(cost)
         self._model = model
         self._provider = provider
         self._input = messages

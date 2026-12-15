@@ -415,10 +415,19 @@ class EngineControlResponse(BaseModel):
 
 
 class Kind(Enum):
+    """
+    The span's ingest type in upper case; the default type is CUSTOM
+    """
+
     LLM = "LLM"
     TOOL = "TOOL"
     CHAIN = "CHAIN"
     AGENT = "AGENT"
+    RETRIEVAL = "RETRIEVAL"
+    EMBEDDING = "EMBEDDING"
+    GENERATION = "GENERATION"
+    EVALUATOR = "EVALUATOR"
+    GUARDRAIL = "GUARDRAIL"
     CUSTOM = "CUSTOM"
 
 
@@ -446,7 +455,10 @@ class Span(BaseModel):
         None, description="External parent span identifier"
     )
     name: str
-    kind: Kind
+    kind: Kind = Field(
+        ...,
+        description="The span's ingest type in upper case; the default type is CUSTOM",
+    )
     status: Status2
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -622,7 +634,10 @@ class CompareSpanSummary(BaseModel):
     span_id: str
     parent_span_id: str | None = None
     name: str
-    kind: Kind
+    kind: Kind = Field(
+        ...,
+        description="The span's ingest type in upper case; the default type is CUSTOM",
+    )
     status: Status5
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -693,7 +708,9 @@ class IngestSpanInput(BaseModel):
     status_message: str | None = None
     level: Level | None = Level.default
     start_time: AwareDatetime
-    end_time: AwareDatetime | None = None
+    end_time: AwareDatetime | None = Field(
+        None, description="Must not be before start_time."
+    )
     input: Any | None = Field(
         None, description="Span input data (any JSON-serializable value)"
     )
@@ -711,7 +728,7 @@ class IngestSpanInput(BaseModel):
         ge=0,
         le=1000000000000,
     )
-    total_cost: float | None = None
+    total_cost: float | None = Field(None, ge=0.0, le=999999.999999)
     metadata: dict[str, Any] | None = None
     sequence: int | None = None
     depth: int | None = None
@@ -1635,10 +1652,26 @@ class TraceDetail(Trace):
     tags: list[str] | None = None
     environment: str | None = None
     release: str | None = None
-    input: Any | None = Field(None, description="Trace input payload (any valid JSON)")
-    output: Any | None = Field(
-        None, description="Trace output payload (any valid JSON)"
+    input: Any | None = Field(
+        None, description="Trace input payload (any valid JSON), truncated past 64 KB"
     )
+    input_truncated: bool | None = Field(
+        None, description="True when the stored input was truncated"
+    )
+    input_original_size_bytes: int | None = Field(
+        None, description="The size of the input as sent, when it was truncated"
+    )
+    input_truncation_reason: str | None = None
+    output: Any | None = Field(
+        None, description="Trace output payload (any valid JSON), truncated past 64 KB"
+    )
+    output_truncated: bool | None = Field(
+        None, description="True when the stored output was truncated"
+    )
+    output_original_size_bytes: int | None = Field(
+        None, description="The size of the output as sent, when it was truncated"
+    )
+    output_truncation_reason: str | None = None
     engine: EngineRunSummary | None = None
 
 
@@ -1733,16 +1766,22 @@ class IngestTraceInput(BaseModel):
     tags: list[str] | None = None
     environment: str | None = None
     release: str | None = None
-    metadata: dict[str, Any] | None = None
+    metadata: dict[str, Any] | None = Field(
+        None, description="Truncated past 64 KB, as a span's metadata is"
+    )
     input: Any | None = Field(
-        None, description="Trace input data (any JSON-serializable value)"
+        None,
+        description="Trace input data (any JSON-serializable value), truncated past 64 KB",
     )
     output: Any | None = Field(
-        None, description="Trace output data (any JSON-serializable value)"
+        None,
+        description="Trace output data (any JSON-serializable value), truncated past 64 KB",
     )
     status: Status6 | None = Status6.running
     start_time: AwareDatetime | None = None
-    end_time: AwareDatetime | None = None
+    end_time: AwareDatetime | None = Field(
+        None, description="Must not be before start_time when the record sets both."
+    )
 
 
 class RunDetail(Run):

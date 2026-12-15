@@ -6,6 +6,9 @@ const KIND_TAGS: Record<string, { label: string; color: string }> = {
   RETR: { label: 'RETR', color: 'text-kind-retr' },
   EMBEDDING: { label: 'EMBED', color: 'text-kind-embed' },
   EMBED: { label: 'EMBED', color: 'text-kind-embed' },
+  GENERATION: { label: 'GEN', color: 'text-kind-llm' },
+  EVALUATOR: { label: 'EVAL', color: 'text-fg-2' },
+  GUARDRAIL: { label: 'GUARD', color: 'text-fg-2' },
   STATE: { label: 'STATE', color: 'text-kind-state' },
   CHAIN: { label: 'CHAIN', color: 'text-fg-2' },
 };

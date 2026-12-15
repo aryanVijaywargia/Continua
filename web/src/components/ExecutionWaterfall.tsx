@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { Span, TimelineEvent } from '../api/client';
 import { useVirtualRows } from '../hooks/useVirtualRows';
@@ -79,14 +79,24 @@ export function ExecutionWaterfall({
     virtualRows,
   } = useVirtualRows({ estimatedRowHeight: WATERFALL_ROW_HEIGHT, rows });
 
+  // Scroll to each new reveal target once its row is in the list (its
+  // ancestors may expand a render later). A later change of the rows (expand,
+  // filters, live refresh) keeps the operator's scroll position.
+  const revealedTarget = useRef<string | null>(null);
   useEffect(() => {
+    if (revealTarget === revealedTarget.current) {
+      return;
+    }
     if (!revealTarget) {
+      revealedTarget.current = null;
       return;
     }
     const rowIndex = rows.findIndex((row) => row.span.span_id === revealTarget);
-    if (rowIndex !== -1) {
-      scrollToIndex(rowIndex);
+    if (rowIndex === -1) {
+      return;
     }
+    revealedTarget.current = revealTarget;
+    scrollToIndex(rowIndex);
   }, [revealTarget, rows, scrollToIndex]);
 
   if (spans.length === 0 || !range) {

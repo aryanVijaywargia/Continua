@@ -10,6 +10,7 @@ import {
   formatDuration,
   formatTokens,
   getTraceTiming,
+  shortId,
   UNAVAILABLE_DURATION_TITLE,
   UNNAMED_TRACE_LABEL,
 } from '../../utils/format';
@@ -17,7 +18,6 @@ import { appendProjectToPath } from '../../utils/projectSearchParams';
 import type { SortDirection } from '../../utils/tracesSearchParams';
 import { TRACE_COLUMNS, type TraceColumnId } from './traceColumns';
 import { isTypingTarget } from './keyboard';
-import { shortTraceId } from './traceListFormat';
 
 const HIGH_COST_USD = 1;
 const ROW_STEPS: Record<string, number> = { j: 1, k: -1 };
@@ -196,7 +196,7 @@ function TraceRow({
         <div className="flex min-w-0 flex-col gap-px">
           {/* Ingest accepts traces without a name; the detail link still needs text. */}
           <Link
-            aria-label={trace.name || `${UNNAMED_TRACE_LABEL} ${shortTraceId(trace.id)}`}
+            aria-label={trace.name || `${UNNAMED_TRACE_LABEL} ${shortId(trace.id)}`}
             to={tracePath}
             state={{ returnTo }}
             className="min-w-0 truncate font-mono text-xs text-fg hover:text-accent"
@@ -205,7 +205,7 @@ function TraceRow({
           </Link>
           <div className="flex min-w-0 items-center gap-2 text-xs text-fg-2">
             <span className="shrink-0 font-mono text-[11px] text-fg-3" title={trace.id}>
-              {shortTraceId(trace.id)}
+              {shortId(trace.id)}
             </span>
             {trace.engine ? (
               <span className="inline-flex min-w-0 items-center gap-1 truncate">
@@ -224,7 +224,7 @@ function TraceRow({
               title={trace.session_external_id ?? trace.session_id}
               className="block truncate font-mono text-xs text-accent hover:underline"
             >
-              {trace.session_external_id ?? shortTraceId(trace.session_id)}
+              {trace.session_external_id ?? shortId(trace.session_id)}
             </Link>
           ) : (
             <span className="font-mono text-xs text-fg-3">none</span>
