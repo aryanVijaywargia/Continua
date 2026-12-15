@@ -10,6 +10,7 @@ import enum
 import json
 import logging
 import math
+import operator
 import random
 import time
 import uuid
@@ -54,6 +55,23 @@ _CUT_FIELDS = ("input", "output", "metadata", "payload", "message")
 # The server types these as JSON objects, so a cut keeps them objects: a string there
 # would fail validation for the whole request.
 _OBJECT_FIELDS = ("metadata", "payload")
+# The fields that the server types as numbers (IngestSpanInput and IngestEventInput in
+# contracts/openapi/openapi.yaml), and whether each is an integer. A value there that is
+# not a JSON number fails the whole request.
+_NUMBER_FIELDS: dict[str, dict[str, bool]] = {
+    "spans": {
+        "prompt_tokens": True,
+        "completion_tokens": True,
+        "total_tokens": True,
+        "total_cost": False,
+        "sequence": True,
+        "depth": True,
+    },
+    "events": {"sequence": True},
+}
+# json writes a NUL character as this escape. The server rejects a whole request with a
+# NUL in any string.
+_NUL_ESCAPE = b"\\u0000"
 
 
 def _module_shutdown() -> None:
@@ -251,14 +269,10 @@ class Continua:
         for chunk in _pack_by_size(items):
             self._send_chunk(chunk)
 
-    def _send_chunk(self, chunk: list[tuple[str, dict[str, Any]]]) -> None:
+    def _send_chunk(self, chunk: list[tuple[str, bytes]]) -> None:
         """Send one ingest request, splitting it again if the server answers 413."""
-        payload: dict[str, Any] = {"batch_key": str(uuid.uuid4())}
-        for kind, item in chunk:
-            payload.setdefault(kind, []).append(item)
-
         try:
-            self._send_with_retry("/v1/ingest", payload)
+            self._send_with_retry("/v1/ingest", _request_body(chunk))
         except (AuthenticationError, ValidationError, RateLimitError, NetworkError) as e:
             cause = e.__cause__
             too_large = (
@@ -270,17 +284,20 @@ class Continua:
                 self._send_chunk(chunk[middle:])
                 return
             # Log but don't raise - we don't want to crash the application
+            kinds = [kind for kind, _ in chunk]
             dropped = ", ".join(
-                f"{len(payload.get(kind, []))} {kind}" for kind in ("traces", "spans", "events")
+                f"{kinds.count(kind)} {kind}" for kind in ("traces", "spans", "events")
             )
             logger.error("Continua: dropped %s: %s", dropped, e)
 
-    def _send_with_retry(self, path: str, payload: dict[str, Any]) -> httpx.Response:
-        """POST payload to path, with exponential backoff retry.
+    def _send_with_retry(self, path: str, body: bytes) -> httpx.Response:
+        """POST a JSON body to path, with exponential backoff retry.
+
+        Every attempt sends the same bytes, so a retry keeps the body's batch_key.
 
         Args:
             path: API path to call
-            payload: JSON body to send
+            body: Encoded JSON body to send
 
         Returns:
             The successful response
@@ -295,7 +312,10 @@ class Continua:
 
         for attempt in range(self.max_retries + 1):
             try:
-                response = self._client.post(path, json=payload)
+                # The same Content-Type header that httpx sets for json=.
+                response = self._client.post(
+                    path, content=body, headers={"Content-Type": "application/json"}
+                )
 
                 # Handle specific HTTP error codes
                 if response.status_code == 401:
@@ -379,44 +399,88 @@ def _json_bytes(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
 
 
-def _encode_item(kind: str, item: dict[str, Any]) -> tuple[dict[str, Any], int] | None:
-    """Return item and its encoded size, or None when it cannot be encoded.
+def _encode_item(kind: str, item: dict[str, Any]) -> bytes | None:
+    """Return the JSON bytes to send for item, or None when it cannot be encoded.
 
-    An item that json cannot encode is replaced by a converted copy (see _json_safe). Only
-    an item that still fails is dropped, with one log record, so the rest of the batch is
-    still sent.
+    An item that json cannot encode, or that holds a NUL character, is sent as a converted
+    copy (see _json_safe_record). Only an item that still fails is dropped, with one log
+    record, so the rest of the batch is still sent. An item too large to send even alone
+    has its payload fields cut (see _cut_payloads), because the server would truncate them
+    to 64 KiB anyway.
     """
     try:
-        return item, len(_json_bytes(item))
+        encoded: bytes | None = _json_bytes(item)
     except Exception:
-        pass
+        encoded = None
     try:
-        safe = _json_safe(item, set())
-        return safe, len(_json_bytes(safe))
+        # A false match on the literal text \u0000 costs one conversion and changes nothing.
+        if encoded is None or _NUL_ESCAPE in encoded:
+            item = _json_safe_record(kind, item)
+            encoded = _json_bytes(item)
+        if len(encoded) > _MAX_REQUEST_BYTES:
+            encoded = _json_bytes(_cut_payloads(item))
     except Exception as e:
         logger.error("Continua: dropped 1 %s that cannot be encoded as JSON: %s", kind, e)
         return None
+    return encoded
+
+
+def _json_safe_record(kind: str, item: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of item that json can encode (see _json_safe).
+
+    A field that the server types as a number (see _NUMBER_FIELDS) stays a JSON number:
+    a Decimal becomes a float, an object with __index__ an int, and anything else null.
+    Text there would fail the whole request.
+    """
+    safe: dict[str, Any] = _json_safe(item, set())
+    for field, integer in _NUMBER_FIELDS.get(kind, {}).items():
+        if field in item:
+            safe[field] = _json_number(item[field], integer)
+    return safe
+
+
+def _json_number(value: Any, integer: bool) -> int | float | None:
+    """Return value as a finite JSON number, an int when integer is set, else None."""
+    try:
+        return operator.index(value)  # int, NumPy integer, anything with __index__
+    except TypeError:
+        pass
+    try:
+        number = float(value)  # Decimal, NumPy float
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number):
+        return None
+    if integer:
+        return int(number) if number.is_integer() else None
+    return number
 
 
 def _json_safe(value: Any, open_ids: set[int]) -> Any:
     """Return a copy of value that json can encode, for a record that failed to encode.
 
-    - NaN and infinity become null, as in JavaScript's JSON.stringify. Text would fail
-      the server's validation of a numeric field such as total_cost.
+    - NaN and infinity become null, as in JavaScript's JSON.stringify.
+    - A NUL character in a string or a key becomes U+FFFD. The server rejects a whole
+      request with a NUL in any string.
     - datetime, date, and time become ISO 8601 text.
     - Decimal becomes its exact text. The server reads a JSON number as a 64-bit float.
+      A field the server types as a number is the exception (see _json_safe_record).
     - bytes become their UTF-8 text, or "<bytes len=N>" when they are not UTF-8 or hold
-      a NUL. The server rejects a whole request with a NUL in any string.
+      a NUL.
     - An exception becomes "TypeName: message". An Enum becomes its value.
     - A set becomes a list, sorted when its items can be sorted. A tuple becomes a list.
     - A dataclass or a Pydantic model becomes a dict of its fields.
+    - An object with tolist() or item(), such as a NumPy array or scalar, becomes what
+      that method returns, converted in turn.
     - A dict key that json cannot use becomes str(key).
     - A container inside itself becomes "<circular reference>".
     - Anything else becomes str(value), or repr(value) when str() fails.
 
     open_ids holds the ids of the containers that the conversion is inside.
     """
-    if value is None or isinstance(value, (str, int)):
+    if isinstance(value, str):
+        return _without_nul(value)
+    if value is None or isinstance(value, int):
         return value
     if isinstance(value, float):
         return value if math.isfinite(value) else None
@@ -431,7 +495,7 @@ def _json_safe(value: Any, open_ids: set[int]) -> Any:
     if isinstance(value, enum.Enum):
         return _json_safe(value.value, open_ids)
     if isinstance(value, (uuid.UUID, PurePath)):
-        return str(value)
+        return _text(value)
     if id(value) in open_ids:
         return "<circular reference>"
     open_ids.add(id(value))
@@ -457,17 +521,43 @@ def _json_safe_container(value: Any, open_ids: set[int]) -> Any:
         fields = dataclasses.fields(value)
         return {field.name: _json_safe(getattr(value, field.name), open_ids) for field in fields}
     if isinstance(value, BaseModel):
-        return _json_safe(value.model_dump(), open_ids)
-    return _text(value)
+        converted = _call(value, "model_dump")
+    else:
+        # A NumPy array has tolist(); a NumPy scalar has both. Text would cut a long array.
+        converted = _call(value, "tolist")
+        if converted is _FAILED:
+            converted = _call(value, "item")
+    if converted is _FAILED:
+        return _text(value)
+    return _json_safe(converted, open_ids)
+
+
+# The result of _call when the method is missing or raises.
+_FAILED = object()
+
+
+def _call(value: Any, method: str) -> Any:
+    """Return value.method(), or _FAILED when value has no such method or the call raises."""
+    try:
+        return getattr(value, method)()
+    except Exception:
+        return _FAILED
 
 
 def _json_key(key: Any) -> Any:
-    """Return key if json can use it as an object key, else str(key)."""
-    if key is None or isinstance(key, (str, int)):
+    """Return key if json can use it as an object key, else str(key), without NUL."""
+    if isinstance(key, str):
+        return _without_nul(key)
+    if key is None or isinstance(key, int):
         return key
     if isinstance(key, float) and math.isfinite(key):
         return key
     return _text(key)
+
+
+def _without_nul(text: str) -> str:
+    """Return text with each NUL character replaced by U+FFFD."""
+    return text.replace("\x00", "\ufffd")
 
 
 def _bytes_text(value: bytes) -> str:
@@ -486,10 +576,10 @@ def _exception_text(exc: BaseException) -> str:
 
 
 def _text(value: Any) -> str:
-    """Return str(value), else repr(value), else a placeholder. It never raises."""
+    """Return str(value), else repr(value), else a placeholder, without NUL. It never raises."""
     for convert in (str, repr):
         try:
-            return convert(value)
+            return _without_nul(convert(value))
         except Exception:
             pass
     return f"<unprintable {type(value).__name__}>"
@@ -539,27 +629,33 @@ def _cut_object(value: dict[str, Any]) -> dict[str, Any]:
 
 def _pack_by_size(
     items: Iterable[tuple[str, dict[str, Any]]],
-) -> Iterator[list[tuple[str, dict[str, Any]]]]:
-    """Group items, in order, into chunks whose encoded size stays under _MAX_REQUEST_BYTES.
-
-    An item that json cannot encode is sent as a converted copy, or dropped when even that
-    fails (see _encode_item). An item too large to send even alone has its payload fields
-    cut first (see _cut_payloads), because the server would truncate them to 64 KiB anyway.
+) -> Iterator[list[tuple[str, bytes]]]:
+    """Encode items (see _encode_item) and group them, in order, into chunks whose encoded
+    size stays under _MAX_REQUEST_BYTES.
     """
-    chunk: list[tuple[str, dict[str, Any]]] = []
+    chunk: list[tuple[str, bytes]] = []
     chunk_bytes = 0
     for kind, item in items:
         encoded = _encode_item(kind, item)
         if encoded is None:
             continue
-        item, size = encoded
-        if size > _MAX_REQUEST_BYTES:
-            item = _cut_payloads(item)
-            size = len(_json_bytes(item))
-        if chunk and chunk_bytes + size > _MAX_REQUEST_BYTES:
+        if chunk and chunk_bytes + len(encoded) > _MAX_REQUEST_BYTES:
             yield chunk
             chunk, chunk_bytes = [], 0
-        chunk.append((kind, item))
-        chunk_bytes += size + 1  # the comma between array items
+        chunk.append((kind, encoded))
+        chunk_bytes += len(encoded) + 1  # the comma between array items
     if chunk:
         yield chunk
+
+
+def _request_body(chunk: list[tuple[str, bytes]]) -> bytes:
+    """Join encoded items into one ingest request body with a new batch_key.
+
+    The body holds the bytes that _pack_by_size measured, so nothing is encoded twice.
+    """
+    fields = [b'"batch_key":' + _json_bytes(str(uuid.uuid4()))]
+    for kind in ("traces", "spans", "events"):
+        items = [encoded for item_kind, encoded in chunk if item_kind == kind]
+        if items:
+            fields.append(_json_bytes(kind) + b":[" + b",".join(items) + b"]")
+    return b"{" + b",".join(fields) + b"}"

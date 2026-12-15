@@ -37,7 +37,13 @@ longer drops the whole batch (#640).
 
 - The client converts such a value when it sends the record. See "Ingest" in the
   README for the conversions.
+- The cost, the token counts, `sequence`, and `depth` stay JSON numbers, also for
+  a `Decimal` or a NumPy integer.
+- A NUL character in a string becomes U+FFFD, so one such string no longer makes
+  the server reject the whole request.
 - A record that still cannot be encoded is dropped alone and logged. The rest of
   the batch is sent.
+- The client sends each request body as the bytes it measured, and a retry sends
+  the same bytes.
 - `SpanContext.set_error()` takes an exception as well as a string, and stores
   `"TypeName: message"`.
