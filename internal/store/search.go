@@ -41,6 +41,13 @@ type TraceSearchResult struct {
 	Total  int64
 }
 
+// CanBePartOfID reports whether a search query can be a part of the text of a UUID:
+// 1 to 36 hex digits and dashes. The trace search matches the internal trace id only
+// for such a query, so that other searches keep their query plan (#654).
+func CanBePartOfID(query string) bool {
+	return query != "" && len(query) <= 36 && strings.Trim(query, "0123456789abcdefABCDEF-") == ""
+}
+
 type TraceFilterValidationError struct {
 	Field string
 	Value string
