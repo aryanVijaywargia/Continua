@@ -98,6 +98,12 @@ function TraceSummaryInspector() {
 
       <section>
         <SectionLabel>Trace request</SectionLabel>
+        <TruncationBanner
+          title="Trace request"
+          truncated={trace.input_truncated}
+          originalSizeBytes={trace.input_original_size_bytes}
+          reason={trace.input_truncation_reason}
+        />
         {hasInput ? (
           <PayloadValue label="trace request" value={trace.input} showRaw={false} />
         ) : (
@@ -107,6 +113,12 @@ function TraceSummaryInspector() {
 
       <section>
         <SectionLabel>Result</SectionLabel>
+        <TruncationBanner
+          title="Result"
+          truncated={trace.output_truncated}
+          originalSizeBytes={trace.output_original_size_bytes}
+          reason={trace.output_truncation_reason}
+        />
         {hasOutput ? (
           <PayloadValue label="result" value={trace.output} showRaw={false} />
         ) : (

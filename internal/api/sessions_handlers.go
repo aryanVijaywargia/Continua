@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -17,6 +18,13 @@ const sessionNarrativeTraceLimit int32 = 100
 func (s *Server) ListSessions(w http.ResponseWriter, r *http.Request, params ListSessionsParams) {
 	scope, ok := scopeFromRequest(w, r)
 	if !ok {
+		return
+	}
+	if err := cmp.Or(
+		enumParamError("sort_by", params.SortBy, CreatedAt, TraceCount),
+		enumParamError("sort_dir", params.SortDir, ListSessionsParamsSortDirAsc, ListSessionsParamsSortDirDesc),
+	); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
 

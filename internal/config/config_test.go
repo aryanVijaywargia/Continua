@@ -23,6 +23,31 @@ func TestLoad_DefaultsHostToLoopback(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", cfg.Server.Host)
 }
 
+// The server takes the next free port only when PORT is not set (#467), so Load says
+// whether the port is the default.
+func TestLoad_Port(t *testing.T) {
+	tests := []struct {
+		port        string
+		wantPort    string
+		wantPortSet bool
+	}{
+		{port: "", wantPort: "8080"},
+		{port: "8080", wantPort: "8080", wantPortSet: true},
+		{port: "9000", wantPort: "9000", wantPortSet: true},
+	}
+	for _, tt := range tests {
+		t.Run("PORT="+tt.port, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("PORT", tt.port)
+
+			cfg, err := config.Load()
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantPort, cfg.Server.Port)
+			assert.Equal(t, tt.wantPortSet, cfg.Server.PortSet)
+		})
+	}
+}
+
 // Without DATABASE_URL the platform stores its data in the SQLite file
 // $CONTINUA_HOME/continua.db, and the home is ~/.continua by default. With
 // DATABASE_URL it uses Postgres and no file (#453).

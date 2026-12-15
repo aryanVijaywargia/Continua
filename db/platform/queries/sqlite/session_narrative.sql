@@ -15,8 +15,10 @@ SELECT
     COUNT(t.id) FILTER (
         WHERE COALESCE(lower(t.status), '') IN ('failed', 'error', 'cancelled')
     ) AS failed_trace_count,
-    CAST(COALESCE(SUM(t.total_tokens_in), 0) AS INTEGER) AS total_tokens_in,
-    CAST(COALESCE(SUM(t.total_tokens_out), 0) AS INTEGER) AS total_tokens_out,
+    -- The token sums stop at the INTEGER maximum, as a trace's totals do (schema 0003).
+    -- SUM fails on an integer overflow, so they are a TOTAL, a REAL: exact up to 2^53.
+    CAST(min(TOTAL(t.total_tokens_in), 9223372036854775807) AS INTEGER) AS total_tokens_in,
+    CAST(min(TOTAL(t.total_tokens_out), 9223372036854775807) AS INTEGER) AS total_tokens_out,
     -- Rounded to the 6 decimals of Postgres NUMERIC(12,6), without the REAL sum's drift.
     round(COALESCE(SUM(t.total_cost), 0), 6) AS total_cost_usd,
     CAST(COALESCE(
