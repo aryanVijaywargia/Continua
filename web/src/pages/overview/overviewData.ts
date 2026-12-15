@@ -1,6 +1,6 @@
 import type { Span, Trace } from '../../api/client';
 import { findPrimaryFailedSpan } from '../../utils/failureAnalysis';
-import { formatDuration } from '../../utils/format';
+import { formatDuration, recordedTraceName } from '../../utils/format';
 
 export type OverviewRange = '24h' | '7d' | '30d' | 'all';
 
@@ -175,6 +175,7 @@ export function durationStats(traces: Trace[]): DurationStats | null {
 }
 
 export interface NameDurations extends DurationStats {
+  /** The trace name without outer white space; '' for traces without a name. */
   name: string;
 }
 
@@ -182,11 +183,12 @@ export interface NameDurations extends DurationStats {
 export function durationsByName(traces: Trace[]): NameDurations[] {
   const byName = new Map<string, Trace[]>();
   for (const trace of traces) {
-    const group = byName.get(trace.name);
+    const name = recordedTraceName(trace.name) ?? '';
+    const group = byName.get(name);
     if (group) {
       group.push(trace);
     } else {
-      byName.set(trace.name, [trace]);
+      byName.set(name, [trace]);
     }
   }
   return [...byName].flatMap(([name, group]) => {
@@ -219,7 +221,10 @@ export interface FailureGroup {
   key: string;
   /** The failing step's kind; undefined when the trace recorded no failed step. */
   kind?: Span['kind'];
-  /** The failing step's name, or the trace name when no step failed. */
+  /**
+   * The failing step's name. When no step failed: the trace name without
+   * outer white space, or '' for a trace without a name.
+   */
   step: string;
   /** Error message of the most recent failure in the group. */
   error: string | null;
@@ -235,7 +240,8 @@ export function groupFailures(samples: Array<{ trace: Trace; spans: Span[] }>): 
   const groups = new Map<string, FailureGroup>();
   for (const { spans, trace } of samples) {
     const span = findPrimaryFailedSpan(spans);
-    const key = span ? `${span.kind}:${span.name}` : `trace:${trace.name}`;
+    const traceName = recordedTraceName(trace.name) ?? '';
+    const key = span ? `${span.kind}:${span.name}` : `trace:${traceName}`;
     const seenAt = span
       ? (span.ended_at ?? span.started_at)
       : (trace.ended_at ?? trace.started_at);
@@ -245,7 +251,7 @@ export function groupFailures(samples: Array<{ trace: Trace; spans: Span[] }>): 
       groups.set(key, {
         key,
         kind: span?.kind,
-        step: span?.name ?? trace.name,
+        step: span?.name ?? traceName,
         error,
         traceCount: 1,
         lastSeen: seenAt,

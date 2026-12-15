@@ -286,6 +286,48 @@ describe('SessionDetailPage', () => {
     );
   });
 
+  it('labels the links of traces with an empty or white-space-only name in both views', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionNarrative: () =>
+          jsonResponse({
+            ...SESSION_NARRATIVE,
+            traces: [
+              createSessionNarrativeTrace({ ...SESSION_NARRATIVE.traces[0], name: '' }),
+              createSessionNarrativeTrace({ ...SESSION_NARRATIVE.traces[1], name: '   ' }),
+            ],
+          }),
+        list: () =>
+          jsonResponse({
+            traces: [
+              { ...TRACE_ONE, name: '' },
+              { ...TRACE_TWO, name: '   ' },
+            ],
+            total: 2,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+    for (const turnName of ['Turn 1', 'Turn 2']) {
+      const turn = await screen.findByRole('article', { name: turnName });
+      const link = within(turn).getByRole('link', { name: 'Unnamed trace' });
+      expect(link).toHaveTextContent(/^Unnamed trace$/);
+      expect(within(link).getByText('Unnamed trace')).toHaveClass('text-fg-3');
+    }
+
+    await user.click(screen.getByRole('tab', { name: 'Timeline' }));
+    const table = await screen.findByRole('table');
+    await waitFor(() =>
+      expect(within(table).getAllByRole('link', { name: 'Unnamed trace' })).toHaveLength(2)
+    );
+    for (const link of within(table).getAllByRole('link', { name: 'Unnamed trace' })) {
+      expect(within(link).getByText('Unnamed trace')).toHaveClass('text-fg-3');
+    }
+  });
+
   it('renders the Timeline view with URL-backed sort and pagination state', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(

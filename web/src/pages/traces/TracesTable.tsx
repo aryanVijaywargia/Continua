@@ -4,12 +4,14 @@ import { ArrowDown, ArrowUp, Zap } from 'lucide-react';
 import type { Trace } from '../../api/client';
 import { DateTime } from '../../components/ui/DateTime';
 import { StatusPill } from '../../components/ui/StatusPill';
+import { TraceName } from '../../components/ui/TraceName';
 import {
   formatCost,
   formatDerivedDuration,
   formatDuration,
   formatTokens,
   getTraceTiming,
+  recordedTraceName,
   shortId,
   UNAVAILABLE_DURATION_TITLE,
   UNNAMED_TRACE_LABEL,
@@ -196,12 +198,12 @@ function TraceRow({
         <div className="flex min-w-0 flex-col gap-px">
           {/* Ingest accepts traces without a name; the detail link still needs text. */}
           <Link
-            aria-label={trace.name || `${UNNAMED_TRACE_LABEL} ${shortId(trace.id)}`}
+            aria-label={recordedTraceName(trace.name) ?? `${UNNAMED_TRACE_LABEL} ${shortId(trace.id)}`}
             to={tracePath}
             state={{ returnTo }}
             className="min-w-0 truncate font-mono text-xs text-fg hover:text-accent"
           >
-            {trace.name || UNNAMED_TRACE_LABEL}
+            <TraceName name={trace.name} />
           </Link>
           <div className="flex min-w-0 items-center gap-2 text-xs text-fg-2">
             <span className="shrink-0 font-mono text-[11px] text-fg-3" title={trace.id}>

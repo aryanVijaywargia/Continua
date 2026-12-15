@@ -16,7 +16,7 @@ import { TabPanel } from '../components/ui/Tabs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTraceDetailSectionParams } from '../hooks/useTraceDetailSearchParams';
-import { UNNAMED_TRACE_LABEL } from '../utils/format';
+import { traceLabel } from '../utils/format';
 import { buildTraceLineageChain, getReturnToDestination } from '../utils/traceLineage';
 import { buildProjectPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import {
@@ -110,7 +110,7 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
     refetchOnReconnect: false,
   });
   const trace = traceQuery.data ?? null;
-  useDocumentTitle(trace ? `${trace.name.trim() || UNNAMED_TRACE_LABEL} · Trace` : 'Trace');
+  useDocumentTitle(trace ? `${traceLabel(trace.name)} · Trace` : 'Trace');
   const lineageAncestorsQuery = useQuery({
     queryKey: [
       'trace-lineage-ancestors',
@@ -281,6 +281,8 @@ function TraceDetailBody({
       ? 'execution'
       : section;
 
+  // Shows the step from any tab: Execution and the step in one URL write, and
+  // on a narrow layout the step itself, not the step list.
   const jumpToSpan = (spanId: string) => {
     showSpanInExecution(spanId);
     setIsNarrowStepOpen(true);
@@ -355,7 +357,7 @@ function TraceDetailBody({
         description="Trace state, lineage, reasoning, and aggregate latency, token, cost, and state-change signals."
       >
         <div className="grid gap-4">
-          <TraceStatePanels />
+          <TraceStatePanels onSelectSpan={jumpToSpan} />
           <TraceLineageCard
             childTraces={childTraces}
             childTracesLoading={childTracesLoading}
@@ -369,7 +371,7 @@ function TraceDetailBody({
             trace={trace}
           />
           <TraceMetricsSection durations={durations} />
-          <ReasoningTab entries={reasoningEntries} onSelectSpan={showSpanInExecution} />
+          <ReasoningTab entries={reasoningEntries} onSelectSpan={jumpToSpan} />
         </div>
       </TraceSectionSurface>
     ) : activeSection === 'engine' ? (

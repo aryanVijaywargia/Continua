@@ -44,7 +44,7 @@ export function MobileStepList({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="p-4 empty:hidden">
-        <TraceStatePanels />
+        <TraceStatePanels onSelectSpan={onOpenStep} />
       </div>
       <p className="border-b border-line px-4 py-2 text-[11px] text-fg-3">
         {durations.anyDerived ? 'Sorted by derived duration' : 'Sorted by duration'} ·{' '}
