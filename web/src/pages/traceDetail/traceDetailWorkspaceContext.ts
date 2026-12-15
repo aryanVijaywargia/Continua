@@ -72,6 +72,12 @@ export interface TraceDetailWorkspaceValue {
    * returns equal spans; a finished trace does not poll, so it stays.
    */
   nowMs: number;
+  /**
+   * Where the trace's time range ends, and the time its open steps are
+   * measured up to. A running trace ends at `nowMs`. A finished trace ends at
+   * its recorded end, else at its last span or event time; never at the clock.
+   */
+  traceEndMs: number;
 
   // Derived indices and analyses.
   spanIndex: ReadonlyMap<string, Span>;

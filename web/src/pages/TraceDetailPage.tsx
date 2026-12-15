@@ -19,7 +19,6 @@ import { useTraceDetailSectionParams } from '../hooks/useTraceDetailSearchParams
 import { getTraceTiming, traceLabel } from '../utils/format';
 import { buildTraceLineageChain, getReturnToDestination } from '../utils/traceLineage';
 import { buildProjectPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
-import { deriveWaterfallWindow } from '../utils/waterfallTime';
 import {
   RUNNING_SPANS_REFRESH_INTERVAL_MS,
   useTraceTimeline,
@@ -273,7 +272,6 @@ function TraceDetailBody({
 }) {
   const {
     events,
-    nowMs,
     projectId,
     reasoningEntries,
     returnTo,
@@ -283,6 +281,7 @@ function TraceDetailBody({
     timelineLoad,
     timelineStatus,
     trace,
+    traceEndMs,
   } = useTraceDetailWorkspace();
   const isDesktop = useMediaQuery(DESKTOP_MEDIA_QUERY);
   const isMediumUp = useMediaQuery(MEDIUM_MEDIA_QUERY);
@@ -297,24 +296,8 @@ function TraceDetailBody({
   const [isNarrowStepOpen, setIsNarrowStepOpen] = useState(false);
   const [isTraceContextOpen, setIsTraceContextOpen] = useState(false);
   const replayPreviewEnabled = isReplayPreviewEnabled();
-  // Steps of a running trace are measured to the last span fetch. A step left
-  // open in a finished trace ends where the trace and its time axis end: the
-  // recorded end, else the last activity, never the clock (#669). Without a
-  // time range no step has a start, so the fallback measures nothing.
-  const { running } = getTraceTiming(trace);
-  const stepsMeasuredToMs = useMemo(
-    () =>
-      running
-        ? nowMs
-        : (deriveWaterfallWindow({
-            traceStartedAt: trace.started_at,
-            traceEndedAt: trace.ended_at,
-            spans,
-            events,
-          })?.endMs ?? nowMs),
-    [events, nowMs, running, spans, trace.ended_at, trace.started_at]
-  );
-  const durations = useStepDurations(spans, stepsMeasuredToMs);
+  // A step left open in a finished trace ends with the trace, not at the clock (#669).
+  const durations = useStepDurations(spans, traceEndMs, getTraceTiming(trace).running);
   // A tab this trace does not have shows Execution; the URL stays as it is.
   const activeSection =
     (section === 'engine' && !trace.engine) || (section === 'replay' && !replayPreviewEnabled)

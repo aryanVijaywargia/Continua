@@ -13,21 +13,25 @@ export interface StepDurations {
 }
 
 /**
- * Durations for every step, keyed by `span_id`. Running steps are measured up
- * to `nowMs`. For a running trace the trace page passes the time of the last
- * successful span fetch (`dataUpdatedAt`), so the values move at every poll,
- * also when the poll returns equal spans and React Query keeps the same list.
- * For a finished trace it passes the end of the trace, so a step left open
- * does not grow.
+ * Durations for every step, keyed by `span_id`. Open steps are measured up to
+ * `nowMs`, the trace page's `traceEndMs`. For a running trace that is the time
+ * of the last successful span fetch (`dataUpdatedAt`), so the values move at
+ * every poll, also when the poll returns equal spans and React Query keeps the
+ * same list. For a finished trace it is the end of the trace, so a step left
+ * open does not grow, and no step is running.
  */
-export function useStepDurations(spans: Span[], nowMs: number): StepDurations {
+export function useStepDurations(
+  spans: Span[],
+  nowMs: number,
+  traceRunning: boolean
+): StepDurations {
   return useMemo(() => {
     const byId = new Map<string, StepDuration>();
     let derivedCount = 0;
     let knownCount = 0;
     let anyRunning = false;
     for (const span of spans) {
-      const duration = getStepDuration(span, nowMs);
+      const duration = getStepDuration(span, nowMs, traceRunning);
       byId.set(span.span_id, duration);
       if (duration.running) {
         anyRunning = true;
@@ -45,5 +49,5 @@ export function useStepDurations(spans: Span[], nowMs: number): StepDurations {
       allDerived: knownCount > 0 && derivedCount === knownCount,
       runningUntilMs: anyRunning ? nowMs : null,
     };
-  }, [nowMs, spans]);
+  }, [nowMs, spans, traceRunning]);
 }

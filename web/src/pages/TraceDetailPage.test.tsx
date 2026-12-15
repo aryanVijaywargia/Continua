@@ -2447,16 +2447,17 @@ describe('TraceDetailPage running clock (#668)', () => {
     }
 
     /** Opens the page with the clock `ms` after the trace start, as a reload does. */
-    async function openAt(ms: number, search: string) {
+    async function openAt(ms: number, search: string, stepName = 'tool_left_open') {
       vi.setSystemTime(START_MS + ms);
       const view = renderTraceRoutes([`/traces/${TRACE_ONE.id}${search}`]);
-      await screen.findAllByText('tool_left_open');
+      await screen.findAllByText(stepName);
       return view;
     }
 
-    const inspectorDuration = () =>
-      within(screen.getByRole('complementary', { name: 'Inspector' })).getByText('duration derived')
-        .previousSibling?.textContent;
+    const inspector = () => within(screen.getByRole('complementary', { name: 'Inspector' }));
+    const inspectorDuration = () => inspector().getByText('duration derived').previousSibling?.textContent;
+    const stepBarColors = () =>
+      Array.from(steps().querySelectorAll<HTMLElement>('[data-testid="step-bar"]'), (bar) => bar.style.background);
     /** Each "Latency by span" row as its cells: name, bar, duration, share. */
     const latencyRows = () =>
       Array.from(
@@ -2465,11 +2466,19 @@ describe('TraceDetailPage running clock (#668)', () => {
       );
     const spanSignal = (label: string) => screen.getByText(label).nextElementSibling?.textContent;
 
-    it('measures the open step to the trace end in the rows and the inspector at every reload', async () => {
+    it('measures the open step to the trace end and marks it not closed, at every reload', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
-      mockTrace('COMPLETED', spansWithOpenStep('COMPLETED'));
+      const lateStep = createSpan({
+        span_id: 'late',
+        name: 'opened_after_the_end',
+        status: 'STARTED',
+        parent_span_id: 'root',
+        started_at: at(2500),
+      });
+      mockTrace('COMPLETED', [...spansWithOpenStep('COMPLETED'), ...withoutLatency([lateStep])]);
       const atTraceEnd = {
-        rows: ['2.00s', '1.00s'],
+        // A step that opens after the trace end has no duration.
+        rows: ['2.00s', '1.00s', '—'],
         ticks: ['0ms', '500ms', '1.0s', '1.5s', '2.0s'],
         inspector: '1.00s',
       };
@@ -2477,6 +2486,19 @@ describe('TraceDetailPage running clock (#668)', () => {
 
       const first = await openAt(105_000, '?span=child');
       expect(read()).toEqual(atTraceEnd);
+      // The step does not look live, and the derived tags say where it is measured to.
+      expect(inspector().getByText('Not closed')).toBeInTheDocument();
+      expect(inspector().queryByText('Running')).not.toBeInTheDocument();
+      expect(inspector().getByText('duration derived')).toHaveAttribute(
+        'title',
+        'No end recorded; measured to the trace end.'
+      );
+      expect(within(steps()).getByText('derived')).toHaveAttribute(
+        'title',
+        expect.stringContaining('A step with no recorded end is measured to the trace end.')
+      );
+      // The open steps keep their kind color, not the live accent.
+      expect(stepBarColors().slice(1)).toEqual(['var(--bar)', 'var(--bar)']);
       first.unmount();
 
       await openAt(705_000, '?span=child');
@@ -2493,12 +2515,15 @@ describe('TraceDetailPage running clock (#668)', () => {
         ],
         total: '3.00s',
         average: '1.50s',
+        // The open step is not counted as running.
+        running: '0',
         header: '—',
       };
       const read = () => ({
         latency: latencyRows(),
         total: spanSignal('Span latency'),
         average: spanSignal('Avg span latency'),
+        running: spanSignal('Running'),
         header: headerDuration(),
       });
 
@@ -2508,6 +2533,17 @@ describe('TraceDetailPage running clock (#668)', () => {
 
       await openAt(705_000, '?tab=metrics');
       expect(read()).toEqual(toLastActivity);
+    });
+
+    it('keeps the open steps of a running trace live', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      mockTrace('RUNNING', runningSpans());
+
+      await openAt(105_000, '?span=child', 'tool_in_flight');
+
+      expect(inspector().getByText('Running')).toBeInTheDocument();
+      expect(inspector().queryByText('Not closed')).not.toBeInTheDocument();
+      expect(stepBarColors()[1]).toBe('var(--accent)');
     });
   });
 });
