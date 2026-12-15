@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
 )
@@ -283,9 +282,6 @@ type Config struct {
 	APIKey  string
 	Model   string
 	Caps    Caps
-	// Client sends the requests. It must not set a Timeout, which would cut a long
-	// stream; the request context bounds each turn.
-	Client *http.Client
 }
 
 // New returns the provider that cfg selects.

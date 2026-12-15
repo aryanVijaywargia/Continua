@@ -50,8 +50,8 @@ var (
 	ErrProvider = errors.New("the model provider failed")
 )
 
-// ConsentError is the error of Provider while the user has not agreed to send data to
-// the provider's remote host.
+// ConsentError is the error of Provider and Test while the user has not agreed to send
+// data to the provider's remote host.
 type ConsentError struct {
 	Host string
 }
@@ -195,12 +195,14 @@ func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, 
 }
 
 // Update applies u, with the project's redaction flag for projectID. It checks every
-// field before it changes any.
+// field before it changes any, and it writes the key before the other settings, so a
+// key that the keychain and the file both refuse changes nothing.
 func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) error {
 	cfg, err := s.load(ctx)
 	if err != nil {
 		return err
 	}
+	oldProvider := cfg.stored[settingProvider]
 	values := map[string]string{}
 	fields := []struct {
 		name, env string
@@ -231,6 +233,11 @@ func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) err
 		values[field.name] = value
 		cfg.stored[field.name] = value
 	}
+	// A base URL belongs to its provider, so a new provider starts at its own default.
+	if provider, ok := values[settingProvider]; ok && provider != oldProvider && u.BaseURL == nil && s.env.BaseURL == "" {
+		values[settingBaseURL] = ""
+		cfg.stored[settingBaseURL] = ""
+	}
 	cfg = s.effective(cfg.stored)
 
 	if u.ConsentHost != nil {
@@ -246,33 +253,34 @@ func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) err
 			values[redactPrefix+projectID.String()] = "off"
 		}
 	}
-	var key string
 	if u.APIKey != nil {
-		key = strings.TrimSpace(*u.APIKey)
-		if cfg.provider == "" {
-			return fmt.Errorf("%w: api_key needs a provider", ErrInvalidSetting)
-		}
-		_, source, err := s.keys.get(cfg.provider)
-		if err != nil {
+		if err := s.putKey(cfg.provider, strings.TrimSpace(*u.APIKey)); err != nil {
 			return err
 		}
-		if source == KeyFromEnv {
-			return fmt.Errorf("%w: %s", ErrSetByEnv, settingAPIKey)
-		}
 	}
-
 	if err := s.store.PutAISettings(ctx, values); err != nil {
 		return fmt.Errorf("store the AI settings: %w", err)
 	}
-	switch {
-	case u.APIKey == nil:
-		return nil
-	case key == "":
-		return s.keys.delete(cfg.provider)
-	default:
-		_, err := s.keys.set(cfg.provider, key)
+	return nil
+}
+
+// putKey stores key as the key of provider, or deletes the stored key when key is "".
+func (s *Service) putKey(provider, key string) error {
+	if provider == "" {
+		return fmt.Errorf("%w: api_key needs a provider", ErrInvalidSetting)
+	}
+	_, source, err := s.keys.get(provider)
+	if err != nil {
 		return err
 	}
+	if source == KeyFromEnv {
+		return fmt.Errorf("%w: %s", ErrSetByEnv, settingAPIKey)
+	}
+	if key == "" {
+		return s.keys.delete(provider)
+	}
+	_, err = s.keys.set(provider, key)
+	return err
 }
 
 // Provider returns the configured model, or the fast model when fast is set and one is
@@ -283,9 +291,6 @@ func (s *Service) Provider(ctx context.Context, fast bool) (llm.Provider, error)
 	if err != nil {
 		return nil, err
 	}
-	if host := remoteHost(cfg.baseURL); host != "" && cfg.stored[consentPrefix+host] == "" {
-		return nil, &ConsentError{Host: host}
-	}
 	model := cfg.model
 	if fast && cfg.fastModel != "" {
 		model = cfg.fastModel
@@ -293,6 +298,8 @@ func (s *Service) Provider(ctx context.Context, fast bool) (llm.Provider, error)
 	return s.provider(&cfg, model)
 }
 
+// provider builds the model of cfg. It fails with a *ConsentError while the user has not
+// agreed to send data, and the key, to the remote host of cfg.
 func (s *Service) provider(cfg *modelConfig, model string) (llm.Provider, error) {
 	if cfg.provider == "" || model == "" {
 		return nil, ErrNotConfigured
@@ -307,6 +314,9 @@ func (s *Service) provider(cfg *modelConfig, model string) (llm.Provider, error)
 	}
 	if key == "" && spec.KeyEnv != "" {
 		return nil, fmt.Errorf("%w: %s needs an API key", ErrNotConfigured, cfg.provider)
+	}
+	if host := remoteHost(cfg.baseURL); host != "" && cfg.stored[consentPrefix+host] == "" {
+		return nil, &ConsentError{Host: host}
 	}
 	return llm.New(&llm.Config{
 		Provider: cfg.provider,
@@ -337,8 +347,8 @@ var testRequest = llm.Request{
 }
 
 // Test sends one small request to the configured model and stores what it measured:
-// whether the model calls tools, and in parallel. The request holds no user data, so it
-// needs no consent.
+// whether the model calls tools, and in parallel. The request holds no user data, but
+// it carries the API key, so a remote host needs consent as for Provider.
 func (s *Service) Test(ctx context.Context) (Capabilities, error) {
 	cfg, err := s.load(ctx)
 	if err != nil {

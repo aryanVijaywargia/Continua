@@ -33,7 +33,7 @@ func TestAnthropicStreamsATurnWithParallelToolCalls(t *testing.T) {
 	req := <-got
 	assert.Equal(t, "/v1/messages", req.path)
 	assert.Equal(t, "test-key", req.header.Get("x-api-key"))
-	assert.Equal(t, "2026-10-21", req.header.Get("anthropic-version"))
+	assert.Equal(t, "2023-06-01", req.header.Get("anthropic-version"))
 	assert.JSONEq(t, `{
 		"model": "test-model",
 		"max_tokens": 16000,

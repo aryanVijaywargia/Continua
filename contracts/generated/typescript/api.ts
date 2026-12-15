@@ -679,8 +679,12 @@ export interface paths {
          *
          *     `api_key` goes to the OS keychain, or to `$CONTINUA_HOME/credentials.json` (mode
          *     0600) where no keychain exists, and never to the database. An empty `api_key`
-         *     deletes the stored key. The server takes a key only from a loopback client or from
-         *     a request with the bearer token.
+         *     deletes the stored key.
+         *
+         *     On a server without a bearer token, only a client on the same machine that connects
+         *     straight to the server (with no `Forwarded` or `X-Forwarded-For` header) can change
+         *     the settings. A new `provider` without a `base_url` resets the endpoint to the
+         *     provider's default.
          *
          *     `redact` applies to the selected project. `consent_host` records that the user
          *     agrees to send data to the provider's host: it must be the `remote_host` of the
@@ -710,6 +714,10 @@ export interface paths {
          *     asks for two tool calls in one turn. The answer shows whether the model calls
          *     tools, and in parallel. The server stores the result for this provider, endpoint
          *     and model, and the settings return it in `capabilities`.
+         *
+         *     The request carries the API key, so a remote host needs the user's consent first,
+         *     and on a server without a bearer token only a client on the same machine can run
+         *     a test.
          *
          */
         post: operations["testAISettings"];
@@ -3549,7 +3557,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description An API key from a client that is not on this machine, on a server without a bearer token */
+            /** @description A change from a client that is not on this machine, on a server without a bearer token, with code `remote_change` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3596,7 +3604,19 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description No provider, model or API key is configured, with code `ai_not_configured` */
+            /** @description A test from a client that is not on this machine, on a server without a bearer token, with code `remote_change` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No provider, model or API key is configured, with code `ai_not_configured`; or
+             *     the user has not agreed to send data to the provider's remote host, with code
+             *     `consent_required`
+             *      */
             409: {
                 headers: {
                     [name: string]: unknown;

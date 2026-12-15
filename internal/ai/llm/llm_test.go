@@ -132,3 +132,24 @@ func TestStreamRejectsAnAnswerThatIsNotAnEventStream(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Contains(t, apiErr.Message, "check the base URL")
 }
+
+// A redirect is not followed, so the API key never goes to another host.
+func TestStreamFollowsNoRedirect(t *testing.T) {
+	t.Parallel()
+	other := make(chan string, 1)
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		other <- r.Header.Get("x-api-key")
+	}))
+	t.Cleanup(elsewhere.Close)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(srv.Close)
+
+	_, err := newProvider(t, "anthropic", srv.URL).Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("hi")}})
+
+	var apiErr *llm.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusTemporaryRedirect, apiErr.StatusCode)
+	assert.Empty(t, other, "the other host got no request")
+}

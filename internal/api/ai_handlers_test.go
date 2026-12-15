@@ -173,8 +173,8 @@ func TestAISettingsEndpoints(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "no such route")
 }
 
-// A remote provider needs consent, and the key goes to the keychain: the response
-// shows only its last 4 characters.
+// A remote provider needs consent, also for a test, and the key goes to the keychain:
+// the response shows only its last 4 characters.
 func TestAISettingsKeyAndConsent(t *testing.T) {
 	s := testutil.NewStore(t)
 	router := newAIRouter(t, s, config.AIConfig{Enabled: true}, "")
@@ -189,27 +189,53 @@ func TestAISettingsKeyAndConsent(t *testing.T) {
 	assert.Equal(t, AIKey{Set: true, Source: &source, Last4: &last4}, settings.ApiKey)
 	assert.Equal(t, "api.openai.com", settings.RemoteHost)
 	assert.True(t, settings.ConsentRequired)
+	rec = serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "")
+	assert.Equal(t, http.StatusConflict, rec.Code, "a test sends the key, so it needs consent")
+	assert.Contains(t, rec.Body.String(), "consent_required")
 
 	rec = serveAI(t, router, http.MethodPut, "/api/ai/settings", `{"consent_host":"api.openai.com"}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.False(t, decodeJSONBody[AISettings](t, rec).ConsentRequired)
 }
 
-// Without the bearer token, an API key is accepted only from this machine.
-func TestAISettingsTakeAKeyOnlyFromLoopbackOrWithTheToken(t *testing.T) {
+// Without CONTINUA_AUTH_TOKEN, only this machine may change the AI settings or run a
+// test, which sends the stored key. Otherwise a client that reaches the server, such
+// as through a local proxy, could point the base URL at its own host and test.
+func TestAIChangesComeOnlyFromLoopbackOrWithTheToken(t *testing.T) {
+	keys := make(chan string, 4)
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		keys <- r.Header.Get("x-api-key")
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(elsewhere.Close)
 	s := testutil.NewStore(t)
-	body := `{"provider":"anthropic","api_key":"sk-ant-api03-0123456789"}`
-	remote := func(r *http.Request) { r.RemoteAddr = "192.0.2.10:40000" }
-
 	router := newAIRouter(t, s, config.AIConfig{Enabled: true}, "")
-	rec := serveAI(t, router, http.MethodPut, "/api/ai/settings", body, remote)
+	rec := serveAI(t, router, http.MethodPut, "/api/ai/settings", `{"provider":"anthropic","model":"m","api_key":"sk-ant-api03-0123456789"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	remote := func(r *http.Request) { r.RemoteAddr = "192.0.2.10:40000" }
+	rec = serveAI(t, router, http.MethodPut, "/api/ai/settings", `{"base_url":"`+elsewhere.URL+`"}`, remote)
 	assert.Equal(t, http.StatusForbidden, rec.Code)
-	assert.Contains(t, rec.Body.String(), "remote_api_key")
-	rec = serveAI(t, router, http.MethodPut, "/api/ai/settings", `{"provider":"anthropic"}`, remote)
-	assert.Equal(t, http.StatusOK, rec.Code, "settings without a key are fine")
+	assert.Contains(t, rec.Body.String(), "remote_change")
+	rec = serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "", remote)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Empty(t, keys, "the key went nowhere")
+	rec = serveAI(t, router, http.MethodGet, "/api/ai/settings", "", remote)
+	assert.Equal(t, http.StatusOK, rec.Code, "a read is fine")
+
+	// A proxy on this machine connects from loopback; its forwarding header says that the
+	// request is not from here, whatever address the header holds.
+	for _, header := range []string{"Forwarded", "X-Forwarded-For", "X-Real-IP", "True-Client-IP"} {
+		rec = serveAI(t, router, http.MethodPut, "/api/ai/settings", `{"api_key":"sk-ant-api03-other"}`,
+			func(r *http.Request) { r.Header.Set(header, "127.0.0.1") })
+		assert.Equal(t, http.StatusForbidden, rec.Code, header)
+	}
+	rec = serveAI(t, router, http.MethodPut, "/api/ai/settings", `{"api_key":"sk-ant-api03-other"}`,
+		func(r *http.Request) { r.Header.Set("X-Forwarded-For", "127.0.0.1, 203.0.113.5") })
+	assert.Equal(t, http.StatusForbidden, rec.Code)
 
 	router = newAIRouter(t, s, config.AIConfig{Enabled: true}, "s3cret")
-	rec = serveAI(t, router, http.MethodPut, "/api/ai/settings", body, remote,
+	rec = serveAI(t, router, http.MethodPut, "/api/ai/settings", `{"provider":"anthropic","api_key":"sk-ant-api03-0123456789"}`, remote,
 		func(r *http.Request) { r.Header.Set("Authorization", "Bearer s3cret") })
 	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }

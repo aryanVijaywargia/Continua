@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // decoder turns the server-sent events of one API into stream events.
@@ -68,13 +69,17 @@ func (s *eventStream) Close() error {
 }
 
 // readEvent reads the next server-sent event. It skips comments, which OpenRouter sends
-// to keep the connection open, and the id and retry fields. An event that EOF cuts off
-// is lost, as the SSE standard says.
+// to keep the connection open, and the id and retry fields. A line that EOF cuts off is
+// lost, as the SSE standard says, but an event whose lines are whole counts at EOF too:
+// some servers send no blank line after data: [DONE].
 func (s *eventStream) readEvent() (event string, data []byte, err error) {
 	hasData := false
 	for {
 		line, err := s.lines.ReadBytes('\n')
 		if err != nil {
+			if len(line) == 0 && (hasData || event != "") {
+				return event, data, nil
+			}
 			return "", nil, err
 		}
 		line = bytes.TrimRight(line, "\r\n")
@@ -102,9 +107,25 @@ func (s *eventStream) readEvent() (event string, data []byte, err error) {
 	}
 }
 
+// responseHeaderTimeout bounds the wait for a server to start its answer. A local model
+// may first have to load, which can take minutes on a laptop.
+const responseHeaderTimeout = 5 * time.Minute
+
+// httpClient sends every model request. It has no overall timeout, which would cut a
+// long stream: the request context bounds a turn. It follows no redirect, so an API key
+// never goes to a host other than the configured one.
+var httpClient = sync.OnceValue(func() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = responseHeaderTimeout
+	return &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+})
+
 // postStream sends body as JSON and returns the response once the server has started
 // an event stream. Any other answer becomes an *APIError.
-func postStream(ctx context.Context, client *http.Client, url string, header http.Header, body any) (*http.Response, error) {
+func postStream(ctx context.Context, url string, header http.Header, body any) (*http.Response, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("encode the request: %w", err)
@@ -116,10 +137,7 @@ func postStream(ctx context.Context, client *http.Client, url string, header htt
 	req.Header = header
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	resp, err := httpClient().Do(req)
 	if err != nil {
 		return nil, err
 	}

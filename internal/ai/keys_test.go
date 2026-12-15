@@ -26,12 +26,15 @@ func clearKeyEnv(t *testing.T) {
 	}
 }
 
-func TestKeysLookInTheEnvironmentThenTheKeychainThenTheFile(t *testing.T) {
+// The file comes before the keychain: it holds a key only when the keychain refused
+// the last set, so an older key may still sit in the keychain.
+func TestKeysLookInTheEnvironmentThenTheFileThenTheKeychain(t *testing.T) {
 	keyring.MockInit()
 	clearKeyEnv(t)
 	file := filepath.Join(t.TempDir(), "credentials.json")
-	require.NoError(t, os.WriteFile(file, []byte(`{"anthropic":"sk-ant-file","openai":"sk-file"}`), 0o600))
-	require.NoError(t, keyring.Set("continua", "anthropic", "sk-ant-keychain"))
+	require.NoError(t, os.WriteFile(file, []byte(`{"anthropic":"sk-ant-file"}`), 0o600))
+	require.NoError(t, keyring.Set("continua", "anthropic", "sk-ant-keychain-old"))
+	require.NoError(t, keyring.Set("continua", "openai", "sk-keychain"))
 	keys := &keyStore{file: file}
 
 	get := func(provider string) (string, KeySource) {
@@ -42,12 +45,12 @@ func TestKeysLookInTheEnvironmentThenTheKeychainThenTheFile(t *testing.T) {
 	}
 
 	key, source := get("openai")
-	assert.Equal(t, "sk-file", key)
-	assert.Equal(t, KeyFromFile, source)
+	assert.Equal(t, "sk-keychain", key)
+	assert.Equal(t, KeyFromKeychain, source)
 
 	key, source = get("anthropic")
-	assert.Equal(t, "sk-ant-keychain", key)
-	assert.Equal(t, KeyFromKeychain, source)
+	assert.Equal(t, "sk-ant-file", key)
+	assert.Equal(t, KeyFromFile, source)
 
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-env")
 	key, source = get("anthropic")

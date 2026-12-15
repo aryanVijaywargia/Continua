@@ -45,6 +45,21 @@ var positives = []struct {
 	{"Visa card", "card 4111 1111 1111 1111 exp 12/29", "card [CARD_1] exp 12/29"},
 	{"Mastercard with dashes", "5500-0000-0000-0004", "[CARD_1]"},
 	{"Amex", "amex 378282246310005.", "amex [CARD_1]."},
+	{"email after a JSON escape", `{"msg":"hi\nalice@example.com"}`, `{"msg":"hi\n[EMAIL_1]"}`},
+	{"email after a tab escape", `{"msg":"\tbob@example.org"}`, `{"msg":"\t[EMAIL_1]"}`},
+	{"email after an escape in a log line", `msg="hi\nalice@example.com"`, `msg="hi\n[EMAIL_1]"`},
+	{"OpenAI key after a JSON escape", `{"msg":"\nsk-proj-abcdefghijklmnopqrstuvwx"}`, `{"msg":"\n[SECRET_1]"}`},
+	{"AWS key after a JSON escape", `{"msg":"\nAKIAABCDEFGHIJKLMNOP"}`, `{"msg":"\n[SECRET_1]"}`},
+	{"GitHub token after a JSON escape", `{"msg":"\nghp_abcdefghijklmnopqrstuvwxyz0123456789"}`, `{"msg":"\n[SECRET_1]"}`},
+	{"JWT after an escape in a log line", `log "\neyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"`, `log "\n[SECRET_1]"`},
+	{"Python dict password", `{'password': 'hunter2secret'}`, `{'password': '[SECRET_1]'}`},
+	{"password with a colon", "password: hunter2secret", "password: [SECRET_1]"},
+	{"API key header", "x-api-key: abcdefghijklmnop1234", "x-api-key: [SECRET_1]"},
+	// Split, so no secret scanner takes the test value for a live Stripe key.
+	{"Stripe key", "stripe sk_" + "live_abcdefghijklmnopqrstuvwx", "stripe [SECRET_1]"},
+	{"digit password", "pin password=12345678", "pin password=[SECRET_1]"},
+	{"JSON password that is a number", `{"password": 12345678}`, `{"password": "[SECRET_1]"}`},
+	{"JSON token list", `{"tokens": ["ya29a0AfH6SMB", 3]}`, `{"tokens": ["[SECRET_1]", 3]}`},
 }
 
 var negatives = []struct {
@@ -71,6 +86,9 @@ var negatives = []struct {
 	{"AKIA alone", "AKIA"},
 	{"host without a domain", "ann@localhost"},
 	{"placeholder", "[SECRET_1] [EMAIL_2]"},
+	{"output bound with a colon", "max_tokens: 4096"},
+	{"JSON with escapes", `{"msg":"line one\nline two \u00e9","n":1.50}`},
+	{"authorization scheme alone", "Authorization: Bearer"},
 }
 
 func TestRedactCorpus(t *testing.T) {
@@ -78,7 +96,11 @@ func TestRedactCorpus(t *testing.T) {
 	for _, tt := range positives {
 		t.Run("redacts "+tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, redact.New().Redact(tt.in))
+			got := redact.New().Redact(tt.in)
+			assert.Equal(t, tt.want, got)
+			if json.Valid([]byte(tt.in)) {
+				assert.True(t, json.Valid([]byte(got)), "JSON stays JSON")
+			}
 		})
 	}
 	for _, tt := range negatives {

@@ -3,6 +3,7 @@ package llm_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"testing"
 
@@ -151,4 +152,41 @@ func TestOpenAIReportsErrors(t *testing.T) {
 		require.ErrorAs(t, err, &apiErr)
 		assert.Equal(t, "Provider returned error", apiErr.Message)
 	})
+}
+
+// Ollama sends each of several calls whole at index 0: a new id starts a new call.
+func TestOpenAISplitsCallsByID(t *testing.T) {
+	t.Parallel()
+	srv, _ := replayServer(t, http.StatusOK, "ollama_calls_at_index_0.sse")
+	stream, err := newProvider(t, "ollama", srv.URL+"/v1").Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("ping")}})
+	require.NoError(t, err)
+	events, err := collect(t, stream)
+	require.NoError(t, err)
+
+	_, calls, turn := texts(events)
+	assert.Equal(t, []llm.ToolCall{
+		{ID: "call_a1", Name: "ping", Input: json.RawMessage(`{"n":1}`)},
+		{ID: "call_b2", Name: "ping", Input: json.RawMessage(`{"n":2}`)},
+	}, calls)
+	assert.Equal(t, llm.StopToolUse, turn.Stop)
+}
+
+// A server may end the body right after data: [DONE], with no blank line; a line that
+// the end of the body cuts off is lost.
+func TestOpenAIStreamAtTheEndOfTheBody(t *testing.T) {
+	t.Parallel()
+	srv, _ := replayServer(t, http.StatusOK, "llamacpp_done_without_blank_line.sse")
+	stream, err := newProvider(t, "llamacpp", srv.URL+"/v1").Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("ping")}})
+	require.NoError(t, err)
+	events, err := collect(t, stream)
+	require.NoError(t, err)
+	deltas, _, turn := texts(events)
+	assert.Equal(t, []string{"pong"}, deltas)
+	assert.Equal(t, llm.StopEnd, turn.Stop)
+
+	srv, _ = replayServer(t, http.StatusOK, "llamacpp_cut_line.sse")
+	stream, err = newProvider(t, "llamacpp", srv.URL+"/v1").Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("ping")}})
+	require.NoError(t, err)
+	_, err = collect(t, stream)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 }

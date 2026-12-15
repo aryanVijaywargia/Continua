@@ -28,10 +28,9 @@ const (
 	KeyFromFile     KeySource = "file"
 )
 
-// keyStore finds and stores the API key of each provider, in the order that local tools
-// such as gh use: the environment, then the OS keychain, then a credentials file with
-// mode 0600 where no keychain exists. A key never goes to the database, because
-// people copy and share continua.db.
+// keyStore finds and stores the API key of each provider: in the environment, in the OS
+// keychain, or in a credentials file with mode 0600 where the keychain fails. A key
+// never goes to the database, because people copy and share continua.db.
 type keyStore struct {
 	// file is the credentials file: a JSON object from provider name to key.
 	file string
@@ -39,8 +38,10 @@ type keyStore struct {
 }
 
 // get returns the key of provider and its source: CONTINUA_AI_API_KEY, then the
-// provider's own variable (such as ANTHROPIC_API_KEY), then the keychain, then the
-// file. With no key, the source is empty.
+// provider's own variable (such as ANTHROPIC_API_KEY), then the file, then the
+// keychain. The file comes first because it holds a key only when the keychain refused
+// the last set, so a key there is newer than one in the keychain. With no key, the
+// source is empty.
 func (k *keyStore) get(provider string) (string, KeySource, error) {
 	if key := strings.TrimSpace(os.Getenv("CONTINUA_AI_API_KEY")); key != "" {
 		return key, KeyFromEnv, nil
@@ -53,16 +54,16 @@ func (k *keyStore) get(provider string) (string, KeySource, error) {
 
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	// An error other than ErrNotFound means that the machine has no keychain to read.
-	if key, err := keyring.Get(keyringService, provider); err == nil {
-		return key, KeyFromKeychain, nil
-	}
 	keys, err := k.readFile()
 	if err != nil {
 		return "", "", err
 	}
 	if key := keys[provider]; key != "" {
 		return key, KeyFromFile, nil
+	}
+	// An error other than ErrNotFound means that the machine has no keychain to read.
+	if key, err := keyring.Get(keyringService, provider); err == nil {
+		return key, KeyFromKeychain, nil
 	}
 	return "", "", nil
 }

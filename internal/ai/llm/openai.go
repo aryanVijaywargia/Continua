@@ -26,7 +26,7 @@ func (p *openAIProvider) Stream(ctx context.Context, req Request) (Stream, error
 	if p.cfg.APIKey != "" {
 		header.Set("Authorization", "Bearer "+p.cfg.APIKey)
 	}
-	resp, err := postStream(ctx, p.cfg.Client, p.cfg.BaseURL+"/chat/completions", header, p.request(&req))
+	resp, err := postStream(ctx, p.cfg.BaseURL+"/chat/completions", header, p.request(&req))
 	if err != nil {
 		return nil, err
 	}
@@ -198,16 +198,18 @@ func (d *openAIDecoder) decode(_ string, data []byte) ([]Event, bool, error) {
 // addCallDelta adds a piece of a tool call. A delta without an index continues the last
 // call, unless it names a new call id.
 func (d *openAIDecoder) addCallDelta(delta openAIToolCall) {
+	// A delta continues the latest call at its index, or the latest call when it has
+	// no index.
 	var call *openAIToolCall
-	for i := range d.calls {
-		if delta.Index != nil && d.calls[i].Index != nil && *d.calls[i].Index == *delta.Index {
+	for i := len(d.calls) - 1; i >= 0 && call == nil; i-- {
+		if delta.Index == nil || (d.calls[i].Index != nil && *d.calls[i].Index == *delta.Index) {
 			call = &d.calls[i]
 		}
 	}
-	if call == nil && delta.Index == nil && len(d.calls) > 0 {
-		if last := &d.calls[len(d.calls)-1]; delta.ID == "" || delta.ID == last.ID {
-			call = last
-		}
+	// Another id starts a new call, even at the same index: Ollama sends each whole call
+	// at index 0.
+	if call != nil && delta.ID != "" && call.ID != "" && delta.ID != call.ID {
+		call = nil
 	}
 	if call == nil {
 		d.calls = append(d.calls, openAIToolCall{Index: delta.Index})

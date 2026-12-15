@@ -2,9 +2,11 @@ package ai_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -21,8 +23,8 @@ import (
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
-// newService returns a service over a new SQLite store, a mock keychain and a
-// credentials file in a temp directory, with no key in the environment.
+// newService returns a service over a new SQLite store, a mock keychain and, unless env
+// names one, a credentials file in a temp directory, with no key in the environment.
 func newService(t *testing.T, env config.AIConfig) (*ai.Service, store.Store) {
 	t.Helper()
 	keyring.MockInit()
@@ -33,7 +35,9 @@ func newService(t *testing.T, env config.AIConfig) (*ai.Service, store.Store) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	env.Enabled = true
-	env.CredentialsFile = filepath.Join(t.TempDir(), "credentials.json")
+	if env.CredentialsFile == "" {
+		env.CredentialsFile = filepath.Join(t.TempDir(), "credentials.json")
+	}
 	return ai.NewService(s, &env), s
 }
 
@@ -114,6 +118,49 @@ func TestUpdateStoresSettingsKeysConsentAndRedaction(t *testing.T) {
 	assert.Empty(t, settings.KeySource)
 	assert.Empty(t, settings.Model)
 	assert.True(t, settings.Redact)
+}
+
+// A base URL belongs to its provider: a new provider starts at its own default unless
+// the same update sets a base URL.
+func TestUpdateResetsTheBaseURLOnAProviderChange(t *testing.T) {
+	svc, _ := newService(t, config.AIConfig{})
+	ctx := context.Background()
+	project := uuid.New()
+	baseURL := func() string {
+		t.Helper()
+		settings, err := svc.Settings(ctx, project)
+		require.NoError(t, err)
+		return settings.BaseURL
+	}
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("ollama"), BaseURL: ptr("http://localhost:11434/v1"), Model: ptr("qwen3:8b")}))
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("ollama"), Model: ptr("llama3.2")}))
+	assert.Equal(t, "http://localhost:11434/v1", baseURL(), "the same provider keeps its base URL")
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("anthropic")}))
+	assert.Equal(t, "https://api.anthropic.com", baseURL())
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("lmstudio"), BaseURL: ptr("http://192.168.1.20:1234/v1")}))
+	assert.Equal(t, "http://192.168.1.20:1234/v1", baseURL())
+}
+
+// The key goes first: when neither the keychain nor the file takes it, no other
+// setting changes.
+func TestUpdateChangesNothingWhenTheKeyFails(t *testing.T) {
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+	svc, _ := newService(t, config.AIConfig{CredentialsFile: filepath.Join(blocker, "credentials.json")})
+	keyring.MockInitWithError(errors.New("no secret service"))
+	t.Cleanup(keyring.MockInit)
+	ctx := context.Background()
+	project := uuid.New()
+
+	err := svc.Update(ctx, project, ai.Update{Provider: ptr("openai"), Model: ptr("gpt-5.4"), APIKey: ptr("sk-proj-0123456789")})
+	require.Error(t, err)
+
+	settings, err := svc.Settings(ctx, project)
+	require.NoError(t, err)
+	assert.Equal(t, ai.Settings{Redact: true}, settings)
 }
 
 // replay serves one OpenAI chat-completions answer and records the body of each request.
@@ -210,8 +257,8 @@ func TestTestMeasuresToolUse(t *testing.T) {
 	})
 }
 
-// A remote host needs the user's consent before Provider gives out a model; the fast
-// model serves when one is configured.
+// A remote host needs the user's consent before Provider gives out a model and before
+// Test sends the key; the fast model serves when one is configured.
 func TestProviderNeedsConsentForARemoteHost(t *testing.T) {
 	ctx := context.Background()
 	project := uuid.New()
@@ -222,6 +269,8 @@ func TestProviderNeedsConsentForARemoteHost(t *testing.T) {
 	var consentErr *ai.ConsentError
 	require.ErrorAs(t, err, &consentErr)
 	assert.Equal(t, "api.openai.com", consentErr.Host)
+	_, err = svc.Test(ctx)
+	require.ErrorAs(t, err, &consentErr, "a test sends the key, so it needs consent too")
 
 	require.NoError(t, svc.Update(ctx, project, ai.Update{ConsentHost: ptr("api.openai.com")}))
 	_, err = svc.Provider(ctx, false)

@@ -8,7 +8,7 @@ import (
 )
 
 // anthropicVersion is the API version the adapter speaks (the anthropic-version header).
-const anthropicVersion = "2026-10-21"
+const anthropicVersion = "2023-06-01"
 
 // anthropicProvider speaks the Anthropic Messages API.
 type anthropicProvider struct {
@@ -24,7 +24,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, req Request) (Stream, er
 	header := http.Header{}
 	header.Set("x-api-key", p.cfg.APIKey)
 	header.Set("anthropic-version", anthropicVersion)
-	resp, err := postStream(ctx, p.cfg.Client, p.cfg.BaseURL+"/v1/messages", header, anthropicRequest(p.cfg.Model, &req))
+	resp, err := postStream(ctx, p.cfg.BaseURL+"/v1/messages", header, anthropicRequest(p.cfg.Model, &req))
 	if err != nil {
 		return nil, err
 	}

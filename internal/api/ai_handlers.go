@@ -13,12 +13,23 @@ import (
 )
 
 // aiMiddleware answers 404 for every /api/ai route on a server without AI: one that
-// runs without CONTINUA_AI_PREVIEW or with CONTINUA_AI_DISABLED.
+// runs without CONTINUA_AI_PREVIEW or with CONTINUA_AI_DISABLED. Without
+// CONTINUA_AUTH_TOKEN, it lets only this machine change the AI setup or use the stored
+// key: a client that could set the base URL and then run a test would get the key.
 func aiMiddleware(server *Server) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if server.aiService == nil && strings.HasPrefix(r.URL.Path, "/api/ai/") {
+			if !strings.HasPrefix(r.URL.Path, "/api/ai/") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if server.aiService == nil {
 				http.NotFound(w, r)
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && server.authToken == "" && !fromLoopback(r) {
+				writeError(w, http.StatusForbidden, "remote_change",
+					"AI settings change only from this machine, or with CONTINUA_AUTH_TOKEN set")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -50,12 +61,6 @@ func (s *Server) UpdateAISettings(w http.ResponseWriter, r *http.Request, _ Upda
 	if !decodeJSONRequest(w, r, &body) {
 		return
 	}
-	if body.ApiKey != nil && s.authToken == "" && !fromLoopback(r) {
-		writeError(w, http.StatusForbidden, "remote_api_key",
-			"An API key is accepted only from this machine, or with CONTINUA_AUTH_TOKEN set")
-		return
-	}
-
 	service := s.aiService()
 	err := service.Update(r.Context(), projectID, ai.Update{
 		Provider:    body.Provider,
@@ -88,9 +93,19 @@ func (s *Server) TestAISettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, apiAICapabilities(caps))
 }
 
-// fromLoopback reports a request from this machine. RealIP has replaced RemoteAddr
-// with the forwarded client address, so a request through a local proxy is not one.
+// forwardingHeaders are the headers a proxy adds. chi's RealIP rewrites RemoteAddr from
+// the last three, so RemoteAddr is the peer's own address only when none is present.
+var forwardingHeaders = []string{"Forwarded", "True-Client-IP", "X-Real-IP", "X-Forwarded-For"}
+
+// fromLoopback reports a request that a client on this machine sent straight to the
+// server. A request with a forwarding header came through a proxy, so it is not one,
+// whatever address the header holds.
 func fromLoopback(r *http.Request) bool {
+	for _, name := range forwardingHeaders {
+		if r.Header.Values(name) != nil {
+			return false
+		}
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -106,6 +121,8 @@ func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "set_by_env", err.Error())
 	case errors.Is(err, ai.ErrNotConfigured):
 		writeError(w, http.StatusConflict, "ai_not_configured", err.Error())
+	case errors.As(err, new(*ai.ConsentError)):
+		writeError(w, http.StatusConflict, "consent_required", err.Error())
 	case errors.Is(err, ai.ErrProvider):
 		writeError(w, http.StatusBadGateway, "provider_error", err.Error())
 	default:
