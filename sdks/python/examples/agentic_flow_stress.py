@@ -13,6 +13,7 @@ Optional:
     CONTINUA_ENDPOINT=http://localhost:8080
     CONTINUA_PROJECT=<project name; the server's "default" project when unset>
     CONTINUA_AUTH_TOKEN=<bearer token, for a server with CONTINUA_AUTH_TOKEN set>
+    CONTINUA_APP_URL=<console URL for the trace links; CONTINUA_ENDPOINT when unset>
     OPENAI_MODEL=gpt-5.4-nano
     CONTINUA_STRESS_RUN_ID=...
     CONTINUA_STRESS_REPORT_PATH=/tmp/continua-agentic-stress.json
@@ -27,7 +28,7 @@ import logging
 import os
 import sys
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
@@ -45,7 +46,6 @@ from continua.trace import TraceContext  # noqa: E402
 
 LOGGER = logging.getLogger("continua.agentic_flow_stress")
 
-DEFAULT_CONTINUA_APP_URL = "http://localhost:3000"
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_OPENAI_MODEL = "gpt-5.4-nano"
 DEFAULT_READBACK_TIMEOUT = 45.0
@@ -84,6 +84,7 @@ class StressConfig:
     report_path: str | None
     readback_timeout: float
     poll_interval: float
+    continua_project_id: str | None = None
 
     @classmethod
     def from_env(
@@ -100,10 +101,8 @@ class StressConfig:
 
         return cls(
             continua_api_url=continua_api_url,
-            continua_app_url=os.environ.get(
-                "CONTINUA_APP_URL",
-                DEFAULT_CONTINUA_APP_URL,
-            ).rstrip("/"),
+            # The server serves the console at its own URL.
+            continua_app_url=(os.environ.get("CONTINUA_APP_URL") or continua_api_url).rstrip("/"),
             openai_api_key=os.environ.get("OPENAI_API_KEY", ""),
             openai_base_url=os.environ.get(
                 "OPENAI_BASE_URL",
@@ -115,6 +114,17 @@ class StressConfig:
             readback_timeout=readback_timeout or DEFAULT_READBACK_TIMEOUT,
             poll_interval=DEFAULT_POLL_INTERVAL,
         )
+
+    def trace_url(self, trace_id: str) -> str:
+        """Return the console link to a trace, in the project when it is known.
+
+        Without project_id the console opens its first project, which may not
+        hold the trace.
+        """
+        url = f"{self.continua_app_url}/traces/{trace_id}"
+        if self.continua_project_id:
+            url += f"?project_id={self.continua_project_id}"
+        return url
 
     def redacted(self) -> dict[str, Any]:
         """Return config safe for reports."""
@@ -291,6 +301,15 @@ class ContinuaReadClient:
         if not isinstance(payload, dict):
             raise AssertionError(f"Expected object response from {path}, got {type(payload)}")
         return payload
+
+    def project_id(self) -> str | None:
+        """Return the id of the project the flows write to, or None if the lookup fails."""
+        name = self._client.headers.get("X-Continua-Project", "default")
+        try:
+            projects = self.get_json("/api/projects").get("projects", [])
+        except (httpx.HTTPError, ValueError):
+            return None
+        return next((project["id"] for project in projects if project.get("name") == name), None)
 
     def wait_for_session(
         self,
@@ -997,8 +1016,7 @@ class StressRunner:
             for expected in expectation.traces:
                 trace_record = trace_records[expected.name]
                 summary.assertion_stage = f"trace:{expected.name}"
-                trace_url = f"{self.config.continua_app_url}/traces/{trace_record['id']}"
-                summary.trace_urls.append(trace_url)
+                summary.trace_urls.append(self.config.trace_url(str(trace_record["id"])))
                 self.assert_trace_readback(expected, trace_record)
 
             if expectation.require_narrative_events:
@@ -1226,6 +1244,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     try:
+        config = replace(config, continua_project_id=read_client.project_id())
         runner = StressRunner(
             config=config,
             llm=llm,
