@@ -14,9 +14,11 @@ export interface StepDurations {
 
 /**
  * Durations for every step, keyed by `span_id`. Running steps are measured up
- * to `nowMs`. The trace page passes the time of the last successful span fetch
- * (`dataUpdatedAt`), so the values move at every poll, also when the poll
- * returns equal spans and React Query keeps the same list.
+ * to `nowMs`. For a running trace the trace page passes the time of the last
+ * successful span fetch (`dataUpdatedAt`), so the values move at every poll,
+ * also when the poll returns equal spans and React Query keeps the same list.
+ * For a finished trace it passes the end of the trace, so a step left open
+ * does not grow.
  */
 export function useStepDurations(spans: Span[], nowMs: number): StepDurations {
   return useMemo(() => {

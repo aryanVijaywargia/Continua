@@ -2042,7 +2042,12 @@ describe('TraceDetailPage running clock (#668)', () => {
   });
 
   /** Serves the trace; every span fetch returns equal data and the live poll finds no new events. */
-  function mockTrace(status: 'RUNNING' | 'COMPLETED', spans: Span[], events: TimelineEvent[] = []) {
+  function mockTrace(
+    status: 'RUNNING' | 'COMPLETED' | 'FAILED',
+    spans: Span[],
+    events: TimelineEvent[] = [],
+    detail: Partial<TraceDetail> = {}
+  ) {
     fetchMock.mockImplementation(
       buildFetchHandler({
         detail: () =>
@@ -2052,6 +2057,7 @@ describe('TraceDetailPage running clock (#668)', () => {
             started_at: at(0),
             ended_at: status === 'RUNNING' ? undefined : at(2000),
             error_count: 0,
+            ...detail,
           }),
         spans: () => jsonResponse({ spans }),
         timeline: (url) =>
@@ -2190,5 +2196,85 @@ describe('TraceDetailPage running clock (#668)', () => {
 
     expect(countSpanRequests()).toBe(1);
     expect({ rows: rowDurations(), ticks: tickLabels(), header: headerDuration() }).toEqual(before);
+  });
+
+  describe('a step left open in a finished trace (#669)', () => {
+    /** A root step that ended at 2 s and a child that started at 1 s and was never closed. */
+    function spansWithOpenStep(rootStatus: Span['status']): Span[] {
+      return withoutLatency([
+        createSpan({ span_id: 'root', name: 'agent.run', status: rootStatus, started_at: at(0), ended_at: at(2000) }),
+        createSpan({
+          span_id: 'child',
+          name: 'tool_left_open',
+          status: 'STARTED',
+          parent_span_id: 'root',
+          started_at: at(1000),
+        }),
+      ]);
+    }
+
+    /** Opens the page with the clock `ms` after the trace start, as a reload does. */
+    async function openAt(ms: number, search: string) {
+      vi.setSystemTime(START_MS + ms);
+      const view = renderTraceRoutes([`/traces/${TRACE_ONE.id}${search}`]);
+      await screen.findAllByText('tool_left_open');
+      return view;
+    }
+
+    const inspectorDuration = () =>
+      within(screen.getByRole('complementary', { name: 'Inspector' })).getByText('duration derived')
+        .previousSibling?.textContent;
+    /** Each "Latency by span" row as its cells: name, bar, duration, share. */
+    const latencyRows = () =>
+      Array.from(
+        screen.getByRole('heading', { name: 'Latency by span' }).closest('section')!.querySelectorAll('.grid'),
+        (row) => Array.from(row.children, (cell) => cell.textContent)
+      );
+    const spanSignal = (label: string) => screen.getByText(label).nextElementSibling?.textContent;
+
+    it('measures the open step to the trace end in the rows and the inspector at every reload', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      mockTrace('COMPLETED', spansWithOpenStep('COMPLETED'));
+      const atTraceEnd = {
+        rows: ['2.00s', '1.00s'],
+        ticks: ['0ms', '500ms', '1.0s', '1.5s', '2.0s'],
+        inspector: '1.00s',
+      };
+      const read = () => ({ rows: rowDurations(), ticks: tickLabels(), inspector: inspectorDuration() });
+
+      const first = await openAt(105_000, '?span=child');
+      expect(read()).toEqual(atTraceEnd);
+      first.unmount();
+
+      await openAt(705_000, '?span=child');
+      expect(read()).toEqual(atTraceEnd);
+    });
+
+    it('measures the open step of a failed trace without an end to its last activity in Metrics', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      mockTrace('FAILED', spansWithOpenStep('FAILED'), [], { ended_at: undefined });
+      const toLastActivity = {
+        latency: [
+          ['agent.run', '', '2.00s', '67%'],
+          ['tool_left_open', '', '1.00s', '33%'],
+        ],
+        total: '3.00s',
+        average: '1.50s',
+        header: '—',
+      };
+      const read = () => ({
+        latency: latencyRows(),
+        total: spanSignal('Span latency'),
+        average: spanSignal('Avg span latency'),
+        header: headerDuration(),
+      });
+
+      const first = await openAt(105_000, '?tab=metrics');
+      expect(read()).toEqual(toLastActivity);
+      first.unmount();
+
+      await openAt(705_000, '?tab=metrics');
+      expect(read()).toEqual(toLastActivity);
+    });
   });
 });
