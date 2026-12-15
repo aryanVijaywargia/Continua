@@ -110,6 +110,8 @@ func doctorSQLite(ctx context.Context, r *doctorReport, path string) {
 	}
 	versions, err := sqlite.SchemaVersions(ctx, path)
 	switch platform := versions["platform"]; {
+	case sqlite.IsNotADatabase(err):
+		r.problem("Schema", "%v: run continua reset to start over (this deletes the data)", err)
 	case err != nil:
 		r.problem("Schema", "%v", err)
 	case len(versions) == 0:
@@ -221,8 +223,8 @@ func latestMigration(source fs.FS) (int64, error) {
 	return latest, nil
 }
 
-// doctorPort reports whether the server's port is free, and which server answers on it
-// when it is not.
+// doctorPort reports whether the server's port is free, and which Continua servers answer
+// when it is not. A Continua server may use another CONTINUA_HOME: doctor cannot tell.
 func doctorPort(ctx context.Context, r *doctorReport, server *config.ServerConfig) {
 	address := server.Address()
 	listener, err := net.Listen("tcp", address)
@@ -234,23 +236,31 @@ func doctorPort(ctx context.Context, r *doctorReport, server *config.ServerConfi
 		r.line("Port", "%s is free", address)
 		return
 	}
-	url := serverURL(server.Host, server.Port)
-	switch {
-	case continuaAnswers(ctx, url):
-		r.line("Port", "%s is in use by a Continua server: %s", address, url)
-	case server.PortSet:
-		r.problem("Port", "%s is in use by another program, and PORT is set, so continua cannot start: %v", address, err)
-	default:
-		// A server that started without PORT took the first free port after it (listen).
-		for next := config.DefaultPort + 1; next <= config.DefaultPort+portFallbacks; next++ {
-			nextURL := serverURL(server.Host, strconv.Itoa(next))
-			if continuaAnswers(ctx, nextURL) {
-				r.line("Port", "%s is in use by another program, and a Continua server answers on port %d: %s",
-					address, next, nextURL)
-				return
-			}
+	if server.PortSet {
+		url := serverURL(server.Host, server.Port)
+		if continuaAnswers(ctx, url) {
+			r.line("Port", "%s is in use by a Continua server: %s (it may use another data folder)", address, url)
+			return
 		}
+		r.problem("Port", "%s is in use by another program, and PORT is set, so continua cannot start: %v", address, err)
+		return
+	}
+	// A server that started without PORT took the first free port from the default (listen).
+	var urls []string
+	for port := config.DefaultPort; port <= config.DefaultPort+portFallbacks; port++ {
+		if url := serverURL(server.Host, strconv.Itoa(port)); continuaAnswers(ctx, url) {
+			urls = append(urls, url)
+		}
+	}
+	switch len(urls) {
+	case 0:
 		r.line("Port", "%s is in use by another program: continua takes the next free port", address)
+	case 1:
+		r.line("Port", "%s is in use, so continua takes the next free port: a Continua server answers at %s "+
+			"(it may use another data folder)", address, urls[0])
+	default:
+		r.line("Port", "%s is in use, so continua takes the next free port: Continua servers answer at %s "+
+			"(each may use another data folder)", address, strings.Join(urls, ", "))
 	}
 }
 

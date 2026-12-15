@@ -69,7 +69,7 @@ func InUse(ctx context.Context, path string) (inUse bool, err error) {
 	switch {
 	case isBusy(err):
 		return true, nil
-	case err == nil, isNotADatabase(err):
+	case err == nil, IsNotADatabase(err):
 		return false, nil
 	default:
 		return false, fmt.Errorf("lock %s: %w", path, err)

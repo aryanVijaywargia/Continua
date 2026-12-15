@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,7 +87,8 @@ func TestReset(t *testing.T) {
 }
 
 // A reset that stdin cannot confirm refuses before it opens the file, whose WAL SQLite
-// would otherwise move into it (#467).
+// would otherwise move into it (#467). A character device that is not a terminal, such
+// as the null device of a cron job, cannot confirm either (#665).
 func TestResetWithoutConfirmationTouchesNothing(t *testing.T) {
 	home := setSQLiteServeTestEnv(t)
 	t.Setenv("LOG_LEVEL", "")
@@ -95,10 +97,15 @@ func TestResetWithoutConfirmationTouchesNothing(t *testing.T) {
 	leaveWAL(t, path)
 	before := readFiles(t, path, path+"-wal")
 
-	_, err := runCommand(t, strings.NewReader("y\n"), "reset")
-	require.ErrorContains(t, err, "stdin is not a terminal")
-	assert.Equal(t, before, readFiles(t, path, path+"-wal"))
-	assert.NoFileExists(t, path+"-shm")
+	null, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, null.Close()) })
+	for _, in := range []io.Reader{strings.NewReader("y\n"), null} {
+		_, err := runCommand(t, in, "reset")
+		require.ErrorContains(t, err, "stdin is not a terminal")
+		assert.Equal(t, before, readFiles(t, path, path+"-wal"))
+		assert.NoFileExists(t, path+"-shm")
+	}
 }
 
 // leaveWAL leaves the SQLite file at path with a WAL that holds a commit and no

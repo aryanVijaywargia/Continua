@@ -58,7 +58,8 @@ func TestDoctorOnSQLite(t *testing.T) {
 		"Size:     ",
 		"Schema:   platform " + strconv.Itoa(len(platformFiles)) + "\n",
 		"In use:   yes: a server or another program has the file open\n",
-		"Port:     127.0.0.1:" + strconv.Itoa(port) + " is in use by a Continua server: " + consoleURL + "\n",
+		"Port:     127.0.0.1:" + strconv.Itoa(port) + " is in use by a Continua server: " + consoleURL +
+			" (it may use another data folder)\n",
 	} {
 		assert.Contains(t, out, want)
 	}
@@ -67,6 +68,20 @@ func TestDoctorOnSQLite(t *testing.T) {
 	out, err = runCommand(t, nil, "doctor")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "In use:   no\n")
+}
+
+// A file that is not an SQLite database is a problem, and doctor names the way out
+// (#665).
+func TestDoctorOnAFileThatIsNotADatabase(t *testing.T) {
+	home := setSQLiteServeTestEnv(t)
+	path := filepath.Join(home, "continua.db")
+	require.NoError(t, os.MkdirAll(home, 0o700))
+	require.NoError(t, os.WriteFile(path, bytes.Repeat([]byte("not a database "), 512), 0o600))
+
+	out, err := runCommand(t, nil, "doctor")
+	require.EqualError(t, err, "doctor found 1 problem(s)")
+	assert.Regexp(t, `Schema:   PROBLEM: .*file is not a database.*: run continua reset to start over `+
+		`\(this deletes the data\)\n`, out)
 }
 
 // A port that another program holds is a problem only when PORT names it: without
