@@ -123,15 +123,22 @@ export function useVirtualRows<T>({
       const currentBottom = currentTop + nextViewportHeight;
       const targetTop = index * estimatedRowHeight;
       const targetBottom = targetTop + estimatedRowHeight;
+      // A row the list edge cuts moves only as far as it must. A row out of
+      // view gets some rows of context beyond it, but never so many that a
+      // short list pushes the row itself out of view.
+      const isPartlyVisible = targetBottom > currentTop && targetTop < currentBottom;
+      const context = isPartlyVisible
+        ? 0
+        : Math.min(
+            overscan * estimatedRowHeight,
+            Math.max(0, Math.floor((nextViewportHeight - estimatedRowHeight) / 3))
+          );
       let nextScrollTop = currentTop;
 
       if (targetTop < currentTop) {
-        nextScrollTop = Math.max(targetTop - overscan * estimatedRowHeight, 0);
+        nextScrollTop = Math.max(targetTop - context, 0);
       } else if (targetBottom > currentBottom) {
-        nextScrollTop = Math.max(
-          targetBottom - nextViewportHeight + overscan * estimatedRowHeight,
-          0
-        );
+        nextScrollTop = Math.max(targetBottom - nextViewportHeight + context, 0);
       }
 
       if (nextScrollTop === currentTop) {

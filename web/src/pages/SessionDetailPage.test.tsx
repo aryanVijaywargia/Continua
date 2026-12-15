@@ -111,6 +111,7 @@ describe('SessionDetailPage', () => {
     expect(within(panel).getByText('Cost by turn')).toBeInTheDocument();
     expect(within(panel).getByText(SESSION_EXTERNAL_ID)).toBeInTheDocument();
     expect(within(panel).getByText('Checkout Session')).toBeInTheDocument();
+    expect(within(panel).getByText('14174000')).toHaveAttribute('title', SESSION_ID);
     expect(
       within(panel).getByText('The longest wait was 59m 57s, between turn 1 and turn 2.')
     ).toBeInTheDocument();
@@ -325,6 +326,29 @@ describe('SessionDetailPage', () => {
     await waitForSessionTraceFetch(
       `?limit=20&session_id=${SESSION_ID}&sort_by=started_at&sort_dir=desc`
     );
+  });
+
+  it('shows a different short ID for UUIDv7 traces from the same minute in the Timeline view', async () => {
+    const firstTraceId = '01a276da-fbbc-795a-9071-2bf46a533100';
+    const secondTraceId = '01a276da-fbd8-760a-a3ce-1a1637c94708';
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        list: () =>
+          jsonResponse({
+            traces: [
+              { ...TRACE_ONE, id: firstTraceId },
+              { ...TRACE_TWO, id: secondTraceId },
+            ],
+            total: 2,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}?view=timeline`]);
+
+    expect(await screen.findByRole('link', { name: 'Latency Trace' })).toBeInTheDocument();
+    expect(screen.getByText('6a533100')).toHaveAttribute('title', firstTraceId);
+    expect(screen.getByText('37c94708')).toHaveAttribute('title', secondTraceId);
   });
 
   it('tracks compare selections from the thread in the URL and opens comparison', async () => {

@@ -1335,3 +1335,229 @@ describe('TraceDetailPage', () => {
     expect(getTraceDetailRequests()).toHaveLength(1);
   });
 });
+
+describe('TraceDetailPage tab in the URL', () => {
+  const PROJECT_ID = '123e4567-e89b-12d3-a456-426614174999';
+
+  function sectionTab(name: string | RegExp) {
+    return within(screen.getByRole('tablist', { name: 'Trace detail sections' })).getByRole('tab', {
+      name,
+    });
+  }
+
+  function currentSearch(router: ReturnType<typeof renderTraceRoutes>['router']) {
+    return new URLSearchParams(router.state.location.search);
+  }
+
+  it('opens the tab and the Events view from the URL, and a copied link keeps them', async () => {
+    const user = userEvent.setup();
+    const writeText = mockClipboard();
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        timeline: () =>
+          jsonResponse({
+            events: [createTimelineEvent({ event_type: 'effect', message: 'Called checkout tool' })],
+            trace_status: 'COMPLETED',
+            has_more: false,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}?tab=events&events_view=logs`]);
+
+    expect(await screen.findByText(/Explicit logs, errors, exceptions/i)).toBeInTheDocument();
+    expect(sectionTab(/Events/)).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'Logs and errors' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.queryByRole('region', { name: 'Execution steps' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Copy Trace URL' }));
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringContaining(`/traces/${TRACE_ONE.id}?tab=events&events_view=logs`)
+    );
+  });
+
+  it('writes the tab and the Events view to the URL and keeps the other params and the Back destination', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: createFailedRefundSpans() }),
+      })
+    );
+    const returnTo = `/sessions/${SESSION_ID}?project_id=${PROJECT_ID}`;
+
+    const { router } = renderTraceRoutes([
+      {
+        pathname: `/traces/${TRACE_ONE.id}`,
+        search: `?project_id=${PROJECT_ID}&span=plan&view=tree&errors=1`,
+        state: { returnTo },
+      },
+    ]);
+    const keptParams = { project_id: PROJECT_ID, span: 'plan', view: 'tree', errors: '1' };
+    const expectKeptParams = () => {
+      const search = currentSearch(router);
+      for (const [key, value] of Object.entries(keptParams)) {
+        expect(search.get(key)).toBe(value);
+      }
+      expect(router.state.historyAction).toBe('REPLACE');
+      expect(router.state.location.state).toEqual({ returnTo });
+    };
+
+    await screen.findByRole('list', { name: 'Span tree' });
+    await user.click(sectionTab(/Events/));
+    expect(currentSearch(router).get('tab')).toBe('events');
+    expectKeptParams();
+
+    await user.click(screen.getByRole('button', { name: 'Logs and errors' }));
+    expect(currentSearch(router).get('events_view')).toBe('logs');
+    expectKeptParams();
+
+    await user.click(sectionTab('Metrics'));
+    expect(screen.getByRole('heading', { name: 'Metrics' })).toBeInTheDocument();
+    expect(currentSearch(router).get('tab')).toBe('metrics');
+    expect(currentSearch(router).get('events_view')).toBe('logs');
+    expectKeptParams();
+
+    await user.click(sectionTab(/Events/));
+    expect(screen.getByRole('button', { name: 'Logs and errors' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await user.click(screen.getByRole('button', { name: 'Timeline view' }));
+    expect(currentSearch(router).has('events_view')).toBe(false);
+    expectKeptParams();
+
+    await user.click(sectionTab('Execution'));
+    expect(currentSearch(router).has('tab')).toBe(false);
+    expectKeptParams();
+    expect(screen.getByRole('list', { name: 'Span tree' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '← Session' })).toHaveAttribute('href', returnTo);
+  });
+
+  it('keeps the tab when a step is selected from the Events timeline', async () => {
+    const user = userEvent.setup();
+    const rootSpan = createSpan({ span_id: 'root', name: 'Root span' });
+    const childSpan = createSpan({ span_id: 'child', name: 'Child span', parent_span_id: 'root' });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: [rootSpan, childSpan] }),
+        timeline: () =>
+          jsonResponse({
+            events: [
+              createTimelineEvent({
+                span_id: 'child',
+                span_name: 'Child span',
+                event_type: 'effect',
+                message: 'Called checkout tool',
+              }),
+            ],
+            trace_status: 'COMPLETED',
+            has_more: false,
+          }),
+      })
+    );
+
+    const { router } = renderTraceRoutes([`/traces/${TRACE_ONE.id}?tab=events`]);
+
+    await user.click(await screen.findByRole('button', { name: /Called checkout tool/ }));
+    expect(currentSearch(router).get('span')).toBe('child');
+    expect(currentSearch(router).get('tab')).toBe('events');
+    expect(sectionTab(/Events/)).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it.each([
+    ['an unknown tab', 'tab=bogus&events_view=bogus'],
+    ['the Engine tab of a trace without an engine run', 'tab=engine'],
+    ['the Replay tab without the replay preview', 'tab=replay'],
+  ])('shows Execution for %s and leaves the URL as it is', async (_case, search) => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    const { router } = renderTraceRoutes([`/traces/${TRACE_ONE.id}?${search}`]);
+
+    expect(await screen.findByRole('region', { name: 'Execution steps' })).toBeInTheDocument();
+    expect(sectionTab('Execution')).toHaveAttribute('aria-selected', 'true');
+    expect(router.state.location.search).toBe(`?${search}`);
+
+    await user.click(sectionTab(/Events/));
+    expect(currentSearch(router).get('tab')).toBe('events');
+    expect(screen.getByRole('button', { name: 'Timeline view' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
+
+  it('shows the failed step on the Execution tab after Jump to failure', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: createFailedRefundSpans() }),
+        timeline: () => jsonResponse({ events: [], trace_status: 'FAILED', has_more: false }),
+      })
+    );
+
+    const { router } = renderTraceRoutes([
+      `/traces/${TRACE_ONE.id}?project_id=${PROJECT_ID}&tab=events&span=plan`,
+    ]);
+
+    const banner = await screen.findByRole('region', { name: 'Failure' });
+    expect(sectionTab(/Events/)).toHaveAttribute('aria-selected', 'true');
+
+    await user.click(within(banner).getByRole('button', { name: 'Jump to failure' }));
+    const search = currentSearch(router);
+    expect(search.get('span')).toBe('refund-1');
+    expect(search.has('tab')).toBe(false);
+    expect(search.get('project_id')).toBe(PROJECT_ID);
+    expect(sectionTab('Execution')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('heading', { name: 'refund.create' })).toBeInTheDocument();
+  });
+
+  it('shows a decision step on the Execution tab when it is picked from Metrics', async () => {
+    const user = userEvent.setup();
+    const rootSpan = createSpan({ span_id: 'root', name: 'Root span' });
+    const childSpan = createSpan({ span_id: 'child', name: 'Child span', parent_span_id: 'root' });
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans: [rootSpan, childSpan] }),
+        timeline: () =>
+          jsonResponse({
+            events: [
+              createTimelineEvent({
+                span_id: 'child',
+                span_name: 'Child span',
+                event_type: 'decision',
+                payload: { question: 'Which tool runs next?', chosen: 'refund' },
+              }),
+            ],
+            trace_status: 'COMPLETED',
+            has_more: false,
+          }),
+      })
+    );
+
+    const { router } = renderTraceRoutes([`/traces/${TRACE_ONE.id}?tab=metrics`]);
+
+    await user.click(await screen.findByRole('button', { name: /Which tool runs next\?/ }));
+    expect(currentSearch(router).get('span')).toBe('child');
+    expect(currentSearch(router).has('tab')).toBe(false);
+    expect(sectionTab('Execution')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('heading', { name: 'Child span' })).toBeInTheDocument();
+  });
+
+  it('opens the tab from the URL at narrow width and goes back to Steps', async () => {
+    const user = userEvent.setup();
+    setMatchMediaMatches(false);
+    fetchMock.mockImplementation(buildFetchHandler());
+
+    const { router } = renderTraceRoutes([`/traces/${TRACE_ONE.id}?tab=metrics`]);
+
+    expect(await screen.findByRole('heading', { name: 'Metrics' })).toBeInTheDocument();
+    expect(sectionTab('Metrics')).toHaveAttribute('aria-selected', 'true');
+
+    await user.click(sectionTab('Steps'));
+    expect(currentSearch(router).has('tab')).toBe(false);
+    expect(sectionTab('Steps')).toHaveAttribute('aria-selected', 'true');
+  });
+});
