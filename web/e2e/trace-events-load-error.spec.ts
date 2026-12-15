@@ -126,10 +126,7 @@ test('shows the events load error with Retry, and Retry loads the events', async
   timeline.failing = false;
   await alert.getByRole('button', { name: 'Retry' }).click();
 
-  // The log filter shows only when log lines loaded. (At phone width the Logs
-  // grid leaves no room for the message column, so the line itself is not checked as visible.)
-  await expect(panel.getByRole('searchbox', { name: 'Filter logs' })).toBeVisible();
-  await expect(panel.getByText('Event 0', { exact: true })).toBeAttached();
+  await expect(panel.getByText('Event 0', { exact: true })).toBeVisible();
   await expect(eventsTab).toHaveAccessibleName(`Events ${EVENT_COUNT}`);
   await expect(alert).toHaveCount(0);
 });

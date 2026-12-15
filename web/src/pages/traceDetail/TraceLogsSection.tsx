@@ -174,12 +174,13 @@ export function TraceLogsSection() {
                 : line.level === 'warn'
                   ? 'var(--c-amber)'
                   : 'transparent';
+            // Below lg the fixed columns leave the message too little room, so it
+            // goes on its own line under the time, level, and step.
             return (
               <div
                 key={line.id}
-                className="grid items-baseline gap-3 py-1 pr-4"
+                className="grid grid-cols-[50px_auto_auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-0.5 py-1 pr-4 lg:grid-cols-[50px_130px_60px_200px_minmax(0,1fr)]"
                 style={{
-                  gridTemplateColumns: '50px 130px 60px 200px minmax(0, 1fr)',
                   background: rowBg,
                   borderLeft: `2px solid ${railColor}`,
                 }}
@@ -207,7 +208,7 @@ export function TraceLogsSection() {
                     <StepName name={line.source} />
                   </span>
                 )}
-                <span className="whitespace-pre-wrap text-[var(--c-text-primary)]">
+                <span className="col-[2/-1] whitespace-pre-wrap break-words text-[var(--c-text-primary)] lg:col-auto">
                   {line.message}
                 </span>
               </div>
