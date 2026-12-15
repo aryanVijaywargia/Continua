@@ -221,6 +221,7 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
         hasChildTracesError={childTracesQuery.isError}
         lineageChain={lineageChain}
         lineageLoading={lineageAncestorsQuery.isLoading}
+        spansUpdatedAt={spansQuery.dataUpdatedAt || Date.now()}
       />
     </TraceDetailWorkspaceProvider>
   );
@@ -243,12 +244,15 @@ function TraceDetailBody({
   hasChildTracesError,
   lineageChain,
   lineageLoading,
+  spansUpdatedAt,
 }: {
   childTraces: Trace[];
   childTracesLoading: boolean;
   hasChildTracesError: boolean;
   lineageChain: Trace[];
   lineageLoading: boolean;
+  /** The time of the last successful span fetch; running steps are measured to it. */
+  spansUpdatedAt: number;
 }) {
   const {
     events,
@@ -274,7 +278,7 @@ function TraceDetailBody({
   const [isNarrowStepOpen, setIsNarrowStepOpen] = useState(false);
   const [isTraceContextOpen, setIsTraceContextOpen] = useState(false);
   const replayPreviewEnabled = isReplayPreviewEnabled();
-  const durations = useStepDurations(spans);
+  const durations = useStepDurations(spans, spansUpdatedAt);
   // A tab this trace does not have shows Execution; the URL stays as it is.
   const activeSection =
     (section === 'engine' && !trace.engine) || (section === 'replay' && !replayPreviewEnabled)
@@ -411,6 +415,7 @@ function TraceDetailBody({
         isTraceContextOpen={isTraceContextOpen}
         lineageChain={lineageChain}
         lineageLoading={lineageLoading}
+        nowMs={durations.nowMs}
         onShowReplay={() => setActiveSection('replay')}
         onToggleTraceContext={() => setIsTraceContextOpen((open) => !open)}
         replayPreviewEnabled={replayPreviewEnabled}

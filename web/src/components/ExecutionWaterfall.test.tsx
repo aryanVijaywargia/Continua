@@ -27,6 +27,7 @@ function buildDurations(spans: Span[]): StepDurations {
     byId,
     anyDerived: values.some((value) => value.derived),
     allDerived: values.length > 0 && values.every((value) => value.derived),
+    nowMs,
     runningUntilMs: values.some((value) => value.running) ? nowMs : null,
   };
 }
@@ -329,7 +330,10 @@ describe('ExecutionWaterfall deep nesting', () => {
 describe('ExecutionWaterfall time axis (#633)', () => {
   const at = (ms: number) => new Date(Date.parse('2026-03-14T10:00:00.000Z') + ms).toISOString();
 
-  /** Measures durations with the page's own hook, so the test uses the page's clock. */
+  /**
+   * Measures durations with the page's own hook. The page measures running
+   * steps to its last span fetch; here that is 1m 45s after the start.
+   */
   function LiveWaterfall({
     spans,
     traceEndedAt,
@@ -339,7 +343,7 @@ describe('ExecutionWaterfall time axis (#633)', () => {
     traceEndedAt?: string;
     traceRunning?: boolean;
   }) {
-    const durations = useStepDurations(spans);
+    const durations = useStepDurations(spans, Date.parse(at(105_000)));
     const rows = deriveVisibleRows(
       buildSpanTree(spans),
       new Set(spans.map((span) => span.span_id))
@@ -391,15 +395,6 @@ describe('ExecutionWaterfall time axis (#633)', () => {
 
   const tickLabels = () =>
     Array.from(screen.getByTestId('time-axis').children).map((tick) => tick.textContent);
-
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.parse(at(105_000)));
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
 
   it('runs the axis of a running trace to the time the Duration column measures to', () => {
     render(<LiveWaterfall spans={runningTrace()} traceRunning />);

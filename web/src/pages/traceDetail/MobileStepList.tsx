@@ -20,7 +20,7 @@ export function MobileStepList({
 }) {
   const { selectedSpanId, spans, trace } = useTraceDetailWorkspace();
   const [showFast, setShowFast] = useState(false);
-  const traceMs = getTraceTiming(trace).durationMs;
+  const traceMs = getTraceTiming(trace, durations.nowMs).durationMs;
 
   const { fast, slow } = useMemo(() => {
     const sorted = [...spans].sort(

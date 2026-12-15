@@ -68,7 +68,7 @@ export function TraceMetricsSection({ durations }: { durations: StepDurations })
     (event) => event.event_type === 'error' || event.event_type === 'exception',
   ).length;
 
-  const timing = getTraceTiming(trace);
+  const timing = getTraceTiming(trace, durations.nowMs);
   const errorRate = totalSpans === 0 ? 0 : (failedSpans / totalSpans) * 100;
   const tokensIn = trace.total_tokens_in ?? 0;
   const tokensOut = trace.total_tokens_out ?? 0;

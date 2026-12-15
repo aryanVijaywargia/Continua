@@ -245,3 +245,32 @@ test.describe('waterfall time axis of a running trace', () => {
     expect(withoutBadge.height).toBe(withBadge.height);
   });
 });
+
+test.describe('a quiet running trace (#668)', () => {
+  test.beforeEach(async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop-chromium', 'Phones show a step list without a time axis.');
+    // Fake timers reach the next span poll at once; the page time stays fixed between steps.
+    await page.clock.install({ time: NOW_MS });
+    await page.clock.setFixedTime(NOW_MS);
+    await mockTraces(page, [RUNNING]);
+  });
+
+  test('moves the running steps and the axis end at the next span poll', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { steps, axis } = await openTrace(page, RUNNING);
+    const ticks = axis.locator(':scope > span');
+    const traceDuration = page.locator('dt', { hasText: /^Duration$/ }).locator('+ dd');
+    await expect(steps.getByText('1m 45s', { exact: true })).toBeVisible();
+    await expect(ticks.last()).toHaveText('1.8m');
+    await expect(traceDuration).toHaveText('1m 45s');
+
+    // The span poll 15 s later returns the same spans.
+    await page.clock.setFixedTime(NOW_MS + 15_000);
+    await page.clock.fastForward(15_000);
+
+    await expect(steps.getByText('2m 00s', { exact: true })).toBeVisible();
+    await expect(steps.getByText('1m 59s', { exact: true })).toBeVisible();
+    await expect(ticks.last()).toHaveText('2.0m');
+    await expect(traceDuration).toHaveText('2m 00s');
+  });
+});

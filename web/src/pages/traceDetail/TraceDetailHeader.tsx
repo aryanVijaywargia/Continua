@@ -50,6 +50,7 @@ export function TraceDetailHeader({
   isTraceContextOpen,
   lineageChain,
   lineageLoading,
+  nowMs,
   onShowReplay,
   onToggleTraceContext,
   replayPreviewEnabled,
@@ -59,6 +60,8 @@ export function TraceDetailHeader({
   isTraceContextOpen: boolean;
   lineageChain: Trace[];
   lineageLoading: boolean;
+  /** The time a running trace is measured up to, as its running steps are. */
+  nowMs: number;
   onShowReplay: () => void;
   onToggleTraceContext: () => void;
   replayPreviewEnabled: boolean;
@@ -68,7 +71,7 @@ export function TraceDetailHeader({
 
   const label = returnLabel(returnTo);
   const status = timelineStatus ?? trace.status;
-  const durationMs = getTraceTiming({ ...trace, status }).durationMs;
+  const durationMs = getTraceTiming({ ...trace, status }, nowMs).durationMs;
   const failedSteps = spans.filter((span) => span.status === 'FAILED').length;
   const models = summarizeModels(spans);
   const totalTokens = (trace.total_tokens_in ?? 0) + (trace.total_tokens_out ?? 0);
