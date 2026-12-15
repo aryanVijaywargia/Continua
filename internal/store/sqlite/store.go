@@ -384,9 +384,9 @@ func conflictOrErr(err error) error {
 	return err
 }
 
-// isNotADatabase reports whether err says that the file is not an SQLite database, or is
+// IsNotADatabase reports whether err says that the file is not an SQLite database, or is
 // a damaged one: SQLITE_NOTADB or SQLITE_CORRUPT.
-func isNotADatabase(err error) bool {
+func IsNotADatabase(err error) bool {
 	var sqliteErr *moderncsqlite.Error
 	if !errors.As(err, &sqliteErr) {
 		return false

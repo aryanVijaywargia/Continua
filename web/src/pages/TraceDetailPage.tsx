@@ -53,6 +53,7 @@ import { queryErrorMessage } from './traceDetail/queryError';
 import {
   useTraceDetailWorkspace,
   type PendingWorkState,
+  type TimelineLoadState,
 } from './traceDetail/traceDetailWorkspaceContext';
 
 const EMPTY_SPANS: Span[] = [];
@@ -161,6 +162,16 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
     ]
   );
 
+  const refetchTimeline = timeline.refetch;
+  const timelineLoad = useMemo<TimelineLoadState>(
+    () => ({
+      hasSnapshot: timeline.hasSnapshot,
+      error: timeline.error,
+      retry: () => void refetchTimeline(),
+    }),
+    [refetchTimeline, timeline.error, timeline.hasSnapshot]
+  );
+
   if (traceQuery.isLoading || spansQuery.isLoading) {
     return <TraceDetailEmptyState>Loading trace...</TraceDetailEmptyState>;
   }
@@ -209,7 +220,7 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
       spans={spans}
       events={timeline.events}
       timelineStatus={timelineStatus}
-      hasTimelineSnapshot={timeline.hasSnapshot}
+      timelineLoad={timelineLoad}
       isSpanDataReady={spansQuery.isSuccess}
       pendingWork={pendingWork}
       projectId={currentProjectId}
@@ -262,6 +273,7 @@ function TraceDetailBody({
     selectSpan,
     selectedSpanId,
     spans,
+    timelineLoad,
     timelineStatus,
     trace,
   } = useTraceDetailWorkspace();
@@ -425,7 +437,7 @@ function TraceDetailBody({
 
       <TraceDetailTabs
         activeSection={activeSection}
-        eventCount={events.length}
+        eventCount={timelineLoad.hasSnapshot ? events.length : undefined}
         hasEngine={Boolean(trace.engine)}
         isNarrow={isNarrow}
         onChange={setActiveSection}

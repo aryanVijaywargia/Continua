@@ -20,6 +20,7 @@ import {
   TRACE_DETAIL,
   TRACE_ONE,
   buildFetchHandler,
+  createDeferredResponse,
   createSpan,
   createTimelineEvent,
   getRequests,
@@ -1477,6 +1478,97 @@ describe('TraceDetailPage load states', () => {
     expect(screen.getByRole('button', { name: 'Select step Root span' })).toBeInTheDocument();
     expect(screen.queryByText(/Error loading/)).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Trace not found' })).not.toBeInTheDocument();
+  });
+
+  function eventsTab() {
+    const sectionTabs = screen.getByRole('tablist', { name: 'Trace detail sections' });
+    return within(sectionTabs).getByRole('tab', { name: /^Events/ });
+  }
+
+  function chargedCardTimeline(traceStatus = 'COMPLETED') {
+    return jsonResponse({
+      events: [createTimelineEvent({ event_type: 'log', message: 'Charged card' })],
+      trace_status: traceStatus,
+      has_more: false,
+      poll_cursor: 'cursor-1',
+    });
+  }
+
+  it('shows the events load error with Retry in both Events views, and Retry loads the events', async () => {
+    const user = userEvent.setup();
+    let failing = true;
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        timeline: () =>
+          failing
+            ? jsonResponse({ code: 'internal', message: 'boom' }, 500)
+            : chargedCardTimeline(),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}?tab=events`]);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Error loading events: boom');
+    expect(screen.queryByText(/No events recorded/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^All/ })).not.toBeInTheDocument();
+    expect(eventsTab()).toHaveAccessibleName('Events');
+
+    await user.click(screen.getByRole('button', { name: 'Logs and errors' }));
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Error loading events: boom');
+    expect(screen.queryByText(/No explicit log events/)).not.toBeInTheDocument();
+
+    failing = false;
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText('Charged card')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(eventsTab()).toHaveAccessibleName('Events 1');
+  });
+
+  it('shows a loading line, not "no events", while the events load', async () => {
+    const user = userEvent.setup();
+    const timeline = createDeferredResponse();
+    fetchMock.mockImplementation(buildFetchHandler({ timeline: () => timeline.promise }));
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}?tab=events`]);
+
+    expect(await screen.findByText('Loading events...')).toBeInTheDocument();
+    expect(screen.queryByText(/No events recorded/)).not.toBeInTheDocument();
+    expect(eventsTab()).toHaveAccessibleName('Events');
+    await user.click(screen.getByRole('button', { name: 'Logs and errors' }));
+    expect(screen.getByText('Loading events...')).toBeInTheDocument();
+    expect(screen.queryByText(/No explicit log events/)).not.toBeInTheDocument();
+
+    timeline.resolve(jsonResponse({ events: [], trace_status: 'COMPLETED', has_more: false }));
+
+    expect(
+      await screen.findByText('No explicit log events recorded for this trace.')
+    ).toBeInTheDocument();
+    expect(eventsTab()).toHaveAccessibleName('Events 0');
+  });
+
+  it('keeps the loaded events when a later poll fails', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () => jsonResponse({ ...TRACE_DETAIL, status: 'RUNNING', ended_at: undefined }),
+        timeline: (url) =>
+          url.searchParams.has('after')
+            ? jsonResponse({ code: 'internal', message: 'boom' }, 500)
+            : chargedCardTimeline('RUNNING'),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}?tab=events&events_view=logs`]);
+
+    expect(await screen.findByText('Charged card')).toBeInTheDocument();
+    // A second poll starts only after the first one failed.
+    await waitFor(() => {
+      expect(countRequests(/\/events$/, 'after')).toBeGreaterThanOrEqual(2);
+    });
+    expect(screen.getByText('Charged card')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(eventsTab()).toHaveAccessibleName('Events 1');
   });
 });
 

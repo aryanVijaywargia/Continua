@@ -34,15 +34,19 @@ export function NotFoundState({
 /** A page that could not load: the error text and a Retry button. */
 export function LoadErrorState({
   children,
+  className = 'px-6 py-5',
   onRetry,
-  retrying,
+  retrying = false,
 }: {
   children: ReactNode;
+  /** The space around the alert. The default fits a whole page; a pane passes its own. */
+  className?: string;
   onRetry: () => void;
-  retrying: boolean;
+  /** Disables Retry while a load runs. */
+  retrying?: boolean;
 }) {
   return (
-    <div className="px-6 py-5">
+    <div className={className}>
       <div role="alert" className="app-alert-error flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="min-w-0 break-words">{children}</span>
         <Btn
