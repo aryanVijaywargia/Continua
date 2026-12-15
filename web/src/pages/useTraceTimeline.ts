@@ -144,8 +144,6 @@ export function useTraceTimeline(traceId: string, projectId?: string) {
     isLoading: !timelineSnapshot && timelineBootstrapQuery.isLoading,
     /** Loads the full timeline again, for a Retry after the page failed to load. */
     refetch: timelineBootstrapQuery.refetch,
-    /** True while the full timeline loads, the first time or after `refetch`. */
-    isFetching: timelineBootstrapQuery.isFetching,
     error: queryErrorMessage(
       selectTimelineError(
         timelineSnapshot,

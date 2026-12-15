@@ -17,12 +17,10 @@ export function TimelineNotLoaded({ className = '' }: { className?: string }) {
     );
   }
 
+  // A Retry starts a load with no data, which clears the error: this alert
+  // gives way to the loading line, so it needs no retrying state.
   return (
-    <LoadErrorState
-      className={className}
-      retrying={timelineLoad.isFetching}
-      onRetry={timelineLoad.retry}
-    >
+    <LoadErrorState className={className} onRetry={timelineLoad.retry}>
       Error loading events: {timelineLoad.error}
     </LoadErrorState>
   );

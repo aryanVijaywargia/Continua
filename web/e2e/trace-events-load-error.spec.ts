@@ -94,6 +94,8 @@ async function mockTrace(page: Page, timeline: { failing: boolean }) {
 test('shows the events load error with Retry, and Retry loads the events', async ({ page }) => {
   const timeline = { failing: true };
   await mockTrace(page, timeline);
+  // A fake clock that still runs in real time, so the test can skip the retry backoff.
+  await page.clock.install();
   await page.goto(`/traces/${TRACE_ID}?project_id=${PROJECT_ID}&tab=events`);
 
   const eventsTab = page
@@ -106,7 +108,12 @@ test('shows the events load error with Retry, and Retry loads the events', async
   await expect(panel.getByText('Loading events...')).toBeVisible();
   await expect(eventsTab).toHaveAccessibleName('Events');
 
-  await expect(alert).toContainText('Error loading events: boom', { timeout: 15_000 });
+  // Each retry sets its timer only after the previous request failed, so one
+  // run of the clock fires one retry. Run it until all retries have failed.
+  await expect(async () => {
+    await page.clock.runFor(4_000);
+    await expect(alert).toContainText('Error loading events: boom', { timeout: 200 });
+  }).toPass({ timeout: 10_000 });
   await expect(alert).toBeInViewport();
   await expect(eventsTab).toHaveAccessibleName('Events');
   await expect(panel.getByText(/No events recorded/)).toHaveCount(0);

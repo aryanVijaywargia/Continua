@@ -167,10 +167,9 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
     () => ({
       hasSnapshot: timeline.hasSnapshot,
       error: timeline.error,
-      isFetching: timeline.isFetching,
       retry: () => void refetchTimeline(),
     }),
-    [refetchTimeline, timeline.error, timeline.hasSnapshot, timeline.isFetching]
+    [refetchTimeline, timeline.error, timeline.hasSnapshot]
   );
 
   if (traceQuery.isLoading || spansQuery.isLoading) {

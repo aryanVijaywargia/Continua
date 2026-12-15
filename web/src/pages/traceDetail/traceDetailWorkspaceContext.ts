@@ -34,7 +34,6 @@ export interface TimelineLoadState {
   hasSnapshot: boolean;
   /** Why the timeline did not load, or why the last refresh of loaded events failed. */
   error: string | null;
-  isFetching: boolean;
   /** Loads the full timeline again. */
   retry: () => void;
 }
