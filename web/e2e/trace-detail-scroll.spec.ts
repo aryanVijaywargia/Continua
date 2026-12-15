@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import type { Span, TimelineEvent } from '../src/api/client';
 import { TRACE_DETAIL } from '../src/test/traceFixtures';
 
@@ -115,6 +115,10 @@ async function mockLongTrace(page: Page) {
     }
     return fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404);
   });
+  // The shell polls engine health; keep it off the preview server.
+  await page.route('**/v1/**', (route) =>
+    fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404)
+  );
 }
 
 async function openLongTrace(page: Page, search = '') {
@@ -135,6 +139,26 @@ async function expectFixedChrome(page: Page) {
   expect(await pageScroll(page)).toEqual({ scrollY: 0, overflowX: 0, overflowY: 0 });
   await expect(page.getByRole('heading', { level: 1, name: TRACE_NAME })).toBeInViewport();
   await expect(page.getByRole('tablist', { name: 'Trace detail sections' })).toBeInViewport();
+}
+
+/** The row is fully inside the scrolling list that holds it. */
+async function expectInsideStepList(row: Locator) {
+  await expect
+    .poll(() =>
+      row.evaluate((element) => {
+        let pane = element.parentElement;
+        while (pane && getComputedStyle(pane).overflowY !== 'auto') {
+          pane = pane.parentElement;
+        }
+        if (!pane) {
+          return false;
+        }
+        const rowBox = element.getBoundingClientRect();
+        const paneBox = pane.getBoundingClientRect();
+        return rowBox.top >= paneBox.top - 1 && rowBox.bottom <= paneBox.bottom + 1;
+      })
+    )
+    .toBe(true);
 }
 
 const waterfallRow = (page: Page, name: string) =>
@@ -228,11 +252,41 @@ test.describe('trace detail with a long step list', () => {
     await expectFixedChrome(page);
   });
 
+  test('keeps the revealed step inside the list in a short window', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await openFailedTraceAndExpectReveal(page);
+    // Below the 40rem (640 px) floor the page scrolls by the difference.
+    expect(await pageScroll(page)).toEqual({ scrollY: 0, overflowX: 0, overflowY: 640 - 560 });
+    await expect(page.getByRole('heading', { level: 1, name: TRACE_NAME })).toBeInViewport();
+    await jumpBackAndExpectReveal(page);
+  });
+
   test('keeps the step list and the inspector on screen at medium width', async ({ page }) => {
+    // The list and the inspector share the height, so the list pane is short.
     await page.setViewportSize({ width: 800, height: 1000 });
-    await openLongTrace(page, '&span=step-300');
-    await expect(waterfallRow(page, 'step 300')).toBeInViewport();
+    await openFailedTraceAndExpectReveal(page);
+    await jumpBackAndExpectReveal(page);
     await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeInViewport();
     await expectFixedChrome(page);
   });
 });
+
+/** A failed trace opens on its failed step, inside the step list. */
+async function openFailedTraceAndExpectReveal(page: Page) {
+  await openLongTrace(page);
+  await expect(waterfallRow(page, FAILED_NAME)).toHaveAttribute('aria-current', 'true');
+  await expectInsideStepList(waterfallRow(page, FAILED_NAME));
+}
+
+/** From the last step, "Jump to failure" brings the failed step inside the step list. */
+async function jumpBackAndExpectReveal(page: Page) {
+  await page.getByRole('region', { name: 'Execution steps' }).hover();
+  await page.mouse.wheel(0, 5000);
+  const lastRow = waterfallRow(page, `step ${STEP_COUNT - 1}`);
+  await expectInsideStepList(lastRow);
+  await lastRow.click();
+  await expect(lastRow).toHaveAttribute('aria-current', 'true');
+  await jumpToFailure(page).click();
+  await expect(waterfallRow(page, FAILED_NAME)).toHaveAttribute('aria-current', 'true');
+  await expectInsideStepList(waterfallRow(page, FAILED_NAME));
+}
