@@ -444,9 +444,9 @@ func TestSearch_QueryWildcardsMatchLiterally(t *testing.T) {
 	}
 }
 
-// The console shows a trace's internal id whole in the trace URL and in part in the ID
-// column of the list. Both find the trace, in any case. The other fields still match
-// (#654).
+// The console shows a trace's internal id whole in the trace URL and in part (8
+// characters) in the ID column of the list. Both find the trace, in any case. A shorter
+// part of an id matches no trace by its id. The other fields still match (#654).
 func TestSearch_ByInternalTraceID(t *testing.T) {
 	s := testutil.NewStore(t)
 	ctx := context.Background()
@@ -466,11 +466,15 @@ func TestSearch_ByInternalTraceID(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		query string
+		byID  bool // the query finds the traces whose id contains it
 	}{
-		{"full id", id},
-		{"last 8 characters", id[len(id)-8:]},
-		{"first 8 characters", id[:8]},
-		{"upper case", strings.ToUpper(id)},
+		{"full id", id, true},
+		{"last 8 characters", id[len(id)-8:], true},
+		{"first 8 characters", id[:8], true},
+		{"upper case", strings.ToUpper(id), true},
+		// The version digit, which every id has. No name or trace_id has a digit.
+		{"1 character", id[14:15], false},
+		{"last 7 characters", id[len(id)-7:], false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			results, err := s.ListTracesFiltered(ctx, store.TraceFilter{
@@ -483,11 +487,13 @@ func TestSearch_ByInternalTraceID(t *testing.T) {
 			// traces made in the same minute share them.
 			var want []uuid.UUID
 			for _, trace := range []store.Trace{target, other} {
-				if strings.Contains(trace.ID.String(), strings.ToLower(tc.query)) {
+				if tc.byID && strings.Contains(trace.ID.String(), strings.ToLower(tc.query)) {
 					want = append(want, trace.ID)
 				}
 			}
-			assert.Contains(t, want, target.ID)
+			if tc.byID {
+				assert.Contains(t, want, target.ID)
+			}
 			assert.ElementsMatch(t, want, traceIDs(results.Traces))
 			assert.Equal(t, int64(len(want)), results.Total)
 		})
