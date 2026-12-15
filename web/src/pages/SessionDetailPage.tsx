@@ -6,6 +6,7 @@ import { HonestyNote, TruncatedNotice } from '../components/DataState';
 import { Btn } from '../components/DebuggerKit';
 import { DateTime } from '../components/ui/DateTime';
 import { PageHeader, PageHeaderStats } from '../components/ui/PageHeader';
+import { LoadErrorState, NotFoundState } from '../components/ui/PageState';
 import { StatusPill } from '../components/ui/StatusPill';
 import { TabPanel, Tabs, type TabItem } from '../components/ui/Tabs';
 import {
@@ -14,11 +15,13 @@ import {
   fetchSessionNarrative,
   fetchTrace,
   fetchTraces,
+  isRecordNotFoundError,
   type SessionNarrativeSummary,
   type SessionNarrativeTrace,
 } from '../api/client';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { DEFAULT_PAGE_SIZE, getLastValidOffset } from '../utils/pagination';
+import { buildProjectPath } from '../utils/projectSearchParams';
 import { buildCanonicalQueryString, type TraceStatusFilter } from '../utils/tracesSearchParams';
 import {
   formatCost,
@@ -383,13 +386,29 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
     );
   }
 
-  if (sessionQuery.error) {
+  // A refetch that fails after the page loaded keeps the loaded page.
+  if (!sessionQuery.data && sessionQuery.error) {
+    if (isRecordNotFoundError(sessionQuery.error)) {
+      return (
+        <NotFoundState
+          title="Session not found"
+          description="This session does not exist in this project, or it was removed."
+          linkLabel="Go to Sessions"
+          linkTo={buildProjectPath('/sessions', filters.project_id)}
+        />
+      );
+    }
     return (
-      <div className="app-page max-w-4xl">
-        <div className="app-alert-error">
-          Error loading session: {queryErrorMessage(sessionQuery.error)}
-        </div>
-      </div>
+      <LoadErrorState
+        retrying={sessionQuery.isFetching}
+        onRetry={() => {
+          void sessionQuery.refetch();
+          void narrativeQuery.refetch();
+          void tracesQuery.refetch();
+        }}
+      >
+        Error loading session: {queryErrorMessage(sessionQuery.error)}
+      </LoadErrorState>
     );
   }
 
