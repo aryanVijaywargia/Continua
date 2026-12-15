@@ -184,4 +184,22 @@ describe('TraceInspector step tabs', () => {
     inspector = await findStepInspector('charge.create');
     expect(selectedStepTab(inspector)).toHaveAccessibleName('Error');
   });
+
+  it('shows the events load error, not "none recorded", on the Events and State diff tabs', async () => {
+    const user = userEvent.setup();
+    serveTrace(() => jsonResponse({ code: 'internal', message: 'boom' }, 500));
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const inspector = await findStepInspector('charge.create');
+    await user.click(within(stepTabs(inspector)).getByRole('tab', { name: 'Events' }));
+    expect(await within(inspector).findByRole('alert')).toHaveTextContent(
+      'Error loading events: boom'
+    );
+    expect(within(inspector).queryByText(/No events were recorded/)).not.toBeInTheDocument();
+
+    await user.click(within(stepTabs(inspector)).getByRole('tab', { name: 'State diff' }));
+    expect(within(inspector).getByRole('alert')).toHaveTextContent('Error loading events: boom');
+    expect(within(inspector).queryByText(/No state changes were recorded/)).not.toBeInTheDocument();
+  });
 });
