@@ -5,11 +5,15 @@ const PROJECT_ID = '11111111-1111-1111-1111-111111111111';
 const TRACE_PATH = `/traces/${TRACE_ONE.id}?project_id=${PROJECT_ID}`;
 
 // The server stores at most 64 KB of a payload, so this is the longest value
-// the inspector can get.
+// the inspector can get. It is prose: Chromium takes seconds to lay out one
+// 64 KB run of a single character, which is a different case.
+const LONG_TEXT = 'The customer asked for a refund on order 1042 after the second charge.\n'
+  .repeat(1_000)
+  .slice(0, 65_536);
 const LONG_TRACE_DETAIL = {
   ...TRACE_DETAIL,
   status: 'COMPLETED',
-  input: { blob: 'A'.repeat(65_536) },
+  input: { blob: LONG_TEXT },
   output: {
     rows: Array.from({ length: 2_000 }, (_, index) => ({ id: index, name: `row ${index}` })),
   },

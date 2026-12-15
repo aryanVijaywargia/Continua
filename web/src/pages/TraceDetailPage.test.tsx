@@ -418,7 +418,11 @@ describe('TraceDetailPage', () => {
     const longDetail: TraceDetail = {
       ...TRACE_DETAIL,
       status: 'COMPLETED',
-      input: { blob: 'A'.repeat(65_536) },
+      input: {
+        blob: 'The customer asked for a refund on order 1042 after the second charge.\n'
+          .repeat(1_000)
+          .slice(0, 65_536),
+      },
       output: { rows: Array.from({ length: 2_000 }, (_, index) => ({ id: index, name: `row ${index}` })) },
     };
 
