@@ -460,6 +460,27 @@ describe('TraceDetailPage', () => {
     expect(screen.getByText('Output payload was truncated before storage.')).toBeInTheDocument();
   });
 
+  it('shows truncation metadata for a truncated trace request and result', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () =>
+          jsonResponse({
+            ...TRACE_DETAIL,
+            input_truncated: true,
+            input_original_size_bytes: 70_000,
+            input_truncation_reason: 'size_limit',
+            output_truncated: false,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    expect(await screen.findByText('Trace request was truncated before storage.')).toBeInTheDocument();
+    expect(screen.getByText(/Reason: size limit/)).toBeInTheDocument();
+    expect(screen.queryByText('Result was truncated before storage.')).not.toBeInTheDocument();
+  });
+
   it('exposes the replay preview only when the explicit feature flag is enabled', async () => {
     vi.stubEnv('VITE_CONTINUA_REPLAY_PREVIEW', '1');
     fetchMock.mockImplementation(buildFetchHandler());

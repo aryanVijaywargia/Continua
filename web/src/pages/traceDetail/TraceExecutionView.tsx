@@ -29,6 +29,11 @@ const KIND_LABELS: Record<Span['kind'], string> = {
   TOOL: 'Tool',
   AGENT: 'Agent',
   CHAIN: 'Chain',
+  RETRIEVAL: 'Retrieval',
+  EMBEDDING: 'Embedding',
+  GENERATION: 'Generation',
+  EVALUATOR: 'Evaluator',
+  GUARDRAIL: 'Guardrail',
   CUSTOM: 'Custom',
 };
 
