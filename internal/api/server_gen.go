@@ -148,16 +148,10 @@ const (
 	ExecutorKindShim ExecutorKind = "shim"
 )
 
-// Defines values for FinishRunRequestStatus.
+// Defines values for FinishRunStatus.
 const (
-	FinishRunRequestStatusCompleted FinishRunRequestStatus = "completed"
-	FinishRunRequestStatusFailed    FinishRunRequestStatus = "failed"
-)
-
-// Defines values for GateOnTimeout.
-const (
-	GateOnTimeoutAllow GateOnTimeout = "allow"
-	GateOnTimeoutDeny  GateOnTimeout = "deny"
+	FinishRunStatusCompleted FinishRunStatus = "completed"
+	FinishRunStatusFailed    FinishRunStatus = "failed"
 )
 
 // Defines values for GateKind.
@@ -169,9 +163,9 @@ const (
 
 // Defines values for GateScope.
 const (
-	Once        GateScope = "once"
-	RunTool     GateScope = "run_tool"
-	RunToolArgs GateScope = "run_tool_args"
+	GateScopeOnce        GateScope = "once"
+	GateScopeRunTool     GateScope = "run_tool"
+	GateScopeRunToolArgs GateScope = "run_tool_args"
 )
 
 // Defines values for GateStatus.
@@ -184,13 +178,19 @@ const (
 	GateStatusRejected  GateStatus = "rejected"
 )
 
+// Defines values for GateTimeoutAction.
+const (
+	GateTimeoutActionAllow GateTimeoutAction = "allow"
+	GateTimeoutActionDeny  GateTimeoutAction = "deny"
+)
+
 // Defines values for GateVerdict.
 const (
-	Approve      GateVerdict = "approve"
-	GoLive       GateVerdict = "go_live"
-	Reject       GateVerdict = "reject"
-	SupplyResult GateVerdict = "supply_result"
-	UseRecorded  GateVerdict = "use_recorded"
+	GateVerdictApprove      GateVerdict = "approve"
+	GateVerdictGoLive       GateVerdict = "go_live"
+	GateVerdictReject       GateVerdict = "reject"
+	GateVerdictSupplyResult GateVerdict = "supply_result"
+	GateVerdictUseRecorded  GateVerdict = "use_recorded"
 )
 
 // Defines values for IngestEventLevel.
@@ -239,16 +239,16 @@ const (
 
 // Defines values for IngestSpanInputType.
 const (
-	IngestSpanInputTypeAgent      IngestSpanInputType = "agent"
-	IngestSpanInputTypeChain      IngestSpanInputType = "chain"
-	IngestSpanInputTypeDefault    IngestSpanInputType = "default"
-	IngestSpanInputTypeEmbedding  IngestSpanInputType = "embedding"
-	IngestSpanInputTypeEvaluator  IngestSpanInputType = "evaluator"
-	IngestSpanInputTypeGeneration IngestSpanInputType = "generation"
-	IngestSpanInputTypeGuardrail  IngestSpanInputType = "guardrail"
-	IngestSpanInputTypeLlm        IngestSpanInputType = "llm"
-	IngestSpanInputTypeRetrieval  IngestSpanInputType = "retrieval"
-	IngestSpanInputTypeTool       IngestSpanInputType = "tool"
+	Agent      IngestSpanInputType = "agent"
+	Chain      IngestSpanInputType = "chain"
+	Default    IngestSpanInputType = "default"
+	Embedding  IngestSpanInputType = "embedding"
+	Evaluator  IngestSpanInputType = "evaluator"
+	Generation IngestSpanInputType = "generation"
+	Guardrail  IngestSpanInputType = "guardrail"
+	Llm        IngestSpanInputType = "llm"
+	Retrieval  IngestSpanInputType = "retrieval"
+	Tool       IngestSpanInputType = "tool"
 )
 
 // Defines values for IngestTraceInputStatus.
@@ -267,8 +267,8 @@ const (
 
 // Defines values for RunMode.
 const (
-	Live   RunMode = "live"
-	Replay RunMode = "replay"
+	RunModeLive   RunMode = "live"
+	RunModeReplay RunMode = "replay"
 )
 
 // Defines values for RunOrigin.
@@ -325,17 +325,17 @@ const (
 
 // Defines values for StepEffect.
 const (
-	Read  StepEffect = "read"
-	Write StepEffect = "write"
+	StepEffectRead  StepEffect = "read"
+	StepEffectWrite StepEffect = "write"
 )
 
 // Defines values for StepKind.
 const (
-	Mcp   StepKind = "mcp"
-	Model StepKind = "model"
-	Step  StepKind = "step"
-	Tool  StepKind = "tool"
-	Undo  StepKind = "undo"
+	StepKindMcp   StepKind = "mcp"
+	StepKindModel StepKind = "model"
+	StepKindStep  StepKind = "step"
+	StepKindTool  StepKind = "tool"
+	StepKindUndo  StepKind = "undo"
 )
 
 // Defines values for StepStatus.
@@ -404,10 +404,11 @@ const (
 	TraceDetailStatusRUNNING   TraceDetailStatus = "RUNNING"
 )
 
-// Defines values for UndoDoneRequestOutcome.
+// Defines values for UndoDoneOutcome.
 const (
-	UndoDoneRequestOutcomeDone    UndoDoneRequestOutcome = "done"
-	UndoDoneRequestOutcomeSkipped UndoDoneRequestOutcome = "skipped"
+	UndoDoneOutcomeDone    UndoDoneOutcome = "done"
+	UndoDoneOutcomeRetry   UndoDoneOutcome = "retry"
+	UndoDoneOutcomeSkipped UndoDoneOutcome = "skipped"
 )
 
 // Defines values for UndoItemState.
@@ -477,6 +478,15 @@ const (
 	ListTracesParamsEngineRunStatusTerminated     ListTracesParamsEngineRunStatus = "terminated"
 	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
 )
+
+// BindRunRequest defines model for BindRunRequest.
+type BindRunRequest struct {
+	// Launch The command that started the agent. The server stores no environment value.
+	Launch *RunLaunch `json:"launch,omitempty"`
+
+	// Process One process. The start time tells a process apart from a later one with the same pid.
+	Process ProcessIdentity `json:"process"`
+}
 
 // CallAbandonRequest defines model for CallAbandonRequest.
 type CallAbandonRequest struct {
@@ -556,6 +566,15 @@ type CallBeginResponse struct {
 	// SpanId The external id of the step's span
 	SpanId  string `json:"span_id"`
 	StepKey string `json:"step_key"`
+}
+
+// CallClaimRequest defines model for CallClaimRequest.
+type CallClaimRequest struct {
+	// ClientCallId The caller that began the step, or that adopted its gate
+	ClientCallId string `json:"client_call_id"`
+
+	// WaitMs How long to wait for a decision, in milliseconds
+	WaitMs *int `json:"wait_ms,omitempty"`
 }
 
 // CallCompleteRequest defines model for CallCompleteRequest.
@@ -1224,12 +1243,12 @@ type FinishRunRequest struct {
 	Error *string `json:"error,omitempty"`
 
 	// Output The run output (any valid JSON)
-	Output interface{}            `json:"output,omitempty"`
-	Status FinishRunRequestStatus `json:"status"`
+	Output interface{}     `json:"output,omitempty"`
+	Status FinishRunStatus `json:"status"`
 }
 
-// FinishRunRequestStatus defines model for FinishRunRequest.Status.
-type FinishRunRequestStatus string
+// FinishRunStatus defines model for FinishRunStatus.
+type FinishRunStatus string
 
 // ForkOverride defines model for ForkOverride.
 type ForkOverride struct {
@@ -1279,9 +1298,11 @@ type Gate struct {
 	// Input A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
-	Input     *PayloadRef   `json:"input,omitempty"`
-	Kind      GateKind      `json:"kind"`
-	OnTimeout GateOnTimeout `json:"on_timeout"`
+	Input *PayloadRef `json:"input,omitempty"`
+	Kind  GateKind    `json:"kind"`
+
+	// OnTimeout What an expired gate does with its call
+	OnTimeout GateTimeoutAction `json:"on_timeout"`
 
 	// OriginRunId The run that opened the gate. Adoption does not change it.
 	OriginRunId   openapi_types.UUID `json:"origin_run_id"`
@@ -1298,9 +1319,6 @@ type Gate struct {
 	Status GateStatus `json:"status"`
 	Tool   *string    `json:"tool,omitempty"`
 }
-
-// GateOnTimeout defines model for Gate.OnTimeout.
-type GateOnTimeout string
 
 // GateConflictError defines model for GateConflictError.
 type GateConflictError struct {
@@ -1380,6 +1398,9 @@ type GateScope string
 
 // GateStatus An `approved` gate becomes `consumed` when a call claims it, and `approved` again when that call is abandoned.
 type GateStatus string
+
+// GateTimeoutAction What an expired gate does with its call
+type GateTimeoutAction string
 
 // GateVerdict `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
 type GateVerdict string
@@ -1563,6 +1584,10 @@ type Policy struct {
 
 	// Version The stored version. 0 means no policy is stored, and `doc` is the built-in default.
 	Version int64 `json:"version"`
+
+	// Warnings The linter's warnings on the document, such as a write tool with no undo and
+	// no approval, or an irreversible tool that the policy allows
+	Warnings *[]PolicyWarning `json:"warnings,omitempty"`
 }
 
 // PolicyDocument The policy document: `version`, `defaults`, and rules per server under
@@ -1597,6 +1622,16 @@ type PolicyTestResponse struct {
 
 // PolicyVerdict defines model for PolicyVerdict.
 type PolicyVerdict string
+
+// PolicyWarning defines model for PolicyWarning.
+type PolicyWarning struct {
+	// Code Such as `write_without_undo` or `irreversible_allowed`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+
+	// Rule Where the rule is in the document
+	Rule *string `json:"rule,omitempty"`
+}
 
 // ProcessIdentity One process. The start time tells a process apart from a later one with the same pid.
 type ProcessIdentity struct {
@@ -1649,9 +1684,10 @@ type Run struct {
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
-	Output        *PayloadRef    `json:"output,omitempty"`
-	Overrides     *[]RunOverride `json:"overrides,omitempty"`
-	PolicyVersion *int64         `json:"policy_version,omitempty"`
+	Output        *PayloadRef        `json:"output,omitempty"`
+	Overrides     *[]RunOverride     `json:"overrides,omitempty"`
+	PolicyVersion *int64             `json:"policy_version,omitempty"`
+	ProjectId     openapi_types.UUID `json:"project_id"`
 
 	// ReplayReleased True after "go live" dropped the rest of the replay set
 	ReplayReleased bool `json:"replay_released"`
@@ -1667,6 +1703,11 @@ type Run struct {
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
 	// join it. `waiting_gate`: a call waits on a gate.
 	Status RunStatus `json:"status"`
+
+	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+	// getPayload returns it. A span keeps only a truncated copy.
+	ToolCatalogRef *PayloadRef `json:"tool_catalog_ref,omitempty"`
 
 	// TraceId The run's trace (`traces.id`)
 	TraceId   openapi_types.UUID `json:"trace_id"`
@@ -1695,9 +1736,10 @@ type RunDetail struct {
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
-	Output        *PayloadRef    `json:"output,omitempty"`
-	Overrides     *[]RunOverride `json:"overrides,omitempty"`
-	PolicyVersion *int64         `json:"policy_version,omitempty"`
+	Output        *PayloadRef        `json:"output,omitempty"`
+	Overrides     *[]RunOverride     `json:"overrides,omitempty"`
+	PolicyVersion *int64             `json:"policy_version,omitempty"`
+	ProjectId     openapi_types.UUID `json:"project_id"`
 
 	// ReplayReleased True after "go live" dropped the rest of the replay set
 	ReplayReleased bool `json:"replay_released"`
@@ -1714,6 +1756,11 @@ type RunDetail struct {
 	// join it. `waiting_gate`: a call waits on a gate.
 	Status RunStatus `json:"status"`
 	Steps  []RunStep `json:"steps"`
+
+	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+	// getPayload returns it. A span keeps only a truncated copy.
+	ToolCatalogRef *PayloadRef `json:"tool_catalog_ref,omitempty"`
 
 	// TraceId The run's trace (`traces.id`)
 	TraceId   openapi_types.UUID `json:"trace_id"`
@@ -1791,11 +1838,14 @@ type RunStep struct {
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
-	Output        *PayloadRef        `json:"output,omitempty"`
-	PassId        *string            `json:"pass_id,omitempty"`
-	PolicyRule    *string            `json:"policy_rule,omitempty"`
-	PolicyVersion *int64             `json:"policy_version,omitempty"`
-	RunId         openapi_types.UUID `json:"run_id"`
+	Output        *PayloadRef `json:"output,omitempty"`
+	PassId        *string     `json:"pass_id,omitempty"`
+	PolicyRule    *string     `json:"policy_rule,omitempty"`
+	PolicyVersion *int64      `json:"policy_version,omitempty"`
+
+	// Resumed True when a new pass of the run got this step's recorded result
+	Resumed *bool              `json:"resumed,omitempty"`
+	RunId   openapi_types.UUID `json:"run_id"`
 
 	// Seq The order of begin in the run, for display and for "fork through step N"
 	Seq    int64    `json:"seq"`
@@ -2176,16 +2226,18 @@ type TraceList struct {
 	Traces []Trace `json:"traces"`
 }
 
+// UndoDoneOutcome `done`: the user did the compensation by hand. `skipped`: leave the step as it
+// is and go on. `retry`: run a failed compensation again.
+type UndoDoneOutcome string
+
 // UndoDoneRequest defines model for UndoDoneRequest.
 type UndoDoneRequest struct {
 	Note *string `json:"note,omitempty"`
 
-	// Outcome `done`: the user did the compensation by hand. `skipped`: leave this step as it is and go on.
-	Outcome UndoDoneRequestOutcome `json:"outcome"`
+	// Outcome `done`: the user did the compensation by hand. `skipped`: leave the step as it
+	// is and go on. `retry`: run a failed compensation again.
+	Outcome UndoDoneOutcome `json:"outcome"`
 }
-
-// UndoDoneRequestOutcome `done`: the user did the compensation by hand. `skipped`: leave this step as it is and go on.
-type UndoDoneRequestOutcome string
 
 // UndoItemState `manual`: the user must do it by hand and tick it. `cannot_undo`: no
 // compensator, or the tool is irreversible. `in_doubt`: decide the step's gate
@@ -2194,7 +2246,9 @@ type UndoItemState string
 
 // UndoPlan defines model for UndoPlan.
 type UndoPlan struct {
-	DryRun bool `json:"dry_run"`
+	// CliCommand `continua engine undo --run <id>`. Present when an item has no live executor.
+	CliCommand *string `json:"cli_command,omitempty"`
+	DryRun     bool    `json:"dry_run"`
 
 	// Items In the order the compensations run, reverse completion order
 	Items []UndoPlanItem     `json:"items"`
@@ -2206,6 +2260,14 @@ type UndoPlanItem struct {
 	// CompensationSeq The `undo` step, once it is queued
 	CompensationSeq *int64 `json:"compensation_seq,omitempty"`
 	CompletionOrder *int64 `json:"completion_order,omitempty"`
+
+	// ExecutorId The executor of the original step
+	ExecutorId *string `json:"executor_id,omitempty"`
+
+	// ExecutorLive True when a live executor has the same `upstream_argv` (or `upstream_url`)
+	// and `cwd` as the original step's executor. When false, `cli_command` runs
+	// the compensation.
+	ExecutorLive *bool `json:"executor_live,omitempty"`
 
 	// Instruction For a `manual` item, what the user must do
 	Instruction *string `json:"instruction,omitempty"`
@@ -2224,6 +2286,10 @@ type UndoPlanItem struct {
 
 // UndoRequest Give `from_seq` or `seqs`, not both.
 type UndoRequest struct {
+	// AcknowledgeCannotUndo The user saw the items that Continua cannot undo. Without it, a plan with
+	// `cannot_undo` items queues nothing.
+	AcknowledgeCannotUndo *bool `json:"acknowledge_cannot_undo,omitempty"`
+
 	// DryRun Return the plan and queue nothing
 	DryRun *bool `json:"dry_run,omitempty"`
 
@@ -2242,6 +2308,9 @@ type UpdateProjectRequest struct {
 	Name string `json:"name"`
 }
 
+// ExecutorId defines model for ExecutorId.
+type ExecutorId = string
+
 // GateId defines model for GateId.
 type GateId = string
 
@@ -2250,6 +2319,9 @@ type RunId = openapi_types.UUID
 
 // SelectedProjectId defines model for SelectedProjectId.
 type SelectedProjectId = openapi_types.UUID
+
+// ServerName defines model for ServerName.
+type ServerName = string
 
 // StepSeq defines model for StepSeq.
 type StepSeq = int64
@@ -2483,6 +2555,15 @@ type GetRunParams struct {
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
+// PutRunToolCatalogJSONBody defines parameters for PutRunToolCatalog.
+type PutRunToolCatalogJSONBody = interface{}
+
+// GetUndoPlanParams defines parameters for GetUndoPlan.
+type GetUndoPlanParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
 // OTLPTracesJSONBody defines parameters for OTLPTraces.
 type OTLPTracesJSONBody = openapi_types.File
 
@@ -2540,8 +2621,14 @@ type TestPolicyJSONRequestBody = PolicyTestRequest
 // CreateRunJSONRequestBody defines body for CreateRun for application/json ContentType.
 type CreateRunJSONRequestBody = CreateRunRequest
 
+// BindRunJSONRequestBody defines body for BindRun for application/json ContentType.
+type BindRunJSONRequestBody = BindRunRequest
+
 // AbandonCallJSONRequestBody defines body for AbandonCall for application/json ContentType.
 type AbandonCallJSONRequestBody = CallAbandonRequest
+
+// ClaimCallJSONRequestBody defines body for ClaimCall for application/json ContentType.
+type ClaimCallJSONRequestBody = CallClaimRequest
 
 // CompleteCallJSONRequestBody defines body for CompleteCall for application/json ContentType.
 type CompleteCallJSONRequestBody = CallCompleteRequest
@@ -2554,6 +2641,9 @@ type FinishRunJSONRequestBody = FinishRunRequest
 
 // ForkRunJSONRequestBody defines body for ForkRun for application/json ContentType.
 type ForkRunJSONRequestBody = ForkRunRequest
+
+// PutRunToolCatalogJSONRequestBody defines body for PutRunToolCatalog for application/json ContentType.
+type PutRunToolCatalogJSONRequestBody = PutRunToolCatalogJSONBody
 
 // UndoRunJSONRequestBody defines body for UndoRun for application/json ContentType.
 type UndoRunJSONRequestBody = UndoRequest
@@ -2763,7 +2853,7 @@ type ServerInterface interface {
 	// Get the input, output, and metadata payloads of one span
 	// (GET /api/traces/{id}/spans/{span_uuid}/payload)
 	GetSpanPayload(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, spanUuid openapi_types.UUID, params GetSpanPayloadParams)
-	// Resolve the run of a call, then begin it
+	// Resolve the run of a call, then begin it (not implemented yet)
 	// (POST /v1/calls:resolve)
 	ResolveCall(w http.ResponseWriter, r *http.Request)
 	// Claim remote engine activity tasks
@@ -2826,79 +2916,97 @@ type ServerInterface interface {
 	// Forcefully terminate an engine run
 	// (POST /v1/engine/runs/{run_id}/terminate)
 	TerminateEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
-	// Register an executor
+	// Register an executor (not implemented yet)
 	// (POST /v1/executors)
 	RegisterExecutor(w http.ResponseWriter, r *http.Request)
-	// Wait for a compensation to run
+	// Wait for a compensation to run (not implemented yet)
 	// (POST /v1/executors/poll)
 	PollExecutor(w http.ResponseWriter, r *http.Request)
-	// Hold an executor's attachment open
+	// Get an executor (not implemented yet)
+	// (GET /v1/executors/{id})
+	GetExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId)
+	// Hold an executor's attachment open (not implemented yet)
 	// (GET /v1/executors/{id}/attach)
-	AttachExecutor(w http.ResponseWriter, r *http.Request, id string)
-	// List gates
+	AttachExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId)
+	// List gates (not implemented yet)
 	// (GET /v1/gates)
 	ListGates(w http.ResponseWriter, r *http.Request, params ListGatesParams)
-	// Count gates
+	// Count gates (not implemented yet)
 	// (GET /v1/gates/count)
 	CountGates(w http.ResponseWriter, r *http.Request, params CountGatesParams)
-	// Get a gate
+	// Get a gate (not implemented yet)
 	// (GET /v1/gates/{id})
 	GetGate(w http.ResponseWriter, r *http.Request, id GateId, params GetGateParams)
-	// Decide a gate
+	// Decide a gate (not implemented yet)
 	// (POST /v1/gates/{id}/decision)
 	DecideGate(w http.ResponseWriter, r *http.Request, id GateId)
-	// Wait for the decision on a gate
+	// Wait for the decision on a gate (not implemented yet)
 	// (GET /v1/gates/{id}/wait)
 	WaitGate(w http.ResponseWriter, r *http.Request, id GateId, params WaitGateParams)
 	// Ingest traces, spans, and events
 	// (POST /v1/ingest)
 	Ingest(w http.ResponseWriter, r *http.Request)
-	// Get a full journal payload by hash
+	// Get a full journal payload by hash (not implemented yet)
 	// (GET /v1/payloads/{sha256})
 	GetPayload(w http.ResponseWriter, r *http.Request, sha256 string)
-	// Get the active policy
+	// Get the active policy (not implemented yet)
 	// (GET /v1/policy)
 	GetPolicy(w http.ResponseWriter, r *http.Request)
-	// Store a new policy version
+	// Store a new policy version (not implemented yet)
 	// (PUT /v1/policy)
 	PutPolicy(w http.ResponseWriter, r *http.Request)
-	// Evaluate the active policy for one call
+	// Evaluate the active policy for one call (not implemented yet)
 	// (POST /v1/policy:test)
 	TestPolicy(w http.ResponseWriter, r *http.Request)
-	// List runs
+	// List runs (not implemented yet)
 	// (GET /v1/runs)
 	ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams)
-	// Create a run
+	// Create a run (not implemented yet)
 	// (POST /v1/runs)
 	CreateRun(w http.ResponseWriter, r *http.Request)
-	// Get a run with its steps and gates
+	// Get a run with its steps and gates (not implemented yet)
 	// (GET /v1/runs/{id})
 	GetRun(w http.ResponseWriter, r *http.Request, id RunId, params GetRunParams)
-	// Abandon a call before it goes upstream
+	// Bind a `continua run` process to an armed run (not implemented yet)
+	// (POST /v1/runs/{id}/bind)
+	BindRun(w http.ResponseWriter, r *http.Request, id RunId)
+	// Abandon a call before it goes upstream (not implemented yet)
 	// (POST /v1/runs/{id}/calls/{seq}:abandon)
 	AbandonCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
-	// Record the result of a call
+	// Wait for the decision on a call's gate and claim it (not implemented yet)
+	// (POST /v1/runs/{id}/calls/{seq}:claim)
+	ClaimCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
+	// Record the result of a call (not implemented yet)
 	// (POST /v1/runs/{id}/calls/{seq}:complete)
 	CompleteCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
-	// Begin a call
+	// Begin a call (not implemented yet)
 	// (POST /v1/runs/{id}/calls:begin)
 	BeginCall(w http.ResponseWriter, r *http.Request, id RunId)
-	// Cancel a run
+	// Cancel a run (not implemented yet)
 	// (POST /v1/runs/{id}/cancel)
 	CancelRun(w http.ResponseWriter, r *http.Request, id RunId)
-	// Finish a run
+	// Finish a run (not implemented yet)
 	// (POST /v1/runs/{id}/finish)
 	FinishRun(w http.ResponseWriter, r *http.Request, id RunId)
-	// Fork a run from a step
+	// Fork a run from a step (not implemented yet)
 	// (POST /v1/runs/{id}/fork)
 	ForkRun(w http.ResponseWriter, r *http.Request, id RunId)
-	// Drop the rest of a run's replay set
+	// Drop the rest of a run's replay set (not implemented yet)
 	// (POST /v1/runs/{id}/release)
 	ReleaseRun(w http.ResponseWriter, r *http.Request, id RunId)
-	// Plan or start the undo of a run's steps
+	// Get a server's tool catalog for a run (not implemented yet)
+	// (GET /v1/runs/{id}/tool-catalogs/{server})
+	GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName)
+	// Store a server's tool catalog for a run (not implemented yet)
+	// (PUT /v1/runs/{id}/tool-catalogs/{server})
+	PutRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName)
+	// Get the current undo plan of a run (not implemented yet)
+	// (GET /v1/runs/{id}/undo)
+	GetUndoPlan(w http.ResponseWriter, r *http.Request, id RunId, params GetUndoPlanParams)
+	// Plan or start the undo of a run's steps (not implemented yet)
 	// (POST /v1/runs/{id}/undo)
 	UndoRun(w http.ResponseWriter, r *http.Request, id RunId)
-	// Tick or skip one item of an undo plan
+	// Tick, skip or retry one item of an undo plan (not implemented yet)
 	// (POST /v1/runs/{id}/undo/{seq}:done)
 	MarkUndoDone(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
 	// Ingest OTLP/HTTP trace exports
@@ -2988,7 +3096,7 @@ func (_ Unimplemented) GetSpanPayload(w http.ResponseWriter, r *http.Request, id
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Resolve the run of a call, then begin it
+// Resolve the run of a call, then begin it (not implemented yet)
 // (POST /v1/calls:resolve)
 func (_ Unimplemented) ResolveCall(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -3114,49 +3222,55 @@ func (_ Unimplemented) TerminateEngineRun(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Register an executor
+// Register an executor (not implemented yet)
 // (POST /v1/executors)
 func (_ Unimplemented) RegisterExecutor(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Wait for a compensation to run
+// Wait for a compensation to run (not implemented yet)
 // (POST /v1/executors/poll)
 func (_ Unimplemented) PollExecutor(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Hold an executor's attachment open
-// (GET /v1/executors/{id}/attach)
-func (_ Unimplemented) AttachExecutor(w http.ResponseWriter, r *http.Request, id string) {
+// Get an executor (not implemented yet)
+// (GET /v1/executors/{id})
+func (_ Unimplemented) GetExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// List gates
+// Hold an executor's attachment open (not implemented yet)
+// (GET /v1/executors/{id}/attach)
+func (_ Unimplemented) AttachExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List gates (not implemented yet)
 // (GET /v1/gates)
 func (_ Unimplemented) ListGates(w http.ResponseWriter, r *http.Request, params ListGatesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Count gates
+// Count gates (not implemented yet)
 // (GET /v1/gates/count)
 func (_ Unimplemented) CountGates(w http.ResponseWriter, r *http.Request, params CountGatesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Get a gate
+// Get a gate (not implemented yet)
 // (GET /v1/gates/{id})
 func (_ Unimplemented) GetGate(w http.ResponseWriter, r *http.Request, id GateId, params GetGateParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Decide a gate
+// Decide a gate (not implemented yet)
 // (POST /v1/gates/{id}/decision)
 func (_ Unimplemented) DecideGate(w http.ResponseWriter, r *http.Request, id GateId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Wait for the decision on a gate
+// Wait for the decision on a gate (not implemented yet)
 // (GET /v1/gates/{id}/wait)
 func (_ Unimplemented) WaitGate(w http.ResponseWriter, r *http.Request, id GateId, params WaitGateParams) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -3168,97 +3282,127 @@ func (_ Unimplemented) Ingest(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Get a full journal payload by hash
+// Get a full journal payload by hash (not implemented yet)
 // (GET /v1/payloads/{sha256})
 func (_ Unimplemented) GetPayload(w http.ResponseWriter, r *http.Request, sha256 string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Get the active policy
+// Get the active policy (not implemented yet)
 // (GET /v1/policy)
 func (_ Unimplemented) GetPolicy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Store a new policy version
+// Store a new policy version (not implemented yet)
 // (PUT /v1/policy)
 func (_ Unimplemented) PutPolicy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Evaluate the active policy for one call
+// Evaluate the active policy for one call (not implemented yet)
 // (POST /v1/policy:test)
 func (_ Unimplemented) TestPolicy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// List runs
+// List runs (not implemented yet)
 // (GET /v1/runs)
 func (_ Unimplemented) ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Create a run
+// Create a run (not implemented yet)
 // (POST /v1/runs)
 func (_ Unimplemented) CreateRun(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Get a run with its steps and gates
+// Get a run with its steps and gates (not implemented yet)
 // (GET /v1/runs/{id})
 func (_ Unimplemented) GetRun(w http.ResponseWriter, r *http.Request, id RunId, params GetRunParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Abandon a call before it goes upstream
+// Bind a `continua run` process to an armed run (not implemented yet)
+// (POST /v1/runs/{id}/bind)
+func (_ Unimplemented) BindRun(w http.ResponseWriter, r *http.Request, id RunId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Abandon a call before it goes upstream (not implemented yet)
 // (POST /v1/runs/{id}/calls/{seq}:abandon)
 func (_ Unimplemented) AbandonCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Record the result of a call
+// Wait for the decision on a call's gate and claim it (not implemented yet)
+// (POST /v1/runs/{id}/calls/{seq}:claim)
+func (_ Unimplemented) ClaimCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Record the result of a call (not implemented yet)
 // (POST /v1/runs/{id}/calls/{seq}:complete)
 func (_ Unimplemented) CompleteCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Begin a call
+// Begin a call (not implemented yet)
 // (POST /v1/runs/{id}/calls:begin)
 func (_ Unimplemented) BeginCall(w http.ResponseWriter, r *http.Request, id RunId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Cancel a run
+// Cancel a run (not implemented yet)
 // (POST /v1/runs/{id}/cancel)
 func (_ Unimplemented) CancelRun(w http.ResponseWriter, r *http.Request, id RunId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Finish a run
+// Finish a run (not implemented yet)
 // (POST /v1/runs/{id}/finish)
 func (_ Unimplemented) FinishRun(w http.ResponseWriter, r *http.Request, id RunId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Fork a run from a step
+// Fork a run from a step (not implemented yet)
 // (POST /v1/runs/{id}/fork)
 func (_ Unimplemented) ForkRun(w http.ResponseWriter, r *http.Request, id RunId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Drop the rest of a run's replay set
+// Drop the rest of a run's replay set (not implemented yet)
 // (POST /v1/runs/{id}/release)
 func (_ Unimplemented) ReleaseRun(w http.ResponseWriter, r *http.Request, id RunId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Plan or start the undo of a run's steps
+// Get a server's tool catalog for a run (not implemented yet)
+// (GET /v1/runs/{id}/tool-catalogs/{server})
+func (_ Unimplemented) GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Store a server's tool catalog for a run (not implemented yet)
+// (PUT /v1/runs/{id}/tool-catalogs/{server})
+func (_ Unimplemented) PutRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Get the current undo plan of a run (not implemented yet)
+// (GET /v1/runs/{id}/undo)
+func (_ Unimplemented) GetUndoPlan(w http.ResponseWriter, r *http.Request, id RunId, params GetUndoPlanParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Plan or start the undo of a run's steps (not implemented yet)
 // (POST /v1/runs/{id}/undo)
 func (_ Unimplemented) UndoRun(w http.ResponseWriter, r *http.Request, id RunId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Tick or skip one item of an undo plan
+// Tick, skip or retry one item of an undo plan (not implemented yet)
 // (POST /v1/runs/{id}/undo/{seq}:done)
 func (_ Unimplemented) MarkUndoDone(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -4672,13 +4816,44 @@ func (siw *ServerInterfaceWrapper) PollExecutor(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// GetExecutor operation middleware
+func (siw *ServerInterfaceWrapper) GetExecutor(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id ExecutorId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetExecutor(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // AttachExecutor operation middleware
 func (siw *ServerInterfaceWrapper) AttachExecutor(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 
 	// ------------- Path parameter "id" -------------
-	var id string
+	var id ExecutorId
 
 	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
 	if err != nil {
@@ -5186,6 +5361,37 @@ func (siw *ServerInterfaceWrapper) GetRun(w http.ResponseWriter, r *http.Request
 	handler.ServeHTTP(w, r)
 }
 
+// BindRun operation middleware
+func (siw *ServerInterfaceWrapper) BindRun(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BindRun(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // AbandonCall operation middleware
 func (siw *ServerInterfaceWrapper) AbandonCall(w http.ResponseWriter, r *http.Request) {
 
@@ -5217,6 +5423,46 @@ func (siw *ServerInterfaceWrapper) AbandonCall(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AbandonCall(w, r, id, seq)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ClaimCall operation middleware
+func (siw *ServerInterfaceWrapper) ClaimCall(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "seq" -------------
+	var seq StepSeq
+
+	err = runtime.BindStyledParameterWithOptions("simple", "seq", chi.URLParam(r, "seq"), &seq, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "seq", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClaimCall(w, r, id, seq)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5412,6 +5658,128 @@ func (siw *ServerInterfaceWrapper) ReleaseRun(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReleaseRun(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRunToolCatalog operation middleware
+func (siw *ServerInterfaceWrapper) GetRunToolCatalog(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "server" -------------
+	var server ServerName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "server", chi.URLParam(r, "server"), &server, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "server", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRunToolCatalog(w, r, id, server)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutRunToolCatalog operation middleware
+func (siw *ServerInterfaceWrapper) PutRunToolCatalog(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "server" -------------
+	var server ServerName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "server", chi.URLParam(r, "server"), &server, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "server", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutRunToolCatalog(w, r, id, server)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetUndoPlan operation middleware
+func (siw *ServerInterfaceWrapper) GetUndoPlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetUndoPlanParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetUndoPlan(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5734,6 +6102,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/v1/executors/poll", wrapper.PollExecutor)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/executors/{id}", wrapper.GetExecutor)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/v1/executors/{id}/attach", wrapper.AttachExecutor)
 	})
 	r.Group(func(r chi.Router) {
@@ -5776,7 +6147,13 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/v1/runs/{id}", wrapper.GetRun)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs/{id}/bind", wrapper.BindRun)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/runs/{id}/calls/{seq}:abandon", wrapper.AbandonCall)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs/{id}/calls/{seq}:claim", wrapper.ClaimCall)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/runs/{id}/calls/{seq}:complete", wrapper.CompleteCall)
@@ -5795,6 +6172,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/runs/{id}/release", wrapper.ReleaseRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/runs/{id}/tool-catalogs/{server}", wrapper.GetRunToolCatalog)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/v1/runs/{id}/tool-catalogs/{server}", wrapper.PutRunToolCatalog)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/runs/{id}/undo", wrapper.GetUndoPlan)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/runs/{id}/undo", wrapper.UndoRun)

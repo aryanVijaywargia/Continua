@@ -450,13 +450,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List runs
+         * List runs (not implemented yet)
          * @description Lists runs, newest first. Without the engine schema the list is empty.
          */
         get: operations["listRuns"];
         put?: never;
         /**
-         * Create a run
+         * Create a run (not implemented yet)
          * @description Creates a journal run. A second request with the same `name` and `run_key`
          *     returns the run that the first created.
          *
@@ -475,7 +475,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a run with its steps and gates */
+        /** Get a run with its steps and gates (not implemented yet) */
         get: operations["getRun"];
         put?: never;
         post?: never;
@@ -495,7 +495,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Finish a run
+         * Finish a run (not implemented yet)
          * @description Marks the run `completed` or `failed`. `continua run` calls it when its command exits.
          */
         post: operations["finishRun"];
@@ -515,7 +515,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Cancel a run
+         * Cancel a run (not implemented yet)
          * @description Marks the run `cancelled` and cancels its pending gates.
          */
         post: operations["cancelRun"];
@@ -535,7 +535,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Fork a run from a step
+         * Fork a run from a step (not implemented yet)
          * @description Creates an `armed` replay run with this run as its source. Recorded steps up to
          *     `through_seq` form the replay set: a matching call gets the recorded (or
          *     overridden) result and nothing goes upstream. The response has the command
@@ -559,10 +559,59 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Drop the rest of a run's replay set
+         * Drop the rest of a run's replay set (not implemented yet)
          * @description "Go live": the run drops its unconsumed replay set, and later calls follow the normal policy.
          */
         post: operations["releaseRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}/bind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bind a `continua run` process to an armed run (not implemented yet)
+         * @description For a fork or replay run that is `armed` with no process, such as one armed in
+         *     the console. A shim whose process chain has this process joins the run, and the
+         *     run becomes `open`. The binding ends when `continua run` calls finishRun.
+         *
+         */
+        post: operations["bindRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}/tool-catalogs/{server}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a server's tool catalog for a run (not implemented yet)
+         * @description A replay answers `tools/list` from it while the upstream is stopped.
+         */
+        get: operations["getRunToolCatalog"];
+        /**
+         * Store a server's tool catalog for a run (not implemented yet)
+         * @description Stores the upstream's `tools/list` result as the run's snapshot for this server,
+         *     in `tool_catalog_ref`. A later snapshot of the same server replaces it.
+         *
+         */
+        put: operations["putRunToolCatalog"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -579,14 +628,51 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Begin a call
+         * Begin a call (not implemented yet)
          * @description Journals one tool, model or step call before it runs, and tells the caller what
          *     to do: `execute` it upstream, use the `replay` result, `wait` on a gate, or
-         *     `deny` it. The step and its span commit in one transaction. A repeated begin
-         *     with the same `client_call_id` returns the first answer.
+         *     `deny` it. The step and its span commit in one transaction.
+         *
+         *     A repeated begin with the same `client_call_id` makes no new step and changes
+         *     nothing. It answers for the step as it is: `execute` while the step runs,
+         *     `replay` once it has a result, and `wait` while it waits on a gate. Only
+         *     claimCall takes a gate's decision.
          *
          */
         post: operations["beginCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}/calls/{seq}:claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Wait for the decision on a call's gate and claim it (not implemented yet)
+         * @description Long poll for the caller that holds the step's gate, named by `client_call_id`.
+         *     While the gate is `pending`, it answers `204` when `wait_ms` passes. Once the
+         *     gate is decided, it claims the decision in one transaction and answers as
+         *     beginCall does:
+         *
+         *     - `execute` for `approve` and `go_live`, and for an expired gate with
+         *       `on_timeout: allow`. The gate becomes `consumed`, the step `running`, and the
+         *       caller its claimant. `effective_args` has any edits from the decision.
+         *     - `replay` for `use_recorded` and `supply_result`. Nothing goes upstream.
+         *     - `deny` for `reject`, for an expired gate with `on_timeout: deny`, for a
+         *       cancelled gate, and for a step whose gate a retried call adopted.
+         *
+         *     A repeated claim by the same caller gets the same answer.
+         *
+         */
+        post: operations["claimCall"];
         delete?: never;
         options?: never;
         head?: never;
@@ -603,7 +689,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Record the result of a call
+         * Record the result of a call (not implemented yet)
          * @description Records the full result of a step that `beginCall` answered with `execute`, and
          *     closes its span. An executor also reports a compensation with it.
          *
@@ -625,11 +711,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Abandon a call before it goes upstream
+         * Abandon a call before it goes upstream (not implemented yet)
          * @description The caller did not send the call upstream, for example because the agent closed
-         *     its stream after the caller claimed an approval. Only the claimant can abandon,
-         *     and only a `running` step. The step becomes `abandoned`, which a retry treats as
-         *     not run, and a `consumed` gate becomes `approved` again.
+         *     its stream after the caller claimed an approval. Only the claimant can abandon:
+         *     the caller whose `client_call_id` got `execute` for the step from beginCall or
+         *     claimCall. The step must be `running`. It becomes `abandoned`, which a retry
+         *     treats as not run, and a `consumed` gate becomes `approved` again.
          *
          */
         post: operations["abandonCall"];
@@ -649,7 +736,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Resolve the run of a call, then begin it
+         * Resolve the run of a call, then begin it (not implemented yet)
          * @description For a caller with no run id. The server picks the run from, in order: the trace
          *     context (`traceparent`, or baggage `continua.run`); the executor's process chain,
          *     when it matches a `continua run` process; then the executor's own connection,
@@ -671,14 +758,19 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get the current undo plan of a run (not implemented yet)
+         * @description The plan of the undo in progress or the last one. `items` is empty when the run has no undo.
+         */
+        get: operations["getUndoPlan"];
         put?: never;
         /**
-         * Plan or start the undo of a run's steps
+         * Plan or start the undo of a run's steps (not implemented yet)
          * @description Plans the compensations of the chosen completed write steps in reverse
          *     completion order, and with `dry_run: false` queues them. Executors run them one
-         *     at a time and the plan stops at the first failure. A second undo of the same
-         *     steps plans nothing new.
+         *     at a time and the plan stops at the first failure. A plan with `cannot_undo`
+         *     items queues nothing until the request acknowledges them. A second undo of the
+         *     same steps plans nothing new.
          *
          */
         post: operations["undoRun"];
@@ -698,9 +790,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Tick or skip one item of an undo plan
-         * @description Records that the user did a manual compensation by hand, or skips the item, so
-         *     the rest of the plan can go on. `seq` is the original step.
+         * Tick, skip or retry one item of an undo plan (not implemented yet)
+         * @description Records that the user did a compensation by hand, skips the item, or runs a
+         *     failed compensation again, so the rest of the plan can go on. `seq` is the
+         *     original step.
          *
          */
         post: operations["markUndoDone"];
@@ -718,7 +811,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get a full journal payload by hash
+         * Get a full journal payload by hash (not implemented yet)
          * @description Returns the stored bytes of a payload that a `PayloadRef` names by `sha256`:
          *     the full value, never truncated. Spans keep only a truncated copy.
          *
@@ -740,7 +833,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List gates
+         * List gates (not implemented yet)
          * @description Lists gates, newest first. Without the engine schema the list is empty.
          */
         get: operations["listGates"];
@@ -760,7 +853,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Count gates
+         * Count gates (not implemented yet)
          * @description Counts gates for the navigation badge. It is a read: without the engine schema
          *     it returns 0 and does not create the schema.
          *
@@ -781,7 +874,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a gate */
+        /** Get a gate (not implemented yet) */
         get: operations["getGate"];
         put?: never;
         post?: never;
@@ -799,9 +892,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Wait for the decision on a gate
-         * @description Long poll for the caller that holds the gate. It returns `200` with the gate as
-         *     soon as the gate is no longer `pending`, or `204` when `wait_ms` passes first.
+         * Wait for the decision on a gate (not implemented yet)
+         * @description Read-only long poll, for a viewer such as the console. It returns `200` with the
+         *     gate as soon as the gate is no longer `pending`, or `204` when `wait_ms` passes
+         *     first. It changes nothing: the caller that holds the gate uses claimCall, which
+         *     also claims the decision.
          *
          */
         get: operations["waitGate"];
@@ -823,7 +918,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Decide a gate
+         * Decide a gate (not implemented yet)
          * @description The first decision wins. The same `decision_id` again returns `200` with the
          *     stored decision. A different decision on a decided gate returns `409` with the
          *     stored one.
@@ -846,7 +941,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Register an executor
+         * Register an executor (not implemented yet)
          * @description An executor is a process that runs calls with the user's environment: a shim, a
          *     CLI undo run, or an SDK process. Registering the same `executor_id` again
          *     updates the record, for example with `client_info` after the agent's
@@ -854,6 +949,28 @@ export interface paths {
          *
          */
         post: operations["registerExecutor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/executors/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an executor (not implemented yet)
+         * @description `continua engine undo` reads the original executor's `upstream_argv` (or
+         *     `upstream_url`) and `cwd` here, to start the upstream for a compensation.
+         *
+         */
+        get: operations["getExecutor"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -868,7 +985,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Hold an executor's attachment open
+         * Hold an executor's attachment open (not implemented yet)
          * @description The executor keeps this request open for its whole life. The server answers
          *     `200` at once, then writes a newline every 10 s and never ends the body itself.
          *     When the connection drops, the server marks the executor's `running` steps
@@ -894,7 +1011,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Wait for a compensation to run
+         * Wait for a compensation to run (not implemented yet)
          * @description Long poll. It returns `200` with the next compensation for one of the
          *     executor's servers, or `204` when `wait_ms` passes first. A compensation goes
          *     only to an executor whose `upstream_argv` (or `upstream_url`) and `cwd` equal
@@ -915,11 +1032,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the active policy */
+        /** Get the active policy (not implemented yet) */
         get: operations["getPolicy"];
         /**
-         * Store a new policy version
-         * @description Stores the document as the next version and makes it active.
+         * Store a new policy version (not implemented yet)
+         * @description Stores the document as the next version and makes it active. The response has
+         *     the linter's warnings; a warning does not stop the store.
+         *
          */
         put: operations["putPolicy"];
         post?: never;
@@ -939,7 +1058,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Evaluate the active policy for one call
+         * Evaluate the active policy for one call (not implemented yet)
          * @description Returns the verdict, the effect and the rule that the active policy gives the call. It journals nothing.
          */
         post: operations["testPolicy"];
@@ -2153,6 +2272,11 @@ export interface components {
             process?: components["schemas"]["ProcessIdentity"];
             trace_context?: components["schemas"]["TraceContext"];
         };
+        BindRunRequest: {
+            /** @description The `continua run` process */
+            process: components["schemas"]["ProcessIdentity"];
+            launch?: components["schemas"]["RunLaunch"];
+        };
         /** @description A result that a fork serves in place of the recorded one */
         RunOverride: {
             /** Format: int64 */
@@ -2162,6 +2286,8 @@ export interface components {
         Run: {
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
+            project_id: string;
             origin: components["schemas"]["RunOrigin"];
             name: string;
             run_key?: string;
@@ -2184,6 +2310,10 @@ export interface components {
             launch?: components["schemas"]["RunLaunch"];
             /** Format: int64 */
             policy_version?: number;
+            /** @description The run's tool catalog snapshot: a JSON object that maps each server name to
+             *     its `tools/list` result. putRunToolCatalog stores one server's entry.
+             *      */
+            tool_catalog_ref?: components["schemas"]["PayloadRef"];
             /**
              * Format: uuid
              * @description The run's trace (`traces.id`)
@@ -2210,9 +2340,10 @@ export interface components {
             steps: components["schemas"]["RunStep"][];
             gates: components["schemas"]["Gate"][];
         };
+        /** @enum {string} */
+        FinishRunStatus: "completed" | "failed";
         FinishRunRequest: {
-            /** @enum {string} */
-            status: "completed" | "failed";
+            status: components["schemas"]["FinishRunStatus"];
             /** @description The run output (any valid JSON) */
             output?: unknown;
             error?: string;
@@ -2308,6 +2439,8 @@ export interface components {
             executor_id?: string;
             /** @description The recorded step whose result a `replayed` step served */
             source?: components["schemas"]["StepRef"];
+            /** @description True when a new pass of the run got this step's recorded result */
+            resumed?: boolean;
             /** @description True for a model step whose call differed from the recorded one */
             diverged: boolean;
             gate_id?: string;
@@ -2387,7 +2520,7 @@ export interface components {
             resumed?: boolean;
             /** @description For `replay`. The recorded step. */
             source?: components["schemas"]["StepRef"];
-            /** @description For `wait`. The gate the call waits on. */
+            /** @description For `wait`. The gate the call waits on. The caller polls claimCall for the decision. */
             gate?: components["schemas"]["Gate"];
             /**
              * Format: int64
@@ -2398,6 +2531,15 @@ export interface components {
             hold_for_ms?: number;
             /** @description For `deny`. Why the call does not run. */
             reason?: string;
+        };
+        CallClaimRequest: {
+            /** @description The caller that began the step, or that adopted its gate */
+            client_call_id: string;
+            /**
+             * @description How long to wait for a decision, in milliseconds
+             * @default 25000
+             */
+            wait_ms: number;
         };
         CallCompleteRequest: {
             client_call_id: string;
@@ -2433,6 +2575,11 @@ export interface components {
          * @enum {string}
          */
         GateScope: "once" | "run_tool_args" | "run_tool";
+        /**
+         * @description What an expired gate does with its call
+         * @enum {string}
+         */
+        GateTimeoutAction: "deny" | "allow";
         GateDecision: {
             decision_id: string;
             verdict: components["schemas"]["GateVerdict"];
@@ -2473,8 +2620,7 @@ export interface components {
             /** Format: int64 */
             policy_version?: number;
             policy_rule?: string;
-            /** @enum {string} */
-            on_timeout: "deny" | "allow";
+            on_timeout: components["schemas"]["GateTimeoutAction"];
             /** Format: date-time */
             requested_at: string;
             /** Format: date-time */
@@ -2598,6 +2744,17 @@ export interface components {
             doc: components["schemas"]["PolicyDocument"];
             /** Format: date-time */
             created_at?: string;
+            /** @description The linter's warnings on the document, such as a write tool with no undo and
+             *     no approval, or an irreversible tool that the policy allows
+             *      */
+            warnings?: components["schemas"]["PolicyWarning"][];
+        };
+        PolicyWarning: {
+            /** @description Such as `write_without_undo` or `irreversible_allowed` */
+            code: string;
+            message: string;
+            /** @description Where the rule is in the document */
+            rule?: string;
         };
         PutPolicyRequest: {
             doc: components["schemas"]["PolicyDocument"];
@@ -2636,6 +2793,13 @@ export interface components {
              * @default false
              */
             dry_run: boolean;
+            /**
+             * @description The user saw the items that Continua cannot undo. Without it, a plan with
+             *     `cannot_undo` items queues nothing.
+             *
+             * @default false
+             */
+            acknowledge_cannot_undo: boolean;
         };
         /**
          * @description `manual`: the user must do it by hand and tick it. `cannot_undo`: no
@@ -2661,6 +2825,13 @@ export interface components {
              * @description The `undo` step, once it is queued
              */
             compensation_seq?: number;
+            /** @description The executor of the original step */
+            executor_id?: string;
+            /** @description True when a live executor has the same `upstream_argv` (or `upstream_url`)
+             *     and `cwd` as the original step's executor. When false, `cli_command` runs
+             *     the compensation.
+             *      */
+            executor_live?: boolean;
             /** @description For a `manual` item, what the user must do */
             instruction?: string;
             reason?: string;
@@ -2669,15 +2840,20 @@ export interface components {
             /** Format: uuid */
             run_id: string;
             dry_run: boolean;
+            /** @description `continua engine undo --run <id>`. Present when an item has no live executor. */
+            cli_command?: string;
             /** @description In the order the compensations run, reverse completion order */
             items: components["schemas"]["UndoPlanItem"][];
         };
+        /**
+         * @description `done`: the user did the compensation by hand. `skipped`: leave the step as it
+         *     is and go on. `retry`: run a failed compensation again.
+         *
+         * @enum {string}
+         */
+        UndoDoneOutcome: "done" | "skipped" | "retry";
         UndoDoneRequest: {
-            /**
-             * @description `done`: the user did the compensation by hand. `skipped`: leave this step as it is and go on.
-             * @enum {string}
-             */
-            outcome: "done" | "skipped";
+            outcome: components["schemas"]["UndoDoneOutcome"];
             note?: string;
         };
     };
@@ -2723,8 +2899,9 @@ export interface components {
             };
         };
         /** @description The request conflicts with the engine's state, for example a call on a finished
-         *     run. Code `engine_owned_elsewhere` means that another `continua` process owns the
-         *     engine of this home.
+         *     run, or a claim or abandon by a caller that does not hold the step. Code
+         *     `engine_owned_elsewhere` means that another `continua` process owns the engine of
+         *     this home.
          *      */
         EngineConflict: {
             headers: {
@@ -2755,6 +2932,10 @@ export interface components {
         StepSeq: number;
         /** @description The gate id */
         GateId: string;
+        /** @description The executor id */
+        ExecutorId: string;
+        /** @description The MCP server name */
+        ServerName: string;
     };
     requestBodies: never;
     headers: never;
@@ -4123,6 +4304,98 @@ export interface operations {
             501: components["responses"]["NotImplemented"];
         };
     };
+    bindRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BindRunRequest"];
+            };
+        };
+        responses: {
+            /** @description The bound run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    getRunToolCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+                /** @description The MCP server name */
+                server: components["parameters"]["ServerName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored `tools/list` result (any valid JSON) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    putRunToolCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+                /** @description The MCP server name */
+                server: components["parameters"]["ServerName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": unknown;
+            };
+        };
+        responses: {
+            /** @description The snapshot is stored */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
     beginCall: {
         parameters: {
             query?: never;
@@ -4147,6 +4420,47 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CallBeginResponse"];
                 };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    claimCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+                /** @description The step's `seq` in the run */
+                seq: components["parameters"]["StepSeq"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallClaimRequest"];
+            };
+        };
+        responses: {
+            /** @description The decision, claimed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallBeginResponse"];
+                };
+            };
+            /** @description The gate is still pending */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
@@ -4248,6 +4562,35 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["EngineConflict"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    getUndoPlan: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The undo plan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoPlan"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             501: components["responses"]["NotImplemented"];
         };
     };
@@ -4539,13 +4882,39 @@ export interface operations {
             501: components["responses"]["NotImplemented"];
         };
     };
+    getExecutor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The executor id */
+                id: components["parameters"]["ExecutorId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The executor */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Executor"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
     attachExecutor: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 /** @description The executor id */
-                id: string;
+                id: components["parameters"]["ExecutorId"];
             };
             cookie?: never;
         };
@@ -4562,6 +4931,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
             501: components["responses"]["NotImplemented"];
         };
     };
@@ -4636,7 +5006,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The stored policy */
+            /** @description The stored policy, with the linter's warnings */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -984,6 +984,11 @@ class CreateRunRequest(BaseModel):
     trace_context: TraceContext | None = None
 
 
+class BindRunRequest(BaseModel):
+    process: ProcessIdentity = Field(..., description="The `continua run` process")
+    launch: RunLaunch | None = None
+
+
 class RunOverride(BaseModel):
     """
     A result that a fork serves in place of the recorded one
@@ -995,6 +1000,7 @@ class RunOverride(BaseModel):
 
 class Run(BaseModel):
     id: UUID
+    project_id: UUID
     origin: RunOrigin
     name: str
     run_key: str | None = None
@@ -1014,6 +1020,10 @@ class Run(BaseModel):
     capture_group: str | None = None
     launch: RunLaunch | None = None
     policy_version: int | None = None
+    tool_catalog_ref: PayloadRef | None = Field(
+        None,
+        description="The run's tool catalog snapshot: a JSON object that maps each server name to\nits `tools/list` result. putRunToolCatalog stores one server's entry.\n",
+    )
     trace_id: UUID = Field(..., description="The run's trace (`traces.id`)")
     session_id: UUID | None = None
     output: PayloadRef | None = None
@@ -1029,13 +1039,13 @@ class RunList(BaseModel):
     total: int
 
 
-class Status9(Enum):
+class FinishRunStatus(Enum):
     completed = "completed"
     failed = "failed"
 
 
 class FinishRunRequest(BaseModel):
-    status: Status9
+    status: FinishRunStatus
     output: Any | None = Field(None, description="The run output (any valid JSON)")
     error: str | None = None
 
@@ -1170,6 +1180,10 @@ class RunStep(BaseModel):
     source: StepRef | None = Field(
         None, description="The recorded step whose result a `replayed` step served"
     )
+    resumed: bool | None = Field(
+        None,
+        description="True when a new pass of the run got this step's recorded result",
+    )
     diverged: bool = Field(
         ...,
         description="True for a model step whose call differed from the recorded one",
@@ -1238,6 +1252,20 @@ class CallAction(Enum):
     deny = "deny"
 
 
+class CallClaimRequest(BaseModel):
+    client_call_id: str = Field(
+        ...,
+        description="The caller that began the step, or that adopted its gate",
+        min_length=1,
+    )
+    wait_ms: int | None = Field(
+        25000,
+        description="How long to wait for a decision, in milliseconds",
+        ge=0,
+        le=55000,
+    )
+
+
 class CallCompleteRequest(BaseModel):
     client_call_id: str = Field(..., min_length=1)
     result: Any | None = Field(
@@ -1298,6 +1326,15 @@ class GateScope(Enum):
     run_tool = "run_tool"
 
 
+class GateTimeoutAction(Enum):
+    """
+    What an expired gate does with its call
+    """
+
+    deny = "deny"
+    allow = "allow"
+
+
 class GateDecision(BaseModel):
     decision_id: str
     verdict: GateVerdict
@@ -1312,11 +1349,6 @@ class GateDecision(BaseModel):
         ..., description="`local` on a loopback bind, else the name of the token"
     )
     decided_at: AwareDatetime
-
-
-class OnTimeout(Enum):
-    deny = "deny"
-    allow = "allow"
 
 
 class Gate(BaseModel):
@@ -1341,7 +1373,7 @@ class Gate(BaseModel):
     )
     policy_version: int | None = None
     policy_rule: str | None = None
-    on_timeout: OnTimeout
+    on_timeout: GateTimeoutAction
     requested_at: AwareDatetime
     expires_at: AwareDatetime
     decision: GateDecision | None = None
@@ -1478,13 +1510,12 @@ class PolicyDocument(BaseModel):
     """
 
 
-class Policy(BaseModel):
-    version: int = Field(
-        ...,
-        description="The stored version. 0 means no policy is stored, and `doc` is the built-in default.",
+class PolicyWarning(BaseModel):
+    code: str = Field(
+        ..., description="Such as `write_without_undo` or `irreversible_allowed`"
     )
-    doc: PolicyDocument
-    created_at: AwareDatetime | None = None
+    message: str
+    rule: str | None = Field(None, description="Where the rule is in the document")
 
 
 class PutPolicyRequest(BaseModel):
@@ -1532,6 +1563,10 @@ class UndoRequest(BaseModel):
     )
     seqs: list[int] | None = Field(None, description="Undo these steps")
     dry_run: bool | None = Field(False, description="Return the plan and queue nothing")
+    acknowledge_cannot_undo: bool | None = Field(
+        False,
+        description="The user saw the items that Continua cannot undo. Without it, a plan with\n`cannot_undo` items queues nothing.\n",
+    )
 
 
 class UndoItemState(Enum):
@@ -1562,6 +1597,13 @@ class UndoPlanItem(BaseModel):
     compensation_seq: int | None = Field(
         None, description="The `undo` step, once it is queued"
     )
+    executor_id: str | None = Field(
+        None, description="The executor of the original step"
+    )
+    executor_live: bool | None = Field(
+        None,
+        description="True when a live executor has the same `upstream_argv` (or `upstream_url`)\nand `cwd` as the original step's executor. When false, `cli_command` runs\nthe compensation.\n",
+    )
     instruction: str | None = Field(
         None, description="For a `manual` item, what the user must do"
     )
@@ -1571,25 +1613,29 @@ class UndoPlanItem(BaseModel):
 class UndoPlan(BaseModel):
     run_id: UUID
     dry_run: bool
+    cli_command: str | None = Field(
+        None,
+        description="`continua engine undo --run <id>`. Present when an item has no live executor.",
+    )
     items: list[UndoPlanItem] = Field(
         ..., description="In the order the compensations run, reverse completion order"
     )
 
 
-class Outcome(Enum):
+class UndoDoneOutcome(Enum):
     """
-    `done`: the user did the compensation by hand. `skipped`: leave this step as it is and go on.
+    `done`: the user did the compensation by hand. `skipped`: leave the step as it
+    is and go on. `retry`: run a failed compensation again.
+
     """
 
     done = "done"
     skipped = "skipped"
+    retry = "retry"
 
 
 class UndoDoneRequest(BaseModel):
-    outcome: Outcome = Field(
-        ...,
-        description="`done`: the user did the compensation by hand. `skipped`: leave this step as it is and go on.",
-    )
+    outcome: UndoDoneOutcome
     note: str | None = None
 
 
@@ -1814,7 +1860,8 @@ class CallBeginResponse(BaseModel):
     )
     source: StepRef | None = Field(None, description="For `replay`. The recorded step.")
     gate: Gate | None = Field(
-        None, description="For `wait`. The gate the call waits on."
+        None,
+        description="For `wait`. The gate the call waits on. The caller polls claimCall for the decision.",
     )
     hold_for_ms: int | None = Field(
         None,
@@ -1822,6 +1869,19 @@ class CallBeginResponse(BaseModel):
     )
     reason: str | None = Field(
         None, description="For `deny`. Why the call does not run."
+    )
+
+
+class Policy(BaseModel):
+    version: int = Field(
+        ...,
+        description="The stored version. 0 means no policy is stored, and `doc` is the built-in default.",
+    )
+    doc: PolicyDocument
+    created_at: AwareDatetime | None = None
+    warnings: list[PolicyWarning] | None = Field(
+        None,
+        description="The linter's warnings on the document, such as a write tool with no undo and\nno approval, or an irreversible tool that the policy allows\n",
     )
 
 
