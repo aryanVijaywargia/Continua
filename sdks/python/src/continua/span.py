@@ -9,7 +9,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from .client import _get_client_if_initialized
+from .client import _exception_text, _get_client_if_initialized
 from .trace import get_current_trace
 
 # Context variable for the current span
@@ -139,9 +139,14 @@ class SpanContext:
         """Set a metadata value."""
         self.metadata[key] = value
 
-    def set_error(self, message: str) -> None:
-        """Mark this span as failed with an error message."""
+    def set_error(self, message: str | BaseException) -> None:
+        """Mark this span as failed with an error message.
+
+        An exception is stored as "TypeName: message".
+        """
         self.status = "failed"
+        if isinstance(message, BaseException):
+            message = _exception_text(message)
         self.status_message = message
 
     def set_llm_response(
