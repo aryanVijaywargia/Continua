@@ -32,6 +32,27 @@ Attach the span output payload.
 s.set_output({"answer": "Sunny, 22°C"})
 ```
 
+### Values that JSON cannot encode
+
+Inputs, outputs, and metadata can hold values that JSON cannot encode. The SDK converts
+them when it sends the record:
+
+| Value | Stored as |
+|---|---|
+| `datetime`, `date`, `time` | ISO 8601 text |
+| `set`, `frozenset`, `tuple` | A list |
+| A dataclass or a Pydantic model | An object |
+| A NumPy array or scalar | A list or a plain value |
+| `Decimal` | Its exact text, for example `"1.50"` |
+| `NaN`, infinity | `null` |
+| `bytes` | Its UTF-8 text. Bytes that are not UTF-8 become a short description, for example `<bytes len=2>` |
+| An exception | `"TypeName: message"` |
+| An `Enum` | Its value |
+| Any other value | `str(value)` |
+
+A NUL character in a string becomes U+FFFD, because the server rejects a request that has
+a NUL.
+
 ### `set_model(model, provider=None)`
 
 Record the model used in this span.
@@ -73,6 +94,15 @@ Mark the span as failed with a message. The span's `status` becomes `"failed"`.
 
 ```python
 s.set_error("Upstream API returned 503")
+```
+
+`message` can also be an exception. The SDK stores it as `"TypeName: message"`.
+
+```python
+try:
+    call_upstream()
+except TimeoutError as exc:
+    s.set_error(exc)
 ```
 
 ## High-level helpers
