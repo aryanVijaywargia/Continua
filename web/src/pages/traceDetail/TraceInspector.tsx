@@ -90,7 +90,8 @@ function TraceSummaryInspector() {
   const externalTraceId = trace.trace_id ?? trace.id;
 
   return (
-    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-3.5">
+    // relative: absolutely positioned content (such as sr-only text) stays inside this scroller.
+    <div className="relative min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-3.5">
       <p className="text-xs text-fg-2">{SELECT_STEP_HINT}</p>
 
       <TraceStatePanels />
@@ -343,7 +344,11 @@ function StepInspector({
         ) : null}
       </div>
 
-      <TabPanel className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5" id={activeTab} idPrefix={STEP_TABS_ID}>
+      <TabPanel
+        className="relative min-h-0 flex-1 overflow-y-auto px-4 py-3.5"
+        id={activeTab}
+        idPrefix={STEP_TABS_ID}
+      >
         {activeTab === 'payload' ? (
           <div className="flex flex-col gap-4">
             <PayloadSection

@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { TRACE_DETAIL, TRACE_ONE } from '../src/test/traceFixtures';
 
 const PROJECT_ID = '11111111-1111-1111-1111-111111111111';
@@ -57,11 +57,30 @@ async function mockTraceDetail(page: Page, detail: unknown) {
   });
 }
 
+// The page is only as tall as the window, so a wheel scrolls a pane, never the window.
+async function expectPageToStayInWindow(page: Page, inspector: Locator) {
+  expect(
+    await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)
+  ).toBe(true);
+  for (const target of [inspector, page.getByRole('navigation', { name: 'Primary' })]) {
+    await target.hover();
+    await page.mouse.wheel(0, 5_000);
+    // Let the wheel take effect before the window position is read.
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    );
+  }
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(page.getByRole('heading', { level: 1, name: TRACE_DETAIL.name })).toBeInViewport();
+}
+
 test.describe('trace inspector with no step selected', () => {
   test.skip(({ isMobile }) => isMobile, 'Narrow layouts show the inspector only for a selected step.');
 
   test('clamps a long trace request and result', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    // The shell's enter animation slides the page down a few pixels for 240 ms.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await mockTraceDetail(page, LONG_TRACE_DETAIL);
     await page.goto(TRACE_PATH);
 
@@ -88,11 +107,13 @@ test.describe('trace inspector with no step selected', () => {
     // The whole value pushes Result far down.
     await expect(resultHeading).not.toBeInViewport();
     await expect(edges).toHaveCount(1);
+    await expectPageToStayInWindow(page, inspector);
 
     await showLess.click();
     await expect(showRequest).toHaveAttribute('aria-expanded', 'false');
     await expect(resultHeading).toBeInViewport();
     await expect(details).toBeInViewport();
+    await expectPageToStayInWindow(page, inspector);
   });
 
   test('shows a short trace request and result with no clamp control', async ({ page }) => {

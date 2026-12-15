@@ -55,7 +55,8 @@ export function ClampedContent({ children, label }: { children: ReactNode; label
           aria-controls={regionId}
           aria-expanded={expanded}
           onClick={() => setExpanded((value) => !value)}
-          className="mt-1.5 inline-flex items-center gap-1 text-xs text-accent hover:underline"
+          // relative: the sr-only text is positioned inside the button, not far down the page.
+          className="relative mt-1.5 inline-flex items-center gap-1 text-xs text-accent hover:underline"
         >
           {expanded ? (
             <ChevronUp aria-hidden="true" className="h-3.5 w-3.5" />
