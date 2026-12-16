@@ -1,0 +1,261 @@
+// Package calls is the call protocol of engine v2 (#455): it decides what a caller does
+// with a call before the call goes upstream, and journals the result.
+//
+// A caller begins every call (Begin). The step, its span and the answer commit in one
+// transaction, so a call that the server told a caller to execute is in the journal
+// before it runs. The caller then completes it with the result (Complete).
+//
+// Who may run a call. The server answers Execute for a step only to the caller that holds
+// it: the one whose client call id the step has. A step begins to run only for an
+// executor that holds its attachment in the same transaction. After that only the end of
+// the attachment can lose the call, and the supervisor then marks a write in_doubt.
+//
+// Resume. A pass is one caller's walk through the run, and it counts its own calls: the
+// second identical call of a pass has occurrence 2. When a pass dies, the next pass makes
+// the same calls again and takes the steps of the dead one over, call key by call key and
+// occurrence by occurrence. A pass is dead when its executor is gone for the supervisor.
+// The steps of a pass whose executor lives, or may still attach again, are not touched:
+// two agents that work in one run at the same time both run their calls.
+//
+// A write runs at most once without a decision of a user. A write that ran when its
+// executor died may have reached the upstream, so nobody gets Execute for it again, and
+// no further call with its key runs in the run while it is in doubt: an agent that
+// retries after the denial would otherwise run it twice. A read that ran may run again.
+package calls
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+
+	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/supervisor"
+)
+
+var (
+	// ErrInvalidCall reports a call whose fields do not name what it calls.
+	ErrInvalidCall = errors.New("invalid call")
+	// ErrRunEnded reports a call on a run that has ended, or a second end of a run.
+	ErrRunEnded = errors.New("the run has ended")
+	// ErrNotAttached reports a call by an executor that holds no attachment.
+	ErrNotAttached = errors.New("the executor holds no attachment")
+	// ErrCallIDReused reports a client call id that another call of the run has.
+	ErrCallIDReused = errors.New("another call of the run has this client call id")
+	// ErrNotHeld reports a result from a caller that does not hold the step, or for a
+	// step that did not go upstream.
+	ErrNotHeld = errors.New("the caller does not hold the step")
+)
+
+// Call is one call that a caller is about to make.
+type Call struct {
+	// ClientCallID is the caller's id for the call. A begin with the same id is the same
+	// request, sent again.
+	ClientCallID string
+	ExecutorID   string
+	PassID       string
+	// Occurrence counts the calls of the pass with the same call key, from 1.
+	Occurrence int64
+	JSONRPCID  *string
+	Kind       journal.StepKind
+	Server     *string
+	Tool       *string
+	StepName   *string
+	// Args is any JSON value.
+	Args json.RawMessage
+	// EffectHint is the effect that the caller knows, or nil.
+	EffectHint *journal.StepEffect
+	Trace      *TraceContext
+}
+
+func (c *Call) validate() error {
+	missing := ""
+	switch {
+	case c.ClientCallID == "":
+		missing = "client_call_id"
+	case c.ExecutorID == "":
+		missing = "executor_id"
+	case c.PassID == "":
+		missing = "pass_id"
+	case c.Occurrence < 1:
+		missing = "occurrence"
+	case c.Args == nil:
+		missing = "args"
+	case c.Kind == journal.StepKindMCP && isBlank(c.Server):
+		missing = "server"
+	case (c.Kind == journal.StepKindMCP || c.Kind == journal.StepKindTool) && isBlank(c.Tool):
+		missing = "tool"
+	case c.Kind == journal.StepKindStep && isBlank(c.StepName), c.StepName != nil && *c.StepName == "":
+		missing = "step_name"
+	default:
+		return nil
+	}
+	return fmt.Errorf("%w: %s is required", ErrInvalidCall, missing)
+}
+
+func isBlank(s *string) bool { return s == nil || *s == "" }
+
+// effect returns whether the call can change the world. It is the hint, or write without
+// one. An MCP server gives the hint for its own tools, and no policy can trust a server
+// for it yet (#595): until then each of its tools counts as a write.
+func (c *Call) effect() journal.StepEffect {
+	if c.EffectHint != nil && c.Kind != journal.StepKindMCP {
+		return *c.EffectHint
+	}
+	return journal.StepEffectWrite
+}
+
+// Action is what the caller does with its call.
+type Action string
+
+// The actions.
+const (
+	// ActionExecute sends the call upstream, with the arguments in Answer.Value.
+	ActionExecute Action = "execute"
+	// ActionReplay uses the recorded result in Answer.Value.
+	ActionReplay Action = "replay"
+	// ActionWait waits for the decision on Answer.Gate.
+	ActionWait Action = "wait"
+	// ActionDeny does not run the call, for Answer.Reason.
+	ActionDeny Action = "deny"
+)
+
+// Answer is the server's answer to a begin.
+type Answer struct {
+	Step   journal.Step
+	Action Action
+	Value  json.RawMessage
+	Gate   *journal.Gate
+	Reason string
+}
+
+// IdempotencyKey is the key that the caller sends upstream with a call. It is the same
+// each time that the step runs.
+func IdempotencyKey(st *journal.Step) string {
+	return st.RunID.String() + ":" + st.StepKey
+}
+
+// newCall is a call with what begin needs from its arguments, made before the
+// transaction.
+type newCall struct {
+	*Call
+	argsHash string
+	key      string
+	input    journal.PreparedPayload
+	span     journal.SpanPayload
+}
+
+func prepareCall(c *Call) (*newCall, error) {
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	input, err := journal.PreparePayload(c.Args)
+	if err != nil {
+		return nil, err
+	}
+	argsHash, err := hashArgs(input.Value())
+	if err != nil {
+		return nil, err
+	}
+	return &newCall{Call: c, argsHash: argsHash, key: c.callKey(argsHash), input: input, span: input.SpanPayload()}, nil
+}
+
+// Begin journals a call of the project's run and answers what the caller does with it.
+func Begin(
+	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, c *Call,
+) (Answer, error) {
+	return begin(ctx, engine, c, func(ctx context.Context, tx *journal.Tx) (journal.Run, error) {
+		return projectRun(ctx, tx, projectID, runID)
+	})
+}
+
+// Resolve is Begin for a caller that has no run id. It finds or creates the run in the
+// transaction of the step.
+func Resolve(ctx context.Context, engine *supervisor.Supervisor, projectID uuid.UUID, c *Call) (Answer, error) {
+	return begin(ctx, engine, c, func(ctx context.Context, tx *journal.Tx) (journal.Run, error) {
+		return resolveRun(ctx, tx, projectID, c)
+	})
+}
+
+// undecidedError reports that a begin depends on an executor that may still be alive.
+type undecidedError struct{ executorID string }
+
+func (e undecidedError) Error() string {
+	return fmt.Sprintf("whether executor %q is alive is not known yet", e.executorID)
+}
+
+func begin(
+	ctx context.Context, engine *supervisor.Supervisor, c *Call,
+	findRun func(context.Context, *journal.Tx) (journal.Run, error),
+) (Answer, error) {
+	prepared, err := prepareCall(c)
+	if err != nil {
+		return Answer{}, err
+	}
+	// The executor of the call, and then each executor that the answer depends on.
+	undecided := undecidedError{executorID: c.ExecutorID}
+	for {
+		// Not in the transaction, which the marking of a dead executor's steps waits for.
+		if _, err := engine.AwaitLiveness(ctx, undecided.executorID); err != nil {
+			return Answer{}, err
+		}
+		var answer Answer
+		err := engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
+			// In the transaction: if the attachment ends from here on, the marking finds
+			// the step that this transaction writes.
+			if engine.Liveness(c.ExecutorID) != supervisor.LivenessLive {
+				return fmt.Errorf("executor %q: %w", c.ExecutorID, ErrNotAttached)
+			}
+			run, err := findRun(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if ended(&run) {
+				return runEnded(&run)
+			}
+			b := beginning{tx: tx, liveness: engine.Liveness, run: &run, call: prepared}
+			answer, err = b.answer(ctx)
+			return err
+		})
+		if errors.As(err, &undecided) {
+			continue
+		}
+		if err != nil {
+			return Answer{}, err
+		}
+		answer.Value, err = value(ctx, engine, &answer, &prepared.input)
+		return answer, err
+	}
+}
+
+// value returns the value that the caller needs: the arguments to send, or the recorded
+// result. It reads a large one after the transaction.
+func value(
+	ctx context.Context, engine *supervisor.Supervisor, a *Answer, input *journal.PreparedPayload,
+) (json.RawMessage, error) {
+	var ref *journal.PayloadRef
+	switch a.Action {
+	case ActionExecute:
+		ref = a.Step.Input
+		if a.Step.EffectiveInput != nil {
+			ref = a.Step.EffectiveInput
+		}
+	case ActionReplay:
+		ref = a.Step.Output
+	case ActionWait, ActionDeny:
+		return nil, nil
+	}
+	switch ref.SHA256 {
+	case "":
+		return ref.Value, nil
+	case input.SHA256():
+		return input.Value(), nil
+	}
+	reads, err := engine.Journal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return reads.Payload(ctx, ref.SHA256)
+}
