@@ -450,15 +450,20 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List runs (not implemented yet)
+         * List runs
          * @description Lists runs, newest first. Without the engine schema the list is empty.
          */
         get: operations["listRuns"];
         put?: never;
         /**
-         * Create a run (not implemented yet)
-         * @description Creates a journal run. A second request with the same `name` and `run_key`
-         *     returns the run that the first created.
+         * Create a run
+         * @description Creates a journal run and its trace. With a `trace_context`, the run joins the
+         *     trace of the `traceparent`, whose spans another exporter can send; a trace has at
+         *     most one run, and a second one gets `409`. From then on the run owns the status
+         *     of the trace: an ingested record does not change it.
+         *
+         *     A second request with the same `name` and `run_key` returns the run that the
+         *     first created.
          *
          */
         post: operations["createRun"];
@@ -475,7 +480,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a run with its steps and gates (not implemented yet) */
+        /** Get a run with its steps and gates */
         get: operations["getRun"];
         put?: never;
         post?: never;
@@ -495,8 +500,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Finish a run (not implemented yet)
-         * @description Marks the run `completed` or `failed`. `continua run` calls it when its command exits.
+         * Finish a run
+         * @description Marks the run and its trace `completed` or `failed`. `continua run` calls it when
+         *     its command exits. No call can begin on the run afterwards, but the result of a
+         *     call that still runs is recorded. A run that has this status already stays as it
+         *     is; one with another end gets `409`.
+         *
          */
         post: operations["finishRun"];
         delete?: never;
@@ -515,8 +524,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Cancel a run (not implemented yet)
-         * @description Marks the run `cancelled` and cancels its pending gates.
+         * Cancel a run
+         * @description Marks the run and its trace `cancelled`, and cancels the run's pending gates. No
+         *     call can begin on the run afterwards, but the result of a call that still runs is
+         *     recorded. A run that is `cancelled` already stays as it is; a finished one gets
+         *     `409`.
+         *
          */
         post: operations["cancelRun"];
         delete?: never;
@@ -628,15 +641,28 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Begin a call (not implemented yet)
+         * Begin a call
          * @description Journals one tool, model or step call before it runs, and tells the caller what
          *     to do: `execute` it upstream, use the `replay` result, `wait` on a gate, or
          *     `deny` it. The step and its span commit in one transaction.
          *
+         *     The executor must hold its attachment. The server waits for it during the start
+         *     grace, and then answers `409` with code `executor_not_attached`.
+         *
          *     A repeated begin with the same `client_call_id` makes no new step and changes
          *     nothing. It answers for the step as it is: `execute` while the step runs,
-         *     `replay` once it has a result, and `wait` while it waits on a gate. Only
-         *     claimCall takes a gate's decision.
+         *     `replay` once it has a result, `wait` while it waits on a gate, and `deny` for a
+         *     call that was denied, failed without a result, was abandoned or superseded, is
+         *     `in_doubt`, or was taken over by a later pass. Only claimCall takes a gate's
+         *     decision.
+         *
+         *     A new pass of the run resumes the steps of a pass whose executor is gone. The
+         *     first call with a call key and `occurrence` of the earlier pass takes over its
+         *     step: a recorded result comes back as `replay` with `resumed`, and a read without
+         *     a result runs again. A write without a result is `in_doubt`. It may have run, so
+         *     it never gets `execute` again: the server answers `deny` for it, and for each
+         *     further call of the run with the same call key. Every other call makes a new
+         *     step.
          *
          */
         post: operations["beginCall"];
@@ -689,9 +715,21 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Record the result of a call (not implemented yet)
+         * Record the result of a call
          * @description Records the full result of a step that `beginCall` answered with `execute`, and
-         *     closes its span. An executor also reports a compensation with it.
+         *     closes its span. An executor also reports a compensation with it. It takes either
+         *     `result`, or `error` when the call has no result.
+         *
+         *     Only the caller that holds the step can complete it, named by `client_call_id`;
+         *     another one gets `409` with code `call_not_held`. A repeated request changes
+         *     nothing and returns the step. A late result also settles a step that is
+         *     `in_doubt`, and the server records it when the run has ended.
+         *
+         *     A result over 8 MiB does not fail the call. The step completes, and the journal
+         *     keeps the start of the result in its place: `output.truncated` is true. The
+         *     server reads at most 64 MiB. It answers `413` for a larger request and leaves the
+         *     step as it is; complete the step with `error` then, and do not send the call
+         *     again.
          *
          */
         post: operations["completeCall"];
@@ -736,12 +774,17 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Resolve the run of a call, then begin it (not implemented yet)
+         * Resolve the run of a call, then begin it
          * @description For a caller with no run id. The server picks the run from, in order: the trace
          *     context (`traceparent`, or baggage `continua.run`); the executor's process chain,
          *     when it matches a `continua run` process; then the executor's own connection,
          *     where a gap of 10 minutes between calls starts a new run. It creates the run when
-         *     none matches, then answers as `beginCall` does.
+         *     none matches, then answers as `beginCall` does. The run and the step commit in one
+         *     transaction.
+         *
+         *     The process chain and the 10-minute gap are not implemented yet: without a trace
+         *     context, an executor's calls join the run that it is bound to until that run
+         *     ends.
          *
          */
         post: operations["resolveCall"];
@@ -811,7 +854,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get a full journal payload by hash (not implemented yet)
+         * Get a full journal payload by hash
          * @description Returns the stored bytes of a payload that a `PayloadRef` names by `sha256`:
          *     the full value, never truncated. Spans keep only a truncated copy.
          *
@@ -2354,6 +2397,11 @@ export interface components {
         /** @description A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
          *     in `value`. A larger value is stored once by content hash: `sha256` names it, and
          *     getPayload returns it. A span keeps only a truncated copy.
+         *
+         *     The journal stores at most 8 MiB of one value. A result or a run output over it
+         *     has `truncated`, and its value is an object in place of the original:
+         *     `_truncated` is true, `original_size_bytes` is the size of the original, and
+         *     `preview` is the start of its JSON text.
          *      */
         PayloadRef: {
             /** @description The value (any valid JSON), when it is stored inline */
@@ -2365,6 +2413,8 @@ export interface components {
              * @description The size of the value's JSON bytes
              */
             size_bytes: number;
+            /** @description True when the original was over 8 MiB, and the value has only its start */
+            truncated?: boolean;
         };
         /** @description One process. The start time tells a process apart from a later one with the same pid. */
         ProcessIdentity: {
@@ -2490,7 +2540,7 @@ export interface components {
         FinishRunStatus: "completed" | "failed";
         FinishRunRequest: {
             status: components["schemas"]["FinishRunStatus"];
-            /** @description The run output (any valid JSON) */
+            /** @description The run output (any valid JSON). The journal truncates one over 8 MiB. */
             output?: unknown;
             error?: string;
         };
@@ -2560,7 +2610,11 @@ export interface components {
              * @description The order of begin in the run, for display and for "fork through step N"
              */
             seq: number;
-            /** @description `{server}/{tool}:{args_hash[0:16]}#{occurrence}`, or `{step_name}#{occurrence}` */
+            /** @description The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and
+             *     a number that the server counts in the run, from 1. It differs from
+             *     `occurrence`, which the caller counts in its pass, when two passes of the run
+             *     make the same call at the same time.
+             *      */
             step_key: string;
             kind: components["schemas"]["StepKind"];
             server?: string;
@@ -2612,7 +2666,9 @@ export interface components {
             ended_at?: string;
         };
         CallBeginRequest: {
-            /** @description The caller's id for this call. A repeated begin with the same id returns the first answer. */
+            /** @description The caller's id for this call, unique in the run. A repeated begin with the same
+             *     id makes no new step.
+             *      */
             client_call_id: string;
             /** @description The registered executor that runs the call */
             executor_id: string;
@@ -2633,12 +2689,13 @@ export interface components {
             server?: string;
             /** @description The tool name. Required for kinds `mcp` and `tool`. */
             tool?: string;
-            /** @description An SDK step name. The step key is then `{step_name}#{occurrence}`. */
+            /** @description An SDK step name, which is then the call key. Required for kind `step`. */
             step_name?: string;
-            /** @description The call's arguments (any valid JSON) */
+            /** @description The call's arguments (any valid JSON), at most 8 MiB */
             args: unknown;
             /** @description The effect that the caller knows, from the tool's `readOnlyHint` or the SDK
-             *     decorator. A policy rule wins over it.
+             *     decorator. A policy rule wins over it. Without it the call counts as a write.
+             *     So does a call of kind `mcp` whose server no policy trusts for `readOnlyHint`.
              *      */
             effect_hint?: components["schemas"]["StepEffect"];
             trace_context?: components["schemas"]["TraceContext"];
@@ -2664,6 +2721,10 @@ export interface components {
             is_error?: boolean;
             /** @description For `replay`. True when the result comes from an earlier pass of this run, not from a source run. */
             resumed?: boolean;
+            /** @description For `replay`. True when the original result was over 8 MiB. `result` is then the
+             *     object that PayloadRef describes, with the start of the original.
+             *      */
+            truncated?: boolean;
             /** @description For `replay`. The recorded step. */
             source?: components["schemas"]["StepRef"];
             /** @description For `wait`. The gate the call waits on. The caller polls claimCall for the decision. */
@@ -2689,7 +2750,9 @@ export interface components {
         };
         CallCompleteRequest: {
             client_call_id: string;
-            /** @description The full upstream result (any valid JSON) */
+            /** @description The full upstream result (any valid JSON). The journal keeps the start of one
+             *     over 8 MiB.
+             *      */
             result?: unknown;
             /**
              * @description The result's error flag (MCP `isError`)
@@ -3046,8 +3109,10 @@ export interface components {
             };
         };
         /** @description The request conflicts with the engine's state, for example a call on a finished
-         *     run, or a claim or abandon by a caller that does not hold the step. Code
-         *     `engine_owned_elsewhere` means that another `continua` process owns the engine of
+         *     run (code `run_ended`), or a claim or abandon by a caller that does not hold the
+         *     step. Code `executor_not_attached` means that the executor of a call holds no
+         *     attachment. Code `client_call_id_reused` means that another call has this
+         *     `client_call_id`. Code `engine_owned_elsewhere` means that another `continua` process owns the engine of
          *     this home: only that process writes, and every process reads. Do not delete its
          *     lock files to get past this answer. Code
          *     `engine_schema_outdated` means that the engine tables are older than this server,
@@ -3067,6 +3132,18 @@ export interface components {
          *     `engine_unavailable`. Start the server without `DATABASE_URL` to use engine v2.
          *      */
         JournalUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description A value is over the journal's limit, and nothing was stored. The arguments of a
+         *     call can have 8 MiB (code `payload_too_large`): the call has no step, so do not
+         *     send it upstream. A request can have 64 MiB (code `request_too_large`).
+         *      */
+        PayloadTooLarge: {
             headers: {
                 [name: string]: unknown;
             };
@@ -4301,7 +4378,9 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     createRun: {
@@ -4329,7 +4408,8 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     getRun: {
@@ -4358,7 +4438,9 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     finishRun: {
@@ -4390,7 +4472,9 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     cancelRun: {
@@ -4417,7 +4501,8 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     forkRun: {
@@ -4600,7 +4685,9 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     claimCall: {
@@ -4675,7 +4762,9 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     abandonCall: {
@@ -4737,7 +4826,9 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     getUndoPlan: {
@@ -4858,7 +4949,9 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     listGates: {

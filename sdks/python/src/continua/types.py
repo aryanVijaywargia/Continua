@@ -943,6 +943,11 @@ class PayloadRef(BaseModel):
     in `value`. A larger value is stored once by content hash: `sha256` names it, and
     getPayload returns it. A span keeps only a truncated copy.
 
+    The journal stores at most 8 MiB of one value. A result or a run output over it
+    has `truncated`, and its value is an object in place of the original:
+    `_truncated` is true, `original_size_bytes` is the size of the original, and
+    `preview` is the start of its JSON text.
+
     """
 
     value: Any | None = Field(
@@ -954,6 +959,10 @@ class PayloadRef(BaseModel):
         pattern="^[0-9a-f]{64}$",
     )
     size_bytes: int = Field(..., description="The size of the value's JSON bytes")
+    truncated: bool | None = Field(
+        None,
+        description="True when the original was over 8 MiB, and the value has only its start",
+    )
 
 
 class ProcessIdentity(BaseModel):
@@ -1027,6 +1036,7 @@ class CreateRunRequest(BaseModel):
     run_key: str | None = Field(
         None,
         description="With `name`, makes the create idempotent. The same name and key return the same run.",
+        min_length=1,
     )
     capture_group: str | None = Field(
         None, description="Groups the runs of the shims of one agent process"
@@ -1101,7 +1111,10 @@ class FinishRunStatus(Enum):
 
 class FinishRunRequest(BaseModel):
     status: FinishRunStatus
-    output: Any | None = Field(None, description="The run output (any valid JSON)")
+    output: Any | None = Field(
+        None,
+        description="The run output (any valid JSON). The journal truncates one over 8 MiB.",
+    )
     error: str | None = None
 
 
@@ -1207,7 +1220,7 @@ class RunStep(BaseModel):
     )
     step_key: str = Field(
         ...,
-        description="`{server}/{tool}:{args_hash[0:16]}#{occurrence}`, or `{step_name}#{occurrence}`",
+        description="The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and\na number that the server counts in the run, from 1. It differs from\n`occurrence`, which the caller counts in its pass, when two passes of the run\nmake the same call at the same time.\n",
     )
     kind: StepKind
     server: str | None = None
@@ -1262,7 +1275,7 @@ class RunStep(BaseModel):
 class CallBeginRequest(BaseModel):
     client_call_id: str = Field(
         ...,
-        description="The caller's id for this call. A repeated begin with the same id returns the first answer.",
+        description="The caller's id for this call, unique in the run. A repeated begin with the same\nid makes no new step.\n",
         min_length=1,
     )
     executor_id: str = Field(
@@ -1290,12 +1303,14 @@ class CallBeginRequest(BaseModel):
     )
     step_name: str | None = Field(
         None,
-        description="An SDK step name. The step key is then `{step_name}#{occurrence}`.",
+        description="An SDK step name, which is then the call key. Required for kind `step`.",
     )
-    args: Any = Field(..., description="The call's arguments (any valid JSON)")
+    args: Any = Field(
+        ..., description="The call's arguments (any valid JSON), at most 8 MiB"
+    )
     effect_hint: StepEffect | None = Field(
         None,
-        description="The effect that the caller knows, from the tool's `readOnlyHint` or the SDK\ndecorator. A policy rule wins over it.\n",
+        description="The effect that the caller knows, from the tool's `readOnlyHint` or the SDK\ndecorator. A policy rule wins over it. Without it the call counts as a write.\nSo does a call of kind `mcp` whose server no policy trusts for `readOnlyHint`.\n",
     )
     trace_context: TraceContext | None = None
 
@@ -1324,7 +1339,8 @@ class CallClaimRequest(BaseModel):
 class CallCompleteRequest(BaseModel):
     client_call_id: str = Field(..., min_length=1)
     result: Any | None = Field(
-        None, description="The full upstream result (any valid JSON)"
+        None,
+        description="The full upstream result (any valid JSON). The journal keeps the start of one\nover 8 MiB.\n",
     )
     is_error: bool | None = Field(
         False, description="The result's error flag (MCP `isError`)"
@@ -1954,6 +1970,10 @@ class CallBeginResponse(BaseModel):
     resumed: bool | None = Field(
         None,
         description="For `replay`. True when the result comes from an earlier pass of this run, not from a source run.",
+    )
+    truncated: bool | None = Field(
+        None,
+        description="For `replay`. True when the original result was over 8 MiB. `result` is then the\nobject that PayloadRef describes, with the start of the original.\n",
     )
     source: StepRef | None = Field(None, description="For `replay`. The recorded step.")
     gate: Gate | None = Field(
