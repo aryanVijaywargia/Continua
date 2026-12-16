@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/schema"
+	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
 // doctor reports the version, the data file, its schema, whether a program has it open,
@@ -68,6 +71,28 @@ func TestDoctorOnSQLite(t *testing.T) {
 	out, err = runCommand(t, nil, "doctor")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "In use:   no\n")
+}
+
+// A file whose platform or engine schema is newer than this binary is a problem.
+func TestDoctorReportsANewerSchema(t *testing.T) {
+	for _, component := range []string{"platform", "engine"} {
+		t.Run(component, func(t *testing.T) {
+			home := setSQLiteServeTestEnv(t)
+			db, err := sqlite.Open(context.Background(), filepath.Join(home, "continua.db"))
+			require.NoError(t, err)
+			require.NoError(t, db.WithEngineTx(context.Background(), func(tx *sql.Tx, _ store.Tx) error {
+				_, err := tx.Exec("INSERT OR REPLACE INTO schema_versions (component, version) VALUES (?, 99)", component)
+				return err
+			}))
+			require.NoError(t, db.Close())
+
+			out, err := runCommand(t, nil, "doctor")
+			require.Error(t, err)
+			assert.Contains(t, out, component+" 99")
+			assert.Contains(t, out, "this binary knows "+component+" ")
+			assert.Contains(t, out, "run a newer continua")
+		})
+	}
 }
 
 // A file that is not an SQLite database is a problem, and doctor names the way out

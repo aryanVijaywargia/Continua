@@ -41,10 +41,11 @@ func Migrate(ctx context.Context, db *sql.DB, component string, fsys fs.FS) (err
 
 // MigrateComponent applies the migrations of component in fsys, as Migrate does, on the
 // store's write connection under the write gate. The engine journal (#457) creates its
-// tables with it on the first engine write, while the server runs.
+// tables with it on the first engine write, while the server runs. As WithTx does, it
+// fails with a *store.ConflictError after waiting past busy_timeout for another writer.
 func (s *Store) MigrateComponent(ctx context.Context, component string, fsys fs.FS) error {
 	return s.withWriteConn(ctx, func(conn *sql.Conn) error {
-		return migrateConn(ctx, conn, component, fsys)
+		return conflictOrErr(migrateConn(ctx, conn, component, fsys))
 	})
 }
 

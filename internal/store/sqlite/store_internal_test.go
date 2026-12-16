@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -44,6 +45,39 @@ func TestConflictOrErrMapsBusy(t *testing.T) {
 
 	other := errors.New("other")
 	assert.Equal(t, other, conflictOrErr(other))
+}
+
+// MigrateComponent gives up on a writer outside the write gate as WithTx does, with a
+// *store.ConflictError, and creates nothing. It succeeds when the writer is gone.
+func TestMigrateComponentMapsBusy(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	s, err := Open(ctx, path)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, s.Close()) }()
+	_, err = s.write.ExecContext(ctx, "PRAGMA busy_timeout = 0")
+	require.NoError(t, err)
+	other, err := sql.Open("sqlite", "file:"+path+"?_txlock=immediate")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, other.Close()) }()
+	holder, err := other.BeginTx(ctx, nil)
+	require.NoError(t, err)
+
+	migrations := fstest.MapFS{"0001_init.sql": {Data: []byte("CREATE TABLE engine_test (id INTEGER) STRICT")}}
+	err = s.MigrateComponent(ctx, "engine", migrations)
+	var conflict *store.ConflictError
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, "SQLITE_BUSY", conflict.Code)
+	versions, err := SchemaVersions(ctx, path)
+	require.NoError(t, err)
+	assert.NotContains(t, versions, "engine")
+
+	require.NoError(t, holder.Rollback())
+	require.NoError(t, s.MigrateComponent(ctx, "engine", migrations))
+	versions, err = SchemaVersions(ctx, path)
+	require.NoError(t, err)
+	assert.Equal(t, 1, versions["engine"])
 }
 
 // Open configures each connection pool, and a second Close returns the first one's

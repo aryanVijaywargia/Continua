@@ -416,8 +416,8 @@ func isBusy(err error) bool {
 	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
-// isUniqueViolation reports whether err is a write that a unique index refused.
-func isUniqueViolation(err error) bool {
+// IsUniqueViolation reports whether err is a write that a unique index refused.
+func IsUniqueViolation(err error) bool {
 	var sqliteErr *moderncsqlite.Error
 	return errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
 }

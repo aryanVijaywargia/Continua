@@ -20,6 +20,7 @@ import (
 
 	pgmigrations "github.com/continua-ai/continua/db/platform/migrations/postgres"
 	"github.com/continua-ai/continua/db/schema"
+	engineschema "github.com/continua-ai/continua/db/schema/engine"
 	enginemigrations "github.com/continua-ai/continua/engine/db/migrations/postgres"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store/sqlite"
@@ -108,6 +109,11 @@ func doctorSQLite(ctx context.Context, r *doctorReport, path string) {
 		r.problem("Schema", "%v", err)
 		return
 	}
+	knownEngine, err := fs.Glob(engineschema.Migrations, "*.sql")
+	if err != nil {
+		r.problem("Schema", "%v", err)
+		return
+	}
 	versions, err := sqlite.SchemaVersions(ctx, path)
 	switch platform := versions["platform"]; {
 	case sqlite.IsNotADatabase(err):
@@ -119,6 +125,9 @@ func doctorSQLite(ctx context.Context, r *doctorReport, path string) {
 	case platform > len(known):
 		r.problem("Schema", "%s: this binary knows platform %d, so it cannot open the file: "+
 			"run a newer continua", schemaLine(versions), len(known))
+	case versions["engine"] > len(knownEngine):
+		r.problem("Schema", "%s: this binary knows engine %d, so it cannot use the engine's data: "+
+			"run a newer continua", schemaLine(versions), len(knownEngine))
 	case platform < len(known):
 		r.line("Schema", "%s: continua applies platform %d at the next start", schemaLine(versions), len(known))
 	default:
