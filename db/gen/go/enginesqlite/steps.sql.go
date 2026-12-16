@@ -368,6 +368,51 @@ func (q *Queries) ListRunSteps(ctx context.Context, runID uuid.UUID) ([]EngineSt
 	return items, nil
 }
 
+const listRunningExecutors = `-- name: ListRunningExecutors :many
+SELECT DISTINCT CAST(executor_id AS TEXT) AS executor_id FROM engine_steps
+WHERE status = 'running' AND effect = 'write' AND executor_id IS NOT NULL
+`
+
+// The executors that have a running write step.
+func (q *Queries) ListRunningExecutors(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listRunningExecutors)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var executor_id string
+		if err := rows.Scan(&executor_id); err != nil {
+			return nil, err
+		}
+		items = append(items, executor_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markStepsInDoubt = `-- name: MarkStepsInDoubt :execrows
+UPDATE engine_steps
+SET status = 'in_doubt'
+WHERE status = 'running' AND effect = 'write' AND executor_id IS ?1
+`
+
+// The running write steps of one executor, or with a NULL executor_id those that no
+// executor ran.
+func (q *Queries) MarkStepsInDoubt(ctx context.Context, executorID *string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markStepsInDoubt, executorID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const nextCompletionOrder = `-- name: NextCompletionOrder :one
 SELECT CAST(coalesce(max(completion_order), 0) + 1 AS INTEGER) FROM engine_steps WHERE run_id = ?
 `

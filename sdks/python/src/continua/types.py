@@ -1487,7 +1487,11 @@ class ClientInfo(BaseModel):
 
 
 class ExecutorRegisterRequest(BaseModel):
-    executor_id: str = Field(..., min_length=1)
+    executor_id: str = Field(
+        ...,
+        description="An id that the process makes for itself, such as a UUID. No other process uses it",
+        min_length=1,
+    )
     kind: ExecutorKind
     server: str | None = Field(
         None, description="The MCP server name. A shim sends it."
@@ -1524,7 +1528,8 @@ class Executor(BaseModel):
         description="The run the executor is bound to, from `CONTINUA_RUN_ID` or a process chain match",
     )
     attached: bool = Field(
-        ..., description="True while the executor holds attachExecutor open"
+        ...,
+        description="True while the executor holds attachExecutor open. Only the server that owns the engine knows it; another server on the same home answers false.",
     )
     registered_at: AwareDatetime
 

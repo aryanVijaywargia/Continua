@@ -217,6 +217,18 @@ func TestLoad_LeaseCompletionGrace(t *testing.T) {
 	})
 }
 
+func TestLoad_EngineStartGrace(t *testing.T) {
+	for value, want := range map[string]time.Duration{"": 3 * time.Second, "500ms": 500 * time.Millisecond, "0": 0} {
+		t.Setenv("ENGINE_START_GRACE", value)
+		cfg, err := config.Load()
+		require.NoError(t, err)
+		assert.Equal(t, want, cfg.Engine.StartGrace, value)
+	}
+	t.Setenv("ENGINE_START_GRACE", "-1s")
+	_, err := config.Load()
+	require.ErrorContains(t, err, "ENGINE_START_GRACE")
+}
+
 // A loopback bind is open. Any other bind must set CONTINUA_AUTH_TOKEN, and the
 // token then applies on every bind (#282). Only the server checks the bind:
 // Load, for commands that serve no requests, accepts every HOST.

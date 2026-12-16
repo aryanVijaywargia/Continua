@@ -76,7 +76,7 @@ There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal
 - `internal/api/middleware/auth.go` checks the optional bearer token. `internal/api/middleware/project.go` resolves the project (`project_id` query, else the `X-Continua-Project` header, else `default`) and injects `project_id` into request context.
 - `internal/ingest/service.go` owns the batch claim and the transaction retry; ingest is synchronous only.
 - `internal/ingest/processor.go` owns shared validation and DB writes, trace totals included.
-- `internal/maintenance` owns the one background goroutine: engine retention, at start and then every 24 h. It starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set. There is no job queue.
+- `internal/maintenance` owns the one periodic background goroutine: engine retention, at start and then every 24 h. It starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set. There is no job queue.
 - `internal/store` defines the `store.Store` interface (with `WithTx` for a write transaction and `TryLock` for a cross-process lock) and the domain structs in `domain.go`. `internal/store/pg` implements it: it runs sqlc queries and converts their rows, and its `search.go` and `session_search.go` build dynamic SQL for the list filters. `internal/store/sqlite` is the SQLite implementation; its package comment lists how it differs from Postgres. Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp` and `internal/store` must not import pgx, modernc.org/sqlite, the sqlc packages, `internal/store/pg` or `internal/store/sqlite`: the depguard rule `store-boundary` in `.golangci.yml` checks it. Tests and the engine control plane are excepted: `internal/enginecontrol` and the five `internal/api/engine_*.go` files listed in the rule use the concrete `*pg.Store` until the engine moves to its own store in Phase 3 (#475).
 
 ### Frontend structure
@@ -135,6 +135,7 @@ OpenAPI currently defines:
 - `GET /api/sessions/{id}/narrative`
 - `GET /api/sessions/{id}/compare`
 - `/v1/engine/*`: engine control (always on; the contract is not frozen)
+- the engine v2 endpoints (#583), SQLite only: `POST /v1/executors`, `GET /v1/executors/{id}` and `GET /v1/executors/{id}/attach` work (#460); the others answer `501 not_implemented` until their story
 
 If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints, or replay endpoints already exist, verify first. They do not today.
 
@@ -142,7 +143,7 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 
 - Live config is env-only through `internal/config/config.go`.
 - Nothing is required. Without `DATABASE_URL` the data is in `$CONTINUA_HOME/continua.db` (default `~/.continua`) and every `/v1/engine/*` request answers `501 engine_unavailable`; with it, the data is in Postgres and the server serves the engine control plane.
-- Common optional vars: `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`, `LOG_LEVEL`, and the `ENGINE_*` retention and lease settings
+- Common optional vars: `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`, `LOG_LEVEL`, and the `ENGINE_*` retention, lease and start grace settings
 - There is no API key. On a loopback bind no request needs a credential; with `CONTINUA_AUTH_TOKEN` set, every API route except `GET /api/health` needs `Authorization: Bearer <token>`.
 
 ## Database Rules
@@ -152,7 +153,7 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 - Existing migrations are immutable.
 - Create new migrations with `make migrate-create name=<description>`.
 - The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Open`. `internal/store/sqlite` implements `store.Store` on it (#451); `cmd/continua` wires it when `DATABASE_URL` is not set (#453). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
-- The engine v2 journal (#457) is the `engine_*` tables in the same SQLite file. Their schema is `db/schema/engine/`, with its own `engine` row in `schema_versions`; the first journal write creates them, a read never does. `internal/engine/journal` is the only code that reads or writes them. No handler uses it yet.
+- The engine v2 journal (#457) is the `engine_*` tables in the same SQLite file. Their schema is `db/schema/engine/`, with its own `engine` row in `schema_versions`; the first journal write creates them, a read never does. `internal/engine/journal` is the only code that reads or writes them. `internal/engine/supervisor` (#460) runs it in the server: the first engine write or executor attachment starts it and takes the owner lock, so one process per SQLite file writes the journal. Handlers write through `Supervisor.WithTx` and read through `Supervisor.Journal`, which migrates older engine tables first. Only the executor endpoints (`/v1/executors`) use it yet; the other engine v2 endpoints answer `501 not_implemented`.
 
 ## Workflow Patterns
 

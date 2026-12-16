@@ -58,10 +58,11 @@ by IP therefore keep working.
 - An `Origin` header must name a host from the same list. Other origins, and the opaque
   origin `null`, get `403 origin_not_allowed`. A request without `Origin` passes, so
   curl, the SDKs, OTLP exporters, and engine workers are not affected.
-- A `POST`, `PUT`, `PATCH`, or `DELETE` to `/api/*` or `/v1/engine/*` must send its body
-  as `Content-Type: application/json`. Other content types get
-  `415 unsupported_media_type`. A request without a body can omit the header.
-  `POST /v1/traces` keeps its OTLP content types.
+- A `POST`, `PUT`, `PATCH`, or `DELETE` to `/api/*` or `/v1/*` must send its body as
+  `Content-Type: application/json`. Other content types get
+  `415 unsupported_media_type`. A request without a body can omit the header. Trace
+  ingest is exempt: `POST /v1/traces` keeps its OTLP content types, and
+  `POST /v1/ingest` does not need the header.
 
 The server sends no CORS headers, so a browser page on another origin cannot read its
 responses.

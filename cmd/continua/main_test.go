@@ -832,6 +832,7 @@ func engineGoroutines() []string {
 	var stacks []string
 	for _, stack := range strings.Split(string(buf), "\n\n") {
 		if strings.Contains(stack, "github.com/continua-ai/continua/engine/") ||
+			strings.Contains(stack, "github.com/continua-ai/continua/internal/engine/") ||
 			strings.Contains(stack, "github.com/continua-ai/continua/internal/enginecontrol") {
 			stacks = append(stacks, stack)
 		}

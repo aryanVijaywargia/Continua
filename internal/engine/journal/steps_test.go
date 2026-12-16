@@ -104,6 +104,61 @@ func TestStepKeysAreUniqueInTheRun(t *testing.T) {
 	}
 }
 
+// Only the running write steps of the named executor become in_doubt. No executor names
+// the steps that the server itself ran.
+func TestMarkInDoubt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		for _, step := range []struct {
+			key      string
+			executor *string
+			effect   journal.StepEffect
+			status   journal.StepStatus
+		}{
+			{"a write", ptr("shim-a"), journal.StepEffectWrite, journal.StepStatusRunning},
+			{"a read", ptr("shim-a"), journal.StepEffectRead, journal.StepStatusRunning},
+			{"a done", ptr("shim-a"), journal.StepEffectWrite, journal.StepStatusCompleted},
+			{"a gate", ptr("shim-a"), journal.StepEffectWrite, journal.StepStatusAwaitingGate},
+			{"b write", ptr("shim-b"), journal.StepEffectWrite, journal.StepStatusRunning},
+			{"c read", ptr("shim-c"), journal.StepEffectRead, journal.StepStatusRunning},
+			{"server write", nil, journal.StepEffectWrite, journal.StepStatusRunning},
+		} {
+			st := newStep(run.ID, step.key)
+			st.ExecutorID, st.Effect, st.Status = step.executor, step.effect, step.status
+			_, err := tx.InsertStep(ctx, st)
+			require.NoError(t, err)
+		}
+		inDoubt := func() []string {
+			var keys []string
+			for _, key := range []string{"a write", "a read", "a done", "a gate", "b write", "c read", "server write"} {
+				st, err := tx.StepByKey(ctx, run.ID, key)
+				require.NoError(t, err)
+				if st.Status == journal.StepStatusInDoubt {
+					keys = append(keys, key)
+				}
+			}
+			return keys
+		}
+
+		executors, err := tx.RunningExecutors(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"shim-a", "shim-b"}, executors)
+		marked, err := tx.MarkInDoubt(ctx, ptr("shim-a"))
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), marked)
+		assert.Equal(t, []string{"a write"}, inDoubt())
+		marked, err = tx.MarkInDoubt(ctx, nil)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), marked)
+		assert.Equal(t, []string{"a write", "server write"}, inDoubt())
+		executors, err = tx.RunningExecutors(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"shim-b"}, executors)
+	})
+}
+
 // Every field of a step reads back as it was written, at insert and after an update. An
 // inline value and an undo spec keep their bytes: <, > and & are not escaped, so the size
 // stays right.

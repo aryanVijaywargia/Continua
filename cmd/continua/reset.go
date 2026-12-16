@@ -23,8 +23,8 @@ func resetCmd() *cobra.Command {
 		Use:   "reset",
 		Short: "Delete the data file and every trace in it (SQLite)",
 		Long: `Delete the SQLite file $CONTINUA_HOME/continua.db, with every trace in it, and its
-WAL and shared-memory files, and no other file: it keeps the empty write-lock file. The
-next start creates an empty file. reset asks first; --yes deletes without asking, and is
+WAL and shared-memory files, and no other file: it keeps the empty lock files. The next
+start creates an empty file. reset asks first; --yes deletes without asking, and is
 needed when stdin is not a terminal. It refuses while a server or another program has
 the file open: stop it first. A file that is not an SQLite database goes too.
 

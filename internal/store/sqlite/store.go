@@ -27,7 +27,8 @@
 // (#569). checkpoint_fullfsync makes each checkpoint use F_FULLFSYNC instead: one full
 // flush per checkpoint, not per commit (#447).
 //
-// Write gate. Before BEGIN IMMEDIATE, a writer takes a flock on <file>.write.lock.
+// Write gate. Before BEGIN IMMEDIATE, a writer takes a flock on <file>.write.lock, next
+// to the real file when the path is a symbolic link.
 // SQLite's busy handler polls with sleeps and keeps no queue, so a writer in one
 // process could wait seconds while writers in another process took the lock in turn;
 // the kernel hands the flock to the next waiter when it is released (#447). Every
@@ -314,57 +315,92 @@ func (s *Store) withWriteConn(ctx context.Context, fn func(*sql.Conn) error) err
 	return fn(conn)
 }
 
-// lockGate takes the write gate. It returns at once when no other process holds it;
-// otherwise it waits until the kernel hands the gate over, or until ctx ends. Each call
-// opens the lock file anew, so a wait that ctx abandoned holds its own open file and
-// releases only its own lock.
+// lockGate takes the write gate.
 func (s *Store) lockGate(ctx context.Context) (*os.File, error) {
-	path := gatePath(s.path)
-	gate, err := tryLockPath(path)
-	if !errors.Is(err, errLocked) {
-		return gate, err
-	}
-
-	gate, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	gate, err := lockPath(ctx, gatePath(s.path))
 	if err != nil {
-		return nil, fmt.Errorf("open the write gate: %w", err)
+		return nil, fmt.Errorf("take the write gate: %w", err)
 	}
-	locked := make(chan error, 1)
-	// Ends when the gate is free; nothing else touches gate until it has.
-	go func() { locked <- lockFile(gate, true) }()
-	select {
-	case err := <-locked:
-		if err != nil {
-			_ = gate.Close()
-			return nil, fmt.Errorf("take the write gate: %w", err)
-		}
-		return gate, nil
-	case <-ctx.Done():
-		// Releases the gate if the abandoned wait takes it.
-		go func() {
-			if <-locked == nil {
-				releaseLock(gate)
-				return
-			}
-			_ = gate.Close()
-		}()
-		return nil, fmt.Errorf("wait for the write gate: %w", ctx.Err())
-	}
+	return gate, nil
 }
 
 // TryLock implements store.Store with an OS file lock on <file>.lock-<key>: one holder
 // in every process that opens the file, this one included. The OS drops the lock when
-// the holder's process exits, so a crashed holder leaves nothing to expire.
+// the holder's process exits, so a crashed holder leaves nothing to expire. Stores that
+// open one file through different symbolic links share its locks.
 func (s *Store) TryLock(_ context.Context, key int64) (unlock func(), ok bool, err error) {
-	f, err := tryLockPath(s.path + ".lock-" + strconv.FormatInt(key, 10))
+	path, err := s.keyPath(key)
+	if err != nil {
+		return nil, false, err
+	}
+	f, err := tryLockPath(path)
 	if errors.Is(err, errLocked) {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("take lock %d: %w", key, err)
 	}
-	var once sync.Once
-	return func() { once.Do(func() { releaseLock(f) }) }, true, nil
+	return sync.OnceFunc(func() { releaseLock(f) }), true, nil
+}
+
+// Lock takes the lock that TryLock takes, and waits for its holder until ctx ends.
+func (s *Store) Lock(ctx context.Context, key int64) (unlock func(), err error) {
+	path, err := s.keyPath(key)
+	if err != nil {
+		return nil, err
+	}
+	f, err := lockPath(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("take lock %d: %w", key, err)
+	}
+	return sync.OnceFunc(func() { releaseLock(f) }), nil
+}
+
+// keyPath returns the path of the lock file of key. It fails when it cannot resolve the
+// links to the SQLite file, which exists since Open: two holders could result otherwise.
+func (s *Store) keyPath(key int64) (string, error) {
+	path, err := filepath.EvalSymlinks(s.path)
+	if err != nil {
+		return "", fmt.Errorf("resolve the path of lock %d: %w", key, err)
+	}
+	return path + ".lock-" + strconv.FormatInt(key, 10), nil
+}
+
+// lockPath opens path, and creates it, and takes its lock. It returns at once when no
+// other open file holds the lock; otherwise it waits until the kernel hands the lock
+// over, or until ctx ends. Each call opens the file anew, so a wait that ctx abandoned
+// holds its own open file and releases only its own lock.
+func lockPath(ctx context.Context, path string) (*os.File, error) {
+	f, err := tryLockPath(path)
+	if !errors.Is(err, errLocked) {
+		return f, err
+	}
+
+	f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open lock file: %w", err)
+	}
+	locked := make(chan error, 1)
+	// Ends when the lock is free; nothing else touches f until it has.
+	go func() { locked <- lockFile(f, true) }()
+	select {
+	case err := <-locked:
+		if err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+		return f, nil
+	case <-ctx.Done():
+		// Releases the lock if the abandoned wait takes it.
+		go func() {
+			if <-locked == nil {
+				releaseLock(f)
+				return
+			}
+			_ = f.Close()
+		}()
+		return nil, fmt.Errorf("wait for the lock: %w", ctx.Err())
+	}
 }
 
 // tryLockPath opens path, and creates it, and takes its lock without waiting. It fails

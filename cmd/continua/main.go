@@ -24,6 +24,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/api"
 	"github.com/continua-ai/continua/internal/config"
+	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/maintenance"
@@ -186,20 +187,21 @@ func newServerApp(serve serveOptions, opts ...fx.Option) *fx.App {
 		api.Module,
 
 		// Start HTTP server
-		fx.Invoke(startHTTPServer),
+		fx.Invoke(fx.Annotate(startHTTPServer, fx.ParamTags(``, ``, ``, ``, `optional:"true"`))),
 
 		fx.Options(opts...),
 	)
 }
 
 // storeModule provides the platform store that cfg picks. Without DATABASE_URL it is
-// the SQLite file cfg.Database.Path, and the server has no engine control plane:
-// every /v1/engine request answers 501 engine_unavailable. With DATABASE_URL it is
-// Postgres, which also serves the engine control plane and the engine retention
-// timer, until the engine moves to SQLite (#462).
+// the SQLite file cfg.Database.Path, which holds the journal of engine v2 (#578), and
+// the server has no engine control plane: every /v1/engine request answers 501
+// engine_unavailable. With DATABASE_URL it is Postgres, which also serves the engine
+// control plane and the engine retention timer, until the engine moves to SQLite
+// (#462).
 func storeModule(cfg *config.Config) fx.Option {
 	if cfg.Database.URL == "" {
-		return sqlite.Module
+		return fx.Options(sqlite.Module, supervisor.Module)
 	}
 	return fx.Options(pg.Module, enginecontrol.Module, maintenance.Module, api.EngineModule)
 }
@@ -363,8 +365,11 @@ func closeMigrator(m *migrate.Migrate) {
 	}
 }
 
-// startHTTPServer starts the HTTP server with graceful shutdown.
-func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, serve serveOptions, handler http.Handler) {
+// startHTTPServer starts the HTTP server with graceful shutdown. engine is nil on
+// Postgres.
+func startHTTPServer(
+	lc fx.Lifecycle, cfg *config.Config, serve serveOptions, handler http.Handler, engine *supervisor.Supervisor,
+) {
 	server := &http.Server{
 		Handler:      handler,
 		ReadTimeout:  30 * time.Second,
@@ -397,6 +402,11 @@ func startHTTPServer(lc fx.Lifecycle, cfg *config.Config, serve serveOptions, ha
 		},
 		OnStop: func(ctx context.Context) error {
 			fmt.Fprintln(serve.out, "Stopping HTTP server...")
+			if engine != nil {
+				// Shutdown waits for every request, and an executor holds its
+				// attachment open for its whole life.
+				engine.Stop()
+			}
 			return server.Shutdown(ctx)
 		},
 	})

@@ -23,8 +23,13 @@ import (
 )
 
 // TestMain points CONTINUA_HOME at a temp dir, so that no test writes to the real
-// ~/.continua. The SQLite tests set their own home.
+// ~/.continua. The SQLite tests set their own home. In a process that startProcess
+// started, it runs that program in place of the tests.
 func TestMain(m *testing.M) {
+	if program, ok := testPrograms[os.Getenv(testProgramEnv)]; ok {
+		program()
+		return
+	}
 	home, err := os.MkdirTemp("", "continua-cmd-test-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
