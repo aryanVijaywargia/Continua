@@ -26,16 +26,6 @@ var ErrSchemaTooNew = errors.New("database schema is newer than this binary")
 // belong to whoever opens db; with busy_timeout set, a second process that migrates at
 // the same moment waits for the first and then finds nothing to do.
 func Migrate(ctx context.Context, db *sql.DB, component string, fsys fs.FS) (err error) {
-	names, err := fs.Glob(fsys, "*.sql")
-	if err != nil {
-		return fmt.Errorf("list %s migrations: %w", component, err)
-	}
-	for i, name := range names {
-		if number, _, _ := strings.Cut(name, "_"); number != fmt.Sprintf("%04d", i+1) {
-			return fmt.Errorf("%s migration %s: want number %04d", component, name, i+1)
-		}
-	}
-
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("open connection: %w", err)
@@ -46,6 +36,29 @@ func Migrate(ctx context.Context, db *sql.DB, component string, fsys fs.FS) (err
 			err = errors.Join(err, closeErr)
 		}
 	}()
+	return migrateConn(ctx, conn, component, fsys)
+}
+
+// MigrateComponent applies the migrations of component in fsys, as Migrate does, on the
+// store's write connection under the write gate. The engine journal (#457) creates its
+// tables with it on the first engine write, while the server runs.
+func (s *Store) MigrateComponent(ctx context.Context, component string, fsys fs.FS) error {
+	return s.withWriteConn(ctx, func(conn *sql.Conn) error {
+		return migrateConn(ctx, conn, component, fsys)
+	})
+}
+
+// migrateConn is Migrate on one connection.
+func migrateConn(ctx context.Context, conn *sql.Conn, component string, fsys fs.FS) (err error) {
+	names, err := fs.Glob(fsys, "*.sql")
+	if err != nil {
+		return fmt.Errorf("list %s migrations: %w", component, err)
+	}
+	for i, name := range names {
+		if number, _, _ := strings.Cut(name, "_"); number != fmt.Sprintf("%04d", i+1) {
+			return fmt.Errorf("%s migration %s: want number %04d", component, name, i+1)
+		}
+	}
 
 	var tables int
 	if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&tables); err != nil {
