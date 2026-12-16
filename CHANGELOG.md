@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `GET /api/traces/{id}/digest` returns a compact outline of a trace, `GET /api/traces/{id}/find` searches one trace with a regular expression, and the span payload endpoint takes `offset`, `max_chars`, `json_path` and `grep` to read a window of the payload text (#615)
 - Release archives for macOS, Linux and Windows on amd64 and arm64, built by GoReleaser with the web UI embedded, and a `FROM scratch` Docker image that runs as user 65532 (#463)
+- Install a release with Homebrew (this repository is the tap, `Casks/continua.rb`) or with `install.sh`, which checks the SHA-256 checksum and installs `continua` to `~/.local/bin` without sudo (#464)
 - Add batch ingestion pipeline with idempotency, payload truncation, and trace/span/event processing
 - Initial project scaffold
 - OpenAPI contract-first API design
