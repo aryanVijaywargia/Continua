@@ -9,18 +9,19 @@ import (
 )
 
 type EngineExecutor struct {
-	ExecutorID   string
-	Kind         string
-	Server       *string
-	UpstreamArgv *string
-	UpstreamUrl  *string
-	Cwd          string
-	PidChain     string
-	ClientInfo   *string
-	CaptureGroup *string
-	RunID        *uuid.UUID
-	RegisteredAt int64
-	UpdatedAt    int64
+	ExecutorID     string
+	Kind           string
+	Server         *string
+	UpstreamArgv   *string
+	UpstreamUrl    *string
+	Cwd            string
+	PidChain       string
+	ClientInfo     *string
+	CaptureGroup   *string
+	RunID          *uuid.UUID
+	RegisteredAt   int64
+	UpdatedAt      int64
+	UpstreamSha256 *string
 }
 
 type EngineGate struct {

@@ -3,6 +3,7 @@ package journal_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,7 +30,8 @@ func TestRegisterExecutor(t *testing.T) {
 
 	want := &journal.Executor{
 		ID: "shim-1", Kind: journal.ExecutorKindShim, Server: ptr("github"),
-		UpstreamArgv: []string{"npx", "-y", "server-github"}, UpstreamURL: ptr("https://mcp.example/github"), Cwd: "/other",
+		UpstreamArgv: []string{"npx", "-y", "server-github"}, UpstreamURL: ptr("https://mcp.example/github"),
+		UpstreamSHA256: ptr(strings.Repeat("ab", 32)), Cwd: "/other",
 		PIDChain:     []journal.Process{{PID: 41, StartTime: 1_700_000_000_000}, {PID: 1, StartTime: 1_600_000_000_000}},
 		ClientInfo:   &journal.ClientInfo{Name: "claude-code", Version: "2.1"},
 		CaptureGroup: ptr("pid:41"), RunID: &run.ID, RegisteredAt: first.RegisteredAt,

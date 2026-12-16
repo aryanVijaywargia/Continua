@@ -613,14 +613,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get a server's tool catalog for a run (not implemented yet)
+         * Get a server's tool catalog for a run
          * @description A replay answers `tools/list` from it while the upstream is stopped.
          */
         get: operations["getRunToolCatalog"];
         /**
-         * Store a server's tool catalog for a run (not implemented yet)
+         * Store a server's tool catalog for a run
          * @description Stores the upstream's `tools/list` result as the run's snapshot for this server,
-         *     in `tool_catalog_ref`. A later snapshot of the same server replaces it.
+         *     in `tool_catalog_ref`. A later snapshot of the same server replaces it. The
+         *     snapshots of a run can have 8 MiB together.
          *
          */
         put: operations["putRunToolCatalog"];
@@ -720,6 +721,12 @@ export interface paths {
          *     closes its span. An executor also reports a compensation with it. It takes either
          *     `result`, or `error` when the call has no result.
          *
+         *     An `error` says that the upstream refused the call, and the step becomes `failed`.
+         *     A caller that lost the answer, because the upstream died or the connection broke,
+         *     sends `outcome_unknown` with the `error`: the call may have run, so a write becomes
+         *     `in_doubt`. While it is, the server denies each further call of the run with the
+         *     same call key. A result that comes later still settles it. A read becomes `failed`.
+         *
          *     Only the caller that holds the step can complete it, named by `client_call_id`;
          *     another one gets `409` with code `call_not_held`. A repeated request changes
          *     nothing and returns the step. A late result also settles a step that is
@@ -749,12 +756,14 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Abandon a call before it goes upstream (not implemented yet)
+         * Abandon a call before it goes upstream
          * @description The caller did not send the call upstream, for example because the agent closed
          *     its stream after the caller claimed an approval. Only the claimant can abandon:
          *     the caller whose `client_call_id` got `execute` for the step from beginCall or
-         *     claimCall. The step must be `running`. It becomes `abandoned`, which a retry
-         *     treats as not run, and a `consumed` gate becomes `approved` again.
+         *     claimCall. The step must be `running`, or `in_doubt` because the caller lost its
+         *     attachment. It becomes `abandoned`, which a retry treats as not run, and a
+         *     `consumed` gate becomes `approved` again. A repeated request changes nothing and
+         *     returns the step.
          *
          */
         post: operations["abandonCall"];
@@ -1011,8 +1020,10 @@ export interface paths {
         };
         /**
          * Get an executor
-         * @description `continua engine undo` reads the original executor's `upstream_argv` (or
-         *     `upstream_url`) and `cwd` here, to start the upstream for a compensation.
+         * @description `continua engine undo` reads the original executor's upstream and `cwd` here, to
+         *     start the upstream for a compensation. When `upstream_sha256` is not the hash of
+         *     `upstream_argv` (or `upstream_url`), an argument was replaced: the user gives the
+         *     exact command then, and the hash shows that it is the same.
          *
          */
         get: operations["getExecutor"];
@@ -1067,8 +1078,8 @@ export interface paths {
          * Wait for a compensation to run (not implemented yet)
          * @description Long poll. It returns `200` with the next compensation for one of the
          *     executor's servers, or `204` when `wait_ms` passes first. A compensation goes
-         *     only to an executor whose `upstream_argv` (or `upstream_url`) and `cwd` equal
-         *     those of the original step's executor.
+         *     only to an executor whose `upstream_sha256` and `cwd` equal those of the original
+         *     step's executor.
          *
          */
         post: operations["pollExecutor"];
@@ -2761,6 +2772,12 @@ export interface components {
             is_error: boolean;
             /** @description A transport or protocol error, when there is no result */
             error?: string;
+            /**
+             * @description With `error`: the call went upstream and may have run, but its answer is lost.
+             *
+             * @default false
+             */
+            outcome_unknown: boolean;
         };
         CallAbandonRequest: {
             client_call_id: string;
@@ -2877,10 +2894,19 @@ export interface components {
             kind: components["schemas"]["ExecutorKind"];
             /** @description The MCP server name. A shim sends it. */
             server?: string;
-            /** @description The command of a stdio upstream */
+            /** @description The command of a stdio upstream, for people to read. An argument can hold a
+             *     secret, so a shim replaces what looks like one with a placeholder.
+             *      */
             upstream_argv?: string[];
-            /** @description The URL of an HTTP upstream (`continua mcp wrap --url`) */
+            /** @description The URL of an HTTP upstream (`continua mcp wrap --url`), with the same
+             *     replacement
+             *      */
             upstream_url?: string;
+            /** @description The SHA-256, in lowercase hex, of the exact upstream: of the arguments of its
+             *     command with a NUL byte between them, or of its URL. Two executors with the same
+             *     hash and `cwd` run the same upstream.
+             *      */
+            upstream_sha256?: string;
             cwd: string;
             /** @description The executor's ancestor processes, parent first */
             pid_chain: components["schemas"]["ProcessIdentity"][];
@@ -2898,6 +2924,7 @@ export interface components {
             server?: string;
             upstream_argv?: string[];
             upstream_url?: string;
+            upstream_sha256?: string;
             cwd: string;
             pid_chain: components["schemas"]["ProcessIdentity"][];
             client_info?: components["schemas"]["ClientInfo"];
@@ -3037,9 +3064,8 @@ export interface components {
             compensation_seq?: number;
             /** @description The executor of the original step */
             executor_id?: string;
-            /** @description True when a live executor has the same `upstream_argv` (or `upstream_url`)
-             *     and `cwd` as the original step's executor. When false, `cli_command` runs
-             *     the compensation.
+            /** @description True when a live executor has the same `upstream_sha256` and `cwd` as the
+             *     original step's executor. When false, `cli_command` runs the compensation.
              *      */
             executor_live?: boolean;
             /** @description For a `manual` item, what the user must do */
@@ -4621,7 +4647,8 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
         };
     };
     putRunToolCatalog: {
@@ -4653,7 +4680,9 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     beginCall: {
@@ -4798,7 +4827,8 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     resolveCall: {

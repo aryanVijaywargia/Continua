@@ -129,7 +129,8 @@ func (b *beginning) take(ctx context.Context, st *journal.Step) (Answer, error) 
 	return b.answerFor(ctx, &updated)
 }
 
-// heldUp denies a write while an identical call of a dead pass is in doubt.
+// heldUp denies a write while an identical call is in doubt: one of a dead pass, or one
+// whose answer a live pass lost.
 func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error) {
 	if b.call.effect() != journal.StepEffectWrite {
 		return Answer{}, false, nil
@@ -146,8 +147,11 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 		if st.ExecutorID != nil {
 			switch b.liveness(*st.ExecutorID) {
 			case supervisor.LivenessLive:
-				// It attached again and reports the result itself.
-				continue
+				if st.Error == nil {
+					// It attached again and reports the result itself.
+					continue
+				}
+				// It reported that it lost the answer (Completion.OutcomeUnknown).
 			case supervisor.LivenessUnknown:
 				return Answer{}, false, undecidedError{executorID: *st.ExecutorID}
 			case supervisor.LivenessGone:

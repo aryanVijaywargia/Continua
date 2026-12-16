@@ -20,6 +20,9 @@ type Completion struct {
 	// IsError is the error flag of the result.
 	IsError bool
 	Error   *string
+	// OutcomeUnknown is true for an Error that does not say whether the call ran: the
+	// upstream died before it answered, or the connection broke.
+	OutcomeUnknown bool
 }
 
 // Complete records the end of a step of the project's run and closes its span. A
@@ -29,6 +32,9 @@ type Completion struct {
 //
 // A result over journal.MaxPayloadBytes completes the step too. The journal keeps the
 // start of it, and no caller runs the call again.
+//
+// A write whose outcome is unknown becomes in_doubt. Its span stays open, as that of each
+// step in doubt, until the step is settled.
 func Complete(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, seq int64, c *Completion,
 ) (st journal.Step, err error) {
@@ -37,6 +43,9 @@ func Complete(
 	}
 	if (c.Result == nil) == (c.Error == nil) {
 		return journal.Step{}, fmt.Errorf("%w: a completion has either a result or an error", ErrInvalidCall)
+	}
+	if c.OutcomeUnknown && c.Error == nil {
+		return journal.Step{}, fmt.Errorf("%w: outcome_unknown goes with an error", ErrInvalidCall)
 	}
 	var output *journal.PreparedPayload
 	span := journal.SpanState{Status: spanCompleted, StatusMessage: c.Error}
@@ -50,22 +59,22 @@ func Complete(
 		span.Status = spanFailed
 	}
 	err = engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
-		run, err := projectRun(ctx, tx, projectID, runID)
+		run, held, err := heldStep(ctx, tx, projectID, runID, seq, c.ClientCallID)
 		if err != nil {
 			return err
 		}
-		if st, err = tx.Step(ctx, runID, seq); err != nil {
-			return err
-		}
-		if st.ClientCallID == nil || *st.ClientCallID != c.ClientCallID {
-			return fmt.Errorf("step %d of run %s: %w", seq, runID, ErrNotHeld)
-		}
+		st = held
 		switch st.Status {
 		case journal.StepStatusRunning, journal.StepStatusInDoubt:
 		case journal.StepStatusCompleted, journal.StepStatusFailed, journal.StepStatusReplayed:
 			return nil
 		default:
 			return fmt.Errorf("step %d of run %s is %s: %w", seq, runID, st.Status, ErrNotHeld)
+		}
+		if c.OutcomeUnknown && st.Effect == journal.StepEffectWrite {
+			st.Status, st.Error = journal.StepStatusInDoubt, c.Error
+			st, err = tx.UpdateStep(ctx, &st)
+			return err
 		}
 		now := tx.Now()
 		st.Status, st.Error, st.IsError, st.EndedAt = journal.StepStatusFailed, c.Error, c.IsError, &now
@@ -83,4 +92,60 @@ func Complete(
 		return tx.UpdateStepSpan(ctx, run.TraceID, st.SpanID, &span)
 	})
 	return st, err
+}
+
+// Abandon records that the call that holds a step of the project's run did not go
+// upstream, and closes its span. A call that makes it again gets a new step. A repeated
+// request changes nothing. The executor needs no attachment, and the run can have ended.
+//
+// The approval of an abandoned call goes back to its gate: that part comes with the
+// gates (#588), since no step has one yet.
+func Abandon(
+	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, seq int64, clientCallID string,
+) (st journal.Step, err error) {
+	if clientCallID == "" {
+		return journal.Step{}, fmt.Errorf("%w: client_call_id is required", ErrInvalidCall)
+	}
+	err = engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
+		run, held, err := heldStep(ctx, tx, projectID, runID, seq, clientCallID)
+		if err != nil {
+			return err
+		}
+		st = held
+		switch st.Status {
+		case journal.StepStatusRunning, journal.StepStatusInDoubt:
+		case journal.StepStatusAbandoned:
+			return nil
+		default:
+			return fmt.Errorf("step %d of run %s is %s: %w", seq, runID, st.Status, ErrNotHeld)
+		}
+		now := tx.Now()
+		st.Status, st.Error, st.EndedAt = journal.StepStatusAbandoned, nil, &now
+		if st, err = tx.UpdateStep(ctx, &st); err != nil {
+			return err
+		}
+		message := "The call did not go upstream."
+		return tx.UpdateStepSpan(ctx, run.TraceID, st.SpanID, &journal.SpanState{
+			Status: spanFailed, StatusMessage: &message, StartTime: *st.StartedAt, EndTime: &now,
+		})
+	})
+	return st, err
+}
+
+// heldStep returns the step of the project's run that the call with this id holds.
+func heldStep(
+	ctx context.Context, tx *journal.Tx, projectID, runID uuid.UUID, seq int64, clientCallID string,
+) (journal.Run, journal.Step, error) {
+	run, err := projectRun(ctx, tx, projectID, runID)
+	if err != nil {
+		return journal.Run{}, journal.Step{}, err
+	}
+	st, err := tx.Step(ctx, runID, seq)
+	if err != nil {
+		return journal.Run{}, journal.Step{}, err
+	}
+	if st.ClientCallID == nil || *st.ClientCallID != clientCallID {
+		return journal.Run{}, journal.Step{}, fmt.Errorf("step %d of run %s: %w", seq, runID, ErrNotHeld)
+	}
+	return run, st, nil
 }

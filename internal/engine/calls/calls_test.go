@@ -485,6 +485,120 @@ func TestAWriteInDoubtNeverRunsAgain(t *testing.T) {
 	assert.JSONEq(t, `{"merged":true}`, string(answer.Value))
 }
 
+// A live pass that lost the answer of a write holds each identical call up, its own too,
+// until the result is known. A read whose answer is lost failed: it changed nothing.
+func TestAnUnknownOutcome(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, shortGrace)
+	shim := f.attach(t, "shim-1")
+	write, read := shim.mergeCall(`{"pr":1}`), shim.readCall(`{}`)
+	broke := "the stream broke"
+	lose := func(c *calls.Call) (began calls.Answer, st journal.Step) {
+		began = f.begin(t, c)
+		for range 2 { // the caller sends a completion again when it lost the answer
+			var err error
+			st, err = calls.Complete(ctx, f.engine, f.project, f.run.ID, began.Step.Seq,
+				&calls.Completion{ClientCallID: c.ClientCallID, Error: &broke, OutcomeUnknown: true})
+			require.NoError(t, err)
+		}
+		return began, st
+	}
+
+	began, step := lose(write)
+	assert.Equal(t, journal.StepStatusInDoubt, step.Status)
+	assert.Equal(t, broke, *step.Error)
+	assert.Nil(t, step.EndedAt)
+	assert.Equal(t, "running", f.spans(t)[0].Status)
+	_, step = lose(read)
+	assert.Equal(t, journal.StepStatusFailed, step.Status)
+
+	for _, pass := range []*agent{shim, f.attach(t, "shim-2")} {
+		answer := f.begin(t, pass.mergeCall(`{"pr":1}`))
+		assert.Equal(t, calls.ActionDeny, answer.Action, pass.id)
+		assert.Contains(t, answer.Reason, "may have run")
+		assert.Equal(t, calls.ActionExecute, f.begin(t, pass.mergeCall(`{"pr":2}`)).Action, "another call runs")
+	}
+	step = f.complete(t, &began, write.ClientCallID, `{"merged":true}`)
+	assert.Equal(t, journal.StepStatusCompleted, step.Status)
+	assert.Nil(t, step.Error)
+	assert.Equal(t, "completed", f.spans(t)[0].Status)
+	assert.Equal(t, calls.ActionExecute, f.begin(t, shim.mergeCall(`{"pr":1}`)).Action)
+}
+
+// A call that its caller did not send upstream did not run, also when the caller lost its
+// attachment in the meantime: the next pass runs it.
+func TestAbandon(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, shortGrace)
+	shim := f.attach(t, "shim-1")
+	abandon := func(answer *calls.Answer, clientCallID string) (journal.Step, error) {
+		return calls.Abandon(ctx, f.engine, f.project, f.run.ID, answer.Step.Seq, clientCallID)
+	}
+
+	done := shim.mergeCall(`{"pr":1}`)
+	completed := f.begin(t, done)
+	f.complete(t, &completed, done.ClientCallID, `1`)
+	_, err := abandon(&completed, done.ClientCallID)
+	require.ErrorIs(t, err, calls.ErrNotHeld, "it ran")
+
+	c := shim.mergeCall(`{"pr":2}`)
+	began := f.begin(t, c)
+	_, err = abandon(&began, "")
+	require.ErrorIs(t, err, calls.ErrInvalidCall)
+	_, err = abandon(&began, "other")
+	require.ErrorIs(t, err, calls.ErrNotHeld)
+	shim.die()
+	require.Equal(t, journal.StepStatusInDoubt, f.detail(t).Steps[1].Status)
+	step, err := abandon(&began, c.ClientCallID)
+	require.NoError(t, err)
+	assert.Equal(t, journal.StepStatusAbandoned, step.Status)
+	assert.NotNil(t, step.EndedAt)
+	assert.Equal(t, "failed", f.spans(t)[1].Status)
+	again, err := abandon(&began, c.ClientCallID)
+	require.NoError(t, err)
+	assert.Equal(t, step, again)
+	_, err = calls.Complete(ctx, f.engine, f.project, f.run.ID, began.Step.Seq,
+		&calls.Completion{ClientCallID: c.ClientCallID, Result: json.RawMessage(`1`)})
+	require.ErrorIs(t, err, calls.ErrNotHeld)
+
+	answer := f.begin(t, f.attach(t, "shim-2").mergeCall(`{"pr":2}`))
+	assert.Equal(t, calls.ActionExecute, answer.Action)
+	assert.NotEqual(t, began.Step.Seq, answer.Step.Seq)
+}
+
+// The snapshots of a run have one entry for each server, and the last one of a server
+// stays. They are no part of another project's run.
+func TestToolCatalogs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, shortGrace)
+	get := func(server string) (string, error) {
+		catalog, err := calls.ToolCatalog(ctx, f.engine, f.project, f.run.ID, server)
+		return string(catalog), err
+	}
+	_, err := get("github")
+	require.ErrorIs(t, err, journal.ErrNotFound)
+
+	large := `{"tools":[{"name":"merge","description":"` + strings.Repeat("<m>", journal.InlineLimit) + `"}]}`
+	for _, put := range [][2]string{{"github", `{"tools":[]}`}, {"slack", `{"tools":[1]}`}, {"github", large}} {
+		require.NoError(t, calls.PutToolCatalog(ctx, f.engine, f.project, f.run.ID, put[0], json.RawMessage(put[1])))
+	}
+	for server, want := range map[string]string{"github": large, "slack": `{"tools":[1]}`} {
+		catalog, err := get(server)
+		require.NoError(t, err)
+		assert.Equal(t, want, catalog)
+	}
+
+	tooLarge := json.RawMessage(`"` + strings.Repeat("x", journal.MaxPayloadBytes) + `"`)
+	require.ErrorIs(t, calls.PutToolCatalog(ctx, f.engine, f.project, f.run.ID, "github", tooLarge), journal.ErrPayloadTooLarge)
+	require.ErrorIs(t, calls.PutToolCatalog(ctx, f.engine, uuid.New(), f.run.ID, "github", json.RawMessage(`1`)),
+		journal.ErrNotFound, "another project")
+	_, err = calls.ToolCatalog(ctx, f.engine, uuid.New(), f.run.ID, "github")
+	require.ErrorIs(t, err, journal.ErrNotFound, "another project")
+}
+
 // The error of a call without a result is its outcome: a new pass gets the same one.
 func TestANewPassGetsTheRecordedError(t *testing.T) {
 	t.Parallel()
@@ -733,6 +847,7 @@ func TestComplete(t *testing.T) {
 		{ClientCallID: c.ClientCallID},
 		{ClientCallID: c.ClientCallID, Result: json.RawMessage(`1`), Error: &lost},
 		{Result: json.RawMessage(`1`)},
+		{ClientCallID: c.ClientCallID, Result: json.RawMessage(`1`), OutcomeUnknown: true},
 	} {
 		_, err := complete(&invalid)
 		require.ErrorIs(t, err, calls.ErrInvalidCall)

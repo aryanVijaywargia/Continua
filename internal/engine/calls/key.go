@@ -13,6 +13,15 @@ import (
 	"unicode/utf16"
 )
 
+// Key returns the call key of c. A caller counts the occurrences of its calls by it.
+func (c *Call) Key() (string, error) {
+	argsHash, err := hashArgs(c.Args)
+	if err != nil {
+		return "", err
+	}
+	return c.callKey(argsHash), nil
+}
+
 // callKey names what c calls: "{server}/{tool}:{args_hash[0:16]}", or the name of an SDK
 // step. Calls of a run with the same call key are the same call, made again.
 func (c *Call) callKey(argsHash string) string {
