@@ -17,12 +17,13 @@
 // too.
 //
 // Liveness. An executor (an MCP shim, a CLI undo run, an SDK process) holds an attachment
-// for its whole life. Its id belongs to one process: a new process that took the id of a
-// dead one would keep the steps of the dead one running. When its last attachment drops, its running write steps become
+// for its whole life. When its last attachment drops, its running write steps become
 // in_doubt. For the start grace after Start nothing becomes in_doubt, because the
 // executors of the last owner need time to attach again; when it ends, the running write
 // steps of every executor without an attachment become in_doubt. Steps without an
-// executor ran in the last owner itself, which is gone, so Start marks them at once.
+// executor ran in the last owner itself, which is gone, so Start marks them at once. An
+// executor id belongs to one process: a new process that took the id of a dead one would
+// keep the steps of the dead one running.
 //
 // A step must become running, by a begin or by a claim, only for an executor that is live
 // in the same transaction: after the grace, only the end of an attachment marks steps. If
