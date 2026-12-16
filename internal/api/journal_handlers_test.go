@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/store"
@@ -267,7 +268,7 @@ func TestExecutorsOnAServerThatDoesNotOwnTheEngine(t *testing.T) {
 
 // The first read after an upgrade works: the server migrates the engine tables of the
 // older continua first. A server cannot do that while another one owns the engine, and
-// says so. Version 0 stands for an older continua: only version 1 exists.
+// says so. Version 0 stands for an older continua.
 func TestGetExecutorOnOlderTables(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -344,6 +345,12 @@ func TestEngineV2ErrorCodes(t *testing.T) {
 		{journal.ErrNotFound, http.StatusNotFound, "not_found"},
 		{journal.ErrGateConflict, http.StatusConflict, "gate_conflict"},
 		{journal.ErrTraceHasRun, http.StatusConflict, "trace_has_run"},
+		{calls.ErrInvalidCall, http.StatusBadRequest, "invalid_request"},
+		{calls.ErrRunEnded, http.StatusConflict, "run_ended"},
+		{calls.ErrNotAttached, http.StatusConflict, "executor_not_attached"},
+		{calls.ErrCallIDReused, http.StatusConflict, "client_call_id_reused"},
+		{calls.ErrNotHeld, http.StatusConflict, "call_not_held"},
+		{journal.ErrPayloadTooLarge, http.StatusRequestEntityTooLarge, "payload_too_large"},
 		{supervisor.ErrStopping, http.StatusServiceUnavailable, "server_stopping"},
 		{&store.ConflictError{Code: "SQLITE_BUSY", Err: errors.New("busy")}, http.StatusServiceUnavailable, "engine_busy"},
 		{errors.New("disk I/O error"), http.StatusInternalServerError, "internal_error"},
