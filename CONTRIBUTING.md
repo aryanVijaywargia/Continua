@@ -25,9 +25,20 @@ arm64: 6 archives and a checksum file. Each binary embeds the web UI.
 - `scripts/release-smoke.sh dist <os>_<arch>` starts one binary and checks `GET /api/health`
   and the UI. `scripts/docker-smoke.sh dist` builds the Docker image and checks that it
   keeps its data in a named volume. It needs a running Docker daemon.
-- `.github/workflows/release.yml` runs the snapshot build and both checks on each pull
+- `scripts/install-smoke.sh dist script` runs `install.sh` against the archives on a local
+  server. Its `brew` mode installs the Homebrew cask and changes the machine's Homebrew, so
+  run it only in CI.
+- `.github/workflows/release.yml` runs the snapshot build and these checks on each pull
   request. A pushed `v*` tag also publishes the archives as a GitHub release, after the
-  checks pass.
+  checks pass, and opens a pull request that updates the Homebrew cask `Casks/continua.rb`.
+  Merge that pull request to release the cask.
+
+**Before the first `v*` tag**, turn on Settings > Actions > General > "Allow GitHub Actions
+to create and approve pull requests". The rulesets on main take changes only through a pull
+request, and without this setting GitHub Actions cannot open one: the tag still publishes the
+GitHub release and pushes the cask branch, but then the Publish job fails. The alternative is
+a ruleset bypass for GitHub Actions plus `pull_request.enabled: false` in `.goreleaser.yaml`,
+so that the release commits the cask to main.
 
 ## PR checklist
 
