@@ -35,7 +35,7 @@ export function useRetrySafetyAnalysis(
   return cacheRef.current.result;
 }
 
-function computeRetrySafetyAnalysis(
+export function computeRetrySafetyAnalysis(
   spans: Span[],
   events: TimelineEvent[]
 ): RetrySafetyAnalysis {

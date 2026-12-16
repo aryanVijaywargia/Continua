@@ -1,0 +1,116 @@
+package digest
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPayloadText(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, raw, want string
+	}{
+		{name: "string", raw: `"line one\nline \"two\""`, want: "line one\nline \"two\""},
+		{name: "object keeps its key order and escapes", raw: `{"role":"user","n":1.50,"text":"a<b"}`, want: "{\n  \"role\": \"user\",\n  \"n\": 1.50,\n  \"text\": \"a<b\"\n}"},
+		{name: "null", raw: `null`, want: "null"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := PayloadText(json.RawMessage(tt.raw))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestResolvePath(t *testing.T) {
+	t.Parallel()
+	doc := json.RawMessage(`{"output":{"choices":[{"message":{"content":"hi"}},{"message":null}]}}`)
+	tests := []struct {
+		path, want string
+	}{
+		{path: "output.choices.0.message.content", want: `"hi"`},
+		{path: "output.choices.1", want: `{"message":null}`},
+		{path: "output.choices.2", want: ""},
+		{path: "output.choices.first", want: ""},
+		{path: "output.missing", want: ""},
+		{path: "output.choices.1.message.content", want: ""},
+		{path: "output.choices.0.message.content.0", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			t.Parallel()
+			got, err := ResolvePath(doc, tt.path)
+			if tt.want == "" {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.want, string(got))
+		})
+	}
+}
+
+func TestWindowOf(t *testing.T) {
+	t.Parallel()
+	next := func(n int) *int { return &n }
+	tests := []struct {
+		name             string
+		offset, maxChars int
+		want             Window
+	}{
+		{name: "start", offset: 0, maxChars: 4, want: Window{Text: "héll", Offset: 0, TotalChars: 7, NextOffset: next(4)}},
+		{name: "end", offset: 4, maxChars: 4, want: Window{Text: "o😀!", Offset: 4, TotalChars: 7}},
+		{name: "past the end", offset: 9, maxChars: 4, want: Window{Text: "", Offset: 9, TotalChars: 7}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, WindowOf("héllo😀!", tt.offset, tt.maxChars))
+		})
+	}
+}
+
+func TestGrep(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("a", 500) + "ERROR one" + strings.Repeat("b", 500) + "ERROR two" + strings.Repeat("c", 500)
+	tests := []struct {
+		name, text, pattern, want string
+	}{
+		{name: "matching lines", text: "ok\n  error: x\nok\nerror: y", pattern: "error", want: "  error: x\nerror: y"},
+		{name: "no match", text: "ok", pattern: "error", want: ""},
+		{
+			name: "long line", text: long, pattern: "ERROR one",
+			want: "…" + strings.Repeat("a", grepContext) + "ERROR one" + strings.Repeat("b", grepContext) + "…",
+		},
+		{
+			name: "near matches on a long line share a segment", text: "x" + strings.Repeat("y", 300) + "EE" + strings.Repeat("z", 300), pattern: "E",
+			want: "…" + strings.Repeat("y", grepContext) + "EE" + strings.Repeat("z", grepContext) + "…",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, Grep(tt.text, regexp.MustCompile(tt.pattern)))
+		})
+	}
+}
+
+func TestFindMatches(t *testing.T) {
+	t.Parallel()
+	text := "{\n  \"é\": \"" + strings.Repeat("x", 100) + " timeout after 30s\",\n  \"next\": \"timeout\"\n}"
+
+	matches := FindMatches(regexp.MustCompile("timeout"), text, 1)
+
+	require.Len(t, matches, 1)
+	assert.Equal(t, strings.Index(text, "timeout")-1, matches[0].Offset, "the offset counts é as one character")
+	assert.Equal(t, "…"+strings.Repeat("x", 80-1)+" timeout after 30s\", \"next\": \"timeout\" }", matches[0].Snippet)
+	assert.Len(t, FindMatches(regexp.MustCompile("timeout"), text, 5), 2)
+	assert.Empty(t, FindMatches(regexp.MustCompile("nothing"), text, 5))
+}
