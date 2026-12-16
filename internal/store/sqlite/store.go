@@ -267,8 +267,19 @@ func (s *Store) WithTx(ctx context.Context, fn func(store.Tx) error) error {
 // transaction itself: the engine journal (internal/engine/journal, #457) writes its own
 // tables there, and the platform's rows through store.Tx, so a step and its span commit
 // together, and the engine adds no second writer to the file.
+//
+// ctx bounds the wait for the transaction only. Once it has begun, the end of ctx does not
+// roll it back: it holds the writes of other callers too (the journal's group commit).
 func (s *Store) WithEngineTx(ctx context.Context, fn func(*sql.Tx, store.Tx) error) error {
-	return s.writeTx(ctx, func(tx *Tx) error { return fn(tx.sql, tx) })
+	return s.withWriteConn(ctx, func(conn *sql.Conn) error {
+		return inWriteTx(context.WithoutCancel(ctx), conn, s.writeQ, func(tx *Tx) error { return fn(tx.sql, tx) })
+	})
+}
+
+// WriteDB lets the engine journal prepare its queries on the write connection. Only
+// WithEngineTx may run them: a write outside it skips the write gate.
+func (s *Store) WriteDB() *sql.DB {
+	return s.write
 }
 
 // ReadDB lets the engine journal run its own queries without the write connection. Its
@@ -279,24 +290,28 @@ func (s *Store) ReadDB() *sql.DB {
 
 // writeTx runs fn in one write transaction and commits when fn returns nil.
 func (s *Store) writeTx(ctx context.Context, fn func(*Tx) error) error {
-	return s.withWriteConn(ctx, func(conn *sql.Conn) error {
-		sqlTx, err := conn.BeginTx(ctx, nil)
-		if err != nil {
-			return conflictOrErr(fmt.Errorf("begin transaction: %w", err))
-		}
-		defer func() { _ = sqlTx.Rollback() }()
+	return s.withWriteConn(ctx, func(conn *sql.Conn) error { return inWriteTx(ctx, conn, s.writeQ, fn) })
+}
 
-		// The write lock is held from here to the commit, so a transaction that commits
-		// later reads a later clock, as Postgres's NOW() does for a later transaction.
-		tx := &Tx{q: s.writeQ.WithTx(sqlTx), sql: sqlTx, now: time.Now().UnixMicro()}
-		if err := fn(tx); err != nil {
-			return conflictOrErr(err)
-		}
-		if err := sqlTx.Commit(); err != nil {
-			return conflictOrErr(fmt.Errorf("commit transaction: %w", err))
-		}
-		return nil
-	})
+// inWriteTx runs fn in one transaction on the write connection. q holds the prepared
+// platform queries.
+func inWriteTx(ctx context.Context, conn *sql.Conn, q *platformsqlite.Queries, fn func(*Tx) error) error {
+	sqlTx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return conflictOrErr(fmt.Errorf("begin transaction: %w", err))
+	}
+	defer func() { _ = sqlTx.Rollback() }()
+
+	// The write lock is held from here to the commit, so a transaction that commits
+	// later reads a later clock, as Postgres's NOW() does for a later transaction.
+	tx := &Tx{q: q.WithTx(sqlTx), sql: sqlTx, now: time.Now().UnixMicro()}
+	if err := fn(tx); err != nil {
+		return conflictOrErr(err)
+	}
+	if err := sqlTx.Commit(); err != nil {
+		return conflictOrErr(fmt.Errorf("commit transaction: %w", err))
+	}
+	return nil
 }
 
 // withWriteConn runs fn on the write connection, which one writer of this process has

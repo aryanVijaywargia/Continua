@@ -156,7 +156,7 @@ func seedRunningSteps(t *testing.T, path string, executorIDs ...string) (stepSta
 	require.NoError(t, err)
 	steps := journal.New(db)
 	var runID uuid.UUID
-	require.NoError(t, steps.WithTx(ctx, func(tx *journal.Tx) error {
+	require.NoError(t, steps.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 		run, _, err := tx.CreateRun(ctx, &journal.Run{
 			ProjectID: project.ID, Origin: journal.RunOriginGateway, Name: "agent",
 			Status: journal.RunStatusOpen, Mode: journal.RunModeLive,

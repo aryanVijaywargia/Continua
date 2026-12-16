@@ -50,7 +50,7 @@ func openStore(t *testing.T, path string) *sqlite.Store {
 func (f fixture) write(t *testing.T, fn func(context.Context, *journal.Tx)) {
 	t.Helper()
 	ctx := context.Background()
-	require.NoError(t, f.j.WithTx(ctx, func(tx *journal.Tx) error {
+	require.NoError(t, f.j.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 		fn(ctx, tx)
 		return nil
 	}))
@@ -215,7 +215,7 @@ func TestRacingFirstWritesCreateTheTablesOnce(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					<-start
-					errs[i] = journals[i%len(journals)].WithTx(ctx, func(tx *journal.Tx) error {
+					errs[i] = journals[i%len(journals)].WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 						_, _, err := tx.CreateRun(ctx, newRun(f.project), newTrace(ctx, tx, f.project))
 						return err
 					})
@@ -229,6 +229,7 @@ func TestRacingFirstWritesCreateTheTablesOnce(t *testing.T) {
 
 			assert.Equal(t, []string{
 				"engine_executors", "engine_gates", "engine_payloads", "engine_policy", "engine_runs", "engine_steps",
+				"engine_taken_calls",
 			}, engineTables(t, f.db))
 			migrations, err := fs.Glob(engineschema.Migrations, "*.sql")
 			require.NoError(t, err)
@@ -305,7 +306,7 @@ func TestFirstReadDoesNotWaitForAWriter(t *testing.T) {
 				assert.Equal(t, *tt.version, version, "a read must not migrate")
 			}
 
-			require.ErrorIs(t, restarted.WithTx(ctx, func(*journal.Tx) error { return nil }), tt.wantWriteErr)
+			require.ErrorIs(t, restarted.WithTx(ctx, func(context.Context, *journal.Tx) error { return nil }), tt.wantWriteErr)
 			if tt.wantWriteErr == nil {
 				version, _ := engineVersion(t, f.path)
 				assert.Equal(t, known, version)
@@ -321,7 +322,7 @@ func TestAStepAndItsSpanCommitTogether(t *testing.T) {
 	f := newFixture(t)
 	run := f.createRun(t, nil)
 	write := func(key string, result error) error {
-		return f.j.WithTx(ctx, func(tx *journal.Tx) error {
+		return f.j.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 			step, err := tx.InsertStep(ctx, newStep(run.ID, key))
 			require.NoError(t, err)
 			require.NoError(t, tx.Platform.UpsertSpan(ctx, &store.UpsertSpanParams{

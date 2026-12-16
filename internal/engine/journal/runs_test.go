@@ -81,7 +81,7 @@ func TestCreateRunNeedsItsOwnTrace(t *testing.T) {
 		{name: "no trace", newTrace: func() (uuid.UUID, error) { return uuid.Nil, refused }, wantErr: refused},
 	}
 	for _, tt := range tests {
-		err := f.j.WithTx(ctx, func(tx *journal.Tx) error {
+		err := f.j.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 			_, _, err := tx.CreateRun(ctx, newRun(f.project), tt.newTrace)
 			return err
 		})

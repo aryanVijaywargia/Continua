@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -142,13 +143,13 @@ func (s *Server) RegisterExecutor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var executor journal.Executor
-	if err := engine.WithTx(r.Context(), func(tx *journal.Tx) (err error) {
+	if err := engine.WithTx(r.Context(), func(ctx context.Context, tx *journal.Tx) (err error) {
 		if req.RunId != nil {
-			if _, err := tx.Run(r.Context(), *req.RunId); err != nil {
+			if _, err := tx.Run(ctx, *req.RunId); err != nil {
 				return err
 			}
 		}
-		executor, err = tx.RegisterExecutor(r.Context(), executorFromAPI(&req))
+		executor, err = tx.RegisterExecutor(ctx, executorFromAPI(&req))
 		return err
 	}); err != nil {
 		writeEngineV2Error(w, r, err)

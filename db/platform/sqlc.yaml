@@ -62,8 +62,8 @@ sql:
               pointer: true
   # The engine v2 journal (#457): its tables are in the platform SQLite file, and
   # internal/engine/journal applies db/schema/engine/ on the first engine write. The
-  # types follow platformsqlite above. The queries run in a write transaction of the
-  # platform store or on its read pool, so none is prepared.
+  # types follow platformsqlite above, and Prepare prepares the queries on the store's
+  # write connection too: a call journals its step in a dozen statements (#455).
   - engine: "sqlite"
     queries: "queries/engine/"
     schema:
@@ -73,12 +73,30 @@ sql:
       go:
         package: "enginesqlite"
         out: "../gen/go/enginesqlite"
+        emit_prepared_queries: true
         emit_empty_slices: true
         emit_pointers_for_null_types: true
         omit_unused_structs: true
         overrides:
           - column: "engine_runs.id"
             go_type: "github.com/google/uuid.UUID"
+          - column: "engine_taken_calls.run_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "spans.id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "spans.project_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "spans.trace_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "traces.id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "traces.project_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "traces.engine_run_id"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+              pointer: true
           - column: "engine_runs.project_id"
             go_type: "github.com/google/uuid.UUID"
           - column: "engine_runs.trace_id"

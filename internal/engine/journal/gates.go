@@ -280,6 +280,14 @@ func (r reader) countGates(ctx context.Context, f GateFilter) (int, error) {
 	return int(n), nil
 }
 
+// CancelGates cancels the run's pending gates.
+func (t *Tx) CancelGates(ctx context.Context, runID uuid.UUID) error {
+	if err := t.q.CancelRunGates(ctx, runID); err != nil {
+		return fmt.Errorf("cancel the gates of run %s: %w", runID, err)
+	}
+	return nil
+}
+
 // runGates returns the gates that the run holds or opened, oldest first.
 func (r reader) runGates(ctx context.Context, runID uuid.UUID) ([]Gate, error) {
 	rows, err := r.q.ListRunGates(ctx, runID)

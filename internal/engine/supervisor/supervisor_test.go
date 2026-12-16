@@ -3,8 +3,10 @@ package supervisor_test
 import (
 	"context"
 	"database/sql"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	engineschema "github.com/continua-ai/continua/db/schema/engine"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/store"
@@ -84,7 +87,7 @@ func supervise(t *testing.T, db *sqlite.Store) *supervisor.Supervisor {
 // write runs fn in one journal transaction, as an owner of the engine does.
 func (f *fixture) write(t *testing.T, fn func(*journal.Tx)) {
 	t.Helper()
-	require.NoError(t, journal.New(f.db).WithTx(context.Background(), func(tx *journal.Tx) error {
+	require.NoError(t, journal.New(f.db).WithTx(context.Background(), func(_ context.Context, tx *journal.Tx) error {
 		fn(tx)
 		return nil
 	}))
@@ -343,7 +346,7 @@ func TestOneOwner(t *testing.T) {
 		synctest.Wait()
 
 		assert.ErrorIs(t, other.Start(ctx), supervisor.ErrOwnedElsewhere)
-		assert.ErrorIs(t, other.WithTx(ctx, func(*journal.Tx) error {
+		assert.ErrorIs(t, other.WithTx(ctx, func(context.Context, *journal.Tx) error {
 			t.Error("a process that does not own the engine must not write")
 			return nil
 		}), supervisor.ErrOwnedElsewhere)
@@ -390,11 +393,19 @@ func TestAttachAndStartErrors(t *testing.T) {
 }
 
 // setEngineVersion records version as the version of the file's engine tables. Version 0
-// stands for an older continua: only version 1 exists.
-func setEngineVersion(t *testing.T, f *fixture, version string) {
+// stands for an older continua.
+func setEngineVersion(t *testing.T, f *fixture, version int) {
 	t.Helper()
-	f.exec(t, `INSERT INTO schema_versions (component, version) VALUES ('engine', `+version+`)
+	f.exec(t, `INSERT INTO schema_versions (component, version) VALUES ('engine', `+strconv.Itoa(version)+`)
 		ON CONFLICT (component) DO UPDATE SET version = excluded.version`)
+}
+
+// knownVersion returns the version of the engine tables of this continua.
+func knownVersion(t *testing.T) int {
+	t.Helper()
+	migrations, err := fs.Glob(engineschema.Migrations, "*.sql")
+	require.NoError(t, err)
+	return len(migrations)
 }
 
 func engineVersion(t *testing.T, path string) (version int, recorded bool) {
@@ -412,7 +423,7 @@ func TestReadMigratesOlderTables(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "continua.db")
 	f := &fixture{db: openStore(t, path), path: path}
-	setEngineVersion(t, f, "0")
+	setEngineVersion(t, f, 0)
 
 	s := supervise(t, f.db)
 	reads, err := s.Journal(ctx)
@@ -420,7 +431,7 @@ func TestReadMigratesOlderTables(t *testing.T) {
 	_, err = reads.Executor(ctx, "shim-a")
 	require.ErrorIs(t, err, journal.ErrNotFound)
 	version, _ := engineVersion(t, path)
-	assert.Equal(t, 1, version)
+	assert.Equal(t, knownVersion(t), version)
 	require.NoError(t, supervise(t, openStore(t, path)).Start(ctx))
 }
 
@@ -431,7 +442,7 @@ func TestReadInAnotherProcessDoesNotMigrate(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	require.NoError(t, supervise(t, f.db).Start(ctx))
-	setEngineVersion(t, f, "0")
+	setEngineVersion(t, f, 0)
 
 	_, err := supervise(t, openStore(t, f.path)).Journal(ctx)
 	require.ErrorIs(t, err, journal.ErrSchemaOutdated)
@@ -439,7 +450,7 @@ func TestReadInAnotherProcessDoesNotMigrate(t *testing.T) {
 	version, _ := engineVersion(t, f.path)
 	assert.Zero(t, version)
 
-	setEngineVersion(t, f, "99")
+	setEngineVersion(t, f, 99)
 	_, err = supervise(t, openStore(t, f.path)).Journal(ctx)
 	require.ErrorIs(t, err, journal.ErrSchemaTooNew)
 }
@@ -456,12 +467,12 @@ func TestTakeoverRefusesNewerTables(t *testing.T) {
 	require.NoError(t, err)
 	_, err = reads.Executor(ctx, "shim-a")
 	require.NoError(t, err)
-	setEngineVersion(t, f, "99")
+	setEngineVersion(t, f, 99)
 
 	require.ErrorIs(t, older.Start(ctx), journal.ErrSchemaTooNew)
 	_, err = older.Journal(ctx)
 	require.ErrorIs(t, err, journal.ErrSchemaTooNew)
-	setEngineVersion(t, f, "1")
+	setEngineVersion(t, f, knownVersion(t))
 	require.NoError(t, supervise(t, openStore(t, f.path)).Start(ctx))
 }
 
@@ -473,7 +484,7 @@ func TestMigrationsTakeTurns(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "continua.db")
 	f := &fixture{db: openStore(t, path), path: path}
-	setEngineVersion(t, f, "0")
+	setEngineVersion(t, f, 0)
 
 	read := func(s *supervisor.Supervisor) error {
 		_, err := s.Journal(ctx)
@@ -503,7 +514,7 @@ func TestMigrationsTakeTurns(t *testing.T) {
 		assert.NoError(t, <-results)
 	}
 	version, _ := engineVersion(t, path)
-	assert.Equal(t, 1, version)
+	assert.Equal(t, knownVersion(t), version)
 }
 
 // A request that waits while another one starts the engine ends with its own context.

@@ -118,7 +118,7 @@ func TestUpdateGateNeedsTheExpectedStatus(t *testing.T) {
 		{name: "second claim", gate: otherClaim, from: journal.GateStatusApproved, want: consumed, wantErr: journal.ErrGateConflict},
 	}
 	for _, tt := range tests {
-		err := f.j.WithTx(ctx, func(tx *journal.Tx) error {
+		err := f.j.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 			_, err := tx.UpdateGate(ctx, &tt.gate, tt.from)
 			return err
 		})

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -273,6 +275,76 @@ func (r reader) StepByKey(ctx context.Context, runID uuid.UUID, stepKey string) 
 	return stepFromRow(&row)
 }
 
+// NextStepKey returns the run's next free step key for a call key: calls with the same
+// key get the numbers 1, 2, 3 in the order in which their steps begin.
+func (r reader) NextStepKey(ctx context.Context, runID uuid.UUID, callKey string) (string, error) {
+	from, to := stepKeys(callKey)
+	n, err := r.q.CountStepsInKeyRange(ctx, enginesqlite.CountStepsInKeyRangeParams{RunID: runID, FromKey: from, ToKey: to})
+	if err != nil {
+		return "", fmt.Errorf("count the steps %q of run %s: %w", callKey, runID, err)
+	}
+	return from + strconv.FormatInt(n+1, 10), nil
+}
+
+// StepsByOccurrence returns the run's steps with this call key and occurrence, in seq
+// order: the same call in the passes of the run.
+func (r reader) StepsByOccurrence(ctx context.Context, runID uuid.UUID, callKey string, occurrence int64) ([]Step, error) {
+	from, to := stepKeys(callKey)
+	rows, err := r.q.ListStepsByOccurrence(ctx, enginesqlite.ListStepsByOccurrenceParams{
+		RunID: runID, Occurrence: &occurrence, FromKey: from, ToKey: to,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list call %d of %q in run %s: %w", occurrence, callKey, runID, err)
+	}
+	return stepsWithCallKey(rows, callKey)
+}
+
+// StepsInDoubt returns the run's in_doubt steps with this call key, in seq order.
+func (r reader) StepsInDoubt(ctx context.Context, runID uuid.UUID, callKey string) ([]Step, error) {
+	from, to := stepKeys(callKey)
+	rows, err := r.q.ListStepsInDoubt(ctx, enginesqlite.ListStepsInDoubtParams{RunID: runID, FromKey: from, ToKey: to})
+	if err != nil {
+		return nil, fmt.Errorf("list the steps %q of run %s in doubt: %w", callKey, runID, err)
+	}
+	return stepsWithCallKey(rows, callKey)
+}
+
+// stepKeys returns the range [from, to) that holds the step keys of a call key. It also
+// holds those of a longer call key, because the name of an SDK step can have a "#":
+// stepsWithCallKey drops them.
+func stepKeys(callKey string) (from, to string) {
+	return callKey + "#", callKey + "$" // "$" follows "#"
+}
+
+func stepsWithCallKey(rows []enginesqlite.EngineStep, callKey string) ([]Step, error) {
+	rows = slices.DeleteFunc(rows, func(row enginesqlite.EngineStep) bool {
+		return strings.LastIndexByte(row.StepKey, '#') != len(callKey)
+	})
+	return stepsFromRows(rows)
+}
+
+// TakeCall records that a later pass takes the step over from the call that holds it, so
+// TakenStep still finds it for that call. The caller then gives the step to the new call
+// with UpdateStep.
+func (t *Tx) TakeCall(ctx context.Context, st *Step) error {
+	if err := t.q.InsertTakenCall(ctx, enginesqlite.InsertTakenCallParams{
+		RunID: st.RunID, ClientCallID: *st.ClientCallID, Seq: st.Seq,
+	}); err != nil {
+		return fmt.Errorf("take %s from call %q: %w", stepName(st.RunID, st.Seq), *st.ClientCallID, err)
+	}
+	return nil
+}
+
+// TakenStep returns the run's step that the call with this id had until a later pass took
+// it over.
+func (r reader) TakenStep(ctx context.Context, runID uuid.UUID, clientCallID string) (Step, error) {
+	row, err := r.q.GetTakenStep(ctx, enginesqlite.GetTakenStepParams{RunID: runID, ClientCallID: clientCallID})
+	if err != nil {
+		return Step{}, rowErr(err, fmt.Sprintf("step of run %s that call %q had", runID, clientCallID))
+	}
+	return stepFromRow(&row)
+}
+
 // RunningExecutors returns the executors that have a running write step.
 func (t *Tx) RunningExecutors(ctx context.Context) ([]string, error) {
 	ids, err := t.q.ListRunningExecutors(ctx)
@@ -301,6 +373,10 @@ func (r reader) runSteps(ctx context.Context, runID uuid.UUID) ([]Step, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list the steps of run %s: %w", runID, err)
 	}
+	return stepsFromRows(rows)
+}
+
+func stepsFromRows(rows []enginesqlite.EngineStep) ([]Step, error) {
 	steps := make([]Step, 0, len(rows))
 	for i := range rows {
 		st, err := stepFromRow(&rows[i])

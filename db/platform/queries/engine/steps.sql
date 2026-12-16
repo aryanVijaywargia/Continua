@@ -76,3 +76,32 @@ WHERE status = 'running' AND effect = 'write' AND executor_id IS NOT NULL;
 UPDATE engine_steps
 SET status = 'in_doubt'
 WHERE status = 'running' AND effect = 'write' AND executor_id IS sqlc.narg(executor_id);
+
+-- name: CountStepsInKeyRange :one
+-- The steps whose step key is in [from_key, to_key).
+SELECT count(*) FROM engine_steps
+WHERE run_id = sqlc.arg(run_id) AND step_key >= sqlc.arg(from_key) AND step_key < sqlc.arg(to_key);
+
+-- name: ListStepsByOccurrence :many
+SELECT * FROM engine_steps
+WHERE run_id = sqlc.arg(run_id) AND occurrence = sqlc.arg(occurrence)
+  AND step_key >= sqlc.arg(from_key) AND step_key < sqlc.arg(to_key)
+ORDER BY seq;
+
+-- name: ListStepsInDoubt :many
+SELECT * FROM engine_steps
+WHERE run_id = sqlc.arg(run_id) AND status = 'in_doubt'
+  AND step_key >= sqlc.arg(from_key) AND step_key < sqlc.arg(to_key)
+ORDER BY seq;
+
+-- name: InsertTakenCall :exec
+INSERT INTO engine_taken_calls (run_id, client_call_id, seq)
+VALUES (sqlc.arg(run_id), sqlc.arg(client_call_id), sqlc.arg(seq));
+
+-- name: GetTakenStep :one
+-- The step that a call of an earlier pass had before a later pass took it over.
+SELECT engine_steps.* FROM engine_steps
+JOIN engine_taken_calls ON engine_taken_calls.run_id = engine_steps.run_id
+    AND engine_taken_calls.seq = engine_steps.seq
+WHERE engine_taken_calls.run_id = sqlc.arg(run_id)
+  AND engine_taken_calls.client_call_id = sqlc.arg(client_call_id);
