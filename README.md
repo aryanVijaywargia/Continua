@@ -28,7 +28,7 @@
 
 ---
 
-Continua is a self-hosted **durable execution engine for AI agents, with built-in observability**. It runs agent workflows durably: they survive restarts and crashes through event-sourced history and replay, with activities, retries, timers, signals, and child workflows; and it captures every run as traces, spans, sessions, and events you inspect in an embedded React debugger. Self-hosted on your own infrastructure: one Go binary stores its data in SQLite by default, or in Postgres when `DATABASE_URL` is set. The `continua-engine` worker runtime needs Postgres until the next release.
+Continua is a self-hosted **durable execution engine for AI agents, with built-in observability**. It runs agent workflows durably: they survive restarts and crashes through event-sourced history and replay, with activities, retries, timers, signals, and child workflows; and it captures every run as traces, spans, sessions, and events you inspect in an embedded React debugger. Self-hosted on your own infrastructure: one Go binary stores its data in SQLite by default, or in Postgres when `DATABASE_URL` is set. The `continua-engine` worker runtime needs Postgres.
 
 Two pillars. The **observability** path (REST ingest, SQLite or Postgres storage, read APIs, the failure-first debugger, and the Python SDK) is production-shaped: trace runs, inspect spans and payloads, compare session attempts, and keep enough durable state to understand why an agent failed, stalled, retried, or diverged. The **durable engine** runs Go-defined workflows end-to-end today (preview); see the [roadmap & status](./docs-site/roadmap.mdx) for exactly what's shippable versus preview.
 
@@ -57,7 +57,7 @@ Or download the archive and the checksum file from the [releases page](https://g
 
 ## Quickstart
 
-To build from source, you need Go and Node with pnpm. Continua needs no database server: it stores its data in SQLite at `~/.continua/continua.db`. Set `CONTINUA_HOME` to keep the file in another directory. The durable engine still needs Postgres until the next release: set `DATABASE_URL` to use it.
+To build from source, you need Go and Node with pnpm. Continua needs no database server: it stores its data in SQLite at `~/.continua/continua.db`. Set `CONTINUA_HOME` to keep the file in another directory. Go workflows need Postgres: set `DATABASE_URL` to run them.
 
 ```bash
 git clone https://github.com/aryanVijaywargia/Continua.git
@@ -128,7 +128,7 @@ flowchart LR
 
 A request hits the ingest API, gets validated, and lands in the database in one transaction before the API answers. Each ingest transaction also writes the trace totals. The debugger reads everything back through REST and polls `GET /api/traces/{id}/events` for live trace detail. There is no live WebSocket runtime in the current checkout.
 
-Alongside the platform server, the **`continua-engine` worker runtime** executes durable workflows: it claims runs, drives activities / timers / signals, and replays event-sourced history to recover across restarts, then projects run state back into the platform's Postgres so the debugger's engine-runs console can read it. The engine needs the server to run with `DATABASE_URL` until the next release. Workflow execution is preview: Go-defined workflows, driven through the always-on `/v1/engine/*` control plane. See the [engine concept guide](./docs-site/concepts/engine-foundation.mdx).
+Alongside the platform server, the **`continua-engine` worker runtime** executes durable workflows: it claims runs, drives activities / timers / signals, and replays event-sourced history to recover across restarts, then projects run state back into the platform's Postgres so the debugger's engine-runs console can read it. Go workflows need a server that runs with `DATABASE_URL`. Workflow execution is preview: Go-defined workflows, driven through the always-on `/v1/engine/*` control plane. See the [engine concept guide](./docs-site/concepts/engine-foundation.mdx).
 
 ![Continua ingest flow](./assets/diagrams/ingest-flow.svg)
 
@@ -179,7 +179,7 @@ The full REST contract lives in [`contracts/openapi/openapi.yaml`](./contracts/o
 
 ## Configuration & development
 
-The platform server is configured via environment variables read by [`internal/config/config.go`](./internal/config/config.go). None is required: without `DATABASE_URL` the server stores its data in SQLite at `$CONTINUA_HOME/continua.db` (default `~/.continua`). With `DATABASE_URL` it stores its data in Postgres, which the durable engine needs until the next release. See the [installation guide](./docs-site/guides/installation.mdx) for the full list, the native development path (Go / React / SDK), and operational tunables.
+The platform server is configured via environment variables read by [`internal/config/config.go`](./internal/config/config.go). None is required: without `DATABASE_URL` the server stores its data in SQLite at `$CONTINUA_HOME/continua.db` (default `~/.continua`). With `DATABASE_URL` it stores its data in Postgres, which Go workflows need. See the [installation guide](./docs-site/guides/installation.mdx) for the full list, the native development path (Go / React / SDK), and operational tunables.
 
 After changing OpenAPI, sqlc queries, or migrations that affect generated types, run `make generate`.
 
