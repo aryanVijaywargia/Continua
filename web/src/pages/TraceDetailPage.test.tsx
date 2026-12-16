@@ -377,7 +377,7 @@ describe('TraceDetailPage', () => {
     expect(within(header).getByText('Steps').nextElementSibling).toHaveTextContent('4 · 3 failed');
     expect(within(header).getByText('Models').nextElementSibling).toHaveTextContent('claude-sonnet');
 
-    expect(await screen.findByRole('heading', { name: 'refund.create' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: 'refund.create' })).toBeInTheDocument();
     const inspector = screen.getByRole('complementary', { name: 'Inspector' });
     expect(within(inspector).getByRole('tab', { name: 'Events 1' })).toHaveAttribute(
       'aria-selected',
