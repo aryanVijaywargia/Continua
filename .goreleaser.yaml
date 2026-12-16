@@ -33,6 +33,35 @@ archives:
       - goos: windows
         formats: [zip]
 
+# The Homebrew cask Casks/continua.rb (#464). This repository is the tap:
+#   brew tap aryanvijaywargia/continua https://github.com/aryanVijaywargia/Continua
+#   brew install aryanvijaywargia/continua/continua
+# A cask, not a formula: GoReleaser deprecates `brews`, and Homebrew installs casks of
+# prebuilt binaries on macOS and Linux. The main ruleset takes changes only through a pull
+# request, so a release opens one with the new cask. A pre-release tag leaves the cask as it is.
+homebrew_casks:
+  - name: continua
+    binaries: [continua]
+    homepage: https://www.continua.in
+    description: Durable execution engine for AI agents, with a built-in trace debugger
+    license: MIT
+    skip_upload: auto
+    commit_msg_template: "chore(release): update the Homebrew cask to {{ .Tag }}"
+    repository:
+      owner: aryanVijaywargia
+      name: Continua
+      pull_request:
+        enabled: true
+    hooks:
+      post:
+        # The binary is not signed or notarized, so macOS would refuse a quarantined copy.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/continua"]
+          end
+    # No zap: ~/.continua holds the user's data for every install method, so uninstalling
+    # the cask, also with --zap, keeps it.
+
 snapshot:
   # The nearest tag can be one that is not a release, such as pre-local-first, so a
   # snapshot does not take its version from the tag.
