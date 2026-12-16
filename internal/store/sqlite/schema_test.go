@@ -77,6 +77,7 @@ var sqliteOnly = map[string]string{
 	"index traces (project_id, status, expression DESC, id DESC)":     "the order of the trace lists of a status (#451)",
 	"column traces.span_cost_sum":                                     "the span triggers keep the totals incremental (#522)",
 	"column traces.failed_spans":                                      "the span triggers keep the totals incremental (#522)",
+	"column spans.engine_owned":                                       "the engine journal is only in SQLite (#455)",
 }
 
 // TestBaselineMatchesPostgres compares the columns, indexes and foreign keys of the
