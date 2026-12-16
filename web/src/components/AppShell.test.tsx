@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../hooks/ThemeProvider';
 import { setMatchMediaMatches } from '../test/matchMedia';
@@ -37,6 +37,7 @@ const HEALTHY_ENGINE = {
 let fetchMock: ReturnType<typeof vi.fn>;
 let engineHealthMock: ReturnType<typeof vi.fn>;
 let pageRenders: string[];
+let scrollToMock: ReturnType<typeof vi.fn>;
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -54,11 +55,15 @@ function requestPath(input: RequestInfo | URL): string {
 /** A route page that records the URL it rendered with. */
 function Page({ label }: { label: string }) {
   const location = useLocation();
+  const navigate = useNavigate();
   pageRenders.push(`${location.pathname}${location.search}`);
 
   return (
     <>
       <div>{label}</div>
+      <button type="button" onClick={() => navigate(-1)}>
+        Browser back
+      </button>
       <div data-testid="location-probe">
         {location.pathname}
         {location.search}
@@ -104,6 +109,8 @@ function currentLocation(): string {
 
 beforeEach(() => {
   pageRenders = [];
+  scrollToMock = vi.fn();
+  vi.stubGlobal('scrollTo', scrollToMock);
   fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     if (requestPath(input) === '/api/projects') {
       return jsonResponse({ projects: PROJECTS });
@@ -172,6 +179,25 @@ describe('AppShell', () => {
       expect(within(primaryNav).queryByTitle('Open engine health')).not.toBeInTheDocument()
     );
     expect(within(primaryNav).getByRole('link', { name: 'Runs' })).toBeInTheDocument();
+  });
+
+  it('opens a linked page at its top and leaves the scroll alone on a tab or Back', async () => {
+    const user = userEvent.setup();
+    renderShell(`/engine/runs?project_id=${PRIMARY_PROJECT_ID}`);
+    expect(await screen.findByText('Engine runs content')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Active project'), SECONDARY_PROJECT_ID);
+    expect(currentLocation()).toBe(`/engine/runs?project_id=${SECONDARY_PROJECT_ID}`);
+    expect(scrollToMock).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('link', { name: 'Traces' }));
+    expect(screen.getByText('Trace list content')).toBeInTheDocument();
+    expect(scrollToMock).toHaveBeenCalledOnce();
+    expect(scrollToMock).toHaveBeenCalledWith(0, 0);
+
+    await user.click(screen.getByRole('button', { name: 'Browser back' }));
+    expect(screen.getByText('Engine runs content')).toBeInTheDocument();
+    expect(scrollToMock).toHaveBeenCalledOnce();
   });
 
   it('links the console brand to the traces list of the project', async () => {

@@ -1,7 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Menu, Moon, Sun, X } from 'lucide-react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import {
+  Link,
+  NavLink,
+  Outlet,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+} from 'react-router-dom';
 import { fetchProjects, type Project } from '../api/client';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTheme } from '../hooks/useTheme';
@@ -98,6 +105,8 @@ function projectSwitchPath(pathname: string, search: string, projectId: string):
 export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
+  const navigationType = useNavigationType();
+  const shownPathname = useRef(location.pathname);
   const { resolvedTheme, setMode, toggleTheme } = useTheme();
   const isWide = useMediaQuery(WIDE_MEDIA_QUERY);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -116,6 +125,19 @@ export function AppShell() {
   )?.id;
   const projectReady =
     selectedProjectId !== undefined && currentProjectId === selectedProjectId;
+
+  // A link to another page opens it at its top. Back and forward keep the scroll
+  // position that the browser restores, and a change of the search alone (a tab, a
+  // filter, a selected row) stays where it is.
+  useLayoutEffect(() => {
+    if (shownPathname.current === location.pathname) {
+      return;
+    }
+    shownPathname.current = location.pathname;
+    if (navigationType === 'PUSH') {
+      window.scrollTo(0, 0);
+    }
+  }, [location.pathname, navigationType]);
 
   useEffect(() => {
     setMobileOpen(false);
