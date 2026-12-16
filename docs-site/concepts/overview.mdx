@@ -120,6 +120,9 @@ POST /v1/runs/{id}/finish
 POST /v1/runs/{id}/cancel
 POST /v1/runs/{id}/calls:begin         (before the call: run it, use a result, or stop)
 POST /v1/runs/{id}/calls/{seq}:complete
+POST /v1/runs/{id}/calls/{seq}:abandon (the call did not go upstream)
+PUT  /v1/runs/{id}/tool-catalogs/{server}
+GET  /v1/runs/{id}/tool-catalogs/{server}
 POST /v1/calls:resolve                 (a begin that finds or opens the run)
 GET  /v1/payloads/{sha256}
 POST /v1/executors
@@ -133,14 +136,54 @@ does not change that span.
 Know these limits:
 
 - **A call that may have run does not run again.** When the process that made a write call
-  dies before it reports the result, the step is `in_doubt`. The server answers `deny` for
-  that call until its result is known.
+  dies before it reports the result, or when it reports that the answer is lost, the step is
+  `in_doubt`. The server answers `deny` for that call until its result is known.
 - **8 MiB for each payload.** A call with larger arguments is refused. A larger result still
   completes its step, with a marker object and the first 1 MiB in its place.
 - **Bursts of calls.** One process writes to one file, so calls that start at the same moment
   wait for each other. With 100 calls at once during an ingest of 5,000 spans per second,
   the design limit for what the journal adds to a call is 100 ms at the median and 250 ms at
   the 99th percentile.
+
+### Record the calls to an MCP server
+
+`continua mcp wrap` records the tool calls of any MCP client. Put it in the client's
+configuration, in front of the command of the MCP server:
+
+```json
+{
+  "mcpServers": {
+    "files": {
+      "command": "continua",
+      "args": ["mcp", "wrap", "--name", "files", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "."],
+      "env": { "CONTINUA_ENDPOINT": "http://localhost:8080" }
+    },
+    "docs": {
+      "command": "continua",
+      "args": ["mcp", "wrap", "--name", "docs", "--url", "https://mcp.example.com/mcp", "--header", "Authorization: Bearer ${DOCS_TOKEN}"],
+      "env": { "DOCS_TOKEN": "..." }
+    }
+  }
+}
+```
+
+Some clients give an MCP server only a few variables of their environment, so set the
+`CONTINUA_*` variables in `env`.
+
+- **Every message passes as it is.** Only `tools/call` waits until Continua has the call, and
+  its result until Continua has that. Each call is a step and a span. One start of the command
+  is one run, or the run in `CONTINUA_RUN_ID`.
+- **A call goes to the MCP server once.** When Continua restarts during a call, the agent gets
+  the result, and the command records it when Continua is back. When the MCP server dies during
+  a call, the agent gets an error that says that the call may have run.
+- **Without Continua, a tool call fails.** The error says what to do, and the call does not run.
+  With `--fail-open` the call runs, and Continua does not have it.
+- **Secrets.** Continua stores the arguments and the results of the tool calls. It stores no
+  variable and no header. It stores the command of the MCP server with a placeholder for each
+  argument that looks like a secret, and of a URL only the scheme and the host.
+
+`--url` works with Streamable HTTP servers, not with the older HTTP+SSE transport. It does
+not do an OAuth login: give the token with `--header`.
 
 ## Contracts and generation
 
