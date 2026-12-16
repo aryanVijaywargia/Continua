@@ -228,6 +228,10 @@ describe('AppShell', () => {
       `/engine/runs?project_id=${PRIMARY_PROJECT_ID}&engine_run_status=failed&engine_root_run_id=${RUN_UUID}&trace=trace-1`,
       `/engine/runs?project_id=${SECONDARY_PROJECT_ID}&engine_run_status=failed`,
     ],
+    [
+      `/engine/runs?project_id=${PRIMARY_PROJECT_ID}&status=completed&offset=20&run=${RUN_UUID}`,
+      `/engine/runs?project_id=${SECONDARY_PROJECT_ID}&status=completed`,
+    ],
   ])(
     'switching project on the list %s keeps its filters and drops ids of the old project',
     async (from, to) => {

@@ -371,7 +371,7 @@ afterEach(() => {
 });
 
 describe('EngineRunsPage', () => {
-  it('shows the next-release notice on a server without the engine (SQLite mode)', async () => {
+  it('shows the journal runs, not this console, on a server without the Go engine (SQLite mode)', async () => {
     fetchMock.mockImplementation((input: RequestInput) => {
       const url = new URL(readRequestUrl(input), 'http://localhost');
       if (url.pathname.startsWith('/v1/engine')) {
@@ -380,15 +380,15 @@ describe('EngineRunsPage', () => {
           501
         );
       }
-      return jsonResponse({ traces: [], total: 0 });
+      return jsonResponse({ runs: [], total: 0 });
     });
 
     renderEngineRunsPage();
 
     expect(
-      await screen.findByRole('heading', { name: 'The engine is available in the next release' })
+      await screen.findByRole('heading', { name: 'No engine runs in this project' })
     ).toBeInTheDocument();
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(requestedUrls().map((url) => url.pathname)).toEqual(['/v1/engine/health', '/v1/runs']);
     expect(screen.queryByRole('button', { name: 'Start run' })).not.toBeInTheDocument();
   });
 

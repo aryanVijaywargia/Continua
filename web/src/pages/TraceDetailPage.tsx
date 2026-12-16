@@ -24,6 +24,8 @@ import {
   useTraceTimeline,
 } from './useTraceTimeline';
 import { useEnginePendingWork } from './useEnginePendingWork';
+import { InDoubtNotice } from './journalRuns/InDoubtNotice';
+import { useJournalRun } from './journalRuns/useJournalRun';
 import {
   DefinitionVersionMismatchBanner,
   TraceDetailEmptyState,
@@ -293,7 +295,12 @@ function TraceDetailBody({
     setEventsView,
     showSpanInExecution,
   } = useTraceDetailSectionParams();
-  const [isNarrowStepOpen, setIsNarrowStepOpen] = useState(false);
+  const location = useLocation();
+  // A link to one step of a run asks for the step itself, not the step list.
+  const [isNarrowStepOpen, setIsNarrowStepOpen] = useState(
+    Boolean((location.state as { openStep?: boolean } | null)?.openStep)
+  );
+  const runSteps = useJournalRun(trace.run_id).data?.steps ?? [];
   const [isTraceContextOpen, setIsTraceContextOpen] = useState(false);
   const replayPreviewEnabled = isReplayPreviewEnabled();
   // A step left open in a finished trace ends with the trace, not at the clock (#669).
@@ -444,6 +451,7 @@ function TraceDetailBody({
       />
 
       {timelineStatus === 'FAILED' ? <TraceFailureBanner onJumpToSpan={jumpToSpan} /> : null}
+      <InDoubtNotice className="border-b px-5" steps={runSteps} onOpenStep={jumpToSpan} />
 
       <TraceDetailTabs
         activeSection={activeSection}

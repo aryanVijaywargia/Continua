@@ -58,7 +58,7 @@ const SETTINGS_NAV: NavItem = {
 const LIST_PAGE_PATTERN = /^\/(traces|sessions|engine\/runs)$/;
 /**
  * List URL keys that name a record of one project (a session, an engine run,
- * the selected trace), or a page of one project's list.
+ * the selected trace or run), or a page of one project's list.
  */
 const PROJECT_BOUND_LIST_PARAMS = [
   'session_id',
@@ -66,6 +66,7 @@ const PROJECT_BOUND_LIST_PARAMS = [
   'engine_parent_run_id',
   'engine_root_run_id',
   'trace',
+  'run',
   'offset',
 ];
 
