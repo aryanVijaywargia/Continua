@@ -67,14 +67,14 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - Keep shared ingest validation and DB write-path logic in `internal/ingest/processor.go`.
 - Keep background concerns in `internal/maintenance/`, not in handlers.
 - Keep store methods thin: run a sqlc query and convert its row to a domain struct. Use handwritten SQL only where dynamic filtering genuinely requires it, as in `internal/store/pg/search.go`.
-- Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp` and `internal/store` must not import pgx (`pgtype`, `pgconn` included), modernc.org/sqlite, the sqlc packages `db/gen/go/platform` and `db/gen/go/platformsqlite`, `internal/store/pg` or `internal/store/sqlite`; it uses the `store.Store` interface. The depguard rule `store-boundary` in `.golangci.yml` fails `make lint` if it does. Tests may use them to seed rows. Only `cmd/continua` wires a store: SQLite without `DATABASE_URL`, Postgres with it. The engine control plane is excepted until the engine moves to its own store in Phase 3 (#475): `internal/enginecontrol` and five engine handler files (`engine_activities.go`, `engine_control.go`, `engine_control_helpers.go`, `engine_health.go`, `engine_mapper.go`) use the concrete `*pg.Store`.
+- Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp` and `internal/store` must not import pgx (`pgtype`, `pgconn` included), modernc.org/sqlite, the sqlc packages `db/gen/go/platform`, `db/gen/go/platformsqlite` and `db/gen/go/enginesqlite`, `internal/store/pg` or `internal/store/sqlite`; it uses the `store.Store` interface. The depguard rule `store-boundary` in `.golangci.yml` fails `make lint` if it does. Tests may use them to seed rows. Only `cmd/continua` wires a store: SQLite without `DATABASE_URL`, Postgres with it. The engine control plane is excepted until the engine moves to its own store in Phase 3 (#475): `internal/enginecontrol` and five engine handler files (`engine_activities.go`, `engine_control.go`, `engine_control_helpers.go`, `engine_health.go`, `engine_mapper.go`) use the concrete `*pg.Store`.
 - Never leak store types directly to API responses. Always map through `internal/api/mapper.go`.
 - Project scoping is resolved by `internal/api/middleware/project.go`; handlers should pull `project_id` from request context, not from request bodies.
 
 ## Contracts, Generation, And Generated Files
 - Run `make generate` after changing:
   - `contracts/openapi/openapi.yaml`
-  - `db/platform/queries/*.sql` and `db/platform/queries/sqlite/*.sql`
+  - `db/platform/queries/*.sql`, `db/platform/queries/sqlite/*.sql` and `db/platform/queries/engine/*.sql`
   - `db/platform/sqlc.yaml`
   - platform migrations when they affect generated types
 - Generated outputs that must not be edited directly:
@@ -84,6 +84,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
   - `internal/api/server_gen.go`
   - `db/gen/go/platform/*`
   - `db/gen/go/platformsqlite/*`
+  - `db/gen/go/enginesqlite/*`
 - `make generate` copies the generated Go server types from `contracts/generated/go/server_gen.go` into `internal/api/server_gen.go`.
 
 ## Database And Migration Rules
@@ -94,6 +95,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - If you rewrite a pre-production migration, update any dependent down migrations, migration smoke tests, generated code, and docs that reference the old numbering or behavior.
 - Create new migrations with `make migrate-create name=<description>`.
 - The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Open`. `internal/store/sqlite` implements `store.Store` on it (#451); `cmd/continua` wires it when `DATABASE_URL` is not set (#453). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
+- The engine v2 journal (#457) is the `engine_*` tables in the same SQLite file. Their schema is `db/schema/engine/`, with its own `engine` row in `schema_versions`; the first journal write creates them, a read never does. `internal/engine/journal` is the only code that reads or writes them. No handler uses it yet.
 - Current important platform tables include `projects`, `ingest_batches` (a `batch_key` dedupe table), `sessions`, `traces`, `spans`, and `span_events`.
 
 ## Config Reality
