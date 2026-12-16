@@ -83,6 +83,7 @@ There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal
 - `web/src/pages/TracesPage.tsx`: URL-driven trace filters and pagination
 - `web/src/pages/TraceDetailPage.tsx`: failure-first debugger layout
 - `web/src/pages/useTraceTimeline.ts`: paginated timeline bootstrap + polling
+- `web/src/pages/EngineRunsPage.tsx`: the runs of the server's engine: the journal runs (`web/src/pages/journalRuns/`, read-only, over `/v1/runs`) on SQLite, the Go workflow console (`engineRuns/`) on Postgres
 - `web/src/components/PayloadInspector.tsx`: interactive JSON viewer
 - `web/src/components/Timeline.tsx`: merged explicit/synthetic events
 - `web/src/components/SpanTree.tsx` and `SpanDetail.tsx`: tree navigation and payload/context details

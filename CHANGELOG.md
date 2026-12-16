@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Redesign operator console with M3 editorial design language: top-nav layout replacing sidebar, Inter 900 bold headlines, landing page replica of ux_design.html, full M3 color token system, and Material Symbols icons
 
 ### Added
+- The Engine runs page lists engine v2 runs with their steps, and the trace page loads the full payload of a step from the journal (#586)
 - Release archives for macOS, Linux and Windows on amd64 and arm64, built by GoReleaser with the web UI embedded, and a `FROM scratch` Docker image that runs as user 65532 (#463)
 - Add batch ingestion pipeline with idempotency, payload truncation, and trace/span/event processing
 - Initial project scaffold
