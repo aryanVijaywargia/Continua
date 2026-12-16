@@ -67,9 +67,12 @@ function serveTrace(timeline: () => Promise<Response> | Response) {
   );
 }
 
-/** Waits for the inspector of the named step. */
+/**
+ * Waits for the inspector of the named step. Level 2 is the step's own heading:
+ * until the failed step is auto-selected, the trace summary names it at level 3.
+ */
 async function findStepInspector(stepName: string): Promise<HTMLElement> {
-  await screen.findByRole('heading', { name: stepName });
+  await screen.findByRole('heading', { level: 2, name: stepName });
   return screen.getByRole('complementary', { name: 'Inspector' });
 }
 
