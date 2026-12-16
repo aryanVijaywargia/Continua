@@ -1,0 +1,382 @@
+package shim
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	contract "github.com/continua-ai/continua/contracts/generated/go"
+)
+
+const (
+	// requestTimeout bounds one request to continua. A begin can wait there for the end of
+	// the start grace.
+	requestTimeout = 30 * time.Second
+	// maxRequestBytes is the largest request that continua reads. It can close the
+	// connection on a larger one before the shim has read the answer.
+	maxRequestBytes = 64 << 20
+	// attachTimeout is how long the attach stream can be silent: continua writes a newline
+	// to it every 10 seconds.
+	attachTimeout = 45 * time.Second
+	// maxRetryDelay is under the start grace of continua (3 seconds), in which an executor
+	// has to attach again.
+	maxRetryDelay = time.Second
+	// refusedDelay is the time between attempts to register with a server that refuses the
+	// executor, for example because it has no engine.
+	refusedDelay = 5 * time.Second
+)
+
+// retryDelay is the time before the next attempt after n attempts that failed.
+func retryDelay(n int) time.Duration {
+	return min(50*time.Millisecond<<min(n, 10), maxRetryDelay)
+}
+
+// sleep returns false when ctx ends first.
+func sleep(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// apiError is an error that continua answered.
+type apiError struct {
+	status  int
+	code    string
+	message string
+}
+
+func (e *apiError) Error() string { return e.message }
+
+// codeRunEnded is the error of a call on a run that a user cancelled, or that ended.
+const codeRunEnded = "run_ended"
+
+// retryable reports whether the same request can succeed later, as it is.
+func retryable(err error) bool {
+	var answered *apiError
+	if !errors.As(err, &answered) {
+		return true // continua is down, or the connection broke
+	}
+	switch answered.code {
+	case "executor_not_attached", "engine_owned_elsewhere", "engine_schema_outdated":
+		return true // until the shim is attached, or the other continua process ends
+	}
+	return answered.status >= http.StatusInternalServerError && answered.status != http.StatusNotImplemented
+}
+
+// client sends requests to the continua server.
+type client struct {
+	endpoint string
+	header   http.Header
+	http     *http.Client
+}
+
+func newClient(cfg *Config) *client {
+	c := &client{endpoint: strings.TrimRight(cfg.Endpoint, "/"), header: http.Header{}, http: &http.Client{}}
+	if cfg.Project != "" {
+		c.header.Set("X-Continua-Project", cfg.Project)
+	}
+	if cfg.AuthToken != "" {
+		c.header.Set("Authorization", "Bearer "+cfg.AuthToken)
+	}
+	return c
+}
+
+// open sends a request and returns the response of one that succeeded.
+func (c *client) open(ctx context.Context, method, path string, body any) (*http.Response, error) {
+	var encoded bytes.Buffer
+	if body != nil {
+		enc := json.NewEncoder(&encoded)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(body); err != nil {
+			return nil, fmt.Errorf("encode a request to continua: %w", err)
+		}
+	}
+	if encoded.Len() > maxRequestBytes {
+		return nil, &apiError{http.StatusRequestEntityTooLarge, "request_too_large", "The request is over 64 MiB."}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.endpoint+path, &encoded)
+	if err != nil {
+		return nil, err
+	}
+	for name, values := range c.header {
+		req.Header[name] = values
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < http.StatusBadRequest {
+		return resp, nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	answered := contract.Error{Code: "http_error"}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&answered) != nil || answered.Message == "" {
+		answered.Message = "The server at " + c.endpoint + " answered " + resp.Status + "."
+	}
+	return nil, &apiError{resp.StatusCode, answered.Code, answered.Message}
+}
+
+// do sends one request and decodes its answer into out, unless out is nil.
+func (c *client) do(ctx context.Context, method, path string, body, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	resp, err := c.open(ctx, method, path, body)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if out == nil {
+		return nil
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("read the answer of continua: %w", err)
+	}
+	return nil
+}
+
+// beginAnswer is the contract's CallBeginResponse.
+type beginAnswer struct {
+	contract.CallBeginResponse
+	// Result keeps the digits of large numbers, which the generated field loses.
+	Result json.RawMessage `json:"result"`
+}
+
+// begin journals a call on the run, or with a nil run on the one that continua finds.
+func (c *client) begin(ctx context.Context, run *uuid.UUID, call *contract.CallBeginRequest) (*beginAnswer, error) {
+	path := "/v1/calls:resolve"
+	if run != nil {
+		path = "/v1/runs/" + run.String() + "/calls:begin"
+	}
+	var answer beginAnswer
+	if err := c.do(ctx, http.MethodPost, path, call, &answer); err != nil {
+		return nil, err
+	}
+	return &answer, nil
+}
+
+// step is a call that continua told the shim to execute.
+type step struct {
+	run uuid.UUID
+	seq int64
+}
+
+func (c *client) complete(ctx context.Context, st *step, end *contract.CallCompleteRequest) error {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/v1/runs/%s/calls/%d:complete", st.run, st.seq), end, nil)
+}
+
+func (c *client) abandon(ctx context.Context, st *step, clientCallID string) error {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/v1/runs/%s/calls/%d:abandon", st.run, st.seq),
+		&contract.CallAbandonRequest{ClientCallId: clientCallID}, nil)
+}
+
+func (c *client) putToolCatalog(ctx context.Context, run uuid.UUID, server string, catalog json.RawMessage) error {
+	return c.do(ctx, http.MethodPut, "/v1/runs/"+run.String()+"/tool-catalogs/"+url.PathEscape(server), catalog, nil)
+}
+
+// link keeps the shim registered and attached as an executor, for as long as it runs.
+type link struct {
+	client *client
+	log    *logger
+	// failOpen changes only what the link says about calls while continua is away.
+	failOpen bool
+
+	// registering holds one registration at a time, so the last one that continua gets has
+	// what the shim knows last.
+	registering sync.Mutex
+
+	mu       sync.Mutex
+	executor contract.ExecutorRegisterRequest
+	// registered is true while continua has executor as it is.
+	registered bool
+	attached   bool
+	// lost is why the shim is not attached, and away since when.
+	lost error
+	away time.Time
+	// changed is closed, and replaced, after each attempt to attach and when the
+	// attachment ends.
+	changed chan struct{}
+	// wake asks for an attempt to attach at once.
+	wake chan struct{}
+}
+
+func newLink(c *client, log *logger, failOpen bool, executor *contract.ExecutorRegisterRequest) *link {
+	return &link{
+		client: c, log: log, failOpen: failOpen, executor: *executor, changed: make(chan struct{}),
+		lost: errors.New("it has not answered yet"), away: time.Now(), wake: make(chan struct{}, 1),
+	}
+}
+
+// run attaches, and attaches again each time that the attachment ends, until ctx ends.
+func (l *link) run(ctx context.Context) {
+	// up is whether the last message said that continua is there.
+	up := true
+	for failures := 0; ; failures++ {
+		err := l.hold(ctx, func() {
+			failures = 0
+			if !up {
+				l.log.printf("connected to continua at %s again", l.client.endpoint)
+				up = true
+			}
+		})
+		if ctx.Err() != nil {
+			return
+		}
+		l.set(false, err)
+		// A server that restarts is back after the first attempts.
+		if failures == 3 && up {
+			up = false
+			then := "each tool call fails until it is back"
+			if l.failOpen {
+				then = "tool calls go upstream unrecorded until it is back"
+			}
+			l.log.printf("no connection to continua at %s (%v): %s", l.client.endpoint, err, then)
+		}
+		delay := retryDelay(failures)
+		if !retryable(err) {
+			delay = refusedDelay
+		}
+		select {
+		case <-time.After(delay):
+		case <-l.wake:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// hold registers the executor, attaches it, and returns when the attachment ended.
+func (l *link) hold(ctx context.Context, attached func()) error {
+	if err := l.register(ctx); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// A connection that breaks without a word is silent.
+	silence := time.AfterFunc(attachTimeout, cancel)
+	defer silence.Stop()
+	l.mu.Lock()
+	id := l.executor.ExecutorId
+	l.mu.Unlock()
+	resp, err := l.client.open(ctx, http.MethodGet, "/v1/executors/"+url.PathEscape(id)+"/attach", nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	l.set(true, nil)
+	attached()
+	for heartbeat := make([]byte, 64); ; {
+		if _, err := resp.Body.Read(heartbeat); err != nil {
+			return errors.New("the connection ended")
+		}
+		silence.Reset(attachTimeout)
+	}
+}
+
+func (l *link) set(attached bool, lost error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.attached {
+		l.away = time.Now()
+	}
+	l.attached, l.lost = attached, lost
+	close(l.changed)
+	l.changed = make(chan struct{})
+}
+
+// register sends the executor as it is now, unless continua has it already.
+func (l *link) register(ctx context.Context) error {
+	l.registering.Lock()
+	defer l.registering.Unlock()
+	l.mu.Lock()
+	executor := l.executor
+	if !l.attached {
+		// A server on another home does not have it.
+		l.registered = false
+	}
+	done := l.registered
+	l.mu.Unlock()
+	if done {
+		return nil
+	}
+	if err := l.client.do(ctx, http.MethodPost, "/v1/executors", &executor, nil); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	l.registered = l.executor.ClientInfo == executor.ClientInfo
+	l.mu.Unlock()
+	return nil
+}
+
+// identify sets the agent's name and version, which name the run. Continua gets them
+// before the next call.
+func (l *link) identify(info *contract.ClientInfo) {
+	if info == nil || info.Name == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if known := l.executor.ClientInfo; known != nil && known.Name == info.Name && equal(known.Version, info.Version) {
+		return
+	}
+	l.executor.ClientInfo, l.registered = info, false
+}
+
+func equal(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// gone reports whether continua is away for longer than a restart takes.
+func (l *link) gone() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !l.attached && time.Since(l.away) > beginWait
+}
+
+// ready waits until the executor is attached and continua has it as it is. It returns why
+// the shim is not attached when ctx ends first, and at once when continua refused it. When
+// continua is gone, it waits for one attempt only.
+func (l *link) ready(ctx context.Context) error {
+	for attempts := 0; ; attempts++ {
+		l.mu.Lock()
+		attached, lost, changed := l.attached, l.lost, l.changed
+		l.mu.Unlock()
+		if attached {
+			return l.register(ctx)
+		}
+		if !retryable(lost) || attempts > 0 && l.gone() {
+			return lost
+		}
+		if attempts == 0 {
+			select {
+			case l.wake <- struct{}{}:
+			default:
+			}
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return lost
+		}
+	}
+}
