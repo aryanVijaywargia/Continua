@@ -122,6 +122,24 @@ func (r *Redactor) Redact(text string) string {
 	return r.redact(text)
 }
 
+// RedactArgs returns the arguments of a command with each secret replaced: also the whole
+// argument after a flag named like one, as in --api-key VALUE.
+func (r *Redactor) RedactArgs(args []string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := compiled()
+	out := make([]string, len(args))
+	for i, arg := range args {
+		if i > 0 && strings.HasPrefix(args[i-1], "-") && p.secretKey.MatchString(args[i-1]) &&
+			!strings.Contains(args[i-1], "=") && secretPair(p, args[i-1], arg) {
+			out[i] = r.placeholder(secret, arg)
+			continue
+		}
+		out[i] = r.redact(arg)
+	}
+	return out
+}
+
 func (r *Redactor) redact(text string) string {
 	if trimmed := strings.TrimSpace(text); (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) &&
 		json.Valid([]byte(trimmed)) {
