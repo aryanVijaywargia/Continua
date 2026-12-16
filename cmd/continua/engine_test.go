@@ -58,12 +58,22 @@ var testPrograms = map[string]func(){
 			_ = resp.Body.Close()
 		}
 	},
+	// The real `continua mcp wrap` with the arguments of the process. The MCP server that it
+	// starts is this program again, as the toy.
+	"wrap": func() {
+		if err := os.Setenv(testProgramEnv, "toy"); err != nil {
+			panic(err)
+		}
+		os.Args = append([]string{"continua", "mcp", "wrap"}, os.Args[1:]...)
+		main()
+	},
+	"toy": toyMCPServer,
 }
 
 // testProcess is a running program of testPrograms.
 type testProcess struct {
 	cmd    *exec.Cmd
-	stdin  io.Writer
+	stdin  io.WriteCloser
 	stdout io.Reader
 	// stderr is what the program wrote to its standard error. Read it after kill.
 	stderr bytes.Buffer
@@ -71,12 +81,14 @@ type testProcess struct {
 
 // startProcess runs a program of testPrograms with the environment of the test. It is
 // killed when the test ends.
-func startProcess(t *testing.T, program string) *testProcess {
+func startProcess(t *testing.T, program string, args ...string) *testProcess {
 	t.Helper()
 	self, err := os.Executable()
 	require.NoError(t, err)
-	cmd := exec.Command(self)
+	cmd := exec.Command(self, args...)
 	cmd.Env = append(os.Environ(), testProgramEnv+"="+program)
+	// A process that this one started can live longer, with the same standard error.
+	cmd.WaitDelay = time.Second
 	p := &testProcess{cmd: cmd}
 	cmd.Stderr = io.MultiWriter(t.Output(), &p.stderr)
 	p.stdin, err = cmd.StdinPipe()

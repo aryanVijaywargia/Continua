@@ -40,6 +40,10 @@ var (
 
 func main() {
 	if err := newRootCmd().Execute(); err != nil {
+		var exit exitError
+		if errors.As(err, &exit) {
+			os.Exit(int(exit))
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -70,6 +74,7 @@ func newRootCmd() *cobra.Command {
 	rootCmd.AddCommand(demoCmd())
 	rootCmd.AddCommand(doctorCmd())
 	rootCmd.AddCommand(exportCmd())
+	rootCmd.AddCommand(mcpCmd())
 	rootCmd.AddCommand(migrateCmd())
 	rootCmd.AddCommand(repairTotalsCmd())
 	rootCmd.AddCommand(resetCmd())

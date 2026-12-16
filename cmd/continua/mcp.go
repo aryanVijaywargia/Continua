@@ -1,0 +1,148 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"github.com/google/uuid"
+	"github.com/spf13/cobra"
+
+	"github.com/continua-ai/continua/internal/engine/shim"
+)
+
+// mcpCmd has the commands for MCP servers. It has no Run of its own yet: `continua mcp`
+// will be the MCP server for the traces (#619).
+func mcpCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "mcp",
+		Short: "Record the tool calls of an agent to its MCP servers",
+	}
+	cmd.AddCommand(mcpWrapCmd())
+	return cmd
+}
+
+func mcpWrapCmd() *cobra.Command {
+	var name, address string
+	var headers []string
+	var failOpen bool
+	cmd := &cobra.Command{
+		Use:   "wrap --name NAME (-- COMMAND [ARG...] | --url URL)",
+		Short: "Run an MCP server and record each tool call",
+		Long: `Run an MCP server for an agent, and record each tool call in Continua before it runs.
+Put this command in the MCP configuration of the agent, in place of the server:
+
+  continua mcp wrap --name files -- npx -y @modelcontextprotocol/server-filesystem .
+  continua mcp wrap --name docs --url https://mcp.example.com/mcp --header 'Authorization: Bearer ${DOCS_TOKEN}'
+
+Every message passes through as it is. The server runs with the environment of the agent.
+Continua stores no value of the environment or of a header, and it shows an argument that
+looks like a secret as a placeholder.
+
+Without a running Continua server, a tool call fails and does not run. With --fail-open
+it runs, and Continua does not have it.
+
+Environment:
+  CONTINUA_ENDPOINT    URL of the Continua server (default http://localhost:8080)
+  CONTINUA_PROJECT     Project of the runs (default: the project "default")
+  CONTINUA_AUTH_TOKEN  Token of a Continua server that needs one
+  CONTINUA_RUN_ID      Run of the calls (default: a new run for each start of this command)`,
+		Args: cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, argv []string) error {
+			cfg, err := wrapConfig(name, address, headers, argv)
+			if err != nil {
+				return err
+			}
+			cfg.FailOpen = failOpen
+			// Without a handler for SIGPIPE, the first write after the death of the agent
+			// would end the shim before it recorded the results of the calls in flight.
+			signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			go func() {
+				<-ctx.Done()
+				stop() // a second signal ends the shim at once
+			}()
+			code, err := shim.Run(ctx, cfg)
+			if err == nil && code != 0 {
+				err = exitError(code)
+			}
+			return err
+		},
+	}
+	flags := cmd.Flags()
+	// The flags after the command of the server are for the server, also without a "--".
+	flags.SetInterspersed(false)
+	flags.StringVar(&name, "name", "", "name of the MCP server in Continua (required)")
+	flags.StringVar(&address, "url", "", "URL of a Streamable HTTP server, in place of a command")
+	flags.StringArrayVar(&headers, "header", nil,
+		"header `'NAME: VALUE'` for the --url server; ${VAR} is the value of an environment variable (repeatable)")
+	flags.BoolVar(&failOpen, "fail-open", false, "run tool calls that Continua cannot record")
+	return cmd
+}
+
+// wrapConfig reads the arguments and the environment of `continua mcp wrap`.
+func wrapConfig(name, address string, headers, argv []string) (*shim.Config, error) {
+	switch {
+	case strings.TrimSpace(name) == "":
+		return nil, errors.New("--name is required: the name of the MCP server in Continua")
+	case address == "" && len(argv) == 0:
+		return nil, errors.New("give the command of the MCP server after --, or its --url")
+	case address != "" && len(argv) > 0:
+		return nil, errors.New("give the command of the MCP server or its --url, not both")
+	case address == "" && len(headers) > 0:
+		return nil, errors.New("--header goes with --url")
+	}
+	cfg := &shim.Config{
+		Server: name, Argv: argv, URL: address, Header: http.Header{},
+		Endpoint: os.Getenv("CONTINUA_ENDPOINT"), Project: os.Getenv("CONTINUA_PROJECT"),
+		AuthToken: os.Getenv("CONTINUA_AUTH_TOKEN"), Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
+	}
+	if cfg.Endpoint == "" {
+		cfg.Endpoint = "http://localhost:8080"
+	}
+	for _, setting := range [][2]string{{"CONTINUA_ENDPOINT", cfg.Endpoint}, {"--url", cfg.URL}} {
+		u, err := url.Parse(setting[1])
+		if setting[1] != "" && (err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "") {
+			return nil, fmt.Errorf("%s is not an http:// or https:// URL", setting[0])
+		}
+	}
+	for _, header := range headers {
+		key, value, found := strings.Cut(header, ":")
+		if key = strings.TrimSpace(key); !found || key == "" {
+			return nil, errors.New("--header has the form 'NAME: VALUE'")
+		}
+		var missing string
+		value = os.Expand(value, func(variable string) string {
+			text, set := os.LookupEnv(variable)
+			if !set {
+				missing = variable
+			}
+			return text
+		})
+		if missing != "" {
+			return nil, fmt.Errorf("--header %s: the environment variable %s is not set", key, missing)
+		}
+		cfg.Header.Add(key, strings.TrimSpace(value))
+	}
+	if id := os.Getenv("CONTINUA_RUN_ID"); id != "" {
+		run, err := uuid.Parse(id)
+		if err != nil {
+			return nil, fmt.Errorf("CONTINUA_RUN_ID is not the id of a run: %w", err)
+		}
+		cfg.RunID = &run
+	}
+	return cfg, nil
+}
+
+// exitError ends the process with this code and without a message.
+type exitError int
+
+func (e exitError) Error() string {
+	return fmt.Sprintf("exit status %d", int(e))
+}
