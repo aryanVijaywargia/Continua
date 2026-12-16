@@ -1,0 +1,25 @@
+-- name: RegisterExecutor :one
+-- Registering an executor again updates it and keeps its first registered_at.
+INSERT INTO engine_executors (
+    executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info,
+    capture_group, run_id, registered_at, updated_at
+) VALUES (
+    sqlc.arg(executor_id), sqlc.arg(kind), sqlc.narg(server), sqlc.narg(upstream_argv),
+    sqlc.narg(upstream_url), sqlc.arg(cwd), sqlc.arg(pid_chain), sqlc.narg(client_info),
+    sqlc.narg(capture_group), sqlc.narg(run_id), sqlc.arg(now), sqlc.arg(now)
+)
+ON CONFLICT (executor_id) DO UPDATE
+SET kind = excluded.kind,
+    server = excluded.server,
+    upstream_argv = excluded.upstream_argv,
+    upstream_url = excluded.upstream_url,
+    cwd = excluded.cwd,
+    pid_chain = excluded.pid_chain,
+    client_info = excluded.client_info,
+    capture_group = excluded.capture_group,
+    run_id = excluded.run_id,
+    updated_at = excluded.updated_at
+RETURNING *;
+
+-- name: GetExecutor :one
+SELECT * FROM engine_executors WHERE executor_id = ?;
