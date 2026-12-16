@@ -237,7 +237,7 @@ func TestMalformedCalls(t *testing.T) {
 	s.send(`[{"jsonrpc":"2.0","id":2,"method":"ping"},{"jsonrpc":"2.0","method":"x"},{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"write"}}]`)
 	for _, id := range []string{"2", "3"} {
 		line := s.next()
-		assert.Contains(t, line, `"id":`+id+`,"error":{"code":-32600,"message":"Continua cannot record a tools/call in a JSON-RPC batch`)
+		assert.Contains(t, line, `"id":`+id+`,"error":{"code":-32600,"message":"Continua cannot pass this JSON-RPC batch, so it sent no part of it.`)
 	}
 	s.call(4)
 	s.call(4)
@@ -246,7 +246,7 @@ func TestMalformedCalls(t *testing.T) {
 	assert.Equal(t, doneLine(4), s.next())
 	assert.Contains(t, s.log(), "dropped a tools/call without an id")
 	assert.Len(t, server.received(methodToolsCall), 1)
-	assert.Empty(t, server.received("ping"))
+	assert.Empty(t, server.received("ping"), "no part of a batch passes")
 	assert.Len(t, f.sent("begin"), 1)
 }
 

@@ -237,7 +237,7 @@ func readLines(r io.Reader, handle func(line []byte)) {
 // fromAgent handles one message of the agent.
 func (s *shim) fromAgent(line []byte) {
 	m := parseMessage(line)
-	if hasToolsCall(m.batch) {
+	if m.batch != nil && (s.cfg.URL != "" || hasToolsCall(m.batch)) {
 		s.refuseBatch(m.batch)
 		return
 	}
@@ -273,13 +273,13 @@ func hasToolsCall(batch []message) bool {
 	return false
 }
 
-// refuseBatch answers each request of a batch with a tools/call. No part of the batch goes
-// upstream: the shim would have to split it, and MCP has no batches since 2025-06-18.
+// refuseBatch answers each request of a batch that the shim would have to split: one with a
+// tools/call, and any one for a remote upstream. MCP has no batches since 2025-06-18.
 func (s *shim) refuseBatch(batch []message) {
 	for i := range batch {
 		if batch[i].isRequest() {
 			s.agent.write(errorLine(batch[i].id, codeInvalidRequest,
-				"Continua cannot record a tools/call in a JSON-RPC batch, so it sent no part of the batch. Send each request on its own."))
+				"Continua cannot pass this JSON-RPC batch, so it sent no part of it. Send each request on its own."))
 		}
 	}
 }

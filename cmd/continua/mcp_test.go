@@ -191,6 +191,7 @@ var sessions = map[string][]sessionLine{
 		{`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"none"}}`, 1},
 		{`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":77}}`, 0},
 		{`this is not JSON`, 1},
+		{`[{"jsonrpc":"2.0","method":"notifications/x"}, {"jsonrpc":"2.0","id":7,"method":"ping"}]`, 1},
 	},
 	"2026-07-28": {
 		{`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{` + meta2026 + `}}`, 1},
