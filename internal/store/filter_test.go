@@ -190,6 +190,7 @@ func TestStores_TypedFilters(t *testing.T) {
 		{"environment eq", []store.Filter{f(store.FieldEnvironment, store.OpEq, "prod")}, []string{"a"}},
 		{"environment contains", []store.Filter{f(store.FieldEnvironment, store.OpContains, "stag")}, []string{"b"}},
 		{"environment exists false", []store.Filter{f(store.FieldEnvironment, store.OpExists, false)}, []string{"e", "c"}},
+		{"engine_run_id exists", []store.Filter{f(store.FieldEngineRunID, store.OpExists, true)}, []string{"e"}},
 		{"release eq", []store.Filter{f(store.FieldRelease, store.OpEq, "v1")}, []string{"a"}},
 		{"release exists", []store.Filter{f(store.FieldRelease, store.OpExists, true)}, []string{"a"}},
 		{"tags contains", []store.Filter{f(store.FieldTags, store.OpContains, "blue")}, []string{"b", "a"}},
@@ -222,23 +223,62 @@ func TestStores_TypedFilters(t *testing.T) {
 		// One span must pass all the span filters: no span of a is a tool with a model.
 		{"span filters test one span", []store.Filter{f(store.FieldKind, store.OpEq, "tool"), f(store.FieldModel, store.OpExists, true)}, []string{}},
 		{"trace and span filters", []store.Filter{f(store.FieldStatus, store.OpEq, "completed"), f(store.FieldKind, store.OpEq, "tool")}, []string{"a"}},
-		{"engine_run_id eq", []store.Filter{f(store.FieldEngineRunID, store.OpEq, seed.runID.String())}, []string{"e"}},
-		{"engine_run_id in", []store.Filter{f(store.FieldEngineRunID, store.OpIn, []any{seed.runID.String()})}, []string{"e"}},
-		{"engine_run_id exists", []store.Filter{f(store.FieldEngineRunID, store.OpExists, true)}, []string{"e"}},
-		// An engine field keeps engine runs only, also for ne and exists false.
-		{"engine_run_id ne", []store.Filter{f(store.FieldEngineRunID, store.OpNe, seed.runID.String())}, []string{}},
-		{"engine_parent_run_id eq", []store.Filter{f(store.FieldEngineParentRunID, store.OpEq, seed.parentID.String())}, []string{"e"}},
-		{"engine_parent_run_id exists false", []store.Filter{f(store.FieldEngineParentRunID, store.OpExists, false)}, []string{}},
-		{"engine_root_run_id eq", []store.Filter{f(store.FieldEngineRootRunID, store.OpEq, seed.rootID.String())}, []string{"e"}},
-		{"engine_instance_key contains", []store.Filter{f(store.FieldEngineInstanceKey, store.OpContains, "inst")}, []string{"e"}},
-		{"engine_definition_name eq", []store.Filter{f(store.FieldEngineDefinitionName, store.OpEq, "order")}, []string{"e"}},
-		{"engine_definition_version in", []store.Filter{f(store.FieldEngineDefinitionVersion, store.OpIn, []any{"v1", "v2"})}, []string{"e"}},
-		{"engine_run_status eq", []store.Filter{f(store.FieldEngineRunStatus, store.OpEq, "waiting")}, []string{"e"}},
-		{"engine_run_status ne", []store.Filter{f(store.FieldEngineRunStatus, store.OpNe, "waiting")}, []string{}},
-		{"engine_child_key eq", []store.Filter{f(store.FieldEngineChildKey, store.OpEq, "child-a")}, []string{"e"}},
+		{"environment ne", []store.Filter{f(store.FieldEnvironment, store.OpNe, "prod")}, []string{"e", "c", "b"}},
+		{"environment in", []store.Filter{f(store.FieldEnvironment, store.OpIn, []any{"prod", "staging"})}, []string{"b", "a"}},
+		{"release ne", []store.Filter{f(store.FieldRelease, store.OpNe, "v1")}, []string{"e", "c", "b"}},
+		{"release in", []store.Filter{f(store.FieldRelease, store.OpIn, []any{"v1", "v2"})}, []string{"a"}},
+		{"release contains", []store.Filter{f(store.FieldRelease, store.OpContains, "V")}, []string{"a"}},
+		{"tokens_in ne", []store.Filter{f(store.FieldTokensIn, store.OpNe, 100.0)}, []string{"e", "c", "b"}},
+		{"tokens_in lte", []store.Filter{f(store.FieldTokensIn, store.OpLte, 99.0)}, []string{"e", "c", "b"}},
+		{"tokens_out eq", []store.Filter{f(store.FieldTokensOut, store.OpEq, 20.0)}, []string{"a"}},
+		{"tokens_out gte", []store.Filter{f(store.FieldTokensOut, store.OpGte, 20.0)}, []string{"a"}},
+		{"error_count ne", []store.Filter{f(store.FieldErrorCount, store.OpNe, 0.0)}, []string{"b"}},
+		{"error_count lte", []store.Filter{f(store.FieldErrorCount, store.OpLte, 0.0)}, []string{"e", "c", "a"}},
+		{"model ne", []store.Filter{f(store.FieldModel, store.OpNe, "gpt-x")}, []string{"b", "a"}},
+		{"model in", []store.Filter{f(store.FieldModel, store.OpIn, []any{"gpt-x"})}, []string{"a"}},
+		{"provider eq", []store.Filter{f(store.FieldProvider, store.OpEq, "openai")}, []string{"a"}},
+		{"provider contains", []store.Filter{f(store.FieldProvider, store.OpContains, "OPEN")}, []string{"a"}},
+		{"provider exists", []store.Filter{f(store.FieldProvider, store.OpExists, true)}, []string{"a"}},
+		{"engine_child_depth eq", []store.Filter{f(store.FieldEngineChildDepth, store.OpEq, 1.0)}, []string{"e"}},
+		{"engine_child_depth ne", []store.Filter{f(store.FieldEngineChildDepth, store.OpNe, 1.0)}, []string{}},
 		{"engine_child_depth gte", []store.Filter{f(store.FieldEngineChildDepth, store.OpGte, 1.0)}, []string{"e"}},
 		{"engine_child_depth lte", []store.Filter{f(store.FieldEngineChildDepth, store.OpLte, 0.0)}, []string{}},
-		{"engine_projection_state eq", []store.Filter{f(store.FieldEngineProjectionState, store.OpEq, "up_to_date")}, []string{"e"}},
+	}
+	// e is the only engine run, and an engine field keeps engine runs only, also for ne
+	// and exists false: each op finds e or nothing.
+	engineFields := []struct {
+		field store.FilterField
+		value string
+		ops   []store.FilterOp // the ops besides eq, ne and in
+	}{
+		{store.FieldEngineRunID, seed.runID.String(), []store.FilterOp{store.OpExists}},
+		{store.FieldEngineParentRunID, seed.parentID.String(), []store.FilterOp{store.OpExists}},
+		{store.FieldEngineRootRunID, seed.rootID.String(), []store.FilterOp{store.OpExists}},
+		{store.FieldEngineInstanceKey, "inst-1", []store.FilterOp{store.OpContains, store.OpExists}},
+		{store.FieldEngineDefinitionName, "order", []store.FilterOp{store.OpContains, store.OpExists}},
+		{store.FieldEngineDefinitionVersion, "v2", []store.FilterOp{store.OpContains, store.OpExists}},
+		{store.FieldEngineChildKey, "child-a", []store.FilterOp{store.OpContains, store.OpExists}},
+		{store.FieldEngineRunStatus, "waiting", nil},
+		{store.FieldEngineProjectionState, "up_to_date", nil},
+	}
+	for _, ef := range engineFields {
+		for _, op := range append([]store.FilterOp{store.OpEq, store.OpNe, store.OpIn}, ef.ops...) {
+			value, want := any(ef.value), []string{"e"}
+			switch op {
+			case store.OpNe:
+				want = []string{}
+			case store.OpIn:
+				value = []any{ef.value}
+			case store.OpExists:
+				value = false
+				want = []string{}
+			}
+			tests = append(tests, struct {
+				name    string
+				filters []store.Filter
+				want    []string
+			}{string(ef.field) + " " + string(op), []store.Filter{f(ef.field, op, value)}, want})
+		}
 	}
 	for _, tt := range tests {
 		result, err := s.ListTracesFiltered(ctx, store.TraceFilter{Scope: seed.scope, Filters: tt.filters, Limit: 10})
