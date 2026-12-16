@@ -3,6 +3,7 @@ package supervisor_test
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -308,6 +309,27 @@ func TestMarkingTriesAgain(t *testing.T) {
 	})
 }
 
+// While the database refuses the marking at the end of the start grace, an executor that
+// did not attach is unknown and not gone: its steps still look as if they run.
+func TestGraceEndMarkingTriesAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t)
+		s := supervise(t, f.db)
+		f.exec(t, "CREATE TRIGGER refuse BEFORE UPDATE ON engine_steps BEGIN SELECT RAISE(ABORT, 'refused'); END")
+		require.NoError(t, s.Start(context.Background()))
+		time.Sleep(grace + time.Minute)
+		synctest.Wait()
+		assert.Equal(t, supervisor.LivenessUnknown, s.Liveness("shim-a"))
+		assert.Empty(t, f.inDoubt(t))
+
+		f.exec(t, "DROP TRIGGER refuse")
+		liveness, err := s.AwaitLiveness(context.Background(), "shim-a")
+		require.NoError(t, err)
+		assert.Equal(t, supervisor.LivenessGone, liveness)
+		assert.Equal(t, []string{"a write", "b write"}, f.inDoubt(t))
+	})
+}
+
 // One supervisor at a time owns the engine of a file. Another one cannot write or attach,
 // and marks nothing, but it reads. It takes over when the owner closes.
 func TestOneOwner(t *testing.T) {
@@ -420,6 +442,89 @@ func TestReadInAnotherProcessDoesNotMigrate(t *testing.T) {
 	setEngineVersion(t, f, "99")
 	_, err = supervise(t, openStore(t, f.path)).Journal(ctx)
 	require.ErrorIs(t, err, journal.ErrSchemaTooNew)
+}
+
+// A server that has used the engine tables does not trust what it knew when it takes the
+// engine over: a newer continua can have migrated them in the meantime. It then refuses
+// to write and to read, and does not keep the owner lock.
+func TestTakeoverRefusesNewerTables(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	older := supervise(t, f.db)
+	reads, err := older.Journal(ctx)
+	require.NoError(t, err)
+	_, err = reads.Executor(ctx, "shim-a")
+	require.NoError(t, err)
+	setEngineVersion(t, f, "99")
+
+	require.ErrorIs(t, older.Start(ctx), journal.ErrSchemaTooNew)
+	_, err = older.Journal(ctx)
+	require.ErrorIs(t, err, journal.ErrSchemaTooNew)
+	setEngineVersion(t, f, "1")
+	require.NoError(t, supervise(t, openStore(t, f.path)).Start(ctx))
+}
+
+// Reads and a start in three processes meet on the tables of an older continua. The moment
+// in which one of them migrates is no reason for another to fail: none answers that the
+// tables are outdated or that another process owns the engine.
+func TestMigrationsTakeTurns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	f := &fixture{db: openStore(t, path), path: path}
+	setEngineVersion(t, f, "0")
+
+	read := func(s *supervisor.Supervisor) error {
+		_, err := s.Journal(ctx)
+		return err
+	}
+	start := func(s *supervisor.Supervisor) error { return s.Start(ctx) }
+	calls := map[*supervisor.Supervisor]func(*supervisor.Supervisor) error{
+		supervise(t, openStore(t, path)): read,
+		supervise(t, openStore(t, path)): read,
+		supervise(t, openStore(t, path)): start,
+	}
+
+	// A writer holds up the first migration until one of the calls has the owner lock.
+	results := make(chan error, len(calls))
+	require.NoError(t, f.db.WithEngineTx(ctx, func(*sql.Tx, store.Tx) error {
+		for s, call := range calls {
+			go func() { results <- call(s) }()
+		}
+		// The name of the lock must not change: versions of continua share it.
+		assert.Eventually(t, func() bool {
+			_, err := os.Stat(path + ".lock-62026121601")
+			return err == nil
+		}, 10*time.Second, time.Millisecond)
+		return nil
+	}))
+	for range calls {
+		assert.NoError(t, <-results)
+	}
+	version, _ := engineVersion(t, path)
+	assert.Equal(t, 1, version)
+}
+
+// A request that waits while another one starts the engine ends with its own context.
+func TestStartEndsWithItsRequest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	s := supervise(t, f.db)
+	cancelled, cancel := context.WithCancel(ctx)
+	started := make(chan error, 1)
+	require.NoError(t, openStore(t, f.path).WithEngineTx(ctx, func(*sql.Tx, store.Tx) error {
+		go func() { started <- s.Start(ctx) }()
+		assert.Eventually(t, func() bool {
+			_, err := os.Stat(f.path + ".lock-62026121601")
+			return err == nil
+		}, 10*time.Second, time.Millisecond)
+		cancel()
+		assert.ErrorIs(t, s.Start(cancelled), context.Canceled)
+		return nil
+	}))
+	require.NoError(t, <-started)
 }
 
 // A read on a file without engine tables leaves it without them.

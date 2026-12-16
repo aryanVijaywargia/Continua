@@ -10,18 +10,24 @@
 // One owner. Start takes a file lock next to the SQLite file and keeps it until Close.
 // While another process holds it, every engine write of this one fails with
 // ErrOwnedElsewhere, and its reads work. The OS drops the lock when its holder dies, also
-// by kill -9, so the next engine request of any process takes the engine over.
+// by kill -9, so the next engine request of any process takes the engine over. Start then
+// reads the version of the engine tables again: an older continua does not write to tables
+// that a newer owner migrated. The lock is on the open lock file, so nobody may delete
+// that file while a server runs: the next process would lock a new one and own the engine
+// too.
 //
 // Liveness. An executor (an MCP shim, a CLI undo run, an SDK process) holds an attachment
-// for its whole life. When its last attachment drops, its running write steps become
+// for its whole life. Its id belongs to one process: a new process that took the id of a
+// dead one would keep the steps of the dead one running. When its last attachment drops, its running write steps become
 // in_doubt. For the start grace after Start nothing becomes in_doubt, because the
 // executors of the last owner need time to attach again; when it ends, the running write
 // steps of every executor without an attachment become in_doubt. Steps without an
 // executor ran in the last owner itself, which is gone, so Start marks them at once.
 //
-// A step must begin only for an executor that is live in the same transaction: after the
-// grace, only the end of an attachment marks steps. If the attachment ends while that
-// transaction is open, the marking waits for it and finds the step.
+// A step must become running, by a begin or by a claim, only for an executor that is live
+// in the same transaction: after the grace, only the end of an attachment marks steps. If
+// the attachment ends while that transaction is open, the marking waits for it and finds
+// the step.
 package supervisor
 
 import (
@@ -36,8 +42,16 @@ import (
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
-// ownerLockKey names the owner lock for sqlite.Store.TryLock.
-const ownerLockKey = int64(62026121601)
+// The keys of the supervisor's locks on the SQLite file (sqlite.Store.Lock). They are the
+// same in every version of continua, because two versions can run on one file.
+const (
+	// ownerLockKey is the lock that the owner of the engine holds until it stops.
+	ownerLockKey = int64(62026121601)
+	// turnLockKey is the lock that a process holds while it tries to become the owner, or
+	// owns the engine only to migrate its tables before a read. Who holds it and cannot
+	// take the owner lock knows that another process owns the engine for longer.
+	turnLockKey = int64(62026121602)
+)
 
 // markRetryInterval is how long the supervisor waits after a marking transaction failed,
 // for example because another program holds the file's write lock.
@@ -75,10 +89,11 @@ type Supervisor struct {
 	// background is the goroutine that ends the start grace.
 	background sync.WaitGroup
 
-	// startMu orders Start, Close and the migration before a read. unlock releases the
-	// owner lock; it is nil while this process does not own the engine.
-	startMu sync.Mutex
-	unlock  func()
+	// starting holds one value while Start, Close or the migration before a read runs: a
+	// mutex whose wait ends with the request. It guards unlock, which releases the owner
+	// lock and is nil while this process does not own the engine.
+	starting chan struct{}
+	unlock   func()
 
 	// mu guards the fields below. No database call runs under it.
 	mu sync.Mutex
@@ -99,6 +114,7 @@ func New(db *sqlite.Store, grace time.Duration) *Supervisor {
 		db:       db,
 		journal:  journal.New(db),
 		grace:    grace,
+		starting: make(chan struct{}, 1),
 		attached: make(map[string]int),
 		marking:  make(map[string]int),
 		changed:  make(chan struct{}),
@@ -109,25 +125,30 @@ func New(db *sqlite.Store, grace time.Duration) *Supervisor {
 
 // Start makes this process the owner of the engine and starts the engine, once: later
 // calls do nothing. It fails with ErrOwnedElsewhere while another process owns the
-// engine, and a later call tries again.
+// engine, and a later call tries again. It fails with journal.ErrSchemaTooNew on engine
+// tables that a newer continua migrated.
 func (s *Supervisor) Start(ctx context.Context) error {
-	s.startMu.Lock()
-	defer s.startMu.Unlock()
+	if err := s.lockStarting(ctx); err != nil {
+		return err
+	}
+	defer s.unlockStarting()
 	if s.unlock != nil {
 		return nil
 	}
 	if s.stopping.Err() != nil {
 		return ErrStopping
 	}
-	unlock, err := s.lock(ctx)
+	endTurn, err := s.db.Lock(ctx, turnLockKey)
+	if err != nil {
+		return fmt.Errorf("wait to own the engine: %w", err)
+	}
+	defer endTurn()
+	unlock, err := s.own(ctx)
 	if err != nil {
 		return err
 	}
-	var marked int64
-	if err := s.journal.WithTx(ctx, func(tx *journal.Tx) (err error) {
-		marked, err = tx.MarkInDoubt(ctx, nil)
-		return err
-	}); err != nil {
+	marked, err := s.prepare(ctx)
+	if err != nil {
 		unlock()
 		return fmt.Errorf("start the engine: %w", err)
 	}
@@ -137,8 +158,20 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	return nil
 }
 
-// lock takes the owner lock, without waiting for another holder.
-func (s *Supervisor) lock(ctx context.Context) (unlock func(), err error) {
+// prepare migrates the engine tables and marks the steps without an executor in_doubt.
+func (s *Supervisor) prepare(ctx context.Context) (marked int64, err error) {
+	if err := s.journal.Migrate(ctx); err != nil {
+		return 0, err
+	}
+	err = s.journal.WithTx(ctx, func(tx *journal.Tx) (err error) {
+		marked, err = tx.MarkInDoubt(ctx, nil)
+		return err
+	})
+	return marked, err
+}
+
+// own takes the owner lock. The caller holds the turn lock.
+func (s *Supervisor) own(ctx context.Context) (unlock func(), err error) {
 	unlock, ok, err := s.db.TryLock(ctx, ownerLockKey)
 	if err != nil {
 		return nil, fmt.Errorf("take the engine's owner lock: %w", err)
@@ -147,6 +180,19 @@ func (s *Supervisor) lock(ctx context.Context) (unlock func(), err error) {
 		return nil, ErrOwnedElsewhere
 	}
 	return unlock, nil
+}
+
+func (s *Supervisor) lockStarting(ctx context.Context) error {
+	select {
+	case s.starting <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("wait for the engine to start: %w", ctx.Err())
+	}
+}
+
+func (s *Supervisor) unlockStarting() {
+	<-s.starting
 }
 
 // WithTx runs fn in one write transaction of the journal. It starts the engine first, so
@@ -163,41 +209,60 @@ func (s *Supervisor) WithTx(ctx context.Context, fn func(*journal.Tx) error) err
 // read after an upgrade works. It owns the engine for that moment: while another process
 // is the owner, it fails with both ErrSchemaOutdated and ErrOwnedElsewhere.
 func (s *Supervisor) Journal(ctx context.Context) (*journal.Store, error) {
-	outdated := s.journal.CheckSchema(ctx)
-	if outdated == nil {
-		return s.journal, nil
+	err := s.journal.CheckSchema(ctx)
+	if errors.Is(err, journal.ErrSchemaOutdated) {
+		err = s.migrate(ctx)
 	}
-	if !errors.Is(outdated, journal.ErrSchemaOutdated) {
-		return nil, outdated
-	}
-	s.startMu.Lock()
-	defer s.startMu.Unlock()
-	if s.unlock == nil {
-		unlock, err := s.lock(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("%w, and this process cannot migrate them: %w", outdated, err)
-		}
-		defer unlock()
-	}
-	if err := s.journal.Migrate(ctx); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	return s.journal, nil
 }
 
+// migrate migrates the engine tables of an older continua before a read.
+func (s *Supervisor) migrate(ctx context.Context) error {
+	if err := s.lockStarting(ctx); err != nil {
+		return err
+	}
+	defer s.unlockStarting()
+	if s.unlock != nil {
+		return s.journal.Migrate(ctx)
+	}
+	endTurn, err := s.db.Lock(ctx, turnLockKey)
+	if err != nil {
+		return fmt.Errorf("wait to migrate the engine tables: %w", err)
+	}
+	defer endTurn()
+	// The process that had the turn before this one can have migrated them.
+	outdated := s.journal.CheckSchema(ctx)
+	if !errors.Is(outdated, journal.ErrSchemaOutdated) {
+		return outdated
+	}
+	unlock, err := s.own(ctx)
+	if err != nil {
+		return fmt.Errorf("%w, and this process cannot migrate them: %w", outdated, err)
+	}
+	defer unlock()
+	return s.journal.Migrate(ctx)
+}
+
 // Attach records that a registered executor is alive, until the caller calls detach. It
-// starts the engine, and fails with journal.ErrNotFound for an executor that is not
-// registered.
+// starts the engine. For an executor that is not registered it fails with
+// journal.ErrNotFound and starts nothing.
 //
 // When detach ends the executor's last attachment, it marks the executor's running write
 // steps in_doubt before it returns, however long the database takes. It marks nothing
 // during the start grace, whose end looks at every executor, and nothing once the server
 // stops: the executor is alive then, and attaches to the next owner.
 func (s *Supervisor) Attach(ctx context.Context, executorID string) (detach func(), err error) {
-	if err := s.Start(ctx); err != nil {
+	reads, err := s.Journal(ctx)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := s.journal.Executor(ctx, executorID); err != nil {
+	if _, err := reads.Executor(ctx, executorID); err != nil {
+		return nil, err
+	}
+	if err := s.Start(ctx); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
@@ -357,8 +422,8 @@ func (s *Supervisor) Stop() {
 // ended and before the store closes.
 func (s *Supervisor) Close() {
 	s.Stop()
-	s.startMu.Lock()
-	defer s.startMu.Unlock()
+	s.starting <- struct{}{}
+	defer s.unlockStarting()
 	s.background.Wait()
 	if s.unlock != nil {
 		s.unlock()
