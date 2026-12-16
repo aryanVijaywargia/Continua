@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Copy as CopyIcon, Download, Search } from 'lucide-react';
+import { StepName } from '../../components/ui/TraceName';
 import { downloadTextFile } from '../../utils/downloadText';
 import {
   LOG_LEVELS,
@@ -9,11 +10,16 @@ import {
   type LogLine,
 } from '../../utils/traceLogs';
 import { InspectorEmptyState } from './CompactPayloadInspector';
+import { OpenStepButton } from './OpenStepButton';
+import { TimelineNotLoaded } from './TimelineNotLoaded';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
-/** Explicit log events with level filters, search, tail, copy, and download. */
-export function TraceLogsSection() {
-  const { events, selectSpanAndShowDetails, spanIndex } = useTraceDetailWorkspace();
+/**
+ * Explicit log events with level filters, search, tail, copy, and download.
+ * The step name of a line opens the step with `onOpenStep`.
+ */
+export function TraceLogsSection({ onOpenStep }: { onOpenStep: (spanId: string) => void }) {
+  const { events, spanIndex, timelineLoad } = useTraceDetailWorkspace();
   const [search, setSearch] = useState('');
   const [activeLevels, setActiveLevels] = useState<Record<LogLevel, boolean>>({
     info: true,
@@ -68,6 +74,10 @@ export function TraceLogsSection() {
       // ignore — clipboard might not be available
     }
   };
+
+  if (!timelineLoad.hasSnapshot) {
+    return <TimelineNotLoaded className="px-5 py-4" />;
+  }
 
   if (lines.length === 0) {
     return (
@@ -155,7 +165,7 @@ export function TraceLogsSection() {
           <div className="p-6 text-[var(--c-text-muted)]">No log lines match the current filters.</div>
         ) : (
           filtered.map((line, index) => {
-            const canSelect = Boolean(line.spanId && spanIndex.has(line.spanId));
+            const canOpenStep = Boolean(line.spanId && spanIndex.has(line.spanId));
             const rowBg =
               line.level === 'error'
                 ? 'rgba(239,68,68,0.05)'
@@ -168,12 +178,13 @@ export function TraceLogsSection() {
                 : line.level === 'warn'
                   ? 'var(--c-amber)'
                   : 'transparent';
+            // Below lg the fixed columns leave the message too little room, so it
+            // goes on its own line under the time, level, and step.
             return (
               <div
                 key={line.id}
-                className="grid items-baseline gap-3 py-1 pr-4"
+                className="grid grid-cols-[50px_auto_auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-0.5 py-1 pr-4 lg:grid-cols-[50px_130px_60px_200px_minmax(0,1fr)]"
                 style={{
-                  gridTemplateColumns: '50px 130px 60px 200px minmax(0, 1fr)',
                   background: rowBg,
                   borderLeft: `2px solid ${railColor}`,
                 }}
@@ -188,18 +199,14 @@ export function TraceLogsSection() {
                 >
                   {line.level}
                 </span>
-                {canSelect ? (
-                  <button
-                    type="button"
-                    onClick={() => selectSpanAndShowDetails(line.spanId!)}
-                    className="truncate text-left text-[var(--c-text-secondary)] hover:text-[var(--c-accent-text)]"
-                  >
-                    {line.source}
-                  </button>
+                {canOpenStep ? (
+                  <OpenStepButton name={line.source} onOpen={() => onOpenStep(line.spanId!)} />
                 ) : (
-                  <span className="truncate text-[var(--c-text-secondary)]">{line.source}</span>
+                  <span className="truncate text-[var(--c-text-secondary)]">
+                    <StepName name={line.source} />
+                  </span>
                 )}
-                <span className="whitespace-pre-wrap text-[var(--c-text-primary)]">
+                <span className="col-[2/-1] whitespace-pre-wrap break-words text-[var(--c-text-primary)] lg:col-auto">
                   {line.message}
                 </span>
               </div>

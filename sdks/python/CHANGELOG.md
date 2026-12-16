@@ -47,3 +47,10 @@ longer drops the whole batch (#640).
   the same bytes.
 - `SpanContext.set_error()` takes an exception as well as a string, and stores
   `"TypeName: message"`.
+
+Fixed: a wall clock that steps back during a trace or span (an NTP correction, a VM
+resume) no longer gives an `end_time` before `start_time`. The server rejects such a
+record, and the client dropped the whole chunk with it (#660).
+
+- `start_time` comes from the wall clock. `end_time` is `start_time` plus the time
+  measured by `time.monotonic()`, so it is never before `start_time`.

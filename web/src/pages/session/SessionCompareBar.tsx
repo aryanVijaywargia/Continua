@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Btn } from '../../components/DebuggerKit';
 import { StatusPill } from '../../components/ui/StatusPill';
+import { TraceName } from '../../components/ui/TraceName';
 import {
   buildCompareSearchParams,
   isTerminalTraceStatus,
@@ -116,7 +117,9 @@ function CompareSelectionCard({
       ) : trace ? (
         <div className="mt-1">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <p className="font-mono font-medium text-fg">{trace.name}</p>
+            <p className="font-mono font-medium text-fg">
+              <TraceName name={trace.name} />
+            </p>
             <StatusPill status={trace.status} />
           </div>
           {trace.trace_id ? (

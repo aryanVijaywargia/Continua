@@ -6,7 +6,8 @@ import functools
 import uuid
 from collections.abc import Callable
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from time import monotonic
 from typing import Any, TypeVar
 
 from .client import _get_client_if_initialized
@@ -94,6 +95,9 @@ class TraceContext:
             self.metadata = {**current_session.metadata, **self.metadata}
 
         self.start_time = datetime.now(timezone.utc)
+        # end_time is start_time plus monotonic elapsed time, so a wall clock that
+        # steps back (NTP, VM resume) never gives end_time before start_time.
+        self._start_monotonic = monotonic()
         self.end_time: datetime | None = None
         self.status = "running"
         self._input: Any | None = None
@@ -125,7 +129,7 @@ class TraceContext:
         exc_tb: Any,
     ) -> None:
         """Exit the trace context."""
-        self.end_time = datetime.now(timezone.utc)
+        self.end_time = self.start_time + timedelta(seconds=monotonic() - self._start_monotonic)
         self.status = "failed" if exc_type is not None else "completed"
         self._send_trace_end()
         _current_trace.reset(self._token)

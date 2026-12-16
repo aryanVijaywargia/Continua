@@ -942,17 +942,21 @@ describe('TracesPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('gives a trace without a name a visible, named link to its detail', async () => {
+  it.each([
+    ['an empty', ''],
+    ['a white-space-only', '   '],
+  ])('gives a trace with %s name a visible, named link to its detail', async (_kind, name) => {
     fetchMock.mockImplementation(
       buildFetchHandler({
-        list: () => jsonResponse({ traces: [{ ...TRACE_ONE, name: '' }], total: 1 }),
+        list: () => jsonResponse({ traces: [{ ...TRACE_ONE, name }], total: 1 }),
       })
     );
 
     renderTraceRoutes(['/traces']);
 
     const link = await screen.findByRole('link', { name: 'Unnamed trace checkout' });
-    expect(link).toHaveTextContent('Unnamed trace');
+    expect(link).toHaveTextContent(/^Unnamed trace$/);
+    expect(within(link).getByText('Unnamed trace')).toHaveClass('text-fg-3');
     expect(link).toHaveAttribute('href', `/traces/${TRACE_ONE.id}`);
   });
 
@@ -995,6 +999,23 @@ describe('TracesPage', () => {
       `/sessions/${SESSION_ID}`
     );
     expect(within(row).getByText('2 failed')).toBeInTheDocument();
+  });
+
+  it('links a session with a white-space-only external ID as "Unnamed session" (#674)', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        list: () =>
+          jsonResponse({ traces: [{ ...TRACE_ONE, session_external_id: '   ' }], total: 1 }),
+      })
+    );
+
+    renderTraceRoutes(['/traces']);
+    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+
+    const link = within(getTraceRow('Checkout Trace')).getByRole('link', { name: 'Unnamed session' });
+    expect(link).toHaveAttribute('href', `/sessions/${SESSION_ID}`);
+    expect(link).toHaveAttribute('title', SESSION_ID);
+    expect(within(link).getByText('Unnamed session')).toHaveClass('text-fg-3');
   });
 
   it('shows the random end of UUIDv7 trace and session IDs, so rows from one minute differ', async () => {

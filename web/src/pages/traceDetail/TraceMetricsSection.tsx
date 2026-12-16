@@ -1,6 +1,8 @@
 import { useCallback, useMemo, type ReactNode } from 'react';
 import type { Span } from '../../api/client';
+import { isNotClosedStep } from '../../components/trace/traceSteps';
 import type { StepDurations } from '../../components/trace/useStepDurations';
+import { StepName } from '../../components/ui/TraceName';
 import { formatCost, formatDuration, formatTokens, getTraceTiming } from '../../utils/format';
 import {
   bucketLatencies,
@@ -40,11 +42,16 @@ const METRIC_TONE_TEXT: Record<MetricTone, string> = {
  * else end minus start. Spans with no measurable duration are left out.
  */
 export function TraceMetricsSection({ durations }: { durations: StepDurations }) {
-  const { events, spans, trace, traceCostSeries } = useTraceDetailWorkspace();
+  const { events, nowMs, spans, timelineLoad, trace, traceCostSeries } =
+    useTraceDetailWorkspace();
 
   const totalSpans = spans.length;
   const failedSpans = spans.filter((span) => span.status === 'FAILED').length;
-  const runningSpans = spans.filter((span) => span.status === 'STARTED').length;
+  const timing = getTraceTiming(trace, nowMs);
+  // A step left open in a finished trace is not running (#669).
+  const runningSpans = spans.filter(
+    (span) => span.status === 'STARTED' && !isNotClosedStep(span, timing.running)
+  ).length;
   const completedSpans = spans.filter((span) => span.status === 'COMPLETED').length;
   const latencyOf = useCallback(
     (span: Span) => durations.byId.get(span.span_id)?.ms ?? null,
@@ -68,7 +75,6 @@ export function TraceMetricsSection({ durations }: { durations: StepDurations })
     (event) => event.event_type === 'error' || event.event_type === 'exception',
   ).length;
 
-  const timing = getTraceTiming(trace);
   const errorRate = totalSpans === 0 ? 0 : (failedSpans / totalSpans) * 100;
   const tokensIn = trace.total_tokens_in ?? 0;
   const tokensOut = trace.total_tokens_out ?? 0;
@@ -182,7 +188,10 @@ export function TraceMetricsSection({ durations }: { durations: StepDurations })
       sortedLatencies.length > 0 ? formatDuration(totalLatencyMs / sortedLatencies.length) : '—',
     ],
     ['Span kinds', spanKindCounts.length > 0 ? spanKindCounts.join(', ') : '—'],
-    ['Explicit events', `${explicitEventCount} · ${errorEventCount} error`],
+    [
+      'Explicit events',
+      timelineLoad.hasSnapshot ? `${explicitEventCount} · ${errorEventCount} error` : 'Not loaded',
+    ],
   ];
 
   const engineSignals: Array<[string, string]> = trace.engine
@@ -229,7 +238,9 @@ export function TraceMetricsSection({ durations }: { durations: StepDurations })
                     className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
                     style={{ background: statusToneFromSpan(row.status) }}
                   />
-                  <span className="truncate">{row.name}</span>
+                  <span className="truncate">
+                    <StepName name={row.name} />
+                  </span>
                 </div>
                 <div className="relative h-1.5 overflow-hidden rounded-full bg-[var(--c-surface-muted)]">
                   <div

@@ -6,7 +6,8 @@ import threading
 import traceback
 import uuid
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from time import monotonic
 from typing import Any, Literal
 
 from .client import _exception_text, _get_client_if_initialized
@@ -88,6 +89,9 @@ class SpanContext:
         self.kind = kind
         self.metadata = metadata or {}
         self.start_time = datetime.now(timezone.utc)
+        # end_time is start_time plus monotonic elapsed time, so a wall clock that
+        # steps back (NTP, VM resume) never gives end_time before start_time.
+        self._start_monotonic = monotonic()
         self.end_time: datetime | None = None
         self.status = "running"
         self.status_message: str | None = None
@@ -541,7 +545,7 @@ class SpanContext:
         exc_tb: Any,
     ) -> None:
         """Exit the span context."""
-        self.end_time = datetime.now(timezone.utc)
+        self.end_time = self.start_time + timedelta(seconds=monotonic() - self._start_monotonic)
         if exc_type is not None:
             self.status = "failed"
             self.status_message = str(exc_val)

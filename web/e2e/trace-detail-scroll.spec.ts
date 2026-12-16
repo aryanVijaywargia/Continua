@@ -252,6 +252,27 @@ test.describe('trace detail with a long step list', () => {
     await expectFixedChrome(page);
   });
 
+  test('shows the failed step on Execution after Jump to failed span on Metrics', async ({ page }) => {
+    await openLongTrace(page, '&tab=metrics&span=step-1');
+    await page
+      .getByRole('tabpanel', { name: 'Metrics' })
+      .getByRole('button', { name: `Jump to failed span ${FAILED_NAME}` })
+      .click();
+
+    const search = () => new URL(page.url()).searchParams;
+    await expect.poll(() => search().get('span')).toBe(`step-${FAILED_STEP}`);
+    expect(search().has('tab')).toBe(false);
+    await expect(
+      page.getByRole('tablist', { name: 'Trace detail sections' }).getByRole('tab', { name: 'Execution' })
+    ).toHaveAttribute('aria-selected', 'true');
+    await expect(waterfallRow(page, FAILED_NAME)).toHaveAttribute('aria-current', 'true');
+    await expectInsideStepList(waterfallRow(page, FAILED_NAME));
+    await expect(
+      page.getByRole('complementary', { name: 'Inspector' }).getByText('Gateway timeout').first()
+    ).toBeInViewport();
+    await expectFixedChrome(page);
+  });
+
   test('keeps the revealed step inside the list in a short window', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 560 });
     await openFailedTraceAndExpectReveal(page);

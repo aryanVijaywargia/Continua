@@ -4,19 +4,21 @@ import { useQuery } from '@tanstack/react-query';
 import {
   fetchSpans,
   fetchTrace,
+  isRecordNotFoundError,
   type Span,
   type Trace,
 } from '../api/client';
 import { SegmentedToggle } from '../components/trace/SegmentedToggle';
 import { useStepDurations } from '../components/trace/useStepDurations';
 import { ReasoningTab } from '../components/ReasoningTab';
+import { LoadErrorState, NotFoundState } from '../components/ui/PageState';
 import { TabPanel } from '../components/ui/Tabs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTraceDetailSectionParams } from '../hooks/useTraceDetailSearchParams';
-import { UNNAMED_TRACE_LABEL } from '../utils/format';
+import { getTraceTiming, traceLabel } from '../utils/format';
 import { buildTraceLineageChain, getReturnToDestination } from '../utils/traceLineage';
-import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
+import { buildProjectPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import {
   RUNNING_SPANS_REFRESH_INTERVAL_MS,
   useTraceTimeline,
@@ -25,7 +27,6 @@ import { useEnginePendingWork } from './useEnginePendingWork';
 import {
   DefinitionVersionMismatchBanner,
   TraceDetailEmptyState,
-  TraceDetailErrorState,
   TraceDetailTabs,
   TRACE_SECTION_TABS_ID,
   TraceSectionSurface,
@@ -44,6 +45,7 @@ import { TraceTimelineSection } from './traceDetail/TraceTimelineSection';
 import { MobileStepList } from './traceDetail/MobileStepList';
 import { TraceInspector } from './traceDetail/TraceInspector';
 import { TraceStatePanels } from './traceDetail/TraceStatePanels';
+import { TimelineNotLoaded } from './traceDetail/TimelineNotLoaded';
 import {
   fetchDirectChildTraces,
   fetchTraceLineageAncestors,
@@ -52,6 +54,7 @@ import { queryErrorMessage } from './traceDetail/queryError';
 import {
   useTraceDetailWorkspace,
   type PendingWorkState,
+  type TimelineLoadState,
 } from './traceDetail/traceDetailWorkspaceContext';
 
 const EMPTY_SPANS: Span[] = [];
@@ -109,7 +112,7 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
     refetchOnReconnect: false,
   });
   const trace = traceQuery.data ?? null;
-  useDocumentTitle(trace ? `${trace.name.trim() || UNNAMED_TRACE_LABEL} · Trace` : 'Trace');
+  useDocumentTitle(trace ? `${traceLabel(trace.name)} · Trace` : 'Trace');
   const lineageAncestorsQuery = useQuery({
     queryKey: [
       'trace-lineage-ancestors',
@@ -160,23 +163,57 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
     ]
   );
 
+  const refetchTimeline = timeline.refetch;
+  const timelineLoad = useMemo<TimelineLoadState>(
+    () => ({
+      hasSnapshot: timeline.hasSnapshot,
+      error: timeline.error,
+      retry: () => void refetchTimeline(),
+      load: async () => {
+        // With no timeline loaded, a refetch joins the load in progress.
+        const result = await refetchTimeline();
+        return result.data
+          ? { events: result.data.events }
+          : { error: queryErrorMessage(result.error) };
+      },
+    }),
+    [refetchTimeline, timeline.error, timeline.hasSnapshot]
+  );
+
   if (traceQuery.isLoading || spansQuery.isLoading) {
     return <TraceDetailEmptyState>Loading trace...</TraceDetailEmptyState>;
   }
 
-  if (traceQuery.error) {
+  const retryLoad = () => {
+    void traceQuery.refetch();
+    void spansQuery.refetch();
+    void timeline.refetch();
+  };
+
+  // A refetch that fails after the page loaded keeps the loaded page.
+  if (!trace && traceQuery.error) {
+    if (isRecordNotFoundError(traceQuery.error)) {
+      return (
+        <NotFoundState
+          title="Trace not found"
+          description="This trace does not exist in this project, or it was removed."
+          linkLabel="Go to Traces"
+          linkTo={buildProjectPath('/traces', currentProjectId)}
+        />
+      );
+    }
     return (
-      <TraceDetailErrorState>
+      <LoadErrorState retrying={traceQuery.isFetching} onRetry={retryLoad}>
         Error loading trace: {queryErrorMessage(traceQuery.error)}
-      </TraceDetailErrorState>
+      </LoadErrorState>
     );
   }
 
-  if (spansQuery.error) {
+  if (!spansQuery.data && spansQuery.error) {
     return (
-      <TraceDetailErrorState>
+      <LoadErrorState retrying={spansQuery.isFetching} onRetry={retryLoad}>
         Error loading spans: {queryErrorMessage(spansQuery.error)}
-      </TraceDetailErrorState>
+      </LoadErrorState>
     );
   }
 
@@ -191,11 +228,12 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
       spans={spans}
       events={timeline.events}
       timelineStatus={timelineStatus}
-      hasTimelineSnapshot={timeline.hasSnapshot}
+      timelineLoad={timelineLoad}
       isSpanDataReady={spansQuery.isSuccess}
       pendingWork={pendingWork}
       projectId={currentProjectId}
       returnTo={returnTo}
+      nowMs={spansQuery.dataUpdatedAt || Date.now()}
     >
       <TraceDetailBody
         childTraces={childTraces}
@@ -240,8 +278,10 @@ function TraceDetailBody({
     selectSpan,
     selectedSpanId,
     spans,
+    timelineLoad,
     timelineStatus,
     trace,
+    traceEndMs,
   } = useTraceDetailWorkspace();
   const isDesktop = useMediaQuery(DESKTOP_MEDIA_QUERY);
   const isMediumUp = useMediaQuery(MEDIUM_MEDIA_QUERY);
@@ -256,13 +296,16 @@ function TraceDetailBody({
   const [isNarrowStepOpen, setIsNarrowStepOpen] = useState(false);
   const [isTraceContextOpen, setIsTraceContextOpen] = useState(false);
   const replayPreviewEnabled = isReplayPreviewEnabled();
-  const durations = useStepDurations(spans);
+  // A step left open in a finished trace ends with the trace, not at the clock (#669).
+  const durations = useStepDurations(spans, traceEndMs, getTraceTiming(trace).running);
   // A tab this trace does not have shows Execution; the URL stays as it is.
   const activeSection =
     (section === 'engine' && !trace.engine) || (section === 'replay' && !replayPreviewEnabled)
       ? 'execution'
       : section;
 
+  // Shows the step from any tab: Execution and the step in one URL write, and
+  // on a narrow layout the step itself, not the step list.
   const jumpToSpan = (spanId: string) => {
     showSpanInExecution(spanId);
     setIsNarrowStepOpen(true);
@@ -317,9 +360,9 @@ function TraceDetailBody({
           <TraceSectionSurface
             flush
             title="Timeline"
-            description="Chronological trace events with step selection preserved."
+            description="Chronological trace events. Select a step name to open the step."
           >
-            <TraceTimelineSection />
+            <TraceTimelineSection onOpenStep={jumpToSpan} />
           </TraceSectionSurface>
         ) : (
           <TraceSectionSurface
@@ -327,7 +370,7 @@ function TraceDetailBody({
             title="Logs"
             description="Explicit logs, errors, exceptions, decisions, effects, and waits recorded by the trace."
           >
-            <TraceLogsSection />
+            <TraceLogsSection onOpenStep={jumpToSpan} />
           </TraceSectionSurface>
         )}
       </div>
@@ -337,7 +380,7 @@ function TraceDetailBody({
         description="Trace state, lineage, reasoning, and aggregate latency, token, cost, and state-change signals."
       >
         <div className="grid gap-4">
-          <TraceStatePanels />
+          <TraceStatePanels onSelectSpan={jumpToSpan} />
           <TraceLineageCard
             childTraces={childTraces}
             childTracesLoading={childTracesLoading}
@@ -351,7 +394,11 @@ function TraceDetailBody({
             trace={trace}
           />
           <TraceMetricsSection durations={durations} />
-          <ReasoningTab entries={reasoningEntries} onSelectSpan={showSpanInExecution} />
+          <ReasoningTab
+            entries={reasoningEntries}
+            notLoaded={timelineLoad.hasSnapshot ? null : <TimelineNotLoaded className="p-4" />}
+            onSelectSpan={jumpToSpan}
+          />
         </div>
       </TraceSectionSurface>
     ) : activeSection === 'engine' ? (
@@ -400,7 +447,7 @@ function TraceDetailBody({
 
       <TraceDetailTabs
         activeSection={activeSection}
-        eventCount={events.length}
+        eventCount={timelineLoad.hasSnapshot ? events.length : undefined}
         hasEngine={Boolean(trace.engine)}
         isNarrow={isNarrow}
         onChange={setActiveSection}

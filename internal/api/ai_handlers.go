@@ -1,0 +1,174 @@
+package api
+
+import (
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+
+	"github.com/continua-ai/continua/internal/ai"
+	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/continua-ai/continua/internal/config"
+)
+
+// aiMiddleware answers 404 for every /api/ai route on a server without AI: one that
+// runs without CONTINUA_AI_PREVIEW or with CONTINUA_AI_DISABLED. Without
+// CONTINUA_AUTH_TOKEN, it lets only this machine change the AI setup or use the stored
+// key: a client that could set the base URL and then run a test would get the key.
+func aiMiddleware(server *Server) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.URL.Path, "/api/ai/") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if server.aiService == nil {
+				http.NotFound(w, r)
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && server.authToken == "" && !fromLoopback(r) {
+				writeError(w, http.StatusForbidden, "remote_change",
+					"AI settings change only from this machine, or with CONTINUA_AUTH_TOKEN set")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// GetAISettings implements ServerInterface.
+func (s *Server) GetAISettings(w http.ResponseWriter, r *http.Request, _ GetAISettingsParams) {
+	projectID, ok := requestProjectID(w, r)
+	if !ok {
+		return
+	}
+	settings, err := s.aiService().Settings(r.Context(), projectID)
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, apiAISettings(&settings))
+}
+
+// UpdateAISettings implements ServerInterface.
+func (s *Server) UpdateAISettings(w http.ResponseWriter, r *http.Request, _ UpdateAISettingsParams) {
+	projectID, ok := requestProjectID(w, r)
+	if !ok {
+		return
+	}
+	var body AISettingsUpdate
+	if !decodeJSONRequest(w, r, &body) {
+		return
+	}
+	service := s.aiService()
+	err := service.Update(r.Context(), projectID, ai.Update{
+		Provider:    body.Provider,
+		BaseURL:     body.BaseUrl,
+		Model:       body.Model,
+		FastModel:   body.FastModel,
+		APIKey:      body.ApiKey,
+		Redact:      body.Redact,
+		ConsentHost: body.ConsentHost,
+	})
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	settings, err := service.Settings(r.Context(), projectID)
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, apiAISettings(&settings))
+}
+
+// TestAISettings implements ServerInterface.
+func (s *Server) TestAISettings(w http.ResponseWriter, r *http.Request) {
+	caps, err := s.aiService().Test(r.Context())
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, apiAICapabilities(caps))
+}
+
+// forwardingHeaders are the headers a proxy adds. chi's RealIP rewrites RemoteAddr from
+// the last three, so RemoteAddr is the peer's own address only when none is present.
+var forwardingHeaders = []string{"Forwarded", "True-Client-IP", "X-Real-IP", "X-Forwarded-For"}
+
+// fromLoopback reports a request that a client on this machine sent straight to the
+// server. A request with a forwarding header came through a proxy, so it is not one,
+// whatever address the header holds.
+func fromLoopback(r *http.Request) bool {
+	for _, name := range forwardingHeaders {
+		if r.Header.Values(name) != nil {
+			return false
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	return config.IsLoopbackHost(host)
+}
+
+func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, ai.ErrInvalidSetting):
+		writeError(w, http.StatusBadRequest, "invalid_setting", err.Error())
+	case errors.Is(err, ai.ErrSetByEnv):
+		writeError(w, http.StatusConflict, "set_by_env", err.Error())
+	case errors.Is(err, ai.ErrNotConfigured):
+		writeError(w, http.StatusConflict, "ai_not_configured", err.Error())
+	case errors.As(err, new(*ai.ConsentError)):
+		writeError(w, http.StatusConflict, "consent_required", err.Error())
+	case errors.Is(err, ai.ErrProvider):
+		writeError(w, http.StatusBadGateway, "provider_error", err.Error())
+	default:
+		slog.ErrorContext(r.Context(), "AI settings request", "path", r.URL.Path, "err", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to handle the AI settings")
+	}
+}
+
+func apiAISettings(settings *ai.Settings) AISettings {
+	out := AISettings{
+		Provider:        settings.Provider,
+		BaseUrl:         settings.BaseURL,
+		Model:           settings.Model,
+		FastModel:       settings.FastModel,
+		FromEnv:         append([]string{}, settings.FromEnv...),
+		ApiKey:          AIKey{Set: settings.KeySource != ""},
+		Redact:          settings.Redact,
+		RemoteHost:      settings.RemoteHost,
+		ConsentRequired: settings.ConsentRequired,
+	}
+	if out.ApiKey.Set {
+		source := AIKeySource(settings.KeySource)
+		out.ApiKey.Source = &source
+	}
+	if settings.KeyLast4 != "" {
+		out.ApiKey.Last4 = &settings.KeyLast4
+	}
+	if settings.Capabilities != nil {
+		caps := apiAICapabilities(*settings.Capabilities)
+		out.Capabilities = &caps
+	}
+	for _, spec := range llm.Specs() {
+		out.Providers = append(out.Providers, AIProviderInfo{Name: spec.Name, BaseUrl: spec.BaseURL, NeedsKey: spec.KeyEnv != ""})
+	}
+	return out
+}
+
+func apiAICapabilities(caps ai.Capabilities) AICapabilities {
+	out := AICapabilities{
+		Tools:         caps.Tools,
+		ParallelTools: caps.ParallelTools,
+		ContextWindow: caps.ContextWindow,
+		Cache:         caps.Cache,
+	}
+	if !caps.TestedAt.IsZero() {
+		out.TestedAt = &caps.TestedAt
+	}
+	return out
+}
