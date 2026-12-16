@@ -160,6 +160,20 @@ describe('AppShell', () => {
     expect(requestPath(fetchMock.mock.calls[0]?.[0])).toBe('/api/projects');
   });
 
+  it('shows no engine status on a server without the Go workflow engine (SQLite mode)', async () => {
+    engineHealthMock.mockResolvedValue(
+      jsonResponse({ code: 'engine_unavailable', message: 'No engine.' }, 501)
+    );
+    renderShell();
+
+    const primaryNav = await screen.findByRole('navigation', { name: 'Primary' });
+    await waitFor(() => expect(engineHealthMock).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(within(primaryNav).queryByTitle('Open engine health')).not.toBeInTheDocument()
+    );
+    expect(within(primaryNav).getByRole('link', { name: 'Runs' })).toBeInTheDocument();
+  });
+
   it('links the console brand to the traces list of the project', async () => {
     renderShell(`/sessions?project_id=${PRIMARY_PROJECT_ID}`);
 

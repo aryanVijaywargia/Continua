@@ -10,6 +10,7 @@ import { CommandPalette, type CommandPaletteCommand } from './CommandPalette';
 import {
   describeEngineStatus,
   engineHealthQueryOptions,
+  isEngineUnavailable,
   type EngineStatus,
 } from './ui/engineStatus';
 import { EngineStatusPill } from './ui/EngineStatusPill';
@@ -181,7 +182,9 @@ export function AppShell() {
     ...engineHealthQueryOptions(currentProjectId, ENGINE_STATUS_POLL_MS),
     enabled: projectReady,
   });
-  const engineStatus = describeEngineStatus(engineHealthQuery.data, engineHealthQuery.error);
+  const engineStatus = isEngineUnavailable(engineHealthQuery.error)
+    ? undefined
+    : describeEngineStatus(engineHealthQuery.data, engineHealthQuery.error);
 
   const handleProjectChange = (projectId: string) => {
     navigate(projectSwitchPath(location.pathname, location.search, projectId));
@@ -380,7 +383,7 @@ function RailNav({
   label,
   projectId,
 }: {
-  engineStatus: EngineStatus;
+  engineStatus?: EngineStatus;
   label: string;
   projectId?: string;
 }) {
@@ -402,13 +405,15 @@ function RailNav({
         <RailLink item={ENGINE_RUNS_NAV} projectId={projectId} />
       </div>
       <div className="mt-auto flex flex-col gap-px">
-        <NavLink
-          to={buildProjectPath('/tools/engine-health', projectId)}
-          title="Open engine health"
-          className={RAIL_LINK_CLASS}
-        >
-          <EngineStatusPill status={engineStatus} />
-        </NavLink>
+        {engineStatus ? (
+          <NavLink
+            to={buildProjectPath('/tools/engine-health', projectId)}
+            title="Open engine health"
+            className={RAIL_LINK_CLASS}
+          >
+            <EngineStatusPill status={engineStatus} />
+          </NavLink>
+        ) : null}
         <RailLink item={SETTINGS_NAV} projectId={projectId} />
       </div>
     </nav>

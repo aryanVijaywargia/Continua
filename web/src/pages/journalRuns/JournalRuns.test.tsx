@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Run, RunDetail, RunStep } from '../../api/client';
@@ -185,6 +185,20 @@ describe('journal runs on the runs page', () => {
       await screen.findByRole('heading', { name: 'No runs match this filter' })
     ).toBeInTheDocument();
     expect(router.state.location.search).toBe('?status=failed');
+  });
+
+  it('keeps the list on screen when the window gets the focus again', async () => {
+    serve();
+
+    renderTraceRoutes(['/engine/runs']);
+    const table = await screen.findByRole('table');
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    await waitFor(() => expect(getRequests(fetchMock, '/v1/runs')).toHaveLength(2));
+    expect(table).toBeInTheDocument();
+    expect(getRequests(fetchMock, '/v1/engine/health')).toHaveLength(1);
   });
 
   it('shows a load error with a retry', async () => {
