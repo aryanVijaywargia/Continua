@@ -48,6 +48,8 @@ linters:
             # A prefix: it also denies db/gen/go/platformsqlite.
             - pkg: github.com/continua-ai/continua/db/gen/go/platform
               desc: use the store.Store interface and the domain types of internal/store
+            - pkg: github.com/continua-ai/continua/db/gen/go/enginesqlite
+              desc: use internal/engine/journal, the only code that reads or writes the engine_* tables
             - pkg: github.com/continua-ai/continua/internal/store/pg
               desc: use the store.Store interface; only cmd/continua wires the Postgres store
             - pkg: modernc.org/sqlite

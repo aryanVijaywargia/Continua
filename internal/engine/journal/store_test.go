@@ -1,0 +1,425 @@
+package journal_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	engineschema "github.com/continua-ai/continua/db/schema/engine"
+	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/sqlite"
+)
+
+// fixture is a journal on a new SQLite file with one project.
+type fixture struct {
+	path    string
+	db      *sqlite.Store
+	j       *journal.Store
+	project uuid.UUID
+}
+
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	db := openStore(t, path)
+	project, err := db.GetOrCreateProjectByName(context.Background(), "journal")
+	require.NoError(t, err)
+	return fixture{path: path, db: db, j: journal.New(db), project: project.ID}
+}
+
+func openStore(t *testing.T, path string) *sqlite.Store {
+	t.Helper()
+	db, err := sqlite.Open(context.Background(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+	return db
+}
+
+// write runs fn in one journal transaction and fails the test on an error.
+func (f fixture) write(t *testing.T, fn func(context.Context, *journal.Tx)) {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, f.j.WithTx(ctx, func(tx *journal.Tx) error {
+		fn(ctx, tx)
+		return nil
+	}))
+}
+
+// newRun returns an open live gateway run.
+func newRun(project uuid.UUID) *journal.Run {
+	return &journal.Run{
+		ProjectID: project, Origin: journal.RunOriginGateway, Name: "agent", Status: journal.RunStatusOpen,
+		Mode: journal.RunModeLive,
+	}
+}
+
+// newTrace returns the function that creates a run's trace in tx.
+func newTrace(ctx context.Context, tx *journal.Tx, project uuid.UUID) func() (uuid.UUID, error) {
+	return func() (uuid.UUID, error) {
+		trace, err := tx.Platform.UpsertTrace(ctx, &store.UpsertTraceParams{
+			ProjectID: project, TraceID: uuid.NewString(), Status: "running",
+		})
+		return trace.ID, err
+	}
+}
+
+// putPayload prepares and stores value.
+func putPayload(ctx context.Context, t *testing.T, tx *journal.Tx, value string) journal.PayloadRef {
+	t.Helper()
+	prepared, err := journal.PreparePayload(json.RawMessage(value))
+	require.NoError(t, err)
+	ref, err := tx.PutPayload(ctx, prepared)
+	require.NoError(t, err)
+	return ref
+}
+
+// count returns the number of rows that query counts.
+func (f fixture) count(t *testing.T, query string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, f.db.ReadDB().QueryRowContext(context.Background(), query).Scan(&n))
+	return n
+}
+
+// setEngineVersion records version as the file's engine schema version.
+func (f fixture) setEngineVersion(t *testing.T, version int) {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, f.db.WithEngineTx(ctx, func(tx *sql.Tx, _ store.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO schema_versions (component, version) VALUES ('engine', ?)
+			ON CONFLICT (component) DO UPDATE SET version = excluded.version`, version)
+		return err
+	}))
+}
+
+// createRun creates a run that change adjusts.
+func (f fixture) createRun(t *testing.T, change func(*journal.Run)) journal.Run {
+	t.Helper()
+	var run journal.Run
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		r := newRun(f.project)
+		if change != nil {
+			change(r)
+		}
+		var created bool
+		var err error
+		run, created, err = tx.CreateRun(ctx, r, newTrace(ctx, tx, f.project))
+		require.NoError(t, err)
+		require.True(t, created)
+	})
+	return run
+}
+
+// engineTables returns the names of the engine tables in the file.
+func engineTables(t *testing.T, db *sqlite.Store) []string {
+	t.Helper()
+	rows, err := db.ReadDB().QueryContext(context.Background(),
+		`SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'engine\_%' ESCAPE '\' ORDER BY name`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var names []string
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+		names = append(names, name)
+	}
+	require.NoError(t, rows.Err())
+	return names
+}
+
+// engineVersion returns the version of the component "engine", and whether the file
+// records one.
+func engineVersion(t *testing.T, path string) (int, bool) {
+	t.Helper()
+	versions, err := sqlite.SchemaVersions(context.Background(), path)
+	require.NoError(t, err)
+	version, ok := versions["engine"]
+	return version, ok
+}
+
+// A read on a file that no engine write touched finds nothing and creates no engine
+// table (#457).
+func TestReadsOnAFreshFileCreateNoTable(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	id := uuid.New()
+	tests := []struct {
+		name    string
+		read    func() (any, error)
+		want    any
+		wantErr error
+	}{
+		{"get a run", func() (any, error) { return f.j.GetRun(ctx, f.project, id) }, journal.RunDetail{}, journal.ErrNotFound},
+		{"get a run by key", func() (any, error) { return f.j.RunByKey(ctx, f.project, "agent", "k") }, journal.Run{}, journal.ErrNotFound},
+		{"list runs", func() (any, error) { return f.j.ListRuns(ctx, journal.RunFilter{ProjectID: f.project, Limit: 10}) }, journal.RunList{}, nil},
+		{"get a gate", func() (any, error) { return f.j.GetGate(ctx, f.project, id) }, journal.Gate{}, journal.ErrNotFound},
+		{"list gates", func() (any, error) { return f.j.ListGates(ctx, journal.GateFilter{ProjectID: f.project, Limit: 10}) }, journal.GateList{}, nil},
+		{"count gates", func() (any, error) { return f.j.CountGates(ctx, journal.GateFilter{ProjectID: f.project}) }, 0, nil},
+		{"get a payload", func() (any, error) { return f.j.Payload(ctx, "00") }, json.RawMessage(nil), journal.ErrNotFound},
+		{"get an executor", func() (any, error) { return f.j.Executor(ctx, "shim-1") }, journal.Executor{}, journal.ErrNotFound},
+		{"get the active policy", func() (any, error) { return f.j.ActivePolicy(ctx) }, journal.Policy{}, journal.ErrNotFound},
+	}
+	for _, tt := range tests {
+		got, err := tt.read()
+		require.ErrorIs(t, err, tt.wantErr, tt.name)
+		assert.Equal(t, tt.wantErr != nil, errors.Is(err, store.ErrNotFound), tt.name)
+		assert.Equal(t, tt.want, got, tt.name)
+	}
+
+	assert.Empty(t, engineTables(t, f.db))
+	_, recorded := engineVersion(t, f.path)
+	assert.False(t, recorded)
+}
+
+// The first write creates the engine tables and records their version, once, also when
+// the first writes race: in one process, and in two processes on the same file. The
+// migration has no IF NOT EXISTS, so a second creation would fail a write.
+func TestRacingFirstWritesCreateTheTablesOnce(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		stores int
+	}{
+		{name: "one server", stores: 1},
+		{name: "two servers on one file", stores: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			f := newFixture(t)
+			require.Empty(t, engineTables(t, f.db))
+			journals := []*journal.Store{f.j}
+			for len(journals) < tt.stores {
+				journals = append(journals, journal.New(openStore(t, f.path)))
+			}
+
+			const writes = 8
+			errs := make([]error, writes)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for i := range writes {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					errs[i] = journals[i%len(journals)].WithTx(ctx, func(tx *journal.Tx) error {
+						_, _, err := tx.CreateRun(ctx, newRun(f.project), newTrace(ctx, tx, f.project))
+						return err
+					})
+				}()
+			}
+			close(start)
+			wg.Wait()
+			for _, err := range errs {
+				require.NoError(t, err)
+			}
+
+			assert.Equal(t, []string{
+				"engine_executors", "engine_gates", "engine_payloads", "engine_policy", "engine_runs", "engine_steps",
+			}, engineTables(t, f.db))
+			migrations, err := fs.Glob(engineschema.Migrations, "*.sql")
+			require.NoError(t, err)
+			version, recorded := engineVersion(t, f.path)
+			assert.True(t, recorded)
+			assert.Equal(t, len(migrations), version)
+			runs, err := f.j.ListRuns(ctx, journal.RunFilter{ProjectID: f.project, Limit: writes})
+			require.NoError(t, err)
+			assert.Equal(t, writes, runs.Total)
+		})
+	}
+}
+
+// A journal that has written nothing reads what another process wrote to the file.
+func TestReadAfterAnotherProcessCreatedTheTables(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	reader := journal.New(openStore(t, f.path))
+	run := f.createRun(t, nil)
+
+	got, err := reader.GetRun(ctx, f.project, run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, run, got.Run)
+}
+
+// The first read of a server only reads: inside an open platform write it does not wait
+// for the write connection, whatever version the engine tables have. It does not migrate
+// older tables; the next write does.
+func TestFirstReadDoesNotWaitForAWriter(t *testing.T) {
+	t.Parallel()
+	migrations, err := fs.Glob(engineschema.Migrations, "*.sql")
+	require.NoError(t, err)
+	known := len(migrations)
+	tests := []struct {
+		name string
+		// create creates the engine tables before the read.
+		create bool
+		// version, when it is set, replaces the recorded version.
+		version      *int
+		wantErr      error
+		wantWriteErr error
+	}{
+		{name: "no tables", wantErr: journal.ErrNotFound},
+		{name: "current tables", create: true},
+		{name: "older tables", version: ptr(0), wantErr: journal.ErrSchemaOutdated},
+		{name: "newer tables", create: true, version: ptr(known + 1), wantErr: sqlite.ErrSchemaTooNew, wantWriteErr: sqlite.ErrSchemaTooNew},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			run := journal.Run{ID: uuid.New()}
+			if tt.create {
+				run = f.createRun(t, nil)
+			}
+			if tt.version != nil {
+				f.setEngineVersion(t, *tt.version)
+			}
+
+			restarted := journal.New(f.db)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			require.NoError(t, f.db.WithTx(ctx, func(store.Tx) error {
+				got, err := restarted.GetRun(ctx, f.project, run.ID)
+				require.ErrorIs(t, err, tt.wantErr)
+				if tt.wantErr == nil {
+					assert.Equal(t, run, got.Run)
+				}
+				return nil
+			}))
+			if tt.version != nil {
+				version, _ := engineVersion(t, f.path)
+				assert.Equal(t, *tt.version, version, "a read must not migrate")
+			}
+
+			require.ErrorIs(t, restarted.WithTx(ctx, func(*journal.Tx) error { return nil }), tt.wantWriteErr)
+			if tt.wantWriteErr == nil {
+				version, _ := engineVersion(t, f.path)
+				assert.Equal(t, known, version)
+			}
+		})
+	}
+}
+
+// A step and its span commit together, and neither stays when the transaction fails.
+func TestAStepAndItsSpanCommitTogether(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	write := func(key string, result error) error {
+		return f.j.WithTx(ctx, func(tx *journal.Tx) error {
+			step, err := tx.InsertStep(ctx, newStep(run.ID, key))
+			require.NoError(t, err)
+			require.NoError(t, tx.Platform.UpsertSpan(ctx, &store.UpsertSpanParams{
+				ProjectID: f.project, TraceID: run.TraceID, SpanID: step.SpanID, Name: "merge", Type: "tool",
+				Status: "running", Level: "default", StartTime: tx.Now(),
+			}))
+			return result
+		})
+	}
+
+	failed := errors.New("upstream refused")
+	require.ErrorIs(t, write("a", failed), failed)
+	assert.Zero(t, f.count(t, "SELECT count(*) FROM engine_steps"))
+	assert.Zero(t, f.count(t, "SELECT count(*) FROM spans"))
+
+	require.NoError(t, write("a", nil))
+	assert.Equal(t, 1, f.count(t, "SELECT count(*) FROM engine_steps"))
+	assert.Equal(t, 1, f.count(t, "SELECT count(*) FROM spans"))
+}
+
+// The queries on the open steps search the status index, on a new file and with the
+// planner statistics of a file whose steps are almost all completed. The start sweep
+// looks for the running steps of executors that are gone, and an executor polls for the
+// compensations of its servers.
+func TestOpenStepQueriesSearchTheStatusIndex(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	const search = "SEARCH engine_steps USING INDEX idx_engine_steps_status "
+	tests := []struct {
+		name, query, plan string
+		args              []any
+	}{
+		{
+			name:  "executors with running steps",
+			query: "SELECT DISTINCT executor_id FROM engine_steps WHERE status = 'running' AND executor_id IS NOT NULL",
+			plan:  "SEARCH engine_steps USING COVERING INDEX idx_engine_steps_status (status=? AND executor_id>?)",
+		},
+		{
+			name:  "running steps of an executor",
+			query: "SELECT * FROM engine_steps WHERE status = ? AND executor_id = ?",
+			plan:  search + "(status=? AND executor_id=?)",
+			args:  []any{"running", "shim-1"},
+		},
+		{
+			name:  "undo poll",
+			query: "SELECT * FROM engine_steps WHERE kind = 'undo' AND status = ? AND server IN (?, ?)",
+			plan:  search + "(status=?)",
+			args:  []any{"pending", "github", "stripe"},
+		},
+	}
+	check := func(file string) {
+		for _, tt := range tests {
+			var id, parent, notUsed int
+			var plan string
+			require.NoError(t, f.db.ReadDB().QueryRowContext(ctx, "EXPLAIN QUERY PLAN "+tt.query, tt.args...).
+				Scan(&id, &parent, &notUsed, &plan))
+			assert.Equal(t, tt.plan, plan, "%s, %s", tt.name, file)
+		}
+	}
+	check("new file")
+
+	require.NoError(t, f.db.WithEngineTx(ctx, func(tx *sql.Tx, _ store.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			WITH RECURSIVE n (seq) AS (SELECT 1 UNION ALL SELECT seq + 1 FROM n WHERE seq < 2000)
+			INSERT INTO engine_steps (run_id, seq, step_key, kind, effect, status, executor_id, span_id)
+			SELECT ?, seq, seq, 'mcp', 'write', iif(seq = 2000, 'running', 'completed'), 'shim-1', seq FROM n`, run.ID.String())
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "ANALYZE")
+		return err
+	}))
+	check("with statistics")
+}
+
+// Deleting a project deletes its runs, steps and gates. An executor that was bound to
+// one of its runs stays, unbound.
+func TestDeletingAProjectDeletesItsJournal(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		step, err := tx.InsertStep(ctx, newStep(run.ID, "github/merge:1"))
+		require.NoError(t, err)
+		_, err = tx.InsertGate(ctx, newGate(f.project, &step))
+		require.NoError(t, err)
+		_, err = tx.RegisterExecutor(ctx, &journal.Executor{ID: "shim-1", Kind: journal.ExecutorKindShim, Cwd: "/w", RunID: &run.ID})
+		require.NoError(t, err)
+	})
+
+	require.NoError(t, f.db.DeleteProject(ctx, f.project))
+	for _, table := range []string{"engine_runs", "engine_steps", "engine_gates"} {
+		assert.Zero(t, f.count(t, "SELECT count(*) FROM "+table), table)
+	}
+	executor, err := f.j.Executor(ctx, "shim-1")
+	require.NoError(t, err)
+	assert.Nil(t, executor.RunID)
+}

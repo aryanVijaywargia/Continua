@@ -262,6 +262,20 @@ func (s *Store) WithTx(ctx context.Context, fn func(store.Tx) error) error {
 	return s.writeTx(ctx, func(tx *Tx) error { return fn(tx) })
 }
 
+// WithEngineTx runs fn in one write transaction, as WithTx does, and also hands fn the
+// transaction itself: the engine journal (internal/engine/journal, #457) writes its own
+// tables there, and the platform's rows through store.Tx, so a step and its span commit
+// together, and the engine adds no second writer to the file.
+func (s *Store) WithEngineTx(ctx context.Context, fn func(*sql.Tx, store.Tx) error) error {
+	return s.writeTx(ctx, func(tx *Tx) error { return fn(tx.sql, tx) })
+}
+
+// ReadDB lets the engine journal run its own queries without the write connection. Its
+// connections are query_only: a write on them fails.
+func (s *Store) ReadDB() *sql.DB {
+	return s.read
+}
+
 // writeTx runs fn in one write transaction and commits when fn returns nil.
 func (s *Store) writeTx(ctx context.Context, fn func(*Tx) error) error {
 	return s.withWriteConn(ctx, func(conn *sql.Conn) error {
@@ -273,7 +287,7 @@ func (s *Store) writeTx(ctx context.Context, fn func(*Tx) error) error {
 
 		// The write lock is held from here to the commit, so a transaction that commits
 		// later reads a later clock, as Postgres's NOW() does for a later transaction.
-		tx := &Tx{q: s.writeQ.WithTx(sqlTx), now: time.Now().UnixMicro()}
+		tx := &Tx{q: s.writeQ.WithTx(sqlTx), sql: sqlTx, now: time.Now().UnixMicro()}
 		if err := fn(tx); err != nil {
 			return conflictOrErr(err)
 		}
@@ -402,8 +416,8 @@ func isBusy(err error) bool {
 	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
-// isUniqueViolation reports whether err is a write that a unique index refused.
-func isUniqueViolation(err error) bool {
+// IsUniqueViolation reports whether err is a write that a unique index refused.
+func IsUniqueViolation(err error) bool {
 	var sqliteErr *moderncsqlite.Error
 	return errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
 }
@@ -411,6 +425,8 @@ func isUniqueViolation(err error) bool {
 // Tx implements store.Tx on a SQLite write transaction.
 type Tx struct {
 	q *platformsqlite.Queries
+	// sql is the transaction itself, for the engine journal (WithEngineTx).
+	sql *sql.Tx
 	// now is the transaction's clock, in microseconds since the Unix epoch: every row it
 	// writes gets the same time, as with Postgres's NOW().
 	now int64

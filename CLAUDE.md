@@ -99,7 +99,7 @@ There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal
 
 ### Sources of truth
 - REST: `contracts/openapi/openapi.yaml`
-- SQLC inputs: `db/platform/queries/*.sql` (Postgres) and `db/platform/queries/sqlite/*.sql` (SQLite, #450)
+- SQLC inputs: `db/platform/queries/*.sql` (Postgres), `db/platform/queries/sqlite/*.sql` (SQLite, #450) and `db/platform/queries/engine/*.sql` (the engine v2 journal, #457)
 
 ### Required generation step
 Run `make generate` after changing:
@@ -115,6 +115,7 @@ Never hand-edit:
 - `internal/api/server_gen.go`
 - `db/gen/go/platform/*`
 - `db/gen/go/platformsqlite/*`
+- `db/gen/go/enginesqlite/*`
 
 Note: `make generate` copies the generated Go server code into `internal/api/server_gen.go`.
 
@@ -151,6 +152,7 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 - Existing migrations are immutable.
 - Create new migrations with `make migrate-create name=<description>`.
 - The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Open`. `internal/store/sqlite` implements `store.Store` on it (#451); `cmd/continua` wires it when `DATABASE_URL` is not set (#453). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
+- The engine v2 journal (#457) is the `engine_*` tables in the same SQLite file. Their schema is `db/schema/engine/`, with its own `engine` row in `schema_versions`; the first journal write creates them, a read never does. `internal/engine/journal` is the only code that reads or writes them. No handler uses it yet.
 
 ## Workflow Patterns
 
