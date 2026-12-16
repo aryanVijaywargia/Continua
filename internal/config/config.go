@@ -17,6 +17,9 @@ import (
 // DefaultPort is the server's port when PORT is not set.
 const DefaultPort = 8080
 
+// defaultEngineStartGrace is EngineConfig.StartGrace when ENGINE_START_GRACE is not set.
+const defaultEngineStartGrace = 3 * time.Second
+
 // Config holds the application configuration, loaded from environment variables only.
 type Config struct {
 	Server   ServerConfig
@@ -52,11 +55,15 @@ type DatabaseConfig struct {
 	Path string
 }
 
-// EngineConfig holds the engine retention and lease settings.
+// EngineConfig holds the engine settings. Retention and the lease grace belong to the
+// engine on Postgres, the start grace to engine v2 (#578).
 type EngineConfig struct {
 	ProjectionRetentionAfter time.Duration
 	HistoryRetentionAfter    time.Duration
 	LeaseCompletionGrace     time.Duration
+	// StartGrace is how long after the engine starts an executor has to attach again
+	// before its running write steps become in_doubt, from ENGINE_START_GRACE.
+	StartGrace time.Duration
 }
 
 // AIConfig holds the AI settings that the environment sets. A value set here wins over
@@ -289,6 +296,10 @@ func loadEngineConfig() (EngineConfig, error) {
 	if err != nil {
 		return EngineConfig{}, err
 	}
+	startGrace, err := loadDuration("ENGINE_START_GRACE", defaultEngineStartGrace)
+	if err != nil {
+		return EngineConfig{}, err
+	}
 	if historyRetentionAfter > 0 && projectionRetentionAfter <= 0 {
 		return EngineConfig{}, errors.New("ENGINE_HISTORY_RETENTION_AFTER requires ENGINE_PROJECTION_RETENTION_AFTER to be set and greater than zero")
 	}
@@ -300,6 +311,7 @@ func loadEngineConfig() (EngineConfig, error) {
 		ProjectionRetentionAfter: projectionRetentionAfter,
 		HistoryRetentionAfter:    historyRetentionAfter,
 		LeaseCompletionGrace:     leaseCompletionGrace,
+		StartGrace:               startGrace,
 	}, nil
 }
 
