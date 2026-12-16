@@ -6,7 +6,8 @@ import {
 } from '../../components/trace/traceSteps';
 import type { StepDurations } from '../../components/trace/useStepDurations';
 import { SpanKindTag } from '../../components/ui/SpanKindTag';
-import { formatDerivedDuration, getTraceTiming } from '../../utils/format';
+import { StepName } from '../../components/ui/TraceName';
+import { formatDerivedDuration, getTraceTiming, stepLabel } from '../../utils/format';
 import { TraceStatePanels } from './TraceStatePanels';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
@@ -18,9 +19,9 @@ export function MobileStepList({
   durations: StepDurations;
   onOpenStep: (spanId: string) => void;
 }) {
-  const { selectedSpanId, spans, trace } = useTraceDetailWorkspace();
+  const { nowMs, selectedSpanId, spans, trace } = useTraceDetailWorkspace();
   const [showFast, setShowFast] = useState(false);
-  const traceMs = getTraceTiming(trace).durationMs;
+  const traceMs = getTraceTiming(trace, nowMs).durationMs;
 
   const { fast, slow } = useMemo(() => {
     const sorted = [...spans].sort(
@@ -44,7 +45,7 @@ export function MobileStepList({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="p-4 empty:hidden">
-        <TraceStatePanels />
+        <TraceStatePanels onSelectSpan={onOpenStep} />
       </div>
       <p className="border-b border-line px-4 py-2 text-[11px] text-fg-3">
         {durations.anyDerived ? 'Sorted by derived duration' : 'Sorted by duration'} ·{' '}
@@ -62,7 +63,7 @@ export function MobileStepList({
             <li key={span.id} className="border-b border-line">
               <button
                 type="button"
-                aria-label={`Select step ${span.name}`}
+                aria-label={`Select step ${stepLabel(span.name)}`}
                 aria-current={isSelected ? 'true' : undefined}
                 onClick={() => onOpenStep(span.span_id)}
                 className={`flex w-full items-center gap-3 px-4 py-2.5 text-left ${
@@ -76,7 +77,7 @@ export function MobileStepList({
                       span.status === 'FAILED' ? 'text-err' : 'text-fg'
                     }`}
                   >
-                    {span.name}
+                    <StepName name={span.name} />
                   </span>
                   <span className="mt-0.5 block text-[11px] text-fg-3">
                     {span.status === 'FAILED' ? 'Failed · ' : ''}

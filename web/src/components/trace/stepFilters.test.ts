@@ -30,7 +30,7 @@ function setup() {
   });
   const fast = createSpan({ span_id: 'fast', name: 'fast', kind: 'LLM', parent_span_id: 'root', latency_ms: 2 });
   const spans = [root, plan, tool, failed, fast];
-  const durations = new Map(spans.map((span) => [span.span_id, getStepDuration(span, 0)]));
+  const durations = new Map(spans.map((span) => [span.span_id, getStepDuration(span, 0, false)]));
   const rows = flattenPreorder(buildSpanTree(spans));
   const run = (filters: Partial<StepFilters>, selected: string | null = null) =>
     filterStepRows(rows, buildSpanIndex(spans), { ...NO_STEP_FILTERS, ...filters }, durations, selected).map(
@@ -69,6 +69,9 @@ describe('step filter helpers', () => {
     const params = new URLSearchParams('span=s1&errors=1&kinds=LLM,BOGUS,TOOL');
     const filters = parseStepFilters(params);
     expect(filters).toEqual({ errorsOnly: true, slowOnly: false, kinds: new Set(['LLM', 'TOOL']) });
+    expect(parseStepFilters(new URLSearchParams('kinds=RETRIEVAL,GUARDRAIL')).kinds).toEqual(
+      new Set(['RETRIEVAL', 'GUARDRAIL'])
+    );
 
     const next = serializeStepFilters(params, { ...filters, errorsOnly: false, slowOnly: true });
     expect(next.toString()).toBe('span=s1&kinds=LLM%2CTOOL&slow=1');

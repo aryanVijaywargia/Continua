@@ -428,6 +428,26 @@ export function createSpan(overrides: Partial<Span> = {}): Span {
   };
 }
 
+const CHAIN_STEP_NAMES = [
+  'research_agent.delegate',
+  'planner.next_step',
+  'llm.chat_completion',
+  'tool.search_documents',
+];
+
+/** A chain of `length` steps: step `d-N` is the child of `d-(N-1)`, so `d-N` is at depth N. */
+export function createSpanChain(length: number): Span[] {
+  return Array.from({ length }, (_, n) =>
+    createSpan({
+      span_id: `d-${n}`,
+      parent_span_id: n === 0 ? undefined : `d-${n - 1}`,
+      name: `${CHAIN_STEP_NAMES[n % CHAIN_STEP_NAMES.length]}.${n}`,
+      started_at: new Date(Date.parse('2026-03-14T10:00:00.000Z') + n * 10).toISOString(),
+      ended_at: new Date(Date.parse('2026-03-14T10:00:02.000Z') - n * 10).toISOString(),
+    })
+  );
+}
+
 export function createTimelineEvent(
   overrides: Partial<TimelineEvent> = {}
 ): TimelineEvent {

@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { RefreshCw } from 'lucide-react';
 import { fetchSpans, fetchTraces, type FetchTracesParams } from '../api/client';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { formatCost, formatDuration, formatTokens } from '../utils/format';
 import {
   appendProjectToPath,
@@ -63,6 +64,7 @@ function missingStepsNote(missing: number): string | null {
 }
 
 export function OverviewPage() {
+  useDocumentTitle('Overview');
   const location = useLocation();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();

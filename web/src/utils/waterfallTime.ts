@@ -25,6 +25,12 @@ interface DeriveWaterfallWindowOptions {
   traceEndedAt?: string | null;
   spans: Span[];
   events: TimelineEvent[];
+  /**
+   * The time running steps are measured up to (see `useStepDurations`). A
+   * trace without a recorded end runs to at least this time, so the axis
+   * agrees with the durations of its running steps.
+   */
+  runningUntilMs?: number | null;
 }
 
 export function deriveWaterfallWindow({
@@ -32,6 +38,7 @@ export function deriveWaterfallWindow({
   traceEndedAt,
   spans,
   events,
+  runningUntilMs,
 }: DeriveWaterfallWindowOptions): WaterfallWindow | null {
   const traceStartMs = parseTimestamp(traceStartedAt);
   let earliestSpanStartMs: number | null = null;
@@ -80,6 +87,7 @@ export function deriveWaterfallWindow({
     Math.max(
       latestSpanTimestampMs ?? startMs,
       latestEventMs ?? startMs,
+      runningUntilMs ?? startMs,
       startMs
     );
   if (endMs === null) {

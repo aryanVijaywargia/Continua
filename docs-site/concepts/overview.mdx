@@ -88,8 +88,10 @@ Implemented read endpoints:
 GET /api/traces
 GET /api/traces/{id}
 GET /api/traces/{id}/spans   (span rows without input, output, or metadata payloads)
-GET /api/traces/{id}/spans/{span_uuid}/payload
+GET /api/traces/{id}/spans/{span_uuid}/payload   (whole, or a window of its text with max_chars, offset, json_path or grep)
 GET /api/traces/{id}/events
+GET /api/traces/{id}/digest   (compact outline: failures, retry safety, waits, slowest path, totals)
+GET /api/traces/{id}/find     (regular expression search in one trace)
 GET /api/sessions
 GET /api/sessions/{id}
 GET /api/sessions/{id}/narrative
@@ -112,7 +114,7 @@ derived from spans.
 Source-of-truth files:
 
 - REST: `contracts/openapi/openapi.yaml`
-- SQLC inputs: `db/platform/queries/*.sql` (Postgres) and `db/platform/queries/sqlite/*.sql` (SQLite)
+- SQLC inputs: `db/platform/queries/*.sql` (Postgres), `db/platform/queries/sqlite/*.sql` (SQLite) and `db/platform/queries/engine/*.sql` (the engine v2 journal)
 
 Run `make generate` after changing any of the above.
 

@@ -31,3 +31,26 @@ stores it, so data from a finished `flush()` can be read back at once.
 To upgrade, remove `api_key=...` and `ingest_mode=...` from every call, and remove
 calls to `wait_for_batch()`. If you sent data to a project other than `default`,
 pass `project=` or set `CONTINUA_PROJECT`.
+
+Fixed: one value that JSON cannot encode, such as a `datetime`, a set, or `NaN`, no
+longer drops the whole batch (#640).
+
+- The client converts such a value when it sends the record. See "Ingest" in the
+  README for the conversions.
+- The cost, the token counts, `sequence`, and `depth` stay JSON numbers, also for
+  a `Decimal` or a NumPy integer.
+- A NUL character in a string becomes U+FFFD, so one such string no longer makes
+  the server reject the whole request.
+- A record that still cannot be encoded is dropped alone and logged. The rest of
+  the batch is sent.
+- The client sends each request body as the bytes it measured, and a retry sends
+  the same bytes.
+- `SpanContext.set_error()` takes an exception as well as a string, and stores
+  `"TypeName: message"`.
+
+Fixed: a wall clock that steps back during a trace or span (an NTP correction, a VM
+resume) no longer gives an `end_time` before `start_time`. The server rejects such a
+record, and the client dropped the whole chunk with it (#660).
+
+- `start_time` comes from the wall clock. `end_time` is `start_time` plus the time
+  measured by `time.monotonic()`, so it is never before `start_time`.

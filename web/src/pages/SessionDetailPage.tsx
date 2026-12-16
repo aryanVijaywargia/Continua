@@ -6,23 +6,31 @@ import { HonestyNote, TruncatedNotice } from '../components/DataState';
 import { Btn } from '../components/DebuggerKit';
 import { DateTime } from '../components/ui/DateTime';
 import { PageHeader, PageHeaderStats } from '../components/ui/PageHeader';
+import { LoadErrorState, NotFoundState } from '../components/ui/PageState';
 import { StatusPill } from '../components/ui/StatusPill';
 import { TabPanel, Tabs, type TabItem } from '../components/ui/Tabs';
+import { SessionName } from '../components/ui/TraceName';
 import {
   ApiError,
   fetchSession,
   fetchSessionNarrative,
   fetchTrace,
   fetchTraces,
+  isRecordNotFoundError,
   type SessionNarrativeSummary,
   type SessionNarrativeTrace,
 } from '../api/client';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { DEFAULT_PAGE_SIZE, getLastValidOffset } from '../utils/pagination';
+import { buildProjectPath } from '../utils/projectSearchParams';
 import { buildCanonicalQueryString, type TraceStatusFilter } from '../utils/tracesSearchParams';
 import {
   formatCost,
   formatDerivedDuration,
   formatTokens,
+  recordedName,
+  sessionLabel,
+  traceLabel,
 } from '../utils/format';
 import {
   buildCompareSearchParams,
@@ -121,7 +129,9 @@ function resolveHeaderCompareTarget({
     kind: 'link',
     baselineId: baseline.id,
     candidateId: candidate.id,
-    title: `Compare the two most recent finished traces: ${baseline.name} → ${candidate.name}`,
+    title:
+      'Compare the two most recent finished traces: ' +
+      `${traceLabel(baseline.name)} → ${traceLabel(candidate.name)}`,
   };
 }
 
@@ -183,6 +193,11 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
     queryKey: ['session', sessionId, projectQueryKey],
     queryFn: () => fetchSession(sessionId, filters.project_id),
   });
+  useDocumentTitle(
+    sessionQuery.data
+      ? `${sessionLabel(sessionQuery.data.name, sessionQuery.data.external_id)} · Session`
+      : 'Session'
+  );
   const narrativeQuery = useQuery({
     queryKey: ['session-narrative', sessionId, projectQueryKey],
     queryFn: () => fetchSessionNarrative(sessionId, filters.project_id),
@@ -377,13 +392,29 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
     );
   }
 
-  if (sessionQuery.error) {
+  // A refetch that fails after the page loaded keeps the loaded page.
+  if (!sessionQuery.data && sessionQuery.error) {
+    if (isRecordNotFoundError(sessionQuery.error)) {
+      return (
+        <NotFoundState
+          title="Session not found"
+          description="This session does not exist in this project, or it was removed."
+          linkLabel="Go to Sessions"
+          linkTo={buildProjectPath('/sessions', filters.project_id)}
+        />
+      );
+    }
     return (
-      <div className="app-page max-w-4xl">
-        <div className="app-alert-error">
-          Error loading session: {queryErrorMessage(sessionQuery.error)}
-        </div>
-      </div>
+      <LoadErrorState
+        retrying={sessionQuery.isFetching}
+        onRetry={() => {
+          void sessionQuery.refetch();
+          void narrativeQuery.refetch();
+          void tracesQuery.refetch();
+        }}
+      >
+        Error loading session: {queryErrorMessage(sessionQuery.error)}
+      </LoadErrorState>
     );
   }
 
@@ -432,14 +463,14 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
           headerCompare.candidateId
         ).toString()
       : '';
-  const title = session.name?.trim() || session.external_id;
+  const externalId = recordedName(session.external_id);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         breadcrumbs={[
           { label: 'Sessions', to: returnTo },
-          { label: session.external_id, mono: true },
+          { label: <SessionName externalId={session.external_id} />, mono: Boolean(externalId) },
         ]}
         actions={
           <Btn kind="secondary" leadingIcon={Download} size="sm" onClick={handleExportSession}>
@@ -452,10 +483,10 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
           ) : null
         }
         title={
-          session.name?.trim() ? (
-            title
+          recordedName(session.name) || !externalId ? (
+            <SessionName name={session.name} externalId={session.external_id} />
           ) : (
-            <span className="font-mono text-lg font-medium">{title}</span>
+            <span className="font-mono text-lg font-medium">{externalId}</span>
           )
         }
         description={

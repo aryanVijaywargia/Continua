@@ -1,0 +1,358 @@
+package journal
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
+	"github.com/continua-ai/continua/internal/store/sqlite"
+)
+
+// ErrTraceHasRun reports a new run on a trace that another run has: a run is one trace.
+var ErrTraceHasRun = errors.New("journal: the trace has a run already")
+
+// RunOrigin is what created a run.
+type RunOrigin string
+
+const (
+	// RunOriginGateway is an MCP shim, the HTTP front or `continua run`.
+	RunOriginGateway RunOrigin = "gateway"
+	// RunOriginSDK is an SDK wrapper.
+	RunOriginSDK RunOrigin = "sdk"
+)
+
+// RunStatus is where a run is in its life.
+type RunStatus string
+
+const (
+	// RunStatusArmed is a fork or replay run that no caller has bound yet.
+	RunStatusArmed RunStatus = "armed"
+	// RunStatusOpen is a run that calls can join.
+	RunStatusOpen        RunStatus = "open"
+	RunStatusWaitingGate RunStatus = "waiting_gate"
+	RunStatusCompleted   RunStatus = "completed"
+	RunStatusFailed      RunStatus = "failed"
+	RunStatusCancelled   RunStatus = "cancelled"
+)
+
+// RunMode tells a live run from a replay run, which has a source run.
+type RunMode string
+
+const (
+	RunModeLive   RunMode = "live"
+	RunModeReplay RunMode = "replay"
+)
+
+// Launch is the command that started the agent. It holds no environment value.
+type Launch struct {
+	Argv []string `json:"argv"`
+	Cwd  string   `json:"cwd"`
+}
+
+// Process is one OS process. StartTime, in Unix milliseconds as the OS reports it, tells
+// it apart from a later process with the same PID.
+type Process struct {
+	PID       int64 `json:"pid"`
+	StartTime int64 `json:"start_time"`
+}
+
+// RunOverride is a result that a fork serves in place of the recorded one.
+type RunOverride struct {
+	Seq    int64      `json:"seq"`
+	Output PayloadRef `json:"output"`
+}
+
+// Run is one journal run: an agent session's calls, and one trace.
+type Run struct {
+	ID        uuid.UUID
+	ProjectID uuid.UUID
+	Origin    RunOrigin
+	Name      string
+	// RunKey, with ProjectID and Name, makes CreateRun idempotent.
+	RunKey *string
+	Status RunStatus
+	Mode   RunMode
+	// SourceRunID is the run that a fork or replay run replays.
+	SourceRunID *uuid.UUID
+	// ReplayThroughSeq is the last source step of the replay set; nil is the whole
+	// source run.
+	ReplayThroughSeq *int64
+	// ReplayReleased is true after "go live" dropped the rest of the replay set.
+	ReplayReleased bool
+	Overrides      []RunOverride
+	CaptureGroup   *string
+	Launch         *Launch
+	// Process is the `continua run` process that the run is bound to.
+	Process       *Process
+	PolicyVersion *int64
+	// ToolCatalog is a JSON object that maps each server name to its tools/list result.
+	ToolCatalog *PayloadRef
+	// TraceID is the run's trace (traces.id).
+	TraceID    uuid.UUID
+	SessionID  *uuid.UUID
+	Output     *PayloadRef
+	Error      *string
+	LastCallAt *time.Time
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	EndedAt    *time.Time
+}
+
+// RunDetail is a run with its steps, in seq order, and the gates that it holds or
+// opened, oldest first.
+type RunDetail struct {
+	Run
+	Steps []Step
+	Gates []Gate
+}
+
+// RunFilter selects a page of one project's runs, newest first. A nil filter field
+// matches every run.
+type RunFilter struct {
+	ProjectID uuid.UUID
+	Status    *RunStatus
+	Origin    *RunOrigin
+	Name      *string
+	Limit     int
+	Offset    int
+}
+
+// RunList is one page of runs, and the number of runs that the filter selects.
+type RunList struct {
+	Runs  []Run
+	Total int
+}
+
+// CreateRun creates r with a new id, and the transaction's time as CreatedAt and
+// UpdatedAt. When r has a RunKey and the project has a run with the same name and key,
+// it returns that run, and created is false.
+//
+// newTrace creates the run's trace in this transaction and returns its id, which
+// replaces r.TraceID. CreateRun calls it only for a new run, so a repeated create leaves
+// no trace without a run. newTrace can also set the fields of r that depend on what it
+// writes, such as SessionID. A trace that has a run already is ErrTraceHasRun.
+func (t *Tx) CreateRun(
+	ctx context.Context, r *Run, newTrace func() (uuid.UUID, error),
+) (run Run, created bool, err error) {
+	if r.RunKey != nil {
+		run, err := t.RunByKey(ctx, r.ProjectID, r.Name, *r.RunKey)
+		if !errors.Is(err, ErrNotFound) {
+			return run, false, err
+		}
+	}
+	traceID, err := newTrace()
+	if err != nil {
+		return Run{}, false, fmt.Errorf("create the trace of run %q: %w", r.Name, err)
+	}
+	var c codec
+	pid, startTime := processColumns(r.Process)
+	params := enginesqlite.CreateRunParams{
+		ID:               uuid.Must(uuid.NewV7()),
+		ProjectID:        r.ProjectID,
+		Origin:           string(r.Origin),
+		Name:             r.Name,
+		RunKey:           r.RunKey,
+		Status:           string(r.Status),
+		Mode:             string(r.Mode),
+		SourceRunID:      r.SourceRunID,
+		ReplayThroughSeq: r.ReplayThroughSeq,
+		ReplayReleased:   flag(r.ReplayReleased),
+		Overrides:        c.encode(r.Overrides),
+		CaptureGroup:     r.CaptureGroup,
+		Launch:           c.encode(r.Launch),
+		ProcessPid:       pid,
+		ProcessStartTime: startTime,
+		PolicyVersion:    r.PolicyVersion,
+		ToolCatalogRef:   c.encode(r.ToolCatalog),
+		TraceID:          traceID,
+		SessionID:        r.SessionID,
+		OutputRef:        c.encode(r.Output),
+		Error:            r.Error,
+		LastCallAt:       microsPtr(r.LastCallAt),
+		Now:              t.now.UnixMicro(),
+		EndedAt:          microsPtr(r.EndedAt),
+	}
+	if c.err != nil {
+		return Run{}, false, fmt.Errorf("encode run %q: %w", r.Name, c.err)
+	}
+	row, err := t.q.CreateRun(ctx, params)
+	// The name and key are free, as checked above, so only trace_id can be taken.
+	if sqlite.IsUniqueViolation(err) {
+		return Run{}, false, fmt.Errorf("create run %q on trace %s: %w", r.Name, traceID, ErrTraceHasRun)
+	}
+	if err != nil {
+		return Run{}, false, fmt.Errorf("create run %q: %w", r.Name, err)
+	}
+	run, err = runFromRow(&row)
+	return run, true, err
+}
+
+// UpdateRun writes the fields of r that change after a run is created: Status,
+// ReplayReleased, Overrides, CaptureGroup, Launch, Process, PolicyVersion, ToolCatalog,
+// SessionID, Output, Error, LastCallAt and EndedAt. It sets UpdatedAt to the
+// transaction's time.
+func (t *Tx) UpdateRun(ctx context.Context, r *Run) (Run, error) {
+	var c codec
+	pid, startTime := processColumns(r.Process)
+	params := enginesqlite.UpdateRunParams{
+		ID:               r.ID,
+		Status:           string(r.Status),
+		ReplayReleased:   flag(r.ReplayReleased),
+		Overrides:        c.encode(r.Overrides),
+		CaptureGroup:     r.CaptureGroup,
+		Launch:           c.encode(r.Launch),
+		ProcessPid:       pid,
+		ProcessStartTime: startTime,
+		PolicyVersion:    r.PolicyVersion,
+		ToolCatalogRef:   c.encode(r.ToolCatalog),
+		SessionID:        r.SessionID,
+		OutputRef:        c.encode(r.Output),
+		Error:            r.Error,
+		LastCallAt:       microsPtr(r.LastCallAt),
+		EndedAt:          microsPtr(r.EndedAt),
+		Now:              t.now.UnixMicro(),
+	}
+	if c.err != nil {
+		return Run{}, fmt.Errorf("encode run %s: %w", r.ID, c.err)
+	}
+	row, err := t.q.UpdateRun(ctx, params)
+	if err != nil {
+		return Run{}, rowErr(err, "run "+r.ID.String())
+	}
+	return runFromRow(&row)
+}
+
+// Run returns the run with this id, in any project.
+func (r reader) Run(ctx context.Context, id uuid.UUID) (Run, error) {
+	row, err := r.q.GetRun(ctx, id)
+	if err != nil {
+		return Run{}, rowErr(err, "run "+id.String())
+	}
+	return runFromRow(&row)
+}
+
+// RunByKey returns the project's run with this name and run key.
+func (r reader) RunByKey(ctx context.Context, projectID uuid.UUID, name, runKey string) (Run, error) {
+	row, err := r.q.GetRunByKey(ctx, enginesqlite.GetRunByKeyParams{ProjectID: projectID, Name: name, RunKey: &runKey})
+	if err != nil {
+		return Run{}, rowErr(err, fmt.Sprintf("run %q with key %q", name, runKey))
+	}
+	return runFromRow(&row)
+}
+
+// RunByKey returns the project's run with this name and run key.
+func (s *Store) RunByKey(ctx context.Context, projectID uuid.UUID, name, runKey string) (Run, error) {
+	return read(ctx, s, fmt.Errorf("run %q with key %q: %w", name, runKey, ErrNotFound), func(r reader) (Run, error) {
+		return r.RunByKey(ctx, projectID, name, runKey)
+	})
+}
+
+// GetRun returns the project's run with this id, with its steps and gates.
+func (s *Store) GetRun(ctx context.Context, projectID, id uuid.UUID) (RunDetail, error) {
+	return read(ctx, s, fmt.Errorf("run %s: %w", id, ErrNotFound), func(r reader) (RunDetail, error) {
+		row, err := r.q.GetProjectRun(ctx, enginesqlite.GetProjectRunParams{ID: id, ProjectID: projectID})
+		if err != nil {
+			return RunDetail{}, rowErr(err, "run "+id.String())
+		}
+		run, err := runFromRow(&row)
+		if err != nil {
+			return RunDetail{}, err
+		}
+		steps, err := r.runSteps(ctx, id)
+		if err != nil {
+			return RunDetail{}, err
+		}
+		gates, err := r.runGates(ctx, id)
+		if err != nil {
+			return RunDetail{}, err
+		}
+		return RunDetail{Run: run, Steps: steps, Gates: gates}, nil
+	})
+}
+
+// ListRuns returns the page of runs that f selects, and their number.
+func (s *Store) ListRuns(ctx context.Context, f RunFilter) (RunList, error) {
+	return read(ctx, s, nil, func(r reader) (RunList, error) {
+		status, origin := optionalText(f.Status), optionalText(f.Origin)
+		rows, err := r.q.ListRuns(ctx, enginesqlite.ListRunsParams{
+			ProjectID: f.ProjectID, Status: status, Origin: origin, Name: f.Name,
+			PageLimit: int64(f.Limit), PageOffset: int64(f.Offset),
+		})
+		if err != nil {
+			return RunList{}, fmt.Errorf("list runs: %w", err)
+		}
+		total, err := r.q.CountRuns(ctx, enginesqlite.CountRunsParams{
+			ProjectID: f.ProjectID, Status: status, Origin: origin, Name: f.Name,
+		})
+		if err != nil {
+			return RunList{}, fmt.Errorf("count runs: %w", err)
+		}
+		list := RunList{Runs: make([]Run, 0, len(rows)), Total: int(total)}
+		for i := range rows {
+			run, err := runFromRow(&rows[i])
+			if err != nil {
+				return RunList{}, err
+			}
+			list.Runs = append(list.Runs, run)
+		}
+		return list, nil
+	})
+}
+
+func runFromRow(row *enginesqlite.EngineRun) (Run, error) {
+	run := Run{
+		ID:               row.ID,
+		ProjectID:        row.ProjectID,
+		Origin:           RunOrigin(row.Origin),
+		Name:             row.Name,
+		RunKey:           row.RunKey,
+		Status:           RunStatus(row.Status),
+		Mode:             RunMode(row.Mode),
+		SourceRunID:      row.SourceRunID,
+		ReplayThroughSeq: row.ReplayThroughSeq,
+		ReplayReleased:   row.ReplayReleased != 0,
+		CaptureGroup:     row.CaptureGroup,
+		PolicyVersion:    row.PolicyVersion,
+		TraceID:          row.TraceID,
+		SessionID:        row.SessionID,
+		Error:            row.Error,
+		LastCallAt:       fromMicrosPtr(row.LastCallAt),
+		CreatedAt:        fromMicros(row.CreatedAt),
+		UpdatedAt:        fromMicros(row.UpdatedAt),
+		EndedAt:          fromMicrosPtr(row.EndedAt),
+	}
+	// The schema sets both process columns or neither.
+	if row.ProcessPid != nil {
+		run.Process = &Process{PID: *row.ProcessPid, StartTime: *row.ProcessStartTime}
+	}
+	var c codec
+	c.decode(row.Overrides, &run.Overrides)
+	c.decode(row.Launch, &run.Launch)
+	c.decode(row.ToolCatalogRef, &run.ToolCatalog)
+	c.decode(row.OutputRef, &run.Output)
+	if c.err != nil {
+		return Run{}, fmt.Errorf("decode run %s: %w", row.ID, c.err)
+	}
+	return run, nil
+}
+
+// processColumns binds a process as its two columns, both NULL for none.
+func processColumns(p *Process) (pid, startTime *int64) {
+	if p == nil {
+		return nil, nil
+	}
+	return &p.PID, &p.StartTime
+}
+
+// optionalText binds an optional enum filter as nullable text.
+func optionalText[T ~string](v *T) *string {
+	if v == nil {
+		return nil
+	}
+	text := string(*v)
+	return &text
+}

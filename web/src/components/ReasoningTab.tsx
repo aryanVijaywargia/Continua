@@ -1,14 +1,18 @@
+import type { ReactNode } from 'react';
 import { formatInlineSemanticValue } from '../utils/eventSemantics';
 import { type DecisionTraceEntry } from '../utils/reasoning';
 import { formatTimelineTime } from '../utils/timeline';
 import { DecisionValuePill } from './DecisionValuePill';
+import { StepName } from './ui/TraceName';
 
 interface ReasoningTabProps {
   entries: DecisionTraceEntry[];
+  /** Takes the place of the entries while the events are not loaded. */
+  notLoaded?: ReactNode;
   onSelectSpan: (spanId: string) => void;
 }
 
-export function ReasoningTab({ entries, onSelectSpan }: ReasoningTabProps) {
+export function ReasoningTab({ entries, notLoaded, onSelectSpan }: ReasoningTabProps) {
   return (
     <section className="overflow-hidden rounded-md border border-[var(--c-border)] bg-[var(--c-surface)]">
       <div className="border-b border-[var(--c-border)] bg-[var(--c-surface-muted)] px-4 py-3">
@@ -20,7 +24,9 @@ export function ReasoningTab({ entries, onSelectSpan }: ReasoningTabProps) {
         </p>
       </div>
 
-      {entries.length === 0 ? (
+      {notLoaded ? (
+        notLoaded
+      ) : entries.length === 0 ? (
         <div className="px-4 py-12 text-center text-sm text-[var(--c-text-muted)]">
           No reasoning decisions recorded for this trace.
         </div>
@@ -61,7 +67,7 @@ export function ReasoningTab({ entries, onSelectSpan }: ReasoningTabProps) {
                 <div className="min-w-28 rounded-md border border-[var(--c-border)] bg-[var(--c-table-head-bg)] px-3 py-2 text-xs font-medium uppercase tracking-[0.08em] text-[var(--c-text-secondary)]">
                   <div>{formatTimelineTime(entry.event.timestamp)}</div>
                   <div className="mt-1 truncate text-[10px] text-[var(--c-text-muted)]">
-                    {entry.spanName}
+                    <StepName name={entry.spanName} />
                   </div>
                 </div>
 

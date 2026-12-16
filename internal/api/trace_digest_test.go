@@ -68,17 +68,16 @@ func TestGetTraceDigest_FailedTrace(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "SECRET PROMPT")
 	got := decodeJSONBody[TraceDigest](t, rec)
 
-	traceURL := "/traces/" + trace.ID.String()
 	assert.Equal(t, TraceDigestTraceStatus("FAILED"), got.Trace.Status)
-	assert.Equal(t, traceURL, got.Trace.Url)
+	assert.Equal(t, trace.ID, got.Trace.Id)
 	assert.Equal(t, TraceDigestTotals{
 		SpanCount: 3, FailedSpanCount: 2, ErrorEventCount: 3, TokensIn: 100, TokensOut: 20, CostUsd: testutil.Ptr(float32(0.25)),
 	}, got.Totals)
 
 	failedTool := TraceDigestSpan{
-		SpanId: "charge card", SpanUuid: toolSpan.ID, Name: "Charge card", Kind: "TOOL", Status: "FAILED",
+		TraceId: trace.ID, SpanId: "charge card", SpanUuid: toolSpan.ID, Name: "Charge card", Kind: "TOOL", Status: "FAILED",
 		DurationMs: testutil.Int64Ptr(20_000), ErrorPreview: testutil.StrPtr("card declined"),
-		RetrySafety: testutil.Ptr(RetrySafetyClassification("unsafe")), Url: traceURL + "?span=charge+card",
+		RetrySafety: testutil.Ptr(RetrySafetyClassification("unsafe")),
 	}
 	require.NotNil(t, got.Failure)
 	assert.Equal(t, failedTool, got.Failure.Span)
@@ -151,10 +150,10 @@ func TestFindInTrace(t *testing.T) {
 	})
 
 	tests := []struct {
-		name          string
-		query         url.Values
-		wantMatches   []string
-		wantTruncated bool
+		name        string
+		query       url.Values
+		wantMatches []string
+		wantHasMore bool
 	}{
 		{
 			name:        "all fields in span order",
@@ -163,14 +162,14 @@ func TestFindInTrace(t *testing.T) {
 		},
 		{
 			name:        "selected fields",
-			query:       url.Values{"pattern": {"timeout"}, "fields": {"output,name"}},
+			query:       url.Values{"pattern": {"timeout"}, "fields": {"output", "name"}},
 			wantMatches: []string{"fetch output 9", "fetch name 6"},
 		},
 		{
-			name:          "limit",
-			query:         url.Values{"pattern": {"(?i)timeout"}, "limit": {"2"}},
-			wantMatches:   []string{"fetch name 6", "fetch status_message 0"},
-			wantTruncated: true,
+			name:        "limit",
+			query:       url.Values{"pattern": {"(?i)timeout"}, "limit": {"2"}},
+			wantMatches: []string{"fetch name 6", "fetch status_message 0"},
+			wantHasMore: true,
 		},
 		{name: "no match", query: url.Values{"pattern": {"absent"}}, wantMatches: []string{}},
 	}
@@ -185,7 +184,7 @@ func TestFindInTrace(t *testing.T) {
 				matches[i] = match.SpanId + " " + string(match.Field) + " " + strconv.Itoa(match.Offset)
 			}
 			assert.Equal(t, tt.wantMatches, matches)
-			assert.Equal(t, tt.wantTruncated, got.Truncated)
+			assert.Equal(t, tt.wantHasMore, got.HasMore)
 		})
 	}
 
@@ -193,8 +192,8 @@ func TestFindInTrace(t *testing.T) {
 	got := decodeJSONBody[TraceFindResult](t, rec)
 	require.Len(t, got.Matches, 1)
 	assert.Equal(t, TraceFindMatch{
-		SpanId: "fetch", SpanUuid: first.ID, SpanName: "Fetch timeout page", Field: TraceFindFieldOutput,
-		Offset: 18, Snippet: "line one timeout: upstream", Url: "/traces/" + trace.ID.String() + "?span=fetch",
+		TraceId: trace.ID, SpanId: "fetch", SpanUuid: first.ID, SpanName: "Fetch timeout page", Field: TraceFindFieldOutput,
+		Offset: 18, Snippet: "line one timeout: upstream",
 	}, got.Matches[0])
 }
 
@@ -217,7 +216,7 @@ func TestFindInTrace_CapsMatchesAndSnippets(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	got = decodeJSONBody[TraceFindResult](t, rec)
 	assert.Len(t, got.Matches, int(maxFindLimit))
-	assert.True(t, got.Truncated)
+	assert.True(t, got.HasMore)
 }
 
 func TestFindInTrace_InvalidQueryReturns400(t *testing.T) {
@@ -228,7 +227,7 @@ func TestFindInTrace_InvalidQueryReturns400(t *testing.T) {
 	for name, query := range map[string]url.Values{
 		"missing pattern": {},
 		"invalid regex":   {"pattern": {"("}},
-		"unknown field":   {"pattern": {"x"}, "fields": {"name,thinking"}},
+		"unknown field":   {"pattern": {"x"}, "fields": {"name", "thinking"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, getTraceResource(t, s, projectID, trace.ID, "/find", query).Code)
@@ -311,7 +310,7 @@ func TestGetSpanPayload_Window(t *testing.T) {
 		"unknown json_path":   {"json_path": {"output.missing"}},
 		"invalid grep":        {"grep": {"("}},
 		"negative offset":     {"offset": {"-1"}},
-		"max_chars too large": {"max_chars": {"20001"}},
+		"max_chars too large": {"max_chars": {"10001"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, getTraceResource(t, s, projectID, trace.ID, path, query).Code)

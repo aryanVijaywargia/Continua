@@ -570,7 +570,9 @@ func TestMigration28DropsRiverTables(t *testing.T) {
 	}
 	assert.Empty(t, riverObjects(), "a fresh migrate creates no River objects")
 
-	require.NoError(t, runMigrationsDown(1))
+	var version int
+	require.NoError(t, db.pool.QueryRow(ctx, "SELECT version FROM schema_migrations").Scan(&version))
+	require.NoError(t, runMigrationsDown(version-27))
 	assert.Equal(t, []string{
 		"river_client", "river_client_queue", "river_job", "river_job_state", "river_job_state_in_bitmask",
 		"river_leader", "river_migration", "river_queue",
@@ -648,7 +650,7 @@ func TestNewServerApp_RejectsInvalidRetentionConfiguration(t *testing.T) {
 				t.Setenv(key, value)
 			}
 
-			app := newServerApp()
+			app := newServerApp(serveOptions{out: io.Discard})
 			require.Error(t, app.Err())
 			assert.Contains(t, app.Err().Error(), tc.wantErr)
 		})
@@ -664,7 +666,7 @@ func TestServeMigratesAnEmptyDatabase(t *testing.T) {
 	ctx := context.Background()
 
 	var handler http.Handler
-	app := newServerApp(fx.Populate(&handler))
+	app := newServerApp(serveOptions{out: io.Discard}, fx.Populate(&handler))
 	require.NoError(t, app.Err())
 	require.NoError(t, app.Start(ctx))
 	t.Cleanup(func() { require.NoError(t, app.Stop(context.Background())) })
@@ -719,7 +721,7 @@ func TestServeMigratesAnEmptyDatabase(t *testing.T) {
 		"once the schema exists the health poll must report the engine data")
 
 	var restartHandler http.Handler
-	restart := newServerApp(fx.Populate(&restartHandler))
+	restart := newServerApp(serveOptions{out: io.Discard}, fx.Populate(&restartHandler))
 	require.NoError(t, restart.Err(), "a restart on a current database must start")
 	require.NoError(t, restart.Start(ctx))
 	rec = serveLoopbackRequest(restartHandler, "/v1/engine/health", "")
@@ -741,7 +743,7 @@ func TestServeRunsNoEngineWorkBeforeTheFirstEngineRequest(t *testing.T) {
 
 	queries := &queryRecorder{}
 	var handler http.Handler
-	app := newServerApp(
+	app := newServerApp(serveOptions{out: io.Discard},
 		fx.Decorate(func(lc fx.Lifecycle, pool *pgxpool.Pool) (*pgxpool.Pool, error) {
 			cfg := pool.Config()
 			cfg.ConnConfig.Tracer = queries
@@ -830,6 +832,7 @@ func engineGoroutines() []string {
 	var stacks []string
 	for _, stack := range strings.Split(string(buf), "\n\n") {
 		if strings.Contains(stack, "github.com/continua-ai/continua/engine/") ||
+			strings.Contains(stack, "github.com/continua-ai/continua/internal/engine/") ||
 			strings.Contains(stack, "github.com/continua-ai/continua/internal/enginecontrol") {
 			stacks = append(stacks, stack)
 		}
@@ -846,7 +849,7 @@ func TestServeWithTokenRequiresBearer(t *testing.T) {
 	t.Setenv("CONTINUA_AUTH_TOKEN", "serve-token")
 
 	var handler http.Handler
-	app := newServerApp(fx.Populate(&handler))
+	app := newServerApp(serveOptions{out: io.Discard}, fx.Populate(&handler))
 	require.NoError(t, app.Err())
 
 	assert.Equal(t, http.StatusOK, serveLoopbackRequest(handler, "/api/health", "").Code)
@@ -866,7 +869,7 @@ func TestServeConcurrentStartsMigrateOnce(t *testing.T) {
 	const servers = 2
 	errs := make(chan error, servers)
 	for range servers {
-		go func() { errs <- newServerApp().Err() }()
+		go func() { errs <- newServerApp(serveOptions{out: io.Discard}).Err() }()
 	}
 	for range servers {
 		require.NoError(t, <-errs)

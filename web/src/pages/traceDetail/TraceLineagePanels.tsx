@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { Trace, TraceDetail } from '../../api/client';
 import { StatusBadge } from '../../components/StatusBadge';
+import { TraceName } from '../../components/ui/TraceName';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 
 /**
@@ -50,7 +51,7 @@ export function TraceLineageBreadcrumb({
                 ) : null}
                 {isCurrent ? (
                   <span aria-current="page" className="rounded-[3px] border border-line-strong bg-sel px-2 py-0.5 font-medium text-fg">
-                    {lineageTrace.name}
+                    <TraceName name={lineageTrace.name} />
                   </span>
                 ) : (
                   <Link
@@ -58,7 +59,7 @@ export function TraceLineageBreadcrumb({
                     state={{ returnTo }}
                     className="rounded-[3px] border border-line px-2 py-0.5 text-fg-2 hover:bg-hover hover:text-fg"
                   >
-                    {lineageTrace.name}
+                    <TraceName name={lineageTrace.name} />
                   </Link>
                 )}
               </div>
@@ -198,7 +199,7 @@ function TraceLineageSummaryBreadcrumb({
                 ) : null}
                 {isCurrent ? (
                   <span className="rounded-lg border border-[var(--continua-border-soft)] bg-[var(--continua-surface-elevated)] px-3 py-2 font-medium text-[var(--continua-text-primary)]">
-                    {lineageTrace.name}
+                    <TraceName name={lineageTrace.name} />
                   </span>
                 ) : (
                   <Link
@@ -206,7 +207,7 @@ function TraceLineageSummaryBreadcrumb({
                     state={{ returnTo }}
                     className="inline-flex max-w-full items-center rounded-lg border border-[var(--continua-border-soft)] bg-[var(--continua-surface-muted)] px-3 py-2 font-medium text-[var(--continua-accent)] transition hover:border-[var(--continua-border-strong)] hover:opacity-80"
                   >
-                    <span className="truncate">{lineageTrace.name}</span>
+                    <span className="truncate"><TraceName name={lineageTrace.name} /></span>
                   </Link>
                 )}
               </div>
@@ -285,7 +286,7 @@ function ChildWorkflowSection({
                   <StatusBadge status={childTrace.status} />
                 </div>
                 <p className="mt-2 truncate text-sm font-medium text-[var(--continua-text-primary)]">
-                  {childTrace.name}
+                  <TraceName name={childTrace.name} />
                 </p>
                 {childTrace.engine ? (
                   <p className="mt-1 text-xs text-[var(--continua-text-muted)]">

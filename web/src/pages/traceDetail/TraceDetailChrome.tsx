@@ -1,9 +1,8 @@
 import type { ReactNode } from 'react';
 import type { TraceDetail } from '../../api/client';
 import { Tabs, type TabItem } from '../../components/ui/Tabs';
+import type { TraceDetailSectionId } from '../../utils/traceDetailSearchParams';
 import { describeEngineWaitState } from '../engineWaitState';
-
-export type TraceDetailSectionId = 'execution' | 'events' | 'metrics' | 'engine' | 'replay';
 
 /** Shared by the section tabs and their panel. */
 export const TRACE_SECTION_TABS_ID = 'trace-section';
@@ -18,14 +17,6 @@ export function TraceDetailEmptyState({ children }: { children: ReactNode }) {
   );
 }
 
-export function TraceDetailErrorState({ children }: { children: ReactNode }) {
-  return (
-    <div className="app-page">
-      <div className="app-alert-error">{children}</div>
-    </div>
-  );
-}
-
 export function TraceDetailTabs({
   activeSection,
   eventCount,
@@ -35,7 +26,8 @@ export function TraceDetailTabs({
   replayPreviewEnabled,
 }: {
   activeSection: TraceDetailSectionId;
-  eventCount: number;
+  /** Leave it out while the count is not known; the tab then shows no count. */
+  eventCount?: number;
   hasEngine: boolean;
   /** Narrow layouts call the execution tab "Steps". */
   isNarrow: boolean;
@@ -52,7 +44,7 @@ export function TraceDetailTabs({
 
   return (
     <Tabs
-      className="border-b border-line px-2 md:px-3.5"
+      className="shrink-0 border-b border-line px-2 md:px-3.5"
       idPrefix={TRACE_SECTION_TABS_ID}
       label="Trace detail sections"
       tabs={tabs}

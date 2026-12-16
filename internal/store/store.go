@@ -65,6 +65,13 @@ type Store interface {
 	ListSessionCompareSpans(ctx context.Context, traceIDs []uuid.UUID) ([]SessionCompareSpan, error)
 	ListSessionCompareSemanticEvents(ctx context.Context, traceIDs []uuid.UUID) ([]SessionCompareSemanticEvent, error)
 
+	// AISettings returns the stored AI settings (internal/ai), by key. API keys are
+	// never among them.
+	AISettings(ctx context.Context) (map[string]string, error)
+	// PutAISettings stores each value under its key, in one write transaction. An empty
+	// value deletes the key.
+	PutAISettings(ctx context.Context, values map[string]string) error
+
 	// WithTx runs fn in one write transaction. The writes commit when fn returns nil;
 	// otherwise none of them do, and WithTx returns fn's error. When the database
 	// aborts the transaction for a conflict with a concurrent one, the error is a
@@ -81,9 +88,10 @@ type Store interface {
 // Tx is the write transaction that Store.WithTx passes to its function. These are the
 // writes of the ingest path.
 type Tx interface {
-	// ClaimBatch claims batchKey for the project, or returns the batch that already
-	// holds it. A transaction that does not commit leaves the key free.
-	ClaimBatch(ctx context.Context, projectID uuid.UUID, batchKey string) (BatchClaim, error)
+	// ClaimBatch claims batchKey for the project and stores payloadHash with the batch,
+	// or returns the batch that already holds the key. A transaction that does not
+	// commit leaves the key free.
+	ClaimBatch(ctx context.Context, projectID uuid.UUID, batchKey, payloadHash string) (BatchClaim, error)
 	// UpsertSessionContext finds or creates the session with externalID and stores the
 	// context in params: a stored non-empty value stays, a missing one is filled, and
 	// the metadata merges key by key.

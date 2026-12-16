@@ -58,6 +58,12 @@ func openWaits(events []Event) []*openWait {
 	return slices.DeleteFunc(waits, func(w *openWait) bool { return w.resolved })
 }
 
+// genericActiveKinds holds every span kind except LLM and TOOL, which get their own
+// classifications.
+var genericActiveKinds = []string{
+	"AGENT", "CHAIN", "RETRIEVAL", "EMBEDDING", "GENERATION", "EVALUATOR", "GUARDRAIL", "CUSTOM",
+}
+
 // classifyRunningTrace returns nil when the trace is not running.
 func classifyRunningTrace(in *Input, index map[string]*Span, waits []*openWait, stale staleTraceSignal) *WaitStallAssessment {
 	if in.TraceStatus != statusRunning {
@@ -90,7 +96,7 @@ func classifyRunningTrace(in *Input, index map[string]*Span, waits []*openWait, 
 	if span := latestStartedOpenSpan(in.Spans, "TOOL"); span != nil {
 		return decide("waiting_on_tool", "inferred", "open_tool_span", span)
 	}
-	if span := latestStartedOpenSpan(in.Spans, "AGENT", "CHAIN", "CUSTOM"); span != nil {
+	if span := latestStartedOpenSpan(in.Spans, genericActiveKinds...); span != nil {
 		return decide("actively_executing", "heuristic", "open_generic_span", span)
 	}
 	if hasExecutionEvidence(in) && !stale.ShouldDisplay {

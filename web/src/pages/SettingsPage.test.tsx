@@ -1,29 +1,19 @@
-import { render, screen, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { onUnauthorized, setAccessToken } from '../api/client';
-import { ThemeProvider } from '../hooks/ThemeProvider';
-import { renderTraceRoutes } from './testUtils';
-import { SettingsPage } from './SettingsPage';
+import { buildFetchHandler, renderTraceRoutes } from './testUtils';
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn(buildFetchHandler()));
+});
 
 afterEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
-
-function renderSettingsPage(initialEntry = '/settings') {
-  return render(
-    <ThemeProvider>
-      <MemoryRouter initialEntries={[initialEntry]}>
-        <Routes>
-          <Route path="/settings" element={<SettingsPage />} />
-        </Routes>
-      </MemoryRouter>
-    </ThemeProvider>
-  );
-}
 
 describe('SettingsPage', () => {
   it('shows the theme controls and no credential settings on a server without a token', async () => {
@@ -66,12 +56,11 @@ describe('SettingsPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('links to the engine health repair section while preserving project scope', () => {
+  it('links to the engine health repair section while preserving project scope', async () => {
     const projectId = '123e4567-e89b-12d3-a456-426614174000';
-    renderSettingsPage(`/settings?project_id=${projectId}`);
+    renderTraceRoutes([`/settings?project_id=${projectId}`]);
 
-    const link = screen
-      .getByText('Engine projection repair')
+    const link = (await screen.findByText('Engine projection repair'))
       .closest('a');
 
     expect(link).toHaveAttribute(
@@ -85,9 +74,9 @@ describe('SettingsPage', () => {
     const listener = vi.fn();
     const unsubscribe = onUnauthorized(listener);
     setAccessToken('server-token');
-    renderSettingsPage();
+    renderTraceRoutes(['/settings']);
 
-    await user.click(screen.getByRole('button', { name: 'Forget token' }));
+    await user.click(await screen.findByRole('button', { name: 'Forget token' }));
 
     expect(window.sessionStorage.getItem('continua_access_token')).toBeNull();
     expect(listener).toHaveBeenCalledWith(false);

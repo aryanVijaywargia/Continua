@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
-	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -262,6 +261,12 @@ var (
 	ingestSpanTypes   = []string{"default", "llm", "tool", "agent", "chain", "retrieval", "embedding", "generation", "evaluator", "guardrail"}
 	ingestSpanLevels  = []string{"debug", "default", "warning", "error"}
 	ingestEventLevels = []string{"debug", "info", "warning", "error"}
+	// The synthetic timeline types (span_started, span_completed, span_failed) are not
+	// in the enum: the timeline derives them from span lifecycles.
+	ingestEventTypes = []string{
+		"log", "error", "exception", "message", "metric", "custom",
+		"state_change", "decision", "effect", "wait", "snapshot_marker",
+	}
 )
 
 // An ingest timestamp must fall in this window. Earlier values come from an unset
@@ -295,6 +300,9 @@ func validateTrace(label string, trace *TraceInput) []string {
 	errs = appendEnumError(errs, label, "status", trace.Status, ingestStatuses)
 	errs = appendTimeError(errs, label, "start_time", trace.StartTime)
 	errs = appendTimeError(errs, label, "end_time", trace.EndTime)
+	if trace.StartTime != nil && trace.EndTime != nil && trace.EndTime.Before(*trace.StartTime) {
+		errs = append(errs, label+" end_time is before start_time")
+	}
 	return appendNULError(errs, label, trace)
 }
 
@@ -339,8 +347,8 @@ func validateSpan(label string, span *SpanInput) []string {
 			errs = append(errs, fmt.Sprintf("%s %s out of range: %d is not between 0 and %d", label, count.field, *count.value, MaxTokenCount))
 		}
 	}
-	if span.TotalCost != nil && math.Abs(*span.TotalCost) > maxSpanCost {
-		errs = append(errs, fmt.Sprintf("%s total_cost out of range: %v exceeds %v", label, *span.TotalCost, maxSpanCost))
+	if span.TotalCost != nil && (*span.TotalCost < 0 || *span.TotalCost > maxSpanCost) {
+		errs = append(errs, fmt.Sprintf("%s total_cost out of range: %v is not between 0 and %v", label, *span.TotalCost, maxSpanCost))
 	}
 	return appendNULError(errs, label, span)
 }
@@ -356,9 +364,7 @@ func validateEvent(label string, event *EventInput) []string {
 	errs = appendIdentityError(errs, label, "trace_id", &event.TraceID)
 	errs = appendIdentityError(errs, label, "span_id", &event.SpanID)
 	errs = appendIdentityError(errs, label, "idempotency_key", event.IdempotencyKey)
-	if event.EventType != nil && !isValidIngestEventType(*event.EventType) {
-		errs = append(errs, fmt.Sprintf("%s invalid event_type: %s", label, *event.EventType))
-	}
+	errs = appendEnumError(errs, label, "event_type", event.EventType, ingestEventTypes)
 	errs = appendEnumError(errs, label, "level", event.Level, ingestEventLevels)
 	errs = appendTimeError(errs, label, "event_ts", event.EventTs)
 	warnForMissingSemanticPayloadFields(event)
@@ -427,22 +433,6 @@ func containsNUL(v reflect.Value) bool {
 	return false
 }
 
-func isValidIngestEventType(eventType string) bool {
-	if eventType == "" {
-		return false
-	}
-
-	_, blocked := syntheticTimelineOnlyEventTypes[eventType]
-	return !blocked
-}
-
-var syntheticTimelineOnlyEventTypes = map[string]struct{}{
-	// keep in sync with synthetic timeline event types in contracts/openapi/openapi.yaml and internal/api/timeline.go
-	"span_started":   {},
-	"span_completed": {},
-	"span_failed":    {},
-}
-
 func warnForMissingSemanticPayloadFields(event *EventInput) {
 	eventType := defaultString(event.EventType, "log")
 
@@ -491,30 +481,38 @@ func (p *Processor) upsertTrace(
 	input *TraceInput,
 	sessionID *uuid.UUID,
 ) (uuid.UUID, error) {
+	// Metadata, input and output have the bounds of a span's (#382). Metadata went in
+	// unbounded, and the trace read did not say that a payload was truncated.
 	var metadata []byte
 	if input.Metadata != nil {
-		metadata, _ = json.Marshal(input.Metadata)
+		metadata, _, _, _ = processPayload(input.Metadata, truncation.DefaultMaxBytes)
 	}
 
-	inputData, _, _, _ := processPayload(input.Input, truncation.DefaultMaxBytes)
-	outputData, _, _, _ := processPayload(input.Output, truncation.DefaultMaxBytes)
+	inputData, inputTruncated, inputOrigSize, inputTruncReason := processPayload(input.Input, truncation.DefaultMaxBytes)
+	outputData, outputTruncated, outputOrigSize, outputTruncReason := processPayload(input.Output, truncation.DefaultMaxBytes)
 
 	trace, err := tx.UpsertTrace(ctx, &store.UpsertTraceParams{
-		ProjectID:   projectID,
-		SessionID:   sessionID,
-		TraceID:     input.TraceID,
-		Name:        input.Name,
-		NameSource:  int16(input.NameSource),
-		UserID:      input.UserID,
-		Tags:        input.Tags,
-		Environment: input.Environment,
-		Release:     input.Release,
-		Metadata:    metadata,
-		Input:       inputData,
-		Output:      outputData,
-		Status:      defaultString(input.Status, "running"),
-		StartTime:   input.StartTime,
-		EndTime:     input.EndTime,
+		ProjectID:               projectID,
+		SessionID:               sessionID,
+		TraceID:                 input.TraceID,
+		Name:                    input.Name,
+		NameSource:              int16(input.NameSource),
+		UserID:                  input.UserID,
+		Tags:                    input.Tags,
+		Environment:             input.Environment,
+		Release:                 input.Release,
+		Metadata:                metadata,
+		Input:                   inputData,
+		InputTruncated:          &inputTruncated,
+		InputOriginalSizeBytes:  inputOrigSize,
+		InputTruncationReason:   inputTruncReason,
+		Output:                  outputData,
+		OutputTruncated:         &outputTruncated,
+		OutputOriginalSizeBytes: outputOrigSize,
+		OutputTruncationReason:  outputTruncReason,
+		Status:                  defaultString(input.Status, "running"),
+		StartTime:               input.StartTime,
+		EndTime:                 input.EndTime,
 	})
 	if err != nil {
 		return uuid.Nil, err

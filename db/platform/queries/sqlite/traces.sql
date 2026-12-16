@@ -116,22 +116,27 @@ RETURNING *;
 -- NULL, SQLite's min and max return NULL, and the COALESCE around them then takes the
 -- one value that is set.
 --
--- The metadata merge gives what Postgres `traces.metadata || excluded.metadata` gives:
--- a shallow merge in which the incoming keys win (sessions.sql UpsertSessionContext has
--- the method). A stored NULL metadata merges as an empty object, because json_each(NULL)
--- has no rows. That is the fix #552 makes on Postgres, where `NULL || x` is NULL and so
--- drops every later metadata of a trace that arrived without one.
+-- The metadata merge gives what Postgres `COALESCE(traces.metadata, '{}') ||
+-- excluded.metadata` gives: a shallow merge in which the incoming keys win
+-- (sessions.sql UpsertSessionContext has the method). A stored NULL metadata merges as
+-- an empty object, because json_each(NULL) has no rows, so a trace that arrived without
+-- metadata keeps the metadata of later records (#552).
 INSERT INTO traces (
     id, project_id, session_id, trace_id, name, user_id, tags,
     environment, release, metadata, input, output,
     status, start_time, end_time, name_source,
+    input_truncated, input_original_size_bytes, input_truncation_reason,
+    output_truncated, output_original_size_bytes, output_truncation_reason,
     server_received_at, created_at, updated_at
 )
 VALUES (
     sqlc.arg(id), sqlc.arg(project_id), sqlc.narg(session_id), sqlc.arg(trace_id), sqlc.narg(name),
     sqlc.narg(user_id), sqlc.narg(tags), sqlc.narg(environment), sqlc.narg(release), sqlc.narg(metadata),
     sqlc.narg(input), sqlc.narg(output), sqlc.arg(status), sqlc.narg(start_time), sqlc.narg(end_time),
-    sqlc.arg(name_source), sqlc.arg(now), sqlc.arg(now), sqlc.arg(now)
+    sqlc.arg(name_source),
+    sqlc.narg(input_truncated), sqlc.narg(input_original_size_bytes), sqlc.narg(input_truncation_reason),
+    sqlc.narg(output_truncated), sqlc.narg(output_original_size_bytes), sqlc.narg(output_truncation_reason),
+    sqlc.arg(now), sqlc.arg(now), sqlc.arg(now)
 )
 ON CONFLICT (project_id, trace_id) DO UPDATE SET
     session_id = COALESCE(traces.session_id, excluded.session_id),
@@ -181,6 +186,14 @@ ON CONFLICT (project_id, trace_id) DO UPDATE SET
     END,
     input = COALESCE(excluded.input, traces.input),
     output = COALESCE(excluded.output, traces.output),
+    -- A payload's truncation state travels with the payload: a patch without one keeps
+    -- the stored state, as on spans.
+    input_truncated = CASE WHEN excluded.input IS NULL THEN traces.input_truncated ELSE excluded.input_truncated END,
+    input_original_size_bytes = CASE WHEN excluded.input IS NULL THEN traces.input_original_size_bytes ELSE excluded.input_original_size_bytes END,
+    input_truncation_reason = CASE WHEN excluded.input IS NULL THEN traces.input_truncation_reason ELSE excluded.input_truncation_reason END,
+    output_truncated = CASE WHEN excluded.output IS NULL THEN traces.output_truncated ELSE excluded.output_truncated END,
+    output_original_size_bytes = CASE WHEN excluded.output IS NULL THEN traces.output_original_size_bytes ELSE excluded.output_original_size_bytes END,
+    output_truncation_reason = CASE WHEN excluded.output IS NULL THEN traces.output_truncation_reason ELSE excluded.output_truncation_reason END,
     status = CASE
         WHEN traces.status IN ('failed', 'error') THEN traces.status
         WHEN excluded.status = 'running' THEN traces.status

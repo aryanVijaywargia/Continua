@@ -10,10 +10,11 @@ import (
 )
 
 // ClaimBatch implements store.Tx.
-func (t *Tx) ClaimBatch(ctx context.Context, projectID uuid.UUID, batchKey string) (store.BatchClaim, error) {
+func (t *Tx) ClaimBatch(ctx context.Context, projectID uuid.UUID, batchKey, payloadHash string) (store.BatchClaim, error) {
 	row, err := t.q.ClaimBatch(ctx, platform.ClaimBatchParams{
-		ProjectID: projectID,
-		BatchKey:  batchKey,
+		ProjectID:   projectID,
+		BatchKey:    batchKey,
+		PayloadHash: &payloadHash,
 	})
 	return store.BatchClaim(row), err
 }

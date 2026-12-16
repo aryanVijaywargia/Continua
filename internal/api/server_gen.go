@@ -19,6 +19,29 @@ const (
 	BearerAuthScopes = "bearerAuth.Scopes"
 )
 
+// Defines values for AIKeySource.
+const (
+	Env      AIKeySource = "env"
+	File     AIKeySource = "file"
+	Keychain AIKeySource = "keychain"
+)
+
+// Defines values for CallAction.
+const (
+	CallActionDeny    CallAction = "deny"
+	CallActionExecute CallAction = "execute"
+	CallActionReplay  CallAction = "replay"
+	CallActionWait    CallAction = "wait"
+)
+
+// Defines values for CallKind.
+const (
+	CallKindMcp   CallKind = "mcp"
+	CallKindModel CallKind = "model"
+	CallKindStep  CallKind = "step"
+	CallKindTool  CallKind = "tool"
+)
+
 // Defines values for CompareDiffStatus.
 const (
 	BaselineOnly  CompareDiffStatus = "baseline_only"
@@ -42,11 +65,16 @@ const (
 
 // Defines values for CompareSpanSummaryKind.
 const (
-	CompareSpanSummaryKindAGENT  CompareSpanSummaryKind = "AGENT"
-	CompareSpanSummaryKindCHAIN  CompareSpanSummaryKind = "CHAIN"
-	CompareSpanSummaryKindCUSTOM CompareSpanSummaryKind = "CUSTOM"
-	CompareSpanSummaryKindLLM    CompareSpanSummaryKind = "LLM"
-	CompareSpanSummaryKindTOOL   CompareSpanSummaryKind = "TOOL"
+	CompareSpanSummaryKindAGENT      CompareSpanSummaryKind = "AGENT"
+	CompareSpanSummaryKindCHAIN      CompareSpanSummaryKind = "CHAIN"
+	CompareSpanSummaryKindCUSTOM     CompareSpanSummaryKind = "CUSTOM"
+	CompareSpanSummaryKindEMBEDDING  CompareSpanSummaryKind = "EMBEDDING"
+	CompareSpanSummaryKindEVALUATOR  CompareSpanSummaryKind = "EVALUATOR"
+	CompareSpanSummaryKindGENERATION CompareSpanSummaryKind = "GENERATION"
+	CompareSpanSummaryKindGUARDRAIL  CompareSpanSummaryKind = "GUARDRAIL"
+	CompareSpanSummaryKindLLM        CompareSpanSummaryKind = "LLM"
+	CompareSpanSummaryKindRETRIEVAL  CompareSpanSummaryKind = "RETRIEVAL"
+	CompareSpanSummaryKindTOOL       CompareSpanSummaryKind = "TOOL"
 )
 
 // Defines values for CompareSpanSummaryStatus.
@@ -120,6 +148,58 @@ const (
 	Stale  EngineWorkerHealthStatus = "stale"
 )
 
+// Defines values for ExecutorKind.
+const (
+	ExecutorKindCli  ExecutorKind = "cli"
+	ExecutorKindSdk  ExecutorKind = "sdk"
+	ExecutorKindShim ExecutorKind = "shim"
+)
+
+// Defines values for FinishRunStatus.
+const (
+	FinishRunStatusCompleted FinishRunStatus = "completed"
+	FinishRunStatusFailed    FinishRunStatus = "failed"
+)
+
+// Defines values for GateKind.
+const (
+	GateKindApproval   GateKind = "approval"
+	GateKindDivergence GateKind = "divergence"
+	GateKindInDoubt    GateKind = "in_doubt"
+)
+
+// Defines values for GateScope.
+const (
+	GateScopeOnce        GateScope = "once"
+	GateScopeRunTool     GateScope = "run_tool"
+	GateScopeRunToolArgs GateScope = "run_tool_args"
+)
+
+// Defines values for GateStatus.
+const (
+	GateStatusApproved  GateStatus = "approved"
+	GateStatusCancelled GateStatus = "cancelled"
+	GateStatusConsumed  GateStatus = "consumed"
+	GateStatusExpired   GateStatus = "expired"
+	GateStatusPending   GateStatus = "pending"
+	GateStatusRejected  GateStatus = "rejected"
+)
+
+// Defines values for GateTimeoutAction.
+const (
+	GateTimeoutActionAllow GateTimeoutAction = "allow"
+	GateTimeoutActionDeny  GateTimeoutAction = "deny"
+)
+
+// Defines values for GateVerdict.
+const (
+	GateVerdictApprove      GateVerdict = "approve"
+	GateVerdictGoLive       GateVerdict = "go_live"
+	GateVerdictReject       GateVerdict = "reject"
+	GateVerdictSupplyResult GateVerdict = "supply_result"
+	GateVerdictUseRecorded  GateVerdict = "use_recorded"
+)
+
 // Defines values for IngestEventLevel.
 const (
 	IngestEventLevelDebug   IngestEventLevel = "debug"
@@ -185,11 +265,40 @@ const (
 	IngestTraceInputStatusRunning   IngestTraceInputStatus = "running"
 )
 
+// Defines values for PolicyVerdict.
+const (
+	PolicyVerdictAllow           PolicyVerdict = "allow"
+	PolicyVerdictDeny            PolicyVerdict = "deny"
+	PolicyVerdictRequireApproval PolicyVerdict = "require_approval"
+)
+
 // Defines values for RetrySafetyClassification.
 const (
 	RetrySafetyClassificationRetryable RetrySafetyClassification = "retryable"
 	RetrySafetyClassificationUnknown   RetrySafetyClassification = "unknown"
 	RetrySafetyClassificationUnsafe    RetrySafetyClassification = "unsafe"
+)
+
+// Defines values for RunMode.
+const (
+	RunModeLive   RunMode = "live"
+	RunModeReplay RunMode = "replay"
+)
+
+// Defines values for RunOrigin.
+const (
+	RunOriginGateway RunOrigin = "gateway"
+	RunOriginSdk     RunOrigin = "sdk"
+)
+
+// Defines values for RunStatus.
+const (
+	RunStatusArmed       RunStatus = "armed"
+	RunStatusCancelled   RunStatus = "cancelled"
+	RunStatusCompleted   RunStatus = "completed"
+	RunStatusFailed      RunStatus = "failed"
+	RunStatusOpen        RunStatus = "open"
+	RunStatusWaitingGate RunStatus = "waiting_gate"
 )
 
 // Defines values for SessionNarrativeLineageType.
@@ -208,11 +317,16 @@ const (
 
 // Defines values for SpanKind.
 const (
-	SpanKindAGENT  SpanKind = "AGENT"
-	SpanKindCHAIN  SpanKind = "CHAIN"
-	SpanKindCUSTOM SpanKind = "CUSTOM"
-	SpanKindLLM    SpanKind = "LLM"
-	SpanKindTOOL   SpanKind = "TOOL"
+	SpanKindAGENT      SpanKind = "AGENT"
+	SpanKindCHAIN      SpanKind = "CHAIN"
+	SpanKindCUSTOM     SpanKind = "CUSTOM"
+	SpanKindEMBEDDING  SpanKind = "EMBEDDING"
+	SpanKindEVALUATOR  SpanKind = "EVALUATOR"
+	SpanKindGENERATION SpanKind = "GENERATION"
+	SpanKindGUARDRAIL  SpanKind = "GUARDRAIL"
+	SpanKindLLM        SpanKind = "LLM"
+	SpanKindRETRIEVAL  SpanKind = "RETRIEVAL"
+	SpanKindTOOL       SpanKind = "TOOL"
 )
 
 // Defines values for SpanStatus.
@@ -221,6 +335,34 @@ const (
 	SpanStatusFAILED    SpanStatus = "FAILED"
 	SpanStatusSCHEDULED SpanStatus = "SCHEDULED"
 	SpanStatusSTARTED   SpanStatus = "STARTED"
+)
+
+// Defines values for StepEffect.
+const (
+	StepEffectRead  StepEffect = "read"
+	StepEffectWrite StepEffect = "write"
+)
+
+// Defines values for StepKind.
+const (
+	StepKindMcp   StepKind = "mcp"
+	StepKindModel StepKind = "model"
+	StepKindStep  StepKind = "step"
+	StepKindTool  StepKind = "tool"
+	StepKindUndo  StepKind = "undo"
+)
+
+// Defines values for StepStatus.
+const (
+	StepStatusAbandoned    StepStatus = "abandoned"
+	StepStatusAwaitingGate StepStatus = "awaiting_gate"
+	StepStatusCompleted    StepStatus = "completed"
+	StepStatusFailed       StepStatus = "failed"
+	StepStatusInDoubt      StepStatus = "in_doubt"
+	StepStatusPending      StepStatus = "pending"
+	StepStatusReplayed     StepStatus = "replayed"
+	StepStatusRunning      StepStatus = "running"
+	StepStatusSuperseded   StepStatus = "superseded"
 )
 
 // Defines values for TimelineEventLevel.
@@ -289,11 +431,16 @@ const (
 
 // Defines values for TraceDigestSpanKind.
 const (
-	AGENT  TraceDigestSpanKind = "AGENT"
-	CHAIN  TraceDigestSpanKind = "CHAIN"
-	CUSTOM TraceDigestSpanKind = "CUSTOM"
-	LLM    TraceDigestSpanKind = "LLM"
-	TOOL   TraceDigestSpanKind = "TOOL"
+	AGENT      TraceDigestSpanKind = "AGENT"
+	CHAIN      TraceDigestSpanKind = "CHAIN"
+	CUSTOM     TraceDigestSpanKind = "CUSTOM"
+	EMBEDDING  TraceDigestSpanKind = "EMBEDDING"
+	EVALUATOR  TraceDigestSpanKind = "EVALUATOR"
+	GENERATION TraceDigestSpanKind = "GENERATION"
+	GUARDRAIL  TraceDigestSpanKind = "GUARDRAIL"
+	LLM        TraceDigestSpanKind = "LLM"
+	RETRIEVAL  TraceDigestSpanKind = "RETRIEVAL"
+	TOOL       TraceDigestSpanKind = "TOOL"
 )
 
 // Defines values for TraceDigestSpanStatus.
@@ -348,6 +495,37 @@ const (
 	TraceFindFieldStatusMessage TraceFindField = "status_message"
 )
 
+// Defines values for UndoDoneOutcome.
+const (
+	UndoDoneOutcomeDone    UndoDoneOutcome = "done"
+	UndoDoneOutcomeRetry   UndoDoneOutcome = "retry"
+	UndoDoneOutcomeSkipped UndoDoneOutcome = "skipped"
+)
+
+// Defines values for UndoItemState.
+const (
+	UndoItemStateCannotUndo UndoItemState = "cannot_undo"
+	UndoItemStateDone       UndoItemState = "done"
+	UndoItemStateFailed     UndoItemState = "failed"
+	UndoItemStateInDoubt    UndoItemState = "in_doubt"
+	UndoItemStateManual     UndoItemState = "manual"
+	UndoItemStatePlanned    UndoItemState = "planned"
+	UndoItemStateQueued     UndoItemState = "queued"
+	UndoItemStateRunning    UndoItemState = "running"
+	UndoItemStateSkipped    UndoItemState = "skipped"
+)
+
+// Defines values for UndoState.
+const (
+	UndoStateAvailable    UndoState = "available"
+	UndoStateDone         UndoState = "done"
+	UndoStateFailed       UndoState = "failed"
+	UndoStateIrreversible UndoState = "irreversible"
+	UndoStateManual       UndoState = "manual"
+	UndoStateNone         UndoState = "none"
+	UndoStateQueued       UndoState = "queued"
+)
+
 // Defines values for ListSessionsParamsSortBy.
 const (
 	CreatedAt  ListSessionsParamsSortBy = "created_at"
@@ -392,6 +570,208 @@ const (
 	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
 )
 
+// AICapabilities defines model for AICapabilities.
+type AICapabilities struct {
+	// Cache Whether the provider caches the start of a request.
+	Cache bool `json:"cache"`
+
+	// ContextWindow The tokens that a request can hold.
+	ContextWindow int `json:"context_window"`
+
+	// ParallelTools Whether the model calls more than one tool in one turn.
+	ParallelTools bool `json:"parallel_tools"`
+
+	// TestedAt When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.
+	TestedAt *time.Time `json:"tested_at,omitempty"`
+
+	// Tools Whether the model calls tools.
+	Tools bool `json:"tools"`
+}
+
+// AIKey defines model for AIKey.
+type AIKey struct {
+	// Last4 The last 4 characters of the key. A key of 8 characters or fewer shows none.
+	Last4 *string `json:"last4,omitempty"`
+	Set   bool    `json:"set"`
+
+	// Source Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+	Source *AIKeySource `json:"source,omitempty"`
+}
+
+// AIKeySource Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+type AIKeySource string
+
+// AIProviderInfo defines model for AIProviderInfo.
+type AIProviderInfo struct {
+	// BaseUrl The endpoint that the provider uses when none is configured.
+	BaseUrl  string `json:"base_url"`
+	Name     string `json:"name"`
+	NeedsKey bool   `json:"needs_key"`
+}
+
+// AISettings defines model for AISettings.
+type AISettings struct {
+	ApiKey AIKey `json:"api_key"`
+
+	// BaseUrl The provider's endpoint, which is the configured one or the provider's default.
+	BaseUrl      string          `json:"base_url"`
+	Capabilities *AICapabilities `json:"capabilities,omitempty"`
+
+	// ConsentRequired Whether the user must agree before data goes to `remote_host`.
+	ConsentRequired bool `json:"consent_required"`
+
+	// FastModel The model for small, quick steps. When it is empty, `model` serves them.
+	FastModel string `json:"fast_model"`
+
+	// FromEnv The settings that the environment sets, which a change cannot touch: `provider`, `base_url`, `model`, `fast_model` and `api_key`.
+	FromEnv []string `json:"from_env"`
+	Model   string   `json:"model"`
+
+	// Provider The model provider, one of the `providers`; empty when none is configured.
+	Provider string `json:"provider"`
+
+	// Providers The providers that the server supports.
+	Providers []AIProviderInfo `json:"providers"`
+
+	// Redact Whether the selected project replaces secrets and personal data with placeholders before they go to a model. It is on unless the project turns it off.
+	Redact bool `json:"redact"`
+
+	// RemoteHost The host of the provider when it is not this machine; empty for a local model.
+	RemoteHost string `json:"remote_host"`
+}
+
+// AISettingsUpdate defines model for AISettingsUpdate.
+type AISettingsUpdate struct {
+	ApiKey      *string `json:"api_key,omitempty"`
+	BaseUrl     *string `json:"base_url,omitempty"`
+	ConsentHost *string `json:"consent_host,omitempty"`
+	FastModel   *string `json:"fast_model,omitempty"`
+	Model       *string `json:"model,omitempty"`
+	Provider    *string `json:"provider,omitempty"`
+	Redact      *bool   `json:"redact,omitempty"`
+}
+
+// BindRunRequest defines model for BindRunRequest.
+type BindRunRequest struct {
+	// Launch The command that started the agent. The server stores no environment value.
+	Launch *RunLaunch `json:"launch,omitempty"`
+
+	// Process One process. The start time tells a process apart from a later one with the same pid.
+	Process ProcessIdentity `json:"process"`
+}
+
+// CallAbandonRequest defines model for CallAbandonRequest.
+type CallAbandonRequest struct {
+	ClientCallId string `json:"client_call_id"`
+}
+
+// CallAction defines model for CallAction.
+type CallAction string
+
+// CallBeginRequest defines model for CallBeginRequest.
+type CallBeginRequest struct {
+	// Args The call's arguments (any valid JSON)
+	Args interface{} `json:"args"`
+
+	// ClientCallId The caller's id for this call. A repeated begin with the same id returns the first answer.
+	ClientCallId string      `json:"client_call_id"`
+	EffectHint   *StepEffect `json:"effect_hint,omitempty"`
+
+	// ExecutorId The registered executor that runs the call
+	ExecutorId string `json:"executor_id"`
+
+	// JsonrpcId The JSON-RPC id of the agent's request, as text
+	JsonrpcId *string  `json:"jsonrpc_id,omitempty"`
+	Kind      CallKind `json:"kind"`
+
+	// Occurrence The caller counts it: the number of earlier calls in this pass with the same
+	// call key, plus one. It starts again at 1 in a new run. The server does not
+	// count it.
+	Occurrence int32 `json:"occurrence"`
+
+	// PassId One pass of a caller over the run, such as one shim process or one SDK attempt
+	PassId string `json:"pass_id"`
+
+	// Server The MCP server name. Required for kind `mcp`.
+	Server *string `json:"server,omitempty"`
+
+	// StepName An SDK step name. The step key is then `{step_name}#{occurrence}`.
+	StepName *string `json:"step_name,omitempty"`
+
+	// Tool The tool name. Required for kinds `mcp` and `tool`.
+	Tool *string `json:"tool,omitempty"`
+
+	// TraceContext W3C trace context that the agent or SDK propagates
+	TraceContext *TraceContext `json:"trace_context,omitempty"`
+}
+
+// CallBeginResponse defines model for CallBeginResponse.
+type CallBeginResponse struct {
+	Action CallAction `json:"action"`
+
+	// EffectiveArgs For `execute`. The arguments to send upstream; a human may have edited them at a gate.
+	EffectiveArgs interface{} `json:"effective_args,omitempty"`
+	Gate          *Gate       `json:"gate,omitempty"`
+
+	// HoldForMs For `wait`. How long to hold the agent's call before it returns the error
+	// that tells the agent to retry.
+	HoldForMs *int64 `json:"hold_for_ms,omitempty"`
+
+	// IdempotencyKey For `execute`. The caller sends it upstream in `_meta`.
+	IdempotencyKey *string `json:"idempotency_key,omitempty"`
+
+	// IsError For `replay`. The recorded error flag.
+	IsError *bool `json:"is_error,omitempty"`
+
+	// Reason For `deny`. Why the call does not run.
+	Reason *string `json:"reason,omitempty"`
+
+	// Result For `replay`. The recorded result (any valid JSON).
+	Result interface{} `json:"result,omitempty"`
+
+	// Resumed For `replay`. True when the result comes from an earlier pass of this run, not from a source run.
+	Resumed *bool              `json:"resumed,omitempty"`
+	RunId   openapi_types.UUID `json:"run_id"`
+	Seq     int64              `json:"seq"`
+	Source  *StepRef           `json:"source,omitempty"`
+
+	// SpanId The external id of the step's span
+	SpanId  string `json:"span_id"`
+	StepKey string `json:"step_key"`
+}
+
+// CallClaimRequest defines model for CallClaimRequest.
+type CallClaimRequest struct {
+	// ClientCallId The caller that began the step, or that adopted its gate
+	ClientCallId string `json:"client_call_id"`
+
+	// WaitMs How long to wait for a decision, in milliseconds
+	WaitMs *int `json:"wait_ms,omitempty"`
+}
+
+// CallCompleteRequest defines model for CallCompleteRequest.
+type CallCompleteRequest struct {
+	ClientCallId string `json:"client_call_id"`
+
+	// Error A transport or protocol error, when there is no result
+	Error *string `json:"error,omitempty"`
+
+	// IsError The result's error flag (MCP `isError`)
+	IsError *bool `json:"is_error,omitempty"`
+
+	// Result The full upstream result (any valid JSON)
+	Result interface{} `json:"result,omitempty"`
+}
+
+// CallKind defines model for CallKind.
+type CallKind string
+
+// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
+type ClientInfo struct {
+	Name    string  `json:"name"`
+	Version *string `json:"version,omitempty"`
+}
+
 // CompareDiffStatus defines model for CompareDiffStatus.
 type CompareDiffStatus string
 
@@ -421,10 +801,12 @@ type CompareSessionHeader struct {
 
 // CompareSpanSummary defines model for CompareSpanSummary.
 type CompareSpanSummary struct {
-	CostUsd      *float32                 `json:"cost_usd,omitempty"`
-	EndedAt      *time.Time               `json:"ended_at,omitempty"`
-	ErrorMessage *string                  `json:"error_message,omitempty"`
-	Id           openapi_types.UUID       `json:"id"`
+	CostUsd      *float32           `json:"cost_usd,omitempty"`
+	EndedAt      *time.Time         `json:"ended_at,omitempty"`
+	ErrorMessage *string            `json:"error_message,omitempty"`
+	Id           openapi_types.UUID `json:"id"`
+
+	// Kind The span's ingest type in upper case; the default type is CUSTOM
 	Kind         CompareSpanSummaryKind   `json:"kind"`
 	LatencyMs    *int                     `json:"latency_ms,omitempty"`
 	Model        *string                  `json:"model,omitempty"`
@@ -437,7 +819,7 @@ type CompareSpanSummary struct {
 	TokensOut    *int                     `json:"tokens_out,omitempty"`
 }
 
-// CompareSpanSummaryKind defines model for CompareSpanSummary.Kind.
+// CompareSpanSummaryKind The span's ingest type in upper case; the default type is CUSTOM
 type CompareSpanSummaryKind string
 
 // CompareSpanSummaryStatus defines model for CompareSpanSummary.Status.
@@ -500,6 +882,29 @@ type ComparisonTooLargeErrorDetail struct {
 type CreateProjectRequest struct {
 	// Name Human-readable project name (1-100 characters)
 	Name string `json:"name"`
+}
+
+// CreateRunRequest defines model for CreateRunRequest.
+type CreateRunRequest struct {
+	// CaptureGroup Groups the runs of the shims of one agent process
+	CaptureGroup *string `json:"capture_group,omitempty"`
+
+	// Launch The command that started the agent. The server stores no environment value.
+	Launch *RunLaunch `json:"launch,omitempty"`
+	Name   string     `json:"name"`
+
+	// Origin `gateway`: an MCP shim, the HTTP front or `continua run` created the run.
+	// `sdk`: an SDK wrapper created it.
+	Origin RunOrigin `json:"origin"`
+
+	// Process One process. The start time tells a process apart from a later one with the same pid.
+	Process *ProcessIdentity `json:"process,omitempty"`
+
+	// RunKey With `name`, makes the create idempotent. The same name and key return the same run.
+	RunKey *string `json:"run_key,omitempty"`
+
+	// TraceContext W3C trace context that the agent or SDK propagates
+	TraceContext *TraceContext `json:"trace_context,omitempty"`
 }
 
 // EngineControlResponse defines model for EngineControlResponse.
@@ -930,6 +1335,250 @@ type Error struct {
 	Message string `json:"message"`
 }
 
+// Executor defines model for Executor.
+type Executor struct {
+	// Attached True while the executor holds attachExecutor open. Only the server that owns the engine knows it; another server on the same home answers false.
+	Attached     bool    `json:"attached"`
+	CaptureGroup *string `json:"capture_group,omitempty"`
+
+	// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
+	ClientInfo   *ClientInfo       `json:"client_info,omitempty"`
+	Cwd          string            `json:"cwd"`
+	ExecutorId   string            `json:"executor_id"`
+	Kind         ExecutorKind      `json:"kind"`
+	PidChain     []ProcessIdentity `json:"pid_chain"`
+	RegisteredAt time.Time         `json:"registered_at"`
+
+	// RunId The run the executor is bound to, from `CONTINUA_RUN_ID` or a process chain match
+	RunId        *openapi_types.UUID `json:"run_id,omitempty"`
+	Server       *string             `json:"server,omitempty"`
+	UpstreamArgv *[]string           `json:"upstream_argv,omitempty"`
+	UpstreamUrl  *string             `json:"upstream_url,omitempty"`
+}
+
+// ExecutorKind defines model for ExecutorKind.
+type ExecutorKind string
+
+// ExecutorPollRequest defines model for ExecutorPollRequest.
+type ExecutorPollRequest struct {
+	ExecutorId string   `json:"executor_id"`
+	Servers    []string `json:"servers"`
+	WaitMs     *int     `json:"wait_ms,omitempty"`
+}
+
+// ExecutorRegisterRequest defines model for ExecutorRegisterRequest.
+type ExecutorRegisterRequest struct {
+	CaptureGroup *string `json:"capture_group,omitempty"`
+
+	// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
+	ClientInfo *ClientInfo `json:"client_info,omitempty"`
+	Cwd        string      `json:"cwd"`
+
+	// ExecutorId An id that the process makes for itself, such as a UUID. No other process uses it
+	ExecutorId string       `json:"executor_id"`
+	Kind       ExecutorKind `json:"kind"`
+
+	// PidChain The executor's ancestor processes, parent first
+	PidChain []ProcessIdentity `json:"pid_chain"`
+
+	// RunId The run from `CONTINUA_RUN_ID`, when the executor has it
+	RunId *openapi_types.UUID `json:"run_id,omitempty"`
+
+	// Server The MCP server name. A shim sends it.
+	Server *string `json:"server,omitempty"`
+
+	// UpstreamArgv The command of a stdio upstream
+	UpstreamArgv *[]string `json:"upstream_argv,omitempty"`
+
+	// UpstreamUrl The URL of an HTTP upstream (`continua mcp wrap --url`)
+	UpstreamUrl *string `json:"upstream_url,omitempty"`
+}
+
+// ExecutorWork One compensation to run upstream. The executor reports its result with
+// completeCall on `run_id` and `seq`, with this `client_call_id`.
+type ExecutorWork struct {
+	// Args The compensator's arguments (any valid JSON)
+	Args         interface{} `json:"args"`
+	Attempt      int32       `json:"attempt"`
+	ClientCallId string      `json:"client_call_id"`
+
+	// IdempotencyKey `undo:{run_id}:{seq}`. The executor sends it upstream in `_meta`.
+	IdempotencyKey string             `json:"idempotency_key"`
+	RunId          openapi_types.UUID `json:"run_id"`
+
+	// Seq The compensation step
+	Seq    int64  `json:"seq"`
+	Server string `json:"server"`
+	Tool   string `json:"tool"`
+}
+
+// FinishRunRequest defines model for FinishRunRequest.
+type FinishRunRequest struct {
+	Error *string `json:"error,omitempty"`
+
+	// Output The run output (any valid JSON)
+	Output interface{}     `json:"output,omitempty"`
+	Status FinishRunStatus `json:"status"`
+}
+
+// FinishRunStatus defines model for FinishRunStatus.
+type FinishRunStatus string
+
+// ForkOverride defines model for ForkOverride.
+type ForkOverride struct {
+	// Output The result to serve (any valid JSON)
+	Output interface{} `json:"output"`
+
+	// Seq The source step whose recorded result the fork replaces
+	Seq int64 `json:"seq"`
+}
+
+// ForkRunRequest defines model for ForkRunRequest.
+type ForkRunRequest struct {
+	// CaptureGroup Arm the fork for the next run of this capture group
+	CaptureGroup *string `json:"capture_group,omitempty"`
+
+	// Launch The command that started the agent. The server stores no environment value.
+	Launch    *RunLaunch      `json:"launch,omitempty"`
+	Overrides *[]ForkOverride `json:"overrides,omitempty"`
+
+	// Process One process. The start time tells a process apart from a later one with the same pid.
+	Process *ProcessIdentity `json:"process,omitempty"`
+
+	// ThroughSeq The last source step to replay. Absent means the whole run.
+	ThroughSeq *int64 `json:"through_seq,omitempty"`
+
+	// UndoAfter Undo the source run's steps after `through_seq` before the fork starts
+	UndoAfter *bool `json:"undo_after,omitempty"`
+}
+
+// ForkRunResponse defines model for ForkRunResponse.
+type ForkRunResponse struct {
+	// LaunchCommand The shell command that starts the agent on the fork. Absent when the source run has no recorded launch.
+	LaunchCommand *string `json:"launch_command,omitempty"`
+	Run           Run     `json:"run"`
+}
+
+// Gate defines model for Gate.
+type Gate struct {
+	ArgsHash *string `json:"args_hash,omitempty"`
+
+	// Candidates For a divergence gate, the unconsumed recorded steps of the source run that the call can use
+	Candidates *[]int64      `json:"candidates,omitempty"`
+	Decision   *GateDecision `json:"decision,omitempty"`
+	ExpiresAt  time.Time     `json:"expires_at"`
+	Id         string        `json:"id"`
+
+	// Input A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+	// getPayload returns it. A span keeps only a truncated copy.
+	Input *PayloadRef `json:"input,omitempty"`
+	Kind  GateKind    `json:"kind"`
+
+	// OnTimeout What an expired gate does with its call
+	OnTimeout GateTimeoutAction `json:"on_timeout"`
+
+	// OriginRunId The run that opened the gate. Adoption does not change it.
+	OriginRunId   openapi_types.UUID `json:"origin_run_id"`
+	PolicyRule    *string            `json:"policy_rule,omitempty"`
+	PolicyVersion *int64             `json:"policy_version,omitempty"`
+	RequestedAt   time.Time          `json:"requested_at"`
+
+	// RunId The run of the step that holds the gate. A retried call that adopts the gate becomes its holder.
+	RunId  openapi_types.UUID `json:"run_id"`
+	Seq    int64              `json:"seq"`
+	Server *string            `json:"server,omitempty"`
+
+	// Status An `approved` gate becomes `consumed` when a call claims it, and `approved` again when that call is abandoned.
+	Status GateStatus `json:"status"`
+	Tool   *string    `json:"tool,omitempty"`
+}
+
+// GateConflictError defines model for GateConflictError.
+type GateConflictError struct {
+	Code    string `json:"code"`
+	Gate    *Gate  `json:"gate,omitempty"`
+	Message string `json:"message"`
+}
+
+// GateCount defines model for GateCount.
+type GateCount struct {
+	Count int `json:"count"`
+}
+
+// GateDecision defines model for GateDecision.
+type GateDecision struct {
+	CandidateSeq *int64    `json:"candidate_seq,omitempty"`
+	Comment      *string   `json:"comment,omitempty"`
+	DecidedAt    time.Time `json:"decided_at"`
+
+	// DecidedBy `local` on a loopback bind, else the name of the token
+	DecidedBy  string `json:"decided_by"`
+	DecisionId string `json:"decision_id"`
+
+	// EditedArgs A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+	// getPayload returns it. A span keeps only a truncated copy.
+	EditedArgs *PayloadRef `json:"edited_args,omitempty"`
+
+	// Result A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+	// getPayload returns it. A span keeps only a truncated copy.
+	Result *PayloadRef `json:"result,omitempty"`
+
+	// Scope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
+	// the run. `run_tool`: this tool for the rest of the run.
+	Scope GateScope `json:"scope"`
+
+	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+	Verdict GateVerdict `json:"verdict"`
+}
+
+// GateDecisionRequest defines model for GateDecisionRequest.
+type GateDecisionRequest struct {
+	// CandidateSeq With `use_recorded`, the recorded step to use
+	CandidateSeq *int64  `json:"candidate_seq,omitempty"`
+	Comment      *string `json:"comment,omitempty"`
+
+	// DecisionId The decider's id for this decision. The same id again is a no-op.
+	DecisionId string `json:"decision_id"`
+
+	// EditedArgs With `approve`, the arguments to send upstream in place of the agent's (any valid JSON)
+	EditedArgs interface{} `json:"edited_args,omitempty"`
+
+	// Result With `supply_result`, the result to give the agent (any valid JSON)
+	Result interface{} `json:"result,omitempty"`
+
+	// Scope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
+	// the run. `run_tool`: this tool for the rest of the run.
+	Scope *GateScope `json:"scope,omitempty"`
+
+	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+	Verdict GateVerdict `json:"verdict"`
+}
+
+// GateKind defines model for GateKind.
+type GateKind string
+
+// GateList defines model for GateList.
+type GateList struct {
+	Gates []Gate `json:"gates"`
+	Total int    `json:"total"`
+}
+
+// GateScope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
+// the run. `run_tool`: this tool for the rest of the run.
+type GateScope string
+
+// GateStatus An `approved` gate becomes `consumed` when a call claims it, and `approved` again when that call is abandoned.
+type GateStatus string
+
+// GateTimeoutAction What an expired gate does with its call
+type GateTimeoutAction string
+
+// GateVerdict `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+type GateVerdict string
+
 // IngestEventInput defines model for IngestEventInput.
 type IngestEventInput struct {
 	EventTs   *time.Time       `json:"event_ts,omitempty"`
@@ -959,7 +1608,10 @@ type IngestEventType string
 
 // IngestRequest defines model for IngestRequest.
 type IngestRequest struct {
-	// BatchKey Unique identifier for idempotency. Same batch_key returns success without reprocessing.
+	// BatchKey Unique identifier for idempotency. A resend of the same batch with the same
+	// batch_key returns `duplicate` without reprocessing. The same batch_key with
+	// other records fails with `409 batch_key_conflict`. The comparison ignores JSON
+	// whitespace and the order of object keys.
 	BatchKey string              `json:"batch_key"`
 	Events   *[]IngestEventInput `json:"events,omitempty"`
 	Spans    *[]IngestSpanInput  `json:"spans,omitempty"`
@@ -980,14 +1632,14 @@ type IngestResponse struct {
 	RejectedCount *int32 `json:"rejected_count,omitempty"`
 	SpanCount     *int32 `json:"span_count,omitempty"`
 
-	// Status `ok` when this request stored the batch. `duplicate` when a batch with the same
-	// `batch_key` is already stored; this request stored nothing.
+	// Status `ok` when this request stored the batch. `duplicate` when the same batch with
+	// the same `batch_key` is already stored; this request stored nothing.
 	Status     IngestResponseStatus `json:"status"`
 	TraceCount *int32               `json:"trace_count,omitempty"`
 }
 
-// IngestResponseStatus `ok` when this request stored the batch. `duplicate` when a batch with the same
-// `batch_key` is already stored; this request stored nothing.
+// IngestResponseStatus `ok` when this request stored the batch. `duplicate` when the same batch with
+// the same `batch_key` is already stored; this request stored nothing.
 type IngestResponseStatus string
 
 // IngestSessionContext Fields to store on the session that session_id names. The server ignores this object when session_id is empty. A stored non-empty name or user_id is never replaced, and metadata keys merge into the stored metadata with the stored keys winning.
@@ -999,9 +1651,11 @@ type IngestSessionContext struct {
 
 // IngestSpanInput defines model for IngestSpanInput.
 type IngestSpanInput struct {
-	CompletionTokens *int64     `json:"completion_tokens,omitempty"`
-	Depth            *int32     `json:"depth,omitempty"`
-	EndTime          *time.Time `json:"end_time,omitempty"`
+	CompletionTokens *int64 `json:"completion_tokens,omitempty"`
+	Depth            *int32 `json:"depth,omitempty"`
+
+	// EndTime Must not be before start_time.
+	EndTime *time.Time `json:"end_time,omitempty"`
 
 	// Input Span input data (any JSON-serializable value)
 	Input    interface{}             `json:"input,omitempty"`
@@ -1046,15 +1700,18 @@ type IngestSpanInputType string
 
 // IngestTraceInput defines model for IngestTraceInput.
 type IngestTraceInput struct {
+	// EndTime Must not be before start_time when the record sets both.
 	EndTime     *time.Time `json:"end_time,omitempty"`
 	Environment *string    `json:"environment,omitempty"`
 
-	// Input Trace input data (any JSON-serializable value)
-	Input    interface{}             `json:"input,omitempty"`
+	// Input Trace input data (any JSON-serializable value), truncated past 64 KB
+	Input interface{} `json:"input,omitempty"`
+
+	// Metadata Truncated past 64 KB, as a span's metadata is
 	Metadata *map[string]interface{} `json:"metadata,omitempty"`
 	Name     *string                 `json:"name,omitempty"`
 
-	// Output Trace output data (any JSON-serializable value)
+	// Output Trace output data (any JSON-serializable value), truncated past 64 KB
 	Output  interface{} `json:"output,omitempty"`
 	Release *string     `json:"release,omitempty"`
 
@@ -1075,6 +1732,89 @@ type IngestTraceInput struct {
 // IngestTraceInputStatus defines model for IngestTraceInput.Status.
 type IngestTraceInputStatus string
 
+// PayloadRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+// getPayload returns it. A span keeps only a truncated copy.
+type PayloadRef struct {
+	// Sha256 The SHA-256 of the value's bytes in lowercase hex, when it is stored by hash
+	Sha256 *string `json:"sha256,omitempty"`
+
+	// SizeBytes The size of the value's JSON bytes
+	SizeBytes int64 `json:"size_bytes"`
+
+	// Value The value (any valid JSON), when it is stored inline
+	Value interface{} `json:"value,omitempty"`
+}
+
+// Policy defines model for Policy.
+type Policy struct {
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+
+	// Doc The policy document: `version`, `defaults`, and rules per server under
+	// `servers`. The first matching rule of a server wins. Verdicts are `allow`,
+	// `deny` and `require_approval`; the default is `allow`, and a server can set
+	// `default: {verdict: require_approval}`.
+	Doc PolicyDocument `json:"doc"`
+
+	// Version The stored version. 0 means no policy is stored, and `doc` is the built-in default.
+	Version int64 `json:"version"`
+
+	// Warnings The linter's warnings on the document, such as a write tool with no undo and
+	// no approval, or an irreversible tool that the policy allows
+	Warnings *[]PolicyWarning `json:"warnings,omitempty"`
+}
+
+// PolicyDocument The policy document: `version`, `defaults`, and rules per server under
+// `servers`. The first matching rule of a server wins. Verdicts are `allow`,
+// `deny` and `require_approval`; the default is `allow`, and a server can set
+// `default: {verdict: require_approval}`.
+type PolicyDocument = map[string]interface{}
+
+// PolicyTestRequest defines model for PolicyTestRequest.
+type PolicyTestRequest struct {
+	// Args The call's arguments (any valid JSON)
+	Args interface{} `json:"args"`
+
+	// ReadOnlyHint The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it.
+	ReadOnlyHint *bool  `json:"read_only_hint,omitempty"`
+	Server       string `json:"server"`
+	Tool         string `json:"tool"`
+}
+
+// PolicyTestResponse defines model for PolicyTestResponse.
+type PolicyTestResponse struct {
+	Effect        StepEffect `json:"effect"`
+	PolicyVersion int64      `json:"policy_version"`
+
+	// Rule Where the matching rule is in the document. Absent when a default decided.
+	Rule *string `json:"rule,omitempty"`
+
+	// Undo The matching rule's `undo` declaration (any valid JSON)
+	Undo    interface{}   `json:"undo,omitempty"`
+	Verdict PolicyVerdict `json:"verdict"`
+}
+
+// PolicyVerdict defines model for PolicyVerdict.
+type PolicyVerdict string
+
+// PolicyWarning defines model for PolicyWarning.
+type PolicyWarning struct {
+	// Code Such as `write_without_undo` or `irreversible_allowed`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+
+	// Rule Where the rule is in the document
+	Rule *string `json:"rule,omitempty"`
+}
+
+// ProcessIdentity One process. The start time tells a process apart from a later one with the same pid.
+type ProcessIdentity struct {
+	Pid int64 `json:"pid"`
+
+	// StartTime The process start time, in Unix milliseconds, as the OS reports it
+	StartTime int64 `json:"start_time"`
+}
+
 // Project defines model for Project.
 type Project struct {
 	CreatedAt time.Time          `json:"created_at"`
@@ -1088,8 +1828,223 @@ type ProjectList struct {
 	Projects []Project `json:"projects"`
 }
 
+// PutPolicyRequest defines model for PutPolicyRequest.
+type PutPolicyRequest struct {
+	// Doc The policy document: `version`, `defaults`, and rules per server under
+	// `servers`. The first matching rule of a server wins. Verdicts are `allow`,
+	// `deny` and `require_approval`; the default is `allow`, and a server can set
+	// `default: {verdict: require_approval}`.
+	Doc PolicyDocument `json:"doc"`
+}
+
 // RetrySafetyClassification defines model for RetrySafetyClassification.
 type RetrySafetyClassification string
+
+// Run defines model for Run.
+type Run struct {
+	CaptureGroup *string            `json:"capture_group,omitempty"`
+	CreatedAt    time.Time          `json:"created_at"`
+	EndedAt      *time.Time         `json:"ended_at,omitempty"`
+	Error        *string            `json:"error,omitempty"`
+	Id           openapi_types.UUID `json:"id"`
+	LastCallAt   *time.Time         `json:"last_call_at,omitempty"`
+
+	// Launch The command that started the agent. The server stores no environment value.
+	Launch *RunLaunch `json:"launch,omitempty"`
+	Mode   RunMode    `json:"mode"`
+	Name   string     `json:"name"`
+
+	// Origin `gateway`: an MCP shim, the HTTP front or `continua run` created the run.
+	// `sdk`: an SDK wrapper created it.
+	Origin RunOrigin `json:"origin"`
+
+	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+	// getPayload returns it. A span keeps only a truncated copy.
+	Output        *PayloadRef        `json:"output,omitempty"`
+	Overrides     *[]RunOverride     `json:"overrides,omitempty"`
+	PolicyVersion *int64             `json:"policy_version,omitempty"`
+	ProjectId     openapi_types.UUID `json:"project_id"`
+
+	// ReplayReleased True after "go live" dropped the rest of the replay set
+	ReplayReleased bool `json:"replay_released"`
+
+	// ReplayThroughSeq The last source step in the replay set. Absent means the whole source run.
+	ReplayThroughSeq *int64              `json:"replay_through_seq,omitempty"`
+	RunKey           *string             `json:"run_key,omitempty"`
+	SessionId        *openapi_types.UUID `json:"session_id,omitempty"`
+
+	// SourceRunId The run that a fork or replay run replays
+	SourceRunId *openapi_types.UUID `json:"source_run_id,omitempty"`
+
+	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
+	// join it. `waiting_gate`: a call waits on a gate.
+	Status RunStatus `json:"status"`
+
+	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+	// getPayload returns it. A span keeps only a truncated copy.
+	ToolCatalogRef *PayloadRef `json:"tool_catalog_ref,omitempty"`
+
+	// TraceId The run's trace (`traces.id`)
+	TraceId   openapi_types.UUID `json:"trace_id"`
+	UpdatedAt time.Time          `json:"updated_at"`
+}
+
+// RunDetail defines model for RunDetail.
+type RunDetail struct {
+	CaptureGroup *string            `json:"capture_group,omitempty"`
+	CreatedAt    time.Time          `json:"created_at"`
+	EndedAt      *time.Time         `json:"ended_at,omitempty"`
+	Error        *string            `json:"error,omitempty"`
+	Gates        []Gate             `json:"gates"`
+	Id           openapi_types.UUID `json:"id"`
+	LastCallAt   *time.Time         `json:"last_call_at,omitempty"`
+
+	// Launch The command that started the agent. The server stores no environment value.
+	Launch *RunLaunch `json:"launch,omitempty"`
+	Mode   RunMode    `json:"mode"`
+	Name   string     `json:"name"`
+
+	// Origin `gateway`: an MCP shim, the HTTP front or `continua run` created the run.
+	// `sdk`: an SDK wrapper created it.
+	Origin RunOrigin `json:"origin"`
+
+	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+	// getPayload returns it. A span keeps only a truncated copy.
+	Output        *PayloadRef        `json:"output,omitempty"`
+	Overrides     *[]RunOverride     `json:"overrides,omitempty"`
+	PolicyVersion *int64             `json:"policy_version,omitempty"`
+	ProjectId     openapi_types.UUID `json:"project_id"`
+
+	// ReplayReleased True after "go live" dropped the rest of the replay set
+	ReplayReleased bool `json:"replay_released"`
+
+	// ReplayThroughSeq The last source step in the replay set. Absent means the whole source run.
+	ReplayThroughSeq *int64              `json:"replay_through_seq,omitempty"`
+	RunKey           *string             `json:"run_key,omitempty"`
+	SessionId        *openapi_types.UUID `json:"session_id,omitempty"`
+
+	// SourceRunId The run that a fork or replay run replays
+	SourceRunId *openapi_types.UUID `json:"source_run_id,omitempty"`
+
+	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
+	// join it. `waiting_gate`: a call waits on a gate.
+	Status RunStatus `json:"status"`
+	Steps  []RunStep `json:"steps"`
+
+	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+	// getPayload returns it. A span keeps only a truncated copy.
+	ToolCatalogRef *PayloadRef `json:"tool_catalog_ref,omitempty"`
+
+	// TraceId The run's trace (`traces.id`)
+	TraceId   openapi_types.UUID `json:"trace_id"`
+	UpdatedAt time.Time          `json:"updated_at"`
+}
+
+// RunLaunch The command that started the agent. The server stores no environment value.
+type RunLaunch struct {
+	Argv []string `json:"argv"`
+	Cwd  string   `json:"cwd"`
+}
+
+// RunList defines model for RunList.
+type RunList struct {
+	Runs  []Run `json:"runs"`
+	Total int   `json:"total"`
+}
+
+// RunMode defines model for RunMode.
+type RunMode string
+
+// RunOrigin `gateway`: an MCP shim, the HTTP front or `continua run` created the run.
+// `sdk`: an SDK wrapper created it.
+type RunOrigin string
+
+// RunOverride A result that a fork serves in place of the recorded one
+type RunOverride struct {
+	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+	// getPayload returns it. A span keeps only a truncated copy.
+	Output PayloadRef `json:"output"`
+	Seq    int64      `json:"seq"`
+}
+
+// RunStatus `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
+// join it. `waiting_gate`: a call waits on a gate.
+type RunStatus string
+
+// RunStep defines model for RunStep.
+type RunStep struct {
+	// ArgsHash SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores
+	ArgsHash     *string `json:"args_hash,omitempty"`
+	Attempt      int32   `json:"attempt"`
+	ClientCallId *string `json:"client_call_id,omitempty"`
+
+	// CompensatesSeq For an `undo` step, the step it compensates
+	CompensatesSeq *int64 `json:"compensates_seq,omitempty"`
+
+	// CompletionOrder The order in which the run's steps completed. Undo runs in reverse of it.
+	CompletionOrder *int64 `json:"completion_order,omitempty"`
+
+	// Diverged True for a model step whose call differed from the recorded one
+	Diverged bool       `json:"diverged"`
+	Effect   StepEffect `json:"effect"`
+
+	// EffectiveInput A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+	// getPayload returns it. A span keeps only a truncated copy.
+	EffectiveInput *PayloadRef `json:"effective_input,omitempty"`
+	EndedAt        *time.Time  `json:"ended_at,omitempty"`
+	Error          *string     `json:"error,omitempty"`
+	ExecutorId     *string     `json:"executor_id,omitempty"`
+	GateId         *string     `json:"gate_id,omitempty"`
+
+	// Input A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+	// getPayload returns it. A span keeps only a truncated copy.
+	Input   *PayloadRef `json:"input,omitempty"`
+	IsError bool        `json:"is_error"`
+
+	// Kind The call kinds, and `undo` for a compensation
+	Kind       StepKind `json:"kind"`
+	Occurrence *int32   `json:"occurrence,omitempty"`
+
+	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
+	// getPayload returns it. A span keeps only a truncated copy.
+	Output        *PayloadRef `json:"output,omitempty"`
+	PassId        *string     `json:"pass_id,omitempty"`
+	PolicyRule    *string     `json:"policy_rule,omitempty"`
+	PolicyVersion *int64      `json:"policy_version,omitempty"`
+
+	// Resumed True when a new pass of the run got this step's recorded result
+	Resumed *bool              `json:"resumed,omitempty"`
+	RunId   openapi_types.UUID `json:"run_id"`
+
+	// Seq The order of begin in the run, for display and for "fork through step N"
+	Seq    int64    `json:"seq"`
+	Server *string  `json:"server,omitempty"`
+	Source *StepRef `json:"source,omitempty"`
+
+	// SpanId The external id of the step's span
+	SpanId    string     `json:"span_id"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+
+	// Status `in_doubt`: the call may have run, and no result arrived. `replayed`: the step
+	// served a recorded result. `pending`: a compensation waits for an executor.
+	// `abandoned`: the caller gave the call up before it went upstream. `superseded`:
+	// a retried call took over the step's gate.
+	Status StepStatus `json:"status"`
+
+	// StepKey `{server}/{tool}:{args_hash[0:16]}#{occurrence}`, or `{step_name}#{occurrence}`
+	StepKey   string    `json:"step_key"`
+	StepName  *string   `json:"step_name,omitempty"`
+	Tool      *string   `json:"tool,omitempty"`
+	UndoState UndoState `json:"undo_state"`
+}
 
 // SemanticDiffGroup defines model for SemanticDiffGroup.
 type SemanticDiffGroup struct {
@@ -1235,18 +2190,20 @@ type Span struct {
 	HasInput bool `json:"has_input"`
 
 	// HasOutput True when the span has a stored output payload
-	HasOutput               bool               `json:"has_output"`
-	Id                      openapi_types.UUID `json:"id"`
-	InputOriginalSizeBytes  *int64             `json:"input_original_size_bytes,omitempty"`
-	InputTruncated          *bool              `json:"input_truncated,omitempty"`
-	InputTruncationReason   *string            `json:"input_truncation_reason,omitempty"`
-	Kind                    SpanKind           `json:"kind"`
-	LatencyMs               *int               `json:"latency_ms,omitempty"`
-	Model                   *string            `json:"model,omitempty"`
-	Name                    string             `json:"name"`
-	OutputOriginalSizeBytes *int64             `json:"output_original_size_bytes,omitempty"`
-	OutputTruncated         *bool              `json:"output_truncated,omitempty"`
-	OutputTruncationReason  *string            `json:"output_truncation_reason,omitempty"`
+	HasOutput              bool               `json:"has_output"`
+	Id                     openapi_types.UUID `json:"id"`
+	InputOriginalSizeBytes *int64             `json:"input_original_size_bytes,omitempty"`
+	InputTruncated         *bool              `json:"input_truncated,omitempty"`
+	InputTruncationReason  *string            `json:"input_truncation_reason,omitempty"`
+
+	// Kind The span's ingest type in upper case; the default type is CUSTOM
+	Kind                    SpanKind `json:"kind"`
+	LatencyMs               *int     `json:"latency_ms,omitempty"`
+	Model                   *string  `json:"model,omitempty"`
+	Name                    string   `json:"name"`
+	OutputOriginalSizeBytes *int64   `json:"output_original_size_bytes,omitempty"`
+	OutputTruncated         *bool    `json:"output_truncated,omitempty"`
+	OutputTruncationReason  *string  `json:"output_truncation_reason,omitempty"`
 
 	// ParentSpanId External parent span identifier
 	ParentSpanId *string `json:"parent_span_id,omitempty"`
@@ -1261,7 +2218,7 @@ type Span struct {
 	TraceId   openapi_types.UUID `json:"trace_id"`
 }
 
-// SpanKind defines model for Span.Kind.
+// SpanKind The span's ingest type in upper case; the default type is CUSTOM
 type SpanKind string
 
 // SpanStatus defines model for Span.Status.
@@ -1307,6 +2264,24 @@ type SpanPayload struct {
 	// TotalChars Length of the whole payload text in characters
 	TotalChars *int `json:"total_chars,omitempty"`
 }
+
+// StepEffect defines model for StepEffect.
+type StepEffect string
+
+// StepKind The call kinds, and `undo` for a compensation
+type StepKind string
+
+// StepRef defines model for StepRef.
+type StepRef struct {
+	RunId openapi_types.UUID `json:"run_id"`
+	Seq   int64              `json:"seq"`
+}
+
+// StepStatus `in_doubt`: the call may have run, and no result arrived. `replayed`: the step
+// served a recorded result. `pending`: a compensation waits for an executor.
+// `abandoned`: the caller gave the call up before it went upstream. `superseded`:
+// a retried call took over the step's gate.
+type StepStatus string
 
 // TimelineEvent defines model for TimelineEvent.
 type TimelineEvent struct {
@@ -1381,6 +2356,14 @@ type Trace struct {
 // TraceStatus defines model for Trace.Status.
 type TraceStatus string
 
+// TraceContext W3C trace context that the agent or SDK propagates
+type TraceContext struct {
+	// Baggage W3C baggage. The entry `continua.run=<run id>` names the run.
+	Baggage     *string `json:"baggage,omitempty"`
+	Traceparent string  `json:"traceparent"`
+	Tracestate  *string `json:"tracestate,omitempty"`
+}
+
 // TraceDetail defines model for TraceDetail.
 type TraceDetail struct {
 	EndedAt     *time.Time        `json:"ended_at,omitempty"`
@@ -1391,24 +2374,38 @@ type TraceDetail struct {
 	ErrorCount *int               `json:"error_count,omitempty"`
 	Id         openapi_types.UUID `json:"id"`
 
-	// Input Trace input payload (any valid JSON)
-	Input    interface{}             `json:"input,omitempty"`
-	Metadata *map[string]interface{} `json:"metadata,omitempty"`
-	Name     string                  `json:"name"`
+	// Input Trace input payload (any valid JSON), truncated past 64 KB
+	Input interface{} `json:"input,omitempty"`
 
-	// Output Trace output payload (any valid JSON)
-	Output            interface{}         `json:"output,omitempty"`
-	Release           *string             `json:"release,omitempty"`
-	SessionExternalId *string             `json:"session_external_id,omitempty"`
-	SessionId         *openapi_types.UUID `json:"session_id,omitempty"`
-	StartedAt         time.Time           `json:"started_at"`
-	Status            TraceDetailStatus   `json:"status"`
-	Tags              *[]string           `json:"tags,omitempty"`
-	TotalCostUsd      *float32            `json:"total_cost_usd,omitempty"`
-	TotalTokensIn     *int                `json:"total_tokens_in,omitempty"`
-	TotalTokensOut    *int                `json:"total_tokens_out,omitempty"`
-	TraceId           *string             `json:"trace_id,omitempty"`
-	UserId            *string             `json:"user_id,omitempty"`
+	// InputOriginalSizeBytes The size of the input as sent, when it was truncated
+	InputOriginalSizeBytes *int64 `json:"input_original_size_bytes,omitempty"`
+
+	// InputTruncated True when the stored input was truncated
+	InputTruncated        *bool                   `json:"input_truncated,omitempty"`
+	InputTruncationReason *string                 `json:"input_truncation_reason,omitempty"`
+	Metadata              *map[string]interface{} `json:"metadata,omitempty"`
+	Name                  string                  `json:"name"`
+
+	// Output Trace output payload (any valid JSON), truncated past 64 KB
+	Output interface{} `json:"output,omitempty"`
+
+	// OutputOriginalSizeBytes The size of the output as sent, when it was truncated
+	OutputOriginalSizeBytes *int64 `json:"output_original_size_bytes,omitempty"`
+
+	// OutputTruncated True when the stored output was truncated
+	OutputTruncated        *bool               `json:"output_truncated,omitempty"`
+	OutputTruncationReason *string             `json:"output_truncation_reason,omitempty"`
+	Release                *string             `json:"release,omitempty"`
+	SessionExternalId      *string             `json:"session_external_id,omitempty"`
+	SessionId              *openapi_types.UUID `json:"session_id,omitempty"`
+	StartedAt              time.Time           `json:"started_at"`
+	Status                 TraceDetailStatus   `json:"status"`
+	Tags                   *[]string           `json:"tags,omitempty"`
+	TotalCostUsd           *float32            `json:"total_cost_usd,omitempty"`
+	TotalTokensIn          *int                `json:"total_tokens_in,omitempty"`
+	TotalTokensOut         *int                `json:"total_tokens_out,omitempty"`
+	TraceId                *string             `json:"trace_id,omitempty"`
+	UserId                 *string             `json:"user_id,omitempty"`
 }
 
 // TraceDetailStatus defines model for TraceDetail.Status.
@@ -1478,8 +2475,8 @@ type TraceDigestSpan struct {
 	SpanUuid openapi_types.UUID    `json:"span_uuid"`
 	Status   TraceDigestSpanStatus `json:"status"`
 
-	// Url Path of the span in the debugger
-	Url string `json:"url"`
+	// TraceId Internal trace UUID
+	TraceId openapi_types.UUID `json:"trace_id"`
 }
 
 // TraceDigestSpanKind defines model for TraceDigestSpan.Kind.
@@ -1511,9 +2508,6 @@ type TraceDigestTrace struct {
 
 	// TraceId External trace identifier the producer sent
 	TraceId *string `json:"trace_id,omitempty"`
-
-	// Url Path of the trace in the debugger
-	Url string `json:"url"`
 }
 
 // TraceDigestTraceStatus defines model for TraceDigestTrace.Status.
@@ -1565,16 +2559,15 @@ type TraceFindMatch struct {
 	// SpanUuid Internal span UUID, the span_uuid that getSpanPayload takes
 	SpanUuid openapi_types.UUID `json:"span_uuid"`
 
-	// Url Path of the span in the debugger
-	Url string `json:"url"`
+	// TraceId Internal trace UUID
+	TraceId openapi_types.UUID `json:"trace_id"`
 }
 
 // TraceFindResult defines model for TraceFindResult.
 type TraceFindResult struct {
+	// HasMore True when the trace has more matches than limit
+	HasMore bool             `json:"has_more"`
 	Matches []TraceFindMatch `json:"matches"`
-
-	// Truncated True when the trace has more matches than limit
-	Truncated bool `json:"truncated"`
 }
 
 // TraceList defines model for TraceList.
@@ -1583,16 +2576,141 @@ type TraceList struct {
 	Traces []Trace `json:"traces"`
 }
 
+// UndoDoneOutcome `done`: the user did the compensation by hand. `skipped`: leave the step as it
+// is and go on. `retry`: run a failed compensation again.
+type UndoDoneOutcome string
+
+// UndoDoneRequest defines model for UndoDoneRequest.
+type UndoDoneRequest struct {
+	Note *string `json:"note,omitempty"`
+
+	// Outcome `done`: the user did the compensation by hand. `skipped`: leave the step as it
+	// is and go on. `retry`: run a failed compensation again.
+	Outcome UndoDoneOutcome `json:"outcome"`
+}
+
+// UndoItemState `manual`: the user must do it by hand and tick it. `cannot_undo`: no
+// compensator, or the tool is irreversible. `in_doubt`: decide the step's gate
+// first; the plan waits.
+type UndoItemState string
+
+// UndoPlan defines model for UndoPlan.
+type UndoPlan struct {
+	// CliCommand `continua engine undo --run <id>`. Present when an item has no live executor.
+	CliCommand *string `json:"cli_command,omitempty"`
+	DryRun     bool    `json:"dry_run"`
+
+	// Items In the order the compensations run, reverse completion order
+	Items []UndoPlanItem     `json:"items"`
+	RunId openapi_types.UUID `json:"run_id"`
+}
+
+// UndoPlanItem defines model for UndoPlanItem.
+type UndoPlanItem struct {
+	// CompensationSeq The `undo` step, once it is queued
+	CompensationSeq *int64 `json:"compensation_seq,omitempty"`
+	CompletionOrder *int64 `json:"completion_order,omitempty"`
+
+	// ExecutorId The executor of the original step
+	ExecutorId *string `json:"executor_id,omitempty"`
+
+	// ExecutorLive True when a live executor has the same `upstream_argv` (or `upstream_url`)
+	// and `cwd` as the original step's executor. When false, `cli_command` runs
+	// the compensation.
+	ExecutorLive *bool `json:"executor_live,omitempty"`
+
+	// Instruction For a `manual` item, what the user must do
+	Instruction *string `json:"instruction,omitempty"`
+	Reason      *string `json:"reason,omitempty"`
+
+	// Seq The original step
+	Seq    int64   `json:"seq"`
+	Server *string `json:"server,omitempty"`
+
+	// State `manual`: the user must do it by hand and tick it. `cannot_undo`: no
+	// compensator, or the tool is irreversible. `in_doubt`: decide the step's gate
+	// first; the plan waits.
+	State UndoItemState `json:"state"`
+	Tool  *string       `json:"tool,omitempty"`
+}
+
+// UndoRequest Give `from_seq` or `seqs`, not both.
+type UndoRequest struct {
+	// AcknowledgeCannotUndo The user saw the items that Continua cannot undo. Without it, a plan with
+	// `cannot_undo` items queues nothing.
+	AcknowledgeCannotUndo *bool `json:"acknowledge_cannot_undo,omitempty"`
+
+	// DryRun Return the plan and queue nothing
+	DryRun *bool `json:"dry_run,omitempty"`
+
+	// FromSeq Undo the completed write steps with this `seq` or a later one
+	FromSeq *int64 `json:"from_seq,omitempty"`
+
+	// Seqs Undo these steps
+	Seqs *[]int64 `json:"seqs,omitempty"`
+}
+
+// UndoState defines model for UndoState.
+type UndoState string
+
 // UpdateProjectRequest defines model for UpdateProjectRequest.
 type UpdateProjectRequest struct {
 	Name string `json:"name"`
 }
 
+// ExecutorId defines model for ExecutorId.
+type ExecutorId = string
+
+// GateId defines model for GateId.
+type GateId = string
+
+// RunId defines model for RunId.
+type RunId = openapi_types.UUID
+
 // SelectedProjectId defines model for SelectedProjectId.
 type SelectedProjectId = openapi_types.UUID
 
+// ServerName defines model for ServerName.
+type ServerName = string
+
+// StepSeq defines model for StepSeq.
+type StepSeq = int64
+
+// EngineBusy defines model for EngineBusy.
+type EngineBusy = Error
+
+// EngineConflict defines model for EngineConflict.
+type EngineConflict = Error
+
 // EngineUnavailable defines model for EngineUnavailable.
 type EngineUnavailable = Error
+
+// InvalidRequest defines model for InvalidRequest.
+type InvalidRequest = Error
+
+// JournalUnavailable defines model for JournalUnavailable.
+type JournalUnavailable = Error
+
+// NotFound defines model for NotFound.
+type NotFound = Error
+
+// NotImplemented defines model for NotImplemented.
+type NotImplemented = Error
+
+// Unauthorized defines model for Unauthorized.
+type Unauthorized = Error
+
+// GetAISettingsParams defines parameters for GetAISettings.
+type GetAISettingsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// UpdateAISettingsParams defines parameters for UpdateAISettings.
+type UpdateAISettingsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
 
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
@@ -1753,7 +2871,7 @@ type FindInTraceParams struct {
 	// Pattern RE2 regular expression. Use (?i) for a case-insensitive match.
 	Pattern string `form:"pattern" json:"pattern"`
 
-	// Fields Span fields to search, comma separated. All fields when not set.
+	// Fields Span fields to search. All fields when not set.
 	Fields *[]TraceFindField `form:"fields,omitempty" json:"fields,omitempty"`
 
 	// Limit Most matches to return.
@@ -1790,14 +2908,77 @@ type GetEngineRunHistoryParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListGatesParams defines parameters for ListGates.
+type ListGatesParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId  `form:"project_id,omitempty" json:"project_id,omitempty"`
+	Status    *GateStatus         `form:"status,omitempty" json:"status,omitempty"`
+	Kind      *GateKind           `form:"kind,omitempty" json:"kind,omitempty"`
+	RunId     *openapi_types.UUID `form:"run_id,omitempty" json:"run_id,omitempty"`
+	Limit     *int                `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset    *int                `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// CountGatesParams defines parameters for CountGates.
+type CountGatesParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+	Status    *GateStatus        `form:"status,omitempty" json:"status,omitempty"`
+	Kind      *GateKind          `form:"kind,omitempty" json:"kind,omitempty"`
+}
+
+// GetGateParams defines parameters for GetGate.
+type GetGateParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// WaitGateParams defines parameters for WaitGate.
+type WaitGateParams struct {
+	// WaitMs How long to wait for a decision, in milliseconds
+	WaitMs *int `form:"wait_ms,omitempty" json:"wait_ms,omitempty"`
+}
+
+// ListRunsParams defines parameters for ListRuns.
+type ListRunsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+	Status    *RunStatus         `form:"status,omitempty" json:"status,omitempty"`
+	Origin    *RunOrigin         `form:"origin,omitempty" json:"origin,omitempty"`
+	Name      *string            `form:"name,omitempty" json:"name,omitempty"`
+	Limit     *int               `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset    *int               `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// GetRunParams defines parameters for GetRun.
+type GetRunParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// PutRunToolCatalogJSONBody defines parameters for PutRunToolCatalog.
+type PutRunToolCatalogJSONBody = interface{}
+
+// GetUndoPlanParams defines parameters for GetUndoPlan.
+type GetUndoPlanParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
 // OTLPTracesJSONBody defines parameters for OTLPTraces.
 type OTLPTracesJSONBody = openapi_types.File
+
+// UpdateAISettingsJSONRequestBody defines body for UpdateAISettings for application/json ContentType.
+type UpdateAISettingsJSONRequestBody = AISettingsUpdate
 
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
 
 // UpdateProjectJSONRequestBody defines body for UpdateProject for application/json ContentType.
 type UpdateProjectJSONRequestBody = UpdateProjectRequest
+
+// ResolveCallJSONRequestBody defines body for ResolveCall for application/json ContentType.
+type ResolveCallJSONRequestBody = CallBeginRequest
 
 // ClaimRemoteActivityTasksJSONRequestBody defines body for ClaimRemoteActivityTasks for application/json ContentType.
 type ClaimRemoteActivityTasksJSONRequestBody = EngineRemoteActivityClaimRequest
@@ -1823,8 +3004,56 @@ type PurgeEngineRunJSONRequestBody = EnginePurgeRequest
 // SignalEngineRunJSONRequestBody defines body for SignalEngineRun for application/json ContentType.
 type SignalEngineRunJSONRequestBody = EngineSignalRunRequest
 
+// RegisterExecutorJSONRequestBody defines body for RegisterExecutor for application/json ContentType.
+type RegisterExecutorJSONRequestBody = ExecutorRegisterRequest
+
+// PollExecutorJSONRequestBody defines body for PollExecutor for application/json ContentType.
+type PollExecutorJSONRequestBody = ExecutorPollRequest
+
+// DecideGateJSONRequestBody defines body for DecideGate for application/json ContentType.
+type DecideGateJSONRequestBody = GateDecisionRequest
+
 // IngestJSONRequestBody defines body for Ingest for application/json ContentType.
 type IngestJSONRequestBody = IngestRequest
+
+// PutPolicyJSONRequestBody defines body for PutPolicy for application/json ContentType.
+type PutPolicyJSONRequestBody = PutPolicyRequest
+
+// TestPolicyJSONRequestBody defines body for TestPolicy for application/json ContentType.
+type TestPolicyJSONRequestBody = PolicyTestRequest
+
+// CreateRunJSONRequestBody defines body for CreateRun for application/json ContentType.
+type CreateRunJSONRequestBody = CreateRunRequest
+
+// BindRunJSONRequestBody defines body for BindRun for application/json ContentType.
+type BindRunJSONRequestBody = BindRunRequest
+
+// AbandonCallJSONRequestBody defines body for AbandonCall for application/json ContentType.
+type AbandonCallJSONRequestBody = CallAbandonRequest
+
+// ClaimCallJSONRequestBody defines body for ClaimCall for application/json ContentType.
+type ClaimCallJSONRequestBody = CallClaimRequest
+
+// CompleteCallJSONRequestBody defines body for CompleteCall for application/json ContentType.
+type CompleteCallJSONRequestBody = CallCompleteRequest
+
+// BeginCallJSONRequestBody defines body for BeginCall for application/json ContentType.
+type BeginCallJSONRequestBody = CallBeginRequest
+
+// FinishRunJSONRequestBody defines body for FinishRun for application/json ContentType.
+type FinishRunJSONRequestBody = FinishRunRequest
+
+// ForkRunJSONRequestBody defines body for ForkRun for application/json ContentType.
+type ForkRunJSONRequestBody = ForkRunRequest
+
+// PutRunToolCatalogJSONRequestBody defines body for PutRunToolCatalog for application/json ContentType.
+type PutRunToolCatalogJSONRequestBody = PutRunToolCatalogJSONBody
+
+// UndoRunJSONRequestBody defines body for UndoRun for application/json ContentType.
+type UndoRunJSONRequestBody = UndoRequest
+
+// MarkUndoDoneJSONRequestBody defines body for MarkUndoDone for application/json ContentType.
+type MarkUndoDoneJSONRequestBody = UndoDoneRequest
 
 // OTLPTracesJSONRequestBody defines body for OTLPTraces for application/json ContentType.
 type OTLPTracesJSONRequestBody = OTLPTracesJSONBody
@@ -1989,6 +3218,15 @@ func (a EngineWaitState) MarshalJSON() ([]byte, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// Read the AI settings
+	// (GET /api/ai/settings)
+	GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams)
+	// Change the AI settings
+	// (PUT /api/ai/settings)
+	UpdateAISettings(w http.ResponseWriter, r *http.Request, params UpdateAISettingsParams)
+	// Test the connection to the configured model
+	// (POST /api/ai/settings/test)
+	TestAISettings(w http.ResponseWriter, r *http.Request)
 	// List all projects in the deployment
 	// (GET /api/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
@@ -2034,6 +3272,9 @@ type ServerInterface interface {
 	// Get the input, output, and metadata payloads of one span
 	// (GET /api/traces/{id}/spans/{span_uuid}/payload)
 	GetSpanPayload(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, spanUuid openapi_types.UUID, params GetSpanPayloadParams)
+	// Resolve the run of a call, then begin it (not implemented yet)
+	// (POST /v1/calls:resolve)
+	ResolveCall(w http.ResponseWriter, r *http.Request)
 	// Claim remote engine activity tasks
 	// (POST /v1/engine/activities/claim)
 	ClaimRemoteActivityTasks(w http.ResponseWriter, r *http.Request)
@@ -2094,9 +3335,99 @@ type ServerInterface interface {
 	// Forcefully terminate an engine run
 	// (POST /v1/engine/runs/{run_id}/terminate)
 	TerminateEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
+	// Register an executor
+	// (POST /v1/executors)
+	RegisterExecutor(w http.ResponseWriter, r *http.Request)
+	// Wait for a compensation to run (not implemented yet)
+	// (POST /v1/executors/poll)
+	PollExecutor(w http.ResponseWriter, r *http.Request)
+	// Get an executor
+	// (GET /v1/executors/{id})
+	GetExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId)
+	// Hold an executor's attachment open
+	// (GET /v1/executors/{id}/attach)
+	AttachExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId)
+	// List gates (not implemented yet)
+	// (GET /v1/gates)
+	ListGates(w http.ResponseWriter, r *http.Request, params ListGatesParams)
+	// Count gates (not implemented yet)
+	// (GET /v1/gates/count)
+	CountGates(w http.ResponseWriter, r *http.Request, params CountGatesParams)
+	// Get a gate (not implemented yet)
+	// (GET /v1/gates/{id})
+	GetGate(w http.ResponseWriter, r *http.Request, id GateId, params GetGateParams)
+	// Decide a gate (not implemented yet)
+	// (POST /v1/gates/{id}/decision)
+	DecideGate(w http.ResponseWriter, r *http.Request, id GateId)
+	// Wait for the decision on a gate (not implemented yet)
+	// (GET /v1/gates/{id}/wait)
+	WaitGate(w http.ResponseWriter, r *http.Request, id GateId, params WaitGateParams)
 	// Ingest traces, spans, and events
 	// (POST /v1/ingest)
 	Ingest(w http.ResponseWriter, r *http.Request)
+	// Get a full journal payload by hash (not implemented yet)
+	// (GET /v1/payloads/{sha256})
+	GetPayload(w http.ResponseWriter, r *http.Request, sha256 string)
+	// Get the active policy (not implemented yet)
+	// (GET /v1/policy)
+	GetPolicy(w http.ResponseWriter, r *http.Request)
+	// Store a new policy version (not implemented yet)
+	// (PUT /v1/policy)
+	PutPolicy(w http.ResponseWriter, r *http.Request)
+	// Evaluate the active policy for one call (not implemented yet)
+	// (POST /v1/policy:test)
+	TestPolicy(w http.ResponseWriter, r *http.Request)
+	// List runs (not implemented yet)
+	// (GET /v1/runs)
+	ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams)
+	// Create a run (not implemented yet)
+	// (POST /v1/runs)
+	CreateRun(w http.ResponseWriter, r *http.Request)
+	// Get a run with its steps and gates (not implemented yet)
+	// (GET /v1/runs/{id})
+	GetRun(w http.ResponseWriter, r *http.Request, id RunId, params GetRunParams)
+	// Bind a `continua run` process to an armed run (not implemented yet)
+	// (POST /v1/runs/{id}/bind)
+	BindRun(w http.ResponseWriter, r *http.Request, id RunId)
+	// Abandon a call before it goes upstream (not implemented yet)
+	// (POST /v1/runs/{id}/calls/{seq}:abandon)
+	AbandonCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
+	// Wait for the decision on a call's gate and claim it (not implemented yet)
+	// (POST /v1/runs/{id}/calls/{seq}:claim)
+	ClaimCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
+	// Record the result of a call (not implemented yet)
+	// (POST /v1/runs/{id}/calls/{seq}:complete)
+	CompleteCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
+	// Begin a call (not implemented yet)
+	// (POST /v1/runs/{id}/calls:begin)
+	BeginCall(w http.ResponseWriter, r *http.Request, id RunId)
+	// Cancel a run (not implemented yet)
+	// (POST /v1/runs/{id}/cancel)
+	CancelRun(w http.ResponseWriter, r *http.Request, id RunId)
+	// Finish a run (not implemented yet)
+	// (POST /v1/runs/{id}/finish)
+	FinishRun(w http.ResponseWriter, r *http.Request, id RunId)
+	// Fork a run from a step (not implemented yet)
+	// (POST /v1/runs/{id}/fork)
+	ForkRun(w http.ResponseWriter, r *http.Request, id RunId)
+	// Drop the rest of a run's replay set (not implemented yet)
+	// (POST /v1/runs/{id}/release)
+	ReleaseRun(w http.ResponseWriter, r *http.Request, id RunId)
+	// Get a server's tool catalog for a run (not implemented yet)
+	// (GET /v1/runs/{id}/tool-catalogs/{server})
+	GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName)
+	// Store a server's tool catalog for a run (not implemented yet)
+	// (PUT /v1/runs/{id}/tool-catalogs/{server})
+	PutRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName)
+	// Get the current undo plan of a run (not implemented yet)
+	// (GET /v1/runs/{id}/undo)
+	GetUndoPlan(w http.ResponseWriter, r *http.Request, id RunId, params GetUndoPlanParams)
+	// Plan or start the undo of a run's steps (not implemented yet)
+	// (POST /v1/runs/{id}/undo)
+	UndoRun(w http.ResponseWriter, r *http.Request, id RunId)
+	// Tick, skip or retry one item of an undo plan (not implemented yet)
+	// (POST /v1/runs/{id}/undo/{seq}:done)
+	MarkUndoDone(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
 	// Ingest OTLP/HTTP trace exports
 	// (POST /v1/traces)
 	OTLPTraces(w http.ResponseWriter, r *http.Request)
@@ -2105,6 +3436,24 @@ type ServerInterface interface {
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
 
 type Unimplemented struct{}
+
+// Read the AI settings
+// (GET /api/ai/settings)
+func (_ Unimplemented) GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Change the AI settings
+// (PUT /api/ai/settings)
+func (_ Unimplemented) UpdateAISettings(w http.ResponseWriter, r *http.Request, params UpdateAISettingsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Test the connection to the configured model
+// (POST /api/ai/settings/test)
+func (_ Unimplemented) TestAISettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
 
 // List all projects in the deployment
 // (GET /api/projects)
@@ -2193,6 +3542,12 @@ func (_ Unimplemented) ListSpansByTrace(w http.ResponseWriter, r *http.Request, 
 // Get the input, output, and metadata payloads of one span
 // (GET /api/traces/{id}/spans/{span_uuid}/payload)
 func (_ Unimplemented) GetSpanPayload(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, spanUuid openapi_types.UUID, params GetSpanPayloadParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Resolve the run of a call, then begin it (not implemented yet)
+// (POST /v1/calls:resolve)
+func (_ Unimplemented) ResolveCall(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2316,9 +3671,189 @@ func (_ Unimplemented) TerminateEngineRun(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// Register an executor
+// (POST /v1/executors)
+func (_ Unimplemented) RegisterExecutor(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Wait for a compensation to run (not implemented yet)
+// (POST /v1/executors/poll)
+func (_ Unimplemented) PollExecutor(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Get an executor
+// (GET /v1/executors/{id})
+func (_ Unimplemented) GetExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Hold an executor's attachment open
+// (GET /v1/executors/{id}/attach)
+func (_ Unimplemented) AttachExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List gates (not implemented yet)
+// (GET /v1/gates)
+func (_ Unimplemented) ListGates(w http.ResponseWriter, r *http.Request, params ListGatesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Count gates (not implemented yet)
+// (GET /v1/gates/count)
+func (_ Unimplemented) CountGates(w http.ResponseWriter, r *http.Request, params CountGatesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Get a gate (not implemented yet)
+// (GET /v1/gates/{id})
+func (_ Unimplemented) GetGate(w http.ResponseWriter, r *http.Request, id GateId, params GetGateParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Decide a gate (not implemented yet)
+// (POST /v1/gates/{id}/decision)
+func (_ Unimplemented) DecideGate(w http.ResponseWriter, r *http.Request, id GateId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Wait for the decision on a gate (not implemented yet)
+// (GET /v1/gates/{id}/wait)
+func (_ Unimplemented) WaitGate(w http.ResponseWriter, r *http.Request, id GateId, params WaitGateParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // Ingest traces, spans, and events
 // (POST /v1/ingest)
 func (_ Unimplemented) Ingest(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Get a full journal payload by hash (not implemented yet)
+// (GET /v1/payloads/{sha256})
+func (_ Unimplemented) GetPayload(w http.ResponseWriter, r *http.Request, sha256 string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Get the active policy (not implemented yet)
+// (GET /v1/policy)
+func (_ Unimplemented) GetPolicy(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Store a new policy version (not implemented yet)
+// (PUT /v1/policy)
+func (_ Unimplemented) PutPolicy(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Evaluate the active policy for one call (not implemented yet)
+// (POST /v1/policy:test)
+func (_ Unimplemented) TestPolicy(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List runs (not implemented yet)
+// (GET /v1/runs)
+func (_ Unimplemented) ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Create a run (not implemented yet)
+// (POST /v1/runs)
+func (_ Unimplemented) CreateRun(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Get a run with its steps and gates (not implemented yet)
+// (GET /v1/runs/{id})
+func (_ Unimplemented) GetRun(w http.ResponseWriter, r *http.Request, id RunId, params GetRunParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Bind a `continua run` process to an armed run (not implemented yet)
+// (POST /v1/runs/{id}/bind)
+func (_ Unimplemented) BindRun(w http.ResponseWriter, r *http.Request, id RunId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Abandon a call before it goes upstream (not implemented yet)
+// (POST /v1/runs/{id}/calls/{seq}:abandon)
+func (_ Unimplemented) AbandonCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Wait for the decision on a call's gate and claim it (not implemented yet)
+// (POST /v1/runs/{id}/calls/{seq}:claim)
+func (_ Unimplemented) ClaimCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Record the result of a call (not implemented yet)
+// (POST /v1/runs/{id}/calls/{seq}:complete)
+func (_ Unimplemented) CompleteCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Begin a call (not implemented yet)
+// (POST /v1/runs/{id}/calls:begin)
+func (_ Unimplemented) BeginCall(w http.ResponseWriter, r *http.Request, id RunId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Cancel a run (not implemented yet)
+// (POST /v1/runs/{id}/cancel)
+func (_ Unimplemented) CancelRun(w http.ResponseWriter, r *http.Request, id RunId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Finish a run (not implemented yet)
+// (POST /v1/runs/{id}/finish)
+func (_ Unimplemented) FinishRun(w http.ResponseWriter, r *http.Request, id RunId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Fork a run from a step (not implemented yet)
+// (POST /v1/runs/{id}/fork)
+func (_ Unimplemented) ForkRun(w http.ResponseWriter, r *http.Request, id RunId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Drop the rest of a run's replay set (not implemented yet)
+// (POST /v1/runs/{id}/release)
+func (_ Unimplemented) ReleaseRun(w http.ResponseWriter, r *http.Request, id RunId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Get a server's tool catalog for a run (not implemented yet)
+// (GET /v1/runs/{id}/tool-catalogs/{server})
+func (_ Unimplemented) GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Store a server's tool catalog for a run (not implemented yet)
+// (PUT /v1/runs/{id}/tool-catalogs/{server})
+func (_ Unimplemented) PutRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Get the current undo plan of a run (not implemented yet)
+// (GET /v1/runs/{id}/undo)
+func (_ Unimplemented) GetUndoPlan(w http.ResponseWriter, r *http.Request, id RunId, params GetUndoPlanParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Plan or start the undo of a run's steps (not implemented yet)
+// (POST /v1/runs/{id}/undo)
+func (_ Unimplemented) UndoRun(w http.ResponseWriter, r *http.Request, id RunId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Tick, skip or retry one item of an undo plan (not implemented yet)
+// (POST /v1/runs/{id}/undo/{seq}:done)
+func (_ Unimplemented) MarkUndoDone(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2336,6 +3871,92 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetAISettings operation middleware
+func (siw *ServerInterfaceWrapper) GetAISettings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAISettingsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAISettings(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAISettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAISettings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateAISettingsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAISettings(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestAISettings operation middleware
+func (siw *ServerInterfaceWrapper) TestAISettings(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestAISettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListProjects operation middleware
 func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.Request) {
@@ -3083,7 +4704,7 @@ func (siw *ServerInterfaceWrapper) FindInTrace(w http.ResponseWriter, r *http.Re
 
 	// ------------- Optional query parameter "fields" -------------
 
-	err = runtime.BindQueryParameter("form", false, false, "fields", r.URL.Query(), &params.Fields)
+	err = runtime.BindQueryParameter("form", true, false, "fields", r.URL.Query(), &params.Fields)
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fields", Err: err})
 		return
@@ -3224,6 +4845,26 @@ func (siw *ServerInterfaceWrapper) GetSpanPayload(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetSpanPayload(w, r, id, spanUuid, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResolveCall operation middleware
+func (siw *ServerInterfaceWrapper) ResolveCall(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResolveCall(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3817,6 +5458,345 @@ func (siw *ServerInterfaceWrapper) TerminateEngineRun(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// RegisterExecutor operation middleware
+func (siw *ServerInterfaceWrapper) RegisterExecutor(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterExecutor(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PollExecutor operation middleware
+func (siw *ServerInterfaceWrapper) PollExecutor(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PollExecutor(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetExecutor operation middleware
+func (siw *ServerInterfaceWrapper) GetExecutor(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id ExecutorId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetExecutor(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AttachExecutor operation middleware
+func (siw *ServerInterfaceWrapper) AttachExecutor(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id ExecutorId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AttachExecutor(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListGates operation middleware
+func (siw *ServerInterfaceWrapper) ListGates(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListGatesParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "status", r.URL.Query(), &params.Status)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "kind", r.URL.Query(), &params.Kind)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "run_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "run_id", r.URL.Query(), &params.RunId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "run_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "offset", r.URL.Query(), &params.Offset)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListGates(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CountGates operation middleware
+func (siw *ServerInterfaceWrapper) CountGates(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CountGatesParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "status", r.URL.Query(), &params.Status)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "kind", r.URL.Query(), &params.Kind)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CountGates(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetGate operation middleware
+func (siw *ServerInterfaceWrapper) GetGate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id GateId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetGateParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetGate(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DecideGate operation middleware
+func (siw *ServerInterfaceWrapper) DecideGate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id GateId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DecideGate(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WaitGate operation middleware
+func (siw *ServerInterfaceWrapper) WaitGate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id GateId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params WaitGateParams
+
+	// ------------- Optional query parameter "wait_ms" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "wait_ms", r.URL.Query(), &params.WaitMs)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "wait_ms", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WaitGate(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // Ingest operation middleware
 func (siw *ServerInterfaceWrapper) Ingest(w http.ResponseWriter, r *http.Request) {
 
@@ -3828,6 +5808,731 @@ func (siw *ServerInterfaceWrapper) Ingest(w http.ResponseWriter, r *http.Request
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.Ingest(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPayload operation middleware
+func (siw *ServerInterfaceWrapper) GetPayload(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "sha256" -------------
+	var sha256 string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sha256", chi.URLParam(r, "sha256"), &sha256, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sha256", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPayload(w, r, sha256)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPolicy operation middleware
+func (siw *ServerInterfaceWrapper) GetPolicy(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPolicy(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutPolicy operation middleware
+func (siw *ServerInterfaceWrapper) PutPolicy(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutPolicy(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestPolicy operation middleware
+func (siw *ServerInterfaceWrapper) TestPolicy(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestPolicy(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRuns operation middleware
+func (siw *ServerInterfaceWrapper) ListRuns(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRunsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "status", r.URL.Query(), &params.Status)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "origin" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "origin", r.URL.Query(), &params.Origin)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "origin", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "name" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "name", r.URL.Query(), &params.Name)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "offset", r.URL.Query(), &params.Offset)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRuns(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateRun operation middleware
+func (siw *ServerInterfaceWrapper) CreateRun(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateRun(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRun operation middleware
+func (siw *ServerInterfaceWrapper) GetRun(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetRunParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRun(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BindRun operation middleware
+func (siw *ServerInterfaceWrapper) BindRun(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BindRun(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AbandonCall operation middleware
+func (siw *ServerInterfaceWrapper) AbandonCall(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "seq" -------------
+	var seq StepSeq
+
+	err = runtime.BindStyledParameterWithOptions("simple", "seq", chi.URLParam(r, "seq"), &seq, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "seq", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AbandonCall(w, r, id, seq)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ClaimCall operation middleware
+func (siw *ServerInterfaceWrapper) ClaimCall(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "seq" -------------
+	var seq StepSeq
+
+	err = runtime.BindStyledParameterWithOptions("simple", "seq", chi.URLParam(r, "seq"), &seq, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "seq", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClaimCall(w, r, id, seq)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CompleteCall operation middleware
+func (siw *ServerInterfaceWrapper) CompleteCall(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "seq" -------------
+	var seq StepSeq
+
+	err = runtime.BindStyledParameterWithOptions("simple", "seq", chi.URLParam(r, "seq"), &seq, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "seq", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CompleteCall(w, r, id, seq)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BeginCall operation middleware
+func (siw *ServerInterfaceWrapper) BeginCall(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginCall(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelRun operation middleware
+func (siw *ServerInterfaceWrapper) CancelRun(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelRun(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishRun operation middleware
+func (siw *ServerInterfaceWrapper) FinishRun(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishRun(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ForkRun operation middleware
+func (siw *ServerInterfaceWrapper) ForkRun(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ForkRun(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReleaseRun operation middleware
+func (siw *ServerInterfaceWrapper) ReleaseRun(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReleaseRun(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRunToolCatalog operation middleware
+func (siw *ServerInterfaceWrapper) GetRunToolCatalog(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "server" -------------
+	var server ServerName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "server", chi.URLParam(r, "server"), &server, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "server", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRunToolCatalog(w, r, id, server)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutRunToolCatalog operation middleware
+func (siw *ServerInterfaceWrapper) PutRunToolCatalog(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "server" -------------
+	var server ServerName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "server", chi.URLParam(r, "server"), &server, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "server", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutRunToolCatalog(w, r, id, server)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetUndoPlan operation middleware
+func (siw *ServerInterfaceWrapper) GetUndoPlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetUndoPlanParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetUndoPlan(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UndoRun operation middleware
+func (siw *ServerInterfaceWrapper) UndoRun(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UndoRun(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MarkUndoDone operation middleware
+func (siw *ServerInterfaceWrapper) MarkUndoDone(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "seq" -------------
+	var seq StepSeq
+
+	err = runtime.BindStyledParameterWithOptions("simple", "seq", chi.URLParam(r, "seq"), &seq, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "seq", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MarkUndoDone(w, r, id, seq)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3971,6 +6676,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	}
 
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/settings", wrapper.GetAISettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/ai/settings", wrapper.UpdateAISettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/settings/test", wrapper.TestAISettings)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/projects", wrapper.ListProjects)
 	})
 	r.Group(func(r chi.Router) {
@@ -4014,6 +6728,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/traces/{id}/spans/{span_uuid}/payload", wrapper.GetSpanPayload)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/calls:resolve", wrapper.ResolveCall)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/engine/activities/claim", wrapper.ClaimRemoteActivityTasks)
@@ -4076,7 +6793,97 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/v1/engine/runs/{run_id}/terminate", wrapper.TerminateEngineRun)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/executors", wrapper.RegisterExecutor)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/executors/poll", wrapper.PollExecutor)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/executors/{id}", wrapper.GetExecutor)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/executors/{id}/attach", wrapper.AttachExecutor)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/gates", wrapper.ListGates)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/gates/count", wrapper.CountGates)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/gates/{id}", wrapper.GetGate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/gates/{id}/decision", wrapper.DecideGate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/gates/{id}/wait", wrapper.WaitGate)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/ingest", wrapper.Ingest)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/payloads/{sha256}", wrapper.GetPayload)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/policy", wrapper.GetPolicy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/v1/policy", wrapper.PutPolicy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/policy:test", wrapper.TestPolicy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/runs", wrapper.ListRuns)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs", wrapper.CreateRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/runs/{id}", wrapper.GetRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs/{id}/bind", wrapper.BindRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs/{id}/calls/{seq}:abandon", wrapper.AbandonCall)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs/{id}/calls/{seq}:claim", wrapper.ClaimCall)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs/{id}/calls/{seq}:complete", wrapper.CompleteCall)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs/{id}/calls:begin", wrapper.BeginCall)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs/{id}/cancel", wrapper.CancelRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs/{id}/finish", wrapper.FinishRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs/{id}/fork", wrapper.ForkRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs/{id}/release", wrapper.ReleaseRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/runs/{id}/tool-catalogs/{server}", wrapper.GetRunToolCatalog)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/v1/runs/{id}/tool-catalogs/{server}", wrapper.PutRunToolCatalog)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/runs/{id}/undo", wrapper.GetUndoPlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs/{id}/undo", wrapper.UndoRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/runs/{id}/undo/{seq}:done", wrapper.MarkUndoDone)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/traces", wrapper.OTLPTraces)

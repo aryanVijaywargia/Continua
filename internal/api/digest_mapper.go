@@ -1,7 +1,6 @@
 package api
 
 import (
-	"net/url"
 	"time"
 
 	"github.com/google/uuid"
@@ -93,7 +92,6 @@ func traceDigestToAPI(trace *store.TraceRead, spanCount int, d *digest.Digest) T
 			StartedAt:  &summary.StartedAt,
 			EndedAt:    summary.EndedAt,
 			DurationMs: trace.DurationMs,
-			Url:        traceURL(trace.ID),
 		},
 		Totals: TraceDigestTotals{
 			SpanCount:       spanCount,
@@ -158,13 +156,13 @@ func digestSpanPtrToAPI(traceID uuid.UUID, finding *digest.SpanFinding) *TraceDi
 
 func digestSpanToAPI(traceID uuid.UUID, finding *digest.SpanFinding) TraceDigestSpan {
 	span := TraceDigestSpan{
+		TraceId:      traceID,
 		SpanId:       finding.Span.SpanID,
 		SpanUuid:     finding.Span.ID,
 		Name:         finding.Span.Name,
 		Kind:         TraceDigestSpanKind(finding.Span.Kind),
 		Status:       TraceDigestSpanStatus(finding.Span.Status),
 		ErrorPreview: stringPtr(finding.ErrorPreview),
-		Url:          spanURL(traceID, finding.Span.SpanID),
 	}
 	if finding.Duration != nil {
 		span.DurationMs = int64Ptr(finding.Duration.Milliseconds())
@@ -174,15 +172,4 @@ func digestSpanToAPI(traceID uuid.UUID, finding *digest.SpanFinding) TraceDigest
 		span.RetrySafety = &classification
 	}
 	return span
-}
-
-// traceURL is the debugger path of a trace.
-func traceURL(traceID uuid.UUID) string {
-	return "/traces/" + traceID.String()
-}
-
-// spanURL is the debugger path of a span, which the trace detail page selects by its
-// external id.
-func spanURL(traceID uuid.UUID, spanID string) string {
-	return traceURL(traceID) + "?span=" + url.QueryEscape(spanID)
 }

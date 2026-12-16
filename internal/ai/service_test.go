@@ -1,0 +1,290 @@
+package ai_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/zalando/go-keyring"
+
+	"github.com/continua-ai/continua/internal/ai"
+	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/continua-ai/continua/internal/config"
+	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/sqlite"
+)
+
+// newService returns a service over a new SQLite store, a mock keychain and, unless env
+// names one, a credentials file in a temp directory, with no key in the environment.
+func newService(t *testing.T, env config.AIConfig) (*ai.Service, store.Store) {
+	t.Helper()
+	keyring.MockInit()
+	for _, name := range []string{"CONTINUA_AI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"} {
+		t.Setenv(name, "")
+	}
+	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "continua.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	env.Enabled = true
+	if env.CredentialsFile == "" {
+		env.CredentialsFile = filepath.Join(t.TempDir(), "credentials.json")
+	}
+	return ai.NewService(s, &env), s
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// The environment wins over the stored settings, and Update cannot change what it sets.
+func TestSettingsTakeTheEnvironmentFirst(t *testing.T) {
+	svc, _ := newService(t, config.AIConfig{Provider: "anthropic", Model: "claude-opus-5-5"})
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-api03-abcdefgh-wxyz")
+	ctx := context.Background()
+	project := uuid.New()
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("anthropic"), FastModel: ptr("claude-haiku-5-5")}))
+	require.ErrorIs(t, svc.Update(ctx, project, ai.Update{Provider: ptr("openai")}), ai.ErrSetByEnv)
+	require.ErrorIs(t, svc.Update(ctx, project, ai.Update{APIKey: ptr("sk-ant-other")}), ai.ErrSetByEnv)
+
+	settings, err := svc.Settings(ctx, project)
+	require.NoError(t, err)
+	assert.Equal(t, ai.Settings{
+		Provider:        "anthropic",
+		BaseURL:         "https://api.anthropic.com",
+		Model:           "claude-opus-5-5",
+		FastModel:       "claude-haiku-5-5",
+		FromEnv:         []string{"provider", "model", "api_key"},
+		KeySource:       ai.KeyFromEnv,
+		KeyLast4:        "wxyz",
+		Redact:          true,
+		RemoteHost:      "api.anthropic.com",
+		ConsentRequired: true,
+		Capabilities:    &ai.Capabilities{Caps: llm.Caps{Tools: true, ParallelTools: true, ContextWindow: 200_000, Cache: true}},
+	}, settings)
+}
+
+func TestUpdateStoresSettingsKeysConsentAndRedaction(t *testing.T) {
+	svc, s := newService(t, config.AIConfig{})
+	ctx := context.Background()
+	project, other := uuid.New(), uuid.New()
+
+	settings, err := svc.Settings(ctx, project)
+	require.NoError(t, err)
+	assert.Equal(t, ai.Settings{Redact: true}, settings, "nothing is configured")
+
+	require.ErrorIs(t, svc.Update(ctx, project, ai.Update{Provider: ptr("acme")}), ai.ErrInvalidSetting)
+	require.ErrorIs(t, svc.Update(ctx, project, ai.Update{BaseURL: ptr("openrouter.ai")}), ai.ErrInvalidSetting)
+	require.ErrorIs(t, svc.Update(ctx, project, ai.Update{APIKey: ptr("sk-or-v1-0123456789")}), ai.ErrInvalidSetting,
+		"a key needs a provider")
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{
+		Provider: ptr("openrouter"), Model: ptr(" anthropic/claude-opus-5.5 "), APIKey: ptr("sk-or-v1-0123456789"), Redact: ptr(false),
+	}))
+	require.ErrorIs(t, svc.Update(ctx, project, ai.Update{ConsentHost: ptr("api.openai.com")}), ai.ErrInvalidSetting)
+	require.NoError(t, svc.Update(ctx, project, ai.Update{ConsentHost: ptr("OpenRouter.ai")}))
+
+	settings, err = svc.Settings(ctx, project)
+	require.NoError(t, err)
+	assert.Equal(t, ai.Settings{
+		Provider:     "openrouter",
+		BaseURL:      "https://openrouter.ai/api/v1",
+		Model:        "anthropic/claude-opus-5.5",
+		KeySource:    ai.KeyFromKeychain,
+		KeyLast4:     "6789",
+		RemoteHost:   "openrouter.ai",
+		Capabilities: &ai.Capabilities{Caps: llm.Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
+	}, settings)
+	otherSettings, err := svc.Settings(ctx, other)
+	require.NoError(t, err)
+	assert.True(t, otherSettings.Redact, "redaction is a per-project flag")
+
+	stored, err := s.AISettings(ctx)
+	require.NoError(t, err)
+	for _, value := range stored {
+		assert.NotContains(t, value, "sk-or-v1", "the key never goes to the database")
+	}
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{APIKey: ptr(""), Model: ptr(""), Redact: ptr(true)}))
+	settings, err = svc.Settings(ctx, project)
+	require.NoError(t, err)
+	assert.Empty(t, settings.KeySource)
+	assert.Empty(t, settings.Model)
+	assert.True(t, settings.Redact)
+}
+
+// A base URL belongs to its provider: a new provider starts at its own default unless
+// the same update sets a base URL.
+func TestUpdateResetsTheBaseURLOnAProviderChange(t *testing.T) {
+	svc, _ := newService(t, config.AIConfig{})
+	ctx := context.Background()
+	project := uuid.New()
+	baseURL := func() string {
+		t.Helper()
+		settings, err := svc.Settings(ctx, project)
+		require.NoError(t, err)
+		return settings.BaseURL
+	}
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("ollama"), BaseURL: ptr("http://localhost:11434/v1"), Model: ptr("qwen3:8b")}))
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("ollama"), Model: ptr("llama3.2")}))
+	assert.Equal(t, "http://localhost:11434/v1", baseURL(), "the same provider keeps its base URL")
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("anthropic")}))
+	assert.Equal(t, "https://api.anthropic.com", baseURL())
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("lmstudio"), BaseURL: ptr("http://192.168.1.20:1234/v1")}))
+	assert.Equal(t, "http://192.168.1.20:1234/v1", baseURL())
+}
+
+// The key goes first: when neither the keychain nor the file takes it, no other
+// setting changes.
+func TestUpdateChangesNothingWhenTheKeyFails(t *testing.T) {
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+	svc, _ := newService(t, config.AIConfig{CredentialsFile: filepath.Join(blocker, "credentials.json")})
+	keyring.MockInitWithError(errors.New("no secret service"))
+	t.Cleanup(keyring.MockInit)
+	ctx := context.Background()
+	project := uuid.New()
+
+	err := svc.Update(ctx, project, ai.Update{Provider: ptr("openai"), Model: ptr("gpt-5.4"), APIKey: ptr("sk-proj-0123456789")})
+	require.Error(t, err)
+
+	settings, err := svc.Settings(ctx, project)
+	require.NoError(t, err)
+	assert.Equal(t, ai.Settings{Redact: true}, settings)
+}
+
+// replay serves one OpenAI chat-completions answer and records the body of each request.
+func replay(t *testing.T, status int, body string) (*httptest.Server, <-chan string) {
+	t.Helper()
+	requests := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		requests <- string(data)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if status != http.StatusOK {
+			w.Header().Set("Content-Type", "application/json")
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, requests
+}
+
+const twoPings = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"ping","arguments":"{\"n\":1}"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_2","type":"function","function":{"name":"ping","arguments":"{\"n\":2}"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`
+
+const textOnly = `data: {"choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`
+
+func TestTestMeasuresToolUse(t *testing.T) {
+	ctx := context.Background()
+	project := uuid.New()
+
+	t.Run("two calls in one turn", func(t *testing.T) {
+		srv, requests := replay(t, http.StatusOK, twoPings)
+		svc, _ := newService(t, config.AIConfig{})
+		require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("ollama"), BaseURL: ptr(srv.URL + "/v1"), Model: ptr("qwen3:8b")}))
+
+		caps, err := svc.Test(ctx)
+		require.NoError(t, err)
+		assert.Contains(t, <-requests, `"name":"ping"`)
+		assert.True(t, caps.Tools)
+		assert.True(t, caps.ParallelTools)
+		assert.WithinDuration(t, time.Now(), caps.TestedAt, time.Minute)
+
+		settings, err := svc.Settings(ctx, project)
+		require.NoError(t, err)
+		assert.Equal(t, &caps, settings.Capabilities)
+		assert.Empty(t, settings.RemoteHost, "a model on this machine needs no consent")
+
+		require.NoError(t, svc.Update(ctx, project, ai.Update{Model: ptr("llama3.2")}))
+		settings, err = svc.Settings(ctx, project)
+		require.NoError(t, err)
+		assert.Equal(t, &ai.Capabilities{Caps: llm.Caps{ContextWindow: 8192}}, settings.Capabilities,
+			"a test of another model does not count")
+	})
+
+	t.Run("no tool call", func(t *testing.T) {
+		srv, _ := replay(t, http.StatusOK, textOnly)
+		svc, _ := newService(t, config.AIConfig{Provider: "lmstudio", BaseURL: srv.URL + "/v1", Model: "gemma-3"})
+
+		caps, err := svc.Test(ctx)
+		require.NoError(t, err)
+		assert.False(t, caps.Tools)
+		assert.False(t, caps.ParallelTools)
+	})
+
+	t.Run("a provider error", func(t *testing.T) {
+		srv, _ := replay(t, http.StatusNotFound, `{"error":{"message":"model \"qwen3:32b\" not found"}}`)
+		svc, _ := newService(t, config.AIConfig{Provider: "ollama", BaseURL: srv.URL + "/v1", Model: "qwen3:32b"})
+
+		_, err := svc.Test(ctx)
+		require.ErrorIs(t, err, ai.ErrProvider)
+		var apiErr *llm.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusNotFound, apiErr.StatusCode)
+	})
+
+	t.Run("no model or no key", func(t *testing.T) {
+		svc, _ := newService(t, config.AIConfig{Provider: "ollama"})
+		_, err := svc.Test(ctx)
+		require.ErrorIs(t, err, ai.ErrNotConfigured)
+
+		svc, _ = newService(t, config.AIConfig{Provider: "anthropic", Model: "claude-opus-5-5"})
+		_, err = svc.Test(ctx)
+		require.ErrorIs(t, err, ai.ErrNotConfigured)
+	})
+}
+
+// A remote host needs the user's consent before Provider gives out a model and before
+// Test sends the key; the fast model serves when one is configured.
+func TestProviderNeedsConsentForARemoteHost(t *testing.T) {
+	ctx := context.Background()
+	project := uuid.New()
+	svc, _ := newService(t, config.AIConfig{})
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("openai"), Model: ptr("gpt-5.4"), APIKey: ptr("sk-proj-0123456789")}))
+
+	_, err := svc.Provider(ctx, false)
+	var consentErr *ai.ConsentError
+	require.ErrorAs(t, err, &consentErr)
+	assert.Equal(t, "api.openai.com", consentErr.Host)
+	_, err = svc.Test(ctx)
+	require.ErrorAs(t, err, &consentErr, "a test sends the key, so it needs consent too")
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{ConsentHost: ptr("api.openai.com")}))
+	_, err = svc.Provider(ctx, false)
+	require.NoError(t, err)
+
+	srv, requests := replay(t, http.StatusOK, textOnly)
+	require.NoError(t, svc.Update(ctx, project, ai.Update{BaseURL: ptr(srv.URL), FastModel: ptr("gpt-5.4-mini")}))
+	provider, err := svc.Provider(ctx, true)
+	require.NoError(t, err)
+	stream, err := provider.Stream(ctx, llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{llm.Text{Text: "hi"}}}}})
+	require.NoError(t, err)
+	for stream.Next() {
+	}
+	require.NoError(t, stream.Err())
+	require.NoError(t, stream.Close())
+	assert.Contains(t, <-requests, `"model":"gpt-5.4-mini"`)
+}

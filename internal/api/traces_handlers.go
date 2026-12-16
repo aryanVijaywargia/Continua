@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,7 +20,7 @@ import (
 
 const (
 	defaultPayloadWindowChars = 4000
-	maxPayloadWindowChars     = 20000
+	maxPayloadWindowChars     = 10000
 
 	defaultFindLimit = int32(20)
 	maxFindLimit     = int32(50)
@@ -39,6 +40,15 @@ var allFindFields = []TraceFindField{
 func (s *Server) ListTraces(w http.ResponseWriter, r *http.Request, params ListTracesParams) {
 	scope, ok := scopeFromRequest(w, r)
 	if !ok {
+		return
+	}
+	if err := cmp.Or(
+		enumParamError("sort_by", params.SortBy, StartedAt),
+		enumParamError("sort_dir", params.SortDir, ListTracesParamsSortDirAsc, ListTracesParamsSortDirDesc),
+		enumParamError("status", params.Status,
+			ListTracesParamsStatusRunning, ListTracesParamsStatusCompleted, ListTracesParamsStatusFailed),
+	); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
 
@@ -318,8 +328,8 @@ func (s *Server) FindInTrace(w http.ResponseWriter, r *http.Request, id openapi_
 	if params.Fields != nil {
 		fields = *params.Fields
 		for _, field := range fields {
-			if !slices.Contains(allFindFields, field) {
-				writeError(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("Unknown field %q", field))
+			if err := enumParamError("fields", &field, allFindFields...); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 				return
 			}
 		}
@@ -347,11 +357,11 @@ func (s *Server) FindInTrace(w http.ResponseWriter, r *http.Request, id openapi_
 		}
 	}
 
-	truncated := len(matches) > limit
-	if truncated {
+	hasMore := len(matches) > limit
+	if hasMore {
 		matches = matches[:limit]
 	}
-	writeJSON(w, http.StatusOK, TraceFindResult{Matches: matches, Truncated: truncated})
+	writeJSON(w, http.StatusOK, TraceFindResult{Matches: matches, HasMore: hasMore})
 }
 
 // findInSpan returns the first limit matches of pattern in fields of one span.
@@ -377,13 +387,13 @@ func (s *Server) findInSpan(
 		}
 		for _, match := range digest.FindMatches(pattern, text, limit-len(matches)) {
 			matches = append(matches, TraceFindMatch{
+				TraceId:  span.TraceID,
 				SpanId:   span.SpanID,
 				SpanUuid: span.ID,
 				SpanName: span.Name,
 				Field:    field,
 				Offset:   match.Offset,
 				Snippet:  match.Snippet,
-				Url:      spanURL(span.TraceID, span.SpanID),
 			})
 		}
 	}
@@ -411,6 +421,7 @@ func spanFieldText(span *store.SpanSummary, payload *store.SpanPayload, field Tr
 	}
 	return digest.PayloadText(raw)
 }
+
 // GetTraceEvents returns merged explicit and synthetic timeline events for a trace.
 func (s *Server) GetTraceEvents(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetTraceEventsParams) {
 	scope, ok := scopeFromRequest(w, r)
