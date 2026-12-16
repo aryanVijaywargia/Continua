@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,6 +187,65 @@ func TestRepairTraceTotals_TokenTotalsStopAtTheMaximum(t *testing.T) {
 	trace := testutil.TraceByExternalID(t, s, projectID, "huge-tokens")
 	assert.Equal(t, int64(math.MaxInt64), trace.TotalTokensIn)
 	assert.Equal(t, int64(2), trace.TotalTokensOut)
+}
+
+// A store that opens the file through a symbolic link shares its locks and its write gate
+// with one that opens the file itself: they share the data.
+func TestLocksFollowSymlinks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	direct := openStore(t, path)
+	linkDir := t.TempDir()
+	link := filepath.Join(linkDir, "continua.db")
+	require.NoError(t, os.Symlink(path, link))
+	linked := openStore(t, link)
+	_, err := linked.GetOrCreateProjectByName(ctx, "linked")
+	require.NoError(t, err)
+
+	unlock, locked, err := linked.TryLock(ctx, 1)
+	require.NoError(t, err)
+	require.True(t, locked)
+	_, locked, err = direct.TryLock(ctx, 1)
+	require.NoError(t, err)
+	assert.False(t, locked)
+	unlock()
+	unlock, locked, err = direct.TryLock(ctx, 1)
+	require.NoError(t, err)
+	require.True(t, locked)
+	unlock()
+
+	entries, err := os.ReadDir(linkDir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "every lock file must be next to the real file")
+}
+
+// Lock waits for the holder of the lock, or until its context ends.
+func TestLockWaitsForTheHolder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	first, second := openStore(t, path), openStore(t, path)
+	unlock, err := first.Lock(ctx, 1)
+	require.NoError(t, err)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = second.Lock(cancelled, 1)
+	require.ErrorIs(t, err, context.Canceled)
+
+	var released atomic.Bool
+	taken := make(chan error, 1)
+	go func() {
+		unlock, err := second.Lock(ctx, 1)
+		if err == nil {
+			assert.True(t, released.Load(), "two holders")
+			unlock()
+		}
+		taken <- err
+	}()
+	released.Store(true)
+	unlock()
+	require.NoError(t, <-taken)
 }
 
 // TryLock has one holder across the stores, as across processes, that open one file.

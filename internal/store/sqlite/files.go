@@ -7,14 +7,20 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 )
 
 // ErrInUse reports that a connection, in this process or another, has the SQLite file
 // open.
 var ErrInUse = errors.New("the database file is open")
 
-// gatePath returns the path of the write gate of the SQLite file at path.
+// gatePath returns the path of the write gate of the SQLite file at path. Every symbolic
+// link to the file gives the same gate. A file that does not exist yet has no link to
+// resolve.
 func gatePath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
 	return path + ".write.lock"
 }
 
