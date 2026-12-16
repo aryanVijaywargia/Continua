@@ -5,6 +5,7 @@ import ast
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -146,6 +147,28 @@ def apply_ruff_header(output_path: Path) -> None:
     output_path.write_text(text)
 
 
+def write_without_go_enum_names(openapi_path: Path, output_dir: Path) -> Path:
+    """Copy the spec without `x-enum-varnames`, and return the copy's path.
+
+    `x-enum-varnames` names the Go constants with their type as a prefix, such
+    as `StepKindTool`. The Python enums keep their value names, such as
+    `StepKind.tool`. The copy keeps the file name, which the header of the
+    generated file shows.
+    """
+
+    def strip(node):
+        if isinstance(node, dict):
+            return {key: strip(value) for key, value in node.items() if key != "x-enum-varnames"}
+        if isinstance(node, list):
+            return [strip(value) for value in node]
+        return node
+
+    spec = yaml.safe_load(openapi_path.read_text())
+    copy_path = output_dir / openapi_path.name
+    copy_path.write_text(yaml.safe_dump(strip(spec), sort_keys=False, allow_unicode=True))
+    return copy_path
+
+
 def main():
     repo_root = Path(__file__).parent.parent.parent.parent
     openapi_path = repo_root / "contracts" / "openapi" / "openapi.bundle.yaml"
@@ -155,22 +178,23 @@ def main():
         print(f"❌ OpenAPI bundle not found: {openapi_path}")
         sys.exit(1)
 
-    cmd = [
-        sys.executable,
-        "-m",
-        "datamodel_code_generator",
-        "--input", str(openapi_path),
-        "--output", str(output_path),
-        "--input-file-type", "openapi",
-        "--disable-timestamp",
-        "--output-model-type", "pydantic_v2.BaseModel",
-        "--use-schema-description",
-        "--field-constraints",
-        "--use-double-quotes",
-        "--target-python-version", "3.10",
-    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd = [
+            sys.executable,
+            "-m",
+            "datamodel_code_generator",
+            "--input", str(write_without_go_enum_names(openapi_path, Path(tmp))),
+            "--output", str(output_path),
+            "--input-file-type", "openapi",
+            "--disable-timestamp",
+            "--output-model-type", "pydantic_v2.BaseModel",
+            "--use-schema-description",
+            "--field-constraints",
+            "--use-double-quotes",
+            "--target-python-version", "3.10",
+        ]
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(cmd, capture_output=True, text=True)
 
     if result.returncode != 0:
         print(f"❌ Generation failed:\n{result.stderr}")
