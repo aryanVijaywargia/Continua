@@ -603,7 +603,9 @@ type CallBeginRequest struct {
 
 	// Occurrence The caller counts it: the number of earlier calls in this pass with the same
 	// call key, plus one. It starts again at 1 in a new run. The server does not
-	// count it.
+	// count it. Only a call that went upstream, or that got a recorded result,
+	// counts: an agent makes a call that did not run again, and a later pass makes
+	// the two once.
 	Occurrence int32 `json:"occurrence"`
 
 	// PassId One pass of a caller over the run, such as one shim process or one SDK attempt
@@ -1322,8 +1324,8 @@ type ExecutorRegisterRequest struct {
 	// hash and `cwd` run the same upstream.
 	UpstreamSha256 *string `json:"upstream_sha256,omitempty"`
 
-	// UpstreamUrl The URL of an HTTP upstream (`continua mcp wrap --url`), with the same
-	// replacement
+	// UpstreamUrl The scheme and the host of an HTTP upstream (`continua mcp wrap --url`), for
+	// people to read. The rest of the URL can hold a secret.
 	UpstreamUrl *string `json:"upstream_url,omitempty"`
 }
 

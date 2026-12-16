@@ -1022,8 +1022,8 @@ export interface paths {
          * Get an executor
          * @description `continua engine undo` reads the original executor's upstream and `cwd` here, to
          *     start the upstream for a compensation. When `upstream_sha256` is not the hash of
-         *     `upstream_argv` (or `upstream_url`), an argument was replaced: the user gives the
-         *     exact command then, and the hash shows that it is the same.
+         *     `upstream_argv` (or `upstream_url`), a part of it is missing there: the user
+         *     gives the exact command or URL then, and the hash shows that it is the same.
          *
          */
         get: operations["getExecutor"];
@@ -2689,7 +2689,9 @@ export interface components {
              * Format: int32
              * @description The caller counts it: the number of earlier calls in this pass with the same
              *     call key, plus one. It starts again at 1 in a new run. The server does not
-             *     count it.
+             *     count it. Only a call that went upstream, or that got a recorded result,
+             *     counts: an agent makes a call that did not run again, and a later pass makes
+             *     the two once.
              *
              */
             occurrence: number;
@@ -2898,8 +2900,8 @@ export interface components {
              *     secret, so a shim replaces what looks like one with a placeholder.
              *      */
             upstream_argv?: string[];
-            /** @description The URL of an HTTP upstream (`continua mcp wrap --url`), with the same
-             *     replacement
+            /** @description The scheme and the host of an HTTP upstream (`continua mcp wrap --url`), for
+             *     people to read. The rest of the URL can hold a secret.
              *      */
             upstream_url?: string;
             /** @description The SHA-256, in lowercase hex, of the exact upstream: of the arguments of its

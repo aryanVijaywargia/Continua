@@ -1288,7 +1288,7 @@ class CallBeginRequest(BaseModel):
     )
     occurrence: int = Field(
         ...,
-        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new run. The server does not\ncount it.\n",
+        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new run. The server does not\ncount it. Only a call that went upstream, or that got a recorded result,\ncounts: an agent makes a call that did not run again, and a later pass makes\nthe two once.\n",
         ge=1,
     )
     jsonrpc_id: str | None = Field(
@@ -1522,7 +1522,7 @@ class ExecutorRegisterRequest(BaseModel):
     )
     upstream_url: str | None = Field(
         None,
-        description="The URL of an HTTP upstream (`continua mcp wrap --url`), with the same\nreplacement\n",
+        description="The scheme and the host of an HTTP upstream (`continua mcp wrap --url`), for\npeople to read. The rest of the URL can hold a secret.\n",
     )
     upstream_sha256: str | None = Field(
         None,
