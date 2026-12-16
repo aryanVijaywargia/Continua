@@ -8,7 +8,7 @@
 //	x-continua-tool:
 //	  name: list_spans       # snake_case, unique, at most 64 characters
 //	  description: ...       # what the tool returns, written for a model
-//	  readOnly: true
+//	  readOnly: true         # GET or POST only
 //	  maxResultBytes: 32000  # the cap on a shaped result
 //
 // The tool's input is one object: the operation's path and query parameters, and the
@@ -26,11 +26,13 @@
 // on a schema marks the objects that get a url deep link: a trace or a session needs an
 // id property, a span trace_id and span_id. x-continua-untrusted on a property names the
 // source of ingested data, such as span.output, which reaches a model in an envelope
-// that marks it untrusted. Generation fails when an answer is recursive, because a path
-// cannot name every level of it; when it holds free-form data (an object without
-// properties or with additional ones, or a value of any type) that is not marked
-// untrusted; or when it has a field that the dispatcher adds: truncated at the root,
-// next_offset at the root of a tool that pages by offset, url on an entity.
+// that marks it untrusted. Generation checks every 2xx answer, and fails when one is
+// not application/json; when it is recursive, because a path cannot name every level
+// of it; when it holds free-form data (an object without properties or with additional
+// ones, or a value of any type) that is not marked untrusted; or when it has a field
+// that the dispatcher adds: truncated at the root, next_offset at the root of a tool
+// that pages by offset, url on an entity. It cannot tell which plain strings hold free
+// text, such as an error message: mark those by hand.
 package main
 
 import (
@@ -186,6 +188,10 @@ func (d *doc) tool(path, method string, item, op node) (tool, error) {
 		return tool{}, err
 	}
 	t.method, t.path = strings.ToUpper(method), path
+	// A read-only POST is a query with a body, such as a search.
+	if t.readOnly && method != "get" && method != "post" {
+		return tool{}, fmt.Errorf("tool %s: a %s operation cannot be readOnly", t.name, t.method)
+	}
 	if err := d.input(&t, item, op); err != nil {
 		return tool{}, fmt.Errorf("tool %s: %w", t.name, err)
 	}
@@ -356,7 +362,7 @@ func (d *doc) body(op node) (properties node, required []any, err error) {
 	}
 	properties, hasProps := schema["properties"].(node)
 	extra, hasExtra := schema["additionalProperties"]
-	composed := schema["allOf"] != nil || schema["oneOf"] != nil || schema["anyOf"] != nil
+	composed := slices.ContainsFunc(notFlat, func(k string) bool { return schema[k] != nil })
 	if !hasProps || composed || (hasExtra && extra != false) {
 		return nil, nil, errors.New("the request body must be one object with properties")
 	}
@@ -453,22 +459,33 @@ func isObject(schema node) bool {
 }
 
 // freeForm reports whether schema leaves its data's shape open: an object without
-// properties or with additional ones, an array without items, or a value of no type.
+// properties or with additional ones, an array without one schema for its items, or a
+// value of no type. The walker checks the members of a composition.
 func freeForm(schema node) bool {
+	for _, k := range []string{"additionalProperties", "unevaluatedProperties"} {
+		if extra, ok := schema[k]; ok && extra != false {
+			return true
+		}
+	}
+	for _, k := range []string{"patternProperties", "prefixItems"} {
+		if _, ok := schema[k]; ok {
+			return true
+		}
+	}
+	_, hasItems := schema["items"].(node)
+	if _, ok := schema["items"]; ok && !hasItems {
+		return true
+	}
 	for _, k := range []string{"allOf", "oneOf", "anyOf", "enum", "const"} {
 		if _, ok := schema[k]; ok {
 			return false
 		}
-	}
-	if extra, ok := schema["additionalProperties"]; ok && extra != false {
-		return true
 	}
 	if isObject(schema) {
 		_, hasProps := schema["properties"]
 		return !hasProps
 	}
 	if hasType(schema, "array") {
-		_, hasItems := schema["items"]
 		return !hasItems
 	}
 	_, typed := schema["type"]
@@ -491,48 +508,42 @@ func asList(v any) []any {
 	return list
 }
 
-// answer finds the entities and the untrusted payloads in the 2xx JSON answer.
+// answer finds the entities and the untrusted data in the 2xx JSON answers.
 func (d *doc) answer(t *tool, op node) error {
+	w := &walker{doc: d, onPath: map[string]bool{}}
+	found := false
 	responses, _ := op["responses"].(node)
 	for _, code := range slices.Sorted(maps.Keys(responses)) {
 		if !strings.HasPrefix(code, "2") {
 			continue
 		}
-		response, err := d.deref(responses[code].(node))
+		raw, _ := responses[code].(node)
+		response, err := d.deref(raw)
 		if err != nil {
 			return err
 		}
 		content, _ := response["content"].(node)
-		media, ok := content["application/json"].(node)
-		if !ok {
+		if len(content) == 0 {
 			continue
 		}
+		media, ok := content["application/json"].(node)
+		if !ok || len(content) != 1 {
+			return fmt.Errorf("the %s answer must be application/json only", code)
+		}
 		schema, _ := media["schema"].(node)
-		root, err := d.deref(schema)
-		if err != nil {
+		if err := w.checkRoot(schema, t.paging); err != nil {
 			return err
-		}
-		w := &walker{doc: d, onPath: map[string]bool{}}
-		props, err := w.properties(root)
-		if err != nil {
-			return err
-		}
-		added := []string{"truncated"}
-		if t.paging == "offset" {
-			added = append(added, "next_offset")
-		}
-		for _, name := range added {
-			if props[name] {
-				return fmt.Errorf("the answer has the property %s, which the dispatcher adds", name)
-			}
 		}
 		if err := w.walk(schema, nil); err != nil {
 			return err
 		}
-		t.entities, t.untrusted = sortLocated(w.entities), sortLocated(w.untrusted)
-		return nil
+		found = true
 	}
-	return errors.New("the operation has no 2xx JSON answer")
+	if !found {
+		return errors.New("the operation has no 2xx JSON answer")
+	}
+	t.entities, t.untrusted = sortLocated(w.entities), sortLocated(w.untrusted)
+	return nil
 }
 
 // walker collects the entities and untrusted fields of an answer schema.
@@ -548,6 +559,32 @@ var entityFields = map[string][]string{
 	"trace":   {"id"},
 	"session": {"id"},
 	"span":    {"trace_id", "span_id"},
+}
+
+// checkRoot fails when the root of an answer is not an object, which the dispatcher
+// shapes, or has a field that the dispatcher adds.
+func (w *walker) checkRoot(schema node, paging string) error {
+	root, err := w.doc.deref(schema)
+	if err != nil {
+		return err
+	}
+	props, err := w.properties(root)
+	if err != nil {
+		return err
+	}
+	if !isObject(root) && len(props) == 0 {
+		return errors.New("the answer must be an object")
+	}
+	added := []string{"truncated"}
+	if paging == "offset" {
+		added = append(added, "next_offset")
+	}
+	for _, name := range added {
+		if props[name] {
+			return fmt.Errorf("the answer has the property %s, which the dispatcher adds", name)
+		}
+	}
+	return nil
 }
 
 func (w *walker) walk(schema node, path []string) error {
@@ -581,7 +618,11 @@ func (w *walker) walk(schema node, path []string) error {
 		}
 		w.entities = append(w.entities, located{label: fmt.Sprint(kind), path: path})
 	}
-	if source, ok := schema["x-continua-untrusted"].(string); ok {
+	if mark, ok := schema["x-continua-untrusted"]; ok {
+		source, _ := mark.(string)
+		if source == "" {
+			return fmt.Errorf("the answer field %s: x-continua-untrusted must name the source, such as span.output", fieldName(path))
+		}
 		w.untrusted = append(w.untrusted, located{label: source, path: path})
 		return nil
 	}
@@ -590,14 +631,18 @@ func (w *walker) walk(schema node, path []string) error {
 	}
 	for _, k := range []string{"allOf", "oneOf", "anyOf"} {
 		for _, member := range asList(schema[k]) {
-			if err := w.walk(member.(node), path); err != nil {
+			// A member or a property that is the schema true is an empty node here, and
+			// so free-form.
+			child, _ := member.(node)
+			if err := w.walk(child, path); err != nil {
 				return err
 			}
 		}
 	}
 	props, _ := schema["properties"].(node)
 	for _, name := range slices.Sorted(maps.Keys(props)) {
-		if err := w.walk(props[name].(node), append(slices.Clip(path), name)); err != nil {
+		child, _ := props[name].(node)
+		if err := w.walk(child, append(slices.Clip(path), name)); err != nil {
 			return err
 		}
 	}
@@ -615,7 +660,8 @@ func (w *walker) properties(schema node) (map[string]bool, error) {
 		names[name] = true
 	}
 	for _, member := range asList(schema["allOf"]) {
-		resolved, err := w.doc.deref(member.(node))
+		raw, _ := member.(node)
+		resolved, err := w.doc.deref(raw)
 		if err != nil {
 			return nil, err
 		}

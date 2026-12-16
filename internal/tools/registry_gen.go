@@ -25,6 +25,8 @@ var Registry = []Tool{
 		Untrusted: []UntrustedField{
 			{Source: "engine.wait_state", Path: []string{"baseline", "engine", "wait_state"}},
 			{Source: "engine.wait_state", Path: []string{"candidate", "engine", "wait_state"}},
+			{Source: "span.error_message", Path: []string{"span_diffs", "*", "baseline_span", "error_message"}},
+			{Source: "span.error_message", Path: []string{"span_diffs", "*", "candidate_span", "error_message"}},
 			{Source: "event.message", Path: []string{"span_diffs", "*", "semantic_groups", "*", "baseline_event", "message"}},
 			{Source: "event.payload", Path: []string{"span_diffs", "*", "semantic_groups", "*", "baseline_event", "payload"}},
 			{Source: "event.message", Path: []string{"span_diffs", "*", "semantic_groups", "*", "candidate_event", "message"}},
@@ -93,6 +95,7 @@ var Registry = []Tool{
 		},
 		Untrusted: []UntrustedField{
 			{Source: "engine.custom_status", Path: []string{"engine", "custom_status"}},
+			{Source: "engine.error_message", Path: []string{"engine", "failure", "error_message"}},
 			{Source: "engine.result", Path: []string{"engine", "result"}},
 			{Source: "engine.wait_state", Path: []string{"engine", "wait_state"}},
 			{Source: "trace.input", Path: []string{"input"}},
@@ -144,6 +147,9 @@ var Registry = []Tool{
 		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"id\":{\"description\":\"The id of the trace, from the id field of a trace.\",\"format\":\"uuid\",\"type\":\"string\"}},\"required\":[\"id\"],\"type\":\"object\"}"),
 		Entities: []Entity{
 			{Kind: "span", Path: []string{"spans", "*"}},
+		},
+		Untrusted: []UntrustedField{
+			{Source: "span.error_message", Path: []string{"spans", "*", "error_message"}},
 		},
 	},
 	{

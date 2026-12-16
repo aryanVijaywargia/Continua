@@ -217,6 +217,20 @@ func TestParse_Rejects(t *testing.T) {
 		{name: "an unmarked object", old: metadata, new: "metadata: {type: object}", wantErr: "things.*.metadata holds free-form data"},
 		{name: "an unmarked open object", old: metadata, new: "metadata: {type: object, properties: {a: {type: string}}, additionalProperties: true}", wantErr: "things.*.metadata holds free-form data"},
 		{name: "an unmarked value of any type", old: metadata, new: "metadata: {description: Any JSON.}", wantErr: "things.*.metadata holds free-form data"},
+		{name: "an unmarked open composition", old: metadata, new: "metadata: {allOf: [{type: object, properties: {a: {type: string}}}], additionalProperties: true}", wantErr: "things.*.metadata holds free-form data"},
+		{name: "an unmarked object with open names", old: metadata, new: "metadata: {type: object, properties: {a: {type: string}}, patternProperties: {'^x': {type: string}}}", wantErr: "things.*.metadata holds free-form data"},
+		{name: "an unmarked array of any items", old: metadata, new: "metadata: {type: array, items: true}", wantErr: "things.*.metadata holds free-form data"},
+		{name: "an unmarked property of any type", old: metadata, new: "metadata: true", wantErr: "things.*.metadata holds free-form data"},
+		{name: "a mark that names no source", old: metadata, new: "metadata: {type: object, x-continua-untrusted: true}", wantErr: "x-continua-untrusted must name the source"},
+		{name: "a mark with an empty source", old: metadata, new: "metadata: {type: object, x-continua-untrusted: ''}", wantErr: "x-continua-untrusted must name the source"},
+		{name: "an unmarked second answer", old: "components:\n", new: "        '202':\n          content:\n            application/json:\n              schema: {type: object}\ncomponents:\n", wantErr: "the answer field (the root) holds free-form data"},
+		{name: "an array as the answer", old: "schema: {$ref: '#/components/schemas/ThingPage'}", new: "schema: {type: array, items: {$ref: '#/components/schemas/Thing'}}", wantErr: "the answer must be an object"},
+		{name: "an answer that is not JSON", old: "components:\n", new: "        '206':\n          content:\n            text/csv: {schema: {type: string}}\ncomponents:\n", wantErr: "the 206 answer must be application/json only"},
+		{name: "not at the body root", old: "              required: [filter]\n", new: "              required: [filter]\n              not: {required: [other]}\n", wantErr: "the request body must be one object"},
+		{name: "patternProperties at the body root", old: "              required: [filter]\n", new: "              required: [filter]\n              patternProperties: {'^x': {type: string}}\n", wantErr: "the request body must be one object"},
+		{name: "a read-only PUT", old: "    post:\n", new: "    put:\n", wantErr: "a PUT operation cannot be readOnly"},
+		{name: "a read-only PATCH", old: "    post:\n", new: "    patch:\n", wantErr: "a PATCH operation cannot be readOnly"},
+		{name: "a read-only DELETE", old: "    post:\n", new: "    delete:\n", wantErr: "a DELETE operation cannot be readOnly"},
 		{name: "a recursive answer", old: metadata, new: "children: {type: array, items: {$ref: '#/components/schemas/Thing'}}", wantErr: "things.*.children.* is recursive"},
 		{name: "truncated in the answer", old: things, new: "truncated: {type: boolean}\n        " + things, wantErr: "the answer has the property truncated"},
 		{name: "url on an entity", old: metadata, new: "url: {type: string}", wantErr: "a trace entity has the property url"},
@@ -239,7 +253,7 @@ func TestParse_RejectsTwoOperationsOfOneName(t *testing.T) {
 	t.Parallel()
 	spec := string(specWith(filters))
 	op := spec[strings.Index(spec, "    post:"):strings.Index(spec, "components:")]
-	spec = strings.Replace(spec, "components:", strings.Replace(op, "    post:", "    put:", 1)+"components:", 1)
+	spec = strings.Replace(spec, "components:", strings.NewReplacer("    post:", "    put:", "readOnly: true", "readOnly: false").Replace(op)+"components:", 1)
 	_, err := parse([]byte(spec))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `two operations are the tool "find_things"`)

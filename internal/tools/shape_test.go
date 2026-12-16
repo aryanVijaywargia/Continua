@@ -203,6 +203,27 @@ func TestFit(t *testing.T) {
 	}
 }
 
+// The cut of text with many escapes, such as JSON or code, uses the budget: it counts
+// encoded bytes.
+func TestFit_UsesTheBudgetForEscapedText(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{
+		"json":    strings.Repeat(`{"id":1,"k":"v","s":"t"},`, 20000),
+		"code":    strings.Repeat("if x == \"a\" {\n\treturn \"b\"\n}\n", 10000),
+		"control": strings.Repeat("\x01", 50000),
+		"plain":   strings.Repeat("é", 50000),
+	} {
+		root := map[string]any{"metadata": envelope("trace.metadata", text)}
+		_, cut, err := fit(root, 24000)
+		require.NoError(t, err)
+		assert.True(t, cut, name)
+		size, err := encodedLen(root)
+		require.NoError(t, err)
+		assert.LessOrEqual(t, size, 24000-truncationRoom, name)
+		assert.Greater(t, size, 23900, name)
+	}
+}
+
 // A result that no cut makes small enough is an error, never a result over the cap.
 func TestFit_FailsWhenNothingIsLeftToCut(t *testing.T) {
 	t.Parallel()

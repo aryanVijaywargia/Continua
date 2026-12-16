@@ -30,8 +30,9 @@ security:
 # (trace, span or session) gives each such object a url deep link, and
 # x-continua-untrusted names the source of ingested data, such as span.output, that
 # reaches a model marked untrusted. Every free-form answer field (an object without
-# properties or with additional ones, or a value of any type) needs it. The package
-# comment of tools/toolgen has all the rules.
+# properties or with additional ones, or a value of any type) needs it, and so does a
+# string of free text, such as an error message. The package comment of tools/toolgen
+# has all the rules.
 
 paths:
   # Note: /api/health is routed directly in Chi router (public, no auth)
@@ -3551,6 +3552,7 @@ components:
             exact-match this value while still accepting arbitrary strings.
         error_message:
           type: string
+          x-continua-untrusted: engine.error_message
         status:
           type: string
 
@@ -4039,6 +4041,7 @@ components:
           type: integer
         error_message:
           type: string
+          x-continua-untrusted: span.error_message
         model:
           type: string
         provider:
@@ -4545,6 +4548,7 @@ components:
           type: integer
         error_message:
           type: string
+          x-continua-untrusted: span.error_message
         model:
           type: string
 

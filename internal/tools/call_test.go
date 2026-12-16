@@ -33,24 +33,54 @@ func TestCall_RefusesWritesUnlessAllowed(t *testing.T) {
 	assert.Equal(t, 1, served)
 }
 
-// A cursor-paged answer that ignores the limit does not get smaller: the call stops
-// asking and returns the page cut.
-func TestCall_StopsWhenAPageDoesNotShrink(t *testing.T) {
+// A router that ignores the limit returns more than the one item that the call asks
+// for last. The call fails: a cut page would carry a next_cursor that skips items.
+func TestCall_FailsWhenAPageDoesNotShrink(t *testing.T) {
 	t.Parallel()
-	served := 0
-	body, err := encode(map[string]any{"events": strings.Split(strings.Repeat("event,", 400), ",")})
+	var limits []string
+	body, err := encode(map[string]any{
+		"events": strings.Split(strings.Repeat("event,", 400), ","), "has_more": true, "next_cursor": "after-400",
+	})
 	require.NoError(t, err)
-	router := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		served++
+	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limits = append(limits, r.URL.Query().Get("limit"))
 		_, _ = w.Write(body)
 	})
 	tool := &Tool{
 		Name: "list_events", ReadOnly: true, Method: http.MethodGet, Path: "/api/events",
 		QueryParams: []string{"after", "limit"}, Paging: pagingCursor, MaxResultBytes: 1000,
 	}
-	result, err := NewDispatcher(router).call(context.Background(), tool, projectID, nil)
+	_, err = NewDispatcher(router).call(context.Background(), tool, projectID, nil)
+	require.ErrorContains(t, err, "more items than the limit")
+	assert.Equal(t, "1", limits[len(limits)-1])
+	assert.LessOrEqual(t, len(limits), 10)
+}
+
+// A null argument counts as absent, and the API reads a negative offset as 0.
+func TestCall_NullAndNegativeArguments(t *testing.T) {
+	t.Parallel()
+	body, err := encode(map[string]any{"traces": strings.Split(strings.Repeat("trace,", 400), ",")})
 	require.NoError(t, err)
-	assert.LessOrEqual(t, len(result), tool.MaxResultBytes)
-	assert.Contains(t, string(result), `"truncated":true`)
-	assert.LessOrEqual(t, served, maxShrinks+1)
+	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.False(t, r.URL.Query().Has("q"), "a null argument reached the API")
+		_, _ = w.Write(body)
+	})
+	tool := &Tool{
+		Name: "list_things", ReadOnly: true, Method: http.MethodGet, Path: "/api/things/{id}", PathParams: []string{"id"},
+		QueryParams: []string{"limit", "offset", "q"}, Paging: pagingOffset, MaxResultBytes: 1000,
+	}
+	for _, args := range []string{
+		`{"id": "a"}`, `{"id": "a", "offset": null, "limit": null, "q": null}`, `{"id": "a", "offset": -5}`,
+	} {
+		raw, err := NewDispatcher(router).call(context.Background(), tool, projectID, json.RawMessage(args))
+		require.NoError(t, err, args)
+		var result struct {
+			Traces     []string
+			NextOffset int `json:"next_offset"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &result))
+		assert.Len(t, result.Traces, result.NextOffset, args)
+	}
+	_, err = NewDispatcher(router).call(context.Background(), tool, projectID, json.RawMessage(`{"id": null}`))
+	require.ErrorIs(t, err, ErrInvalidArguments)
 }

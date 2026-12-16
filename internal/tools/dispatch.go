@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -48,9 +47,6 @@ const (
 	offsetArg    = "offset"
 )
 
-// maxShrinks bounds how many times a call asks a cursor-paged tool for a smaller page.
-const maxShrinks = 3
-
 // Dispatcher calls tools on the API router, in-process.
 type Dispatcher struct {
 	router      http.Handler
@@ -84,9 +80,8 @@ func NewDispatcher(router http.Handler, opts ...Option) *Dispatcher {
 // A result over the tool's MaxResultBytes is cut and gets "truncated": true; a result
 // that cannot be cut to fit is an error. When the cut page of an offset-paged tool
 // lost items, next_offset is the offset of the first one, counted in items. A cursor
-// cannot resume inside a page, so a cursor-paged tool is called again with the limit
-// that fits, and the API's own next_cursor resumes after the last item. If the page
-// does not get smaller, the call returns it cut, and next_cursor skips the cut items.
+// cannot resume inside a page, so a cursor-paged tool is called again with a smaller
+// limit until its page fits, and the API's own next_cursor resumes after that page.
 func (d *Dispatcher) Call(ctx context.Context, projectID uuid.UUID, name string, args json.RawMessage) (json.RawMessage, error) {
 	tool, ok := Lookup(name)
 	if !ok {
@@ -104,7 +99,8 @@ func (d *Dispatcher) call(ctx context.Context, tool *Tool, projectID uuid.UUID, 
 	if err != nil {
 		return nil, err
 	}
-	shrinks, lastPage := 0, math.MaxInt
+	// asked is the last limit that the call itself set, 0 at first.
+	asked := 0
 	for {
 		body, err := d.serve(ctx, tool, projectID, input)
 		if err != nil {
@@ -115,7 +111,7 @@ func (d *Dispatcher) call(ctx context.Context, tool *Tool, projectID uuid.UUID, 
 			return nil, fmt.Errorf("tool %s: %w", name, err)
 		}
 		limit := tool.MaxResultBytes
-		if shrinks > 0 {
+		if asked > 0 {
 			// This page may fit the cap, but its result adds "truncated".
 			limit -= truncationRoom
 		}
@@ -123,12 +119,20 @@ func (d *Dispatcher) call(ctx context.Context, tool *Tool, projectID uuid.UUID, 
 		if err != nil {
 			return nil, fmt.Errorf("tool %s: %w", name, err)
 		}
-		if page >= 0 && tool.Paging == pagingCursor && page < lastPage && shrinks < maxShrinks {
+		if page >= 0 && tool.Paging == pagingCursor {
+			if asked == 1 {
+				return nil, fmt.Errorf("tool %s: the API returned more items than the limit, and next_cursor would skip those that do not fit", name)
+			}
+			// The items of a smaller page can be others, and larger: the API may pick a
+			// page in one order and return it in another. Halving ends at one item.
+			if asked > 0 {
+				page = max(1, min(page, asked/2))
+			}
+			asked = page
 			input[limitArg] = json.RawMessage(strconv.Itoa(page))
-			shrinks, lastPage = shrinks+1, page
 			continue
 		}
-		if cut || shrinks > 0 {
+		if cut || asked > 0 {
 			root["truncated"] = true
 		}
 		if page >= 0 && tool.Paging == pagingOffset {
@@ -138,7 +142,8 @@ func (d *Dispatcher) call(ctx context.Context, tool *Tool, projectID uuid.UUID, 
 					return nil, fmt.Errorf("tool %s: argument %s: %w", name, offsetArg, err)
 				}
 			}
-			root["next_offset"] = offset + page
+			// The API reads a negative offset as 0.
+			root["next_offset"] = max(offset, 0) + page
 		}
 		return encode(root)
 	}
@@ -146,7 +151,7 @@ func (d *Dispatcher) call(ctx context.Context, tool *Tool, projectID uuid.UUID, 
 
 // arguments decodes args, a JSON object, and checks its names against the tool's
 // input: each must be an argument of the tool, and each path parameter must be there.
-// The API checks the values.
+// A null argument counts as absent. The API checks the values.
 func (t *Tool) arguments(args json.RawMessage) (map[string]json.RawMessage, error) {
 	var input map[string]json.RawMessage
 	if len(bytes.TrimSpace(args)) > 0 {
@@ -162,6 +167,7 @@ func (t *Tool) arguments(args json.RawMessage) (map[string]json.RawMessage, erro
 			return nil, fmt.Errorf("%w: %s takes no argument %q", ErrInvalidArguments, t.Name, name)
 		}
 	}
+	maps.DeleteFunc(input, func(_ string, value json.RawMessage) bool { return string(value) == "null" })
 	for _, name := range t.PathParams {
 		if _, ok := input[name]; !ok {
 			return nil, fmt.Errorf("%w: %s needs the argument %q", ErrInvalidArguments, t.Name, name)
@@ -223,7 +229,7 @@ func (d *Dispatcher) serve(ctx context.Context, t *Tool, projectID uuid.UUID, in
 }
 
 // queryArg returns the query values of an argument: one for a scalar, one per item for
-// an array, none for null.
+// an array.
 func queryArg(raw json.RawMessage) ([]string, error) {
 	var list []json.RawMessage
 	if err := json.Unmarshal(raw, &list); err != nil {

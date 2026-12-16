@@ -269,7 +269,56 @@ func TestCall_StaysInTheCallersProject(t *testing.T) {
 	require.ErrorIs(t, err, tools.ErrInvalidArguments)
 }
 
-// Metadata, event messages and event payloads are ingested data too: each tool that
+// The timeline API picks a page in cursor order and returns it in time order, so a
+// smaller page is not the start of a larger one. Pages of events of very different
+// sizes still give each event exactly once.
+func TestCall_CursorPagesGiveEachEventOnce(t *testing.T) {
+	w := newWorld(t)
+	for _, spans := range []int{40, 130} {
+		id := fmt.Sprintf("mixed-%d", spans)
+		batch := &ingest.IngestRequest{BatchKey: id, Traces: []ingest.TraceInput{{
+			TraceID: id, Status: testutil.StrPtr("completed"), StartTime: testutil.Ptr(t0),
+		}}}
+		sizes := []int{2000, 20, 900, 2000, 30000, 2000, 1}
+		for i := range spans {
+			at := t0.Add(time.Duration(i/3) * time.Second)
+			spanID := fmt.Sprintf("s%d", i)
+			batch.Spans = append(batch.Spans, ingest.SpanInput{
+				TraceID: id, SpanID: spanID, Name: "step", Status: testutil.StrPtr("completed"), StartTime: at, EndTime: testutil.Ptr(at),
+			})
+			batch.Events = append(batch.Events, ingest.EventInput{
+				TraceID: id, SpanID: spanID, EventType: testutil.StrPtr("log"), EventTs: testutil.Ptr(at),
+				Message: testutil.StrPtr(strings.Repeat("a", sizes[i%len(sizes)])),
+			})
+		}
+		w.seed(t, w.project.ID, batch)
+		tool, _ := tools.Lookup("get_trace_events")
+		args := map[string]any{"id": testutil.TraceByExternalID(t, w.store, w.project.ID, id).ID, "limit": 500}
+		seen := map[string]int{}
+		for {
+			raw, err := w.dispatcher.Call(context.Background(), w.project.ID, "get_trace_events", mustJSON(t, args))
+			require.NoError(t, err)
+			require.LessOrEqual(t, len(raw), tool.MaxResultBytes)
+			var page struct {
+				Events     []struct{ ID string }
+				HasMore    bool    `json:"has_more"`
+				NextCursor *string `json:"next_cursor"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &page))
+			for _, event := range page.Events {
+				seen[event.ID]++
+				require.Equal(t, 1, seen[event.ID], "event %s came twice", event.ID)
+			}
+			if !page.HasMore {
+				break
+			}
+			args["after"] = *page.NextCursor
+		}
+		assert.Equal(t, 3*spans, len(seen), "a start, an end and a log event for each span")
+	}
+}
+
+// Metadata, error messages, event messages and event payloads are ingested data too: each tool that
 // returns them marks them untrusted.
 func TestCall_MarksIngestedDataUntrusted(t *testing.T) {
 	w := newWorld(t)
@@ -285,7 +334,8 @@ func TestCall_MarksIngestedDataUntrusted(t *testing.T) {
 	batch := &ingest.IngestRequest{BatchKey: "attack", Traces: []ingest.TraceInput{trace("attack-1"), trace("attack-2")}}
 	for _, id := range []string{"attack-1", "attack-2"} {
 		batch.Spans = append(batch.Spans, ingest.SpanInput{
-			TraceID: id, SpanID: id + "-span", Name: "step", Status: testutil.StrPtr("completed"), StartTime: t0, EndTime: testutil.Ptr(t0),
+			TraceID: id, SpanID: id + "-span", Name: "step", Status: testutil.StrPtr("failed"), StartTime: t0, EndTime: testutil.Ptr(t0),
+			StatusMessage: testutil.StrPtr(attack),
 		})
 		batch.Events = append(batch.Events, ingest.EventInput{
 			TraceID: id, SpanID: id + "-span", EventType: testutil.StrPtr("decision"), EventTs: testutil.Ptr(t0),
@@ -302,13 +352,14 @@ func TestCall_MarksIngestedDataUntrusted(t *testing.T) {
 	}{
 		"list_traces":           {map[string]any{}, []string{"trace.metadata"}},
 		"get_trace":             {map[string]any{"id": first.ID}, []string{"trace.metadata"}},
+		"list_spans":            {map[string]any{"id": first.ID}, []string{"span.error_message"}},
 		"get_trace_events":      {map[string]any{"id": first.ID}, []string{"event.message", "event.payload"}},
 		"list_sessions":         {map[string]any{}, []string{"session.metadata"}},
 		"get_session":           {map[string]any{"id": *first.SessionID}, []string{"session.metadata"}},
 		"get_session_narrative": {map[string]any{"id": *first.SessionID}, []string{"event.message", "event.payload"}},
 		"compare_sessions": {
 			map[string]any{"id": *first.SessionID, "baseline_trace_id": first.ID, "candidate_trace_id": second.ID},
-			[]string{"event.message", "event.payload"},
+			[]string{"event.message", "event.payload", "span.error_message"},
 		},
 	} {
 		marked := map[string]bool{}

@@ -3,10 +3,12 @@ package tools
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
 	"slices"
+	"sort"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -283,16 +285,25 @@ func collect(v any, set func(any), top bool, parts *[]part) error {
 	return nil
 }
 
-// cut shortens the part by at least excess bytes where it can, and returns the items
-// an array kept.
+// cut shortens the part by at least excess encoded bytes where it can, and by no more
+// than it must. It returns the items an array kept.
 func (p part) cut(excess int) (int, error) {
 	if s, ok := p.value.(string); ok {
-		keep := max(len(s)-excess-len(cutMark), minCutString)
-		for keep > 0 && !utf8.RuneStart(s[keep]) {
-			keep--
+		prefix := func(n int) string {
+			for n > 0 && !utf8.RuneStart(s[n]) {
+				n--
+			}
+			return s[:n] + cutMark
 		}
-		p.set(s[:keep] + cutMark)
-		return 0, nil
+		// Escapes make the encoded text longer than s, so the search measures it.
+		var err error
+		tooLong := sort.Search(len(s)-minCutString, func(i int) bool {
+			size, encodeErr := encodedLen(prefix(minCutString + i))
+			err = errors.Join(err, encodeErr)
+			return size > p.size-excess
+		})
+		p.set(prefix(minCutString + max(tooLong-1, 0)))
+		return 0, err
 	}
 	items := p.value.([]any)
 	n := len(items)
