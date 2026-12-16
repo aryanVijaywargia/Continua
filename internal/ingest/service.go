@@ -2,10 +2,14 @@ package ingest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +27,10 @@ const (
 // ErrWriteConflict reports that a batch lost a lock conflict with concurrent
 // writers on every attempt. Nothing was written, and the client can resend the batch.
 var ErrWriteConflict = errors.New("ingest kept conflicting with concurrent writes")
+
+// ErrBatchKeyConflict reports that the batch key holds a stored batch whose records
+// differ from this one. Nothing was written: new records need a new batch key (#379).
+var ErrBatchKeyConflict = errors.New("batch_key holds a stored batch with other records")
 
 // Service ingests batches. A batch is committed before Ingest returns.
 type Service struct {
@@ -51,32 +59,80 @@ func NewService(s store.Store, processor *Processor) *Service {
 // whose transaction loses a deadlock or serialization conflict runs again from the
 // start, batch claim included; when every attempt loses, the error wraps
 // ErrWriteConflict.
+//
+// A batch whose key is already stored is a duplicate, and writes nothing, when its
+// payload hash matches the stored batch's. When the hashes differ, Ingest fails with
+// ErrBatchKeyConflict. A batch stored before ingest kept hashes has none, so any
+// batch with its key is a duplicate.
 func (s *Service) Ingest(ctx context.Context, projectID uuid.UUID, req *IngestRequest) (*IngestResponse, error) {
 	if err := s.processor.Validate(req); err != nil {
 		return nil, err
 	}
+	hash, err := payloadHash(req)
+	if err != nil {
+		return nil, err
+	}
 
 	var resp *IngestResponse
-	err := retryOnConflict(ctx, projectID, req.BatchKey, func() error {
+	err = retryOnConflict(ctx, projectID, req.BatchKey, func() error {
 		var err error
-		resp, err = s.ingestOnce(ctx, projectID, req)
+		resp, err = s.ingestOnce(ctx, projectID, req, hash)
 		return err
 	})
 	return resp, err
 }
 
+// payloadHash returns the SHA-256, hex-encoded, of the batch's JSON encoding. The
+// encoding sorts object keys and drops whitespace, so a resend that orders or spaces
+// the same records differently has the same hash. It encodes a copy with every time in
+// UTC, so a resend that writes the same instants with another zone offset has it too.
+func payloadHash(req *IngestRequest) (string, error) {
+	batch := *req
+	batch.Traces = slices.Clone(req.Traces)
+	for i := range batch.Traces {
+		trace := &batch.Traces[i]
+		trace.StartTime, trace.EndTime = utcPtr(trace.StartTime), utcPtr(trace.EndTime)
+	}
+	batch.Spans = slices.Clone(req.Spans)
+	for i := range batch.Spans {
+		span := &batch.Spans[i]
+		span.StartTime, span.EndTime = span.StartTime.UTC(), utcPtr(span.EndTime)
+	}
+	batch.Events = slices.Clone(req.Events)
+	for i := range batch.Events {
+		batch.Events[i].EventTs = utcPtr(batch.Events[i].EventTs)
+	}
+	encoded, err := json.Marshal(&batch)
+	if err != nil {
+		return "", fmt.Errorf("encode batch for its payload hash: %w", err)
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func utcPtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	utc := t.UTC()
+	return &utc
+}
+
 // ingestOnce claims and processes a batch in one transaction. A failed attempt rolls
 // back its claim along with every other write, so the next attempt claims afresh and
 // reports a duplicate only if another request committed the same batch key meanwhile.
-func (s *Service) ingestOnce(ctx context.Context, projectID uuid.UUID, req *IngestRequest) (*IngestResponse, error) {
+func (s *Service) ingestOnce(ctx context.Context, projectID uuid.UUID, req *IngestRequest, hash string) (*IngestResponse, error) {
 	var resp *IngestResponse
 	err := s.store.WithTx(ctx, func(tx store.Tx) error {
-		claim, err := tx.ClaimBatch(ctx, projectID, req.BatchKey)
+		claim, err := tx.ClaimBatch(ctx, projectID, req.BatchKey, hash)
 		if err != nil {
 			return fmt.Errorf("failed to claim batch: %w", err)
 		}
 
 		if !claim.Inserted {
+			if claim.PayloadHash != nil && *claim.PayloadHash != hash {
+				return fmt.Errorf("%w: batch_key %q is batch %s", ErrBatchKeyConflict, req.BatchKey, claim.ID)
+			}
 			resp = &IngestResponse{
 				Status:   string(IngestStatusDuplicate),
 				BatchKey: req.BatchKey,

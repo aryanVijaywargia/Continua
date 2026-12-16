@@ -46,6 +46,11 @@ describe('deriveLogSource', () => {
     ).toBe('engine.decision');
     expect(deriveLogSource(createTimelineEvent({ event_type: 'log' }))).toBe('trace');
   });
+
+  it('keeps a step event on its step when the step name is blank (#674)', () => {
+    expect(deriveLogSource(createTimelineEvent({ span_name: '' }))).toBe('');
+    expect(deriveLogSource(createTimelineEvent({ span_name: '   ' }))).toBe('   ');
+  });
 });
 
 describe('formatLogTimestamp', () => {
@@ -102,6 +107,18 @@ describe('formatLogLinesAsText', () => {
 
     expect(formatLogLinesAsText([line])).toBe(
       `${line.hms} WARN  Checkout — slow tool`
+    );
+  });
+
+  it('names a step without a usable name "Unnamed step" (#674)', () => {
+    const lines = buildLogLines(
+      ['', '   '].map((span_name) =>
+        createTimelineEvent({ source: 'explicit', span_name, message: 'retrying' })
+      )
+    );
+
+    expect(formatLogLinesAsText(lines)).toBe(
+      lines.map((line) => `${line.hms} INFO  Unnamed step — retrying`).join('\n')
     );
   });
 });

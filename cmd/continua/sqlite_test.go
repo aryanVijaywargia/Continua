@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,8 +23,13 @@ import (
 )
 
 // TestMain points CONTINUA_HOME at a temp dir, so that no test writes to the real
-// ~/.continua. The SQLite tests set their own home.
+// ~/.continua. The SQLite tests set their own home. In a process that startProcess
+// started, it runs that program in place of the tests.
 func TestMain(m *testing.M) {
+	if program, ok := testPrograms[os.Getenv(testProgramEnv)]; ok {
+		program()
+		return
+	}
 	home, err := os.MkdirTemp("", "continua-cmd-test-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -59,7 +65,7 @@ func TestServeOnSQLiteStoresTracesInContinuaHome(t *testing.T) {
 	ctx := context.Background()
 
 	var handler http.Handler
-	app := newServerApp(fx.Populate(&handler))
+	app := newServerApp(serveOptions{out: io.Discard}, fx.Populate(&handler))
 	require.NoError(t, app.Err())
 	require.NoError(t, app.Start(ctx))
 	stopped := false
@@ -106,6 +112,23 @@ func TestServeOnSQLiteStoresTracesInContinuaHome(t *testing.T) {
 	assert.Equal(t, 1, stored)
 }
 
+// GET /api/health reports the version that the release build sets with
+// -X main.version, which `continua version` prints too (#575).
+func TestHealthReportsBuildVersion(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	built := version
+	version = "1.2.3-test"
+	t.Cleanup(func() { version = built })
+
+	var handler http.Handler
+	app := newServerApp(serveOptions{out: io.Discard}, fx.Populate(&handler))
+	require.NoError(t, app.Err())
+
+	var health api.HealthResponse
+	getJSON(t, handler, "/api/health", &health)
+	assert.Equal(t, api.HealthResponse{Status: "ok", Version: "1.2.3-test"}, health)
+}
+
 // continua demo writes the sample traces to the SQLite file in CONTINUA_HOME, where
 // the server reads them, and a second run adds nothing.
 func TestDemoOnSQLite(t *testing.T) {
@@ -118,7 +141,7 @@ func TestDemoOnSQLite(t *testing.T) {
 	assert.Contains(t, runDemoCommand(t), `The sample traces are already in project "demo".`)
 
 	var handler http.Handler
-	app := newServerApp(fx.Populate(&handler))
+	app := newServerApp(serveOptions{out: io.Discard}, fx.Populate(&handler))
 	require.NoError(t, app.Err())
 	require.NoError(t, app.Start(context.Background()))
 	t.Cleanup(func() { require.NoError(t, app.Stop(context.Background())) })
@@ -195,11 +218,11 @@ func TestRepairTotals(t *testing.T) {
 
 // The start names the store, so a user who forgot DATABASE_URL sees that the server runs
 // on SQLite. The Postgres line never shows the password.
-func TestDataLineNamesTheStore(t *testing.T) {
-	assert.Equal(t, "Data: /home/me/.continua/continua.db",
-		dataLine(config.DatabaseConfig{Path: "/home/me/.continua/continua.db"}))
-	line := dataLine(config.DatabaseConfig{URL: "postgres://continua:secret@db.example:5433/traces?sslmode=disable"})
-	assert.Equal(t, "Data: Postgres database traces on db.example:5433 (DATABASE_URL)", line)
+func TestDataLocationNamesTheStore(t *testing.T) {
+	assert.Equal(t, "/home/me/.continua/continua.db",
+		dataLocation(config.DatabaseConfig{Path: "/home/me/.continua/continua.db"}))
+	line := dataLocation(config.DatabaseConfig{URL: "postgres://continua:secret@db.example:5433/traces?sslmode=disable"})
+	assert.Equal(t, "Postgres database traces on db.example:5433 (DATABASE_URL)", line)
 	assert.NotContains(t, line, "secret")
 }
 

@@ -28,19 +28,20 @@ func openFile(t *testing.T, path string) *sql.DB {
 	return db
 }
 
-func versionOf(t *testing.T, db *sql.DB, component string) int {
-	t.Helper()
-	var version int
-	require.NoError(t, db.QueryRow("SELECT version FROM schema_versions WHERE component = ?", component).Scan(&version))
-	return version
-}
-
-// platformVersion is the schema version that the platform migrations reach.
+// platformVersion is the number of platform migrations: the version that Migrate
+// records once it applied schema.Platform.
 func platformVersion(t *testing.T) int {
 	t.Helper()
 	names, err := fs.Glob(schema.Platform, "*.sql")
 	require.NoError(t, err)
 	return len(names)
+}
+
+func versionOf(t *testing.T, db *sql.DB, component string) int {
+	t.Helper()
+	var version int
+	require.NoError(t, db.QueryRow("SELECT version FROM schema_versions WHERE component = ?", component).Scan(&version))
+	return version
 }
 
 func TestMigrateAppliesTheBaselineOnce(t *testing.T) {

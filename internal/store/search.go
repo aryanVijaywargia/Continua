@@ -43,6 +43,16 @@ type TraceSearchResult struct {
 	Total  int64
 }
 
+// CanBePartOfID reports whether a search query can be a part of the text of one trace's
+// UUID: 8 to 36 hex digits and dashes. 8 is the length of the short ID that the trace
+// list shows. A shorter hex query, such as "add" or "404", is in many ids by chance:
+// every id has the same version digit, and UUIDv7 ids share a time prefix. The trace
+// search matches the internal trace id only for such a query, and other queries keep
+// their query plan (#654).
+func CanBePartOfID(query string) bool {
+	return len(query) >= 8 && len(query) <= 36 && strings.Trim(query, "0123456789abcdefABCDEF-") == ""
+}
+
 type TraceFilterValidationError struct {
 	Field string
 	Value string

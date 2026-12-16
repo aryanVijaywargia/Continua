@@ -43,8 +43,8 @@ const (
 	FieldTokensIn    FilterField = "tokens_in"
 	FieldTokensOut   FilterField = "tokens_out"
 	FieldErrorCount  FilterField = "error_count"
-	// FieldKind is the span's type (column spans.type) as the API reports it: llm, tool,
-	// chain or agent, and custom for every other type.
+	// FieldKind is the span's type (column spans.type) as the API reports it: SpanKind in
+	// lower case.
 	FieldKind                    FilterField = "kind"
 	FieldModel                   FilterField = "model"
 	FieldProvider                FilterField = "provider"
@@ -129,9 +129,11 @@ var filterSpecs = map[FilterField]filterSpec{
 	FieldTokensIn:    {typ: intFilter},
 	FieldTokensOut:   {typ: intFilter},
 	FieldErrorCount:  {typ: intFilter},
-	FieldKind:        {typ: enumFilter, span: true, values: []string{"llm", "tool", "chain", "agent", "custom"}},
-	FieldModel:       {typ: textFilter, span: true},
-	FieldProvider:    {typ: textFilter, span: true},
+	FieldKind: {typ: enumFilter, span: true, values: []string{
+		"llm", "tool", "chain", "agent", "retrieval", "embedding", "generation", "evaluator", "guardrail", "custom",
+	}},
+	FieldModel:    {typ: textFilter, span: true},
+	FieldProvider: {typ: textFilter, span: true},
 
 	FieldEngineRunID:             {typ: idFilter, engine: true},
 	FieldEngineParentRunID:       {typ: idFilter, engine: true},

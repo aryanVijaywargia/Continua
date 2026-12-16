@@ -57,6 +57,20 @@ ignores the old `X-Continua-Async-Version` header and `sync` query parameter, so
 that still sends them keeps working. The `/v1/engine/*` endpoints and `POST /v1/traces`
 need no header and no server setting.
 
+## Errors
+
+An error under `/api/` or `/v1/` has the JSON `Error` body, `{"code": "...", "message": "..."}`:
+
+- A malformed query or path parameter, such as a bad UUID or time, returns `400` with
+  code `invalid_request`.
+- A list parameter with a value its enum does not list, such as `status=bogus` or
+  `sort_dir=sideways` on `GET /api/traces`, returns `400` with code `invalid_request`.
+- A path that no route takes returns `404` with code `not_found`.
+- A route called with a method it does not take returns `405` with code
+  `method_not_allowed` and an `Allow` header.
+
+The OTLP trace endpoint is the exception, as the next section shows.
+
 ## OTLP/HTTP trace ingest
 
 `POST /v1/traces` follows the OTLP specification rather than Continua's JSON
@@ -175,8 +189,10 @@ Continua follows standard REST semantics:
 ## Idempotency
 
 `POST /v1/ingest` accepts a `batch_key` (string). The server treats it as an
-idempotency token: re-sending the same `batch_key` will not double-write. Use this to
-make retries safe.
+idempotency token: re-sending the same batch with the same `batch_key` will not
+double-write, and answers `duplicate`. Use this to make retries safe. The same
+`batch_key` with other records gets `409 batch_key_conflict`, and nothing from that
+request is stored.
 
 Engine control endpoints accept an `Idempotency-Key` header for similar reasons.
 Re-sending the same request key has no additional effect.

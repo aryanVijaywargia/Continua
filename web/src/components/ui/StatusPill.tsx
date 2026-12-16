@@ -16,6 +16,8 @@ const STATUS_PILLS: Record<string, { label: string; tone: PillTone }> = {
   QUARANTINED: { label: 'Quarantined', tone: 'waiting' },
   CANCELLED: { label: 'Cancelled', tone: 'stopped' },
   TERMINATED: { label: 'Terminated', tone: 'stopped' },
+  // A step with a live status and no end in a trace that is no longer running.
+  NOT_CLOSED: { label: 'Not closed', tone: 'stopped' },
 };
 
 const TONE_TEXT: Record<PillTone, string> = {

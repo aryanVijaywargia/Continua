@@ -402,27 +402,6 @@ func TestIngest_StoresOrphanWaitEvent(t *testing.T) {
 	assert.Equal(t, "missing-span", events[0].SpanID)
 }
 
-func TestIngest_AcceptsUnknownExplicitEventTypes(t *testing.T) {
-	h := newSemanticHarness(t)
-	workflowStepType := "workflow_step"
-
-	resp := h.ingestWithTraceAndSpan(
-		t,
-		EventInput{
-			TraceID:   h.traceID,
-			SpanID:    h.spanID,
-			EventType: &workflowStepType,
-			Payload:   map[string]any{"step": "plan"},
-		},
-	)
-
-	assert.Equal(t, int32(1), resp.EventCount)
-
-	events := h.listEvents(t)
-	require.Len(t, events, 1)
-	assert.Equal(t, workflowStepType, events[0].EventType)
-}
-
 func TestIngest_RejectsSyntheticTimelineOnlyEventTypes(t *testing.T) {
 	svc := NewService(nil, NewProcessor(nil))
 

@@ -93,7 +93,7 @@ func spanSearchHitToAPI(m *store.SpanMatch) SpanSearchHit {
 		TraceId:      m.TraceID,
 		SpanId:       m.SpanID,
 		Name:         m.Name,
-		Kind:         SpanSearchHitKind(mapSpanKind(m.Type)),
+		Kind:         SpanSearchHitKind(store.SpanKind(m.Type)),
 		Status:       SpanSearchHitStatus(mapSpanStatus(m.Status)),
 		ErrorMessage: m.StatusMessage,
 		Model:        m.Model,
@@ -138,6 +138,13 @@ func traceDetailToAPIWithEngine(t *store.TraceRead, engine *EngineRunSummary) Tr
 		TotalCostUsd:      summary.TotalCostUsd,
 		ErrorCount:        summary.ErrorCount,
 		Metadata:          summary.Metadata,
+
+		InputTruncated:          t.InputTruncated,
+		InputOriginalSizeBytes:  t.InputOriginalSizeBytes,
+		InputTruncationReason:   t.InputTruncationReason,
+		OutputTruncated:         t.OutputTruncated,
+		OutputOriginalSizeBytes: t.OutputOriginalSizeBytes,
+		OutputTruncationReason:  t.OutputTruncationReason,
 	}
 
 	if trace.Engine == nil {
@@ -177,7 +184,7 @@ func spanToAPI(sp *store.SpanSummary) Span {
 		TraceId:   sp.TraceID,
 		SpanId:    sp.SpanID, // External span ID for tree building
 		Name:      sp.Name,
-		Kind:      SpanKind(mapSpanKind(sp.Type)),
+		Kind:      SpanKind(store.SpanKind(sp.Type)),
 		Status:    SpanStatus(mapSpanStatus(sp.Status)),
 		StartedAt: sp.StartTime,
 		EndedAt:   sp.EndTime,
@@ -689,21 +696,6 @@ func sessionNarrativeEventsToAPI(events []store.SessionNarrativeSemanticEvent) [
 
 func mapTimelineTraceStatus(status string) TimelineResponseTraceStatus {
 	return TimelineResponseTraceStatus(mapTraceStatus(status))
-}
-
-func mapSpanKind(spanType string) string {
-	switch spanType {
-	case "llm":
-		return "LLM"
-	case "tool":
-		return "TOOL"
-	case "chain":
-		return "CHAIN"
-	case "agent":
-		return "AGENT"
-	default:
-		return "CUSTOM"
-	}
 }
 
 func mapSpanStatus(status string) string {

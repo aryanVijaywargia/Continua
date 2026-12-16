@@ -28,7 +28,7 @@ func TestValidateFiltersRejects(t *testing.T) {
 		{store.Filter{Field: store.FieldKind, Op: store.OpExists}, `filters[0]: field kind takes the ops eq, ne, in, not "exists"`},
 		{store.Filter{Field: store.FieldDurationMs, Op: "between", Value: 1.0}, `filters[0]: field duration_ms takes the ops eq, ne, gte, lte, not "between"`},
 		{store.Filter{Field: store.FieldStatus, Op: store.OpEq, Value: "bogus"}, "filters[0]: field status takes one of running, completed, failed"},
-		{store.Filter{Field: store.FieldKind, Op: store.OpEq, Value: "LLM "}, "filters[0]: field kind takes one of llm, tool, chain, agent, custom"},
+		{store.Filter{Field: store.FieldKind, Op: store.OpEq, Value: "LLM "}, "filters[0]: field kind takes one of llm, tool, chain, agent, retrieval, embedding, generation, evaluator, guardrail, custom"},
 		{store.Filter{Field: store.FieldName, Op: store.OpEq, Value: 1.0}, "filters[0]: field name takes a string"},
 		{store.Filter{Field: store.FieldDurationMs, Op: store.OpGte, Value: "5"}, "filters[0]: field duration_ms takes a whole number"},
 		{store.Filter{Field: store.FieldDurationMs, Op: store.OpGte, Value: 1.5}, "filters[0]: field duration_ms takes a whole number"},
@@ -124,7 +124,7 @@ func seedFilterTraces(t *testing.T) (store.Store, filterSeed) {
 				},
 				{SpanID: "s2", Name: "lookup", Type: "tool", Status: "completed"},
 			},
-			"b": {{SpanID: "s3", Name: "fetch", Type: "retrieval", Status: "failed"}},
+			"b": {{SpanID: "s3", Name: "fetch", Type: "default", Status: "failed"}},
 		}
 		for _, params := range traces {
 			params.ProjectID = projectID
@@ -323,4 +323,25 @@ func TestStores_SearchSpans(t *testing.T) {
 	page, err := s.SearchSpans(ctx, store.SpanSearch{Scope: scope, Query: "card", Limit: 1, Offset: 1})
 	require.NoError(t, err)
 	assert.Len(t, page, 1)
+}
+
+// The kind filter finds each span type under the kind that the API reports for it.
+func TestStores_KindFilterMatchesSpanKind(t *testing.T) {
+	s := testutil.NewStore(t)
+	projectID := testutil.CreateProject(t, s).ID
+	for _, spanType := range []string{
+		"llm", "tool", "chain", "agent", "retrieval", "embedding", "generation", "evaluator", "guardrail", "default", "workflow",
+	} {
+		trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{ProjectID: projectID, TraceID: spanType})
+		testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
+			ProjectID: projectID, TraceID: trace.ID, SpanID: "s-" + spanType, Name: "step", Type: spanType,
+			Status: "completed", Level: "default", StartTime: t0,
+		})
+		matches, err := s.SearchSpans(context.Background(), store.SpanSearch{
+			Scope: store.BoundScope(projectID), Query: "s-" + spanType, Limit: 10,
+			Filters: []store.Filter{{Field: store.FieldKind, Op: store.OpEq, Value: store.SpanKind(spanType)}},
+		})
+		require.NoError(t, err)
+		assert.Len(t, matches, 1, spanType)
+	}
 }

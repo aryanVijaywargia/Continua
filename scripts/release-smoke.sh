@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Smoke-tests one release archive from a GoReleaser dist directory: checks it against the
 # checksum file, unpacks it, starts the binary with an empty CONTINUA_HOME and no
-# database, and checks GET /api/health and the embedded UI at /.
+# database, and checks GET /api/health, which must report the binary's version, and the
+# embedded UI at /.
 #
 # Usage: scripts/release-smoke.sh <dist dir> <os>_<arch>
 # Example: make release-snapshot && scripts/release-smoke.sh dist darwin_arm64
@@ -28,6 +29,8 @@ fi
 work=$(mktemp -d)
 tar -xzf "$archive" -C "$work"
 "$work/continua" version
+# `continua version` prints "continua <version> (commit: ..., built: ...)".
+version=$("$work/continua" version | cut -d' ' -f2)
 
 # The default store: SQLite in CONTINUA_HOME, on the default loopback bind.
 unset DATABASE_URL CONTINUA_AUTH_TOKEN HOST
@@ -51,6 +54,8 @@ for _ in $(seq 1 30); do
 done
 [ "$status" = 200 ] || fail "GET /api/health answered $status"
 grep -q '"status":"ok"' "$work/health.json" || fail "unexpected health body: $(cat "$work/health.json")"
+grep -qF "\"version\":\"$version\"" "$work/health.json" ||
+  fail "GET /api/health does not report version $version: $(cat "$work/health.json")"
 
 curl -fsS -o "$work/index.html" "$url/" || fail "GET / failed"
 grep -q '<title>Continua</title>' "$work/index.html" || fail "GET / did not return the UI"

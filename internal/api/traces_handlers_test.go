@@ -1253,7 +1253,7 @@ func TestSearchTracesAndSpans(t *testing.T) {
 		})
 		testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
 			ProjectID: projectID, TraceID: traces[i].ID, SpanID: fmt.Sprintf("span/%d&x", i), Name: "charge",
-			Type: "retrieval", Status: "failed", StatusMessage: testutil.Ptr("card declined"), Level: "default",
+			Type: "default", Status: "failed", StatusMessage: testutil.Ptr("card declined"), Level: "default",
 			StartTime: at, PromptTokens: testutil.Ptr[int64](7), TotalCost: testutil.Ptr(0.5),
 		})
 	}

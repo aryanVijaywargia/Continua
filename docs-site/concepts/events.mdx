@@ -65,6 +65,11 @@ flowchart LR
 | `wait` | Blocked or deferred progress | `wait_kind`, `phase`, optional `wait_id`, optional `resolution` | `info` |
 | `snapshot_marker` | Debugger milestone surfaced as a timeline semantic | `marker_kind`, `label` | `info` |
 
+Ingest rejects any other `event_type` with `400`, and the whole batch is not stored. The
+timeline still reads an event with another type that an older server stored: it shows
+the event as `custom` and keeps the stored type in the payload key
+`__continua_original_event_type`.
+
 ## `state_change`
 
 Recommended payload:

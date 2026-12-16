@@ -31,12 +31,11 @@ func TestStores_DocumentedDifferences(t *testing.T) {
 	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: projectID, TraceID: "trace-differences", Name: testutil.StrPtr("Émile Checkout Flow"), StartTime: &start,
 	})
-	spanRecord := store.UpsertSpanParams{
+	testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
 		ProjectID: projectID, TraceID: trace.ID, SpanID: "span-1", Name: "op",
 		Type: "llm", Status: "completed", Level: "default", StartTime: start, EndTime: &end,
 		Input: json.RawMessage(`{"b": 1,"a":2}`), TotalCost: testutil.Ptr(0.0000004),
-	}
-	testutil.UpsertSpan(t, s, &spanRecord)
+	})
 	spans, err := s.ListSpanSummariesByTrace(ctx, scope, trace.ID)
 	require.NoError(t, err)
 	require.Len(t, spans, 1)
@@ -77,22 +76,6 @@ func TestStores_DocumentedDifferences(t *testing.T) {
 
 	t.Run("span cost is unrounded on SQLite (#373)", func(t *testing.T) {
 		assert.Equal(t, byStore(onPostgres, 0, 0.0000004), *span.TotalCost)
-	})
-
-	t.Run("one record gets a duration on SQLite only (#552)", func(t *testing.T) {
-		assert.Equal(t, byStore(onPostgres, nil, testutil.Int64Ptr(1500)), span.DurationMs)
-	})
-
-	t.Run("metadata after a first record without any is kept on SQLite only (#552)", func(t *testing.T) {
-		spanRecord.Metadata = json.RawMessage(`{"a":1}`)
-		testutil.UpsertSpan(t, s, &spanRecord)
-		payload, err := s.GetSpanPayload(ctx, scope, trace.ID, span.ID)
-		require.NoError(t, err)
-		if onPostgres {
-			assert.Nil(t, payload.Metadata)
-		} else {
-			assert.JSONEq(t, `{"a":1}`, string(payload.Metadata))
-		}
 	})
 }
 

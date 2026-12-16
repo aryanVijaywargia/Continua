@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -157,10 +159,28 @@ func scopeFromRequest(w http.ResponseWriter, r *http.Request) (store.Scope, bool
 	return store.BoundScope(projectID), true
 }
 
-func traceSortDirectionFromParams(params *ListTracesParams) store.SortDirection {
-	if params.SortBy != nil && *params.SortBy != StartedAt {
-		return store.SortDirectionDesc
+// enumParamError reports a query parameter that holds a value the contract's enum does
+// not list. The generated binding takes any string for an enum, so an unknown value was
+// ignored (#382).
+func enumParamError[T ~string](name string, value *T, allowed ...T) error {
+	if value == nil || slices.Contains(allowed, *value) {
+		return nil
 	}
+	values := make([]string, len(allowed))
+	for i, v := range allowed {
+		values[i] = string(v)
+	}
+	return fmt.Errorf("invalid %s %q: want one of %s", name, *value, strings.Join(values, ", "))
+}
+
+// writeParamError answers a parameter that the generated binding cannot read, such as a
+// malformed UUID or time, with the JSON error. The binding's default was a text/plain
+// body (#382).
+func writeParamError(w http.ResponseWriter, _ *http.Request, err error) {
+	writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+}
+
+func traceSortDirectionFromParams(params *ListTracesParams) store.SortDirection {
 	if params.SortDir != nil && *params.SortDir == ListTracesParamsSortDirAsc {
 		return store.SortDirectionAsc
 	}
@@ -267,27 +287,14 @@ func traceNeedsDynamicQuery(filter *store.TraceFilter) bool {
 }
 
 func sessionSortFromParams(params *ListSessionsParams) (store.SessionSortBy, store.SortDirection) {
-	if params.SortBy != nil {
-		switch *params.SortBy {
-		case CreatedAt:
-			if params.SortDir != nil && *params.SortDir == ListSessionsParamsSortDirAsc {
-				return store.SessionSortByCreatedAt, store.SortDirectionAsc
-			}
-			return store.SessionSortByCreatedAt, store.SortDirectionDesc
-		case TraceCount:
-			if params.SortDir != nil && *params.SortDir == ListSessionsParamsSortDirAsc {
-				return store.SessionSortByTraceCount, store.SortDirectionAsc
-			}
-			return store.SessionSortByTraceCount, store.SortDirectionDesc
-		default:
-			return store.SessionSortByCreatedAt, store.SortDirectionDesc
-		}
+	sortBy := store.SessionSortByCreatedAt
+	if params.SortBy != nil && *params.SortBy == TraceCount {
+		sortBy = store.SessionSortByTraceCount
 	}
-
 	if params.SortDir != nil && *params.SortDir == ListSessionsParamsSortDirAsc {
-		return store.SessionSortByCreatedAt, store.SortDirectionAsc
+		return sortBy, store.SortDirectionAsc
 	}
-	return store.SessionSortByCreatedAt, store.SortDirectionDesc
+	return sortBy, store.SortDirectionDesc
 }
 
 func sessionFilterFromParams(scope store.Scope, params *ListSessionsParams, limit, offset int32) store.SessionFilter {

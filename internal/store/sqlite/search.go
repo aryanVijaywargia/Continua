@@ -29,7 +29,9 @@ const traceColumns = `t.id, t.project_id, t.session_id, t.trace_id, t.name, t.na
 	t.engine_parent_run_id, t.engine_root_run_id, t.engine_child_key, t.engine_child_depth, t.engine_instance_key,
 	t.engine_definition_name, t.engine_definition_version, t.engine_run_status, t.engine_custom_status,
 	t.engine_wait_state, t.engine_pending_activity_tasks, t.engine_pending_inbox_items, t.engine_projection_state,
-	t.engine_latest_history_id, t.engine_last_projected_history_id, t.engine_projection_updated_at`
+	t.engine_latest_history_id, t.engine_last_projected_history_id, t.engine_projection_updated_at,
+	t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason, t.output_truncated,
+	t.output_original_size_bytes, t.output_truncation_reason`
 
 // traceSortTime is the time that the trace lists order by: the start, or the time the
 // server received the trace.
@@ -44,9 +46,10 @@ const traceSortTime = "COALESCE(t.start_time, t.server_received_at)"
 // "checkout", where Postgres matches word stems. And the query matches, as a substring
 // whose ASCII letters fold case, the trace's trace_id, name, user_id or session external
 // id, or the name or span_id of one of its spans: a pasted part of an id still finds its
-// trace. The results come in this order: traces with a field equal to the query, then
-// traces with a field that contains it or whose own words match, then traces that match
-// through a span only; in each group by bm25 rank, then newest first.
+// trace. A query of 8 to 36 hex digits and dashes also matches the internal id
+// (store.CanBePartOfID). The results come in this order: traces with a field equal to the
+// query, then traces with a field that contains it or whose own words match, then traces
+// that match through a span only; in each group by bm25 rank, then newest first.
 //
 //nolint:gocritic // hugeParam: store.Store takes TraceFilter by value.
 func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter) (store.TraceSearchResult, error) {
@@ -69,6 +72,11 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	with := ""
 	from := "FROM traces t LEFT JOIN sessions sess ON sess.id = t.session_id AND sess.project_id = t.project_id"
 	query := strings.TrimSpace(filter.Query)
+	// The console shows the internal id whole in the trace URL and in part in the list (#654).
+	idEqual, idContains := "", ""
+	if store.CanBePartOfID(query) {
+		idEqual, idContains = " OR t.id = @query COLLATE NOCASE", ` OR t.id LIKE @pattern ESCAPE '\'`
+	}
 	if query != "" {
 		// hits holds each trace whose own row or a span's row has every word, with its
 		// best rank, and whether the trace's own row matched. The columns of an FTS5 table
@@ -80,7 +88,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 			) `
 		from += " LEFT JOIN hits h ON h.trace_rowid = t.rowid"
 		add(`(h.trace_rowid IS NOT NULL
-			OR t.trace_id LIKE @pattern ESCAPE '\'
+			OR t.trace_id LIKE @pattern ESCAPE '\'`+idContains+`
 			OR t.name LIKE @pattern ESCAPE '\'
 			OR t.user_id LIKE @pattern ESCAPE '\'
 			OR sess.external_id LIKE @pattern ESCAPE '\'
@@ -163,9 +171,9 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	orderBy := fmt.Sprintf("%[1]s %[2]s, t.id %[2]s", traceSortTime, direction)
 	if query != "" {
 		orderBy = `CASE
-				WHEN t.trace_id = @query COLLATE NOCASE OR t.name = @query COLLATE NOCASE
+				WHEN t.trace_id = @query COLLATE NOCASE` + idEqual + ` OR t.name = @query COLLATE NOCASE
 					OR t.user_id = @query COLLATE NOCASE OR sess.external_id = @query COLLATE NOCASE THEN 0
-				WHEN h.on_trace OR t.trace_id LIKE @pattern ESCAPE '\' OR t.name LIKE @pattern ESCAPE '\'
+				WHEN h.on_trace OR t.trace_id LIKE @pattern ESCAPE '\'` + idContains + ` OR t.name LIKE @pattern ESCAPE '\'
 					OR t.user_id LIKE @pattern ESCAPE '\' OR sess.external_id LIKE @pattern ESCAPE '\' THEN 1
 				ELSE 2
 			END, h.rank NULLS LAST, ` + orderBy
@@ -322,5 +330,7 @@ func traceFields(row *platformsqlite.Trace) []any {
 		&row.EngineDefinitionName, &row.EngineDefinitionVersion, &row.EngineRunStatus, &row.EngineCustomStatus,
 		&row.EngineWaitState, &row.EnginePendingActivityTasks, &row.EnginePendingInboxItems, &row.EngineProjectionState,
 		&row.EngineLatestHistoryID, &row.EngineLastProjectedHistoryID, &row.EngineProjectionUpdatedAt,
+		&row.InputTruncated, &row.InputOriginalSizeBytes, &row.InputTruncationReason, &row.OutputTruncated,
+		&row.OutputOriginalSizeBytes, &row.OutputTruncationReason,
 	}
 }

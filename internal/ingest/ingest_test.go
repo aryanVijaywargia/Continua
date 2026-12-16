@@ -4,21 +4,27 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log"
 	"log/slog"
 	"math"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/db/schema"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/sqlite"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
@@ -385,6 +391,26 @@ func TestIngest_RejectsUnstorableValues(t *testing.T) {
 				TraceID: "t", SpanID: "s", Payload: map[string]any{"k\x00": 1},
 			}}},
 			wantErr: "event[0] contains a NUL character",
+		},
+		// A trace record that ended before it started gave the trace a negative
+		// duration_ms; spans already had this check (#382).
+		{
+			name:    "trace that ends before it starts",
+			req:     ingest.IngestRequest{Traces: []ingest.TraceInput{{TraceID: "t", StartTime: &start, EndTime: testutil.Ptr(start.Add(-time.Second))}}},
+			wantErr: "trace[0] end_time is before start_time",
+		},
+		// A negative cost lowered the trace's total cost (#382).
+		{
+			name:    "negative span total_cost",
+			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.TotalCost = testutil.Ptr(-0.01) })},
+			wantErr: "span[0] total_cost out of range: -0.01 is not between 0 and 999999.999999",
+		},
+		// An event_type outside the contract's enum was stored and read back as custom,
+		// where an unknown span type or status is rejected (#382).
+		{
+			name:    "unknown event_type",
+			req:     ingest.IngestRequest{Events: []ingest.EventInput{{TraceID: "t", SpanID: "s", EventType: testutil.StrPtr("party")}}},
+			wantErr: "event[0] invalid event_type: party",
 		},
 		{
 			name:    "span total_cost past NUMERIC(12,6)",
@@ -795,4 +821,64 @@ func TestIngest_LateTraceRecordKeepsSettledStatus(t *testing.T) {
 			assert.Equal(t, tc.want, testutil.TraceByExternalID(t, s, projectID, traceID).Status)
 		})
 	}
+}
+
+// A batch that a server stored before ingest kept payload hashes (SQLite schema 0002,
+// Postgres migration 000029) has no hash to compare. A resend of its batch_key stays a
+// duplicate whatever it holds, as before: nothing tells a changed batch from the same
+// one (#379).
+func TestIngest_BatchStoredBeforePayloadHashesStaysADuplicate(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	require.NoError(t, err)
+	initSQL, err := fs.ReadFile(schema.Platform, "0001_init.sql")
+	require.NoError(t, err)
+	require.NoError(t, sqlite.Migrate(ctx, db, "platform", fstest.MapFS{"0001_init.sql": {Data: initSQL}}))
+	projectID := uuid.New()
+	_, err = db.ExecContext(ctx, "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, 'before', 0, 0)", projectID)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx,
+		"INSERT INTO ingest_batches (id, project_id, batch_key, created_at) VALUES (?, ?, 'stored-before', 0)", uuid.New(), projectID)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	s, err := sqlite.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	resp, err := newTestService(s).Ingest(ctx, projectID, &ingest.IngestRequest{
+		BatchKey: "stored-before", Traces: []ingest.TraceInput{{TraceID: "trace-1"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, string(ingest.IngestStatusDuplicate), resp.Status)
+}
+
+// The batch hash used to keep each time's zone offset, so a resend that wrote the same
+// instants with another offset (+01:00 for Z) was a 409 batch_key_conflict.
+func TestIngest_ResendWithOtherZoneOffsetsIsADuplicate(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	svc := newTestService(s)
+	projectID := testutil.CreateProject(t, s).ID
+	start := time.Date(2026, 3, 12, 9, 0, 0, 0, time.UTC)
+	batch := func(zone *time.Location) *ingest.IngestRequest {
+		at := func(d time.Duration) time.Time { return start.Add(d).In(zone) }
+		return &ingest.IngestRequest{
+			BatchKey: "zone-offsets",
+			Traces:   []ingest.TraceInput{{TraceID: "t", StartTime: testutil.Ptr(at(0)), EndTime: testutil.Ptr(at(time.Second))}},
+			Spans: []ingest.SpanInput{{
+				TraceID: "t", SpanID: "s", Name: "op", StartTime: at(0), EndTime: testutil.Ptr(at(time.Second)),
+			}},
+			Events: []ingest.EventInput{{TraceID: "t", SpanID: "s", EventTs: testutil.Ptr(at(time.Millisecond))}},
+		}
+	}
+
+	first, err := svc.Ingest(ctx, projectID, batch(time.UTC))
+	require.NoError(t, err)
+	require.Equal(t, string(ingest.IngestStatusOK), first.Status)
+
+	resent, err := svc.Ingest(ctx, projectID, batch(time.FixedZone("UTC+1", 3600)))
+	require.NoError(t, err)
+	assert.Equal(t, string(ingest.IngestStatusDuplicate), resent.Status)
+	assert.Equal(t, first.BatchID, resent.BatchID)
 }

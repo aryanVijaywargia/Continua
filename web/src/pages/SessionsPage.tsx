@@ -15,11 +15,13 @@ import {
 } from '../components/DebuggerKit';
 import { DateTime } from '../components/ui/DateTime';
 import { PageHeader } from '../components/ui/PageHeader';
+import { SessionName } from '../components/ui/TraceName';
 import { PaginationControls } from '../components/PaginationControls';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useSessionsSearchParams } from '../hooks/useSessionsSearchParams';
 import { DEFAULT_PAGE_SIZE, getLastValidOffset } from '../utils/pagination';
 import { buildSessionsQueryString } from '../utils/sessionsSearchParams';
-import { shortId } from './session/sessionDisplay';
+import { recordedName, shortId } from '../utils/format';
 import { appendProjectToPath } from '../utils/projectSearchParams';
 import { downloadJsonFile } from '../utils/downloadJson';
 
@@ -32,6 +34,7 @@ function normalizeDraft(value: string): string {
 }
 
 export function SessionsPage() {
+  useDocumentTitle('Sessions');
   return <SessionsContent />;
 }
 
@@ -303,7 +306,8 @@ function SessionRow({
 }) {
   const navigate = useNavigate();
   const sessionPath = appendProjectToPath(`/sessions/${session.id}`, projectId);
-  const recordedName = session.name?.trim();
+  const name = recordedName(session.name);
+  const externalId = recordedName(session.external_id);
 
   return (
     <Tr
@@ -330,17 +334,17 @@ function SessionRow({
             to={sessionPath}
             state={{ returnTo }}
             className={`min-w-0 truncate text-fg hover:underline ${
-              recordedName ? 'text-[13px] font-medium' : 'font-mono text-xs'
+              name ? 'text-[13px] font-medium' : 'font-mono text-xs'
             }`}
           >
-            {recordedName || session.external_id}
+            <SessionName name={session.name} externalId={session.external_id} />
           </Link>
           <div className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-fg-3">
             <span title={session.id}>{shortId(session.id)}</span>
-            {recordedName ? (
+            {name && externalId ? (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="truncate">{session.external_id}</span>
+                <span className="truncate">{externalId}</span>
               </>
             ) : null}
           </div>

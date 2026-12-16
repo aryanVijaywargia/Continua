@@ -1,0 +1,120 @@
+package journal
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
+)
+
+// ExecutorKind is what kind of process runs calls.
+type ExecutorKind string
+
+// The executor kinds: an MCP shim, a CLI undo run and an SDK process.
+const (
+	ExecutorKindShim ExecutorKind = "shim"
+	ExecutorKindCLI  ExecutorKind = "cli"
+	ExecutorKindSDK  ExecutorKind = "sdk"
+)
+
+// ClientInfo is the MCP clientInfo that the agent sent in initialize.
+type ClientInfo struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+}
+
+// Executor is a process that runs calls with the user's environment. An undo with no
+// live shim starts the upstream again from UpstreamArgv (or UpstreamURL) and Cwd. It
+// holds no environment value.
+type Executor struct {
+	// ID is the id that the executor chose.
+	ID           string
+	Kind         ExecutorKind
+	Server       *string
+	UpstreamArgv []string
+	UpstreamURL  *string
+	Cwd          string
+	// PIDChain is the executor's ancestor processes, parent first.
+	PIDChain     []Process
+	ClientInfo   *ClientInfo
+	CaptureGroup *string
+	// RunID is the run that the executor is bound to.
+	RunID        *uuid.UUID
+	RegisteredAt time.Time
+	UpdatedAt    time.Time
+}
+
+// RegisterExecutor stores e, or updates the executor with the same id. RegisteredAt
+// keeps the time of the first registration, and UpdatedAt is the transaction's time. A nil
+// RunID keeps the run that the executor is bound to.
+func (t *Tx) RegisterExecutor(ctx context.Context, e *Executor) (Executor, error) {
+	// The column is NOT NULL: an executor with no known parent has an empty chain.
+	pidChain, err := json.Marshal(append([]Process{}, e.PIDChain...))
+	if err != nil {
+		return Executor{}, fmt.Errorf("encode executor %q: %w", e.ID, err)
+	}
+	var c codec
+	params := enginesqlite.RegisterExecutorParams{
+		ExecutorID:   e.ID,
+		Kind:         string(e.Kind),
+		Server:       e.Server,
+		UpstreamArgv: c.encode(e.UpstreamArgv),
+		UpstreamUrl:  e.UpstreamURL,
+		Cwd:          e.Cwd,
+		PidChain:     string(pidChain),
+		ClientInfo:   c.encode(e.ClientInfo),
+		CaptureGroup: e.CaptureGroup,
+		RunID:        e.RunID,
+		Now:          t.now.UnixMicro(),
+	}
+	if c.err != nil {
+		return Executor{}, fmt.Errorf("encode executor %q: %w", e.ID, c.err)
+	}
+	row, err := t.q.RegisterExecutor(ctx, params)
+	if err != nil {
+		return Executor{}, fmt.Errorf("register executor %q: %w", e.ID, err)
+	}
+	return executorFromRow(&row)
+}
+
+// Executor returns the executor with this id.
+func (r reader) Executor(ctx context.Context, id string) (Executor, error) {
+	row, err := r.q.GetExecutor(ctx, id)
+	if err != nil {
+		return Executor{}, rowErr(err, fmt.Sprintf("executor %q", id))
+	}
+	return executorFromRow(&row)
+}
+
+// Executor returns the executor with this id.
+func (s *Store) Executor(ctx context.Context, id string) (Executor, error) {
+	return read(ctx, s, fmt.Errorf("executor %q: %w", id, ErrNotFound), func(r reader) (Executor, error) {
+		return r.Executor(ctx, id)
+	})
+}
+
+func executorFromRow(row *enginesqlite.EngineExecutor) (Executor, error) {
+	e := Executor{
+		ID:           row.ExecutorID,
+		Kind:         ExecutorKind(row.Kind),
+		Server:       row.Server,
+		UpstreamURL:  row.UpstreamUrl,
+		Cwd:          row.Cwd,
+		CaptureGroup: row.CaptureGroup,
+		RunID:        row.RunID,
+		RegisteredAt: fromMicros(row.RegisteredAt),
+		UpdatedAt:    fromMicros(row.UpdatedAt),
+	}
+	var c codec
+	c.decode(row.UpstreamArgv, &e.UpstreamArgv)
+	c.decode(&row.PidChain, &e.PIDChain)
+	c.decode(row.ClientInfo, &e.ClientInfo)
+	if c.err != nil {
+		return Executor{}, fmt.Errorf("decode executor %q: %w", row.ExecutorID, c.err)
+	}
+	return e, nil
+}

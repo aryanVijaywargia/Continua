@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -86,10 +87,16 @@ func TestFTSMetaFollowsWrites(t *testing.T) {
 func TestFTSMetaBackfill(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	baseline, err := fs.ReadFile(schema.Platform, "0001_init.sql")
+	names, err := fs.Glob(schema.Platform, "*.sql")
 	require.NoError(t, err)
+	earlier := fstest.MapFS{}
+	for _, name := range names[:slices.Index(names, "0006_fts_meta.sql")] {
+		body, err := fs.ReadFile(schema.Platform, name)
+		require.NoError(t, err)
+		earlier[name] = &fstest.MapFile{Data: body}
+	}
 	db := openFile(t, filepath.Join(t.TempDir(), "continua.db"))
-	require.NoError(t, sqlite.Migrate(ctx, db, "platform", fstest.MapFS{"0001_init.sql": {Data: baseline}}))
+	require.NoError(t, sqlite.Migrate(ctx, db, "platform", earlier))
 	q := platformsqlite.New(db)
 	projectID := createProject(t, q, "p", t0).ID
 	session := createSession(t, q, projectID, "sess-9", t0)

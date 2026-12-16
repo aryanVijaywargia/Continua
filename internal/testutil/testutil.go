@@ -125,6 +125,18 @@ func forceInsertSQLState(t *testing.T, pool *pgxpool.Pool, table string, project
 	return name
 }
 
+// DirNames returns the names of the entries of dir.
+func DirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
 // Ptr returns a pointer to the given value.
 // Useful for creating pointers to literals in test code.
 func Ptr[T any](v T) *T {

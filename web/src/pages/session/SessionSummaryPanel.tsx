@@ -2,8 +2,15 @@ import type { ReactNode } from 'react';
 import type { Session, SessionNarrativeTrace } from '../../api/client';
 import { CopyButton } from '../../components/CopyButton';
 import { DateTime } from '../../components/ui/DateTime';
-import { formatCost, formatDateTime, formatDuration, formatTokens } from '../../utils/format';
-import { isUsageUnverified, shortId } from './sessionDisplay';
+import {
+  formatCost,
+  formatDateTime,
+  formatDuration,
+  formatTokens,
+  recordedName,
+  shortId,
+} from '../../utils/format';
+import { isUsageUnverified } from './sessionDisplay';
 import {
   buildAxisTicks,
   buildTurnMarkers,
@@ -186,7 +193,7 @@ function Attributes({ range, session }: { range: SessionTimeRange | null; sessio
           </span>
         </Attribute>
         <Attribute label="external_id">{session.external_id}</Attribute>
-        {session.name ? <Attribute label="name">{session.name}</Attribute> : null}
+        {recordedName(session.name) ? <Attribute label="name">{session.name}</Attribute> : null}
         <Attribute label="user">
           {session.user_id ?? <span className="font-sans text-warn">Not recorded</span>}
         </Attribute>

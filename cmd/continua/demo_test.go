@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"log/slog"
 	"net/http"
@@ -44,7 +45,7 @@ func TestDemoLoadsTheSampleTracesOnce(t *testing.T) {
 	assert.Contains(t, out, "http://127.0.0.1:8080/traces?project_id="+projectID.String())
 
 	var handler http.Handler
-	app := newServerApp(fx.Populate(&handler))
+	app := newServerApp(serveOptions{out: io.Discard}, fx.Populate(&handler))
 	require.NoError(t, app.Err())
 
 	var traces api.TraceList
@@ -75,7 +76,7 @@ func TestDemoLoadsTheSampleTracesOnce(t *testing.T) {
 	out = runDemoCommand(t)
 	assert.Contains(t, out, `The sample traces are already in project "demo".`)
 	assert.Equal(t, before, countDemoRows(t, pool), "a second continua demo must add no rows")
-	assert.Contains(t, logs.String(), "batch_duplicate", "LOG_LEVEL=info shows the ingest log lines")
+	assert.Contains(t, logs.String(), "demo_batch_already_loaded", "LOG_LEVEL=info shows the info lines")
 }
 
 // demo serves no requests: it needs no token for a non-loopback HOST, and it
@@ -116,12 +117,9 @@ func captureDefaultLog(t *testing.T) *bytes.Buffer {
 func runDemoCommand(t *testing.T) string {
 	t.Helper()
 	t.Cleanup(func() { slog.SetLogLoggerLevel(slog.LevelInfo) })
-	var out bytes.Buffer
-	cmd := newRootCmd()
-	cmd.SetArgs([]string{"demo"})
-	cmd.SetOut(&out)
-	require.NoError(t, cmd.Execute())
-	return out.String()
+	out, err := runCommand(t, nil, "demo")
+	require.NoError(t, err)
+	return out
 }
 
 func getJSON(t *testing.T, handler http.Handler, target string, into any) {

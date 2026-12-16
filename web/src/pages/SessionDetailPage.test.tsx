@@ -111,6 +111,7 @@ describe('SessionDetailPage', () => {
     expect(within(panel).getByText('Cost by turn')).toBeInTheDocument();
     expect(within(panel).getByText(SESSION_EXTERNAL_ID)).toBeInTheDocument();
     expect(within(panel).getByText('Checkout Session')).toBeInTheDocument();
+    expect(within(panel).getByText('14174000')).toHaveAttribute('title', SESSION_ID);
     expect(
       within(panel).getByText('The longest wait was 59m 57s, between turn 1 and turn 2.')
     ).toBeInTheDocument();
@@ -177,6 +178,64 @@ describe('SessionDetailPage', () => {
       'href',
       `/traces/${TRACE_ONE.id}?span=refund-1`
     );
+  });
+
+  it.each(['', '   '])(
+    'labels a turn step named %j "Unnamed step" and lists no name for a session with that name (#674)',
+    async (name) => {
+      fetchMock.mockImplementation(
+        buildFetchHandler({
+          sessionDetail: () => jsonResponse({ ...SESSION_ONE, name }),
+          spans: (url) =>
+            jsonResponse({
+              spans: url.pathname.includes(TRACE_ONE.id)
+                ? [
+                    createSpan({ span_id: 'root', name: 'support_agent.run', kind: 'AGENT' }),
+                    createSpan({
+                      span_id: 'blank',
+                      parent_span_id: 'root',
+                      name,
+                      kind: 'TOOL',
+                      status: 'FAILED',
+                      error_message: 'StripeError: charge_already_refunded',
+                    }),
+                  ]
+                : [],
+            }),
+        })
+      );
+
+      renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+      expect(
+        await screen.findByRole('heading', { level: 1, name: SESSION_EXTERNAL_ID })
+      ).toBeInTheDocument();
+      const panel = screen.getByRole('complementary', { name: 'Session summary' });
+      expect(within(panel).getByText('external_id')).toBeInTheDocument();
+      expect(within(panel).queryByText('name')).not.toBeInTheDocument();
+
+      const failedTurn = await screen.findByRole('article', { name: 'Turn 2' });
+      const step = await within(failedTurn).findByRole('link', { name: /Unnamed step/ });
+      expect(within(step).getByText('Unnamed step')).toHaveClass('text-fg-3');
+      expect(within(failedTurn).getByText('Failed step:').textContent).toBe(
+        'Failed step: Unnamed step'
+      );
+    }
+  );
+
+  it('titles a session with a blank name and external ID "Unnamed session" (#674)', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionDetail: () => jsonResponse({ ...SESSION_ONE, name: undefined, external_id: '   ' }),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Unnamed session' });
+    expect(within(heading).getByText('Unnamed session')).toHaveClass('text-fg-3');
+    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(breadcrumb).getByText('Unnamed session')).toHaveClass('text-fg-3');
   });
 
   it('links Compare to the two most recent finished traces when nothing is selected', async () => {
@@ -285,6 +344,48 @@ describe('SessionDetailPage', () => {
     );
   });
 
+  it('labels the links of traces with an empty or white-space-only name in both views', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionNarrative: () =>
+          jsonResponse({
+            ...SESSION_NARRATIVE,
+            traces: [
+              createSessionNarrativeTrace({ ...SESSION_NARRATIVE.traces[0], name: '' }),
+              createSessionNarrativeTrace({ ...SESSION_NARRATIVE.traces[1], name: '   ' }),
+            ],
+          }),
+        list: () =>
+          jsonResponse({
+            traces: [
+              { ...TRACE_ONE, name: '' },
+              { ...TRACE_TWO, name: '   ' },
+            ],
+            total: 2,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+    for (const turnName of ['Turn 1', 'Turn 2']) {
+      const turn = await screen.findByRole('article', { name: turnName });
+      const link = within(turn).getByRole('link', { name: 'Unnamed trace' });
+      expect(link).toHaveTextContent(/^Unnamed trace$/);
+      expect(within(link).getByText('Unnamed trace')).toHaveClass('text-fg-3');
+    }
+
+    await user.click(screen.getByRole('tab', { name: 'Timeline' }));
+    const table = await screen.findByRole('table');
+    await waitFor(() =>
+      expect(within(table).getAllByRole('link', { name: 'Unnamed trace' })).toHaveLength(2)
+    );
+    for (const link of within(table).getAllByRole('link', { name: 'Unnamed trace' })) {
+      expect(within(link).getByText('Unnamed trace')).toHaveClass('text-fg-3');
+    }
+  });
+
   it('renders the Timeline view with URL-backed sort and pagination state', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(
@@ -325,6 +426,29 @@ describe('SessionDetailPage', () => {
     await waitForSessionTraceFetch(
       `?limit=20&session_id=${SESSION_ID}&sort_by=started_at&sort_dir=desc`
     );
+  });
+
+  it('shows a different short ID for UUIDv7 traces from the same minute in the Timeline view', async () => {
+    const firstTraceId = '01a276da-fbbc-795a-9071-2bf46a533100';
+    const secondTraceId = '01a276da-fbd8-760a-a3ce-1a1637c94708';
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        list: () =>
+          jsonResponse({
+            traces: [
+              { ...TRACE_ONE, id: firstTraceId },
+              { ...TRACE_TWO, id: secondTraceId },
+            ],
+            total: 2,
+          }),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}?view=timeline`]);
+
+    expect(await screen.findByRole('link', { name: 'Latency Trace' })).toBeInTheDocument();
+    expect(screen.getByText('6a533100')).toHaveAttribute('title', firstTraceId);
+    expect(screen.getByText('37c94708')).toHaveAttribute('title', secondTraceId);
   });
 
   it('tracks compare selections from the thread in the URL and opens comparison', async () => {
@@ -721,5 +845,97 @@ describe('SessionDetailPage', () => {
     await waitFor(() => {
       expect(router.state.location.search).toBe('?limit=50');
     });
+  });
+});
+
+describe('SessionDetailPage load states', () => {
+  const PROJECT_ID = '11111111-1111-4111-8111-111111111111';
+  const UNKNOWN_SESSION_ID = '99999999-9999-4999-8999-999999999999';
+
+  it('shows a not-found state that links back to Sessions in the same project', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionDetail: () => jsonResponse({ code: 'not_found', message: 'Session not found' }, 404),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${UNKNOWN_SESSION_ID}?project_id=${PROJECT_ID}`]);
+
+    expect(await screen.findByRole('heading', { name: 'Session not found' })).toBeInTheDocument();
+    expect(
+      screen.getByText('This session does not exist in this project, or it was removed.')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Sessions' })).toHaveAttribute(
+      'href',
+      `/sessions?project_id=${PROJECT_ID}`
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(document.title).toBe('Session · Continua');
+  });
+
+  it('shows the not-found state for an id that is not a UUID', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionDetail: () =>
+          new Response(
+            "Invalid format for parameter id: error unmarshaling 'not-a-uuid' text as *uuid.UUID\n",
+            { status: 400, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
+          ),
+      })
+    );
+
+    renderTraceRoutes(['/sessions/not-a-uuid']);
+
+    expect(await screen.findByRole('heading', { name: 'Session not found' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Sessions' })).toHaveAttribute(
+      'href',
+      '/sessions'
+    );
+    expect(screen.queryByText(/Unknown error/)).not.toBeInTheDocument();
+  });
+
+  it('shows a load error with Retry, and Retry loads the session', async () => {
+    const user = userEvent.setup();
+    let failing = true;
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionDetail: () =>
+          failing
+            ? jsonResponse({ code: 'internal_error', message: 'Database unavailable' }, 500)
+            : jsonResponse(SESSION_ONE),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Error loading session: Database unavailable');
+
+    failing = false;
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByRole('heading', { name: 'Checkout Session' })).toBeInTheDocument();
+    expect(screen.queryByText(/Error loading session/)).not.toBeInTheDocument();
+  });
+
+  it('keeps a loaded session when a later refetch fails', async () => {
+    let failing = false;
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionDetail: () =>
+          failing
+            ? jsonResponse({ code: 'not_found', message: 'Session not found' }, 404)
+            : jsonResponse(SESSION_ONE),
+      })
+    );
+
+    const { queryClient } = renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+    expect(await screen.findByRole('heading', { name: 'Checkout Session' })).toBeInTheDocument();
+
+    failing = true;
+    await act(() => queryClient.refetchQueries({ queryKey: ['session', SESSION_ID] }));
+
+    expect(screen.getByRole('heading', { name: 'Checkout Session' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Session not found' })).not.toBeInTheDocument();
   });
 });

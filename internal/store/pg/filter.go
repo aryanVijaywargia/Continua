@@ -24,9 +24,10 @@ var filterColumns = map[store.FilterField]string{
 	store.FieldTokensIn:    "t.total_tokens_in",
 	store.FieldTokensOut:   "t.total_tokens_out",
 	store.FieldErrorCount:  "t.error_count",
-	store.FieldKind:        "CASE WHEN s.type IN ('llm', 'tool', 'chain', 'agent') THEN s.type ELSE 'custom' END",
-	store.FieldModel:       "s.model",
-	store.FieldProvider:    "s.provider",
+	store.FieldKind: `CASE WHEN s.type IN ('llm', 'tool', 'chain', 'agent', 'retrieval', 'embedding', 'generation',
+		'evaluator', 'guardrail') THEN s.type ELSE 'custom' END`,
+	store.FieldModel:    "s.model",
+	store.FieldProvider: "s.provider",
 
 	store.FieldEngineRunID:             "t.engine_run_id",
 	store.FieldEngineParentRunID:       "t.engine_parent_run_id",

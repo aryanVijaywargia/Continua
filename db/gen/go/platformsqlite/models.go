@@ -128,4 +128,10 @@ type Trace struct {
 	EngineLatestHistoryID        *int64
 	EngineLastProjectedHistoryID *int64
 	EngineProjectionUpdatedAt    *int64
+	InputTruncated               *int64
+	InputOriginalSizeBytes       *int64
+	InputTruncationReason        *string
+	OutputTruncated              *int64
+	OutputOriginalSizeBytes      *int64
+	OutputTruncationReason       *string
 }

@@ -1,0 +1,63 @@
+-- name: CreateRun :one
+INSERT INTO engine_runs (
+    id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq,
+    replay_released, overrides, capture_group, launch, process_pid, process_start_time,
+    policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at,
+    created_at, updated_at, ended_at
+) VALUES (
+    sqlc.arg(id), sqlc.arg(project_id), sqlc.arg(origin), sqlc.arg(name), sqlc.narg(run_key),
+    sqlc.arg(status), sqlc.arg(mode), sqlc.narg(source_run_id), sqlc.narg(replay_through_seq),
+    sqlc.arg(replay_released), sqlc.narg(overrides), sqlc.narg(capture_group), sqlc.narg(launch),
+    sqlc.narg(process_pid), sqlc.narg(process_start_time), sqlc.narg(policy_version),
+    sqlc.narg(tool_catalog_ref), sqlc.arg(trace_id), sqlc.narg(session_id), sqlc.narg(output_ref),
+    sqlc.narg(error), sqlc.narg(last_call_at), sqlc.arg(now), sqlc.arg(now), sqlc.narg(ended_at)
+)
+RETURNING *;
+
+-- name: GetRunByKey :one
+SELECT * FROM engine_runs
+WHERE project_id = sqlc.arg(project_id) AND name = sqlc.arg(name) AND run_key = sqlc.arg(run_key);
+
+-- name: GetRun :one
+SELECT * FROM engine_runs WHERE id = ?;
+
+-- name: GetProjectRun :one
+SELECT * FROM engine_runs WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id);
+
+-- name: ListRuns :many
+-- Newest first. A NULL filter matches every run.
+SELECT * FROM engine_runs
+WHERE project_id = sqlc.arg(project_id)
+  AND (status = sqlc.narg(status) OR sqlc.narg(status) IS NULL)
+  AND (origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
+  AND (name = sqlc.narg(name) OR sqlc.narg(name) IS NULL)
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
+
+-- name: CountRuns :one
+SELECT count(*) FROM engine_runs
+WHERE project_id = sqlc.arg(project_id)
+  AND (status = sqlc.narg(status) OR sqlc.narg(status) IS NULL)
+  AND (origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
+  AND (name = sqlc.narg(name) OR sqlc.narg(name) IS NULL);
+
+-- name: UpdateRun :one
+-- Writes the columns that change after a run is created.
+UPDATE engine_runs
+SET status = sqlc.arg(status),
+    replay_released = sqlc.arg(replay_released),
+    overrides = sqlc.narg(overrides),
+    capture_group = sqlc.narg(capture_group),
+    launch = sqlc.narg(launch),
+    process_pid = sqlc.narg(process_pid),
+    process_start_time = sqlc.narg(process_start_time),
+    policy_version = sqlc.narg(policy_version),
+    tool_catalog_ref = sqlc.narg(tool_catalog_ref),
+    session_id = sqlc.narg(session_id),
+    output_ref = sqlc.narg(output_ref),
+    error = sqlc.narg(error),
+    last_call_at = sqlc.narg(last_call_at),
+    ended_at = sqlc.narg(ended_at),
+    updated_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id)
+RETURNING *;

@@ -35,6 +35,7 @@ const OTLPTracesJSONContentType = "application/json"
 // pulled from google.golang.org/grpc/codes, which this module does not otherwise use.
 const (
 	otlpCodeInvalidArgument   = 3
+	otlpCodeAlreadyExists     = 6
 	otlpCodeResourceExhausted = 8
 	otlpCodeUnimplemented     = 12
 	otlpCodeInternal          = 13
@@ -128,6 +129,13 @@ func (s *Server) OTLPTraces(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, ingest.ErrWriteConflict) {
 			writeOTLPError(w, r, http.StatusServiceUnavailable, otlpCodeUnavailable,
 				"The export conflicted with concurrent writes and was not stored; retry it")
+			return
+		}
+		// The batch key is the hash of the export's bytes, so an earlier server stored
+		// this same export and normalized it differently. It is stored already.
+		if errors.Is(err, ingest.ErrBatchKeyConflict) {
+			writeOTLPError(w, r, http.StatusConflict, otlpCodeAlreadyExists,
+				"An earlier server stored this export with other records; it was not stored again")
 			return
 		}
 		log.Printf("otlp trace ingest failed: %v", err)
