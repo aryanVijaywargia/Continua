@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -410,6 +412,44 @@ func TestOpenStepQueriesSearchTheStatusIndex(t *testing.T) {
 		return err
 	}))
 	check("with statistics")
+}
+
+// Each begin looks for the steps that it resumes or that hold it up. An agent can make one
+// call thousands of times in a run, so these queries do not read every step with its key.
+func TestBeginQueriesSearchAnIndex(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	require.NoError(t, f.db.WithEngineTx(ctx, func(tx *sql.Tx, _ store.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			WITH RECURSIVE n (seq) AS (SELECT 1 UNION ALL SELECT seq + 1 FROM n WHERE seq < 2000)
+			INSERT INTO engine_steps (run_id, seq, step_key, occurrence, kind, effect, status, span_id)
+			SELECT ?, seq, 'poll#' || seq, seq, 'mcp', 'write', 'completed', seq FROM n`, run.ID.String())
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "ANALYZE")
+		return err
+	}))
+	for _, tt := range []struct{ where, plan string }{
+		{
+			"occurrence = ? AND step_key >= ? AND step_key < ?",
+			"idx_engine_steps_occurrence (run_id=? AND occurrence=? AND step_key>? AND step_key<?)",
+		},
+		{"status = 'in_doubt' AND step_key >= ? AND step_key < ?", "idx_engine_steps_in_doubt (run_id=? AND step_key>? AND step_key<?)"},
+	} {
+		args := []any{run.ID.String(), 1, "poll#", "poll$"}
+		if !strings.HasPrefix(tt.where, "occurrence") {
+			args = slices.Delete(args, 1, 2)
+		}
+		var id, parent, notUsed int
+		var plan string
+		require.NoError(t, f.db.ReadDB().QueryRowContext(ctx,
+			"EXPLAIN QUERY PLAN SELECT * FROM engine_steps WHERE run_id = ? AND "+tt.where+" ORDER BY seq", args...).
+			Scan(&id, &parent, &notUsed, &plan))
+		assert.Equal(t, "SEARCH engine_steps USING INDEX "+tt.plan, plan)
+	}
 }
 
 // Deleting a project deletes its runs, steps and gates. An executor that was bound to
