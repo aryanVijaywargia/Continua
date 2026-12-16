@@ -65,7 +65,7 @@ type RunEnd struct {
 func EndRun(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, end *RunEnd,
 ) (run journal.Run, err error) {
-	var output journal.PreparedPayload
+	var output *journal.PreparedPayload
 	if end.Output != nil {
 		if output, err = journal.PrepareTruncated(end.Output); err != nil {
 			return journal.Run{}, err

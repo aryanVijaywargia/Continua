@@ -44,7 +44,7 @@ func newFixture(t *testing.T, grace time.Duration) *fixture {
 	f.project = project.ID
 	f.engine = supervisor.New(f.db, grace)
 	t.Cleanup(f.engine.Close)
-	f.run, err = calls.CreateRun(ctx, f.engine, f.newRun("agent"), nil)
+	f.run, err = calls.CreateRun(ctx, f.engine, f.newRun(), nil)
 	require.NoError(t, err)
 	return f
 }
@@ -57,8 +57,8 @@ func openStore(t *testing.T, path string) *sqlite.Store {
 	return db
 }
 
-func (f *fixture) newRun(name string) *journal.Run {
-	return &journal.Run{ProjectID: f.project, Origin: journal.RunOriginGateway, Name: name}
+func (f *fixture) newRun() *journal.Run {
+	return &journal.Run{ProjectID: f.project, Origin: journal.RunOriginGateway, Name: "agent"}
 }
 
 // agent is one pass over the run: an executor with its attachment, which counts its calls
@@ -131,8 +131,9 @@ func (f *fixture) detail(t *testing.T) journal.RunDetail {
 
 func (f *fixture) stepKeys(t *testing.T) []string {
 	t.Helper()
-	keys := []string{}
-	for _, st := range f.detail(t).Steps {
+	steps := f.detail(t).Steps
+	keys := make([]string, 0, len(steps))
+	for _, st := range steps {
 		keys = append(keys, st.StepKey)
 	}
 	return keys
@@ -822,11 +823,11 @@ func TestCreateRun(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, shortGrace)
 	key := "nightly"
-	keyed := f.newRun("agent")
+	keyed := f.newRun()
 	keyed.RunKey = &key
 	first, err := calls.CreateRun(ctx, f.engine, keyed, nil)
 	require.NoError(t, err)
-	again := f.newRun("agent")
+	again := f.newRun()
 	again.RunKey = &key
 	second, err := calls.CreateRun(ctx, f.engine, again, nil)
 	require.NoError(t, err)
@@ -840,12 +841,12 @@ func TestCreateRun(t *testing.T) {
 		return err
 	}))
 	tc := &calls.TraceContext{Traceparent: "00-" + external + "-00f067aa0ba902b7-01"}
-	joined, err := calls.CreateRun(ctx, f.engine, f.newRun("agent"), tc)
+	joined, err := calls.CreateRun(ctx, f.engine, f.newRun(), tc)
 	require.NoError(t, err)
 	assert.Equal(t, ingested.ID, joined.TraceID)
 	f.run = joined
 	assert.Equal(t, "running", f.trace(t).Status)
-	_, err = calls.CreateRun(ctx, f.engine, f.newRun("agent"), tc)
+	_, err = calls.CreateRun(ctx, f.engine, f.newRun(), tc)
 	require.ErrorIs(t, err, journal.ErrTraceHasRun)
 
 	// The step is a child of the caller's span when both are in the run's trace.

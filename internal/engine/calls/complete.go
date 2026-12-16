@@ -38,7 +38,7 @@ func Complete(
 	if (c.Result == nil) == (c.Error == nil) {
 		return journal.Step{}, fmt.Errorf("%w: a completion has either a result or an error", ErrInvalidCall)
 	}
-	var output journal.PreparedPayload
+	var output *journal.PreparedPayload
 	span := journal.SpanState{Status: spanCompleted, StatusMessage: c.Error}
 	if c.Result != nil {
 		if output, err = journal.PrepareTruncated(c.Result); err != nil {

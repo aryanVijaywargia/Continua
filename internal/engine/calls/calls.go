@@ -143,7 +143,7 @@ type newCall struct {
 	*Call
 	argsHash string
 	key      string
-	input    journal.PreparedPayload
+	input    *journal.PreparedPayload
 	span     journal.SpanPayload
 }
 
@@ -225,7 +225,7 @@ func begin(
 		if err != nil {
 			return Answer{}, err
 		}
-		answer.Value, err = value(ctx, engine, &answer, &prepared.input)
+		answer.Value, err = value(ctx, engine, &answer, prepared.input)
 		return answer, err
 	}
 }

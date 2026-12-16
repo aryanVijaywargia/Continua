@@ -29,7 +29,7 @@ func (tc *TraceContext) parent() (traceID, spanID *string) {
 		return nil, nil
 	}
 	m := traceparentPattern.FindStringSubmatch(tc.Traceparent)
-	if m == nil || m[1] == "ff" || m[1] == "00" && m[4] != "" ||
+	if len(m) == 0 || m[1] == "ff" || m[1] == "00" && m[4] != "" ||
 		m[2] == strings.Repeat("0", 32) || m[3] == strings.Repeat("0", 16) {
 		return nil, nil
 	}

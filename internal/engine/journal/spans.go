@@ -21,7 +21,7 @@ type SpanPayload struct {
 }
 
 // SpanPayload returns the copy of p for a span. It uses no transaction, as PreparePayload.
-func (p PreparedPayload) SpanPayload() SpanPayload {
+func (p *PreparedPayload) SpanPayload() SpanPayload {
 	result := truncation.TruncateWithLimit(p.body, truncation.DefaultMaxBytes)
 	if !result.Truncated {
 		return SpanPayload{Data: result.Data}

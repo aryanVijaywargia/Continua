@@ -51,25 +51,25 @@ type PreparedPayload struct {
 }
 
 // Value returns the compacted value.
-func (p PreparedPayload) Value() json.RawMessage {
+func (p *PreparedPayload) Value() json.RawMessage {
 	return p.body
 }
 
 // SHA256 returns the hash of a value that the journal stores by hash, or "".
-func (p PreparedPayload) SHA256() string {
+func (p *PreparedPayload) SHA256() string {
 	return p.ref.SHA256
 }
 
 // PreparePayload compacts and hashes value for PutPayload. It uses no transaction: a
 // caller prepares a large value before WithTx, so the file's one writer does not wait for
 // the hash.
-func PreparePayload(value json.RawMessage) (PreparedPayload, error) {
+func PreparePayload(value json.RawMessage) (*PreparedPayload, error) {
 	body, err := compactJSON(value)
 	if err != nil {
-		return PreparedPayload{}, err
+		return nil, err
 	}
 	if len(body) > MaxPayloadBytes {
-		return PreparedPayload{}, fmt.Errorf("%w: %d bytes, the limit is %d", ErrPayloadTooLarge, len(body), MaxPayloadBytes)
+		return nil, fmt.Errorf("%w: %d bytes, the limit is %d", ErrPayloadTooLarge, len(body), MaxPayloadBytes)
 	}
 	return prepared(body), nil
 }
@@ -77,10 +77,13 @@ func PreparePayload(value json.RawMessage) (PreparedPayload, error) {
 // PrepareTruncated is PreparePayload for a value that must not be refused: the result of
 // a call that ran. In place of a value over MaxPayloadBytes it prepares an object with
 // the marker _truncated, the size of the value and the start of its JSON text.
-func PrepareTruncated(value json.RawMessage) (PreparedPayload, error) {
+func PrepareTruncated(value json.RawMessage) (*PreparedPayload, error) {
 	body, err := compactJSON(value)
-	if err != nil || len(body) <= MaxPayloadBytes {
-		return prepared(body), err
+	if err != nil {
+		return nil, err
+	}
+	if len(body) <= MaxPayloadBytes {
+		return prepared(body), nil
 	}
 	original := int64(len(body))
 	var marker bytes.Buffer
@@ -92,7 +95,7 @@ func PrepareTruncated(value json.RawMessage) (PreparedPayload, error) {
 		Original  int64  `json:"original_size_bytes"`
 		Preview   string `json:"preview"`
 	}{true, original, strings.ToValidUTF8(string(body[:previewBytes]), "")}); err != nil {
-		return PreparedPayload{}, fmt.Errorf("truncate a payload: %w", err)
+		return nil, fmt.Errorf("truncate a payload: %w", err)
 	}
 	p := prepared(bytes.TrimSpace(marker.Bytes()))
 	p.ref.Truncated = true
@@ -109,9 +112,9 @@ func compactJSON(value json.RawMessage) (json.RawMessage, error) {
 }
 
 // prepared hashes a compact value that is within the limit.
-func prepared(body json.RawMessage) PreparedPayload {
+func prepared(body json.RawMessage) *PreparedPayload {
 	size := int64(len(body))
-	p := PreparedPayload{ref: PayloadRef{Size: size}, body: body, original: size}
+	p := &PreparedPayload{ref: PayloadRef{Size: size}, body: body, original: size}
 	if size <= InlineLimit {
 		p.ref.Value = body
 		return p
@@ -124,7 +127,7 @@ func prepared(body json.RawMessage) PreparedPayload {
 // PutPayload stores p and returns its reference: inline up to InlineLimit bytes, else by
 // SHA-256 in engine_payloads. A value that is stored already is not stored again, so a
 // fork or a replay that serves a recorded value costs nothing.
-func (t *Tx) PutPayload(ctx context.Context, p PreparedPayload) (PayloadRef, error) {
+func (t *Tx) PutPayload(ctx context.Context, p *PreparedPayload) (PayloadRef, error) {
 	if p.ref.SHA256 == "" {
 		return p.ref, nil
 	}
