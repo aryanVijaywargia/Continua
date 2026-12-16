@@ -30,8 +30,9 @@ tap outside Homebrew only when you name it in full, or after `brew trust
 aryanvijaywargia/continua`. After the first install, `brew upgrade` updates it.
 
 `brew uninstall aryanvijaywargia/continua/continua` removes the binary and keeps your data
-in `~/.continua` (or `CONTINUA_HOME`), also with `--zap`. To delete the data on purpose,
-stop the server and delete that folder.
+in `~/.continua` (or `CONTINUA_HOME`), also with `--zap`. To delete your traces on purpose,
+stop the server and run [`continua reset`](#commands) before you uninstall. To delete
+everything that Continua stores there, delete the folder.
 
 ### Install script
 
@@ -88,8 +89,8 @@ continua demo   # loads sample traces into the "demo" project
 continua
 ```
 
-The server listens on `http://127.0.0.1:8080`. The [built binary](#built-binary) section
-below explains what `continua demo` and `continua` do.
+The server prints its URL, by default `http://127.0.0.1:8080`. The
+[command list](#commands) below explains what each command does.
 
 ## Built binary
 
