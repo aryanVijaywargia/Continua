@@ -93,6 +93,10 @@ jobs:
       - name: Type check
         run: pnpm type-check
 
+      # shellcheck checks install.sh as POSIX sh, from its shebang. The runner has shellcheck.
+      - name: Lint the install scripts
+        run: shellcheck install.sh scripts/install-smoke.sh
+
   test-go:
     name: Test Go (${{ matrix.store }})
     runs-on: ubuntu-latest
