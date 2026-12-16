@@ -11,21 +11,29 @@ import { SpanDetail } from '../../components/SpanDetail';
 import { StateDiffViewer } from '../../components/StateDiffViewer';
 import { TruncationBanner } from '../../components/TruncationBanner';
 import { ChatMessagesView } from '../../components/trace/ChatMessagesView';
+import { ClampedContent } from '../../components/trace/ClampedContent';
 import { CopyIconButton } from '../../components/trace/CopyIconButton';
 import { toChatMessages } from '../../components/trace/chatMessages';
 import { ReadablePayloadView } from '../../components/trace/ReadablePayloadView';
-import { UNKNOWN_DURATION, type StepDuration } from '../../components/trace/traceSteps';
+import {
+  isNotClosedStep,
+  NOT_CLOSED_TITLE,
+  UNKNOWN_DURATION,
+  type StepDuration,
+} from '../../components/trace/traceSteps';
 import { countAttempts, formatStartOffset } from '../../components/trace/traceSummary';
 import type { StepDurations } from '../../components/trace/useStepDurations';
 import { DateTime } from '../../components/ui/DateTime';
 import { SpanKindTag } from '../../components/ui/SpanKindTag';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { TabPanel, Tabs, type TabItem } from '../../components/ui/Tabs';
+import { SessionName, StepName } from '../../components/ui/TraceName';
 import { formatCost, formatDerivedDuration, formatTokens, getTraceTiming } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import type { RetrySafetyAssessment } from '../../utils/retrySafety';
 import { extractStateChanges } from '../../utils/stateChanges';
 import { CompactPayloadInspector, InspectorEmptyState } from './CompactPayloadInspector';
+import { TimelineNotLoaded } from './TimelineNotLoaded';
 import { TraceStatePanels } from './TraceStatePanels';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
@@ -89,15 +97,22 @@ function TraceSummaryInspector() {
   const externalTraceId = trace.trace_id ?? trace.id;
 
   return (
-    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-3.5">
+    // relative: absolutely positioned content (such as sr-only text) stays inside this scroller.
+    <div className="relative min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-3.5">
       <p className="text-xs text-fg-2">{SELECT_STEP_HINT}</p>
 
       <TraceStatePanels />
 
       <section>
         <SectionLabel>Trace request</SectionLabel>
+        <TruncationBanner
+          title="Trace request"
+          truncated={trace.input_truncated}
+          originalSizeBytes={trace.input_original_size_bytes}
+          reason={trace.input_truncation_reason}
+        />
         {hasInput ? (
-          <PayloadValue value={trace.input} showRaw={false} />
+          <PayloadValue label="trace request" value={trace.input} showRaw={false} />
         ) : (
           <InspectorEmptyState>No request payload was recorded for this trace.</InspectorEmptyState>
         )}
@@ -105,8 +120,14 @@ function TraceSummaryInspector() {
 
       <section>
         <SectionLabel>Result</SectionLabel>
+        <TruncationBanner
+          title="Result"
+          truncated={trace.output_truncated}
+          originalSizeBytes={trace.output_original_size_bytes}
+          reason={trace.output_truncation_reason}
+        />
         {hasOutput ? (
-          <PayloadValue value={trace.output} showRaw={false} />
+          <PayloadValue label="result" value={trace.output} showRaw={false} />
         ) : (
           <InspectorEmptyState>No result payload was recorded for this trace.</InspectorEmptyState>
         )}
@@ -141,7 +162,7 @@ function TraceSummaryInspector() {
                   state={{ returnTo }}
                   className="font-mono text-accent hover:underline"
                 >
-                  {trace.session_external_id ?? trace.session_id}
+                  <SessionName externalId={trace.session_external_id ?? trace.session_id} />
                 </Link>
               ) : (
                 <span className="text-fg-3">No session</span>
@@ -204,6 +225,8 @@ function StepInspector({
     spanIndex,
     spans,
     projectId,
+    timelineLoad,
+    timelineStatus,
     trace,
     traceId,
   } = useTraceDetailWorkspace();
@@ -230,6 +253,7 @@ function StepInspector({
       ? 'error'
       : 'loading';
   const isFailed = span.status === 'FAILED';
+  const notClosed = isNotClosedStep(span, getTraceTiming(trace).running);
   const hasError = isFailed || Boolean(span.error_message);
   // Null until the user picks a tab. This component is keyed by span, so
   // each newly selected step starts on its own default tab.
@@ -246,7 +270,7 @@ function StepInspector({
   const tabs: Array<TabItem<StepTab>> = [
     { id: 'payload', label: 'Payload' },
     { id: 'attributes', label: 'Attributes' },
-    { id: 'events', label: 'Events', count: spanEvents.length },
+    { id: 'events', label: 'Events', count: timelineLoad.hasSnapshot ? spanEvents.length : undefined },
     { id: 'state', label: 'State diff', count: stateChanges.length || undefined },
     ...(hasError ? [{ id: 'error' as const, label: 'Error' }] : []),
   ];
@@ -274,10 +298,10 @@ function StepInspector({
         <div className="flex items-center gap-2">
           <SpanKindTag boxed kind={span.kind} />
           <h2 className="m-0 min-w-0 flex-1 truncate font-mono text-sm font-medium text-fg">
-            {span.name}
+            <StepName name={span.name} />
           </h2>
           <StatusPill
-            status={span.status}
+            status={notClosed ? 'NOT_CLOSED' : span.status}
             label={span.status === 'COMPLETED' ? 'OK' : undefined}
             className="text-xs"
           />
@@ -296,7 +320,12 @@ function StepInspector({
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 font-mono text-xs text-fg-2">
           <span className="inline-flex items-center gap-1.5">
             {formatDerivedDuration(duration.ms)}
-            {duration.derived ? <DerivedTag label="duration derived" /> : null}
+            {duration.derived ? (
+              <DerivedTag
+                label="duration derived"
+                title={notClosed ? NOT_CLOSED_TITLE : undefined}
+              />
+            ) : null}
           </span>
           {startOffset ? <span>start {startOffset}</span> : null}
           {span.model ? <span>{span.model}</span> : null}
@@ -342,7 +371,11 @@ function StepInspector({
         ) : null}
       </div>
 
-      <TabPanel className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5" id={activeTab} idPrefix={STEP_TABS_ID}>
+      <TabPanel
+        className="relative min-h-0 flex-1 overflow-y-auto px-4 py-3.5"
+        id={activeTab}
+        idPrefix={STEP_TABS_ID}
+      >
         {activeTab === 'payload' ? (
           <div className="flex flex-col gap-4">
             <PayloadSection
@@ -417,19 +450,23 @@ function StepInspector({
                 </li>
               ))}
             </ol>
-          ) : (
+          ) : timelineLoad.hasSnapshot ? (
             <InspectorEmptyState>
               No events were recorded for this step.
               {hasError ? ' The error message is on the Error tab.' : null}
             </InspectorEmptyState>
+          ) : (
+            <TimelineNotLoaded />
           )
         ) : null}
 
         {activeTab === 'state' ? (
           stateChanges.length > 0 ? (
             <StateDiffViewer changes={stateChanges} />
-          ) : (
+          ) : timelineLoad.hasSnapshot ? (
             <InspectorEmptyState>No state changes were recorded for this step.</InspectorEmptyState>
+          ) : (
+            <TimelineNotLoaded />
           )
         ) : null}
 
@@ -437,6 +474,7 @@ function StepInspector({
           <StepErrorPane
             attempts={countAttempts(spans, span)}
             retrySafety={retrySafetyAnalysis?.spanAssessments.get(span.span_id) ?? null}
+            retrySafetyNotLoaded={timelineStatus === 'FAILED' && !timelineLoad.hasSnapshot}
             span={span}
           />
         ) : null}
@@ -448,10 +486,13 @@ function StepInspector({
 function StepErrorPane({
   attempts,
   retrySafety,
+  retrySafetyNotLoaded,
   span,
 }: {
   attempts: number;
   retrySafety: RetrySafetyAssessment | null;
+  /** The trace failed, but the events that retry safety reads are not loaded. */
+  retrySafetyNotLoaded: boolean;
   span: Span;
 }) {
   return (
@@ -473,6 +514,8 @@ function StepErrorPane({
       ) : null}
       {retrySafety ? (
         <RetrySafetyDetail assessment={retrySafety} title="Retry safety" />
+      ) : retrySafetyNotLoaded ? (
+        <p className="text-xs text-fg-3">Retry safety is not known until the events load.</p>
       ) : (
         <p className="text-xs text-fg-3">Retry safety is assessed only when the whole trace failed.</p>
       )}
@@ -480,12 +523,16 @@ function StepErrorPane({
   );
 }
 
-function PayloadValue({ showRaw, value }: { showRaw: boolean; value: unknown }) {
+function PayloadValue({ label, showRaw, value }: { label: string; showRaw: boolean; value: unknown }) {
   const messages = useMemo(() => toChatMessages(value), [value]);
   if (showRaw) {
     return <PayloadInspector data={value} />;
   }
-  return messages ? <ChatMessagesView messages={messages} /> : <ReadablePayloadView value={value} />;
+  return (
+    <ClampedContent label={label}>
+      {messages ? <ChatMessagesView messages={messages} /> : <ReadablePayloadView value={value} />}
+    </ClampedContent>
+  );
 }
 
 function PayloadSection({
@@ -510,7 +557,7 @@ function PayloadSection({
     body = (
       <>
         {truncation}
-        <PayloadValue showRaw={showRaw} value={value} />
+        <PayloadValue label={title.toLowerCase()} showRaw={showRaw} value={value} />
       </>
     );
   } else if (hasPayload && loadState === 'loading') {

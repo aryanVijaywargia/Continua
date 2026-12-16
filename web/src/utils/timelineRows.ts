@@ -1,4 +1,5 @@
 import type { Span, TimelineEvent } from '../api/client';
+import { recordedName } from './format';
 
 export type TimelineRowType = 'engine' | 'span' | 'log';
 export type TimelineRowLevel = 'info' | 'warn' | 'error';
@@ -63,13 +64,14 @@ export function classifyTimelineLevel(event: TimelineEvent): TimelineRowLevel {
 
 export function timelineRowMessage(event: TimelineEvent): string {
   if (event.message) return event.message;
+  const spanName = recordedName(event.span_name);
   switch (event.event_type) {
     case 'span_started':
-      return `Span started${event.span_name ? ` · ${event.span_name}` : ''}`;
+      return `Span started${spanName ? ` · ${spanName}` : ''}`;
     case 'span_completed':
-      return `Span completed${event.span_name ? ` · ${event.span_name}` : ''}`;
+      return `Span completed${spanName ? ` · ${spanName}` : ''}`;
     case 'span_failed':
-      return `Span failed${event.span_name ? ` · ${event.span_name}` : ''}`;
+      return `Span failed${spanName ? ` · ${spanName}` : ''}`;
     case 'snapshot_marker':
       return 'Snapshot marker';
     case 'state_change':

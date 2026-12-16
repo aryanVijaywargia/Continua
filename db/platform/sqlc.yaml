@@ -60,3 +60,66 @@ sql:
               import: "github.com/google/uuid"
               type: "UUID"
               pointer: true
+  # The engine v2 journal (#457): its tables are in the platform SQLite file, and
+  # internal/engine/journal applies db/schema/engine/ on the first engine write. The
+  # types follow platformsqlite above. The queries run in a write transaction of the
+  # platform store or on its read pool, so none is prepared.
+  - engine: "sqlite"
+    queries: "queries/engine/"
+    schema:
+      - "../schema/"
+      - "../schema/engine/"
+    gen:
+      go:
+        package: "enginesqlite"
+        out: "../gen/go/enginesqlite"
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        omit_unused_structs: true
+        overrides:
+          - column: "engine_runs.id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "engine_runs.project_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "engine_runs.trace_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "engine_steps.run_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "engine_gates.id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "engine_gates.project_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "engine_gates.run_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "engine_gates.origin_run_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "engine_runs.source_run_id"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+              pointer: true
+          - column: "engine_runs.session_id"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+              pointer: true
+          - column: "engine_steps.source_run_id"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+              pointer: true
+          - column: "engine_steps.gate_id"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+              pointer: true
+          - column: "engine_gates.consumed_run_id"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+              pointer: true
+          - column: "engine_executors.run_id"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+              pointer: true

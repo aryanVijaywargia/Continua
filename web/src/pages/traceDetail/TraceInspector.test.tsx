@@ -67,9 +67,12 @@ function serveTrace(timeline: () => Promise<Response> | Response) {
   );
 }
 
-/** Waits for the inspector of the named step. */
+/**
+ * Waits for the inspector of the named step. Level 2 is the step's own heading:
+ * until the failed step is auto-selected, the trace summary names it at level 3.
+ */
 async function findStepInspector(stepName: string): Promise<HTMLElement> {
-  await screen.findByRole('heading', { name: stepName });
+  await screen.findByRole('heading', { level: 2, name: stepName });
   return screen.getByRole('complementary', { name: 'Inspector' });
 }
 
@@ -183,5 +186,23 @@ describe('TraceInspector step tabs', () => {
     await user.click(screen.getByRole('button', { name: 'Select step charge.create' }));
     inspector = await findStepInspector('charge.create');
     expect(selectedStepTab(inspector)).toHaveAccessibleName('Error');
+  });
+
+  it('shows the events load error, not "none recorded", on the Events and State diff tabs', async () => {
+    const user = userEvent.setup();
+    serveTrace(() => jsonResponse({ code: 'internal', message: 'boom' }, 500));
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const inspector = await findStepInspector('charge.create');
+    await user.click(within(stepTabs(inspector)).getByRole('tab', { name: 'Events' }));
+    expect(await within(inspector).findByRole('alert')).toHaveTextContent(
+      'Error loading events: boom'
+    );
+    expect(within(inspector).queryByText(/No events were recorded/)).not.toBeInTheDocument();
+
+    await user.click(within(stepTabs(inspector)).getByRole('tab', { name: 'State diff' }));
+    expect(within(inspector).getByRole('alert')).toHaveTextContent('Error loading events: boom');
+    expect(within(inspector).queryByText(/No state changes were recorded/)).not.toBeInTheDocument();
   });
 });

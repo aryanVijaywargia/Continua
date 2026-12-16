@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -123,8 +125,8 @@ func TestOpenReadOnly(t *testing.T) {
 	}
 }
 
-// A reader must create the -wal and -shm files of a closed WAL file. In a read-only
-// directory OpenReadOnly says so.
+// A reader creates the -wal and -shm files of a closed file and removes them at close.
+// In a read-only directory it cannot, and OpenReadOnly says so.
 func TestOpenReadOnly_InAReadOnlyDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a directory that the test user cannot write")
@@ -135,7 +137,15 @@ func TestOpenReadOnly_InAReadOnlyDirectory(t *testing.T) {
 	server, err := sqlite.Open(context.Background(), path)
 	require.NoError(t, err)
 	require.NoError(t, server.Close())
+
+	reader, err := sqlite.OpenReadOnly(context.Background(), path)
+	require.NoError(t, err)
+	_, err = reader.GetProjectByName(context.Background(), "p")
+	require.ErrorIs(t, err, store.ErrNotFound)
+	require.NoError(t, reader.Close())
 	require.NoFileExists(t, path+"-shm")
+	require.NoFileExists(t, path+"-wal")
+
 	require.NoError(t, os.Chmod(dir, 0o555))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
 
@@ -227,6 +237,88 @@ func TestRepairTraceTotals(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, repaired)
 	assert.Equal(t, want, listTraces())
+}
+
+// The repair's token totals stop at the INTEGER maximum, as the span triggers' do.
+// Its SUM failed on an integer overflow (#382).
+func TestRepairTraceTotals_TokenTotalsStopAtTheMaximum(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, filepath.Join(t.TempDir(), "continua.db"))
+	projectID := testutil.CreateProject(t, s).ID
+	traceID := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{ProjectID: projectID, TraceID: "huge-tokens"}).ID
+	for _, spanID := range []string{"a", "b"} {
+		testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
+			ProjectID: projectID, TraceID: traceID, SpanID: spanID, Name: spanID,
+			Type: "llm", Status: "completed", Level: "default", StartTime: t0Time(),
+			PromptTokens: testutil.Ptr[int64](1 << 62), CompletionTokens: testutil.Ptr[int64](1),
+		})
+	}
+
+	_, err := s.RepairTraceTotals(ctx)
+	require.NoError(t, err)
+	trace := testutil.TraceByExternalID(t, s, projectID, "huge-tokens")
+	assert.Equal(t, int64(math.MaxInt64), trace.TotalTokensIn)
+	assert.Equal(t, int64(2), trace.TotalTokensOut)
+}
+
+// A store that opens the file through a symbolic link shares its locks and its write gate
+// with one that opens the file itself: they share the data.
+func TestLocksFollowSymlinks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	direct := openStore(t, path)
+	linkDir := t.TempDir()
+	link := filepath.Join(linkDir, "continua.db")
+	require.NoError(t, os.Symlink(path, link))
+	linked := openStore(t, link)
+	_, err := linked.GetOrCreateProjectByName(ctx, "linked")
+	require.NoError(t, err)
+
+	unlock, locked, err := linked.TryLock(ctx, 1)
+	require.NoError(t, err)
+	require.True(t, locked)
+	_, locked, err = direct.TryLock(ctx, 1)
+	require.NoError(t, err)
+	assert.False(t, locked)
+	unlock()
+	unlock, locked, err = direct.TryLock(ctx, 1)
+	require.NoError(t, err)
+	require.True(t, locked)
+	unlock()
+
+	entries, err := os.ReadDir(linkDir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "every lock file must be next to the real file")
+}
+
+// Lock waits for the holder of the lock, or until its context ends.
+func TestLockWaitsForTheHolder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	first, second := openStore(t, path), openStore(t, path)
+	unlock, err := first.Lock(ctx, 1)
+	require.NoError(t, err)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = second.Lock(cancelled, 1)
+	require.ErrorIs(t, err, context.Canceled)
+
+	var released atomic.Bool
+	taken := make(chan error, 1)
+	go func() {
+		unlock, err := second.Lock(ctx, 1)
+		if err == nil {
+			assert.True(t, released.Load(), "two holders")
+			unlock()
+		}
+		taken <- err
+	}()
+	released.Store(true)
+	unlock()
+	require.NoError(t, <-taken)
 }
 
 // TryLock has one holder across the stores, as across processes, that open one file.

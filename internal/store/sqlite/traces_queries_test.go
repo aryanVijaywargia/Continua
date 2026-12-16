@@ -377,6 +377,7 @@ func TestEngineTraceShell(t *testing.T) {
 		Tags: params.Tags, Metadata: params.Metadata, Input: params.Input, Status: "running", StartTime: params.StartTime,
 		ServerReceivedAt: t0, CreatedAt: t0, UpdatedAt: t0, Version: testutil.Ptr(int64(1)),
 		TotalSpans: testutil.Ptr(int64(0)), TotalCost: testutil.Ptr(0.0), ErrorCount: testutil.Ptr(int64(0)),
+		InputTruncated: testutil.Ptr(int64(0)), OutputTruncated: testutil.Ptr(int64(0)),
 		EngineRunID: &runID, EngineRootRunID: &rootID, EngineChildDepth: params.EngineChildDepth,
 		EngineInstanceKey: params.EngineInstanceKey, EngineDefinitionName: params.EngineDefinitionName,
 		EngineDefinitionVersion: params.EngineDefinitionVersion, EngineRunStatus: params.EngineRunStatus,

@@ -117,7 +117,12 @@ def span(
 | `"retrieval"` | A retrieval / search step (vector store, BM25, etc.). |
 | `"embedding"` | An embedding model call. |
 | `"generation"` | A non-chat generation step (image, audio, structured output). |
+| `"evaluator"` | A step that scores or grades an output. |
+| `"guardrail"` | A safety or policy check on an input or output. |
 | `"default"` | Anything that doesn't fit the categories above. |
+
+The read API returns the kind in upper case, such as `EMBEDDING`, and `default` as
+`CUSTOM`.
 
 ### `SpanContext` event methods
 
@@ -165,6 +170,13 @@ The SDK uses Python `contextvars` internally:
 
 This means context propagates correctly across function calls, including async code that
 preserves `contextvars`. Threads need explicit context propagation.
+
+## Timestamps
+
+A trace or span takes `start_time` from the wall clock when it opens. Its `end_time`
+is `start_time` plus the elapsed time from `time.monotonic()`. If the wall clock steps
+back while the block runs (an NTP correction, a VM resume), `end_time` is still not
+before `start_time`, so the server accepts the record.
 
 ## Common patterns
 

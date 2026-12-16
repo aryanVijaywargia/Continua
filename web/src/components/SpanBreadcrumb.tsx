@@ -1,4 +1,6 @@
 import type { BreadcrumbSegment } from '../utils/failureAnalysis';
+import { stepLabel } from '../utils/format';
+import { StepName } from './ui/TraceName';
 
 interface SpanBreadcrumbProps {
   path: BreadcrumbSegment[];
@@ -35,10 +37,10 @@ export function SpanBreadcrumb({
                 <button
                   type="button"
                   className="truncate rounded-[3px] border border-line px-1.5 py-0.5 text-fg-2 hover:bg-hover hover:text-fg focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-                  aria-label={`Select ancestor span ${segment.name}`}
+                  aria-label={`Select ancestor span ${stepLabel(segment.name)}`}
                   onClick={() => onSelectSpan?.(segment.spanId)}
                 >
-                  {segment.name}
+                  <StepName name={segment.name} />
                 </button>
               ) : (
                 <span
@@ -47,7 +49,7 @@ export function SpanBreadcrumb({
                   }`}
                   aria-current={isCurrent ? 'page' : undefined}
                 >
-                  {segment.name}
+                  <StepName name={segment.name} />
                 </span>
               )}
 

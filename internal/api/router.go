@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
@@ -51,17 +53,53 @@ func newRouter(server *Server, resolver middleware.ProjectResolver, logRequests 
 	// All OpenAPI routes run for one project
 	r.Group(func(r chi.Router) {
 		r.Use(engineMiddleware(server))
+		r.Use(aiMiddleware(server))
 		r.Use(middleware.ResolveProject(resolver))
 
 		// Mount OpenAPI handlers
 		HandlerWithOptions(server, ChiServerOptions{
-			BaseRouter: r,
+			BaseRouter:       r,
+			ErrorHandlerFunc: writeParamError,
 		})
 	})
+
+	// An API path that no route takes fails as an API error, never as the SPA page.
+	for _, pattern := range apiFallbackPatterns {
+		r.Handle(pattern, http.HandlerFunc(writeNoAPIRoute))
+	}
 
 	// SPA: serve embedded web UI at root for production
 	// In development, Vite serves the UI directly
 	r.Handle("/*", web.Handler())
 
 	return r
+}
+
+// apiFallbackPatterns take every path under /api/ and /v1/ that no API route takes.
+var apiFallbackPatterns = []string{"/api/*", "/v1/*"}
+
+// writeNoAPIRoute answers a path under /api/ or /v1/ that no route takes with the
+// JSON error: 405 with an Allow header when a route takes the path with another
+// method, else 404. Both had a text/plain body (#382).
+func writeNoAPIRoute(w http.ResponseWriter, r *http.Request) {
+	routes := chi.RouteContext(r.Context()).Routes
+	var allowed []string
+	for _, method := range []string{
+		http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete,
+	} {
+		rctx := chi.NewRouteContext()
+		if routes.Match(rctx, method, r.URL.Path) && !slices.Contains(apiFallbackPatterns, rctx.RoutePattern()) {
+			allowed = append(allowed, method)
+		}
+	}
+	route := r.Method + " " + r.URL.Path
+	if len(allowed) == 0 {
+		writeError(w, http.StatusNotFound, "not_found", "no API route answers "+route)
+		return
+	}
+	for _, method := range allowed {
+		w.Header().Add("Allow", method)
+	}
+	writeError(w, http.StatusMethodNotAllowed, "method_not_allowed",
+		route+" is not allowed; the route takes "+strings.Join(allowed, ", "))
 }

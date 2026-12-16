@@ -109,6 +109,37 @@ describe('waterfallTime', () => {
     expect(layout.widthPercent).toBe(60);
   });
 
+  it('ends a running trace where its running steps are measured to (#633)', () => {
+    const spans = [
+      createSpan({ span_id: 'root', status: 'STARTED', started_at: '2026-03-14T10:00:00.000Z' }),
+      createSpan({ span_id: 'child', status: 'STARTED', started_at: '2026-03-14T10:00:01.000Z' }),
+    ];
+    const runningUntilMs = Date.parse('2026-03-14T10:01:45.000Z');
+
+    const window = deriveWaterfallWindow({
+      traceStartedAt: '2026-03-14T10:00:00.000Z',
+      traceEndedAt: undefined,
+      spans,
+      events: [],
+      runningUntilMs,
+    });
+
+    expect(window?.endMs).toBe(runningUntilMs);
+    expect(window?.durationMs).toBe(105_000);
+  });
+
+  it('keeps a finished trace on its recorded end', () => {
+    const window = deriveWaterfallWindow({
+      traceStartedAt: '2026-03-14T10:00:00.000Z',
+      traceEndedAt: '2026-03-14T10:00:02.000Z',
+      spans: [createSpan({ status: 'STARTED', started_at: '2026-03-14T10:00:01.000Z' })],
+      events: [],
+      runningUntilMs: Date.parse('2026-03-14T10:01:45.000Z'),
+    });
+
+    expect(window?.durationMs).toBe(2000);
+  });
+
   it('deduplicates short-window tick labels so instant traces do not crowd the axis', () => {
     const ticks = buildWaterfallTicks({
       startMs: 0,

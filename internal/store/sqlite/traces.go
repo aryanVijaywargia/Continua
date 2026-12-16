@@ -66,6 +66,12 @@ func traceFromRow(row *platformsqlite.Trace) (store.Trace, error) {
 		Metadata:                     jsonRaw(row.Metadata),
 		Input:                        jsonRaw(row.Input),
 		Output:                       jsonRaw(row.Output),
+		InputTruncated:               intBool(row.InputTruncated),
+		InputOriginalSizeBytes:       row.InputOriginalSizeBytes,
+		InputTruncationReason:        row.InputTruncationReason,
+		OutputTruncated:              intBool(row.OutputTruncated),
+		OutputOriginalSizeBytes:      row.OutputOriginalSizeBytes,
+		OutputTruncationReason:       row.OutputTruncationReason,
 		Status:                       row.Status,
 		StartTime:                    fromMicrosPtr(row.StartTime),
 		EndTime:                      fromMicrosPtr(row.EndTime),
@@ -209,6 +215,13 @@ func (t *Tx) UpsertTrace(ctx context.Context, params *store.UpsertTraceParams) (
 		EndTime:     microsPtr(params.EndTime),
 		NameSource:  int64(params.NameSource),
 		Now:         t.now,
+
+		InputTruncated:          boolInt(params.InputTruncated),
+		InputOriginalSizeBytes:  params.InputOriginalSizeBytes,
+		InputTruncationReason:   params.InputTruncationReason,
+		OutputTruncated:         boolInt(params.OutputTruncated),
+		OutputOriginalSizeBytes: params.OutputOriginalSizeBytes,
+		OutputTruncationReason:  params.OutputTruncationReason,
 	})
 	if err != nil {
 		return store.Trace{}, err

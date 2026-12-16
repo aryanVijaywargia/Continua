@@ -102,7 +102,7 @@ func projectOrErr(row platformsqlite.Project, err error) (store.Project, error) 
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return store.Project{}, store.ErrNotFound
-	case isUniqueViolation(err):
+	case IsUniqueViolation(err):
 		return store.Project{}, store.ErrProjectNameTaken
 	case err != nil:
 		return store.Project{}, err

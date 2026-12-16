@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { Trace } from '../../api/client';
 import { CopyButton } from '../../components/CopyButton';
+import { SessionName } from '../../components/ui/TraceName';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import { CompactPayloadInspector } from './CompactPayloadInspector';
 import { TraceLineageCard } from './TraceLineagePanels';
@@ -150,7 +151,7 @@ function TraceContextSection({
                   className="inline-flex min-w-0 flex-col text-left text-[var(--c-accent-text)] hover:opacity-80"
                 >
                   <span className="truncate text-xs font-medium text-[var(--c-text-primary)]">
-                    {trace.session_external_id ?? trace.session_id}
+                    <SessionName externalId={trace.session_external_id ?? trace.session_id} />
                   </span>
                   <span className="truncate font-mono text-[11px] text-[var(--c-text-muted)]">
                     {trace.session_id}

@@ -101,7 +101,9 @@ has:
 - An internal UUID primary key
 - An external `trace_id`
 - Aggregate rollup fields: duration, status, cost, token counts, error counts
-- Trace-level input/output payload fields
+- Trace-level input/output payload fields. Each has the truncation flag, original size,
+  and reason that a span's payload has. Ingest cuts a trace's `input`, `output`, and
+  `metadata` to 64 KiB, as it cuts a span's.
 
 ### Span
 
@@ -113,8 +115,9 @@ has:
 - A `trace_id` foreign key to the owning trace
 - An external `span_id` (TEXT)
 - An external `parent_span_id` (TEXT, no foreign key) for tree reconstruction
-- A `type` column for the span kind (`llm`, `tool`, `retrieval`, `agent`, `custom`); the
-  read API exposes this column as `kind`
+- A `type` column for the span kind (`default`, `llm`, `tool`, `agent`, `chain`,
+  `retrieval`, `embedding`, `generation`, `evaluator`, `guardrail`); the read API exposes
+  this column as `kind`, in upper case, with `default` as `CUSTOM`
 - `status`, `level`, timing, cost/token fields, model/provider fields, metadata, and
   span-level payloads
 
@@ -138,6 +141,14 @@ Other notes:
 - Explicit events are stored separately from spans
 - Trace timelines merge explicit events with synthetic lifecycle events derived from spans
 - Session compare currently focuses on semantic event types (`decision`, `effect`, `wait`)
+
+### AI settings (preview)
+
+`ai_settings` holds the model settings of the AI preview (`CONTINUA_AI_PREVIEW=1`) as one
+key and one text value per row: the provider, endpoint and models, the capabilities that a
+connection test measured, the hosts the user agreed to send data to, and the projects that
+turned redaction off. API keys are never in the database: they come from the environment,
+the OS keychain, or `$CONTINUA_HOME/credentials.json` (mode 0600).
 
 ## Identity rules
 

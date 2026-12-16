@@ -5,10 +5,6 @@ export function formatCount(count: number): string {
   return count.toLocaleString('en-US');
 }
 
-export function shortTraceId(id: string): string {
-  return id.slice(0, 8);
-}
-
 /** Filter keys that live behind the Advanced control. */
 export const ADVANCED_FILTER_KEYS = [
   'user_id',

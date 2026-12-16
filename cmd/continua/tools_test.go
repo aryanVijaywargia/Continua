@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -17,23 +16,18 @@ import (
 	"github.com/continua-ai/continua/internal/tools"
 )
 
-// runCommand runs the continua command with args and returns what it printed. The
-// default log level that a command sets returns to info when the test ends.
-func runCommand(t *testing.T, args ...string) (string, error) {
+// runTools runs continua tools with args and returns what it printed. The log level
+// that the command sets returns to info when the test ends.
+func runTools(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	t.Cleanup(func() { slog.SetLogLoggerLevel(slog.LevelInfo) })
-	var out bytes.Buffer
-	cmd := newRootCmd()
-	cmd.SetArgs(args)
-	cmd.SetOut(&out)
-	err := cmd.Execute()
-	return out.String(), err
+	return runCommand(t, strings.NewReader(""), append([]string{"tools"}, args...)...)
 }
 
 // tracesOf calls list_traces in project and returns the traces it printed.
 func tracesOf(t *testing.T, project, args string) []map[string]any {
 	t.Helper()
-	out, err := runCommand(t, "tools", "call", "list_traces", "--project", project, "--args", args)
+	out, err := runTools(t, "call", "list_traces", "--project", project, "--args", args)
 	require.NoError(t, err)
 	var result struct{ Traces []map[string]any }
 	require.NoError(t, json.Unmarshal([]byte(out), &result), out)
@@ -41,7 +35,7 @@ func tracesOf(t *testing.T, project, args string) []map[string]any {
 }
 
 func TestToolsList(t *testing.T) {
-	out, err := runCommand(t, "tools", "list")
+	out, err := runTools(t, "list")
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	require.Len(t, lines, len(tools.Registry)+1)
@@ -64,7 +58,7 @@ func TestToolsCallOnSQLite(t *testing.T) {
 	id := failed[0]["id"].(string)
 	assert.True(t, strings.HasPrefix(failed[0]["url"].(string), "/traces/"+id+"?project_id="))
 
-	out, err := runCommand(t, "tools", "call", "get_trace", "--project", "demo", "--args", `{"id": "`+id+`"}`)
+	out, err := runTools(t, "call", "get_trace", "--project", "demo", "--args", `{"id": "`+id+`"}`)
 	require.NoError(t, err)
 	var trace map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &trace))
@@ -73,11 +67,11 @@ func TestToolsCallOnSQLite(t *testing.T) {
 		"text": `{"alert":"Agent workflow stalled: no step completed in 10 minutes"}`,
 	}, trace["input"])
 
-	_, err = runCommand(t, "tools", "call", "list_traces", "--project", "absent")
+	_, err = runTools(t, "call", "list_traces", "--project", "absent")
 	require.EqualError(t, err, `no project is named "absent"`)
-	_, err = runCommand(t, "tools", "call", "list_traces", "--project", "demo", "--args", `{"project_id": "`+id+`"}`)
+	_, err = runTools(t, "call", "list_traces", "--project", "demo", "--args", `{"project_id": "`+id+`"}`)
 	require.ErrorIs(t, err, tools.ErrInvalidArguments)
-	_, err = runCommand(t, "tools", "call", "get_trace", "--project", "demo", "--args", `{"id": "01a276ed-7dbb-730d-8b9c-91fa106b5c06"}`)
+	_, err = runTools(t, "call", "get_trace", "--project", "demo", "--args", `{"id": "01a276ed-7dbb-730d-8b9c-91fa106b5c06"}`)
 	var respErr *tools.ResponseError
 	require.ErrorAs(t, err, &respErr)
 	assert.Equal(t, 404, respErr.Status)

@@ -1,0 +1,6 @@
+data: {"id":"gen-1765790000","object":"chat.completion.chunk","created":1765790000,"model":"anthropic/claude-sonnet-5.5","choices":[{"index":0,"delta":{"role":"assistant","content":"Look"},"finish_reason":null}]}
+
+: OPENROUTER PROCESSING
+
+data: {"id":"gen-1765790000","object":"chat.completion.chunk","created":1765790000,"model":"anthropic/claude-sonnet-5.5","error":{"code":502,"message":"Provider returned error"},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}
+
