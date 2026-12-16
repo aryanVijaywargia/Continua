@@ -947,6 +947,10 @@ export interface paths {
          *     updates the record, for example with `client_info` after the agent's
          *     `initialize`. A `run_id` that names no run gets `404`.
          *
+         *     An `executor_id` belongs to one process for its whole life. A new process must
+         *     not reuse the id of an earlier one: the server would take the calls of the
+         *     earlier process, whose results are lost, for calls that still run.
+         *
          */
         post: operations["registerExecutor"];
         delete?: never;
@@ -994,7 +998,8 @@ export interface paths {
          *     `in_doubt` at once. It marks none during the start grace (`ENGINE_START_GRACE`,
          *     default 3 s), which begins at the first engine write or attachment after a server
          *     start: when the grace ends, the write steps of every executor that did not attach
-         *     again become `in_doubt`. A `running` read step stays `running`.
+         *     again become `in_doubt`. A `running` read step stays `running`. An executor that
+         *     is not registered gets `404`.
          *
          */
         get: operations["attachExecutor"];
@@ -2804,6 +2809,7 @@ export interface components {
             version?: string;
         };
         ExecutorRegisterRequest: {
+            /** @description An id that the process makes for itself, such as a UUID. No other process uses it */
             executor_id: string;
             kind: components["schemas"]["ExecutorKind"];
             /** @description The MCP server name. A shim sends it. */
@@ -3042,7 +3048,8 @@ export interface components {
         /** @description The request conflicts with the engine's state, for example a call on a finished
          *     run, or a claim or abandon by a caller that does not hold the step. Code
          *     `engine_owned_elsewhere` means that another `continua` process owns the engine of
-         *     this home: only that process writes, and every process reads. Code
+         *     this home: only that process writes, and every process reads. Do not delete its
+         *     lock files to get past this answer. Code
          *     `engine_schema_outdated` means that the engine tables are older than this server,
          *     and that it cannot migrate them because another process owns the engine. Code
          *     `engine_schema_too_new` means that a newer `continua` wrote the engine tables.

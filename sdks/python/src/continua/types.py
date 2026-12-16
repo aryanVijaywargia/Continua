@@ -1487,7 +1487,11 @@ class ClientInfo(BaseModel):
 
 
 class ExecutorRegisterRequest(BaseModel):
-    executor_id: str = Field(..., min_length=1)
+    executor_id: str = Field(
+        ...,
+        description="An id that the process makes for itself, such as a UUID. No other process uses it",
+        min_length=1,
+    )
     kind: ExecutorKind
     server: str | None = Field(
         None, description="The MCP server name. A shim sends it."

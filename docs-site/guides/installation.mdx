@@ -146,13 +146,18 @@ Engine surface (preview: see [Roadmap](/roadmap) for status):
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `ENGINE_DATABASE_URL` | falls back to `DATABASE_URL` | Optional separate Postgres for the engine schema |
-| `ENGINE_START_GRACE` | `3s` | Engine v2 (SQLite only): how long after the engine starts in a new server process an executor, such as an MCP shim, has to attach again. Until then no running call is marked `in_doubt` |
+| `ENGINE_START_GRACE` | `3s` | Engine v2 (SQLite only): how long after the engine starts in a new server process an executor, such as an MCP shim, has to attach again. Until then no running call of an executor is marked `in_doubt`. A running call that the last server sent itself has no executor, and is marked when the engine starts |
 | `ENGINE_LEASE_COMPLETION_GRACE` | `0` | Optional clock-skew grace for remote activity complete, fail, and retry fences only |
 | `ENGINE_PROJECTION_RETENTION_AFTER` | unset | How long to retain projection state after a run reaches terminal state |
 | `ENGINE_HISTORY_RETENTION_AFTER` | unset | Retention window for run history. Must be greater than `ENGINE_PROJECTION_RETENTION_AFTER` |
 
 `/v1/engine/*` and OTLP trace ingestion (`POST /v1/traces`) need no setting: they are
 always on.
+
+Of the servers that use one `CONTINUA_HOME`, one at a time runs engine v2. It holds a lock
+on a file next to `continua.db`. Do not delete `continua.db.lock-*` or
+`continua.db.write.lock` while a server runs: a second server could then run the engine on
+the same data. A lock file that a stopped or killed server leaves behind blocks nothing.
 
 ## Troubleshooting
 

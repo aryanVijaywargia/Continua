@@ -1287,8 +1287,10 @@ type ExecutorRegisterRequest struct {
 	CaptureGroup *string `json:"capture_group,omitempty"`
 
 	// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
-	ClientInfo *ClientInfo  `json:"client_info,omitempty"`
-	Cwd        string       `json:"cwd"`
+	ClientInfo *ClientInfo `json:"client_info,omitempty"`
+	Cwd        string      `json:"cwd"`
+
+	// ExecutorId An id that the process makes for itself, such as a UUID. No other process uses it
 	ExecutorId string       `json:"executor_id"`
 	Kind       ExecutorKind `json:"kind"`
 
