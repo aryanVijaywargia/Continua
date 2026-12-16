@@ -1,8 +1,11 @@
 package api
 
 import (
+	"sync"
+
 	"go.uber.org/fx"
 
+	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
@@ -32,6 +35,9 @@ type Server struct {
 	authToken string
 	// version is the build version that GET /api/health reports.
 	version BuildVersion
+	// aiService builds the AI service on the first /api/ai request, so nothing AI
+	// runs at start. It is nil when the /api/ai routes are off (config.AIConfig).
+	aiService func() *ai.Service
 }
 
 // BuildVersion is the version that the build sets in cmd/continua, which
@@ -69,6 +75,9 @@ func newConfiguredServer(p serverParams) *Server {
 	server.allowedHosts = append([]string{p.Config.Server.Host}, p.Config.Server.AllowedHosts...)
 	server.authToken = p.Config.Server.AuthToken
 	server.version = p.Version
+	if p.Config.AI.Enabled {
+		server.aiService = sync.OnceValue(func() *ai.Service { return ai.NewService(p.Store, &p.Config.AI) })
+	}
 	if p.EngineControl != nil {
 		p.EngineControl.completionGrace = p.Config.Engine.LeaseCompletionGrace
 		server.engineControl = p.EngineControl

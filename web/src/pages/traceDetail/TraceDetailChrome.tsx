@@ -17,14 +17,6 @@ export function TraceDetailEmptyState({ children }: { children: ReactNode }) {
   );
 }
 
-export function TraceDetailErrorState({ children }: { children: ReactNode }) {
-  return (
-    <div className="app-page">
-      <div className="app-alert-error">{children}</div>
-    </div>
-  );
-}
-
 export function TraceDetailTabs({
   activeSection,
   eventCount,
@@ -34,7 +26,8 @@ export function TraceDetailTabs({
   replayPreviewEnabled,
 }: {
   activeSection: TraceDetailSectionId;
-  eventCount: number;
+  /** Leave it out while the count is not known; the tab then shows no count. */
+  eventCount?: number;
   hasEngine: boolean;
   /** Narrow layouts call the execution tab "Steps". */
   isNarrow: boolean;

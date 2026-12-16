@@ -1,0 +1,10 @@
+data: {"id":"chatcmpl-417","object":"chat.completion.chunk","created":1765790000,"model":"qwen3:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":"The user wants the digest."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-417","object":"chat.completion.chunk","created":1765790000,"model":"qwen3:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"","tool_calls":[{"id":"call_9vk3c2rx","index":0,"type":"function","function":{"name":"get_trace_digest","arguments":"{\"trace_id\":\"4f2a9c\"}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-417","object":"chat.completion.chunk","created":1765790000,"model":"qwen3:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-417","object":"chat.completion.chunk","created":1765790000,"model":"qwen3:8b","system_fingerprint":"fp_ollama","choices":[],"usage":{"prompt_tokens":318,"completion_tokens":24,"total_tokens":342}}
+
+data: [DONE]
+

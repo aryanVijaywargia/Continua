@@ -1,0 +1,3 @@
+data: {"id":"chatcmpl-9","object":"chat.completion.chunk","created":1765771200,"model":"gemma-3","choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":"stop"}]}
+
+data: [DONE]

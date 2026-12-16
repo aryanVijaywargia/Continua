@@ -24,6 +24,7 @@ linters:
         store-boundary:
           list-mode: lax
           files:
+            - "**/internal/ai/**"
             - "**/internal/api/**"
             - "**/internal/ingest/**"
             - "**/internal/maintenance/**"

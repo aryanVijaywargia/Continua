@@ -23,6 +23,7 @@ import {
   buildFailureAnalysis,
   buildSpanIndex,
 } from '../../utils/failureAnalysis';
+import { getTraceTiming } from '../../utils/format';
 import {
   buildReasoningEntries,
   buildTraceCostSeries,
@@ -35,11 +36,13 @@ import {
 } from '../../utils/spanTree';
 import { serializeSpanParam } from '../../utils/traceDetailSearchParams';
 import { computeOpenWaits } from '../../utils/waitStallAnalysis';
+import { deriveWaterfallWindow } from '../../utils/waterfallTime';
 import { useRetrySafetyAnalysis } from '../useRetrySafetyAnalysis';
 import { useWaitStallAnalysis } from '../useWaitStallAnalysis';
 import {
   TraceDetailWorkspaceContext,
   type PendingWorkState,
+  type TimelineLoadState,
   type TraceDetailWorkspaceValue,
 } from './traceDetailWorkspaceContext';
 
@@ -51,12 +54,14 @@ interface TraceDetailWorkspaceProviderProps {
   spans: Span[];
   events: TimelineEvent[];
   timelineStatus: TimelineTraceStatus | null;
-  hasTimelineSnapshot: boolean;
+  timelineLoad: TimelineLoadState;
   /** True once the spans query has succeeded for this trace. */
   isSpanDataReady: boolean;
   pendingWork: PendingWorkState;
   projectId: string | undefined;
   returnTo: string;
+  /** The time of the last successful span fetch (see the context field). */
+  nowMs: number;
   children: ReactNode;
 }
 
@@ -72,11 +77,12 @@ export function TraceDetailWorkspaceProvider({
   spans,
   events,
   timelineStatus,
-  hasTimelineSnapshot,
+  timelineLoad,
   isSpanDataReady,
   pendingWork,
   projectId,
   returnTo,
+  nowMs,
   children,
 }: TraceDetailWorkspaceProviderProps) {
   const location = useLocation();
@@ -84,6 +90,20 @@ export function TraceDetailWorkspaceProvider({
   const [activeMobileTab, setActiveMobileTab] =
     useState<MobileWorkspaceTabId>('summary');
 
+  const { running } = getTraceTiming(trace);
+  // Without a time range no step has a start, so the fallback measures nothing.
+  const traceEndMs = useMemo(
+    () =>
+      running
+        ? nowMs
+        : (deriveWaterfallWindow({
+            traceStartedAt: trace.started_at,
+            traceEndedAt: trace.ended_at,
+            spans,
+            events,
+          })?.endMs ?? nowMs),
+    [events, nowMs, running, spans, trace.ended_at, trace.started_at]
+  );
   const spanIndex = useMemo(() => buildSpanIndex(spans), [spans]);
   const failureAnalysis = useMemo(
     () => buildFailureAnalysis(spans, events, spanIndex),
@@ -203,10 +223,12 @@ export function TraceDetailWorkspaceProvider({
     spans,
     events,
     engineWait: trace.engine?.status === 'WAITING' ? trace.engine.wait_state : null,
-    hasTimelineSnapshot,
+    hasTimelineSnapshot: timelineLoad.hasSnapshot,
+    nowMs,
   });
   const retrySafetyAnalysisRaw = useRetrySafetyAnalysis(spans, events);
-  const showRetrySafety = timelineStatus === 'FAILED';
+  // Retry safety reads the effect events: with none loaded, it has no verdict.
+  const showRetrySafety = timelineStatus === 'FAILED' && timelineLoad.hasSnapshot;
   const retrySafetyAnalysis = showRetrySafety ? retrySafetyAnalysisRaw : null;
   const visibleRetrySafetyAssessments = showRetrySafety
     ? retrySafetyAnalysisRaw.spanAssessments
@@ -225,15 +247,25 @@ export function TraceDetailWorkspaceProvider({
     ).toString();
   }, [location.pathname, location.search, selectedSpanId]);
 
-  const exportTrace = useCallback(() => {
+  const exportTrace = useCallback(async () => {
+    let timeline = events;
+    // Until the timeline loads, `events` is empty: never export that as "no events".
+    if (!timelineLoad.hasSnapshot) {
+      const loaded = await timelineLoad.load();
+      if ('error' in loaded) {
+        return loaded.error;
+      }
+      timeline = loaded.events;
+    }
     downloadJsonFile(`continua-trace-${traceId}.json`, {
       exported_at: new Date().toISOString(),
       trace,
       spans,
-      timeline: events,
+      timeline,
       selected_span_id: selectedSpanId,
     });
-  }, [events, selectedSpanId, spans, trace, traceId]);
+    return null;
+  }, [events, selectedSpanId, spans, timelineLoad, trace, traceId]);
 
   const value = useMemo<TraceDetailWorkspaceValue>(
     () => ({
@@ -242,9 +274,12 @@ export function TraceDetailWorkspaceProvider({
       spans,
       events,
       timelineStatus,
+      timelineLoad,
       pendingWork,
       projectId,
       returnTo,
+      nowMs,
+      traceEndMs,
       spanIndex,
       spanTree,
       expandableSpanIds,
@@ -278,9 +313,12 @@ export function TraceDetailWorkspaceProvider({
       spans,
       events,
       timelineStatus,
+      timelineLoad,
       pendingWork,
       projectId,
       returnTo,
+      nowMs,
+      traceEndMs,
       spanIndex,
       spanTree,
       expandableSpanIds,

@@ -3,6 +3,7 @@ import { Zap } from 'lucide-react';
 import { type Trace } from '../../api/client';
 import { Chip, DataTable, Td, Th, Tr } from '../../components/DebuggerKit';
 import { PaginationControls } from '../../components/PaginationControls';
+import { TraceName } from '../../components/ui/TraceName';
 import { DateTime } from '../../components/ui/DateTime';
 import { StatusPill } from '../../components/ui/StatusPill';
 import {
@@ -196,7 +197,7 @@ function SessionTraceRow({
             state={{ returnTo }}
             className="truncate font-mono text-xs text-fg hover:underline"
           >
-            {trace.name}
+            <TraceName name={trace.name} />
           </Link>
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="truncate font-mono text-[11px] text-fg-3" title={trace.id}>

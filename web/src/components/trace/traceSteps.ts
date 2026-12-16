@@ -9,7 +9,7 @@ export interface StepDuration {
   ms: number | null;
   /** True when the value is computed from timestamps, not recorded. */
   derived: boolean;
-  /** True when the step has not ended yet. */
+  /** True when the step has not ended yet and its trace still runs. */
   running: boolean;
 }
 
@@ -27,12 +27,25 @@ function isLiveStatus(status: Span['status']): boolean {
   return status === 'STARTED' || status === 'SCHEDULED';
 }
 
+/** Tooltip for the derived duration of a step that was never closed. */
+export const NOT_CLOSED_TITLE = 'No end recorded; measured to the trace end.';
+
+/**
+ * True for a step that is still open when its trace is no longer running: it
+ * has a live status and no end, but it does not run any more (#669).
+ */
+export function isNotClosedStep(span: Span, traceRunning: boolean): boolean {
+  return !traceRunning && !span.ended_at && isLiveStatus(span.status);
+}
+
 /**
  * The duration of one step. A recorded `latency_ms` wins; otherwise the value
  * is derived from the recorded start and end timestamps. A step that has not
- * ended yet is measured up to `nowMs`.
+ * ended yet is measured up to `nowMs`. It is running only while the trace
+ * runs; in a finished trace it was not closed, and a step that starts at or
+ * after `nowMs` (the trace end) has no duration.
  */
-export function getStepDuration(span: Span, nowMs: number): StepDuration {
+export function getStepDuration(span: Span, nowMs: number, traceRunning: boolean): StepDuration {
   if (span.latency_ms != null && Number.isFinite(span.latency_ms)) {
     return { ms: span.latency_ms, derived: false, running: false };
   }
@@ -43,7 +56,12 @@ export function getStepDuration(span: Span, nowMs: number): StepDuration {
     return { ms: Math.max(0, endMs - startMs), derived: true, running: false };
   }
   if (startMs !== null && isLiveStatus(span.status)) {
-    return { ms: Math.max(0, nowMs - startMs), derived: true, running: true };
+    if (traceRunning) {
+      return { ms: Math.max(0, nowMs - startMs), derived: true, running: true };
+    }
+    if (nowMs > startMs) {
+      return { ms: nowMs - startMs, derived: true, running: false };
+    }
   }
 
   return { ms: null, derived: false, running: false };
@@ -75,6 +93,35 @@ export function getStepBarLayout(
     leftPercent: ((startMs - window.startMs) / window.durationMs) * 100,
     widthPercent: ((endMs - startMs) / window.durationMs) * 100,
   };
+}
+
+/** A step name keeps at least this width before the indent stops growing. */
+const MIN_STEP_NAME_PX = 120;
+
+interface StepIndentLayout {
+  /** Indent for each level of depth. */
+  perDepthPx: number;
+  /** Width the other parts of the name cell take: toggle, depth mark, kind tag, gaps. */
+  partsPx: number;
+}
+
+/**
+ * The indent of a step at `depth` in a name cell `widthPx` wide: one step of
+ * indent for each level, but never so much that the name gets less than
+ * MIN_STEP_NAME_PX. A `capped` step is deeper than its indent shows. A width
+ * that is not measured yet (0) caps nothing.
+ */
+export function getStepIndent(
+  depth: number,
+  widthPx: number,
+  { partsPx, perDepthPx }: StepIndentLayout
+): { capped: boolean; indentPx: number } {
+  const maxLevels =
+    widthPx > 0
+      ? Math.max(0, Math.floor((widthPx - partsPx - MIN_STEP_NAME_PX) / perDepthPx))
+      : depth;
+  const levels = Math.min(depth, maxLevels);
+  return { capped: levels < depth, indentPx: levels * perDepthPx };
 }
 
 /** Formats a step's share of the whole trace, e.g. "44%" or "<1%". */

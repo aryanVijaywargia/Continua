@@ -19,6 +19,13 @@ const (
 	BearerAuthScopes = "bearerAuth.Scopes"
 )
 
+// Defines values for AIKeySource.
+const (
+	Env      AIKeySource = "env"
+	File     AIKeySource = "file"
+	Keychain AIKeySource = "keychain"
+)
+
 // Defines values for CallAction.
 const (
 	CallActionDeny    CallAction = "deny"
@@ -478,6 +485,87 @@ const (
 	ListTracesParamsEngineRunStatusTerminated     ListTracesParamsEngineRunStatus = "terminated"
 	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
 )
+
+// AICapabilities defines model for AICapabilities.
+type AICapabilities struct {
+	// Cache Whether the provider caches the start of a request.
+	Cache bool `json:"cache"`
+
+	// ContextWindow The tokens that a request can hold.
+	ContextWindow int `json:"context_window"`
+
+	// ParallelTools Whether the model calls more than one tool in one turn.
+	ParallelTools bool `json:"parallel_tools"`
+
+	// TestedAt When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.
+	TestedAt *time.Time `json:"tested_at,omitempty"`
+
+	// Tools Whether the model calls tools.
+	Tools bool `json:"tools"`
+}
+
+// AIKey defines model for AIKey.
+type AIKey struct {
+	// Last4 The last 4 characters of the key. A key of 8 characters or fewer shows none.
+	Last4 *string `json:"last4,omitempty"`
+	Set   bool    `json:"set"`
+
+	// Source Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+	Source *AIKeySource `json:"source,omitempty"`
+}
+
+// AIKeySource Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+type AIKeySource string
+
+// AIProviderInfo defines model for AIProviderInfo.
+type AIProviderInfo struct {
+	// BaseUrl The endpoint that the provider uses when none is configured.
+	BaseUrl  string `json:"base_url"`
+	Name     string `json:"name"`
+	NeedsKey bool   `json:"needs_key"`
+}
+
+// AISettings defines model for AISettings.
+type AISettings struct {
+	ApiKey AIKey `json:"api_key"`
+
+	// BaseUrl The provider's endpoint, which is the configured one or the provider's default.
+	BaseUrl      string          `json:"base_url"`
+	Capabilities *AICapabilities `json:"capabilities,omitempty"`
+
+	// ConsentRequired Whether the user must agree before data goes to `remote_host`.
+	ConsentRequired bool `json:"consent_required"`
+
+	// FastModel The model for small, quick steps. When it is empty, `model` serves them.
+	FastModel string `json:"fast_model"`
+
+	// FromEnv The settings that the environment sets, which a change cannot touch: `provider`, `base_url`, `model`, `fast_model` and `api_key`.
+	FromEnv []string `json:"from_env"`
+	Model   string   `json:"model"`
+
+	// Provider The model provider, one of the `providers`; empty when none is configured.
+	Provider string `json:"provider"`
+
+	// Providers The providers that the server supports.
+	Providers []AIProviderInfo `json:"providers"`
+
+	// Redact Whether the selected project replaces secrets and personal data with placeholders before they go to a model. It is on unless the project turns it off.
+	Redact bool `json:"redact"`
+
+	// RemoteHost The host of the provider when it is not this machine; empty for a local model.
+	RemoteHost string `json:"remote_host"`
+}
+
+// AISettingsUpdate defines model for AISettingsUpdate.
+type AISettingsUpdate struct {
+	ApiKey      *string `json:"api_key,omitempty"`
+	BaseUrl     *string `json:"base_url,omitempty"`
+	ConsentHost *string `json:"consent_host,omitempty"`
+	FastModel   *string `json:"fast_model,omitempty"`
+	Model       *string `json:"model,omitempty"`
+	Provider    *string `json:"provider,omitempty"`
+	Redact      *bool   `json:"redact,omitempty"`
+}
 
 // BindRunRequest defines model for BindRunRequest.
 type BindRunRequest struct {
@@ -2344,6 +2432,18 @@ type NotImplemented = Error
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
 
+// GetAISettingsParams defines parameters for GetAISettings.
+type GetAISettingsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// UpdateAISettingsParams defines parameters for UpdateAISettings.
+type UpdateAISettingsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -2566,6 +2666,9 @@ type GetUndoPlanParams struct {
 
 // OTLPTracesJSONBody defines parameters for OTLPTraces.
 type OTLPTracesJSONBody = openapi_types.File
+
+// UpdateAISettingsJSONRequestBody defines body for UpdateAISettings for application/json ContentType.
+type UpdateAISettingsJSONRequestBody = AISettingsUpdate
 
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
@@ -2814,6 +2917,15 @@ func (a EngineWaitState) MarshalJSON() ([]byte, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// Read the AI settings
+	// (GET /api/ai/settings)
+	GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams)
+	// Change the AI settings
+	// (PUT /api/ai/settings)
+	UpdateAISettings(w http.ResponseWriter, r *http.Request, params UpdateAISettingsParams)
+	// Test the connection to the configured model
+	// (POST /api/ai/settings/test)
+	TestAISettings(w http.ResponseWriter, r *http.Request)
 	// List all projects in the deployment
 	// (GET /api/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
@@ -3017,6 +3129,24 @@ type ServerInterface interface {
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
 
 type Unimplemented struct{}
+
+// Read the AI settings
+// (GET /api/ai/settings)
+func (_ Unimplemented) GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Change the AI settings
+// (PUT /api/ai/settings)
+func (_ Unimplemented) UpdateAISettings(w http.ResponseWriter, r *http.Request, params UpdateAISettingsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Test the connection to the configured model
+// (POST /api/ai/settings/test)
+func (_ Unimplemented) TestAISettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
 
 // List all projects in the deployment
 // (GET /api/projects)
@@ -3422,6 +3552,92 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetAISettings operation middleware
+func (siw *ServerInterfaceWrapper) GetAISettings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAISettingsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAISettings(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAISettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAISettings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateAISettingsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAISettings(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestAISettings operation middleware
+func (siw *ServerInterfaceWrapper) TestAISettings(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestAISettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListProjects operation middleware
 func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.Request) {
@@ -5993,6 +6209,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/settings", wrapper.GetAISettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/ai/settings", wrapper.UpdateAISettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/settings/test", wrapper.TestAISettings)
+	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/projects", wrapper.ListProjects)
 	})

@@ -18,6 +18,11 @@ interface UseWaitStallAnalysisOptions {
   events: TimelineEvent[];
   engineWait?: EngineWaitState | null;
   hasTimelineSnapshot: boolean;
+  /**
+   * The time runtime and inactivity are measured up to. The trace page passes
+   * its span fetch time, so these agree with the step durations.
+   */
+  nowMs?: number;
 }
 
 interface WaitStallAnalysisCache {
@@ -36,6 +41,7 @@ export function useWaitStallAnalysis({
   events,
   engineWait,
   hasTimelineSnapshot,
+  nowMs = Date.now(),
 }: UseWaitStallAnalysisOptions): WaitStallAssessment | null {
   const cacheRef = useRef<WaitStallAnalysisCache | null>(null);
 
@@ -43,7 +49,7 @@ export function useWaitStallAnalysis({
     return null;
   }
 
-  const now = new Date();
+  const now = new Date(nowMs);
   const staleTraceSignal = evaluateStaleTraceSignal({
     traceStatus,
     traceStartedAt,
