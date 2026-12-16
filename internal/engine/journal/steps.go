@@ -273,6 +273,28 @@ func (r reader) StepByKey(ctx context.Context, runID uuid.UUID, stepKey string) 
 	return stepFromRow(&row)
 }
 
+// RunningExecutors returns the executors that have a running write step.
+func (t *Tx) RunningExecutors(ctx context.Context) ([]string, error) {
+	ids, err := t.q.ListRunningExecutors(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list the executors with running steps: %w", err)
+	}
+	return ids, nil
+}
+
+// MarkInDoubt marks the running write steps of an executor that is gone in_doubt, and
+// returns their number: each call may have run, and its result is lost. A nil executorID
+// selects the steps that no executor ran, the calls that the server itself sent
+// upstream. Running read steps stay running: a read that runs again does no harm, so it
+// needs no decision (#591).
+func (t *Tx) MarkInDoubt(ctx context.Context, executorID *string) (int64, error) {
+	marked, err := t.q.MarkStepsInDoubt(ctx, executorID)
+	if err != nil {
+		return 0, fmt.Errorf("mark the running steps of a gone executor in doubt: %w", err)
+	}
+	return marked, nil
+}
+
 // runSteps returns the run's steps in seq order.
 func (r reader) runSteps(ctx context.Context, runID uuid.UUID) ([]Step, error) {
 	rows, err := r.q.ListRunSteps(ctx, runID)

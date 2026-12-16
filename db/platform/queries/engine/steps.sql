@@ -64,3 +64,15 @@ SET pass_id = sqlc.narg(pass_id),
     ended_at = sqlc.narg(ended_at)
 WHERE run_id = sqlc.arg(run_id) AND seq = sqlc.arg(seq)
 RETURNING *;
+
+-- name: ListRunningExecutors :many
+-- The executors that have a running write step.
+SELECT DISTINCT CAST(executor_id AS TEXT) AS executor_id FROM engine_steps
+WHERE status = 'running' AND effect = 'write' AND executor_id IS NOT NULL;
+
+-- name: MarkStepsInDoubt :execrows
+-- The running write steps of one executor, or with a NULL executor_id those that no
+-- executor ran.
+UPDATE engine_steps
+SET status = 'in_doubt'
+WHERE status = 'running' AND effect = 'write' AND executor_id IS sqlc.narg(executor_id);

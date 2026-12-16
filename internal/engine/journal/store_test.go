@@ -362,6 +362,18 @@ func TestOpenStepQueriesSearchTheStatusIndex(t *testing.T) {
 			plan:  "SEARCH engine_steps USING COVERING INDEX idx_engine_steps_status (status=? AND executor_id>?)",
 		},
 		{
+			name: "executors with running write steps",
+			query: "SELECT DISTINCT CAST(executor_id AS TEXT) AS executor_id FROM engine_steps " +
+				"WHERE status = 'running' AND effect = 'write' AND executor_id IS NOT NULL",
+			plan: search + "(status=? AND executor_id>?)",
+		},
+		{
+			name:  "running write steps of a gone executor",
+			query: "SELECT * FROM engine_steps WHERE status = 'running' AND effect = 'write' AND executor_id IS ?",
+			plan:  search + "(status=? AND executor_id=?)",
+			args:  []any{"shim-1"},
+		},
+		{
 			name:  "running steps of an executor",
 			query: "SELECT * FROM engine_steps WHERE status = ? AND executor_id = ?",
 			plan:  search + "(status=? AND executor_id=?)",

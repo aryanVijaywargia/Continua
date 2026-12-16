@@ -8,7 +8,8 @@
 // same file. A read on a file without the engine tables creates nothing: a get finds
 // nothing (ErrNotFound), and a list or a count is empty. A read never migrates and never
 // waits for a writer: on tables of another version it fails, with ErrSchemaOutdated or
-// sqlite.ErrSchemaTooNew.
+// ErrSchemaTooNew. The process that owns the engine migrates older tables before it
+// reads (internal/engine/supervisor).
 //
 // One writer. Every write runs in a write transaction of the platform store
 // (sqlite.Store.WithEngineTx), on its one write connection and under its write gate. So
@@ -44,9 +45,13 @@ const component = "engine"
 // journal does not have, or that belongs to another project. It is a store.ErrNotFound.
 var ErrNotFound = fmt.Errorf("journal: %w", store.ErrNotFound)
 
-// ErrSchemaOutdated reports a read on engine tables that are older than this binary. The
-// next write migrates them.
+// ErrSchemaOutdated reports a read on engine tables that are older than this binary.
+// Migrate, or the next write, migrates them.
 var ErrSchemaOutdated = errors.New("journal: the engine tables are older than this binary")
+
+// ErrSchemaTooNew reports engine tables that a newer continua wrote. This binary neither
+// reads nor writes them.
+var ErrSchemaTooNew = sqlite.ErrSchemaTooNew
 
 // Store is the journal on one platform SQLite store.
 type Store struct {
@@ -80,7 +85,7 @@ func (t *Tx) Now() time.Time {
 // WithTx runs fn in one write transaction and commits when fn returns nil. It creates
 // the engine tables first, when the file does not have them.
 func (s *Store) WithTx(ctx context.Context, fn func(*Tx) error) error {
-	if err := s.ensureSchema(ctx); err != nil {
+	if err := s.Migrate(ctx); err != nil {
 		return err
 	}
 	return s.db.WithEngineTx(ctx, func(sqlTx *sql.Tx, platform store.Tx) error {
@@ -90,9 +95,9 @@ func (s *Store) WithTx(ctx context.Context, fn func(*Tx) error) error {
 	})
 }
 
-// ensureSchema applies the engine migrations that the file does not have yet, once in
-// this process. sqlite.Migrate applies nothing when another process has applied them.
-func (s *Store) ensureSchema(ctx context.Context) error {
+// Migrate creates the engine tables, or brings older ones to this binary's version, once
+// in this process. It applies nothing when another process has applied the migrations.
+func (s *Store) Migrate(ctx context.Context) error {
 	if s.ready.Load() {
 		return nil
 	}
@@ -106,6 +111,13 @@ func (s *Store) ensureSchema(ctx context.Context) error {
 	}
 	s.ready.Store(true)
 	return nil
+}
+
+// CheckSchema reports with ErrSchemaOutdated or ErrSchemaTooNew that a read would fail on
+// the version of the engine tables. A file without the engine tables passes.
+func (s *Store) CheckSchema(ctx context.Context) error {
+	_, err := s.schemaExists(ctx)
+	return err
 }
 
 // schemaExists reports whether the file has the engine tables, and fails when their
@@ -130,7 +142,7 @@ func (s *Store) schemaExists(ctx context.Context) (bool, error) {
 	if known := len(migrations); version != known {
 		mismatch := ErrSchemaOutdated
 		if version > known {
-			mismatch = sqlite.ErrSchemaTooNew
+			mismatch = ErrSchemaTooNew
 		}
 		return false, fmt.Errorf("%w: engine schema version %d, this binary knows %d", mismatch, version, known)
 	}

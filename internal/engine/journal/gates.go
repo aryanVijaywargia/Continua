@@ -184,7 +184,8 @@ func (t *Tx) InsertGate(ctx context.Context, g *Gate) (Gate, error) {
 // UpdateGate writes the fields of g that change after it opens: Status, its holder
 // (RunID and Seq), Decision, ConsumedRunID and ConsumedSeq. It writes them only when the
 // stored gate is in status from, and fails with ErrGateConflict otherwise: of two
-// decisions, or two claims, the first wins.
+// decisions, or two claims, the first wins. The caller must read g in this Tx: the update
+// writes the whole row, and from guards only the status.
 func (t *Tx) UpdateGate(ctx context.Context, g *Gate, from GateStatus) (Gate, error) {
 	var c codec
 	d := c.decision(g.Decision)
