@@ -37,30 +37,46 @@ type PayloadRef struct {
 	Size int64 `json:"size_bytes"`
 }
 
-// PutPayload stores value, compacted, and returns its reference: inline up to
-// InlineLimit bytes, else by SHA-256 in engine_payloads. A value that is stored already
-// is not stored again, so a fork or a replay that serves a recorded value costs nothing.
-func (t *Tx) PutPayload(ctx context.Context, value json.RawMessage) (PayloadRef, error) {
+// PreparedPayload is a value that PreparePayload compacted and hashed.
+type PreparedPayload struct {
+	ref PayloadRef
+	// body is the value's bytes when it is stored by hash.
+	body []byte
+}
+
+// PreparePayload compacts and hashes value for PutPayload. It uses no transaction: a
+// caller prepares a large value before WithTx, so the file's one writer does not wait for
+// the hash.
+func PreparePayload(value json.RawMessage) (PreparedPayload, error) {
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, value); err != nil {
-		return PayloadRef{}, fmt.Errorf("payload is not JSON: %w", err)
+		return PreparedPayload{}, fmt.Errorf("payload is not JSON: %w", err)
 	}
 	body := compact.Bytes()
 	size := int64(len(body))
 	switch {
 	case size > MaxPayloadBytes:
-		return PayloadRef{}, fmt.Errorf("%w: %d bytes, the limit is %d", ErrPayloadTooLarge, size, MaxPayloadBytes)
+		return PreparedPayload{}, fmt.Errorf("%w: %d bytes, the limit is %d", ErrPayloadTooLarge, size, MaxPayloadBytes)
 	case size <= InlineLimit:
-		return PayloadRef{Value: body, Size: size}, nil
+		return PreparedPayload{ref: PayloadRef{Value: body, Size: size}}, nil
 	}
 	sum := sha256.Sum256(body)
-	hash := hex.EncodeToString(sum[:])
-	if err := t.q.PutPayload(ctx, enginesqlite.PutPayloadParams{
-		Sha256: hash, SizeBytes: size, Body: body, CreatedAt: t.now.UnixMicro(),
-	}); err != nil {
-		return PayloadRef{}, fmt.Errorf("store payload %s: %w", hash, err)
+	return PreparedPayload{ref: PayloadRef{SHA256: hex.EncodeToString(sum[:]), Size: size}, body: body}, nil
+}
+
+// PutPayload stores p and returns its reference: inline up to InlineLimit bytes, else by
+// SHA-256 in engine_payloads. A value that is stored already is not stored again, so a
+// fork or a replay that serves a recorded value costs nothing.
+func (t *Tx) PutPayload(ctx context.Context, p PreparedPayload) (PayloadRef, error) {
+	if p.ref.SHA256 == "" {
+		return p.ref, nil
 	}
-	return PayloadRef{SHA256: hash, Size: size}, nil
+	if err := t.q.PutPayload(ctx, enginesqlite.PutPayloadParams{
+		Sha256: p.ref.SHA256, SizeBytes: p.ref.Size, Body: p.body, CreatedAt: t.now.UnixMicro(),
+	}); err != nil {
+		return PayloadRef{}, fmt.Errorf("store payload %s: %w", p.ref.SHA256, err)
+	}
+	return p.ref, nil
 }
 
 // Payload returns the bytes of the payload whose SHA-256, in lowercase hex, is hash.

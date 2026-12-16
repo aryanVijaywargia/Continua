@@ -2,7 +2,6 @@ package journal_test
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -36,8 +35,7 @@ func TestGateRoundTrip(t *testing.T) {
 	f.write(t, func(ctx context.Context, tx *journal.Tx) {
 		step, err := tx.InsertStep(ctx, newStep(origin.ID, "a"))
 		require.NoError(t, err)
-		input, err := tx.PutPayload(ctx, json.RawMessage(`{"pr":7}`))
-		require.NoError(t, err)
+		input := putPayload(ctx, t, tx, `{"pr":7}`)
 		want = newGate(f.project, &step)
 		want.Kind, want.Input, want.Candidates = journal.GateKindDivergence, &input, []int64{3, 5}
 		want.PolicyVersion, want.PolicyRule = ptr(int64(2)), ptr("servers.github.tools[0]")
@@ -50,8 +48,7 @@ func TestGateRoundTrip(t *testing.T) {
 	f.write(t, func(ctx context.Context, tx *journal.Tx) {
 		holder, err := tx.InsertStep(ctx, newStep(retry.ID, "a"))
 		require.NoError(t, err)
-		edited, err := tx.PutPayload(ctx, json.RawMessage(`{"pr":8}`))
-		require.NoError(t, err)
+		edited := putPayload(ctx, t, tx, `{"pr":8}`)
 		want.Status = journal.GateStatusConsumed
 		want.Decision = &journal.GateDecision{
 			ID: "d1", Verdict: journal.GateVerdictUseRecorded, Scope: journal.GateScopeOnce, EditedInput: &edited,
@@ -59,13 +56,13 @@ func TestGateRoundTrip(t *testing.T) {
 		}
 		want.RunID, want.Seq = holder.RunID, holder.Seq
 		want.ConsumedRunID, want.ConsumedSeq = &holder.RunID, &holder.Seq
-		got, err := tx.UpdateGate(ctx, want)
+		got, err := tx.UpdateGate(ctx, want, journal.GateStatusPending)
 		require.NoError(t, err)
 		assert.Equal(t, *want, got)
 		got, err = tx.Gate(ctx, want.ID)
 		require.NoError(t, err)
 		assert.Equal(t, *want, got)
-		_, err = tx.UpdateGate(ctx, &journal.Gate{ID: uuid.New(), Status: journal.GateStatusExpired, RunID: retry.ID, Seq: 1})
+		_, err = tx.UpdateGate(ctx, &journal.Gate{ID: uuid.New(), Status: journal.GateStatusExpired, RunID: retry.ID, Seq: 1}, journal.GateStatusPending)
 		assert.ErrorIs(t, err, journal.ErrNotFound)
 	})
 
@@ -73,6 +70,62 @@ func TestGateRoundTrip(t *testing.T) {
 		detail, err := f.j.GetRun(ctx, f.project, run.ID)
 		require.NoError(t, err)
 		assert.Equal(t, []journal.Gate{*want}, detail.Gates)
+	}
+}
+
+// Of two decisions on a gate, and of two claims of it, the first wins. The second fails
+// and changes nothing.
+func TestUpdateGateNeedsTheExpectedStatus(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	var pending journal.Gate
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		step, err := tx.InsertStep(ctx, newStep(run.ID, "a"))
+		require.NoError(t, err)
+		pending, err = tx.InsertGate(ctx, newGate(f.project, &step))
+		require.NoError(t, err)
+	})
+	decided := func(status journal.GateStatus, verdict journal.GateVerdict, id string) journal.Gate {
+		g := pending
+		g.Status = status
+		g.Decision = &journal.GateDecision{
+			ID: id, Verdict: verdict, Scope: journal.GateScopeOnce, DecidedBy: "local", DecidedAt: pending.RequestedAt,
+		}
+		return g
+	}
+	approved := decided(journal.GateStatusApproved, journal.GateVerdictApprove, "d1")
+	consumed := approved
+	consumed.Status, consumed.ConsumedRunID, consumed.ConsumedSeq = journal.GateStatusConsumed, &run.ID, ptr(int64(1))
+	otherClaim := consumed
+	otherClaim.ConsumedSeq = ptr(int64(2))
+
+	tests := []struct {
+		name    string
+		gate    journal.Gate
+		from    journal.GateStatus
+		want    journal.Gate
+		wantErr error
+	}{
+		{name: "claim before the decision", gate: consumed, from: journal.GateStatusApproved, want: pending, wantErr: journal.ErrGateConflict},
+		{name: "first decision", gate: approved, from: journal.GateStatusPending, want: approved},
+		{
+			name: "second decision", gate: decided(journal.GateStatusRejected, journal.GateVerdictReject, "d2"),
+			from: journal.GateStatusPending, want: approved, wantErr: journal.ErrGateConflict,
+		},
+		{name: "first claim", gate: consumed, from: journal.GateStatusApproved, want: consumed},
+		{name: "second claim", gate: otherClaim, from: journal.GateStatusApproved, want: consumed, wantErr: journal.ErrGateConflict},
+	}
+	for _, tt := range tests {
+		err := f.j.WithTx(ctx, func(tx *journal.Tx) error {
+			_, err := tx.UpdateGate(ctx, &tt.gate, tt.from)
+			return err
+		})
+		require.ErrorIs(t, err, tt.wantErr, tt.name)
+		got, err := f.j.GetGate(ctx, f.project, pending.ID)
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, got, tt.name)
 	}
 }
 

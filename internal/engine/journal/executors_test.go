@@ -12,7 +12,7 @@ import (
 )
 
 // Registering an executor again updates every field and keeps the time of the first
-// registration.
+// registration. Without a run it keeps its binding.
 func TestRegisterExecutor(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -36,6 +36,16 @@ func TestRegisterExecutor(t *testing.T) {
 	}
 	f.write(t, func(ctx context.Context, tx *journal.Tx) {
 		got, err := tx.RegisterExecutor(ctx, want)
+		require.NoError(t, err)
+		want.UpdatedAt = tx.Now()
+		assert.Equal(t, *want, got)
+	})
+	// The shim registers again after a reconnect and does not know its run: it stays
+	// bound to the run that the server chose.
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		again := *want
+		again.RunID = nil
+		got, err := tx.RegisterExecutor(ctx, &again)
 		require.NoError(t, err)
 		want.UpdatedAt = tx.Now()
 		assert.Equal(t, *want, got)

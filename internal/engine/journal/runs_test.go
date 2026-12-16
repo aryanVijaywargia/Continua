@@ -3,6 +3,7 @@ package journal_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -17,8 +18,8 @@ import (
 
 func ptr[T any](v T) *T { return &v }
 
-// The same name and run key return the run that the first create made. Without a key,
-// and with another name or key, each create makes a run.
+// The same name and run key return the run that the first create made, and create no
+// trace. Without a key, and with another name or key, each create makes a run.
 func TestCreateRunIsIdempotentByNameAndKey(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -32,27 +33,61 @@ func TestCreateRunIsIdempotentByNameAndKey(t *testing.T) {
 		wantCreated bool
 	}{
 		{name: "same name and key", runName: "agent", key: ptr("ticket-1")},
+		{name: "same name and key again", runName: "agent", key: ptr("ticket-1")},
 		{name: "other key", runName: "agent", key: ptr("ticket-2"), wantCreated: true},
 		{name: "other name", runName: "refund", key: ptr("ticket-1"), wantCreated: true},
 		{name: "no key", runName: "agent", wantCreated: true},
 		{name: "no key again", runName: "agent", wantCreated: true},
 	}
+	want := 1
 	for _, tt := range tests {
 		f.write(t, func(ctx context.Context, tx *journal.Tx) {
-			r, err := newRun(ctx, tx, f.project)
-			require.NoError(t, err)
+			r := newRun(f.project)
 			r.Name, r.RunKey = tt.runName, tt.key
-			run, created, err := tx.CreateRun(ctx, r)
+			run, created, err := tx.CreateRun(ctx, r, newTrace(ctx, tx, f.project))
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantCreated, created, tt.name)
 			if !tt.wantCreated {
 				assert.Equal(t, first, run, tt.name)
 			}
 		})
+		if tt.wantCreated {
+			want++
+		}
+		assert.Equal(t, want, f.count(t, "SELECT count(*) FROM engine_runs"), tt.name)
+		assert.Equal(t, want, f.count(t, "SELECT count(*) FROM traces"), tt.name)
 	}
-	runs, err := f.j.ListRuns(ctx, journal.RunFilter{ProjectID: f.project, Limit: 10})
+
+	got, err := f.j.RunByKey(ctx, f.project, "agent", "ticket-1")
 	require.NoError(t, err)
-	assert.Equal(t, 5, runs.Total)
+	assert.Equal(t, first, got)
+	_, err = f.j.RunByKey(ctx, f.project, "agent", "ticket-3")
+	assert.ErrorIs(t, err, journal.ErrNotFound)
+}
+
+// A create that cannot have its trace fails and creates no run.
+func TestCreateRunNeedsItsOwnTrace(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	first := f.createRun(t, nil)
+	refused := errors.New("trace refused")
+	tests := []struct {
+		name     string
+		newTrace func() (uuid.UUID, error)
+		wantErr  error
+	}{
+		{name: "the trace of another run", newTrace: func() (uuid.UUID, error) { return first.TraceID, nil }, wantErr: journal.ErrTraceHasRun},
+		{name: "no trace", newTrace: func() (uuid.UUID, error) { return uuid.Nil, refused }, wantErr: refused},
+	}
+	for _, tt := range tests {
+		err := f.j.WithTx(ctx, func(tx *journal.Tx) error {
+			_, _, err := tx.CreateRun(ctx, newRun(f.project), tt.newTrace)
+			return err
+		})
+		require.ErrorIs(t, err, tt.wantErr, tt.name)
+		assert.Equal(t, 1, f.count(t, "SELECT count(*) FROM engine_runs"), tt.name)
+	}
 }
 
 // Every field of a run reads back as it was written, at create and after an update.
@@ -64,14 +99,9 @@ func TestRunRoundTrip(t *testing.T) {
 
 	var written *journal.Run
 	f.write(t, func(ctx context.Context, tx *journal.Tx) {
-		session, err := tx.Platform.UpsertSessionContext(ctx, f.project, "session-1", store.SessionContextParams{})
-		require.NoError(t, err)
-		output, err := tx.PutPayload(ctx, json.RawMessage(`{"id": 7}`))
-		require.NoError(t, err)
-		catalog, err := tx.PutPayload(ctx, json.RawMessage(`{"github":"`+strings.Repeat("x", journal.InlineLimit)+`"}`))
-		require.NoError(t, err)
-		run, err := newRun(ctx, tx, f.project)
-		require.NoError(t, err)
+		output := putPayload(ctx, t, tx, `{"id": 7}`)
+		catalog := putPayload(ctx, t, tx, `{"github":"`+strings.Repeat("x", journal.InlineLimit)+`"}`)
+		run := newRun(f.project)
 		run.RunKey = ptr("ticket-1")
 		run.Mode, run.Status = journal.RunModeReplay, journal.RunStatusArmed
 		run.SourceRunID, run.ReplayThroughSeq = &source.ID, ptr(int64(3))
@@ -81,12 +111,19 @@ func TestRunRoundTrip(t *testing.T) {
 		run.Process = &journal.Process{PID: 42, StartTime: 1_700_000_000_000}
 		run.PolicyVersion = ptr(int64(2))
 		run.ToolCatalog = &catalog
-		run.SessionID = &session.ID
 		run.LastCallAt = ptr(tx.Now().Add(-time.Minute))
 
-		created, _, err := tx.CreateRun(ctx, run)
+		created, _, err := tx.CreateRun(ctx, run, func() (uuid.UUID, error) {
+			session, err := tx.Platform.UpsertSessionContext(ctx, f.project, "session-1", store.SessionContextParams{})
+			run.SessionID = &session.ID
+			if err != nil {
+				return uuid.Nil, err
+			}
+			return newTrace(ctx, tx, f.project)()
+		})
 		require.NoError(t, err)
-		run.ID, run.CreatedAt, run.UpdatedAt = created.ID, tx.Now(), tx.Now()
+		require.NotNil(t, created.SessionID)
+		run.ID, run.TraceID, run.CreatedAt, run.UpdatedAt = created.ID, created.TraceID, tx.Now(), tx.Now()
 		assert.Equal(t, *run, created)
 		written = run
 	})

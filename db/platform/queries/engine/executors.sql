@@ -1,5 +1,6 @@
 -- name: RegisterExecutor :one
--- Registering an executor again updates it and keeps its first registered_at.
+-- Registering an executor again updates it and keeps its first registered_at. Without a
+-- run_id it also keeps the run that it is bound to.
 INSERT INTO engine_executors (
     executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info,
     capture_group, run_id, registered_at, updated_at
@@ -17,7 +18,7 @@ SET kind = excluded.kind,
     pid_chain = excluded.pid_chain,
     client_info = excluded.client_info,
     capture_group = excluded.capture_group,
-    run_id = excluded.run_id,
+    run_id = coalesce(excluded.run_id, engine_executors.run_id),
     updated_at = excluded.updated_at
 RETURNING *;
 

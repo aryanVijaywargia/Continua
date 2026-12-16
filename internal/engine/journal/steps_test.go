@@ -104,7 +104,9 @@ func TestStepKeysAreUniqueInTheRun(t *testing.T) {
 	}
 }
 
-// Every field of a step reads back as it was written, at insert and after an update.
+// Every field of a step reads back as it was written, at insert and after an update. An
+// inline value and an undo spec keep their bytes: <, > and & are not escaped, so the size
+// stays right.
 func TestStepRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -114,8 +116,8 @@ func TestStepRoundTrip(t *testing.T) {
 
 	var want *journal.Step
 	f.write(t, func(ctx context.Context, tx *journal.Tx) {
-		input, err := tx.PutPayload(ctx, json.RawMessage(`{"pr":7}`))
-		require.NoError(t, err)
+		const inputJSON = `{"pr":7,"title":"<b>a && b</b>"}`
+		input := putPayload(ctx, t, tx, inputJSON)
 		want = newStep(run.ID, "a")
 		want.StepName, want.Input, want.EffectiveInput = ptr("merge"), &input, &input
 		want.JSONRPCID, want.ExecutorID, want.Attempt = ptr("3"), ptr("shim-1"), 1
@@ -126,14 +128,15 @@ func TestStepRoundTrip(t *testing.T) {
 		require.NoError(t, err)
 		want.Seq = 1
 		assert.Equal(t, *want, got)
+		assert.Equal(t, inputJSON, string(got.Input.Value))
+		assert.Equal(t, int64(len(inputJSON)), got.Input.Size)
 
-		output, err := tx.PutPayload(ctx, json.RawMessage(`{"merged":true}`))
-		require.NoError(t, err)
+		output := putPayload(ctx, t, tx, `{"merged":true}`)
 		gateID := uuid.New()
 		want.Status, want.Output, want.IsError = journal.StepStatusCompleted, &output, true
 		want.PassID, want.Occurrence, want.Resumed = ptr("pass-2"), ptr(int64(2)), true
 		want.GateID, want.Error = &gateID, ptr("slow")
-		want.UndoState, want.UndoSpec = journal.UndoStateAvailable, json.RawMessage(`{"tool":"revert"}`)
+		want.UndoState, want.UndoSpec = journal.UndoStateAvailable, json.RawMessage(`{"tool":"revert","args":{"note":"<a> & <b>"}}`)
 		want.EndedAt = ptr(tx.Now().Add(time.Second))
 		got, err = tx.UpdateStep(ctx, want)
 		require.NoError(t, err)

@@ -43,25 +43,25 @@ func TestPayloads(t *testing.T) {
 			if tt.want == "" {
 				tt.want = tt.value
 			}
-			var ref journal.PayloadRef
-			put := func(tx *journal.Tx) (err error) {
-				ref, err = tx.PutPayload(ctx, json.RawMessage(tt.value))
-				return err
-			}
-			err := f.j.WithTx(ctx, put)
+			prepared, err := journal.PreparePayload(json.RawMessage(tt.value))
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				assert.Equal(t, tt.wantErr == journal.ErrPayloadTooLarge.Error(), errors.Is(err, journal.ErrPayloadTooLarge))
 				return
 			}
 			require.NoError(t, err)
-			// A value that is stored already is not stored again.
-			require.NoError(t, f.j.WithTx(ctx, put))
+			// The second put finds the value stored.
+			var ref journal.PayloadRef
+			for range 2 {
+				f.write(t, func(ctx context.Context, tx *journal.Tx) {
+					ref, err = tx.PutPayload(ctx, prepared)
+					require.NoError(t, err)
+				})
+			}
 
 			assert.Equal(t, int64(len(tt.want)), ref.Size)
 			assert.Equal(t, tt.wantInline, ref.SHA256 == "")
-			var stored int
-			require.NoError(t, f.db.ReadDB().QueryRowContext(ctx, "SELECT count(*) FROM engine_payloads").Scan(&stored))
+			stored := f.count(t, "SELECT count(*) FROM engine_payloads")
 			if tt.wantInline {
 				assert.Zero(t, stored)
 				assert.Equal(t, tt.want, string(ref.Value))

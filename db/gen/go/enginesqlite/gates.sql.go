@@ -392,7 +392,7 @@ SET status = ?1,
     decided_at = ?12,
     consumed_run_id = ?13,
     consumed_seq = ?14
-WHERE id = ?15
+WHERE id = ?15 AND status = ?16
 RETURNING id, project_id, kind, status, run_id, seq, origin_run_id, server, tool, args_hash, input_ref, candidates, policy_version, policy_rule, on_timeout, requested_at, expires_at, decision_id, verdict, scope, edited_input_ref, supplied_output_ref, candidate_seq, comment, decided_by, decided_at, consumed_run_id, consumed_seq
 `
 
@@ -412,10 +412,12 @@ type UpdateGateParams struct {
 	ConsumedRunID     *uuid.UUID
 	ConsumedSeq       *int64
 	ID                uuid.UUID
+	ExpectedStatus    string
 }
 
 // Writes the columns that change after a gate opens: its status, its holder, its
-// decision and the step that consumed it.
+// decision and the step that consumed it. It writes nothing when the gate is not in
+// expected_status.
 func (q *Queries) UpdateGate(ctx context.Context, arg UpdateGateParams) (EngineGate, error) {
 	row := q.db.QueryRowContext(ctx, updateGate,
 		arg.Status,
@@ -433,6 +435,7 @@ func (q *Queries) UpdateGate(ctx context.Context, arg UpdateGateParams) (EngineG
 		arg.ConsumedRunID,
 		arg.ConsumedSeq,
 		arg.ID,
+		arg.ExpectedStatus,
 	)
 	var i EngineGate
 	err := row.Scan(

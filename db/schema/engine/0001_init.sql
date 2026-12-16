@@ -130,9 +130,10 @@ CREATE TABLE engine_steps (
 
 -- Replay matching: a run's recorded steps for one server, tool and argument hash.
 CREATE INDEX idx_engine_steps_match ON engine_steps (run_id, server, tool, args_hash);
--- The open steps: the start sweep, and the running steps of an executor that is gone.
-CREATE INDEX idx_engine_steps_open ON engine_steps (status, executor_id)
-    WHERE status IN ('awaiting_gate', 'running', 'in_doubt', 'pending');
+-- The open steps: the start sweep, the running steps of an executor that is gone, and
+-- the compensations that wait for an executor. It is not a partial index: SQLite would
+-- not use WHERE status IN (...) for a query on one status.
+CREATE INDEX idx_engine_steps_status ON engine_steps (status, executor_id);
 
 CREATE TABLE engine_gates (
     id                  TEXT    NOT NULL PRIMARY KEY,

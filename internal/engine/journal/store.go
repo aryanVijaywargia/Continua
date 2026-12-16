@@ -6,7 +6,9 @@
 // "engine" of schema_versions, once, also when writes race: a mutex orders the writes
 // of this process, and sqlite.Migrate's BEGIN IMMEDIATE those of another process on the
 // same file. A read on a file without the engine tables creates nothing: a get finds
-// nothing (ErrNotFound), and a list or a count is empty.
+// nothing (ErrNotFound), and a list or a count is empty. A read never migrates and never
+// waits for a writer: on tables of another version it fails, with ErrSchemaOutdated or
+// sqlite.ErrSchemaTooNew.
 //
 // One writer. Every write runs in a write transaction of the platform store
 // (sqlite.Store.WithEngineTx), on its one write connection and under its write gate. So
@@ -24,6 +26,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -38,8 +41,12 @@ import (
 const component = "engine"
 
 // ErrNotFound reports a run, step, gate, payload, executor or policy version that the
-// journal does not have, or that belongs to another project.
-var ErrNotFound = errors.New("journal: not found")
+// journal does not have, or that belongs to another project. It is a store.ErrNotFound.
+var ErrNotFound = fmt.Errorf("journal: %w", store.ErrNotFound)
+
+// ErrSchemaOutdated reports a read on engine tables that are older than this binary. The
+// next write migrates them.
+var ErrSchemaOutdated = errors.New("journal: the engine tables are older than this binary")
 
 // Store is the journal on one platform SQLite store.
 type Store struct {
@@ -101,14 +108,18 @@ func (s *Store) ensureSchema(ctx context.Context) error {
 	return nil
 }
 
-// schemaExists reports whether the file has the engine tables. When another process
-// created them, it brings them to this binary's version, as a write would.
+// schemaExists reports whether the file has the engine tables, and fails when their
+// version is not this binary's. It only reads, so it waits for no writer.
 func (s *Store) schemaExists(ctx context.Context) (bool, error) {
 	if s.ready.Load() {
 		return true, nil
 	}
+	migrations, err := fs.Glob(engineschema.Migrations, "*.sql")
+	if err != nil {
+		return false, fmt.Errorf("list the engine migrations: %w", err)
+	}
 	var version int
-	err := s.db.ReadDB().QueryRowContext(ctx,
+	err = s.db.ReadDB().QueryRowContext(ctx,
 		"SELECT version FROM schema_versions WHERE component = ?", component).Scan(&version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -116,7 +127,15 @@ func (s *Store) schemaExists(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("read the engine schema version: %w", err)
 	}
-	return true, s.ensureSchema(ctx)
+	if known := len(migrations); version != known {
+		mismatch := ErrSchemaOutdated
+		if version > known {
+			mismatch = sqlite.ErrSchemaTooNew
+		}
+		return false, fmt.Errorf("%w: engine schema version %d, this binary knows %d", mismatch, version, known)
+	}
+	s.ready.Store(true)
+	return true, nil
 }
 
 // read runs fn in one read transaction. On a file without the engine tables it runs

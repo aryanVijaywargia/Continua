@@ -2,7 +2,6 @@ package journal
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -10,7 +9,11 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
+	"github.com/continua-ai/continua/internal/store/sqlite"
 )
+
+// ErrTraceHasRun reports a new run on a trace that another run has: a run is one trace.
+var ErrTraceHasRun = errors.New("journal: the trace has a run already")
 
 // RunOrigin is what created a run.
 type RunOrigin string
@@ -127,18 +130,23 @@ type RunList struct {
 // CreateRun creates r with a new id, and the transaction's time as CreatedAt and
 // UpdatedAt. When r has a RunKey and the project has a run with the same name and key,
 // it returns that run, and created is false.
-func (t *Tx) CreateRun(ctx context.Context, r *Run) (run Run, created bool, err error) {
+//
+// newTrace creates the run's trace in this transaction and returns its id, which
+// replaces r.TraceID. CreateRun calls it only for a new run, so a repeated create leaves
+// no trace without a run. newTrace can also set the fields of r that depend on what it
+// writes, such as SessionID. A trace that has a run already is ErrTraceHasRun.
+func (t *Tx) CreateRun(
+	ctx context.Context, r *Run, newTrace func() (uuid.UUID, error),
+) (run Run, created bool, err error) {
 	if r.RunKey != nil {
-		row, err := t.q.GetRunByKey(ctx, enginesqlite.GetRunByKeyParams{
-			ProjectID: r.ProjectID, Name: r.Name, RunKey: r.RunKey,
-		})
-		if err == nil {
-			run, err := runFromRow(&row)
+		run, err := t.RunByKey(ctx, r.ProjectID, r.Name, *r.RunKey)
+		if !errors.Is(err, ErrNotFound) {
 			return run, false, err
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return Run{}, false, fmt.Errorf("find run %q with key %q: %w", r.Name, *r.RunKey, err)
-		}
+	}
+	traceID, err := newTrace()
+	if err != nil {
+		return Run{}, false, fmt.Errorf("create the trace of run %q: %w", r.Name, err)
 	}
 	var c codec
 	pid, startTime := processColumns(r.Process)
@@ -160,7 +168,7 @@ func (t *Tx) CreateRun(ctx context.Context, r *Run) (run Run, created bool, err 
 		ProcessStartTime: startTime,
 		PolicyVersion:    r.PolicyVersion,
 		ToolCatalogRef:   c.encode(r.ToolCatalog),
-		TraceID:          r.TraceID,
+		TraceID:          traceID,
 		SessionID:        r.SessionID,
 		OutputRef:        c.encode(r.Output),
 		Error:            r.Error,
@@ -172,6 +180,10 @@ func (t *Tx) CreateRun(ctx context.Context, r *Run) (run Run, created bool, err 
 		return Run{}, false, fmt.Errorf("encode run %q: %w", r.Name, c.err)
 	}
 	row, err := t.q.CreateRun(ctx, params)
+	// The name and key are free, as checked above, so only trace_id can be taken.
+	if sqlite.IsUniqueViolation(err) {
+		return Run{}, false, fmt.Errorf("create run %q on trace %s: %w", r.Name, traceID, ErrTraceHasRun)
+	}
 	if err != nil {
 		return Run{}, false, fmt.Errorf("create run %q: %w", r.Name, err)
 	}
@@ -221,6 +233,22 @@ func (r reader) Run(ctx context.Context, id uuid.UUID) (Run, error) {
 		return Run{}, rowErr(err, "run "+id.String())
 	}
 	return runFromRow(&row)
+}
+
+// RunByKey returns the project's run with this name and run key.
+func (r reader) RunByKey(ctx context.Context, projectID uuid.UUID, name, runKey string) (Run, error) {
+	row, err := r.q.GetRunByKey(ctx, enginesqlite.GetRunByKeyParams{ProjectID: projectID, Name: name, RunKey: &runKey})
+	if err != nil {
+		return Run{}, rowErr(err, fmt.Sprintf("run %q with key %q", name, runKey))
+	}
+	return runFromRow(&row)
+}
+
+// RunByKey returns the project's run with this name and run key.
+func (s *Store) RunByKey(ctx context.Context, projectID uuid.UUID, name, runKey string) (Run, error) {
+	return read(ctx, s, fmt.Errorf("run %q with key %q: %w", name, runKey, ErrNotFound), func(r reader) (Run, error) {
+		return r.RunByKey(ctx, projectID, name, runKey)
+	})
 }
 
 // GetRun returns the project's run with this id, with its steps and gates.

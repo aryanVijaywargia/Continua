@@ -49,7 +49,8 @@ type Executor struct {
 }
 
 // RegisterExecutor stores e, or updates the executor with the same id. RegisteredAt
-// keeps the time of the first registration, and UpdatedAt is the transaction's time.
+// keeps the time of the first registration, and UpdatedAt is the transaction's time. A nil
+// RunID keeps the run that the executor is bound to.
 func (t *Tx) RegisterExecutor(ctx context.Context, e *Executor) (Executor, error) {
 	// The column is NOT NULL: an executor with no known parent has an empty chain.
 	pidChain, err := json.Marshal(append([]Process{}, e.PIDChain...))

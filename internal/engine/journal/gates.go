@@ -2,6 +2,8 @@ package journal
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -9,6 +11,10 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
 )
+
+// ErrGateConflict reports an update of a gate that is not in the expected status: another
+// decision, claim or expiry came first.
+var ErrGateConflict = errors.New("journal: the gate is not in the expected status")
 
 // GateKind is why a gate holds a call.
 type GateKind string
@@ -176,8 +182,10 @@ func (t *Tx) InsertGate(ctx context.Context, g *Gate) (Gate, error) {
 }
 
 // UpdateGate writes the fields of g that change after it opens: Status, its holder
-// (RunID and Seq), Decision, ConsumedRunID and ConsumedSeq.
-func (t *Tx) UpdateGate(ctx context.Context, g *Gate) (Gate, error) {
+// (RunID and Seq), Decision, ConsumedRunID and ConsumedSeq. It writes them only when the
+// stored gate is in status from, and fails with ErrGateConflict otherwise: of two
+// decisions, or two claims, the first wins.
+func (t *Tx) UpdateGate(ctx context.Context, g *Gate, from GateStatus) (Gate, error) {
 	var c codec
 	d := c.decision(g.Decision)
 	if c.err != nil {
@@ -199,9 +207,17 @@ func (t *Tx) UpdateGate(ctx context.Context, g *Gate) (Gate, error) {
 		DecidedAt:         d.decidedAt,
 		ConsumedRunID:     g.ConsumedRunID,
 		ConsumedSeq:       g.ConsumedSeq,
+		ExpectedStatus:    string(from),
 	})
+	if errors.Is(err, sql.ErrNoRows) {
+		stored, err := t.Gate(ctx, g.ID)
+		if err != nil {
+			return Gate{}, err
+		}
+		return Gate{}, fmt.Errorf("gate %s is %s, not %s: %w", g.ID, stored.Status, from, ErrGateConflict)
+	}
 	if err != nil {
-		return Gate{}, rowErr(err, "gate "+g.ID.String())
+		return Gate{}, fmt.Errorf("update gate %s: %w", g.ID, err)
 	}
 	return gateFromRow(&row)
 }

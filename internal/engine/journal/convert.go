@@ -3,6 +3,7 @@ package journal
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -16,17 +17,20 @@ type codec struct {
 }
 
 // encode binds v as a JSON TEXT column. A value that encodes as JSON null, such as a nil
-// pointer or slice, binds NULL.
+// pointer or slice, binds NULL. It does not escape <, > and &, as json.Marshal does: an
+// inline payload keeps the bytes that its size counts.
 func (c *codec) encode(v any) *string {
-	b, err := json.Marshal(v)
-	if err != nil {
+	var b strings.Builder
+	encoder := json.NewEncoder(&b)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(v); err != nil {
 		c.err = errors.Join(c.err, err)
 		return nil
 	}
-	if string(b) == "null" {
+	text := strings.TrimSuffix(b.String(), "\n")
+	if text == "null" {
 		return nil
 	}
-	text := string(b)
 	return &text
 }
 
