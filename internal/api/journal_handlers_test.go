@@ -294,20 +294,39 @@ func TestGetExecutorOnOlderTables(t *testing.T) {
 }
 
 // A server that stores its data in Postgres has no engine v2, and says so.
-func TestExecutorsWithoutEngineV2(t *testing.T) {
+func TestServerWithoutEngineV2(t *testing.T) {
 	t.Parallel()
 	platformStore := testutil.NewStore(t)
 	router := newProjectRouter(NewServer(platformStore, nil), platformStore)
+	run := "/v1/runs/" + uuid.NewString()
 	for _, route := range [][2]string{
 		{http.MethodPost, "/v1/executors"},
 		{http.MethodGet, "/v1/executors/shim-1"},
 		{http.MethodGet, "/v1/executors/shim-1/attach"},
+		{http.MethodPost, "/v1/runs"},
+		{http.MethodGet, "/v1/runs"},
+		{http.MethodGet, run},
+		{http.MethodPost, run + "/finish"},
+		{http.MethodPost, run + "/cancel"},
+		{http.MethodPost, run + "/calls:begin"},
+		{http.MethodPost, run + "/calls/7:complete"},
+		{http.MethodPost, "/v1/calls:resolve"},
+		{http.MethodGet, "/v1/payloads/" + strings.Repeat("ab", 32)},
 	} {
 		rec := call(router, route[0], route[1], `{}`)
 		assert.Equal(t, http.StatusNotImplemented, rec.Code, route)
 		body := decodeJSONBody[Error](t, rec)
 		assert.Equal(t, errEngineUnavailable, body.Code, route)
 		assert.Contains(t, body.Message, "DATABASE_URL", route)
+
+		// A page on another site can send a text body without a preflight.
+		if route[0] == http.MethodPost {
+			req := httptest.NewRequest(route[0], route[1], strings.NewReader(`{}`))
+			req.Header.Set("Content-Type", "text/plain")
+			rec = httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusUnsupportedMediaType, rec.Code, route)
+		}
 	}
 }
 

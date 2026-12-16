@@ -1,0 +1,365 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/ingest"
+	"github.com/continua-ai/continua/internal/store/sqlite"
+)
+
+// callsFixture is a server with engine v2, whose executor shim-1 is attached.
+type callsFixture struct {
+	server *Server
+	router http.Handler
+	path   string
+}
+
+func newCallsFixture(t *testing.T) *callsFixture {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	server, router := newEngineServer(t, path)
+	server.ingestService = ingest.NewService(server.store, ingest.NewProcessor(server.store))
+	f := &callsFixture{server: server, router: router, path: path}
+	postOK[Executor](t, f, "/v1/executors", `{"executor_id":"shim-1","kind":"shim","cwd":"/work","pid_chain":[],"server":"github"}`)
+	detach, err := server.engine.Attach(context.Background(), "shim-1")
+	require.NoError(t, err)
+	t.Cleanup(detach)
+	return f
+}
+
+func postOK[T any](t *testing.T, f *callsFixture, path, body string) T {
+	t.Helper()
+	rec := call(f.router, http.MethodPost, path, body)
+	require.Equal(t, http.StatusOK, rec.Code, "%s: %.500s", path, rec.Body.String())
+	return decodeJSONBody[T](t, rec)
+}
+
+func getOK[T any](t *testing.T, f *callsFixture, path string) T {
+	t.Helper()
+	rec := call(f.router, http.MethodGet, path, "")
+	require.Equal(t, http.StatusOK, rec.Code, "%s: %.500s", path, rec.Body.String())
+	return decodeJSONBody[T](t, rec)
+}
+
+// beginBody is a begin of the write tool github/merge by shim-1.
+func beginBody(clientCallID, args string) string {
+	return fmt.Sprintf(`{"client_call_id":%q,"executor_id":"shim-1","pass_id":"p1","occurrence":1,"kind":"mcp",
+		"server":"github","tool":"merge","args":%s}`, clientCallID, args)
+}
+
+// A run, its call and its end, as a caller and the trace UI see them.
+func TestRunsAndCalls(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"release agent","run_key":"r1","capture_group":"pid:7",
+		"launch":{"argv":["claude","-p"],"cwd":"/work"},"process":{"pid":7,"start_time":1700000000000}}`)
+	assert.Equal(t, RunStatusOpen, run.Status)
+	assert.Equal(t, RunModeLive, run.Mode)
+	assert.Equal(t, RunLaunch{Argv: []string{"claude", "-p"}, Cwd: "/work"}, *run.Launch)
+	assert.Equal(t, run, postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"release agent","run_key":"r1"}`))
+
+	runPath := "/v1/runs/" + run.Id.String()
+	begun := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", `{"pr":9007199254740993}`))
+	assert.Equal(t, CallActionExecute, begun.Action)
+	assert.Equal(t, run.Id.String()+":"+begun.StepKey, *begun.IdempotencyKey)
+	raw := call(f.router, http.MethodPost, runPath+"/calls:begin", beginBody("c1", `{"pr":9007199254740993}`))
+	assert.Contains(t, raw.Body.String(), `"effective_args":{"pr":9007199254740993}`)
+
+	// Over the inline limit, so the journal stores it by hash.
+	result := `{"text":"` + strings.Repeat("<m>", 10<<10) + `"}`
+	step := postOK[RunStep](t, f, runPath+"/calls/1:complete", `{"client_call_id":"c1","result":`+result+`,"is_error":true}`)
+	assert.Equal(t, StepStatusCompleted, step.Status)
+	assert.True(t, step.IsError)
+	rec := call(f.router, http.MethodGet, "/v1/payloads/"+*step.Output.Sha256, "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, result, rec.Body.String())
+	replayed := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", `{"pr":9007199254740993}`))
+	assert.Equal(t, CallActionReplay, replayed.Action)
+	assert.Equal(t, StepRef{RunId: run.Id, Seq: 1}, *replayed.Source)
+	assert.True(t, *replayed.IsError)
+	assert.False(t, *replayed.Resumed)
+
+	finished := postOK[Run](t, f, runPath+"/finish", `{"status":"completed","output":{"id":9007199254740993}}`)
+	assert.Equal(t, RunStatusCompleted, finished.Status)
+	rec = call(f.router, http.MethodGet, runPath, "")
+	assert.Contains(t, rec.Body.String(), `"value":{"id":9007199254740993}`)
+	detail := decodeJSONBody[RunDetail](t, rec)
+	require.Len(t, detail.Steps, 1)
+	assert.Equal(t, step, detail.Steps[0])
+	assert.Empty(t, detail.Gates)
+
+	list := getOK[RunList](t, f, "/v1/runs?status=completed&origin=gateway&name=release%20agent")
+	assert.Equal(t, 1, list.Total)
+	assert.Equal(t, []Run{finished}, list.Runs)
+	assert.Zero(t, getOK[RunList](t, f, "/v1/runs?status=failed").Total)
+
+	trace := getOK[TraceDetail](t, f, "/api/traces/"+run.TraceId.String())
+	assert.Equal(t, "release agent", trace.Name)
+	assert.Equal(t, TraceDetailStatus("COMPLETED"), trace.Status)
+	assert.Equal(t, 1, *trace.ErrorCount)
+	spans := getOK[SpanList](t, f, "/api/traces/"+run.TraceId.String()+"/spans").Spans
+	require.Len(t, spans, 1)
+	assert.Equal(t, "github/merge", spans[0].Name)
+	assert.Equal(t, SpanKind("TOOL"), spans[0].Kind)
+	assert.Equal(t, SpanStatus("FAILED"), spans[0].Status)
+	assert.Equal(t, begun.SpanId, spans[0].SpanId)
+	assert.NotNil(t, spans[0].EndedAt)
+
+	cancelled := postOK[Run](t, f, "/v1/runs", `{"origin":"sdk","name":"other"}`)
+	cancelled = postOK[Run](t, f, "/v1/runs/"+cancelled.Id.String()+"/cancel", ``)
+	assert.Equal(t, RunStatusCancelled, cancelled.Status)
+}
+
+// An agent that also exports its own trace can send a span with the id of a step's span,
+// and an end of the trace while the run goes on. The journal's span and the status of the
+// run's trace stay as they are (#455).
+func TestIngestDoesNotChangeAJournalSpan(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	const external = "4bf92f3577b34da6a3ce929d0e0e4736"
+	run := postOK[Run](t, f, "/v1/runs",
+		`{"origin":"sdk","name":"agent","trace_context":{"traceparent":"00-`+external+`-00f067aa0ba902b7-01"}}`)
+	runPath, tracePath := "/v1/runs/"+run.Id.String(), "/api/traces/"+run.TraceId.String()
+	begun := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", `{"pr":1}`))
+	journalSpan := func() Span {
+		for _, span := range getOK[SpanList](t, f, tracePath+"/spans").Spans {
+			if span.SpanId == begun.SpanId {
+				return span
+			}
+		}
+		t.Fatal("the trace has no span of the step")
+		return Span{}
+	}
+	ingestAll := func(batchKey string) {
+		t.Helper()
+		postOK[IngestResponse](t, f, "/v1/ingest", fmt.Sprintf(`{"batch_key":%q,
+			"traces":[{"trace_id":%q,"name":"from the agent","status":"completed"}],
+			"spans":[
+				{"trace_id":%[2]q,"span_id":%[3]q,"name":"mine","type":"llm","status":"failed","status_message":"broken",
+				 "start_time":"2026-01-01T00:00:00Z","end_time":"2026-01-01T00:00:01Z",
+				 "input":{"theirs":1},"output":{"theirs":2},"prompt_tokens":60,"completion_tokens":40,"total_tokens":100,"total_cost":5,"metadata":{"theirs":3}},
+				{"trace_id":%[2]q,"span_id":"00f067aa0ba902b7","name":"agent turn","status":"completed",
+				 "start_time":"2026-01-01T00:00:00Z","end_time":"2026-01-01T00:00:01Z"}]}`,
+			batchKey, external, begun.SpanId))
+	}
+	payload := func() string {
+		return call(f.router, http.MethodGet, tracePath+"/spans/"+journalSpan().Id.String()+"/payload", "").Body.String()
+	}
+
+	open, openPayload := journalSpan(), payload()
+	ingestAll("b1")
+	assert.Equal(t, open, journalSpan())
+	assert.Equal(t, openPayload, payload())
+	trace := getOK[TraceDetail](t, f, tracePath)
+	assert.Equal(t, TraceDetailStatus("RUNNING"), trace.Status)
+	assert.Equal(t, "from the agent", trace.Name)
+	assert.Zero(t, *trace.ErrorCount)
+	assert.Len(t, getOK[SpanList](t, f, tracePath+"/spans").Spans, 2, "the agent's own span is stored")
+
+	postOK[RunStep](t, f, runPath+"/calls/1:complete", `{"client_call_id":"c1","result":{"merged":true}}`)
+	postOK[Run](t, f, runPath+"/finish", `{"status":"failed","error":"exit status 1"}`)
+	closed, closedPayload := journalSpan(), payload()
+	assert.Contains(t, closedPayload, "merged")
+	ingestAll("b2")
+	assert.Equal(t, closed, journalSpan())
+	assert.Equal(t, closedPayload, payload())
+	assert.Equal(t, TraceDetailStatus("FAILED"), getOK[TraceDetail](t, f, tracePath).Status)
+}
+
+// The first two runs of a home arrive at the same moment, and the engine tables are
+// created once (#455).
+func TestFirstRunsAtTheSameMoment(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	_, router := newEngineServer(t, path)
+	recs := make([]*httptest.ResponseRecorder, 2)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range recs {
+		wg.Go(func() {
+			<-start
+			recs[i] = call(router, http.MethodPost, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+		})
+	}
+	close(start)
+	wg.Wait()
+	for _, rec := range recs {
+		assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	}
+	assert.Equal(t, 2, decodeJSONBody[RunList](t, call(router, http.MethodGet, "/v1/runs", "")).Total)
+	versions, err := sqlite.SchemaVersions(context.Background(), path)
+	require.NoError(t, err)
+	assert.Contains(t, versions, "engine")
+}
+
+// Reads on a home without runs answer, and create no engine table.
+func TestRunReadsOnAFreshHome(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	_, router := newEngineServer(t, path)
+	rec := call(router, http.MethodGet, "/v1/runs", "")
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, `{"runs":[],"total":0}`, rec.Body.String())
+	assert.Equal(t, http.StatusNotFound, call(router, http.MethodGet, "/v1/runs/"+uuid.NewString(), "").Code)
+	assert.Equal(t, http.StatusNotFound, call(router, http.MethodGet, "/v1/payloads/"+strings.Repeat("ab", 32), "").Code)
+	versions, err := sqlite.SchemaVersions(context.Background(), path)
+	require.NoError(t, err)
+	assert.NotContains(t, versions, "engine")
+}
+
+// An MCP server says itself that its tool only reads. Nobody has told Continua to trust
+// it, so the call counts as a write. The hint of an SDK counts.
+func TestEffectHints(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"sdk","name":"agent"}`)
+	runPath := "/v1/runs/" + run.Id.String()
+	for id, kind := range map[string]CallKind{"c1": CallKindMcp, "c2": CallKindTool} {
+		postOK[CallBeginResponse](t, f, runPath+"/calls:begin", fmt.Sprintf(`{"client_call_id":%q,"executor_id":"shim-1",
+			"pass_id":"p1","occurrence":1,"kind":%q,"server":"s","tool":"t","args":{},"effect_hint":"read"}`, id, kind))
+	}
+	for _, step := range getOK[RunDetail](t, f, runPath).Steps {
+		want := StepEffectRead
+		if step.Kind == StepKindMcp {
+			want = StepEffectWrite
+		}
+		assert.Equal(t, want, step.Effect, step.Kind)
+	}
+}
+
+// resolveCall finds the run of the executor, and opens it for the first call.
+func TestResolveCall(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	first := postOK[CallBeginResponse](t, f, "/v1/calls:resolve", beginBody("c1", `{}`))
+	assert.Equal(t, CallActionExecute, first.Action)
+	second := postOK[CallBeginResponse](t, f, "/v1/calls:resolve", beginBody("c2", `{"pr":2}`))
+	assert.Equal(t, first.RunId, second.RunId)
+	assert.Equal(t, int64(2), second.Seq)
+	run := getOK[RunDetail](t, f, "/v1/runs/"+first.RunId.String())
+	assert.Equal(t, "github", run.Name)
+	assert.Equal(t, first.RunId, *getOK[Executor](t, f, "/v1/executors/shim-1").RunId)
+
+	named := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"named"}`)
+	body := strings.TrimSuffix(beginBody("c3", `{}`), "}") +
+		`,"trace_context":{"traceparent":"","baggage":"continua.run=` + named.Id.String() + `"}}`
+	assert.Equal(t, named.Id, postOK[CallBeginResponse](t, f, "/v1/calls:resolve", body).RunId)
+}
+
+func TestCallsThatAreRefused(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	runPath := "/v1/runs/" + run.Id.String()
+	postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", `{}`))
+	ended := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"ended"}`)
+	endedPath := "/v1/runs/" + ended.Id.String()
+	postOK[Run](t, f, endedPath+"/cancel", "")
+	large := `"` + strings.Repeat("x", journal.MaxPayloadBytes) + `"`
+
+	for _, tt := range []struct {
+		name, path, body string
+		status           int
+		code             string
+	}{
+		{"run without a name", "/v1/runs", `{"origin":"gateway"}`, http.StatusBadRequest, "invalid_request"},
+		{"run with an empty key", "/v1/runs", `{"origin":"gateway","name":"a","run_key":""}`, http.StatusBadRequest, "invalid_request"},
+		{"run of an unknown origin", "/v1/runs", `{"origin":"web","name":"a"}`, http.StatusBadRequest, "invalid_request"},
+		{"finish as cancelled", runPath + "/finish", `{"status":"cancelled"}`, http.StatusBadRequest, "invalid_request"},
+		{"finish of a cancelled run", endedPath + "/finish", `{"status":"completed"}`, http.StatusConflict, "run_ended"},
+		{"call on a run that ended", endedPath + "/calls:begin", beginBody("c1", `{}`), http.StatusConflict, "run_ended"},
+		{"call on no run", "/v1/runs/" + uuid.NewString() + "/calls:begin", beginBody("c1", `{}`), http.StatusNotFound, "not_found"},
+		{"call without arguments", runPath + "/calls:begin", strings.Replace(beginBody("c2", `{}`), `"args"`, `"arg"`, 1), http.StatusBadRequest, "invalid_request"},
+		{"call of an unknown kind", runPath + "/calls:begin", strings.Replace(beginBody("c2", `{}`), `"mcp"`, `"undo"`, 1), http.StatusBadRequest, "invalid_request"},
+		{"call id of another call", runPath + "/calls:begin", beginBody("c1", `{"pr":2}`), http.StatusConflict, "client_call_id_reused"},
+		{"arguments over 8 MiB", runPath + "/calls:begin", beginBody("c2", large), http.StatusRequestEntityTooLarge, "payload_too_large"},
+		{"not JSON", runPath + "/calls:begin", `{`, http.StatusBadRequest, "invalid_json"},
+		{"result from another caller", runPath + "/calls/1:complete", `{"client_call_id":"c9","result":1}`, http.StatusConflict, "call_not_held"},
+		{"neither result nor error", runPath + "/calls/1:complete", `{"client_call_id":"c1"}`, http.StatusBadRequest, "invalid_request"},
+		{"result of no step", runPath + "/calls/9:complete", `{"client_call_id":"c1","result":1}`, http.StatusNotFound, "not_found"},
+	} {
+		rec := call(f.router, http.MethodPost, tt.path, tt.body)
+		assert.Equal(t, tt.status, rec.Code, tt.name)
+		assert.Equal(t, tt.code, decodeJSONBody[Error](t, rec).Code, tt.name)
+	}
+	for _, query := range []string{"status=done", "origin=web"} {
+		assert.Equal(t, http.StatusBadRequest, call(f.router, http.MethodGet, "/v1/runs?"+query, "").Code, query)
+	}
+	assert.Len(t, getOK[RunDetail](t, f, runPath).Steps, 1)
+
+	// A run belongs to its project.
+	other := httptest.NewRequest(http.MethodGet, runPath, http.NoBody)
+	other.Header.Set("X-Continua-Project", "other")
+	rec := httptest.NewRecorder()
+	f.router.ServeHTTP(rec, other)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+// The call of an executor that does not hold its attachment does not run.
+func TestCallWithoutAnAttachment(t *testing.T) {
+	t.Parallel()
+	server, router := newEngineServer(t, filepath.Join(t.TempDir(), "continua.db"))
+	f := &callsFixture{server: server, router: router}
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	// The server waits for the attachment during the start grace, and stops then.
+	answered := make(chan *httptest.ResponseRecorder)
+	go func() {
+		answered <- call(router, http.MethodPost, "/v1/runs/"+run.Id.String()+"/calls:begin", beginBody("c1", `{}`))
+	}()
+	server.engine.Stop()
+	rec := <-answered
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	assert.Equal(t, "server_stopping", decodeJSONBody[Error](t, rec).Code)
+	assert.Empty(t, getOK[RunDetail](t, f, "/v1/runs/"+run.Id.String()).Steps)
+}
+
+// A result over 8 MiB completes its step with a marker. A request over 64 MiB is refused
+// and leaves the step to its caller, which completes it with an error (#455).
+func TestCompleteCallWithALargeResult(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	runPath := "/v1/runs/" + run.Id.String()
+	complete := func(seq int, clientCallID string, size int) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		fmt.Fprintf(&body, `{"client_call_id":%q,"result":"`, clientCallID)
+		body.Write(bytes.Repeat([]byte("x"), size))
+		body.WriteString(`"}`)
+		return call(f.router, http.MethodPost, fmt.Sprintf("%s/calls/%d:complete", runPath, seq), body.String())
+	}
+
+	postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", `{}`))
+	rec := complete(1, "c1", journal.MaxPayloadBytes)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.True(t, *decodeJSONBody[RunStep](t, rec).Output.Truncated)
+	again := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", `{}`))
+	assert.Equal(t, CallActionReplay, again.Action)
+	assert.True(t, *again.Truncated)
+	marker, err := json.Marshal(again.Result)
+	require.NoError(t, err)
+	assert.Contains(t, string(marker[:100]), `"_truncated":true`)
+
+	postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c2", `{"pr":2}`))
+	rec = complete(2, "c2", maxEngineRequestBytes)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	assert.Equal(t, "request_too_large", decodeJSONBody[Error](t, rec).Code)
+	step := postOK[RunStep](t, f, runPath+"/calls/2:complete", `{"client_call_id":"c2","error":"the result is over 64 MiB"}`)
+	assert.Equal(t, StepStatusFailed, step.Status)
+	denied := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c2", `{"pr":2}`))
+	assert.Equal(t, CallActionDeny, denied.Action)
+	assert.Equal(t, "the result is over 64 MiB", *denied.Reason)
+}
