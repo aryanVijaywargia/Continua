@@ -2062,8 +2062,6 @@ export interface components {
             /** Format: uuid */
             session_id?: string;
             session_external_id?: string;
-            /** @description Path of the trace in the console, such as /traces/{id} */
-            url: string;
         };
         TraceSearchResponse: {
             traces: components["schemas"]["TraceSearchHit"][];
@@ -2102,8 +2100,6 @@ export interface components {
             latency_ms?: number;
             /** @description The matched text, with each matched word between « and » */
             snippet?: string;
-            /** @description Path of the span in the console, such as /traces/{trace_id}?span={span_id} */
-            url: string;
         };
         SpanSearchResponse: {
             spans: components["schemas"]["SpanSearchHit"][];

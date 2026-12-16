@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"net/url"
 	"time"
 
 	"github.com/continua-ai/continua/internal/store"
@@ -52,8 +51,7 @@ func traceToAPI(t *store.TraceRead) Trace {
 	return trace
 }
 
-// traceSearchHitToAPI converts a trace that a search found, with a link to it in the
-// console.
+// traceSearchHitToAPI converts a trace that a search found.
 func traceSearchHitToAPI(t *store.TraceRead) TraceSearchHit {
 	hit := TraceSearchHit{
 		Id:                t.ID,
@@ -68,7 +66,6 @@ func traceSearchHitToAPI(t *store.TraceRead) TraceSearchHit {
 		UserId:            t.UserID,
 		SessionId:         t.SessionID,
 		SessionExternalId: t.SessionExternalID,
-		Url:               "/traces/" + t.ID.String(),
 	}
 	if t.TotalSpans != nil {
 		spans := int(*t.TotalSpans)
@@ -85,8 +82,7 @@ func traceSearchHitToAPI(t *store.TraceRead) TraceSearchHit {
 	return hit
 }
 
-// spanSearchHitToAPI converts a span that a search found, with a link to it in the
-// console: the trace page with the span selected.
+// spanSearchHitToAPI converts a span that a search found.
 func spanSearchHitToAPI(m *store.SpanMatch) SpanSearchHit {
 	return SpanSearchHit{
 		Id:           m.ID,
@@ -101,7 +97,6 @@ func spanSearchHitToAPI(m *store.SpanMatch) SpanSearchHit {
 		StartedAt:    m.StartTime,
 		LatencyMs:    m.DurationMs,
 		Snippet:      m.Snippet,
-		Url:          "/traces/" + m.TraceID.String() + "?span=" + url.QueryEscape(m.SpanID),
 	}
 }
 

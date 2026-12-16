@@ -4380,13 +4380,13 @@ components:
           description: The next_cursor of the previous page
     TraceSearchHit:
       type: object
+      x-continua-entity: trace
       required:
         - id
         - trace_id
         - name
         - status
         - started_at
-        - url
       properties:
         id:
           type: string
@@ -4430,9 +4430,6 @@ components:
           format: uuid
         session_external_id:
           type: string
-        url:
-          type: string
-          description: Path of the trace in the console, such as /traces/{id}
     TraceSearchResponse:
       type: object
       required:
@@ -4472,6 +4469,7 @@ components:
           description: The next_cursor of the previous page
     SpanSearchHit:
       type: object
+      x-continua-entity: span
       required:
         - id
         - trace_id
@@ -4480,7 +4478,6 @@ components:
         - kind
         - status
         - started_at
-        - url
       properties:
         id:
           type: string
@@ -4515,6 +4512,7 @@ components:
             - FAILED
         error_message:
           type: string
+          x-continua-untrusted: span.error_message
         model:
           type: string
         provider:
@@ -4527,10 +4525,8 @@ components:
           format: int64
         snippet:
           type: string
+          x-continua-untrusted: span.snippet
           description: The matched text, with each matched word between « and »
-        url:
-          type: string
-          description: Path of the span in the console, such as /traces/{trace_id}?span={span_id}
     SpanSearchResponse:
       type: object
       required:

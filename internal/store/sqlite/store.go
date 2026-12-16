@@ -295,6 +295,9 @@ func (s *Store) writeTx(ctx context.Context, fn func(*Tx) error) error {
 		if err := fn(tx); err != nil {
 			return conflictOrErr(err)
 		}
+		if err := tx.q.IndexNewRows(ctx); err != nil {
+			return conflictOrErr(fmt.Errorf("index new rows: %w", err))
+		}
 		if err := sqlTx.Commit(); err != nil {
 			return conflictOrErr(fmt.Errorf("commit transaction: %w", err))
 		}

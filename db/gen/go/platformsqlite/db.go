@@ -93,6 +93,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getTraceByExternalIDStmt, err = db.PrepareContext(ctx, getTraceByExternalID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetTraceByExternalID: %w", err)
 	}
+	if q.indexNewRowsStmt, err = db.PrepareContext(ctx, indexNewRows); err != nil {
+		return nil, fmt.Errorf("error preparing query IndexNewRows: %w", err)
+	}
 	if q.insertSpanEventStmt, err = db.PrepareContext(ctx, insertSpanEvent); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertSpanEvent: %w", err)
 	}
@@ -291,6 +294,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getTraceByExternalIDStmt: %w", cerr)
 		}
 	}
+	if q.indexNewRowsStmt != nil {
+		if cerr := q.indexNewRowsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing indexNewRowsStmt: %w", cerr)
+		}
+	}
 	if q.insertSpanEventStmt != nil {
 		if cerr := q.insertSpanEventStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertSpanEventStmt: %w", cerr)
@@ -483,6 +491,7 @@ type Queries struct {
 	getSpanPayloadStmt                     *sql.Stmt
 	getTraceStmt                           *sql.Stmt
 	getTraceByExternalIDStmt               *sql.Stmt
+	indexNewRowsStmt                       *sql.Stmt
 	insertSpanEventStmt                    *sql.Stmt
 	listAISettingsStmt                     *sql.Stmt
 	listCompareSemanticEventsStmt          *sql.Stmt
@@ -538,6 +547,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getSpanPayloadStmt:                     q.getSpanPayloadStmt,
 		getTraceStmt:                           q.getTraceStmt,
 		getTraceByExternalIDStmt:               q.getTraceByExternalIDStmt,
+		indexNewRowsStmt:                       q.indexNewRowsStmt,
 		insertSpanEventStmt:                    q.insertSpanEventStmt,
 		listAISettingsStmt:                     q.listAISettingsStmt,
 		listCompareSemanticEventsStmt:          q.listCompareSemanticEventsStmt,

@@ -4227,7 +4227,8 @@ components:
 
     TraceSearchHit:
       type: object
-      required: [id, trace_id, name, status, started_at, url]
+      x-continua-entity: trace
+      required: [id, trace_id, name, status, started_at]
       properties:
         id:
           type: string
@@ -4268,9 +4269,6 @@ components:
           format: uuid
         session_external_id:
           type: string
-        url:
-          type: string
-          description: Path of the trace in the console, such as /traces/{id}
 
     TraceSearchResponse:
       type: object
@@ -4310,7 +4308,8 @@ components:
 
     SpanSearchHit:
       type: object
-      required: [id, trace_id, span_id, name, kind, status, started_at, url]
+      x-continua-entity: span
+      required: [id, trace_id, span_id, name, kind, status, started_at]
       properties:
         id:
           type: string
@@ -4331,6 +4330,7 @@ components:
           enum: [SCHEDULED, STARTED, COMPLETED, FAILED]
         error_message:
           type: string
+          x-continua-untrusted: span.error_message
         model:
           type: string
         provider:
@@ -4343,10 +4343,8 @@ components:
           format: int64
         snippet:
           type: string
+          x-continua-untrusted: span.snippet
           description: The matched text, with each matched word between « and »
-        url:
-          type: string
-          description: Path of the span in the console, such as /traces/{trace_id}?span={span_id}
 
     SpanSearchResponse:
       type: object

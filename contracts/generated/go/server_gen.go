@@ -2288,9 +2288,6 @@ type SpanSearchHit struct {
 	StartedAt time.Time           `json:"started_at"`
 	Status    SpanSearchHitStatus `json:"status"`
 	TraceId   openapi_types.UUID  `json:"trace_id"`
-
-	// Url Path of the span in the console, such as /traces/{trace_id}?span={span_id}
-	Url string `json:"url"`
 }
 
 // SpanSearchHitKind defines model for SpanSearchHit.Kind.
@@ -2486,11 +2483,8 @@ type TraceSearchHit struct {
 	TotalTokensOut    *int64               `json:"total_tokens_out,omitempty"`
 
 	// TraceId External trace identifier
-	TraceId string `json:"trace_id"`
-
-	// Url Path of the trace in the console, such as /traces/{id}
-	Url    string  `json:"url"`
-	UserId *string `json:"user_id,omitempty"`
+	TraceId string  `json:"trace_id"`
+	UserId  *string `json:"user_id,omitempty"`
 }
 
 // TraceSearchHitStatus defines model for TraceSearchHit.Status.

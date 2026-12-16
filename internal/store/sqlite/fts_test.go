@@ -39,8 +39,9 @@ func ftsRows(t *testing.T, db *sql.DB) [][4]any {
 	return got
 }
 
-// The triggers keep fts_meta in step with each write of a trace or span, and the
-// project-delete cascade empties it.
+// fts_meta is in step with the traces and spans after each write transaction, also one
+// that updates the rows it inserted, or that follows a delete: a new row can then take
+// the rowid of a deleted one.
 func TestFTSMetaFollowsWrites(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -81,6 +82,26 @@ func TestFTSMetaFollowsWrites(t *testing.T) {
 
 	require.NoError(t, s.DeleteProject(ctx, projectID))
 	assert.Empty(t, ftsRows(t, db))
+
+	projectID = testutil.CreateProject(t, s).ID
+	require.NoError(t, s.WithTx(ctx, func(tx store.Tx) error {
+		for _, name := range []string{"draft", "final"} {
+			trace, err := tx.UpsertTrace(ctx, &store.UpsertTraceParams{
+				ProjectID: projectID, TraceID: "t-2", Name: &name, Status: "running",
+			})
+			if err != nil {
+				return err
+			}
+			if err := tx.UpsertSpan(ctx, &store.UpsertSpanParams{
+				ProjectID: projectID, TraceID: trace.ID, SpanID: "s-2", Name: name, Type: "tool", Status: "running",
+				Level: "default", StartTime: t0Time(),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	assert.Equal(t, [][4]any{{"trace", "final", nil, "t-2"}, {"span", "final", nil, "s-2"}}, ftsRows(t, db))
 }
 
 // The migration indexes the traces and spans that a file had before it.

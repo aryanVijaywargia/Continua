@@ -670,9 +670,6 @@ class TraceSearchHit(BaseModel):
     user_id: str | None = None
     session_id: UUID | None = None
     session_external_id: str | None = None
-    url: str = Field(
-        ..., description="Path of the trace in the console, such as /traces/{id}"
-    )
 
 
 class TraceSearchResponse(BaseModel):
@@ -729,10 +726,6 @@ class SpanSearchHit(BaseModel):
     latency_ms: int | None = None
     snippet: str | None = Field(
         None, description="The matched text, with each matched word between « and »"
-    )
-    url: str = Field(
-        ...,
-        description="Path of the span in the console, such as /traces/{trace_id}?span={span_id}",
     )
 
 
