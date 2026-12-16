@@ -84,8 +84,8 @@ items:
     op: {type: string, enum: [eq, in]}
     value: {description: Any JSON value.}`
 
-// thingPage is an answer with entities and payloads through a $ref, an allOf, the items
-// of an array and a recursive schema.
+// thingPage is an answer with entities and payloads through a $ref, an allOf and the
+// items of an array.
 const thingPage = `ThingPage:
   type: object
   properties:
@@ -101,7 +101,7 @@ Thing:
   x-continua-entity: trace
   properties:
     id: {type: string}
-    children: {type: array, items: {$ref: '#/components/schemas/Thing'}}
+    metadata: {type: object, x-continua-untrusted: thing.metadata}
 Span:
   type: object
   x-continua-entity: span
@@ -139,73 +139,98 @@ func TestParse(t *testing.T) {
 	assert.Equal(t, []located{
 		{label: "span", path: []string{"detail"}},
 		{label: "trace", path: []string{"things", "*"}},
-	}, got.entities, "the walk of a recursive schema ends at its first repeat")
-	assert.Equal(t, []located{{label: "span.output", path: []string{"detail", "output"}}}, got.untrusted)
+	}, got.entities)
+	assert.Equal(t, []located{
+		{label: "span.output", path: []string{"detail", "output"}},
+		{label: "thing.metadata", path: []string{"things", "*", "metadata"}},
+	}, got.untrusted)
+	assert.Empty(t, got.paging)
 }
 
-// A tool input must be flat, and the extension complete; an entity must carry the ids
-// of its link.
-func TestParse_Rejects(t *testing.T) {
+// The names of the inputs say how a tool pages. An offset without a limit, such as the
+// character offset of a payload window, is no page.
+func TestParse_Paging(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, spec, wantErr string
+		inputs []string
+		want   string
 	}{
-		{
-			name:    "oneOf",
-			spec:    string(specWith("oneOf: [{type: string}, {type: integer}]")),
-			wantErr: "oneOf makes a poor tool input",
-		},
-		{
-			name:    "an object inside an object",
-			spec:    string(specWith("type: object\nproperties:\n  range: {type: object, properties: {from: {type: string}}}")),
-			wantErr: "an object inside an object",
-		},
-		{
-			name:    "a map",
-			spec:    string(specWith("type: object\nadditionalProperties: {type: string}")),
-			wantErr: "a map",
-		},
-		{
-			name:    "a header parameter",
-			spec:    strings.Replace(string(specWith(filters)), "in: query\n          schema: {type: string, enum", "in: header\n          schema: {type: string, enum", 1),
-			wantErr: "a header parameter cannot be a tool input",
-		},
-		{
-			name:    "an object in the query string",
-			spec:    strings.Replace(string(specWith(filters)), "schema: {type: string, enum: [a, b], examples: [a]}", "schema: {type: object}", 1),
-			wantErr: "a query parameter must be a scalar",
-		},
-		{
-			name:    "a missing field",
-			spec:    strings.Replace(string(specWith(filters)), "        readOnly: true\n", "", 1),
-			wantErr: "needs name, description, readOnly and maxResultBytes",
-		},
-		{
-			name:    "an unknown field",
-			spec:    strings.Replace(string(specWith(filters)), "readOnly: true\n", "readOnly: true\n        hidden: true\n", 1),
-			wantErr: `unknown field "hidden"`,
-		},
-		{
-			name:    "a name that is not snake_case",
-			spec:    strings.Replace(string(specWith(filters)), "name: find_things", "name: Find-Things", 1),
-			wantErr: "not snake_case",
-		},
-		{
-			name:    "two inputs of one name",
-			spec:    strings.Replace(string(specWith(filters)), "filter:\n", "kind:\n", 1),
-			wantErr: `two inputs are named "kind"`,
-		},
-		{
-			name:    "a span without its span_id",
-			spec:    strings.Replace(string(specWith(filters)), "    span_id: {type: string}", "", 1),
-			wantErr: "a span entity needs the property span_id",
-		},
+		{inputs: []string{"limit", "offset"}, want: "offset"},
+		{inputs: []string{"limit", "after"}, want: "cursor"},
+		{inputs: []string{"limit", "cursor"}, want: "cursor"},
+		{inputs: []string{"offset", "max_chars"}, want: ""},
+		{inputs: []string{"limit"}, want: ""},
+	} {
+		var params strings.Builder
+		for _, name := range tc.inputs {
+			params.WriteString("        - {name: " + name + ", in: query, schema: {type: string}}\n")
+		}
+		spec := strings.Replace(string(specWith(filters)), "      parameters:\n        - $ref", "      parameters:\n"+params.String()+"        - $ref", 1)
+		tools, err := parse([]byte(spec))
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, tools[0].paging, tc.inputs)
+
+		// The dispatcher adds next_offset to an offset page only.
+		spec = strings.Replace(spec, "things: {type: array", "next_offset: {type: integer}\n        things: {type: array", 1)
+		_, err = parse([]byte(spec))
+		if tc.want == "offset" {
+			require.ErrorContains(t, err, "the answer has the property next_offset")
+		} else {
+			require.NoError(t, err)
+		}
+	}
+}
+
+// A tool input must be flat and name no project, and the extension complete. An entity
+// must carry the ids of its link, free-form answer data must be marked untrusted, and
+// an answer must leave the dispatcher's own fields free.
+func TestParse_Rejects(t *testing.T) {
+	t.Parallel()
+	const (
+		kind     = "schema: {type: string, enum: [a, b], examples: [a]}"
+		metadata = "metadata: {type: object, x-continua-untrusted: thing.metadata}"
+		things   = "things: {type: array"
+	)
+	for _, tc := range []struct {
+		name string
+		// filter is the schema of the body property, filters by default.
+		filter string
+		// old is replaced with new once in the spec.
+		old, new string
+		wantErr  string
+	}{
+		{name: "oneOf", filter: "oneOf: [{type: string}, {type: integer}]", wantErr: "oneOf is not a flat tool input"},
+		{name: "patternProperties", filter: "{type: object, patternProperties: {'^x': {type: string}}}", wantErr: "patternProperties is not a flat tool input"},
+		{name: "an object inside an object", filter: "{type: object, properties: {range: {type: object, properties: {from: {type: string}}}}}", wantErr: "an object inside an object"},
+		{name: "a map", filter: "{type: object, additionalProperties: {type: string}}", wantErr: "a map"},
+		{name: "a free-form object", filter: "{type: object}", wantErr: "an object without properties"},
+		{name: "a header parameter", old: "name: kind\n          in: query", new: "name: kind\n          in: header", wantErr: "a header parameter cannot be a tool input"},
+		{name: "an object in the query string", old: kind, new: "schema: {type: object, properties: {a: {type: string}}}", wantErr: "a query parameter must be a scalar"},
+		{name: "objects in the query string", old: kind, new: "schema: {type: array, items: {type: object, properties: {a: {type: string}}}}", wantErr: "a query parameter must be a scalar"},
+		{name: "project_id in the body", old: "                filter:\n", new: "                project_id: {type: string}\n                filter:\n", wantErr: "an input cannot be named project_id"},
+		{name: "project_id in the path", old: "- name: id\n", new: "- name: project_id\n", wantErr: "an input cannot be named project_id"},
+		{name: "two inputs of one name", old: "filter:\n", new: "kind:\n", wantErr: `two inputs are named "kind"`},
+		{name: "a missing field", old: "        readOnly: true\n", wantErr: "needs name, description, readOnly and maxResultBytes"},
+		{name: "an unknown field", old: "readOnly: true\n", new: "readOnly: true\n        hidden: true\n", wantErr: `unknown field "hidden"`},
+		{name: "a name that is not snake_case", old: "name: find_things", new: "name: Find-Things", wantErr: "not snake_case"},
+		{name: "a span without its span_id", old: "    span_id: {type: string}", wantErr: "a span entity needs the property span_id"},
+		{name: "an unmarked object", old: metadata, new: "metadata: {type: object}", wantErr: "things.*.metadata holds free-form data"},
+		{name: "an unmarked open object", old: metadata, new: "metadata: {type: object, properties: {a: {type: string}}, additionalProperties: true}", wantErr: "things.*.metadata holds free-form data"},
+		{name: "an unmarked value of any type", old: metadata, new: "metadata: {description: Any JSON.}", wantErr: "things.*.metadata holds free-form data"},
+		{name: "a recursive answer", old: metadata, new: "children: {type: array, items: {$ref: '#/components/schemas/Thing'}}", wantErr: "things.*.children.* is recursive"},
+		{name: "truncated in the answer", old: things, new: "truncated: {type: boolean}\n        " + things, wantErr: "the answer has the property truncated"},
+		{name: "url on an entity", old: metadata, new: "url: {type: string}", wantErr: "a trace entity has the property url"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := parse([]byte(tc.spec))
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.wantErr)
+			filter := tc.filter
+			if filter == "" {
+				filter = filters
+			}
+			spec := string(specWith(filter))
+			require.Contains(t, spec, tc.old)
+			_, err := parse([]byte(strings.Replace(spec, tc.old, tc.new, 1)))
+			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 }

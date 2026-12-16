@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,9 +52,10 @@ func toolsCallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "call <name>",
 		Short: "Call a tool and print its result",
-		Long: `Call a tool with its arguments, a JSON object, and print the result as a model gets
-it: capped in size, with a url on each trace, span and session, and payloads marked
-untrusted. The call runs in this process on the API router, with no server.
+		Long: `Call a tool with its arguments, a JSON object, and print the result: the compact JSON
+that a model gets, capped in size, with a url on each trace, span and session, and
+ingested data marked untrusted. The call runs in this process on the API router, with
+no server. Pipe the result to jq to read it.
 
 call opens the database for reads only (the SQLite file in $CONTINUA_HOME, or
 DATABASE_URL) and never migrates it, so it works while the server runs and while it
@@ -101,11 +101,6 @@ func runToolCall(ctx context.Context, out io.Writer, name, args, projectName str
 	if err != nil {
 		return err
 	}
-	var indented bytes.Buffer
-	if err := json.Indent(&indented, result, "", "  "); err != nil {
-		return err
-	}
-	indented.WriteByte('\n')
-	_, err = indented.WriteTo(out)
+	_, err = fmt.Fprintf(out, "%s\n", result)
 	return err
 }

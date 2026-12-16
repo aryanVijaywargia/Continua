@@ -12,16 +12,25 @@
 //	  maxResultBytes: 32000  # the cap on a shaped result
 //
 // The tool's input is one object: the operation's path and query parameters, and the
-// properties of its JSON request body. project_id is no input, because the dispatcher
-// sets the project. Generation fails when the input is not flat: a oneOf, anyOf, allOf
-// or not anywhere in it, an object inside an object, a map (additionalProperties), an
-// object in the path or the query string, or a header or cookie parameter.
+// properties of its JSON request body. The project_id query parameter is no input,
+// because the dispatcher sets the project, and no other input may be named project_id.
+// Generation fails when the input is not flat: a composition (oneOf, anyOf, allOf,
+// not, if) or a pattern keyword anywhere in it, an object inside an object, an object
+// without properties, a map (additionalProperties), an object in the path or the query
+// string, or a header or cookie parameter.
+//
+// A tool that takes limit and offset pages by offset; one that takes limit and after or
+// cursor pages by cursor. The dispatcher continues a cut page with them.
 //
 // Two schema extensions shape the answers. x-continua-entity (trace, span or session)
 // on a schema marks the objects that get a url deep link: a trace or a session needs an
 // id property, a span trace_id and span_id. x-continua-untrusted on a property names the
-// source of a payload, such as span.output, which reaches a model in an envelope that
-// marks it untrusted.
+// source of ingested data, such as span.output, which reaches a model in an envelope
+// that marks it untrusted. Generation fails when an answer is recursive, because a path
+// cannot name every level of it; when it holds free-form data (an object without
+// properties or with additional ones, or a value of any type) that is not marked
+// untrusted; or when it has a field that the dispatcher adds: truncated at the root,
+// next_offset at the root of a tool that pages by offset, url on an entity.
 package main
 
 import (
@@ -75,6 +84,7 @@ type tool struct {
 	queryParams         []string
 	bodyParams          []string
 	inputSchema         []byte
+	paging              string
 	entities, untrusted []located
 }
 
@@ -179,6 +189,7 @@ func (d *doc) tool(path, method string, item, op node) (tool, error) {
 	if err := d.input(&t, item, op); err != nil {
 		return tool{}, fmt.Errorf("tool %s: %w", t.name, err)
 	}
+	t.paging = paging(&t)
 	if err := d.answer(&t, op); err != nil {
 		return tool{}, fmt.Errorf("tool %s: %w", t.name, err)
 	}
@@ -225,6 +236,9 @@ func (d *doc) input(t *tool, item, op node) error {
 	properties := node{}
 	var required []string
 	add := func(name string, schema node, isRequired bool) error {
+		if name == "project_id" {
+			return errors.New("an input cannot be named project_id: the dispatcher sets the project")
+		}
 		if _, ok := properties[name]; ok {
 			return fmt.Errorf("two inputs are named %q", name)
 		}
@@ -247,7 +261,8 @@ func (d *doc) input(t *tool, item, op node) error {
 		if err != nil {
 			return fmt.Errorf("parameter %s: %w", name, err)
 		}
-		if hasType(schema, "object") || (in == "path" && hasType(schema, "array")) {
+		items, _ := schema["items"].(node)
+		if isObject(schema) || isObject(items) || (in == "path" && hasType(schema, "array")) {
 			return fmt.Errorf("parameter %s: a %s parameter must be a scalar", name, in)
 		}
 		if description, ok := p["description"].(string); ok {
@@ -348,6 +363,21 @@ func (d *doc) body(op node) (properties node, required []any, err error) {
 	return properties, asList(schema["required"]), nil
 }
 
+// paging returns how the tool pages, from the names of its inputs: "offset", "cursor"
+// or "" for none.
+func paging(t *tool) string {
+	takes := func(name string) bool {
+		return slices.Contains(t.queryParams, name) || slices.Contains(t.bodyParams, name)
+	}
+	switch {
+	case takes("limit") && takes("offset"):
+		return "offset"
+	case takes("limit") && (takes("after") || takes("cursor")):
+		return "cursor"
+	}
+	return ""
+}
+
 // inputKeywords are the JSON Schema keywords that an input keeps besides items and
 // properties. The others, such as examples or deprecated, only document the API.
 var inputKeywords = []string{
@@ -366,9 +396,9 @@ func (d *doc) flat(schema node, inObject bool) (node, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, k := range []string{"oneOf", "anyOf", "allOf", "not"} {
+	for _, k := range notFlat {
 		if _, ok := schema[k]; ok {
-			return nil, fmt.Errorf("%s makes a poor tool input: use one flat type with an enum", k)
+			return nil, fmt.Errorf("%s is not a flat tool input: use one flat type with an enum", k)
 		}
 	}
 	out := node{}
@@ -382,8 +412,7 @@ func (d *doc) flat(schema node, inObject bool) (node, error) {
 			return nil, err
 		}
 	}
-	props, hasProps := schema["properties"].(node)
-	if !hasProps && !hasType(schema, "object") {
+	if !isObject(schema) {
 		return out, nil
 	}
 	if inObject {
@@ -391,6 +420,10 @@ func (d *doc) flat(schema node, inObject bool) (node, error) {
 	}
 	if extra, ok := schema["additionalProperties"]; ok && extra != false {
 		return nil, errors.New("a map (additionalProperties) is not a flat tool input")
+	}
+	props, hasProps := schema["properties"].(node)
+	if !hasProps {
+		return nil, errors.New("an object without properties is not a flat tool input")
 	}
 	properties := node{}
 	for _, name := range slices.Sorted(maps.Keys(props)) {
@@ -405,6 +438,41 @@ func (d *doc) flat(schema node, inObject bool) (node, error) {
 		out["required"] = required
 	}
 	return out, nil
+}
+
+// notFlat are the JSON Schema keywords that make an input more than one flat type.
+var notFlat = []string{
+	"oneOf", "anyOf", "allOf", "not", "if", "patternProperties", "prefixItems",
+	"dependentSchemas", "propertyNames", "unevaluatedProperties", "unevaluatedItems", "contains",
+}
+
+// isObject reports whether schema is an object: its type says so, or it has properties.
+func isObject(schema node) bool {
+	_, hasProps := schema["properties"]
+	return hasProps || hasType(schema, "object")
+}
+
+// freeForm reports whether schema leaves its data's shape open: an object without
+// properties or with additional ones, an array without items, or a value of no type.
+func freeForm(schema node) bool {
+	for _, k := range []string{"allOf", "oneOf", "anyOf", "enum", "const"} {
+		if _, ok := schema[k]; ok {
+			return false
+		}
+	}
+	if extra, ok := schema["additionalProperties"]; ok && extra != false {
+		return true
+	}
+	if isObject(schema) {
+		_, hasProps := schema["properties"]
+		return !hasProps
+	}
+	if hasType(schema, "array") {
+		_, hasItems := schema["items"]
+		return !hasItems
+	}
+	_, typed := schema["type"]
+	return !typed
 }
 
 // hasType reports whether schema's type, a name or a list of names, includes name.
@@ -440,7 +508,24 @@ func (d *doc) answer(t *tool, op node) error {
 			continue
 		}
 		schema, _ := media["schema"].(node)
+		root, err := d.deref(schema)
+		if err != nil {
+			return err
+		}
 		w := &walker{doc: d, onPath: map[string]bool{}}
+		props, err := w.properties(root)
+		if err != nil {
+			return err
+		}
+		added := []string{"truncated"}
+		if t.paging == "offset" {
+			added = append(added, "next_offset")
+		}
+		for _, name := range added {
+			if props[name] {
+				return fmt.Errorf("the answer has the property %s, which the dispatcher adds", name)
+			}
+		}
 		if err := w.walk(schema, nil); err != nil {
 			return err
 		}
@@ -453,8 +538,7 @@ func (d *doc) answer(t *tool, op node) error {
 // walker collects the entities and untrusted fields of an answer schema.
 type walker struct {
 	doc *doc
-	// onPath holds the $refs being walked. The walk of a recursive schema ends at its
-	// first repeat, so the objects nested in it get no url.
+	// onPath holds the $refs being walked, to find a recursive schema.
 	onPath              map[string]bool
 	entities, untrusted []located
 }
@@ -469,7 +553,7 @@ var entityFields = map[string][]string{
 func (w *walker) walk(schema node, path []string) error {
 	if ref, ok := schema["$ref"].(string); ok {
 		if w.onPath[ref] {
-			return nil
+			return fmt.Errorf("the answer field %s is recursive (%s)", fieldName(path), ref)
 		}
 		w.onPath[ref] = true
 		defer delete(w.onPath, ref)
@@ -492,10 +576,17 @@ func (w *walker) walk(schema node, path []string) error {
 				return fmt.Errorf("a %s entity needs the property %s", kind, field)
 			}
 		}
+		if props["url"] {
+			return fmt.Errorf("a %s entity has the property url, which the dispatcher adds", kind)
+		}
 		w.entities = append(w.entities, located{label: fmt.Sprint(kind), path: path})
 	}
 	if source, ok := schema["x-continua-untrusted"].(string); ok {
 		w.untrusted = append(w.untrusted, located{label: source, path: path})
+		return nil
+	}
+	if freeForm(schema) {
+		return fmt.Errorf("the answer field %s holds free-form data: mark it with x-continua-untrusted", fieldName(path))
 	}
 	for _, k := range []string{"allOf", "oneOf", "anyOf"} {
 		for _, member := range asList(schema[k]) {
@@ -537,6 +628,14 @@ func (w *walker) properties(schema node) (map[string]bool, error) {
 	return names, nil
 }
 
+// fieldName names the answer field at path, such as traces.*.metadata.
+func fieldName(path []string) string {
+	if len(path) == 0 {
+		return "(the root)"
+	}
+	return strings.Join(path, ".")
+}
+
 func sortLocated(list []located) []located {
 	key := func(l located) string { return strings.Join(l.path, "/") + " " + l.label }
 	slices.SortFunc(list, func(a, b located) int { return strings.Compare(key(a), key(b)) })
@@ -561,6 +660,9 @@ var Registry = []Tool{
 		fmt.Fprintf(&b, "{\nName: %q,\nDescription: %q,\nReadOnly: %t,\nMaxResultBytes: %d,\n",
 			t.name, t.description, t.readOnly, t.maxResultBytes)
 		fmt.Fprintf(&b, "Method: %q,\nPath: %q,\n", t.method, t.path)
+		if t.paging != "" {
+			fmt.Fprintf(&b, "Paging: %q,\n", t.paging)
+		}
 		for _, f := range []struct {
 			field string
 			list  []string

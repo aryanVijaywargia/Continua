@@ -22,6 +22,14 @@ var Registry = []Tool{
 			{Kind: "trace", Path: []string{"candidate"}},
 			{Kind: "session", Path: []string{"session"}},
 		},
+		Untrusted: []UntrustedField{
+			{Source: "engine.wait_state", Path: []string{"baseline", "engine", "wait_state"}},
+			{Source: "engine.wait_state", Path: []string{"candidate", "engine", "wait_state"}},
+			{Source: "event.message", Path: []string{"span_diffs", "*", "semantic_groups", "*", "baseline_event", "message"}},
+			{Source: "event.payload", Path: []string{"span_diffs", "*", "semantic_groups", "*", "baseline_event", "payload"}},
+			{Source: "event.message", Path: []string{"span_diffs", "*", "semantic_groups", "*", "candidate_event", "message"}},
+			{Source: "event.payload", Path: []string{"span_diffs", "*", "semantic_groups", "*", "candidate_event", "payload"}},
+		},
 	},
 	{
 		Name:           "get_session",
@@ -35,6 +43,9 @@ var Registry = []Tool{
 		Entities: []Entity{
 			{Kind: "session"},
 		},
+		Untrusted: []UntrustedField{
+			{Source: "session.metadata", Path: []string{"metadata"}},
+		},
 	},
 	{
 		Name:           "get_session_narrative",
@@ -47,6 +58,10 @@ var Registry = []Tool{
 		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"id\":{\"description\":\"The id of the session, from the id field of a session.\",\"format\":\"uuid\",\"type\":\"string\"}},\"required\":[\"id\"],\"type\":\"object\"}"),
 		Entities: []Entity{
 			{Kind: "trace", Path: []string{"traces", "*"}},
+		},
+		Untrusted: []UntrustedField{
+			{Source: "event.message", Path: []string{"traces", "*", "semantic_events", "*", "message"}},
+			{Source: "event.payload", Path: []string{"traces", "*", "semantic_events", "*", "payload"}},
 		},
 	},
 	{
@@ -77,7 +92,11 @@ var Registry = []Tool{
 			{Kind: "trace"},
 		},
 		Untrusted: []UntrustedField{
+			{Source: "engine.custom_status", Path: []string{"engine", "custom_status"}},
+			{Source: "engine.result", Path: []string{"engine", "result"}},
+			{Source: "engine.wait_state", Path: []string{"engine", "wait_state"}},
 			{Source: "trace.input", Path: []string{"input"}},
+			{Source: "trace.metadata", Path: []string{"metadata"}},
 			{Source: "trace.output", Path: []string{"output"}},
 		},
 	},
@@ -88,21 +107,30 @@ var Registry = []Tool{
 		MaxResultBytes: 24000,
 		Method:         "GET",
 		Path:           "/api/traces/{id}/events",
+		Paging:         "cursor",
 		PathParams:     []string{"id"},
 		QueryParams:    []string{"after", "limit"},
 		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"Opaque cursor returned by a previous timeline response\",\"type\":\"string\"},\"id\":{\"description\":\"The id of the trace, from the id field of a trace.\",\"format\":\"uuid\",\"type\":\"string\"},\"limit\":{\"default\":100,\"description\":\"Maximum number of timeline events to return\",\"maximum\":500,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"id\"],\"type\":\"object\"}"),
+		Untrusted: []UntrustedField{
+			{Source: "event.message", Path: []string{"events", "*", "message"}},
+			{Source: "event.payload", Path: []string{"events", "*", "payload"}},
+		},
 	},
 	{
 		Name:           "list_sessions",
-		Description:    "List the sessions of the project, newest first, with their trace counts; q searches session ids, user ids and names. Page with limit and offset.",
+		Description:    "List the sessions of the project, newest first, with their trace counts; q searches session ids, user ids and names. Page with limit and offset; a page cut to fit has next_offset, the offset of the next session.",
 		ReadOnly:       true,
 		MaxResultBytes: 16000,
 		Method:         "GET",
 		Path:           "/api/sessions",
+		Paging:         "offset",
 		QueryParams:    []string{"limit", "offset", "q", "sort_by", "sort_dir", "user_id"},
 		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"limit\":{\"default\":50,\"description\":\"The most sessions to return.\",\"type\":\"integer\"},\"offset\":{\"default\":0,\"description\":\"The number of sessions to skip.\",\"type\":\"integer\"},\"q\":{\"description\":\"Search sessions by internal ID, external ID, user ID, or name\",\"type\":\"string\"},\"sort_by\":{\"description\":\"Sort sessions by creation time or trace count. Ignored when q is present.\",\"enum\":[\"created_at\",\"trace_count\"],\"type\":\"string\"},\"sort_dir\":{\"description\":\"Sort direction for the selected session sort field. Ignored when q is present.\",\"enum\":[\"asc\",\"desc\"],\"type\":\"string\"},\"user_id\":{\"description\":\"Filter sessions by exact user ID\",\"type\":\"string\"}},\"type\":\"object\"}"),
 		Entities: []Entity{
 			{Kind: "session", Path: []string{"sessions", "*"}},
+		},
+		Untrusted: []UntrustedField{
+			{Source: "session.metadata", Path: []string{"sessions", "*", "metadata"}},
 		},
 	},
 	{
@@ -120,15 +148,20 @@ var Registry = []Tool{
 	},
 	{
 		Name:           "list_traces",
-		Description:    "List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q searches trace names and user ids. Returns each trace's id, name, status, timings, token and cost totals, error count and url. Page with limit and offset.",
+		Description:    "List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q searches trace names and user ids. Returns each trace's id, name, status, timings, token and cost totals, error count and url. Page with limit and offset; a page cut to fit has next_offset, the offset of the next trace.",
 		ReadOnly:       true,
 		MaxResultBytes: 24000,
 		Method:         "GET",
 		Path:           "/api/traces",
+		Paging:         "offset",
 		QueryParams:    []string{"engine_child_depth", "engine_child_key", "engine_definition_name", "engine_definition_version", "engine_instance_key", "engine_only", "engine_parent_run_id", "engine_projection_state", "engine_root_run_id", "engine_run_id", "engine_run_status", "has_errors", "limit", "min_duration_ms", "offset", "q", "session_id", "sort_by", "sort_dir", "start_time_from", "start_time_to", "status", "user_id"},
 		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"engine_child_depth\":{\"description\":\"Filter by engine child depth\",\"type\":\"integer\"},\"engine_child_key\":{\"description\":\"Filter by engine child key\",\"type\":\"string\"},\"engine_definition_name\":{\"description\":\"Filter by engine definition name\",\"type\":\"string\"},\"engine_definition_version\":{\"description\":\"Filter by engine definition version\",\"type\":\"string\"},\"engine_instance_key\":{\"description\":\"Filter by engine instance key\",\"type\":\"string\"},\"engine_only\":{\"default\":false,\"description\":\"When true, return only traces backed by an engine run.\",\"type\":\"boolean\"},\"engine_parent_run_id\":{\"description\":\"Filter by engine parent run ID\",\"format\":\"uuid\",\"type\":\"string\"},\"engine_projection_state\":{\"description\":\"Filter by engine projection state\",\"enum\":[\"up_to_date\",\"catching_up\",\"summary_only\",\"journal_expired\"],\"type\":\"string\"},\"engine_root_run_id\":{\"description\":\"Filter by engine root run ID\",\"format\":\"uuid\",\"type\":\"string\"},\"engine_run_id\":{\"description\":\"Filter by engine run ID\",\"format\":\"uuid\",\"type\":\"string\"},\"engine_run_status\":{\"description\":\"Filter by engine run lifecycle status\",\"enum\":[\"queued\",\"running\",\"waiting\",\"suspended\",\"quarantined\",\"completed\",\"failed\",\"cancelled\",\"terminated\",\"continued_as_new\"],\"type\":\"string\"},\"has_errors\":{\"description\":\"Filter to traces with errors, meaning a failed status or at least one failed span (error_count \\u003e 0)\",\"type\":\"boolean\"},\"limit\":{\"default\":50,\"description\":\"The most traces to return.\",\"type\":\"integer\"},\"min_duration_ms\":{\"description\":\"Filter traces with duration \\u003e= this value in milliseconds\",\"format\":\"int64\",\"type\":\"integer\"},\"offset\":{\"default\":0,\"description\":\"The number of traces to skip.\",\"type\":\"integer\"},\"q\":{\"description\":\"Full-text search query (searches trace name and user_id)\",\"type\":\"string\"},\"session_id\":{\"description\":\"Filter by session id (the id field of a session).\",\"format\":\"uuid\",\"type\":\"string\"},\"sort_by\":{\"description\":\"Sort traces by started time. Ignored when q is present.\",\"enum\":[\"started_at\"],\"type\":\"string\"},\"sort_dir\":{\"description\":\"Sort direction for started time. Ignored when q is present.\",\"enum\":[\"asc\",\"desc\"],\"type\":\"string\"},\"start_time_from\":{\"description\":\"Filter traces starting at or after this time\",\"format\":\"date-time\",\"type\":\"string\"},\"start_time_to\":{\"description\":\"Filter traces starting at or before this time\",\"format\":\"date-time\",\"type\":\"string\"},\"status\":{\"description\":\"Filter by trace status\",\"enum\":[\"running\",\"completed\",\"failed\"],\"type\":\"string\"},\"user_id\":{\"description\":\"Filter by user ID\",\"type\":\"string\"}},\"type\":\"object\"}"),
 		Entities: []Entity{
 			{Kind: "trace", Path: []string{"traces", "*"}},
+		},
+		Untrusted: []UntrustedField{
+			{Source: "engine.wait_state", Path: []string{"traces", "*", "engine", "wait_state"}},
+			{Source: "trace.metadata", Path: []string{"traces", "*", "metadata"}},
 		},
 	},
 }

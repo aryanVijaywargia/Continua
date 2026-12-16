@@ -123,6 +123,26 @@ func TestOpenReadOnly(t *testing.T) {
 	}
 }
 
+// A reader must create the -wal and -shm files of a closed WAL file. In a read-only
+// directory OpenReadOnly says so.
+func TestOpenReadOnly_InAReadOnlyDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory that the test user cannot write")
+	}
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "continua.db")
+	server, err := sqlite.Open(context.Background(), path)
+	require.NoError(t, err)
+	require.NoError(t, server.Close())
+	require.NoFileExists(t, path+"-shm")
+	require.NoError(t, os.Chmod(dir, 0o555))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+
+	_, err = sqlite.OpenReadOnly(context.Background(), path)
+	require.ErrorContains(t, err, dir+" is read-only")
+}
+
 // Open creates the file's directory, as $CONTINUA_HOME on the first start, readable by
 // its owner only (#453).
 func TestOpenCreatesTheDirectory(t *testing.T) {

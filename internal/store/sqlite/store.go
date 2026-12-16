@@ -143,9 +143,11 @@ func Open(ctx context.Context, path string) (*Store, error) {
 }
 
 // OpenReadOnly opens the SQLite file at path for reads only, for a command that must
-// not change a file that the server may be using, such as `continua tools`. It creates
-// no file, applies no migration and runs no background work, and each write fails with
-// ErrReadOnly. The file's schema version must be the one this binary migrates to: an
+// not change a file that the server may be using, such as `continua tools`. It never
+// creates the database file, applies no migration and runs no background work, and
+// each write fails with ErrReadOnly. A reader of a WAL file still needs its -wal and
+// -shm files, and SQLite creates them when they are missing, so the directory must be
+// writable. The file's schema version must be the one this binary migrates to: an
 // older one fails with ErrSchemaTooOld, a newer one with ErrSchemaTooNew. Close
 // releases the store.
 func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
@@ -159,6 +161,11 @@ func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
 	read.SetMaxOpenConns(readConns)
 	read.SetMaxIdleConns(readConns)
 	if err := checkSchemaVersion(ctx, read, path); err != nil {
+		var sqliteErr *moderncsqlite.Error
+		if errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_READONLY_DIRECTORY {
+			err = fmt.Errorf("read %s: SQLite must create its -wal and -shm files beside it, and %s is read-only: %w",
+				path, filepath.Dir(path), err)
+		}
 		return nil, errors.Join(err, read.Close())
 	}
 	return &Store{path: path, read: read, q: platformsqlite.New(read)}, nil

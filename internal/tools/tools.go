@@ -34,6 +34,9 @@ type Tool struct {
 	BodyParams  []string
 	// InputSchema is the JSON Schema of the arguments: one object.
 	InputSchema json.RawMessage
+	// Paging is how the tool pages through a list: "offset" when it takes limit and
+	// offset, "cursor" when it takes limit and after or cursor, else empty.
+	Paging string
 
 	// Entities are the traces, spans and sessions of an answer, which get a url.
 	Entities []Entity

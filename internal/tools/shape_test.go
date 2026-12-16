@@ -78,6 +78,13 @@ func TestFit(t *testing.T) {
 		}
 		return list
 	}
+	fields := func(n int) map[string]any {
+		obj := map[string]any{}
+		for i := range n {
+			obj[fmt.Sprintf("k%04d", i)] = "v"
+		}
+		return obj
+	}
 	for _, tc := range []struct {
 		name     string
 		root     map[string]any
@@ -134,10 +141,48 @@ func TestFit(t *testing.T) {
 			},
 		},
 		{
-			name:     "nothing left to cut",
-			root:     map[string]any{"a": strings.Repeat("x", 200), "b": strings.Repeat("y", 200)},
-			limit:    100,
+			name:     "an object of many small fields becomes cut text",
+			root:     map[string]any{"id": "t1", "metadata": fields(500)},
+			limit:    2000,
 			wantPage: -1,
+			wantCut:  true,
+			check: func(t *testing.T, root map[string]any) {
+				assert.Equal(t, "t1", root["id"])
+				assertCutText(t, root["metadata"])
+			},
+		},
+		{
+			name:     "the big object in a one-item array becomes cut text",
+			root:     map[string]any{"traces": []any{map[string]any{"id": "t1", "metadata": fields(500)}}},
+			limit:    2000,
+			wantPage: -1,
+			wantCut:  true,
+			check: func(t *testing.T, root map[string]any) {
+				trace := root["traces"].([]any)[0].(map[string]any)
+				assert.Equal(t, "t1", trace["id"])
+				assertCutText(t, trace["metadata"])
+			},
+		},
+		{
+			name:     "an excess spread over objects",
+			root:     map[string]any{"a": fields(200), "b": fields(200), "c": fields(200)},
+			limit:    2000,
+			wantPage: -1,
+			wantCut:  true,
+		},
+		{
+			name: "an envelope stays whole",
+			root: map[string]any{"trace": map[string]any{
+				"input": envelope("trace.input", strings.Repeat("x", 5000)), "tags": fields(200),
+			}},
+			limit:    1500,
+			wantPage: -1,
+			wantCut:  true,
+			check: func(t *testing.T, root map[string]any) {
+				trace := root["trace"].(map[string]any)
+				assertCutText(t, trace["input"])
+				assertCutText(t, trace["tags"])
+			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -156,4 +201,21 @@ func TestFit(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A result that no cut makes small enough is an error, never a result over the cap.
+func TestFit_FailsWhenNothingIsLeftToCut(t *testing.T) {
+	t.Parallel()
+	root := map[string]any{"a": strings.Repeat("x", 200), "b": strings.Repeat("y", 200)}
+	_, _, err := fit(root, 100)
+	require.ErrorContains(t, err, "does not fit in 100")
+}
+
+// assertCutText checks that v is an untrusted envelope whose text fit cut.
+func assertCutText(t *testing.T, v any) {
+	t.Helper()
+	obj, ok := v.(map[string]any)
+	require.True(t, ok, "%T", v)
+	assert.Equal(t, true, obj["untrusted"])
+	assert.True(t, strings.HasSuffix(obj["text"].(string), cutMark))
 }

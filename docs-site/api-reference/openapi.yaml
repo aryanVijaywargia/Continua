@@ -1144,7 +1144,7 @@ paths:
         name: list_traces
         readOnly: true
         maxResultBytes: 24000
-        description: 'List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q searches trace names and user ids. Returns each trace''s id, name, status, timings, token and cost totals, error count and url. Page with limit and offset.'
+        description: 'List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q searches trace names and user ids. Returns each trace''s id, name, status, timings, token and cost totals, error count and url. Page with limit and offset; a page cut to fit has next_offset, the offset of the next trace.'
       summary: List traces
       tags:
         - Traces
@@ -1500,7 +1500,7 @@ paths:
         name: list_sessions
         readOnly: true
         maxResultBytes: 16000
-        description: List the sessions of the project, newest first, with their trace counts; q searches session ids, user ids and names. Page with limit and offset.
+        description: List the sessions of the project, newest first, with their trace counts; q searches session ids, user ids and names. Page with limit and offset; a page cut to fit has next_offset, the offset of the next session.
       summary: List sessions
       tags:
         - Sessions
@@ -1871,6 +1871,7 @@ components:
           type: integer
     EngineWaitState:
       type: object
+      x-continua-untrusted: engine.wait_state
       additionalProperties: true
       properties:
         kind:
@@ -2254,12 +2255,14 @@ components:
               type: string
             custom_status:
               type: object
+              x-continua-untrusted: engine.custom_status
             wait_state:
               $ref: '#/components/schemas/EngineWaitState'
             pending_work:
               $ref: '#/components/schemas/EnginePendingWork'
             result:
               description: Terminal workflow result payload when available.
+              x-continua-untrusted: engine.result
             failure:
               $ref: '#/components/schemas/EngineFailureSummary'
             created_at:
@@ -2313,6 +2316,7 @@ components:
           description: Count of failed spans in this trace
         metadata:
           type: object
+          x-continua-untrusted: trace.metadata
         engine:
           $ref: '#/components/schemas/EngineTraceInfo'
     TraceDetail:
@@ -2829,6 +2833,7 @@ components:
           description: Number of traces in this session
         metadata:
           type: object
+          x-continua-untrusted: session.metadata
         created_at:
           type: string
           format: date-time
@@ -3311,8 +3316,10 @@ components:
           format: date-time
         message:
           type: string
+          x-continua-untrusted: event.message
         payload:
           type: object
+          x-continua-untrusted: event.payload
     IngestRequest:
       type: object
       required:
@@ -3604,9 +3611,11 @@ components:
           description: Explicit-event ordering value used to preserve same-timestamp ingest order. Absent for synthetic events.
         message:
           type: string
+          x-continua-untrusted: event.message
         payload:
           type: object
           description: Event payload details for explicit events and helper metadata for synthetic events
+          x-continua-untrusted: event.payload
     TimelineResponse:
       type: object
       required:

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,6 +25,10 @@ var ErrUnknownTool = errors.New("no tool has this name")
 // ErrInvalidArguments reports arguments that do not fit the tool's input.
 var ErrInvalidArguments = errors.New("invalid tool arguments")
 
+// ErrWriteTool reports a call of a tool that is not read-only, on a Dispatcher that
+// does not allow writes.
+var ErrWriteTool = errors.New("the tool is not read-only, and writes are not allowed")
+
 // ResponseError is an API answer outside 2xx to a tool call.
 type ResponseError struct {
 	Status int
@@ -35,24 +40,40 @@ func (e *ResponseError) Error() string {
 	return fmt.Sprintf("the API answered %d: %s", e.Status, bytes.TrimSpace(e.Body))
 }
 
-// The arguments of a paged tool that a call knows by name.
+// The values of Tool.Paging, and the arguments of a paged tool that a call sets.
 const (
-	limitArg  = "limit"
-	offsetArg = "offset"
+	pagingOffset = "offset"
+	pagingCursor = "cursor"
+	limitArg     = "limit"
+	offsetArg    = "offset"
 )
 
-// cursorArgs are the arguments that resume a cursor-paged tool after a page.
-var cursorArgs = []string{"after", "cursor"}
+// maxShrinks bounds how many times a call asks a cursor-paged tool for a smaller page.
+const maxShrinks = 3
 
 // Dispatcher calls tools on the API router, in-process.
 type Dispatcher struct {
-	router http.Handler
+	router      http.Handler
+	allowWrites bool
+}
+
+// Option configures a Dispatcher.
+type Option func(*Dispatcher)
+
+// AllowWrites lets a Dispatcher call tools that are not read-only.
+func AllowWrites() Option {
+	return func(d *Dispatcher) { d.allowWrites = true }
 }
 
 // NewDispatcher returns a Dispatcher that serves each call with router: the handler
-// that api.NewRouter or api.NewInProcessRouter returns.
-func NewDispatcher(router http.Handler) *Dispatcher {
-	return &Dispatcher{router: router}
+// that api.NewRouter or api.NewInProcessRouter returns. It calls read-only tools only,
+// unless an option is AllowWrites.
+func NewDispatcher(router http.Handler, opts ...Option) *Dispatcher {
+	d := &Dispatcher{router: router}
+	for _, opt := range opts {
+		opt(d)
+	}
+	return d
 }
 
 // Call runs the tool named name with args, a JSON object, in the project projectID,
@@ -60,21 +81,30 @@ func NewDispatcher(router http.Handler) *Dispatcher {
 // args: the request names it with project_id, as an API client does, and the router's
 // project middleware puts it in the request context. No tool takes project_id.
 //
-// A result over the tool's MaxResultBytes is cut and gets "truncated": true. When the
-// cut page of an offset-paged tool lost items, next_offset is the offset of the first
-// one. A cursor cannot resume inside a page, so a cursor-paged tool is called again
-// with the limit that fits, and the API's own next_cursor resumes after the last item.
+// A result over the tool's MaxResultBytes is cut and gets "truncated": true; a result
+// that cannot be cut to fit is an error. When the cut page of an offset-paged tool
+// lost items, next_offset is the offset of the first one, counted in items. A cursor
+// cannot resume inside a page, so a cursor-paged tool is called again with the limit
+// that fits, and the API's own next_cursor resumes after the last item. If the page
+// does not get smaller, the call returns it cut, and next_cursor skips the cut items.
 func (d *Dispatcher) Call(ctx context.Context, projectID uuid.UUID, name string, args json.RawMessage) (json.RawMessage, error) {
 	tool, ok := Lookup(name)
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrUnknownTool, name)
 	}
+	return d.call(ctx, tool, projectID, args)
+}
+
+func (d *Dispatcher) call(ctx context.Context, tool *Tool, projectID uuid.UUID, args json.RawMessage) (json.RawMessage, error) {
+	name := tool.Name
+	if !tool.ReadOnly && !d.allowWrites {
+		return nil, fmt.Errorf("%w: %s", ErrWriteTool, name)
+	}
 	input, err := tool.arguments(args)
 	if err != nil {
 		return nil, err
 	}
-	cursorPaged := tool.takes(limitArg) && slices.ContainsFunc(cursorArgs, tool.takes)
-	shrunk := false
+	shrinks, lastPage := 0, math.MaxInt
 	for {
 		body, err := d.serve(ctx, tool, projectID, input)
 		if err != nil {
@@ -85,23 +115,23 @@ func (d *Dispatcher) Call(ctx context.Context, projectID uuid.UUID, name string,
 			return nil, fmt.Errorf("tool %s: %w", name, err)
 		}
 		limit := tool.MaxResultBytes
-		if shrunk {
-			// This page fits the cap, but its result adds "truncated".
+		if shrinks > 0 {
+			// This page may fit the cap, but its result adds "truncated".
 			limit -= truncationRoom
 		}
 		page, cut, err := fit(root, limit)
 		if err != nil {
 			return nil, fmt.Errorf("tool %s: %w", name, err)
 		}
-		if page >= 0 && cursorPaged {
+		if page >= 0 && tool.Paging == pagingCursor && page < lastPage && shrinks < maxShrinks {
 			input[limitArg] = json.RawMessage(strconv.Itoa(page))
-			shrunk = true
+			shrinks, lastPage = shrinks+1, page
 			continue
 		}
-		if cut || shrunk {
+		if cut || shrinks > 0 {
 			root["truncated"] = true
 		}
-		if page >= 0 && tool.takes(offsetArg) {
+		if page >= 0 && tool.Paging == pagingOffset {
 			offset := 0
 			if raw, ok := input[offsetArg]; ok {
 				if offset, err = intArg(raw); err != nil {

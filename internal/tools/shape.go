@@ -55,7 +55,7 @@ func decorate(t *Tool, projectID uuid.UUID, body []byte) (map[string]any, error)
 				encoded, err = encode(v)
 				text = string(encoded)
 			}
-			return map[string]any{"untrusted": true, "source": u.Source, "text": text}
+			return envelope(u.Source, text)
 		})
 		if err != nil {
 			return nil, err
@@ -116,8 +116,9 @@ func entityURL(kind string, obj map[string]any, projectID uuid.UUID) (string, bo
 // fit cuts root until its encoding is at most limit bytes, with truncationRoom to
 // spare once it cuts anything. Each round cuts the largest part: an array loses items
 // from its end (it keeps one), a string loses its tail (it keeps minCutString bytes).
+// When no part is left, flatten turns an object into text that the next round cuts.
 // page is the number of items that a cut top-level array kept, the page of a paged
-// tool, or -1 when no top-level array was cut. fit stops when nothing is left to cut.
+// tool, or -1 when no top-level array was cut. fit fails when root still does not fit.
 func fit(root map[string]any, limit int) (page int, cut bool, err error) {
 	page = -1
 	for {
@@ -139,7 +140,15 @@ func fit(root map[string]any, limit int) (page int, cut bool, err error) {
 			}
 		}
 		if len(parts) == 0 {
-			return page, cut, nil
+			flattened, err := flatten(root, size-target)
+			if err != nil {
+				return -1, false, err
+			}
+			if !flattened {
+				return -1, false, fmt.Errorf("the result of %d bytes does not fit in %d", size, limit)
+			}
+			cut = true
+			continue
 		}
 		largest := parts[0]
 		for _, p := range parts[1:] {
@@ -156,6 +165,77 @@ func fit(root map[string]any, limit int) (page int, cut bool, err error) {
 		}
 		cut = true
 	}
+}
+
+// flatten replaces one object below root with its JSON text in an untrusted envelope,
+// whose text fit can cut. It goes down through the largest containers, and stops at the
+// object where no container alone is over excess. It reports false when it finds none.
+func flatten(root map[string]any, excess int) (bool, error) {
+	var current any = root
+	set := func(any) {}
+	for depth := 0; ; depth++ {
+		child, size, setChild, err := largestContainer(current)
+		if err != nil {
+			return false, err
+		}
+		_, isObject := current.(map[string]any)
+		if child != nil && (depth == 0 || !isObject || size > excess) {
+			current, set = child, setChild
+			continue
+		}
+		if depth == 0 || !isObject {
+			return false, nil
+		}
+		text, err := encode(current)
+		if err != nil {
+			return false, err
+		}
+		set(envelope("result", string(text)))
+		return true, nil
+	}
+}
+
+// largestContainer returns the largest object or array directly in v, with its size and
+// a function that replaces it, or nil. It skips an envelope, which must stay whole, and
+// a container so small that its envelope would save nothing.
+func largestContainer(v any) (child any, size int, set func(any), err error) {
+	size = 2 * minCutString
+	consider := func(c any, setC func(any)) error {
+		switch x := c.(type) {
+		case map[string]any:
+			if x["untrusted"] == true {
+				return nil
+			}
+		case []any:
+		default:
+			return nil
+		}
+		n, err := encodedLen(c)
+		if n > size {
+			child, size, set = c, n, setC
+		}
+		return err
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(x)) {
+			if err := consider(x[k], func(n any) { x[k] = n }); err != nil {
+				return nil, 0, nil, err
+			}
+		}
+	case []any:
+		for i := range x {
+			if err := consider(x[i], func(n any) { x[i] = n }); err != nil {
+				return nil, 0, nil, err
+			}
+		}
+	}
+	return child, size, set, nil
+}
+
+// envelope marks text from source as data that a model must not take for instructions.
+func envelope(source, text string) map[string]any {
+	return map[string]any{"untrusted": true, "source": source, "text": text}
 }
 
 // part is an array or a string that fit may cut.
