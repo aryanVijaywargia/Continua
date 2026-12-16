@@ -135,7 +135,7 @@ OpenAPI currently defines:
 - `GET /api/sessions/{id}/narrative`
 - `GET /api/sessions/{id}/compare`
 - `/v1/engine/*`: engine control (always on; the contract is not frozen)
-- the engine v2 endpoints (#583), SQLite only: `POST /v1/executors`, `GET /v1/executors/{id}` and `GET /v1/executors/{id}/attach` work (#460); the others answer `501 not_implemented` until their story
+- the engine v2 endpoints (#583), SQLite only: the executors (`POST /v1/executors`, `GET /v1/executors/{id}` and `/attach`, #460), the runs (`POST` and `GET /v1/runs`, `GET /v1/runs/{id}`, `POST /v1/runs/{id}/finish` and `/cancel`), the calls (`POST /v1/runs/{id}/calls:begin`, `/calls/{seq}:complete`, `/v1/calls:resolve`) and `GET /v1/payloads/{sha256}` work (#455); the others answer `501 not_implemented` until their story
 
 If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints, or replay endpoints already exist, verify first. They do not today.
 
@@ -153,7 +153,7 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 - Existing migrations are immutable.
 - Create new migrations with `make migrate-create name=<description>`.
 - The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Open`. `internal/store/sqlite` implements `store.Store` on it (#451); `cmd/continua` wires it when `DATABASE_URL` is not set (#453). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
-- The engine v2 journal (#457) is the `engine_*` tables in the same SQLite file. Their schema is `db/schema/engine/`, with its own `engine` row in `schema_versions`; the first journal write creates them, a read never does. `internal/engine/journal` is the only code that reads or writes them. `internal/engine/supervisor` (#460) runs it in the server: the first engine write or executor attachment starts it and takes the owner lock, so one process per SQLite file writes the journal. Handlers write through `Supervisor.WithTx` and read through `Supervisor.Journal`, which migrates older engine tables first. Only the executor endpoints (`/v1/executors`) use it yet; the other engine v2 endpoints answer `501 not_implemented`.
+- The engine v2 journal (#457) is the `engine_*` tables in the same SQLite file. Their schema is `db/schema/engine/`, with its own `engine` row in `schema_versions`; the first journal write creates them, a read never does. `internal/engine/journal` is the only code that reads or writes them. `internal/engine/supervisor` (#460) runs it in the server: the first engine write or executor attachment starts it and takes the owner lock, so one process per SQLite file writes the journal. Handlers write through `Supervisor.WithTx` and read through `Supervisor.Journal`, which migrates older engine tables first. Journal writes that wait at the same time commit as one group, so a `WithTx` body does no I/O and waits for nothing: prepare payloads before it. `internal/engine/calls` (#455) has the rules of runs and calls: begin, resume after a crash, complete. A step becomes `running` only for an executor that is live in the same transaction, and a write that may have run never gets `execute` again. The endpoints of gates, policies, undo, replay and forks still answer `501 not_implemented`.
 
 ## Workflow Patterns
 

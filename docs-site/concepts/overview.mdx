@@ -107,6 +107,41 @@ The trace detail UI does not use a live WebSocket runtime today. It polls the ti
 for running traces and merges explicit stored events with synthetic lifecycle events
 derived from spans.
 
+## Engine v2 endpoints
+
+Engine v2 journals the tool calls of agents, so that a run can continue after a crash. It
+needs the SQLite store, and its contract is not frozen. These endpoints work:
+
+```text
+POST /v1/runs                          (create a run, or get the one with this run_key)
+GET  /v1/runs
+GET  /v1/runs/{id}                     (with its steps and gates)
+POST /v1/runs/{id}/finish
+POST /v1/runs/{id}/cancel
+POST /v1/runs/{id}/calls:begin         (before the call: run it, use a result, or stop)
+POST /v1/runs/{id}/calls/{seq}:complete
+POST /v1/calls:resolve                 (a begin that finds or opens the run)
+GET  /v1/payloads/{sha256}
+POST /v1/executors
+GET  /v1/executors/{id}
+GET  /v1/executors/{id}/attach
+```
+
+Each call is a tool span in the trace of its run. A later ingest batch with the same span ID
+does not change that span.
+
+Know these limits:
+
+- **A call that may have run does not run again.** When the process that made a write call
+  dies before it reports the result, the step is `in_doubt`. The server answers `deny` for
+  that call until its result is known.
+- **8 MiB for each payload.** A call with larger arguments is refused. A larger result still
+  completes its step, with a marker object and the first 1 MiB in its place.
+- **Bursts of calls.** One process writes to one file, so calls that start at the same moment
+  wait for each other. With 100 calls at once during an ingest of 5,000 spans per second,
+  the design limit for what the journal adds to a call is 100 ms at the median and 250 ms at
+  the 99th percentile.
+
 ## Contracts and generation
 
 Source-of-truth files:

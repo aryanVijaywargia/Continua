@@ -1365,11 +1365,11 @@ paths:
 
         A new pass of the run resumes the steps of a pass whose executor is gone. The
         first call with a call key and `occurrence` of the earlier pass takes over its
-        step: a recorded result comes back as `replay` with `resumed`, and a read without
-        a result runs again. A write without a result is `in_doubt`. It may have run, so
-        it never gets `execute` again: the server answers `deny` for it, and for each
-        further call of the run with the same call key. Every other call makes a new
-        step.
+        step: a recorded result comes back as `replay` with `resumed`, a recorded error
+        as `deny`, and a read that has neither runs again. A write that has neither is
+        `in_doubt`. It may have run, so it never gets `execute` again: the server answers
+        `deny` for it, and for each further call of the run with the same call key. Every
+        other call makes a new step.
       tags: [Calls]
       parameters:
         - $ref: '#/components/parameters/RunId'
