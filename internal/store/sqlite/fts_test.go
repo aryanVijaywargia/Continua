@@ -1,0 +1,189 @@
+package sqlite_test
+
+import (
+	"context"
+	"database/sql"
+	"io/fs"
+	"path/filepath"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
+	"github.com/continua-ai/continua/db/schema"
+	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/continua-ai/continua/internal/testutil"
+)
+
+// The tests of fts_meta, the keyword index of the search (#614).
+
+// ftsRows returns the rows of fts_meta as kind, name, status_message and ids: the trace
+// rows first, by their negated trace rowid, then the span rows.
+func ftsRows(t *testing.T, db *sql.DB) [][4]any {
+	t.Helper()
+	rows, err := db.Query("SELECT kind, name, status_message, ids FROM fts_meta ORDER BY kind DESC, rowid")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, rows.Close()) }()
+	var got [][4]any
+	for rows.Next() {
+		var row [4]any
+		require.NoError(t, rows.Scan(&row[0], &row[1], &row[2], &row[3]))
+		got = append(got, row)
+	}
+	require.NoError(t, rows.Err())
+	return got
+}
+
+// The triggers keep fts_meta in step with each write of a trace or span, and the
+// project-delete cascade empties it.
+func TestFTSMetaFollowsWrites(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	s := openStore(t, path)
+	db := openFile(t, path)
+	projectID := testutil.CreateProject(t, s).ID
+
+	var trace store.Trace
+	require.NoError(t, s.WithTx(ctx, func(tx store.Tx) error {
+		session, err := tx.UpsertSessionContext(ctx, projectID, "sess-9", store.SessionContextParams{})
+		if err != nil {
+			return err
+		}
+		trace, err = tx.UpsertTrace(ctx, &store.UpsertTraceParams{
+			ProjectID: projectID, TraceID: "t-1", Name: testutil.Ptr("Émile checkout"), UserID: testutil.Ptr("alice"),
+			SessionID: &session.ID, Status: "running",
+		})
+		return err
+	}))
+	span := store.UpsertSpanParams{
+		ProjectID: projectID, TraceID: trace.ID, SpanID: "s-1", Name: "charge card", Type: "tool", Status: "failed",
+		StatusMessage: testutil.Ptr("card declined"), Level: "default", StartTime: t0Time(),
+	}
+	testutil.UpsertSpan(t, s, &span)
+	assert.Equal(t, [][4]any{
+		{"trace", "Émile checkout", nil, "t-1 alice sess-9"},
+		{"span", "charge card", "card declined", "s-1"},
+	}, ftsRows(t, db))
+
+	testutil.UpsertTrace(t, s, &store.UpsertTraceParams{ProjectID: projectID, TraceID: "t-1", Name: testutil.Ptr("refund")})
+	span.Name, span.StatusMessage = "charge wallet", testutil.Ptr("wallet empty")
+	testutil.UpsertSpan(t, s, &span)
+	assert.Equal(t, [][4]any{
+		{"trace", "refund", nil, "t-1 alice sess-9"},
+		{"span", "charge wallet", "wallet empty", "s-1"},
+	}, ftsRows(t, db))
+
+	require.NoError(t, s.DeleteProject(ctx, projectID))
+	assert.Empty(t, ftsRows(t, db))
+}
+
+// The migration indexes the traces and spans that a file had before it.
+func TestFTSMetaBackfill(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	baseline, err := fs.ReadFile(schema.Platform, "0001_init.sql")
+	require.NoError(t, err)
+	db := openFile(t, filepath.Join(t.TempDir(), "continua.db"))
+	require.NoError(t, sqlite.Migrate(ctx, db, "platform", fstest.MapFS{"0001_init.sql": {Data: baseline}}))
+	q := platformsqlite.New(db)
+	projectID := createProject(t, q, "p", t0).ID
+	session := createSession(t, q, projectID, "sess-9", t0)
+	params := traceParams(projectID, "t-1", t0)
+	params.Name, params.UserID, params.SessionID = testutil.Ptr("checkout"), testutil.Ptr("alice"), &session.ID
+	trace := upsertTrace(t, q, params)
+	upsertSpan(t, q, spanParams(projectID, trace.ID, "s-1", t0))
+	upsertTrace(t, q, traceParams(projectID, "t-2", t0))
+
+	require.NoError(t, sqlite.Migrate(ctx, db, "platform", schema.Platform))
+	assert.Equal(t, [][4]any{
+		{"trace", nil, nil, "t-2"},
+		{"trace", "checkout", nil, "t-1 alice sess-9"},
+		{"span", "n", nil, "s-1"},
+	}, ftsRows(t, db))
+}
+
+// Both searches rank the rows whose words match by bm25, and the span search marks the
+// matched words of its snippet.
+func TestSearchRanksByBM25(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, filepath.Join(t.TempDir(), "continua.db"))
+	projectID := testutil.CreateProject(t, s).ID
+	scope := store.BoundScope(projectID)
+	seed := func(traceID, traceName string, start time.Time, span store.UpsertSpanParams) {
+		trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
+			ProjectID: projectID, TraceID: traceID, Name: &traceName, StartTime: &start,
+		})
+		span.ProjectID, span.TraceID, span.Type, span.Status, span.Level, span.StartTime =
+			projectID, trace.ID, "default", "failed", "default", start
+		testutil.UpsertSpan(t, s, &span)
+	}
+	// The newer rows match the query once in more words, so they rank lower.
+	seed("t-1", "timeout retry", t0Time(), store.UpsertSpanParams{
+		SpanID: "s-1", Name: "timeout", StatusMessage: testutil.Ptr("timeout after 30 seconds"),
+	})
+	seed("t-2", "a long trace name with one timeout among many other words", t0Time().Add(time.Minute), store.UpsertSpanParams{
+		SpanID: "s-2", Name: "fetch",
+		StatusMessage: testutil.Ptr("the upstream service answered slowly and then a timeout ended the long request"),
+	})
+	// A part of a span id matches without a word: no snippet, and last.
+	seed("t-3", "other", t0Time().Add(2*time.Minute), store.UpsertSpanParams{SpanID: "abc-timeoutx-1", Name: "other"})
+
+	traces, err := s.ListTracesFiltered(ctx, store.TraceFilter{Scope: scope, Query: "timeout", Limit: 10})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"t-1", "t-2", "t-3"}, traceExternalIDs(traces.Traces))
+
+	spans, err := s.SearchSpans(ctx, store.SpanSearch{Scope: scope, Query: "TIMEOUT", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, spans, 3)
+	got := make([][2]any, len(spans))
+	for i := range spans {
+		got[i] = [2]any{spans[i].SpanID, spans[i].Snippet}
+	}
+	assert.Equal(t, [][2]any{
+		{"s-1", testutil.Ptr("«timeout»")},
+		{"s-2", testutil.Ptr("the upstream service answered slowly and then a «timeout» ended the long…")},
+		{"abc-timeoutx-1", (*string)(nil)},
+	}, got)
+}
+
+// A query is words, never FTS5 syntax, so no query fails.
+func TestSearchTakesAnyQuery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, filepath.Join(t.TempDir(), "continua.db"))
+	projectID := testutil.CreateProject(t, s).ID
+	scope := store.BoundScope(projectID)
+	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{ProjectID: projectID, TraceID: "t-1", Name: testutil.Ptr(`say "hi" NOT now`)})
+	testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
+		ProjectID: projectID, TraceID: trace.ID, SpanID: "s-1", Name: "a OR b", Type: "default", Status: "running",
+		Level: "default", StartTime: t0Time(),
+	})
+
+	// The tokenizer drops the characters that are not letters or digits, so "say*" is
+	// the word "say" and "(" no word.
+	matches := map[string]bool{
+		`"hi"`: true, `say "hi`: true, "NOT": true, "a OR b": true, "say*": true, "^say": true,
+		"name:say": false, "NEAR(a b)": false, "(": false, "+": false, `\`: false,
+	}
+	for query, match := range matches {
+		traces, err := s.ListTracesFiltered(ctx, store.TraceFilter{Scope: scope, Query: query, Limit: 10})
+		require.NoError(t, err, query)
+		assert.Equal(t, match, len(traces.Traces) == 1, query)
+		_, err = s.SearchSpans(ctx, store.SpanSearch{Scope: scope, Query: query, Limit: 10})
+		require.NoError(t, err, query)
+	}
+}
+
+func traceExternalIDs(traces []store.TraceRead) []string {
+	ids := make([]string, len(traces))
+	for i := range traces {
+		ids[i] = traces[i].TraceID
+	}
+	return ids
+}

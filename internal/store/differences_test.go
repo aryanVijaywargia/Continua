@@ -55,12 +55,18 @@ func TestStores_DocumentedDifferences(t *testing.T) {
 		assert.Equal(t, byStore(onPostgres, time.Local, time.UTC), read.StartTime.Location())
 	})
 
-	t.Run("search folds ASCII only and matches no words or stems", func(t *testing.T) {
-		for _, query := range []string{"émile", "flow checkouts"} {
+	t.Run("search matches words on both and stems on Postgres only", func(t *testing.T) {
+		for query, sqliteTotal := range map[string]int64{"émile": 1, "flow checkout": 1, "flow checkouts": 0} {
 			result, err := s.ListTracesFiltered(ctx, store.TraceFilter{Scope: scope, Query: query, Limit: 10})
 			require.NoError(t, err)
-			assert.Equal(t, byStore[int64](onPostgres, 1, 0), result.Total, query)
+			assert.Equal(t, byStore(onPostgres, 1, sqliteTotal), result.Total, query)
 		}
+	})
+
+	t.Run("span search matches a substring of a name on Postgres only", func(t *testing.T) {
+		matches, err := s.SearchSpans(ctx, store.SpanSearch{Scope: scope, Query: "o", Limit: 10})
+		require.NoError(t, err)
+		assert.Len(t, matches, byStore(onPostgres, 1, 0))
 	})
 
 	t.Run("JSON reads back as Postgres jsonb reformats it", func(t *testing.T) {

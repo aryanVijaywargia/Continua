@@ -37,19 +37,25 @@ const traceSortTime = "COALESCE(t.start_time, t.server_received_at)"
 
 // ListTracesFiltered implements store.Store.
 //
-// A search query matches, as a substring, a trace's trace_id, name, user_id or session
-// external id, or the name or span_id of one of its spans. Matching folds the case of
-// ASCII letters only. Postgres also matches the words of trace names, user ids and span
-// names by full-text search, which splits the text and the query into word stems: there
-// "checkout_flow" matches the name "Checkout Flow", and "checkouts" matches "checkout";
-// here neither does. The results come in this order: traces with a field equal to the
-// query, then traces with a field that contains it, then traces that match through a
-// span only; newest first in each group.
+// A search query matches a trace in two ways. fts_meta finds the query's words in the
+// trace's name, trace_id, user_id or session external id, or in the name, status message
+// or span_id of one of its spans: "checkout_flow" matches the name "Checkout Flow", and
+// "émile" matches "Émile". There is no stemmer, so "checkouts" does not match
+// "checkout", where Postgres matches word stems. And the query matches, as a substring
+// whose ASCII letters fold case, the trace's trace_id, name, user_id or session external
+// id, or the name or span_id of one of its spans: a pasted part of an id still finds its
+// trace. The results come in this order: traces with a field equal to the query, then
+// traces with a field that contains it or whose own words match, then traces that match
+// through a span only; in each group by bm25 rank, then newest first.
 //
 //nolint:gocritic // hugeParam: store.Store takes TraceFilter by value.
 func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter) (store.TraceSearchResult, error) {
 	result := store.TraceSearchResult{}
 	if err := filter.Validate(); err != nil {
+		return result, err
+	}
+	conditions, err := store.ValidateFilters(filter.Filters)
+	if err != nil {
 		return result, err
 	}
 
@@ -60,9 +66,21 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 		args = append(args, named...)
 	}
 
+	with := ""
+	from := "FROM traces t LEFT JOIN sessions sess ON sess.id = t.session_id AND sess.project_id = t.project_id"
 	query := strings.TrimSpace(filter.Query)
 	if query != "" {
-		add(`(t.trace_id LIKE @pattern ESCAPE '\'
+		// hits holds each trace whose own row or a span's row has every word, with its
+		// best rank, and whether the trace's own row matched. The columns of an FTS5 table
+		// have no type, and SQLite joins on an untyped column without an index: each trace
+		// would scan every hit. The CAST gives the column a type.
+		with = `WITH hits AS (
+				SELECT CAST(trace_rowid AS INTEGER) AS trace_rowid, min(rank) AS rank, max(kind = 'trace') AS on_trace
+				FROM fts_meta WHERE fts_meta MATCH @match GROUP BY trace_rowid
+			) `
+		from += " LEFT JOIN hits h ON h.trace_rowid = t.rowid"
+		add(`(h.trace_rowid IS NOT NULL
+			OR t.trace_id LIKE @pattern ESCAPE '\'
 			OR t.name LIKE @pattern ESCAPE '\'
 			OR t.user_id LIKE @pattern ESCAPE '\'
 			OR sess.external_id LIKE @pattern ESCAPE '\'
@@ -70,7 +88,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 				SELECT 1 FROM spans s
 				WHERE s.trace_id = t.id AND s.project_id = t.project_id
 				  AND (s.name LIKE @pattern ESCAPE '\' OR s.span_id LIKE @pattern ESCAPE '\')
-			))`, sql.Named("query", query), sql.Named("pattern", containsPattern(query)))
+			))`, sql.Named("query", query), sql.Named("pattern", containsPattern(query)), sql.Named("match", ftsQuery(query)))
 	}
 
 	// A session's traces are few, so with a session the session index drives the read.
@@ -118,17 +136,23 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 		add("COALESCE(t.end_time, @now) - "+traceSortTime+" >= @min_duration_ms * 1000",
 			sql.Named("now", time.Now().UnixMicro()), sql.Named("min_duration_ms", *filter.MinDurationMs))
 	}
+	onTrace, onSpan := conditionsSQL(conditions, &args)
+	where = append(where, onTrace...)
+	if len(onSpan) > 0 {
+		where = append(where, "EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = t.id AND s.project_id = t.project_id AND "+
+			strings.Join(onSpan, " AND ")+")")
+	}
 
-	from := "FROM traces t LEFT JOIN sessions sess ON sess.id = t.session_id AND sess.project_id = t.project_id"
 	whereClause := strings.Join(where, " AND ")
-	// The join finds at most one session per trace, so each trace counts once. Only the
-	// search query reads the session. Without the join, the count of a status reads
-	// idx_traces_status alone and no trace row: 6 ms for 90,000 traces in place of 27 ms.
+	// The joins find at most one session and one hit per trace, so each trace counts
+	// once. Only the search query reads them. Without the session join, the count of a
+	// status reads idx_traces_status alone and no trace row: 6 ms for 90,000 traces in
+	// place of 27 ms.
 	countFrom := "FROM traces t"
 	if query != "" {
 		countFrom = from
 	}
-	if err := s.read.QueryRowContext(ctx, "SELECT COUNT(*) "+countFrom+" WHERE "+whereClause, args...).Scan(&result.Total); err != nil {
+	if err := s.read.QueryRowContext(ctx, with+"SELECT COUNT(*) "+countFrom+" WHERE "+whereClause, args...).Scan(&result.Total); err != nil {
 		return result, fmt.Errorf("count traces: %w", err)
 	}
 
@@ -141,14 +165,14 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 		orderBy = `CASE
 				WHEN t.trace_id = @query COLLATE NOCASE OR t.name = @query COLLATE NOCASE
 					OR t.user_id = @query COLLATE NOCASE OR sess.external_id = @query COLLATE NOCASE THEN 0
-				WHEN t.trace_id LIKE @pattern ESCAPE '\' OR t.name LIKE @pattern ESCAPE '\'
+				WHEN h.on_trace OR t.trace_id LIKE @pattern ESCAPE '\' OR t.name LIKE @pattern ESCAPE '\'
 					OR t.user_id LIKE @pattern ESCAPE '\' OR sess.external_id LIKE @pattern ESCAPE '\' THEN 1
 				ELSE 2
-			END, ` + orderBy
+			END, h.rank NULLS LAST, ` + orderBy
 	}
 
 	rows, err := s.read.QueryContext(ctx,
-		"SELECT "+traceColumns+", sess.external_id "+from+" WHERE "+whereClause+
+		with+"SELECT "+traceColumns+", sess.external_id "+from+" WHERE "+whereClause+
 			" ORDER BY "+orderBy+" LIMIT @limit OFFSET @offset",
 		append(args, sql.Named("limit", filter.Limit), sql.Named("offset", filter.Offset))...)
 	if err != nil {
@@ -171,6 +195,79 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 		return result, fmt.Errorf("iterate traces: %w", err)
 	}
 	return result, nil
+}
+
+// ftsQuery returns the fts_meta query of a search query: each of its words as a phrase,
+// so a row matches when it has every word. The tokenizer splits a word as it splits the
+// indexed text, so "user_1" is the phrase "user 1". A word without a letter or digit is
+// an empty phrase, which FTS5 skips; a query of such words matches no row.
+func ftsQuery(query string) string {
+	words := strings.Fields(query)
+	for i, word := range words {
+		words[i] = `"` + strings.ReplaceAll(word, `"`, `""`) + `"`
+	}
+	return strings.Join(words, " ")
+}
+
+// SearchSpans implements store.Store. fts_meta finds the query's words in a span's name,
+// status message or span_id, and ranks the spans by bm25. The query also matches a
+// span_id as an escaped substring, so a pasted part of an id finds its span; such a
+// span has no snippet and ranks after the spans whose words match. Ties go to the newest
+// span.
+func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]store.SpanMatch, error) {
+	conditions, err := store.ValidateFilters(search.Filters)
+	if err != nil {
+		return nil, err
+	}
+	query := strings.TrimSpace(search.Query)
+	if query == "" {
+		return nil, nil
+	}
+	args := []any{
+		sql.Named("project_id", search.Scope.ProjectID()),
+		sql.Named("match", ftsQuery(query)),
+		sql.Named("pattern", containsPattern(query)),
+		sql.Named("limit", search.Limit),
+		sql.Named("offset", search.Offset),
+	}
+	onTrace, onSpan := conditionsSQL(conditions, &args)
+	where := append(append([]string{"s.project_id = @project_id"}, onTrace...), onSpan...)
+	// The CAST lets the join use an index, as in ListTracesFiltered: 0.2 s in place of
+	// more than 60 s for 100,000 matches. The LIKE reads span_id from the unique index on
+	// (trace_id, span_id), which is smaller than the table.
+	rows, err := s.read.QueryContext(ctx, `
+		WITH hits AS MATERIALIZED (
+			SELECT CAST(span_rowid AS INTEGER) AS span_rowid, rank, snippet(fts_meta, -1, '«', '»', '…', 12) AS snippet
+			FROM fts_meta WHERE fts_meta MATCH @match AND kind = 'span'
+		)
+		SELECT s.id, s.trace_id, s.span_id, s.name, s.type, s.status, s.status_message, s.model, s.provider,
+		       s.start_time, s.duration_ms, h.snippet
+		FROM spans s
+		JOIN traces t ON t.id = s.trace_id
+		LEFT JOIN hits h ON h.span_rowid = s.rowid
+		WHERE s.rowid IN (SELECT span_rowid FROM hits UNION SELECT rowid FROM spans WHERE span_id LIKE @pattern ESCAPE '\')
+		  AND `+strings.Join(where, " AND ")+`
+		ORDER BY h.rank NULLS LAST, s.start_time DESC, s.id DESC
+		LIMIT @limit OFFSET @offset`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search spans: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var matches []store.SpanMatch
+	for rows.Next() {
+		var m store.SpanMatch
+		var startTime int64
+		if err := rows.Scan(&m.ID, &m.TraceID, &m.SpanID, &m.Name, &m.Type, &m.Status, &m.StatusMessage, &m.Model,
+			&m.Provider, &startTime, &m.DurationMs, &m.Snippet); err != nil {
+			return nil, fmt.Errorf("scan span: %w", err)
+		}
+		m.StartTime = fromMicros(startTime)
+		matches = append(matches, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate spans: %w", err)
+	}
+	return matches, nil
 }
 
 // addEngineFilters adds the filter's conditions on the engine columns, and reports

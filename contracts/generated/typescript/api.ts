@@ -510,6 +510,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/traces/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search traces
+         * @description Finds traces with typed filters and an optional keyword query, best match first
+         *     when there is a query and newest first otherwise. The query matches the words of
+         *     trace names, ids, user ids and session ids, and of span names, status messages and
+         *     span ids; it also matches part of an id. Each filter tests one field; a trace must
+         *     pass all of them. The span fields (kind, model, provider) keep a trace when one of
+         *     its spans passes all of them.
+         *
+         */
+        post: operations["searchTraces"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spans/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search spans by keyword
+         * @description Finds spans whose name, status message or span id has the words of the query,
+         *     best match first, with a snippet that shows each matched word between « and ».
+         *     The query also matches part of a span id; such a span can have no snippet. The
+         *     filters are those of searchTraces: the span fields test the span, the other
+         *     fields its trace.
+         *
+         */
+        post: operations["searchSpans"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/traces/{id}": {
         parameters: {
             query?: never;
@@ -1155,6 +1206,116 @@ export interface components {
             metadata?: Record<string, never>;
             /** Format: date-time */
             created_at: string;
+        };
+        /** @description One condition: field op value. The ops a field takes depend on its type:
+         *     text fields (name, user_id, environment, release, model, provider,
+         *     engine_instance_key, engine_definition_name, engine_definition_version,
+         *     engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+         *     exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+         *     take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+         *     engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+         *     total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+         *     gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
+         *     ne also keeps rows where the field has no value. A filter on an engine field
+         *     keeps engine runs only.
+         *      */
+        SearchFilter: {
+            /**
+             * @description status is running, completed or failed. kind is the span kind: llm, tool,
+             *     chain, agent or custom. kind, model and provider test a span; the other
+             *     fields test the trace. start_time is the trace start, or the time the server
+             *     received it. session_id is the session's id (a UUID), not its external id.
+             *     duration_ms has no value while a trace runs.
+             *
+             * @enum {string}
+             */
+            field: "status" | "name" | "user_id" | "session_id" | "environment" | "release" | "tags" | "start_time" | "duration_ms" | "total_cost" | "tokens_in" | "tokens_out" | "error_count" | "kind" | "model" | "provider" | "engine_run_id" | "engine_parent_run_id" | "engine_root_run_id" | "engine_instance_key" | "engine_definition_name" | "engine_definition_version" | "engine_run_status" | "engine_child_key" | "engine_child_depth" | "engine_projection_state";
+            /** @enum {string} */
+            op: "eq" | "ne" | "in" | "gte" | "lte" | "contains" | "exists";
+            /** @description A string or a number; a list of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive. */
+            value?: unknown;
+        };
+        TraceSearchRequest: {
+            /** @description Keywords; a trace matches when it or one of its spans has every word */
+            query?: string;
+            filters?: components["schemas"]["SearchFilter"][];
+            /** @default 20 */
+            limit: number;
+            /** @description The next_cursor of the previous page */
+            cursor?: string;
+        };
+        TraceSearchHit: {
+            /** Format: uuid */
+            id: string;
+            /** @description External trace identifier */
+            trace_id: string;
+            name: string;
+            /** @enum {string} */
+            status: "RUNNING" | "COMPLETED" | "FAILED";
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: int64 */
+            duration_ms?: number;
+            total_spans?: number;
+            error_count?: number;
+            total_cost_usd?: number;
+            /** Format: int64 */
+            total_tokens_in?: number;
+            /** Format: int64 */
+            total_tokens_out?: number;
+            user_id?: string;
+            /** Format: uuid */
+            session_id?: string;
+            session_external_id?: string;
+            /** @description Path of the trace in the console, such as /traces/{id} */
+            url: string;
+        };
+        TraceSearchResponse: {
+            traces: components["schemas"]["TraceSearchHit"][];
+            /** @description The number of matching traces over every page */
+            total: number;
+            /** @description Pass as cursor to read the next page; absent on the last page */
+            next_cursor?: string;
+        };
+        SpanSearchRequest: {
+            /** @description Keywords; a span matches when its name, status message and span id hold every word */
+            query: string;
+            filters?: components["schemas"]["SearchFilter"][];
+            /** @default 20 */
+            limit: number;
+            /** @description The next_cursor of the previous page */
+            cursor?: string;
+        };
+        SpanSearchHit: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            trace_id: string;
+            /** @description External span identifier */
+            span_id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "LLM" | "TOOL" | "CHAIN" | "AGENT" | "CUSTOM";
+            /** @enum {string} */
+            status: "SCHEDULED" | "STARTED" | "COMPLETED" | "FAILED";
+            error_message?: string;
+            model?: string;
+            provider?: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: int64 */
+            latency_ms?: number;
+            /** @description The matched text, with each matched word between « and » */
+            snippet?: string;
+            /** @description Path of the span in the console, such as /traces/{trace_id}?span={span_id} */
+            url: string;
+        };
+        SpanSearchResponse: {
+            spans: components["schemas"]["SpanSearchHit"][];
+            /** @description Pass as cursor to read the next page; absent on the last page */
+            next_cursor?: string;
         };
         SessionList: {
             sessions: components["schemas"]["Session"][];
@@ -2936,6 +3097,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TraceList"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    searchTraces: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TraceSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description The page of matching traces */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceSearchResponse"];
+                };
+            };
+            /** @description A filter names an unknown field, an op that its field does not take, or a value of the wrong type (code invalid_filter); or the cursor is not valid (code invalid_cursor) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    searchSpans: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpanSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description The page of matching spans */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpanSearchResponse"];
+                };
+            };
+            /** @description The query is blank (code invalid_request); a filter is not valid (code invalid_filter); or the cursor is not valid (code invalid_cursor) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Unauthorized - missing or invalid credentials */

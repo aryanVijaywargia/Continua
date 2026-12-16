@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"net/url"
 	"time"
 
 	"github.com/continua-ai/continua/internal/store"
@@ -49,6 +50,59 @@ func traceToAPI(t *store.TraceRead) Trace {
 	}
 
 	return trace
+}
+
+// traceSearchHitToAPI converts a trace that a search found, with a link to it in the
+// console.
+func traceSearchHitToAPI(t *store.TraceRead) TraceSearchHit {
+	hit := TraceSearchHit{
+		Id:                t.ID,
+		TraceId:           t.TraceID,
+		Name:              deref(t.Name),
+		Status:            TraceSearchHitStatus(mapTraceStatus(t.Status)),
+		StartedAt:         traceStartedAt(t),
+		EndedAt:           t.EndTime,
+		DurationMs:        t.DurationMs,
+		TotalTokensIn:     &t.TotalTokensIn,
+		TotalTokensOut:    &t.TotalTokensOut,
+		UserId:            t.UserID,
+		SessionId:         t.SessionID,
+		SessionExternalId: t.SessionExternalID,
+		Url:               "/traces/" + t.ID.String(),
+	}
+	if t.TotalSpans != nil {
+		spans := int(*t.TotalSpans)
+		hit.TotalSpans = &spans
+	}
+	if t.ErrorCount != nil {
+		errorCount := int(*t.ErrorCount)
+		hit.ErrorCount = &errorCount
+	}
+	if t.TotalCost != nil {
+		cost := float32(*t.TotalCost)
+		hit.TotalCostUsd = &cost
+	}
+	return hit
+}
+
+// spanSearchHitToAPI converts a span that a search found, with a link to it in the
+// console: the trace page with the span selected.
+func spanSearchHitToAPI(m *store.SpanMatch) SpanSearchHit {
+	return SpanSearchHit{
+		Id:           m.ID,
+		TraceId:      m.TraceID,
+		SpanId:       m.SpanID,
+		Name:         m.Name,
+		Kind:         SpanSearchHitKind(mapSpanKind(m.Type)),
+		Status:       SpanSearchHitStatus(mapSpanStatus(m.Status)),
+		ErrorMessage: m.StatusMessage,
+		Model:        m.Model,
+		Provider:     m.Provider,
+		StartedAt:    m.StartTime,
+		LatencyMs:    m.DurationMs,
+		Snippet:      m.Snippet,
+		Url:          "/traces/" + m.TraceID.String() + "?span=" + url.QueryEscape(m.SpanID),
+	}
 }
 
 func projectToAPI(project *store.Project) Project {

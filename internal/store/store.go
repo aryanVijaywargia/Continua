@@ -37,8 +37,12 @@ type Store interface {
 	) ([]TraceRead, error)
 	CountTracesBySession(ctx context.Context, scope Scope, sessionID uuid.UUID) (int64, error)
 	// ListTracesFiltered returns the traces that match filter, and their total. It fails
-	// with a *TraceFilterValidationError when filter.Validate does.
+	// with a *TraceFilterValidationError when filter.Validate does, and with a
+	// *FilterError when ValidateFilters does on filter.Filters.
 	ListTracesFiltered(ctx context.Context, filter TraceFilter) (TraceSearchResult, error)
+	// SearchSpans returns the spans that match search, best match first. It fails with a
+	// *FilterError when ValidateFilters does on search.Filters.
+	SearchSpans(ctx context.Context, search SpanSearch) ([]SpanMatch, error)
 
 	// ListSpanSummariesByTrace returns the spans of a trace without their payloads.
 	ListSpanSummariesByTrace(ctx context.Context, scope Scope, traceID uuid.UUID) ([]SpanSummary, error)

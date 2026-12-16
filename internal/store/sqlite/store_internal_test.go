@@ -126,10 +126,15 @@ func TestWriteConnectionPreparesEachQueryOnce(t *testing.T) {
 		return used
 	}
 
-	ingestBatch(0)
+	// FTS5 prepares the statements of its segment merge at the first merge of fts_meta,
+	// a few transactions in (#614), so the count starts after a warm-up.
+	const warmUp = 50
+	for i := range warmUp {
+		ingestBatch(i)
+	}
 	prepared := statementBytes()
 	require.Positive(t, prepared, "the statements stay prepared between transactions")
-	for i := 1; i <= 200; i++ {
+	for i := warmUp; i < warmUp+200; i++ {
 		ingestBatch(i)
 	}
 	assert.Equal(t, prepared, statementBytes())

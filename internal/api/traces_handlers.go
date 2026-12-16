@@ -2,8 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
@@ -79,6 +82,136 @@ func (s *Server) ListTraces(w http.ResponseWriter, r *http.Request, params ListT
 		Total:  int(total),
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// SearchTraces finds traces with typed filters and an optional keyword query.
+//
+//nolint:gocritic // Signature is generated from the OpenAPI contract.
+func (s *Server) SearchTraces(w http.ResponseWriter, r *http.Request, _ SearchTracesParams) {
+	scope, ok := scopeFromRequest(w, r)
+	if !ok {
+		return
+	}
+	var req TraceSearchRequest
+	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	offset, ok := searchCursorOffset(w, req.Cursor)
+	if !ok {
+		return
+	}
+
+	result, err := s.store.ListTracesFiltered(r.Context(), store.TraceFilter{
+		Scope:   scope,
+		Query:   deref(req.Query),
+		Filters: storeFilters(req.Filters),
+		Limit:   normalizeLimit(req.Limit, defaultSearchLimit, maxSearchLimit),
+		Offset:  offset,
+	})
+	if err != nil {
+		writeSearchError(w, err, "Failed to search traces")
+		return
+	}
+
+	resp := TraceSearchResponse{Traces: make([]TraceSearchHit, len(result.Traces)), Total: int(result.Total)}
+	for i := range result.Traces {
+		resp.Traces[i] = traceSearchHitToAPI(&result.Traces[i])
+	}
+	if next := offset + int32(len(result.Traces)); int64(next) < result.Total {
+		resp.NextCursor = encodeSearchCursor(next)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// SearchSpans finds spans by keyword, with the filters of SearchTraces.
+//
+//nolint:gocritic // Signature is generated from the OpenAPI contract.
+func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpansParams) {
+	scope, ok := scopeFromRequest(w, r)
+	if !ok {
+		return
+	}
+	var req SpanSearchRequest
+	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Query) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "query is required")
+		return
+	}
+	offset, ok := searchCursorOffset(w, req.Cursor)
+	if !ok {
+		return
+	}
+
+	limit := normalizeLimit(req.Limit, defaultSearchLimit, maxSearchLimit)
+	// One span past the page tells whether another page follows.
+	matches, err := s.store.SearchSpans(r.Context(), store.SpanSearch{
+		Scope:   scope,
+		Query:   req.Query,
+		Filters: storeFilters(req.Filters),
+		Limit:   limit + 1,
+		Offset:  offset,
+	})
+	if err != nil {
+		writeSearchError(w, err, "Failed to search spans")
+		return
+	}
+
+	var resp SpanSearchResponse
+	if len(matches) > int(limit) {
+		matches = matches[:limit]
+		resp.NextCursor = encodeSearchCursor(offset + limit)
+	}
+	resp.Spans = make([]SpanSearchHit, len(matches))
+	for i := range matches {
+		resp.Spans[i] = spanSearchHitToAPI(&matches[i])
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// storeFilters converts the filters of a search request.
+func storeFilters(filters *[]SearchFilter) []store.Filter {
+	converted := make([]store.Filter, len(derefSlice(filters)))
+	for i, f := range derefSlice(filters) {
+		converted[i] = store.Filter{Field: store.FilterField(f.Field), Op: store.FilterOp(f.Op), Value: f.Value}
+	}
+	return converted
+}
+
+// writeSearchError answers a filter the store rejected with 400, and any other error
+// with 500.
+func writeSearchError(w http.ResponseWriter, err error, message string) {
+	var filterErr *store.FilterError
+	if errors.As(err, &filterErr) {
+		writeError(w, http.StatusBadRequest, "invalid_filter", filterErr.Error())
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "internal_error", message)
+}
+
+// encodeSearchCursor returns the cursor of the search page that starts at offset. A
+// client treats it as opaque, so the encoding can change.
+func encodeSearchCursor(offset int32) *string {
+	cursor := base64.RawURLEncoding.EncodeToString([]byte(strconv.Itoa(int(offset))))
+	return &cursor
+}
+
+// searchCursorOffset returns the offset of the page that cursor names: 0 for no cursor.
+// It answers 400 for a cursor that encodeSearchCursor did not write.
+func searchCursorOffset(w http.ResponseWriter, cursor *string) (int32, bool) {
+	if cursor == nil || *cursor == "" {
+		return 0, true
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(*cursor)
+	if err == nil {
+		offset, err := strconv.ParseInt(string(raw), 10, 32)
+		if err == nil && offset >= 0 {
+			return int32(offset), true
+		}
+	}
+	writeError(w, http.StatusBadRequest, "invalid_cursor", "Invalid cursor")
+	return 0, false
 }
 
 // GetTrace returns a trace by ID.

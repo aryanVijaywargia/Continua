@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 type TraceFilter struct {
 	Scope                   Scope      // Resolved read scope: the one project the request reads
 	Query                   string     // Full-text search query
+	Filters                 []Filter   // Typed filters; the trace must pass every one
 	Status                  string     // running, completed, failed
 	StartTimeFrom           *time.Time // Filter traces starting at or after this time
 	StartTimeTo             *time.Time // Filter traces starting at or before this time
@@ -51,25 +53,44 @@ func (e *TraceFilterValidationError) Error() string {
 }
 
 // Validate returns a *TraceFilterValidationError when the filter names an engine run
-// status or projection state that does not exist.
+// status or projection state that does not exist. It does not check Filters:
+// ValidateFilters does.
 func (f *TraceFilter) Validate() error {
-	if f.EngineRunStatus != "" {
-		value := strings.ToLower(strings.TrimSpace(f.EngineRunStatus))
-		switch value {
-		case "queued", "running", "waiting", "suspended", "quarantined", "completed", "failed", "cancelled", "terminated", "continued_as_new":
-		default:
-			return &TraceFilterValidationError{Field: "engine_run_status", Value: f.EngineRunStatus}
-		}
+	if f.EngineRunStatus != "" && !slices.Contains(engineRunStatuses, strings.ToLower(strings.TrimSpace(f.EngineRunStatus))) {
+		return &TraceFilterValidationError{Field: "engine_run_status", Value: f.EngineRunStatus}
 	}
-
-	if f.EngineProjectionState != "" {
-		value := strings.TrimSpace(f.EngineProjectionState)
-		switch value {
-		case "up_to_date", "catching_up", "summary_only", "journal_expired":
-		default:
-			return &TraceFilterValidationError{Field: "engine_projection_state", Value: f.EngineProjectionState}
-		}
+	if f.EngineProjectionState != "" && !slices.Contains(engineProjectionStates, strings.TrimSpace(f.EngineProjectionState)) {
+		return &TraceFilterValidationError{Field: "engine_projection_state", Value: f.EngineProjectionState}
 	}
-
 	return nil
+}
+
+// SpanSearch is a keyword search over spans: their names, status messages and span ids.
+type SpanSearch struct {
+	Scope Scope
+	// Query is the keyword query. A blank query finds no span.
+	Query   string
+	Filters []Filter // the span and its trace must pass every one
+	Limit   int32
+	Offset  int32
+}
+
+// SpanMatch is a span that a SpanSearch found.
+type SpanMatch struct {
+	ID uuid.UUID
+	// TraceID is the internal id of the span's trace (traces.id).
+	TraceID       uuid.UUID
+	SpanID        string // the external id the producer sent
+	Name          string
+	Type          string
+	Status        string
+	StatusMessage *string
+	Model         *string
+	Provider      *string
+	StartTime     time.Time
+	DurationMs    *int64
+	// Snippet is the text that matched the query, with each matched word between « and
+	// ». A span that only a substring matched has no marked word: SQLite gives it no
+	// snippet, and Postgres its text without marks.
+	Snippet *string
 }

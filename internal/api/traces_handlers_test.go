@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -1234,6 +1236,92 @@ func insertTimelineEvent(
 		Message:   &message,
 		Payload:   payloadBytes,
 	})
+}
+
+func TestSearchTracesAndSpans(t *testing.T) {
+	s := testutil.NewStore(t)
+	projectID := testutil.CreateProject(t, s).ID
+	router := newProjectRouter(NewServer(s, nil), s)
+	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	traces := make([]store.Trace, 3)
+	for i := range traces {
+		at := start.Add(time.Duration(i) * time.Minute)
+		end := at.Add(2 * time.Second)
+		traces[i] = testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
+			ProjectID: projectID, TraceID: fmt.Sprintf("ext-%d", i), Name: testutil.Ptr("checkout"),
+			Status: "failed", StartTime: &at, EndTime: &end,
+		})
+		testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
+			ProjectID: projectID, TraceID: traces[i].ID, SpanID: fmt.Sprintf("span/%d&x", i), Name: "charge",
+			Type: "retrieval", Status: "failed", StatusMessage: testutil.Ptr("card declined"), Level: "default",
+			StartTime: at, PromptTokens: testutil.Ptr[int64](7), TotalCost: testutil.Ptr(0.5),
+		})
+	}
+	post := func(path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path+"?project_id="+projectID.String(), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := post("/api/traces/search", `{"query":"checkout","limit":2,"filters":[{"field":"status","op":"eq","value":"failed"},{"field":"duration_ms","op":"gte","value":2000}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	page := decodeJSONBody[TraceSearchResponse](t, rec)
+	require.Len(t, page.Traces, 2)
+	assert.Equal(t, 3, page.Total)
+	hit := page.Traces[0]
+	assert.Equal(t, traces[2].ID, hit.Id)
+	assert.Equal(t, "ext-2", hit.TraceId)
+	assert.Equal(t, TraceSearchHitStatus("FAILED"), hit.Status)
+	assert.Equal(t, testutil.Ptr(1), hit.TotalSpans)
+	assert.Equal(t, testutil.Ptr(1), hit.ErrorCount)
+	assert.Equal(t, testutil.Ptr[int64](7), hit.TotalTokensIn)
+	assert.Equal(t, testutil.Ptr[float32](0.5), hit.TotalCostUsd)
+	assert.Equal(t, "/traces/"+traces[2].ID.String(), hit.Url)
+	require.NotNil(t, page.NextCursor)
+	rec = post("/api/traces/search", fmt.Sprintf(`{"query":"checkout","limit":2,"cursor":%q}`, *page.NextCursor))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	last := decodeJSONBody[TraceSearchResponse](t, rec)
+	require.Len(t, last.Traces, 1)
+	assert.Equal(t, traces[0].ID, last.Traces[0].Id)
+	assert.Nil(t, last.NextCursor)
+
+	rec = post("/api/spans/search", `{"query":"declined","limit":2,"filters":[{"field":"kind","op":"eq","value":"custom"}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	spans := decodeJSONBody[SpanSearchResponse](t, rec)
+	require.Len(t, spans.Spans, 2)
+	span := spans.Spans[0]
+	assert.Equal(t, traces[2].ID, span.TraceId)
+	assert.Equal(t, "span/2&x", span.SpanId)
+	assert.Equal(t, SpanSearchHitKind("CUSTOM"), span.Kind)
+	assert.Equal(t, SpanSearchHitStatus("FAILED"), span.Status)
+	assert.Equal(t, testutil.Ptr("card declined"), span.ErrorMessage)
+	require.NotNil(t, span.Snippet)
+	assert.Contains(t, *span.Snippet, "«declined»")
+	assert.Equal(t, "/traces/"+traces[2].ID.String()+"?span=span%2F2%26x", span.Url)
+	require.NotNil(t, spans.NextCursor)
+	rec = post("/api/spans/search", fmt.Sprintf(`{"query":"declined","limit":2,"cursor":%q}`, *spans.NextCursor))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	lastSpans := decodeJSONBody[SpanSearchResponse](t, rec)
+	require.Len(t, lastSpans.Spans, 1)
+	assert.Equal(t, traces[0].ID, lastSpans.Spans[0].TraceId)
+	assert.Nil(t, lastSpans.NextCursor)
+
+	rejected := []struct{ path, body, code string }{
+		{"/api/traces/search", `{"filters":[{"field":"color","op":"eq","value":"red"}]}`, "invalid_filter"},
+		{"/api/traces/search", `{"filters":[{"field":"name","op":"gte","value":"a"}]}`, "invalid_filter"},
+		{"/api/traces/search", `{"cursor":"not a cursor"}`, "invalid_cursor"},
+		{"/api/spans/search", `{"query":"x","filters":[{"field":"tags","op":"eq","value":"a"}]}`, "invalid_filter"},
+		{"/api/spans/search", `{"query":"x","cursor":"LTE"}`, "invalid_cursor"}, // "-1"
+		{"/api/spans/search", `{"query":"  "}`, "invalid_request"},
+	}
+	for _, tt := range rejected {
+		rec := post(tt.path, tt.body)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, tt.body)
+		assert.Equal(t, tt.code, decodeJSONBody[Error](t, rec).Code, tt.body)
+	}
 }
 
 func decodeJSONBody[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
