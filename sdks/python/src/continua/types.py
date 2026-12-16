@@ -1063,45 +1063,12 @@ class RunOverride(BaseModel):
     output: PayloadRef
 
 
-class Run(BaseModel):
-    id: UUID
-    project_id: UUID
-    origin: RunOrigin
-    name: str
-    run_key: str | None = None
-    status: RunStatus
-    mode: RunMode
-    source_run_id: UUID | None = Field(
-        None, description="The run that a fork or replay run replays"
-    )
-    replay_through_seq: int | None = Field(
-        None,
-        description="The last source step in the replay set. Absent means the whole source run.",
-    )
-    replay_released: bool = Field(
-        ..., description='True after "go live" dropped the rest of the replay set'
-    )
-    overrides: list[RunOverride] | None = None
-    capture_group: str | None = None
-    launch: RunLaunch | None = None
-    policy_version: int | None = None
-    tool_catalog_ref: PayloadRef | None = Field(
-        None,
-        description="The run's tool catalog snapshot: a JSON object that maps each server name to\nits `tools/list` result. putRunToolCatalog stores one server's entry.\n",
-    )
-    trace_id: UUID = Field(..., description="The run's trace (`traces.id`)")
-    session_id: UUID | None = None
-    output: PayloadRef | None = None
-    error: str | None = None
-    created_at: AwareDatetime
-    updated_at: AwareDatetime
-    ended_at: AwareDatetime | None = None
-    last_call_at: AwareDatetime | None = None
-
-
-class RunList(BaseModel):
-    runs: list[Run]
+class RunStepCounts(BaseModel):
     total: int
+    failed: int = Field(
+        ..., description="The steps that failed or returned an error result"
+    )
+    in_doubt: int
 
 
 class FinishRunStatus(Enum):
@@ -1142,14 +1109,6 @@ class ForkRunRequest(BaseModel):
     launch: RunLaunch | None = None
     process: ProcessIdentity | None = Field(
         None, description="The `continua run --fork` process that binds the fork"
-    )
-
-
-class ForkRunResponse(BaseModel):
-    run: Run
-    launch_command: str | None = Field(
-        None,
-        description="The shell command that starts the agent on the fork. Absent when the source run has no recorded launch.",
     )
 
 
@@ -1832,6 +1791,10 @@ class TraceDetail(Trace):
     )
     output_truncation_reason: str | None = None
     engine: EngineRunSummary | None = None
+    run_id: UUID | None = Field(
+        None,
+        description="The engine v2 run whose trace this is (getRun), if it has one",
+    )
 
 
 class EngineInstanceResponse(BaseModel):
@@ -1943,9 +1906,61 @@ class IngestTraceInput(BaseModel):
     )
 
 
+class Run(BaseModel):
+    id: UUID
+    project_id: UUID
+    origin: RunOrigin
+    name: str
+    run_key: str | None = None
+    status: RunStatus
+    mode: RunMode
+    source_run_id: UUID | None = Field(
+        None, description="The run that a fork or replay run replays"
+    )
+    replay_through_seq: int | None = Field(
+        None,
+        description="The last source step in the replay set. Absent means the whole source run.",
+    )
+    replay_released: bool = Field(
+        ..., description='True after "go live" dropped the rest of the replay set'
+    )
+    overrides: list[RunOverride] | None = None
+    capture_group: str | None = None
+    launch: RunLaunch | None = None
+    policy_version: int | None = None
+    tool_catalog_ref: PayloadRef | None = Field(
+        None,
+        description="The run's tool catalog snapshot: a JSON object that maps each server name to\nits `tools/list` result. putRunToolCatalog stores one server's entry.\n",
+    )
+    trace_id: UUID = Field(..., description="The run's trace (`traces.id`)")
+    session_id: UUID | None = None
+    output: PayloadRef | None = None
+    error: str | None = None
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+    ended_at: AwareDatetime | None = None
+    last_call_at: AwareDatetime | None = None
+    step_counts: RunStepCounts | None = Field(
+        None, description="Only listRuns sends it. getRun returns the steps."
+    )
+
+
+class RunList(BaseModel):
+    runs: list[Run]
+    total: int
+
+
 class RunDetail(Run):
     steps: list[RunStep]
     gates: list[Gate]
+
+
+class ForkRunResponse(BaseModel):
+    run: Run
+    launch_command: str | None = Field(
+        None,
+        description="The shell command that starts the agent on the fork. Absent when the source run has no recorded launch.",
+    )
 
 
 class CallBeginResponse(BaseModel):

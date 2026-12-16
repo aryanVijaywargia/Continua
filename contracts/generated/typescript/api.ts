@@ -1761,6 +1761,11 @@ export interface components {
             output_original_size_bytes?: number;
             output_truncation_reason?: string;
             engine?: components["schemas"]["EngineRunSummary"];
+            /**
+             * Format: uuid
+             * @description The engine v2 run whose trace this is (getRun), if it has one
+             */
+            run_id?: string;
         };
         EngineStartSession: {
             key?: string;
@@ -2527,6 +2532,14 @@ export interface components {
             ended_at?: string;
             /** Format: date-time */
             last_call_at?: string;
+            /** @description Only listRuns sends it. getRun returns the steps. */
+            step_counts?: components["schemas"]["RunStepCounts"];
+        };
+        RunStepCounts: {
+            total: number;
+            /** @description The steps that failed or returned an error result */
+            failed: number;
+            in_doubt: number;
         };
         RunList: {
             runs: components["schemas"]["Run"][];
