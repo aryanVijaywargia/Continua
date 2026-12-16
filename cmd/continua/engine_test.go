@@ -65,6 +65,8 @@ type testProcess struct {
 	cmd    *exec.Cmd
 	stdin  io.Writer
 	stdout io.Reader
+	// stderr is what the program wrote to its standard error. Read it after kill.
+	stderr bytes.Buffer
 }
 
 // startProcess runs a program of testPrograms with the environment of the test. It is
@@ -75,8 +77,8 @@ func startProcess(t *testing.T, program string) *testProcess {
 	require.NoError(t, err)
 	cmd := exec.Command(self)
 	cmd.Env = append(os.Environ(), testProgramEnv+"="+program)
-	cmd.Stderr = t.Output()
 	p := &testProcess{cmd: cmd}
+	cmd.Stderr = io.MultiWriter(t.Output(), &p.stderr)
 	p.stdin, err = cmd.StdinPipe()
 	require.NoError(t, err)
 	p.stdout, err = cmd.StdoutPipe()
@@ -97,11 +99,14 @@ func startServerProcess(t *testing.T) (server *testProcess, url string) {
 	t.Helper()
 	server = startProcess(t, "server")
 	var out strings.Builder
-	for lines := bufio.NewReader(server.stdout); !runningAt.MatchString(out.String()); {
+	lines := bufio.NewReader(server.stdout)
+	for !runningAt.MatchString(out.String()) {
 		line, err := lines.ReadString('\n')
 		require.NoError(t, err, out.String())
 		out.WriteString(line)
 	}
+	// The server logs each request there, and stops when the pipe is full.
+	go func() { _, _ = io.Copy(io.Discard, lines) }()
 	url, _ = requireRunningAt(t, out.String())
 	return server, url
 }
