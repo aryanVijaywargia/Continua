@@ -258,7 +258,8 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 			"A newer continua wrote the engine tables. Upgrade this one to use them.")
 	case errors.Is(err, supervisor.ErrOwnedElsewhere):
 		writeError(w, http.StatusConflict, "engine_owned_elsewhere",
-			"Another continua process owns the engine of this home. Send engine requests to it, or stop it.")
+			"Another continua process owns the engine of this home. Send engine requests to it, or stop it. "+
+				"Do not delete its lock files: two processes would then own the engine.")
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, journal.ErrGateConflict):

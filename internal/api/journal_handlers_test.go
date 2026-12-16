@@ -76,6 +76,15 @@ func TestEngineV2RoutesAnswerNotImplemented(t *testing.T) {
 			body := decodeJSONBody[Error](t, rec)
 			assert.Equal(t, errNotImplemented, body.Code)
 			assert.Equal(t, "Engine v2 does not implement "+route.operation+" yet.", body.Message)
+
+			// A page on another site can send a text body without a preflight.
+			if route.method != http.MethodGet {
+				req = httptest.NewRequest(route.method, route.path, strings.NewReader(`{}`))
+				req.Header.Set("Content-Type", "text/plain")
+				rec = httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
+				assert.Equal(t, http.StatusUnsupportedMediaType, rec.Code, "%s %s", route.method, route.path)
+			}
 		})
 	}
 }
@@ -87,9 +96,7 @@ func TestEngineV2CallSeqMustBeANumber(t *testing.T) {
 	platformStore := testutil.NewStore(t)
 	router := newProjectRouter(NewServer(platformStore, nil), platformStore)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/runs/"+uuid.NewString()+"/calls/seven:complete", strings.NewReader(`{}`))
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := call(router, http.MethodPost, "/v1/runs/"+uuid.NewString()+"/calls/seven:complete", `{}`)
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	body := decodeJSONBody[Error](t, rec)
@@ -208,6 +215,9 @@ func TestAttachExecutor(t *testing.T) {
 		return decodeJSONBody[Executor](t, call(router, http.MethodGet, "/v1/executors/shim-1", "")).Attached
 	}
 
+	// Not over the connection, whose write timeout can pass before a slow answer.
+	assert.Equal(t, http.StatusNotFound, call(router, http.MethodGet, "/v1/executors/shim-2/attach", "").Code)
+
 	body := openAttach(t, web.URL, "shim-1")
 	assert.True(t, attached())
 	opened := time.Now()
@@ -226,11 +236,22 @@ func TestAttachExecutor(t *testing.T) {
 	rest, err := io.ReadAll(body)
 	require.NoError(t, err, "the server ends the stream cleanly")
 	assert.Empty(t, strings.Trim(string(rest), "\n"))
+}
 
-	resp, err := http.Get(web.URL + "/v1/executors/shim-2/attach")
+// An attach of an unknown executor, such as one with a wrong id, changes nothing: it
+// creates no engine table and leaves the engine to the process that uses it.
+func TestAttachUnknownExecutorStartsNothing(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	_, router := newEngineServer(t, path)
+	assert.Equal(t, http.StatusNotFound, call(router, http.MethodGet, "/v1/executors/shim-1/attach", "").Code)
+
+	versions, err := sqlite.SchemaVersions(context.Background(), path)
 	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	assert.NotContains(t, versions, "engine")
+	other, _ := newEngineServer(t, path)
+	require.NoError(t, other.engine.Start(context.Background()))
+	assert.Equal(t, http.StatusNotFound, call(router, http.MethodGet, "/v1/executors/shim-1/attach", "").Code)
 }
 
 // Of two servers on one SQLite file, the second refuses to register and attach, and still
