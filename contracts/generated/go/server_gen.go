@@ -1253,7 +1253,7 @@ type Error struct {
 
 // Executor defines model for Executor.
 type Executor struct {
-	// Attached True while the executor holds attachExecutor open
+	// Attached True while the executor holds attachExecutor open. Only the server that owns the engine knows it; another server on the same home answers false.
 	Attached     bool    `json:"attached"`
 	CaptureGroup *string `json:"capture_group,omitempty"`
 
@@ -2414,6 +2414,9 @@ type ServerName = string
 // StepSeq defines model for StepSeq.
 type StepSeq = int64
 
+// EngineBusy defines model for EngineBusy.
+type EngineBusy = Error
+
 // EngineConflict defines model for EngineConflict.
 type EngineConflict = Error
 
@@ -2422,6 +2425,9 @@ type EngineUnavailable = Error
 
 // InvalidRequest defines model for InvalidRequest.
 type InvalidRequest = Error
+
+// JournalUnavailable defines model for JournalUnavailable.
+type JournalUnavailable = Error
 
 // NotFound defines model for NotFound.
 type NotFound = Error
@@ -3028,16 +3034,16 @@ type ServerInterface interface {
 	// Forcefully terminate an engine run
 	// (POST /v1/engine/runs/{run_id}/terminate)
 	TerminateEngineRun(w http.ResponseWriter, r *http.Request, runId openapi_types.UUID)
-	// Register an executor (not implemented yet)
+	// Register an executor
 	// (POST /v1/executors)
 	RegisterExecutor(w http.ResponseWriter, r *http.Request)
 	// Wait for a compensation to run (not implemented yet)
 	// (POST /v1/executors/poll)
 	PollExecutor(w http.ResponseWriter, r *http.Request)
-	// Get an executor (not implemented yet)
+	// Get an executor
 	// (GET /v1/executors/{id})
 	GetExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId)
-	// Hold an executor's attachment open (not implemented yet)
+	// Hold an executor's attachment open
 	// (GET /v1/executors/{id}/attach)
 	AttachExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId)
 	// List gates (not implemented yet)
@@ -3352,7 +3358,7 @@ func (_ Unimplemented) TerminateEngineRun(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Register an executor (not implemented yet)
+// Register an executor
 // (POST /v1/executors)
 func (_ Unimplemented) RegisterExecutor(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -3364,13 +3370,13 @@ func (_ Unimplemented) PollExecutor(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Get an executor (not implemented yet)
+// Get an executor
 // (GET /v1/executors/{id})
 func (_ Unimplemented) GetExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Hold an executor's attachment open (not implemented yet)
+// Hold an executor's attachment open
 // (GET /v1/executors/{id}/attach)
 func (_ Unimplemented) AttachExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId) {
 	w.WriteHeader(http.StatusNotImplemented)

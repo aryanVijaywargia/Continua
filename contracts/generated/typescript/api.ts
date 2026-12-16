@@ -941,11 +941,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Register an executor (not implemented yet)
+         * Register an executor
          * @description An executor is a process that runs calls with the user's environment: a shim, a
          *     CLI undo run, or an SDK process. Registering the same `executor_id` again
          *     updates the record, for example with `client_info` after the agent's
-         *     `initialize`.
+         *     `initialize`. A `run_id` that names no run gets `404`.
          *
          */
         post: operations["registerExecutor"];
@@ -963,7 +963,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get an executor (not implemented yet)
+         * Get an executor
          * @description `continua engine undo` reads the original executor's `upstream_argv` (or
          *     `upstream_url`) and `cwd` here, to start the upstream for a compensation.
          *
@@ -985,11 +985,16 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Hold an executor's attachment open (not implemented yet)
+         * Hold an executor's attachment open
          * @description The executor keeps this request open for its whole life. The server answers
-         *     `200` at once, then writes a newline every 10 s and never ends the body itself.
-         *     When the connection drops, the server marks the executor's `running` steps
-         *     `in_doubt` at once, except during the start grace after a server start.
+         *     `200` at once, then writes a newline every 10 s. It ends the body only when it
+         *     stops; the executor then attaches again to the next server.
+         *
+         *     When the connection drops, the server marks the executor's `running` write steps
+         *     `in_doubt` at once. It marks none during the start grace (`ENGINE_START_GRACE`,
+         *     default 3 s), which begins at the first engine write or attachment after a server
+         *     start: when the grace ends, the write steps of every executor that did not attach
+         *     again become `in_doubt`. A `running` read step stays `running`.
          *
          */
         get: operations["attachExecutor"];
@@ -2833,7 +2838,7 @@ export interface components {
              * @description The run the executor is bound to, from `CONTINUA_RUN_ID` or a process chain match
              */
             run_id?: string;
-            /** @description True while the executor holds attachExecutor open */
+            /** @description True while the executor holds attachExecutor open. Only the server that owns the engine knows it; another server on the same home answers false. */
             attached: boolean;
             /** Format: date-time */
             registered_at: string;
@@ -3037,9 +3042,36 @@ export interface components {
         /** @description The request conflicts with the engine's state, for example a call on a finished
          *     run, or a claim or abandon by a caller that does not hold the step. Code
          *     `engine_owned_elsewhere` means that another `continua` process owns the engine of
-         *     this home.
+         *     this home: only that process writes, and every process reads. Code
+         *     `engine_schema_outdated` means that the engine tables are older than this server,
+         *     and that it cannot migrate them because another process owns the engine. Code
+         *     `engine_schema_too_new` means that a newer `continua` wrote the engine tables.
          *      */
         EngineConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description This server has no engine v2: it stores its data in Postgres (`DATABASE_URL` is
+         *     set), and engine v2 stores its journal in the SQLite file. Code
+         *     `engine_unavailable`. Start the server without `DATABASE_URL` to use engine v2.
+         *      */
+        JournalUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The server cannot write now, and wrote nothing: another program holds the write
+         *     lock of the SQLite file (code `engine_busy`), or the server is stopping (code
+         *     `server_stopping`). Send the request again.
+         *      */
+        EngineBusy: {
             headers: {
                 [name: string]: unknown;
             };
@@ -5014,8 +5046,10 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     getExecutor: {
@@ -5041,7 +5075,9 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     attachExecutor: {
@@ -5068,7 +5104,8 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     pollExecutor: {

@@ -1,6 +1,16 @@
 package api
 
-import "net/http"
+import (
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/supervisor"
+	"github.com/continua-ai/continua/internal/store"
+)
 
 // The engine v2 endpoints (#578): runs, the call protocol, gates, executors, policy,
 // undo and payloads. The contract has them all; each answers 501 not_implemented
@@ -113,16 +123,97 @@ func (*Server) DecideGate(w http.ResponseWriter, _ *http.Request, _ GateId) {
 	writeNotImplemented(w, "decideGate")
 }
 
-func (*Server) RegisterExecutor(w http.ResponseWriter, _ *http.Request) {
-	writeNotImplemented(w, "registerExecutor")
+// RegisterExecutor implements ServerInterface.
+func (s *Server) RegisterExecutor(w http.ResponseWriter, r *http.Request) {
+	engine, ok := s.engineV2(w)
+	if !ok {
+		return
+	}
+	var req ExecutorRegisterRequest
+	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	if req.ExecutorId == "" || req.Cwd == "" || req.PidChain == nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "executor_id, cwd and pid_chain are required")
+		return
+	}
+	if err := enumParamError("kind", &req.Kind, ExecutorKindShim, ExecutorKindCli, ExecutorKindSdk); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	var executor journal.Executor
+	if err := engine.WithTx(r.Context(), func(tx *journal.Tx) (err error) {
+		if req.RunId != nil {
+			if _, err := tx.Run(r.Context(), *req.RunId); err != nil {
+				return err
+			}
+		}
+		executor, err = tx.RegisterExecutor(r.Context(), executorFromAPI(&req))
+		return err
+	}); err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, executorToAPI(engine, &executor))
 }
 
-func (*Server) GetExecutor(w http.ResponseWriter, _ *http.Request, _ ExecutorId) {
-	writeNotImplemented(w, "getExecutor")
+// GetExecutor implements ServerInterface.
+func (s *Server) GetExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId) {
+	engine, ok := s.engineV2(w)
+	if !ok {
+		return
+	}
+	reads, err := engine.Journal(r.Context())
+	if err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	executor, err := reads.Executor(r.Context(), id)
+	if err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, executorToAPI(engine, &executor))
 }
 
-func (*Server) AttachExecutor(w http.ResponseWriter, _ *http.Request, _ ExecutorId) {
-	writeNotImplemented(w, "attachExecutor")
+// AttachExecutor implements ServerInterface. It returns when the executor's connection
+// closes, which the OS does at once for a process that dies, or when the server stops.
+func (s *Server) AttachExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId) {
+	engine, ok := s.engineV2(w)
+	if !ok {
+		return
+	}
+	detach, err := engine.Attach(r.Context(), id)
+	if err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	defer detach()
+	// The stream outlives the server's write timeout.
+	stream := http.NewResponseController(w)
+	if err := stream.SetWriteDeadline(time.Time{}); err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain")
+	w.WriteHeader(http.StatusOK)
+	heartbeat := time.NewTicker(s.attachHeartbeat)
+	defer heartbeat.Stop()
+	for {
+		if err := stream.Flush(); err != nil {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-engine.Stopping():
+			return
+		case <-heartbeat.C:
+			if _, err := io.WriteString(w, "\n"); err != nil {
+				return
+			}
+		}
+	}
 }
 
 func (*Server) PollExecutor(w http.ResponseWriter, _ *http.Request) {
@@ -139,4 +230,101 @@ func (*Server) PutPolicy(w http.ResponseWriter, _ *http.Request) {
 
 func (*Server) TestPolicy(w http.ResponseWriter, _ *http.Request) {
 	writeNotImplemented(w, "testPolicy")
+}
+
+// engineV2 returns the engine. On a server that stores its data in Postgres, it answers
+// 501 engine_unavailable and returns false.
+func (s *Server) engineV2(w http.ResponseWriter) (*supervisor.Supervisor, bool) {
+	if s.engine == nil {
+		writeError(w, http.StatusNotImplemented, errEngineUnavailable,
+			"Engine v2 stores its journal in the SQLite file, and this server stores its data in Postgres. "+
+				"To use it, start the server without DATABASE_URL.")
+		return nil, false
+	}
+	return s.engine, true
+}
+
+// writeEngineV2Error answers an error of the engine's supervisor or journal.
+func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
+	var busy *store.ConflictError
+	switch {
+	// Before ErrOwnedElsewhere: the error of a read that cannot migrate is both.
+	case errors.Is(err, journal.ErrSchemaOutdated):
+		writeError(w, http.StatusConflict, "engine_schema_outdated",
+			"The engine tables are from an older continua, and another continua process owns the engine, so this "+
+				"one cannot migrate them. Stop the other process and try again.")
+	case errors.Is(err, journal.ErrSchemaTooNew):
+		writeError(w, http.StatusConflict, "engine_schema_too_new",
+			"A newer continua wrote the engine tables. Upgrade this one to use them.")
+	case errors.Is(err, supervisor.ErrOwnedElsewhere):
+		writeError(w, http.StatusConflict, "engine_owned_elsewhere",
+			"Another continua process owns the engine of this home. Send engine requests to it, or stop it.")
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, journal.ErrGateConflict):
+		writeError(w, http.StatusConflict, "gate_conflict", "Another decision or claim on the gate came first.")
+	case errors.Is(err, journal.ErrTraceHasRun):
+		writeError(w, http.StatusConflict, "trace_has_run", "The trace has a run already.")
+	case errors.Is(err, supervisor.ErrStopping):
+		writeError(w, http.StatusServiceUnavailable, "server_stopping", "The server is stopping.")
+	case errors.As(err, &busy):
+		writeError(w, http.StatusServiceUnavailable, "engine_busy",
+			"Another program holds the write lock of the SQLite file. Nothing was written; try again.")
+	default:
+		slog.ErrorContext(r.Context(), "engine_request_failed", "path", r.URL.Path, "err", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to handle the engine request")
+	}
+}
+
+func executorFromAPI(req *ExecutorRegisterRequest) *journal.Executor {
+	executor := &journal.Executor{
+		ID:           req.ExecutorId,
+		Kind:         journal.ExecutorKind(req.Kind),
+		Server:       req.Server,
+		UpstreamURL:  req.UpstreamUrl,
+		Cwd:          req.Cwd,
+		CaptureGroup: req.CaptureGroup,
+		RunID:        req.RunId,
+	}
+	if req.UpstreamArgv != nil {
+		executor.UpstreamArgv = *req.UpstreamArgv
+	}
+	for _, p := range req.PidChain {
+		executor.PIDChain = append(executor.PIDChain, journal.Process{PID: p.Pid, StartTime: p.StartTime})
+	}
+	if req.ClientInfo != nil {
+		executor.ClientInfo = &journal.ClientInfo{Name: req.ClientInfo.Name}
+		if req.ClientInfo.Version != nil {
+			executor.ClientInfo.Version = *req.ClientInfo.Version
+		}
+	}
+	return executor
+}
+
+func executorToAPI(engine *supervisor.Supervisor, executor *journal.Executor) Executor {
+	out := Executor{
+		ExecutorId:   executor.ID,
+		Kind:         ExecutorKind(executor.Kind),
+		Server:       executor.Server,
+		UpstreamUrl:  executor.UpstreamURL,
+		Cwd:          executor.Cwd,
+		PidChain:     make([]ProcessIdentity, len(executor.PIDChain)),
+		CaptureGroup: executor.CaptureGroup,
+		RunId:        executor.RunID,
+		Attached:     engine.Liveness(executor.ID) == supervisor.LivenessLive,
+		RegisteredAt: executor.RegisteredAt,
+	}
+	if executor.UpstreamArgv != nil {
+		out.UpstreamArgv = &executor.UpstreamArgv
+	}
+	for i, p := range executor.PIDChain {
+		out.PidChain[i] = ProcessIdentity{Pid: p.PID, StartTime: p.StartTime}
+	}
+	if info := executor.ClientInfo; info != nil {
+		out.ClientInfo = &ClientInfo{Name: info.Name}
+		if info.Version != "" {
+			out.ClientInfo.Version = &info.Version
+		}
+	}
+	return out
 }

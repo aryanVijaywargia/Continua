@@ -2,11 +2,13 @@ package api
 
 import (
 	"sync"
+	"time"
 
 	"go.uber.org/fx"
 
 	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/config"
+	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
@@ -27,6 +29,10 @@ type Server struct {
 	engineControl       *engineControlService
 	engineSharedControl *enginecontrol.Service
 	engineSchema        *engineSchema
+	// engine runs engine v2. It is nil on a server that stores its data in Postgres.
+	engine *supervisor.Supervisor
+	// attachHeartbeat is how often an attach stream writes a newline.
+	attachHeartbeat time.Duration
 	// allowedHosts are the hosts, beyond loopback, that a request may name in its
 	// Host or Origin header: the bind host plus CONTINUA_ALLOWED_HOSTS.
 	allowedHosts []string
@@ -50,15 +56,17 @@ func NewServer(s store.Store, ingestService *ingest.Service) *Server {
 	schema := newEngineSchema(nil)
 	schema.ready.Store(true)
 	return &Server{
-		store:         s,
-		ingestService: ingestService,
-		engineSchema:  schema,
+		store:           s,
+		ingestService:   ingestService,
+		engineSchema:    schema,
+		attachHeartbeat: 10 * time.Second,
 	}
 }
 
 // serverParams are what the server that cmd/continua wires takes. The engine
 // control plane comes only with Postgres (DATABASE_URL); without it every
-// /v1/engine request answers 501 engine_unavailable.
+// /v1/engine request answers 501 engine_unavailable. Engine v2 comes only with
+// SQLite; without it its endpoints answer the same.
 type serverParams struct {
 	fx.In
 
@@ -66,6 +74,7 @@ type serverParams struct {
 	Ingest        *ingest.Service
 	Config        *config.Config
 	Version       BuildVersion
+	Engine        *supervisor.Supervisor `optional:"true"`
 	EngineControl *engineControlService  `optional:"true"`
 	EngineShared  *enginecontrol.Service `optional:"true"`
 }
@@ -75,6 +84,7 @@ func newConfiguredServer(p serverParams) *Server {
 	server.allowedHosts = append([]string{p.Config.Server.Host}, p.Config.Server.AllowedHosts...)
 	server.authToken = p.Config.Server.AuthToken
 	server.version = p.Version
+	server.engine = p.Engine
 	if p.Config.AI.Enabled {
 		server.aiService = sync.OnceValue(func() *ai.Service { return ai.NewService(p.Store, &p.Config.AI) })
 	}

@@ -1524,7 +1524,8 @@ class Executor(BaseModel):
         description="The run the executor is bound to, from `CONTINUA_RUN_ID` or a process chain match",
     )
     attached: bool = Field(
-        ..., description="True while the executor holds attachExecutor open"
+        ...,
+        description="True while the executor holds attachExecutor open. Only the server that owns the engine knows it; another server on the same home answers false.",
     )
     registered_at: AwareDatetime
 
