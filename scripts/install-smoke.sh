@@ -3,8 +3,9 @@
 # release files served by a local web server laid out like GitHub releases, then starts
 # the installed binary and checks GET /api/health (#464).
 #
-#   script  runs install.sh for the latest release and for a pinned version, then runs it
-#           against a corrupted checksum file and expects it to fail and install nothing.
+#   script  runs install.sh for the latest release and for a pinned version, then expects
+#           it to refuse a corrupted checksum file, a binary that does not run, and a plain
+#           http release URL, and to leave the installed binary as it was.
 #   brew    taps a copy of this repository whose Casks/continua.rb is the cask from
 #           dist/homebrew with its URLs pointed at the local server, and installs it with
 #           the documented `brew tap` and `brew install` commands. This changes the
@@ -33,6 +34,8 @@ work=$(mktemp -d)
 pids=()
 cleanup() {
   for pid in "${pids[@]}"; do kill "$pid" 2> /dev/null || true; done
+  wait "${pids[@]}" 2> /dev/null || true
+  rm -rf "$work"
 }
 trap cleanup EXIT
 
@@ -53,6 +56,21 @@ publish "$work/www/corrupt"
 zeros=$(printf '%064d' 0)
 sed -i.orig "s/^[0-9a-f]\{64\}/$zeros/" "$work/www/corrupt/releases/download/v$version/$checksums"
 grep -q "^$zeros " "$work/www/corrupt/releases/download/v$version/$checksums" || fail "could not corrupt $checksums"
+
+sha256() {
+  if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi
+}
+
+# A copy whose archives hold a continua that does not run, with a matching checksum file.
+publish "$work/www/broken"
+mkdir "$work/broken"
+printf '#!/bin/sh\nexit 1\n' > "$work/broken/continua"
+chmod 755 "$work/broken/continua"
+(
+  cd "$work/www/broken/releases/download/v$version"
+  for archive in continua_*.tar.gz; do tar -czf "$archive" -C "$work/broken" continua; done
+  sha256 continua_*.tar.gz > "$checksums"
+)
 
 # Like GitHub, /releases/latest redirects to /releases/tag/v<version>.
 python3 - "$work/www" "$serve_port" "$version" << 'EOF' &
@@ -90,7 +108,7 @@ done
 # Starts <binary> with an empty CONTINUA_HOME and checks GET /api/health.
 check_health() {
   local binary=$1 home status=000
-  home=$(mktemp -d)
+  home=$(mktemp -d "$work/home.XXXXXX")
   CONTINUA_HOME=$home PORT=$port HOST=127.0.0.1 "$binary" > "$home/server.log" 2>&1 &
   local pid=$!
   pids+=("$pid")
@@ -111,6 +129,19 @@ check_version() {
   "$1" version | grep -qF "continua $version " || fail "$1 is not version $version: $("$1" version)"
 }
 
+# Runs install.sh with <releases URL> into <dir>, and expects it to fail with <message>.
+expect_refusal() {
+  local out=$work/refusal.out
+  if CONTINUA_RELEASES_URL=$1 CONTINUA_INSTALL_DIR=$2 CONTINUA_VERSION=$version \
+    sh "$root/install.sh" > "$out" 2>&1; then
+    cat "$out" >&2
+    fail "install.sh accepted $1"
+  fi
+  cat "$out"
+  grep -q "$3" "$out" || fail "install.sh did not report '$3' for $1"
+  echo "install-smoke: install.sh refuses $1: $3"
+}
+
 smoke_script() {
   unset DATABASE_URL CONTINUA_AUTH_TOKEN CONTINUA_VERSION
   local bin=$work/bin out=$work/install.out
@@ -118,6 +149,7 @@ smoke_script() {
   # The documented pipe into sh, for the latest release.
   CONTINUA_RELEASES_URL=$releases CONTINUA_INSTALL_DIR=$bin sh < "$root/install.sh" | tee "$out"
   check_version "$bin/continua"
+  grep -q "using the releases at $releases" "$out" || fail "install.sh did not print the release URL"
   grep -q "$bin is not on your PATH" "$out" || fail "install.sh did not say that $bin is not on PATH"
   check_health "$bin/continua"
 
@@ -125,16 +157,16 @@ smoke_script() {
   CONTINUA_RELEASES_URL=$releases CONTINUA_INSTALL_DIR=$bin CONTINUA_VERSION=v$version sh "$root/install.sh"
   check_version "$bin/continua"
 
-  local bad=$work/bad-bin
-  if CONTINUA_RELEASES_URL=http://127.0.0.1:$serve_port/corrupt/releases CONTINUA_INSTALL_DIR=$bad \
-    CONTINUA_VERSION=$version sh "$root/install.sh" > "$out" 2>&1; then
-    cat "$out" >&2
-    fail "install.sh accepted an archive that does not match the checksum file"
-  fi
-  cat "$out"
-  grep -q 'checksum mismatch' "$out" || fail "install.sh did not report the checksum mismatch"
-  [ ! -e "$bad/continua" ] || fail "install.sh installed a binary that failed the checksum"
-  echo "install-smoke: install.sh refuses an archive with a wrong checksum"
+  expect_refusal "http://127.0.0.1:$serve_port/corrupt/releases" "$work/corrupt-bin" 'checksum mismatch'
+  [ ! -e "$work/corrupt-bin/continua" ] || fail "install.sh installed a binary that failed the checksum"
+  expect_refusal http://releases.invalid/releases "$work/http-bin" 'must use https'
+
+  # A binary that does not run must not replace the installed one.
+  expect_refusal "http://127.0.0.1:$serve_port/broken/releases" "$bin" 'does not run'
+  check_version "$bin/continua"
+  local leftovers
+  leftovers=$(find "$bin" -mindepth 1 ! -name continua)
+  [ -z "$leftovers" ] || fail "install.sh left $leftovers"
 }
 
 smoke_brew() {

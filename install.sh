@@ -11,7 +11,7 @@
 #   CONTINUA_VERSION       release to install, such as 0.2.0 or v0.2.0 (default: the latest release)
 #   CONTINUA_INSTALL_DIR   directory for the binary (default: ~/.local/bin)
 #   CONTINUA_RELEASES_URL  where the releases are (default: the GitHub releases of Continua);
-#                          scripts/install-smoke.sh points it at a local server
+#                          https, or http on 127.0.0.1 or localhost for scripts/install-smoke.sh
 #
 # Everything is in functions, so a download that stops halfway runs nothing.
 set -eu
@@ -53,10 +53,15 @@ detect_arch() {
   echo "$arch"
 }
 
+# curl with the options of every request. $proto is =https, or =http,https for a local server.
+fetch() {
+  curl -fsS --connect-timeout 15 --retry 3 --proto "$proto" --proto-redir '=https' "$@"
+}
+
 # Prints the version of the latest release. GitHub redirects <releases>/latest to
 # <releases>/tag/v<version>, or to <releases> when there is no release yet.
 latest_version() {
-  headers=$(curl -fsSI --retry 3 "$1/latest") || die "could not reach $1/latest"
+  headers=$(fetch -I "$1/latest") || die "could not reach $1/latest"
   location=$(printf '%s\n' "$headers" | awk 'tolower($1) == "location:" { print $2 }' | tr -d '\r')
   case $location in
     */releases/tag/v*) echo "${location##*/tag/v}" ;;
@@ -65,7 +70,7 @@ latest_version() {
 }
 
 download() {
-  curl -fsSL --retry 3 --proto-redir '=https' -o "$2" "$1" || die "could not download $1"
+  fetch -L -o "$2" "$1" || die "could not download $1"
 }
 
 sha256() {
@@ -87,6 +92,16 @@ main() {
   arch=$(detect_arch "$os")
   releases=${CONTINUA_RELEASES_URL:-https://github.com/aryanVijaywargia/Continua/releases}
   releases=${releases%/}
+  proto='=https'
+  if [ -n "${CONTINUA_RELEASES_URL:-}" ]; then
+    say "using the releases at $releases"
+    case $releases in
+      https://*) ;;
+      *@*) die "CONTINUA_RELEASES_URL must use https, or http on 127.0.0.1 or localhost" ;;
+      http://127.0.0.1:* | http://127.0.0.1/* | http://localhost:* | http://localhost/*) proto='=http,https' ;;
+      *) die "CONTINUA_RELEASES_URL must use https, or http on 127.0.0.1 or localhost" ;;
+    esac
+  fi
   version=${CONTINUA_VERSION:-}
   if [ -z "$version" ]; then
     version=$(latest_version "$releases")
@@ -105,7 +120,8 @@ main() {
   base=$releases/download/v$version
 
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
+  staged=
+  trap 'rm -rf "$tmp"; [ -z "$staged" ] || rm -f "$staged"' EXIT
   trap 'exit 1' HUP INT TERM
 
   say "downloading continua $version for $os/$arch"
@@ -121,12 +137,13 @@ main() {
 
   tar -xzf "$tmp/$archive" -C "$tmp" continua
   mkdir -p "$dir" || die "could not create $dir: set CONTINUA_INSTALL_DIR to a directory you can write"
-  # Copy next to the target, then rename: a running continua keeps its old file.
-  cp "$tmp/continua" "$dir/.continua.$$" || die "could not write to $dir: set CONTINUA_INSTALL_DIR to a directory you can write"
-  chmod 755 "$dir/.continua.$$"
-  mv -f "$dir/.continua.$$" "$dir/continua"
-
-  installed=$("$dir/continua" version) || die "the installed $dir/continua does not run"
+  # Copy next to the target, check that it runs, then rename: a running continua keeps
+  # its old file, and a binary that does not run replaces nothing.
+  staged=$dir/.continua.$$
+  cp "$tmp/continua" "$staged" || die "could not write to $dir: set CONTINUA_INSTALL_DIR to a directory you can write"
+  chmod 755 "$staged"
+  installed=$("$staged" version) || die "the downloaded continua does not run on this machine. Nothing was installed."
+  mv -f "$staged" "$dir/continua"
   say "installed $dir/continua: $installed"
   case ":${PATH:-}:" in
     *":$dir:"*) say "run: continua" ;;

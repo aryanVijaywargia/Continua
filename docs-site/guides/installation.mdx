@@ -28,8 +28,10 @@ brew install aryanvijaywargia/continua/continua
 Use the full name `aryanvijaywargia/continua/continua`. Homebrew loads a package from a
 tap outside Homebrew only when you name it in full, or after `brew trust
 aryanvijaywargia/continua`. After the first install, `brew upgrade` updates it.
-`brew uninstall --zap aryanvijaywargia/continua/continua` also removes `~/.continua`, and
-with it the data that Continua stores there.
+
+`brew uninstall aryanvijaywargia/continua/continua` removes the binary and keeps your data
+in `~/.continua` (or `CONTINUA_HOME`), also with `--zap`. To delete the data on purpose,
+stop the server and delete that folder.
 
 ### Install script
 
@@ -43,7 +45,8 @@ curl -fsSL https://raw.githubusercontent.com/aryanVijaywargia/Continua/main/inst
 ```
 
 If `~/.local/bin` is not on your `PATH`, the script prints the line to add. Run the same
-command again to update. Environment variables change what it installs:
+command again to update. To uninstall, delete `~/.local/bin/continua`: the data in
+`~/.continua` stays. Environment variables change what it installs:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |

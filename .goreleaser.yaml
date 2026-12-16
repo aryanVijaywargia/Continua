@@ -59,9 +59,8 @@ homebrew_casks:
           on_macos do
             run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/continua"]
           end
-    zap:
-      trash:
-        - ~/.continua
+    # No zap: ~/.continua holds the user's data for every install method, so uninstalling
+    # the cask, also with --zap, keeps it.
 
 snapshot:
   # The nearest tag can be one that is not a release, such as pre-local-first, so a
