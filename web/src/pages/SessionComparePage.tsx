@@ -9,6 +9,7 @@ import { Btn } from '../components/DebuggerKit';
 import { DateTime } from '../components/ui/DateTime';
 import { PageHeader } from '../components/ui/PageHeader';
 import { StatusPill } from '../components/ui/StatusPill';
+import { SessionName, TraceName } from '../components/ui/TraceName';
 import {
   ApiError,
   type CompareTraceHeader,
@@ -18,7 +19,14 @@ import {
   isComparisonTooLargeError,
   type SessionCompareResponse,
 } from '../api/client';
-import { formatCost, formatDerivedDuration } from '../utils/format';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import {
+  formatCost,
+  formatDerivedDuration,
+  sessionLabel,
+  shortId,
+  traceLabel,
+} from '../utils/format';
 import {
   buildCompareSearchParams,
   getCompareReturnToDestination,
@@ -26,12 +34,7 @@ import {
 } from './sessionCompareUtils';
 import { appendProjectToPath, normalizeProjectId } from '../utils/projectSearchParams';
 import { CompareStepTable } from './session/CompareStepTable';
-import {
-  formatSignedMs,
-  formatSignedPercent,
-  isUsageUnverified,
-  shortId,
-} from './session/sessionDisplay';
+import { formatSignedMs, formatSignedPercent, isUsageUnverified } from './session/sessionDisplay';
 
 function queryErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Unknown error';
@@ -88,6 +91,12 @@ function SessionCompareContent({ sessionId }: { sessionId: string }) {
       fetchSessionComparison(sessionId, baselineTraceId!, candidateTraceId!, projectId),
     enabled: Boolean(baselineTraceId && candidateTraceId),
   });
+  const comparedSession = comparisonQuery.data?.session;
+  useDocumentTitle(
+    comparedSession
+      ? `Compare · ${sessionLabel(comparedSession.name, comparedSession.external_id)}`
+      : 'Compare'
+  );
 
   // The narrative lists the session's traces, which feed the two pickers.
   const narrativeQuery = useQuery({
@@ -155,7 +164,9 @@ function SessionCompareContent({ sessionId }: { sessionId: string }) {
           { label: 'Session', to: returnTo },
           { label: 'Compare' },
         ]}
-        title={comparison.session.name ?? comparison.session.external_id}
+        title={
+          <SessionName name={comparison.session.name} externalId={comparison.session.external_id} />
+        }
         description={
           <span className="flex flex-wrap items-center gap-2 text-[12px]">
             <span>Compare two traces from this session</span>
@@ -244,7 +255,7 @@ function buildTraceOptions(
       trace.status === 'RUNNING' ? 'running' : formatDerivedDuration(trace.duration_ms);
     options.push({
       id,
-      label: `${shortId(id)} · ${trace.name} · ${duration}`,
+      label: `${shortId(id)} · ${traceLabel(trace.name)} · ${duration}`,
       running: trace.status === 'RUNNING',
     });
   };
@@ -438,7 +449,7 @@ function CompareTraceCard({
               state={{ returnTo: currentCompareUrl }}
               className="text-[14px] font-semibold text-accent hover:underline"
             >
-              {trace.name}
+              <TraceName name={trace.name} />
             </Link>
             {trace.engine ? <EngineBadge projectionState={trace.engine.projection_state} /> : null}
           </div>

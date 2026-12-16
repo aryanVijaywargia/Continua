@@ -143,6 +143,13 @@ describe('SessionComparePage', () => {
 
     const candidateSelect = await screen.findByRole('combobox', { name: 'Candidate trace' });
     expect(candidateSelect).toHaveValue(SESSION_COMPARE.candidate.id);
+    // The two trace IDs share their first 8 characters, so the label shows the end.
+    expect(
+      within(candidateSelect).getByRole('option', { name: '14174000 · Alpha Narrative · 3.00s' })
+    ).toHaveValue(SESSION_COMPARE.baseline.id);
+    expect(
+      within(candidateSelect).getByRole('option', { name: '14174001 · Checkout Narrative · 2.00s' })
+    ).toHaveValue(SESSION_COMPARE.candidate.id);
 
     await user.selectOptions(candidateSelect, SESSION_COMPARE.baseline.id);
 
@@ -548,5 +555,54 @@ describe('SessionComparePage', () => {
     expect(
       screen.queryByRole('button', { name: 'Show details for Load Cart' })
     ).not.toBeInTheDocument();
+  });
+
+  it.each(['', '   '])(
+    'titles a session named %j by its external ID and labels a step with that name "Unnamed step" (#674)',
+    async (name) => {
+      const [planRow, ...otherRows] = SESSION_COMPARE.span_diffs;
+      fetchMock.mockImplementation(
+        buildFetchHandler({
+          sessionCompare: () =>
+            jsonResponse({
+              ...SESSION_COMPARE,
+              session: { ...SESSION_COMPARE.session, name },
+              span_diffs: [
+                {
+                  ...planRow,
+                  baseline_span: planRow.baseline_span && { ...planRow.baseline_span, name },
+                  candidate_span: planRow.candidate_span && { ...planRow.candidate_span, name },
+                },
+                ...otherRows,
+              ],
+            }),
+        })
+      );
+
+      renderTraceRoutes([COMPARE_URL]);
+
+      expect(
+        await screen.findByRole('heading', { level: 1, name: SESSION_COMPARE.session.external_id })
+      ).toBeInTheDocument();
+      const toggle = screen.getByRole('button', { name: 'Show details for Unnamed step' });
+      expect(within(toggle.closest('tr')!).getByText('Unnamed step')).toHaveClass('text-fg-3');
+    }
+  );
+
+  it('titles a session with a blank name and external ID "Unnamed session" (#674)', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        sessionCompare: () =>
+          jsonResponse({
+            ...SESSION_COMPARE,
+            session: { ...SESSION_COMPARE.session, name: undefined, external_id: '   ' },
+          }),
+      })
+    );
+
+    renderTraceRoutes([COMPARE_URL]);
+
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Unnamed session' });
+    expect(within(heading).getByText('Unnamed session')).toHaveClass('text-fg-3');
   });
 });

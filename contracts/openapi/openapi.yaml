@@ -1013,6 +1013,1018 @@ paths:
         '501':
           $ref: '#/components/responses/EngineUnavailable'
 
+  # Engine v2 (#578): the call journal, approval gates, executors, policy and undo.
+  # MCP transport (/mcp/{server}, /mcp/r/{run_key}/{server}) is not REST and is not here.
+
+  /v1/runs:
+    post:
+      operationId: createRun
+      summary: Create a run (not implemented yet)
+      description: |
+        Creates a journal run. A second request with the same `name` and `run_key`
+        returns the run that the first created.
+      tags: [Runs]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRunRequest'
+      responses:
+        '200':
+          description: The run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+    get:
+      operationId: listRuns
+      summary: List runs (not implemented yet)
+      description: Lists runs, newest first. Without the engine schema the list is empty.
+      tags: [Runs]
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/RunStatus'
+        - name: origin
+          in: query
+          schema:
+            $ref: '#/components/schemas/RunOrigin'
+        - name: name
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: One page of runs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/runs/{id}:
+    get:
+      operationId: getRun
+      summary: Get a run with its steps and gates (not implemented yet)
+      tags: [Runs]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: The run, its steps in `seq` order, and its gates
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/runs/{id}/finish:
+    post:
+      operationId: finishRun
+      summary: Finish a run (not implemented yet)
+      description: Marks the run `completed` or `failed`. `continua run` calls it when its command exits.
+      tags: [Runs]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinishRunRequest'
+      responses:
+        '200':
+          description: The finished run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/runs/{id}/cancel:
+    post:
+      operationId: cancelRun
+      summary: Cancel a run (not implemented yet)
+      description: Marks the run `cancelled` and cancels its pending gates.
+      tags: [Runs]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: The cancelled run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/runs/{id}/fork:
+    post:
+      operationId: forkRun
+      summary: Fork a run from a step (not implemented yet)
+      description: |
+        Creates an `armed` replay run with this run as its source. Recorded steps up to
+        `through_seq` form the replay set: a matching call gets the recorded (or
+        overridden) result and nothing goes upstream. The response has the command
+        that starts the agent on the new run.
+      tags: [Runs]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForkRunRequest'
+      responses:
+        '200':
+          description: The armed run and its launch command
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ForkRunResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/runs/{id}/release:
+    post:
+      operationId: releaseRun
+      summary: Drop the rest of a run's replay set (not implemented yet)
+      description: '"Go live": the run drops its unconsumed replay set, and later calls follow the normal policy.'
+      tags: [Runs]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: The released run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/runs/{id}/bind:
+    post:
+      operationId: bindRun
+      summary: Bind a `continua run` process to an armed run (not implemented yet)
+      description: |
+        For a fork or replay run that is `armed` with no process, such as one armed in
+        the console. A shim whose process chain has this process joins the run, and the
+        run becomes `open`. The binding ends when `continua run` calls finishRun.
+      tags: [Runs]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BindRunRequest'
+      responses:
+        '200':
+          description: The bound run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/runs/{id}/tool-catalogs/{server}:
+    put:
+      operationId: putRunToolCatalog
+      summary: Store a server's tool catalog for a run (not implemented yet)
+      description: |
+        Stores the upstream's `tools/list` result as the run's snapshot for this server,
+        in `tool_catalog_ref`. A later snapshot of the same server replaces it.
+      tags: [Runs]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/ServerName'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: The upstream's `tools/list` result (any valid JSON)
+      responses:
+        '204':
+          description: The snapshot is stored
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+    get:
+      operationId: getRunToolCatalog
+      summary: Get a server's tool catalog for a run (not implemented yet)
+      description: A replay answers `tools/list` from it while the upstream is stopped.
+      tags: [Runs]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/ServerName'
+      responses:
+        '200':
+          description: The stored `tools/list` result (any valid JSON)
+          content:
+            application/json:
+              schema: {}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/runs/{id}/calls:begin:
+    post:
+      operationId: beginCall
+      summary: Begin a call (not implemented yet)
+      description: |
+        Journals one tool, model or step call before it runs, and tells the caller what
+        to do: `execute` it upstream, use the `replay` result, `wait` on a gate, or
+        `deny` it. The step and its span commit in one transaction.
+
+        A repeated begin with the same `client_call_id` makes no new step and changes
+        nothing. It answers for the step as it is: `execute` while the step runs,
+        `replay` once it has a result, and `wait` while it waits on a gate. Only
+        claimCall takes a gate's decision.
+      tags: [Calls]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallBeginRequest'
+      responses:
+        '200':
+          description: What the caller does with the call
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallBeginResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/runs/{id}/calls/{seq}:claim:
+    post:
+      operationId: claimCall
+      summary: Wait for the decision on a call's gate and claim it (not implemented yet)
+      description: |
+        Long poll for the caller that holds the step's gate, named by `client_call_id`.
+        While the gate is `pending`, it answers `204` when `wait_ms` passes. Once the
+        gate is decided, it claims the decision in one transaction and answers as
+        beginCall does:
+
+        - `execute` for `approve` and `go_live`, and for an expired gate with
+          `on_timeout: allow`. The gate becomes `consumed`, the step `running`, and the
+          caller its claimant. `effective_args` has any edits from the decision.
+        - `replay` for `use_recorded` and `supply_result`. Nothing goes upstream.
+        - `deny` for `reject`, for an expired gate with `on_timeout: deny`, for a
+          cancelled gate, and for a step whose gate a retried call adopted.
+
+        A repeated claim by the same caller gets the same answer.
+      tags: [Calls]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/StepSeq'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallClaimRequest'
+      responses:
+        '200':
+          description: The decision, claimed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallBeginResponse'
+        '204':
+          description: The gate is still pending
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/runs/{id}/calls/{seq}:complete:
+    post:
+      operationId: completeCall
+      summary: Record the result of a call (not implemented yet)
+      description: |
+        Records the full result of a step that `beginCall` answered with `execute`, and
+        closes its span. An executor also reports a compensation with it.
+      tags: [Calls]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/StepSeq'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallCompleteRequest'
+      responses:
+        '200':
+          description: The completed step
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStep'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/runs/{id}/calls/{seq}:abandon:
+    post:
+      operationId: abandonCall
+      summary: Abandon a call before it goes upstream (not implemented yet)
+      description: |
+        The caller did not send the call upstream, for example because the agent closed
+        its stream after the caller claimed an approval. Only the claimant can abandon:
+        the caller whose `client_call_id` got `execute` for the step from beginCall or
+        claimCall. The step must be `running`. It becomes `abandoned`, which a retry
+        treats as not run, and a `consumed` gate becomes `approved` again.
+      tags: [Calls]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/StepSeq'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallAbandonRequest'
+      responses:
+        '200':
+          description: The abandoned step
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStep'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/calls:resolve:
+    post:
+      operationId: resolveCall
+      summary: Resolve the run of a call, then begin it (not implemented yet)
+      description: |
+        For a caller with no run id. The server picks the run from, in order: the trace
+        context (`traceparent`, or baggage `continua.run`); the executor's process chain,
+        when it matches a `continua run` process; then the executor's own connection,
+        where a gap of 10 minutes between calls starts a new run. It creates the run when
+        none matches, then answers as `beginCall` does.
+      tags: [Calls]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallBeginRequest'
+      responses:
+        '200':
+          description: The run that the call joined, and what the caller does with the call
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallBeginResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/runs/{id}/undo:
+    get:
+      operationId: getUndoPlan
+      summary: Get the current undo plan of a run (not implemented yet)
+      description: The plan of the undo in progress or the last one. `items` is empty when the run has no undo.
+      tags: [Undo]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: The undo plan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UndoPlan'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+    post:
+      operationId: undoRun
+      summary: Plan or start the undo of a run's steps (not implemented yet)
+      description: |
+        Plans the compensations of the chosen completed write steps in reverse
+        completion order, and with `dry_run: false` queues them. Executors run them one
+        at a time and the plan stops at the first failure. A plan with `cannot_undo`
+        items queues nothing until the request acknowledges them. A second undo of the
+        same steps plans nothing new.
+      tags: [Undo]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UndoRequest'
+      responses:
+        '200':
+          description: The undo plan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UndoPlan'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/runs/{id}/undo/{seq}:done:
+    post:
+      operationId: markUndoDone
+      summary: Tick, skip or retry one item of an undo plan (not implemented yet)
+      description: |
+        Records that the user did a compensation by hand, skips the item, or runs a
+        failed compensation again, so the rest of the plan can go on. `seq` is the
+        original step.
+      tags: [Undo]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/StepSeq'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UndoDoneRequest'
+      responses:
+        '200':
+          description: The undo plan after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UndoPlan'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/payloads/{sha256}:
+    get:
+      operationId: getPayload
+      summary: Get a full journal payload by hash (not implemented yet)
+      description: |
+        Returns the stored bytes of a payload that a `PayloadRef` names by `sha256`:
+        the full value, never truncated. Spans keep only a truncated copy.
+      tags: [Runs]
+      parameters:
+        - name: sha256
+          in: path
+          required: true
+          description: The SHA-256 of the payload's bytes, in lowercase hex
+          schema:
+            type: string
+            pattern: '^[0-9a-f]{64}$'
+      responses:
+        '200':
+          description: The payload (any valid JSON)
+          content:
+            application/json:
+              schema: {}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/gates:
+    get:
+      operationId: listGates
+      summary: List gates (not implemented yet)
+      description: Lists gates, newest first. Without the engine schema the list is empty.
+      tags: [Gates]
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/GateStatus'
+        - name: kind
+          in: query
+          schema:
+            $ref: '#/components/schemas/GateKind'
+        - name: run_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: One page of gates
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GateList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/gates/count:
+    get:
+      operationId: countGates
+      summary: Count gates (not implemented yet)
+      description: |
+        Counts gates for the navigation badge. It is a read: without the engine schema
+        it returns 0 and does not create the schema.
+      tags: [Gates]
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/GateStatus'
+        - name: kind
+          in: query
+          schema:
+            $ref: '#/components/schemas/GateKind'
+      responses:
+        '200':
+          description: The number of gates that match
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GateCount'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/gates/{id}:
+    get:
+      operationId: getGate
+      summary: Get a gate (not implemented yet)
+      tags: [Gates]
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: The gate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Gate'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/gates/{id}/wait:
+    get:
+      operationId: waitGate
+      summary: Wait for the decision on a gate (not implemented yet)
+      description: |
+        Read-only long poll, for a viewer such as the console. It returns `200` with the
+        gate as soon as the gate is no longer `pending`, or `204` when `wait_ms` passes
+        first. It changes nothing: the caller that holds the gate uses claimCall, which
+        also claims the decision.
+      tags: [Gates]
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+        - name: wait_ms
+          in: query
+          description: How long to wait for a decision, in milliseconds
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 55000
+            default: 25000
+      responses:
+        '200':
+          description: The decided, expired or cancelled gate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Gate'
+        '204':
+          description: The gate is still pending
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/gates/{id}/decision:
+    post:
+      operationId: decideGate
+      summary: Decide a gate (not implemented yet)
+      description: |
+        The first decision wins. The same `decision_id` again returns `200` with the
+        stored decision. A different decision on a decided gate returns `409` with the
+        stored one.
+      tags: [Gates]
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GateDecisionRequest'
+      responses:
+        '200':
+          description: The gate with its decision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Gate'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            The gate has a different decision (code `gate_decided`), or another
+            `continua` process owns the engine (code `engine_owned_elsewhere`). With
+            `gate_decided` the body has the gate and its stored decision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GateConflictError'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/executors:
+    post:
+      operationId: registerExecutor
+      summary: Register an executor
+      description: |
+        An executor is a process that runs calls with the user's environment: a shim, a
+        CLI undo run, or an SDK process. Registering the same `executor_id` again
+        updates the record, for example with `client_info` after the agent's
+        `initialize`. A `run_id` that names no run gets `404`.
+
+        An `executor_id` belongs to one process for its whole life. A new process must
+        not reuse the id of an earlier one: the server would take the calls of the
+        earlier process, whose results are lost, for calls that still run.
+      tags: [Executors]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutorRegisterRequest'
+      responses:
+        '200':
+          description: The executor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Executor'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
+
+  /v1/executors/{id}:
+    get:
+      operationId: getExecutor
+      summary: Get an executor
+      description: |
+        `continua engine undo` reads the original executor's `upstream_argv` (or
+        `upstream_url`) and `cwd` here, to start the upstream for a compensation.
+      tags: [Executors]
+      parameters:
+        - $ref: '#/components/parameters/ExecutorId'
+      responses:
+        '200':
+          description: The executor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Executor'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
+
+  /v1/executors/{id}/attach:
+    get:
+      operationId: attachExecutor
+      summary: Hold an executor's attachment open
+      description: |
+        The executor keeps this request open for its whole life. The server answers
+        `200` at once, then writes a newline every 10 s. It ends the body only when it
+        stops; the executor then attaches again to the next server.
+
+        When the connection drops, the server marks the executor's `running` write steps
+        `in_doubt` at once. It marks none during the start grace (`ENGINE_START_GRACE`,
+        default 3 s), which begins at the first engine write or attachment after a server
+        start: when the grace ends, the write steps of every executor that did not attach
+        again become `in_doubt`. A `running` read step stays `running`. An executor that
+        is not registered gets `404`.
+      tags: [Executors]
+      parameters:
+        - $ref: '#/components/parameters/ExecutorId'
+      responses:
+        '200':
+          description: The attachment, held open; the body is newlines only
+          content:
+            text/plain:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
+
+  /v1/executors/poll:
+    post:
+      operationId: pollExecutor
+      summary: Wait for a compensation to run (not implemented yet)
+      description: |
+        Long poll. It returns `200` with the next compensation for one of the
+        executor's servers, or `204` when `wait_ms` passes first. A compensation goes
+        only to an executor whose `upstream_argv` (or `upstream_url`) and `cwd` equal
+        those of the original step's executor.
+      tags: [Executors]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutorPollRequest'
+      responses:
+        '200':
+          description: One compensation to run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutorWork'
+        '204':
+          description: No compensation is waiting
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/policy:
+    get:
+      operationId: getPolicy
+      summary: Get the active policy (not implemented yet)
+      tags: [Policy]
+      responses:
+        '200':
+          description: The active policy document and its version
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Policy'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+    put:
+      operationId: putPolicy
+      summary: Store a new policy version (not implemented yet)
+      description: |
+        Stores the document as the next version and makes it active. The response has
+        the linter's warnings; a warning does not stop the store.
+      tags: [Policy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutPolicyRequest'
+      responses:
+        '200':
+          description: The stored policy, with the linter's warnings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Policy'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
+  /v1/policy:test:
+    post:
+      operationId: testPolicy
+      summary: Evaluate the active policy for one call (not implemented yet)
+      description: Returns the verdict, the effect and the rule that the active policy gives the call. It journals nothing.
+      tags: [Policy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyTestRequest'
+      responses:
+        '200':
+          description: The policy result for the call
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyTestResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+
   /api/projects:
     get:
       operationId: listProjects
@@ -1281,6 +2293,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TraceList'
+        '400':
+          description: A query parameter is malformed or names a value the enum does not list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
           content:
@@ -1495,6 +2513,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SessionList'
+        '400':
+          description: A query parameter is malformed or names a value the enum does not list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
           content:
@@ -1625,6 +2649,144 @@ paths:
               schema:
                 $ref: '#/components/schemas/ComparisonTooLargeError'
 
+  /api/ai/settings:
+    get:
+      operationId: getAISettings
+      summary: Read the AI settings
+      description: |
+        Returns the model provider, its endpoint and models, where the API key comes from
+        (never the key: only its last 4 characters), what the model can do, the redaction
+        flag of the selected project, and whether the user must agree before data goes to
+        the provider's host.
+
+        The `/api/ai` routes exist only when the server runs with `CONTINUA_AI_PREVIEW=1`,
+        and `CONTINUA_AI_DISABLED=1` removes them always. Without them, the server answers
+        404.
+      tags: [AI]
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: The effective AI settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AISettings'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      operationId: updateAISettings
+      summary: Change the AI settings
+      description: |
+        Changes the fields that the body names. A field left out stays as it is, and an
+        empty string clears the setting.
+
+        `api_key` goes to the OS keychain, or to `$CONTINUA_HOME/credentials.json` (mode
+        0600) where no keychain exists, and never to the database. An empty `api_key`
+        deletes the stored key.
+
+        On a server without a bearer token, only a client on the same machine that connects
+        straight to the server (with no `Forwarded` or `X-Forwarded-For` header) can change
+        the settings. A new `provider` without a `base_url` resets the endpoint to the
+        provider's default.
+
+        `redact` applies to the selected project. `consent_host` records that the user
+        agrees to send data to the provider's host: it must be the `remote_host` of the
+        settings. A setting in `from_env` comes from the environment and cannot change.
+      tags: [AI]
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AISettingsUpdate'
+      responses:
+        '200':
+          description: The AI settings after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AISettings'
+        '400':
+          description: A value that cannot be used, with code `invalid_setting`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: A change from a client that is not on this machine, on a server without a bearer token, with code `remote_change`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: A change to a setting that the environment sets, with code `set_by_env`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/ai/settings/test:
+    post:
+      operationId: testAISettings
+      summary: Test the connection to the configured model
+      description: |
+        Sends one small request, which holds no user data, to the configured model and
+        asks for two tool calls in one turn. The answer shows whether the model calls
+        tools, and in parallel. The server stores the result for this provider, endpoint
+        and model, and the settings return it in `capabilities`.
+
+        The request carries the API key, so a remote host needs the user's consent first,
+        and on a server without a bearer token only a client on the same machine can run
+        a test.
+      tags: [AI]
+      responses:
+        '200':
+          description: What the model can do, as the test measured it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AICapabilities'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: A test from a client that is not on this machine, on a server without a bearer token, with code `remote_change`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: |
+            No provider, model or API key is configured, with code `ai_not_configured`; or
+            the user has not agreed to send data to the provider's remote host, with code
+            `consent_required`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: The model provider failed the request, with code `provider_error` and the provider's message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
 components:
   responses:
     EngineUnavailable:
@@ -1633,6 +2795,64 @@ components:
         `DATABASE_URL`), and the engine needs Postgres until the next release. Every
         `/v1/engine` request gets this answer, with code `engine_unavailable`. Start the
         server with `DATABASE_URL` set to a Postgres database to use the engine.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InvalidRequest:
+      description: The request is not valid
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Unauthorized - missing or invalid bearer token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: The run, step, gate, executor or payload does not exist
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    EngineConflict:
+      description: |
+        The request conflicts with the engine's state, for example a call on a finished
+        run, or a claim or abandon by a caller that does not hold the step. Code
+        `engine_owned_elsewhere` means that another `continua` process owns the engine of
+        this home: only that process writes, and every process reads. Do not delete its
+        lock files to get past this answer. Code
+        `engine_schema_outdated` means that the engine tables are older than this server,
+        and that it cannot migrate them because another process owns the engine. Code
+        `engine_schema_too_new` means that a newer `continua` wrote the engine tables.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    JournalUnavailable:
+      description: |
+        This server has no engine v2: it stores its data in Postgres (`DATABASE_URL` is
+        set), and engine v2 stores its journal in the SQLite file. Code
+        `engine_unavailable`. Start the server without `DATABASE_URL` to use engine v2.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    EngineBusy:
+      description: |
+        The server cannot write now, and wrote nothing: another program holds the write
+        lock of the SQLite file (code `engine_busy`), or the server is stopping (code
+        `server_stopping`). Send the request again.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotImplemented:
+      description: |
+        This server does not implement the endpoint yet. Engine v2 is in development, and
+        each of its endpoints answers `501` with code `not_implemented` until it is built.
       content:
         application/json:
           schema:
@@ -1647,6 +2867,44 @@ components:
       schema:
         type: string
         format: uuid
+    RunId:
+      name: id
+      in: path
+      required: true
+      description: The run id
+      schema:
+        type: string
+        format: uuid
+    StepSeq:
+      name: seq
+      in: path
+      required: true
+      description: The step's `seq` in the run
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    GateId:
+      name: id
+      in: path
+      required: true
+      description: The gate id
+      schema:
+        type: string
+    ExecutorId:
+      name: id
+      in: path
+      required: true
+      description: The executor id
+      schema:
+        type: string
+    ServerName:
+      name: server
+      in: path
+      required: true
+      description: The MCP server name
+      schema:
+        type: string
   securitySchemes:
     bearerAuth:
       type: http
@@ -1657,6 +2915,119 @@ components:
         bind without it, requests need no credential.
 
   schemas:
+    AISettings:
+      type: object
+      required: [provider, base_url, model, fast_model, from_env, api_key, redact, remote_host, consent_required, providers]
+      properties:
+        provider:
+          type: string
+          description: The model provider, one of the `providers`; empty when none is configured.
+        base_url:
+          type: string
+          description: The provider's endpoint, which is the configured one or the provider's default.
+        model:
+          type: string
+        fast_model:
+          type: string
+          description: The model for small, quick steps. When it is empty, `model` serves them.
+        from_env:
+          type: array
+          description: >-
+            The settings that the environment sets, which a change cannot touch:
+            `provider`, `base_url`, `model`, `fast_model` and `api_key`.
+          items:
+            type: string
+        api_key:
+          $ref: '#/components/schemas/AIKey'
+        redact:
+          type: boolean
+          description: >-
+            Whether the selected project replaces secrets and personal data with placeholders
+            before they go to a model. It is on unless the project turns it off.
+        remote_host:
+          type: string
+          description: The host of the provider when it is not this machine; empty for a local model.
+        consent_required:
+          type: boolean
+          description: Whether the user must agree before data goes to `remote_host`.
+        capabilities:
+          $ref: '#/components/schemas/AICapabilities'
+        providers:
+          type: array
+          description: The providers that the server supports.
+          items:
+            $ref: '#/components/schemas/AIProviderInfo'
+
+    AIKey:
+      type: object
+      required: [set]
+      properties:
+        set:
+          type: boolean
+        source:
+          type: string
+          enum: [env, keychain, file]
+          description: >-
+            Where the key comes from: an environment variable, the OS keychain, or
+            `$CONTINUA_HOME/credentials.json`.
+        last4:
+          type: string
+          description: The last 4 characters of the key. A key of 8 characters or fewer shows none.
+
+    AICapabilities:
+      type: object
+      required: [tools, parallel_tools, context_window, cache]
+      properties:
+        tools:
+          type: boolean
+          description: Whether the model calls tools.
+        parallel_tools:
+          type: boolean
+          description: Whether the model calls more than one tool in one turn.
+        context_window:
+          type: integer
+          description: The tokens that a request can hold.
+        cache:
+          type: boolean
+          description: Whether the provider caches the start of a request.
+        tested_at:
+          type: string
+          format: date-time
+          description: >-
+            When a connection test measured `tools` and `parallel_tools` for this provider,
+            endpoint and model. Without it, they are the provider's defaults.
+
+    AIProviderInfo:
+      type: object
+      required: [name, base_url, needs_key]
+      properties:
+        name:
+          type: string
+        base_url:
+          type: string
+          description: The endpoint that the provider uses when none is configured.
+        needs_key:
+          type: boolean
+
+    AISettingsUpdate:
+      type: object
+      properties:
+        provider:
+          type: string
+        base_url:
+          type: string
+        model:
+          type: string
+        fast_model:
+          type: string
+        api_key:
+          type: string
+          writeOnly: true
+        redact:
+          type: boolean
+        consent_host:
+          type: string
+
     Error:
       type: object
       required: [code, message]
@@ -2196,9 +3567,27 @@ components:
             release:
               type: string
             input:
-              description: Trace input payload (any valid JSON)
+              description: Trace input payload (any valid JSON), truncated past 64 KB
+            input_truncated:
+              type: boolean
+              description: True when the stored input was truncated
+            input_original_size_bytes:
+              type: integer
+              format: int64
+              description: The size of the input as sent, when it was truncated
+            input_truncation_reason:
+              type: string
             output:
-              description: Trace output payload (any valid JSON)
+              description: Trace output payload (any valid JSON), truncated past 64 KB
+            output_truncated:
+              type: boolean
+              description: True when the stored output was truncated
+            output_original_size_bytes:
+              type: integer
+              format: int64
+              description: The size of the output as sent, when it was truncated
+            output_truncation_reason:
+              type: string
             engine:
               $ref: '#/components/schemas/EngineRunSummary'
 
@@ -2540,7 +3929,8 @@ components:
           type: string
         kind:
           type: string
-          enum: [LLM, TOOL, CHAIN, AGENT, CUSTOM]
+          enum: [LLM, TOOL, CHAIN, AGENT, RETRIEVAL, EMBEDDING, GENERATION, EVALUATOR, GUARDRAIL, CUSTOM]
+          description: The span's ingest type in upper case; the default type is CUSTOM
         status:
           type: string
           enum: [SCHEDULED, STARTED, COMPLETED, FAILED]
@@ -3037,7 +4427,8 @@ components:
           type: string
         kind:
           type: string
-          enum: [LLM, TOOL, CHAIN, AGENT, CUSTOM]
+          enum: [LLM, TOOL, CHAIN, AGENT, RETRIEVAL, EMBEDDING, GENERATION, EVALUATOR, GUARDRAIL, CUSTOM]
+          description: The span's ingest type in upper case; the default type is CUSTOM
         status:
           type: string
           enum: [SCHEDULED, STARTED, COMPLETED, FAILED]
@@ -3134,10 +4525,11 @@ components:
           type: string
         metadata:
           type: object
+          description: Truncated past 64 KB, as a span's metadata is
         input:
-          description: Trace input data (any JSON-serializable value)
+          description: Trace input data (any JSON-serializable value), truncated past 64 KB
         output:
-          description: Trace output data (any JSON-serializable value)
+          description: Trace output data (any JSON-serializable value), truncated past 64 KB
         status:
           type: string
           enum: [running, completed, failed]
@@ -3148,6 +4540,7 @@ components:
         end_time:
           type: string
           format: date-time
+          description: Must not be before start_time when the record sets both.
 
     IngestSessionContext:
       type: object
@@ -3198,6 +4591,7 @@ components:
         end_time:
           type: string
           format: date-time
+          description: Must not be before start_time.
         input:
           description: Span input data (any JSON-serializable value)
         output:
@@ -3226,6 +4620,8 @@ components:
         total_cost:
           type: number
           format: double
+          minimum: 0
+          maximum: 999999.999999
         metadata:
           type: object
         sequence:
@@ -3408,3 +4804,1050 @@ components:
           type: array
           items:
             type: string
+
+    # Engine v2 (#578): runs, the call protocol, gates, executors, policy and undo.
+
+    PayloadRef:
+      type: object
+      description: |
+        A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+        in `value`. A larger value is stored once by content hash: `sha256` names it, and
+        getPayload returns it. A span keeps only a truncated copy.
+      required: [size_bytes]
+      properties:
+        value:
+          description: The value (any valid JSON), when it is stored inline
+        sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: The SHA-256 of the value's bytes in lowercase hex, when it is stored by hash
+        size_bytes:
+          type: integer
+          format: int64
+          description: The size of the value's JSON bytes
+
+    ProcessIdentity:
+      type: object
+      description: One process. The start time tells a process apart from a later one with the same pid.
+      required: [pid, start_time]
+      properties:
+        pid:
+          type: integer
+          format: int64
+        start_time:
+          type: integer
+          format: int64
+          description: The process start time, in Unix milliseconds, as the OS reports it
+
+    TraceContext:
+      type: object
+      description: W3C trace context that the agent or SDK propagates
+      required: [traceparent]
+      properties:
+        traceparent:
+          type: string
+        tracestate:
+          type: string
+        baggage:
+          type: string
+          description: W3C baggage. The entry `continua.run=<run id>` names the run.
+
+    RunOrigin:
+      type: string
+      enum: [gateway, sdk]
+      x-enum-varnames: [RunOriginGateway, RunOriginSdk]
+      description: |
+        `gateway`: an MCP shim, the HTTP front or `continua run` created the run.
+        `sdk`: an SDK wrapper created it.
+
+    RunStatus:
+      type: string
+      enum: [armed, open, waiting_gate, completed, failed, cancelled]
+      x-enum-varnames: [RunStatusArmed, RunStatusOpen, RunStatusWaitingGate, RunStatusCompleted, RunStatusFailed, RunStatusCancelled]
+      description: |
+        `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
+        join it. `waiting_gate`: a call waits on a gate.
+
+    RunMode:
+      type: string
+      enum: [live, replay]
+      x-enum-varnames: [RunModeLive, RunModeReplay]
+
+    RunLaunch:
+      type: object
+      description: The command that started the agent. The server stores no environment value.
+      required: [argv, cwd]
+      properties:
+        argv:
+          type: array
+          items:
+            type: string
+        cwd:
+          type: string
+
+    CreateRunRequest:
+      type: object
+      required: [origin, name]
+      properties:
+        origin:
+          $ref: '#/components/schemas/RunOrigin'
+        name:
+          type: string
+          minLength: 1
+        run_key:
+          type: string
+          description: With `name`, makes the create idempotent. The same name and key return the same run.
+        capture_group:
+          type: string
+          description: Groups the runs of the shims of one agent process
+        launch:
+          $ref: '#/components/schemas/RunLaunch'
+        process:
+          $ref: '#/components/schemas/ProcessIdentity'
+          description: |
+            The `continua run` process. A shim with no run id sends its process chain,
+            and the server binds the shim to this run when the chain has this process.
+        trace_context:
+          $ref: '#/components/schemas/TraceContext'
+
+    BindRunRequest:
+      type: object
+      required: [process]
+      properties:
+        process:
+          $ref: '#/components/schemas/ProcessIdentity'
+          description: The `continua run` process
+        launch:
+          $ref: '#/components/schemas/RunLaunch'
+
+    RunOverride:
+      type: object
+      description: A result that a fork serves in place of the recorded one
+      required: [seq, output]
+      properties:
+        seq:
+          type: integer
+          format: int64
+        output:
+          $ref: '#/components/schemas/PayloadRef'
+
+    Run:
+      type: object
+      required: [id, project_id, origin, name, status, mode, replay_released, trace_id, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+        origin:
+          $ref: '#/components/schemas/RunOrigin'
+        name:
+          type: string
+        run_key:
+          type: string
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        mode:
+          $ref: '#/components/schemas/RunMode'
+        source_run_id:
+          type: string
+          format: uuid
+          description: The run that a fork or replay run replays
+        replay_through_seq:
+          type: integer
+          format: int64
+          description: The last source step in the replay set. Absent means the whole source run.
+        replay_released:
+          type: boolean
+          description: True after "go live" dropped the rest of the replay set
+        overrides:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunOverride'
+        capture_group:
+          type: string
+        launch:
+          $ref: '#/components/schemas/RunLaunch'
+        policy_version:
+          type: integer
+          format: int64
+        tool_catalog_ref:
+          $ref: '#/components/schemas/PayloadRef'
+          description: |
+            The run's tool catalog snapshot: a JSON object that maps each server name to
+            its `tools/list` result. putRunToolCatalog stores one server's entry.
+        trace_id:
+          type: string
+          format: uuid
+          description: The run's trace (`traces.id`)
+        session_id:
+          type: string
+          format: uuid
+        output:
+          $ref: '#/components/schemas/PayloadRef'
+        error:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        last_call_at:
+          type: string
+          format: date-time
+
+    RunList:
+      type: object
+      required: [runs, total]
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/Run'
+        total:
+          type: integer
+
+    RunDetail:
+      allOf:
+        - $ref: '#/components/schemas/Run'
+        - type: object
+          required: [steps, gates]
+          properties:
+            steps:
+              type: array
+              items:
+                $ref: '#/components/schemas/RunStep'
+            gates:
+              type: array
+              items:
+                $ref: '#/components/schemas/Gate'
+
+    FinishRunStatus:
+      type: string
+      enum: [completed, failed]
+      x-enum-varnames: [FinishRunStatusCompleted, FinishRunStatusFailed]
+
+    FinishRunRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          $ref: '#/components/schemas/FinishRunStatus'
+        output:
+          description: The run output (any valid JSON)
+        error:
+          type: string
+
+    ForkOverride:
+      type: object
+      required: [seq, output]
+      properties:
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The source step whose recorded result the fork replaces
+        output:
+          description: The result to serve (any valid JSON)
+
+    ForkRunRequest:
+      type: object
+      properties:
+        through_seq:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The last source step to replay. Absent means the whole run.
+        overrides:
+          type: array
+          items:
+            $ref: '#/components/schemas/ForkOverride'
+        undo_after:
+          type: boolean
+          default: false
+          description: Undo the source run's steps after `through_seq` before the fork starts
+        capture_group:
+          type: string
+          description: Arm the fork for the next run of this capture group
+        launch:
+          $ref: '#/components/schemas/RunLaunch'
+        process:
+          $ref: '#/components/schemas/ProcessIdentity'
+          description: The `continua run --fork` process that binds the fork
+
+    ForkRunResponse:
+      type: object
+      required: [run]
+      properties:
+        run:
+          $ref: '#/components/schemas/Run'
+        launch_command:
+          type: string
+          description: The shell command that starts the agent on the fork. Absent when the source run has no recorded launch.
+
+    StepRef:
+      type: object
+      required: [run_id, seq]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          format: int64
+
+    CallKind:
+      type: string
+      enum: [mcp, tool, model, step]
+      x-enum-varnames: [CallKindMcp, CallKindTool, CallKindModel, CallKindStep]
+
+    StepKind:
+      type: string
+      enum: [mcp, tool, model, step, undo]
+      x-enum-varnames: [StepKindMcp, StepKindTool, StepKindModel, StepKindStep, StepKindUndo]
+      description: The call kinds, and `undo` for a compensation
+
+    StepEffect:
+      type: string
+      enum: [read, write]
+      x-enum-varnames: [StepEffectRead, StepEffectWrite]
+
+    StepStatus:
+      type: string
+      enum: [awaiting_gate, running, completed, failed, in_doubt, replayed, pending, abandoned, superseded]
+      x-enum-varnames: [StepStatusAwaitingGate, StepStatusRunning, StepStatusCompleted, StepStatusFailed, StepStatusInDoubt, StepStatusReplayed, StepStatusPending, StepStatusAbandoned, StepStatusSuperseded]
+      description: |
+        `in_doubt`: the call may have run, and no result arrived. `replayed`: the step
+        served a recorded result. `pending`: a compensation waits for an executor.
+        `abandoned`: the caller gave the call up before it went upstream. `superseded`:
+        a retried call took over the step's gate.
+
+    UndoState:
+      type: string
+      enum: [none, available, manual, irreversible, queued, done, failed]
+      x-enum-varnames: [UndoStateNone, UndoStateAvailable, UndoStateManual, UndoStateIrreversible, UndoStateQueued, UndoStateDone, UndoStateFailed]
+
+    RunStep:
+      type: object
+      required: [run_id, seq, step_key, kind, effect, status, is_error, attempt, diverged, undo_state, span_id]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          format: int64
+          description: The order of begin in the run, for display and for "fork through step N"
+        step_key:
+          type: string
+          description: '`{server}/{tool}:{args_hash[0:16]}#{occurrence}`, or `{step_name}#{occurrence}`'
+        kind:
+          $ref: '#/components/schemas/StepKind'
+        server:
+          type: string
+        tool:
+          type: string
+        step_name:
+          type: string
+        args_hash:
+          type: string
+          description: SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores
+        effect:
+          $ref: '#/components/schemas/StepEffect'
+        status:
+          $ref: '#/components/schemas/StepStatus'
+        pass_id:
+          type: string
+        occurrence:
+          type: integer
+          format: int32
+        input:
+          $ref: '#/components/schemas/PayloadRef'
+        effective_input:
+          $ref: '#/components/schemas/PayloadRef'
+          description: The arguments that went upstream, when a human edited them at a gate
+        output:
+          $ref: '#/components/schemas/PayloadRef'
+        is_error:
+          type: boolean
+        error:
+          type: string
+        attempt:
+          type: integer
+          format: int32
+        client_call_id:
+          type: string
+        executor_id:
+          type: string
+        source:
+          $ref: '#/components/schemas/StepRef'
+          description: The recorded step whose result a `replayed` step served
+        resumed:
+          type: boolean
+          description: True when a new pass of the run got this step's recorded result
+        diverged:
+          type: boolean
+          description: True for a model step whose call differed from the recorded one
+        gate_id:
+          type: string
+        compensates_seq:
+          type: integer
+          format: int64
+          description: For an `undo` step, the step it compensates
+        completion_order:
+          type: integer
+          format: int64
+          description: The order in which the run's steps completed. Undo runs in reverse of it.
+        undo_state:
+          $ref: '#/components/schemas/UndoState'
+        policy_version:
+          type: integer
+          format: int64
+        policy_rule:
+          type: string
+        span_id:
+          type: string
+          description: The external id of the step's span
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+
+    CallBeginRequest:
+      type: object
+      required: [client_call_id, executor_id, pass_id, occurrence, kind, args]
+      properties:
+        client_call_id:
+          type: string
+          minLength: 1
+          description: The caller's id for this call. A repeated begin with the same id returns the first answer.
+        executor_id:
+          type: string
+          minLength: 1
+          description: The registered executor that runs the call
+        pass_id:
+          type: string
+          minLength: 1
+          description: One pass of a caller over the run, such as one shim process or one SDK attempt
+        occurrence:
+          type: integer
+          format: int32
+          minimum: 1
+          description: |
+            The caller counts it: the number of earlier calls in this pass with the same
+            call key, plus one. It starts again at 1 in a new run. The server does not
+            count it.
+        jsonrpc_id:
+          type: string
+          description: The JSON-RPC id of the agent's request, as text
+        kind:
+          $ref: '#/components/schemas/CallKind'
+        server:
+          type: string
+          description: The MCP server name. Required for kind `mcp`.
+        tool:
+          type: string
+          description: The tool name. Required for kinds `mcp` and `tool`.
+        step_name:
+          type: string
+          description: An SDK step name. The step key is then `{step_name}#{occurrence}`.
+        args:
+          description: The call's arguments (any valid JSON)
+        effect_hint:
+          $ref: '#/components/schemas/StepEffect'
+          description: |
+            The effect that the caller knows, from the tool's `readOnlyHint` or the SDK
+            decorator. A policy rule wins over it.
+        trace_context:
+          $ref: '#/components/schemas/TraceContext'
+
+    CallAction:
+      type: string
+      enum: [execute, replay, wait, deny]
+      x-enum-varnames: [CallActionExecute, CallActionReplay, CallActionWait, CallActionDeny]
+
+    CallBeginResponse:
+      type: object
+      required: [run_id, seq, step_key, action, span_id]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          format: int64
+        step_key:
+          type: string
+        action:
+          $ref: '#/components/schemas/CallAction'
+        span_id:
+          type: string
+          description: The external id of the step's span
+        idempotency_key:
+          type: string
+          description: For `execute`. The caller sends it upstream in `_meta`.
+        effective_args:
+          description: For `execute`. The arguments to send upstream; a human may have edited them at a gate.
+        result:
+          description: For `replay`. The recorded result (any valid JSON).
+        is_error:
+          type: boolean
+          description: For `replay`. The recorded error flag.
+        resumed:
+          type: boolean
+          description: For `replay`. True when the result comes from an earlier pass of this run, not from a source run.
+        source:
+          $ref: '#/components/schemas/StepRef'
+          description: For `replay`. The recorded step.
+        gate:
+          $ref: '#/components/schemas/Gate'
+          description: For `wait`. The gate the call waits on. The caller polls claimCall for the decision.
+        hold_for_ms:
+          type: integer
+          format: int64
+          description: |
+            For `wait`. How long to hold the agent's call before it returns the error
+            that tells the agent to retry.
+        reason:
+          type: string
+          description: For `deny`. Why the call does not run.
+
+    CallClaimRequest:
+      type: object
+      required: [client_call_id]
+      properties:
+        client_call_id:
+          type: string
+          minLength: 1
+          description: The caller that began the step, or that adopted its gate
+        wait_ms:
+          type: integer
+          minimum: 0
+          maximum: 55000
+          default: 25000
+          description: How long to wait for a decision, in milliseconds
+
+    CallCompleteRequest:
+      type: object
+      required: [client_call_id]
+      properties:
+        client_call_id:
+          type: string
+          minLength: 1
+        result:
+          description: The full upstream result (any valid JSON)
+        is_error:
+          type: boolean
+          default: false
+          description: The result's error flag (MCP `isError`)
+        error:
+          type: string
+          description: A transport or protocol error, when there is no result
+
+    CallAbandonRequest:
+      type: object
+      required: [client_call_id]
+      properties:
+        client_call_id:
+          type: string
+          minLength: 1
+
+    GateKind:
+      type: string
+      enum: [approval, divergence, in_doubt]
+      x-enum-varnames: [GateKindApproval, GateKindDivergence, GateKindInDoubt]
+
+    GateStatus:
+      type: string
+      enum: [pending, approved, rejected, expired, cancelled, consumed]
+      x-enum-varnames: [GateStatusPending, GateStatusApproved, GateStatusRejected, GateStatusExpired, GateStatusCancelled, GateStatusConsumed]
+      description: An `approved` gate becomes `consumed` when a call claims it, and `approved` again when that call is abandoned.
+
+    GateVerdict:
+      type: string
+      enum: [approve, reject, use_recorded, supply_result, go_live]
+      x-enum-varnames: [GateVerdictApprove, GateVerdictReject, GateVerdictUseRecorded, GateVerdictSupplyResult, GateVerdictGoLive]
+      description: '`use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.'
+
+    GateScope:
+      type: string
+      enum: [once, run_tool_args, run_tool]
+      x-enum-varnames: [GateScopeOnce, GateScopeRunToolArgs, GateScopeRunTool]
+      description: |
+        `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
+        the run. `run_tool`: this tool for the rest of the run.
+
+    GateTimeoutAction:
+      type: string
+      enum: [deny, allow]
+      x-enum-varnames: [GateTimeoutActionDeny, GateTimeoutActionAllow]
+      description: What an expired gate does with its call
+
+    GateDecision:
+      type: object
+      required: [decision_id, verdict, scope, decided_by, decided_at]
+      properties:
+        decision_id:
+          type: string
+        verdict:
+          $ref: '#/components/schemas/GateVerdict'
+        scope:
+          $ref: '#/components/schemas/GateScope'
+        edited_args:
+          $ref: '#/components/schemas/PayloadRef'
+        result:
+          $ref: '#/components/schemas/PayloadRef'
+          description: The result that a human supplied
+        candidate_seq:
+          type: integer
+          format: int64
+        comment:
+          type: string
+        decided_by:
+          type: string
+          description: '`local` on a loopback bind, else the name of the token'
+        decided_at:
+          type: string
+          format: date-time
+
+    Gate:
+      type: object
+      required: [id, kind, status, run_id, seq, origin_run_id, on_timeout, requested_at, expires_at]
+      properties:
+        id:
+          type: string
+        kind:
+          $ref: '#/components/schemas/GateKind'
+        status:
+          $ref: '#/components/schemas/GateStatus'
+        run_id:
+          type: string
+          format: uuid
+          description: The run of the step that holds the gate. A retried call that adopts the gate becomes its holder.
+        seq:
+          type: integer
+          format: int64
+        origin_run_id:
+          type: string
+          format: uuid
+          description: The run that opened the gate. Adoption does not change it.
+        server:
+          type: string
+        tool:
+          type: string
+        args_hash:
+          type: string
+        input:
+          $ref: '#/components/schemas/PayloadRef'
+        candidates:
+          type: array
+          description: For a divergence gate, the unconsumed recorded steps of the source run that the call can use
+          items:
+            type: integer
+            format: int64
+        policy_version:
+          type: integer
+          format: int64
+        policy_rule:
+          type: string
+        on_timeout:
+          $ref: '#/components/schemas/GateTimeoutAction'
+        requested_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        decision:
+          $ref: '#/components/schemas/GateDecision'
+
+    GateList:
+      type: object
+      required: [gates, total]
+      properties:
+        gates:
+          type: array
+          items:
+            $ref: '#/components/schemas/Gate'
+        total:
+          type: integer
+
+    GateCount:
+      type: object
+      required: [count]
+      properties:
+        count:
+          type: integer
+
+    GateDecisionRequest:
+      type: object
+      required: [decision_id, verdict]
+      properties:
+        decision_id:
+          type: string
+          minLength: 1
+          description: The decider's id for this decision. The same id again is a no-op.
+        verdict:
+          $ref: '#/components/schemas/GateVerdict'
+        edited_args:
+          description: With `approve`, the arguments to send upstream in place of the agent's (any valid JSON)
+        result:
+          description: With `supply_result`, the result to give the agent (any valid JSON)
+        candidate_seq:
+          type: integer
+          format: int64
+          description: With `use_recorded`, the recorded step to use
+        scope:
+          $ref: '#/components/schemas/GateScope'
+        comment:
+          type: string
+
+    GateConflictError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        gate:
+          $ref: '#/components/schemas/Gate'
+
+    ExecutorKind:
+      type: string
+      enum: [shim, cli, sdk]
+      x-enum-varnames: [ExecutorKindShim, ExecutorKindCli, ExecutorKindSdk]
+
+    ClientInfo:
+      type: object
+      description: The MCP `clientInfo` that the agent sent in `initialize`
+      required: [name]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+
+    ExecutorRegisterRequest:
+      type: object
+      required: [executor_id, kind, cwd, pid_chain]
+      properties:
+        executor_id:
+          type: string
+          minLength: 1
+          description: An id that the process makes for itself, such as a UUID. No other process uses it
+        kind:
+          $ref: '#/components/schemas/ExecutorKind'
+        server:
+          type: string
+          description: The MCP server name. A shim sends it.
+        upstream_argv:
+          type: array
+          description: The command of a stdio upstream
+          items:
+            type: string
+        upstream_url:
+          type: string
+          description: The URL of an HTTP upstream (`continua mcp wrap --url`)
+        cwd:
+          type: string
+        pid_chain:
+          type: array
+          description: The executor's ancestor processes, parent first
+          items:
+            $ref: '#/components/schemas/ProcessIdentity'
+        client_info:
+          $ref: '#/components/schemas/ClientInfo'
+        capture_group:
+          type: string
+        run_id:
+          type: string
+          format: uuid
+          description: The run from `CONTINUA_RUN_ID`, when the executor has it
+
+    Executor:
+      type: object
+      required: [executor_id, kind, cwd, pid_chain, attached, registered_at]
+      properties:
+        executor_id:
+          type: string
+        kind:
+          $ref: '#/components/schemas/ExecutorKind'
+        server:
+          type: string
+        upstream_argv:
+          type: array
+          items:
+            type: string
+        upstream_url:
+          type: string
+        cwd:
+          type: string
+        pid_chain:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProcessIdentity'
+        client_info:
+          $ref: '#/components/schemas/ClientInfo'
+        capture_group:
+          type: string
+        run_id:
+          type: string
+          format: uuid
+          description: The run the executor is bound to, from `CONTINUA_RUN_ID` or a process chain match
+        attached:
+          type: boolean
+          description: >-
+            True while the executor holds attachExecutor open. Only the server that owns
+            the engine knows it; another server on the same home answers false.
+        registered_at:
+          type: string
+          format: date-time
+
+    ExecutorPollRequest:
+      type: object
+      required: [executor_id, servers]
+      properties:
+        executor_id:
+          type: string
+          minLength: 1
+        servers:
+          type: array
+          minItems: 1
+          items:
+            type: string
+        wait_ms:
+          type: integer
+          minimum: 0
+          maximum: 55000
+          default: 25000
+
+    ExecutorWork:
+      type: object
+      description: |
+        One compensation to run upstream. The executor reports its result with
+        completeCall on `run_id` and `seq`, with this `client_call_id`.
+      required: [run_id, seq, client_call_id, server, tool, args, idempotency_key, attempt]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          format: int64
+          description: The compensation step
+        client_call_id:
+          type: string
+        server:
+          type: string
+        tool:
+          type: string
+        args:
+          description: The compensator's arguments (any valid JSON)
+        idempotency_key:
+          type: string
+          description: '`undo:{run_id}:{seq}`. The executor sends it upstream in `_meta`.'
+        attempt:
+          type: integer
+          format: int32
+
+    PolicyDocument:
+      type: object
+      description: |
+        The policy document: `version`, `defaults`, and rules per server under
+        `servers`. The first matching rule of a server wins. Verdicts are `allow`,
+        `deny` and `require_approval`; the default is `allow`, and a server can set
+        `default: {verdict: require_approval}`.
+
+    Policy:
+      type: object
+      required: [version, doc]
+      properties:
+        version:
+          type: integer
+          format: int64
+          description: The stored version. 0 means no policy is stored, and `doc` is the built-in default.
+        doc:
+          $ref: '#/components/schemas/PolicyDocument'
+        created_at:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          description: |
+            The linter's warnings on the document, such as a write tool with no undo and
+            no approval, or an irreversible tool that the policy allows
+          items:
+            $ref: '#/components/schemas/PolicyWarning'
+
+    PolicyWarning:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Such as `write_without_undo` or `irreversible_allowed`
+        message:
+          type: string
+        rule:
+          type: string
+          description: Where the rule is in the document
+
+    PutPolicyRequest:
+      type: object
+      required: [doc]
+      properties:
+        doc:
+          $ref: '#/components/schemas/PolicyDocument'
+
+    PolicyVerdict:
+      type: string
+      enum: [allow, deny, require_approval]
+      x-enum-varnames: [PolicyVerdictAllow, PolicyVerdictDeny, PolicyVerdictRequireApproval]
+
+    PolicyTestRequest:
+      type: object
+      required: [server, tool, args]
+      properties:
+        server:
+          type: string
+          minLength: 1
+        tool:
+          type: string
+          minLength: 1
+        args:
+          description: The call's arguments (any valid JSON)
+        read_only_hint:
+          type: boolean
+          description: The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it.
+
+    PolicyTestResponse:
+      type: object
+      required: [verdict, effect, policy_version]
+      properties:
+        verdict:
+          $ref: '#/components/schemas/PolicyVerdict'
+        effect:
+          $ref: '#/components/schemas/StepEffect'
+        policy_version:
+          type: integer
+          format: int64
+        rule:
+          type: string
+          description: Where the matching rule is in the document. Absent when a default decided.
+        undo:
+          description: The matching rule's `undo` declaration (any valid JSON)
+
+    UndoRequest:
+      type: object
+      description: Give `from_seq` or `seqs`, not both.
+      properties:
+        from_seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Undo the completed write steps with this `seq` or a later one
+        seqs:
+          type: array
+          description: Undo these steps
+          items:
+            type: integer
+            format: int64
+        dry_run:
+          type: boolean
+          default: false
+          description: Return the plan and queue nothing
+        acknowledge_cannot_undo:
+          type: boolean
+          default: false
+          description: |
+            The user saw the items that Continua cannot undo. Without it, a plan with
+            `cannot_undo` items queues nothing.
+
+    UndoItemState:
+      type: string
+      enum: [planned, queued, running, done, failed, manual, cannot_undo, in_doubt, skipped]
+      x-enum-varnames: [UndoItemStatePlanned, UndoItemStateQueued, UndoItemStateRunning, UndoItemStateDone, UndoItemStateFailed, UndoItemStateManual, UndoItemStateCannotUndo, UndoItemStateInDoubt, UndoItemStateSkipped]
+      description: |
+        `manual`: the user must do it by hand and tick it. `cannot_undo`: no
+        compensator, or the tool is irreversible. `in_doubt`: decide the step's gate
+        first; the plan waits.
+
+    UndoPlanItem:
+      type: object
+      required: [seq, state]
+      properties:
+        seq:
+          type: integer
+          format: int64
+          description: The original step
+        server:
+          type: string
+        tool:
+          type: string
+        completion_order:
+          type: integer
+          format: int64
+        state:
+          $ref: '#/components/schemas/UndoItemState'
+        compensation_seq:
+          type: integer
+          format: int64
+          description: The `undo` step, once it is queued
+        executor_id:
+          type: string
+          description: The executor of the original step
+        executor_live:
+          type: boolean
+          description: |
+            True when a live executor has the same `upstream_argv` (or `upstream_url`)
+            and `cwd` as the original step's executor. When false, `cli_command` runs
+            the compensation.
+        instruction:
+          type: string
+          description: For a `manual` item, what the user must do
+        reason:
+          type: string
+
+    UndoPlan:
+      type: object
+      required: [run_id, dry_run, items]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        dry_run:
+          type: boolean
+        cli_command:
+          type: string
+          description: '`continua engine undo --run <id>`. Present when an item has no live executor.'
+        items:
+          type: array
+          description: In the order the compensations run, reverse completion order
+          items:
+            $ref: '#/components/schemas/UndoPlanItem'
+
+    UndoDoneOutcome:
+      type: string
+      enum: [done, skipped, retry]
+      x-enum-varnames: [UndoDoneOutcomeDone, UndoDoneOutcomeSkipped, UndoDoneOutcomeRetry]
+      description: |
+        `done`: the user did the compensation by hand. `skipped`: leave the step as it
+        is and go on. `retry`: run a failed compensation again.
+
+    UndoDoneRequest:
+      type: object
+      required: [outcome]
+      properties:
+        outcome:
+          $ref: '#/components/schemas/UndoDoneOutcome'
+        note:
+          type: string

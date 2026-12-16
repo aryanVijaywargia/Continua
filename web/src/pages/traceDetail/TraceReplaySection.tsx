@@ -76,7 +76,7 @@ export function TraceReplaySection() {
     <div className="flex min-h-0 flex-1 flex-col">
       <ReplayComingSoonBanner />
       <div className="flex min-h-0 flex-1">
-      <aside className="hidden w-[320px] shrink-0 flex-col border-r border-[var(--c-border)] overflow-y-auto px-4 py-4 lg:flex">
+      <aside className="relative hidden w-[320px] shrink-0 flex-col border-r border-[var(--c-border)] overflow-y-auto px-4 py-4 lg:flex">
         <ReplayGroup title="Replay source">
           <ReplayRadioRow
             checked={mode === 'from-start'}

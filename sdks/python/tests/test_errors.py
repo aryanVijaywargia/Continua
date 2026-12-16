@@ -43,7 +43,7 @@ class TestCustomExceptions:
             with pytest.raises(AuthenticationError) as exc_info:
                 client._send_with_retry(
                     "/v1/ingest",
-                    {"batch_key": "test", "traces": [{"trace_id": "t1", "name": "test"}]},
+                    b'{"batch_key":"test","traces":[{"trace_id":"t1","name":"test"}]}',
                 )
 
             assert "bearer token" in str(exc_info.value)
@@ -77,7 +77,7 @@ class TestCustomExceptions:
             with pytest.raises(RateLimitError) as exc_info:
                 client._send_with_retry(
                     "/v1/ingest",
-                    {"batch_key": "test", "traces": [{"trace_id": "t1", "name": "test"}]},
+                    b'{"batch_key":"test","traces":[{"trace_id":"t1","name":"test"}]}',
                 )
 
             # Error should include retry-after info
@@ -116,7 +116,7 @@ class TestCustomExceptions:
             with pytest.raises(ValidationError) as exc_info:
                 client._send_with_retry(
                     "/v1/ingest",
-                    {"batch_key": "test", "traces": [{"name": "test"}]},
+                    b'{"batch_key":"test","traces":[{"name":"test"}]}',
                 )
 
             assert "trace_id" in str(exc_info.value).lower() or "validation" in str(exc_info.value).lower()
@@ -143,7 +143,7 @@ class TestCustomExceptions:
                 with pytest.raises(NetworkError) as exc_info:
                     client._send_with_retry(
                         "/v1/ingest",
-                        {"batch_key": "test", "traces": [{"trace_id": "t1", "name": "test"}]},
+                        b'{"batch_key":"test","traces":[{"trace_id":"t1","name":"test"}]}',
                     )
 
                 # Error should mention retry attempts
@@ -257,7 +257,7 @@ class TestRetryWithBackoff:
                 with pytest.raises(AuthenticationError):
                     client._send_with_retry(
                         "/v1/ingest",
-                        {"batch_key": "test", "traces": [{"trace_id": "t1", "name": "test"}]},
+                        b'{"batch_key":"test","traces":[{"trace_id":"t1","name":"test"}]}',
                     )
 
                 # Should only be called once (no retries for auth errors)
@@ -287,7 +287,7 @@ class TestRetryWithBackoff:
                 with pytest.raises(NetworkError) as exc_info:
                     client._send_with_retry(
                         "/v1/ingest",
-                        {"batch_key": "test", "traces": [{"trace_id": "t1", "name": "test"}]},
+                        b'{"batch_key":"test","traces":[{"trace_id":"t1","name":"test"}]}',
                     )
 
                 # Should have tried 4 times (initial + 3 retries)

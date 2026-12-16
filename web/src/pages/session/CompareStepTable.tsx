@@ -12,10 +12,12 @@ import { Chip } from '../../components/DebuggerKit';
 import { SegmentedToggle } from '../../components/trace/SegmentedToggle';
 import { DateTime } from '../../components/ui/DateTime';
 import { StatusPill } from '../../components/ui/StatusPill';
+import { StepName } from '../../components/ui/TraceName';
 import {
   formatCost,
   formatDerivedDuration,
   formatTokens,
+  stepLabel,
 } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import {
@@ -47,8 +49,9 @@ function spanDurationMs(span: CompareSpanSummary | null): number | undefined {
   return Number.isFinite(duration) && duration >= 0 ? duration : undefined;
 }
 
-function stepName(row: SpanDiffRow): string {
-  return row.candidate_span?.name ?? row.baseline_span?.name ?? 'Unnamed step';
+/** The step's recorded name: the candidate's, else the baseline's. */
+function stepName(row: SpanDiffRow): string | undefined {
+  return row.candidate_span?.name ?? row.baseline_span?.name;
 }
 
 /**
@@ -190,7 +193,7 @@ export function CompareStepTable({
           <span className="font-mono text-fg">
             {unchangedRows
               .slice(0, 5)
-              .map(({ row }) => stepName(row))
+              .map(({ row }) => stepLabel(stepName(row)))
               .join(', ')}
           </span>
           {unchangedRows.length > 5 ? ` and ${unchangedRows.length - 5} more` : ''}.{' '}
@@ -267,14 +270,14 @@ function StepRow({
           <button
             type="button"
             aria-expanded={expanded}
-            aria-label={`${expanded ? 'Hide' : 'Show'} details for ${name}`}
+            aria-label={`${expanded ? 'Hide' : 'Show'} details for ${stepLabel(name)}`}
             onClick={onToggle}
             className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-3 hover:bg-code hover:text-fg"
           >
             <Chevron className="h-3.5 w-3.5" />
           </button>
           <span className="min-w-0 truncate font-mono text-[12.5px] font-medium text-fg">
-            {name}
+            <StepName name={name} />
           </span>
           {isFirstChange ? (
             <span className="rounded border border-fg px-1 text-[10px] font-semibold uppercase tracking-[0.05em] text-fg">

@@ -9,16 +9,19 @@ from typing import Callable, Iterator
 
 import pytest
 
-from tests.support import assert_event_metadata
-
 from continua.client import Continua
 from continua.span import (
-    SpanContext,
     _MAX_EVENT_SEQUENCE,
+    SpanContext,
     get_current_span,
     span,
 )
 from continua.trace import TraceContext
+from tests.support import (
+    assert_event_metadata,
+    install_stepping_back_clock,
+    parse_rfc3339_timestamp,
+)
 
 
 class StubClient:
@@ -207,6 +210,30 @@ def test_set_llm_response_out_of_range_tokens_raises(tokens_in, tokens_out):
             assert "model" not in s._build_span_data()
 
 
+@pytest.mark.parametrize("cost", [-0.01, 1_000_000])
+def test_set_cost_out_of_range_raises(cost):
+    """The server rejects a whole batch with a cost outside 0..999999.999999, so reject it here."""
+    with TraceContext(name="test_trace"):
+        with span("llm_call", kind="llm") as s:
+            with pytest.raises(ValueError, match="cost must be between 0 and 999999.999999"):
+                s.set_cost(cost)
+            with pytest.raises(ValueError, match="cost must be between 0 and 999999.999999"):
+                s.set_llm_response("gpt-4", [], "ok", cost=cost, emit_effect=False)
+            data = s._build_span_data()
+    assert "total_cost" not in data
+    assert "model" not in data
+
+
+def test_set_cost_accepts_the_bounds():
+    """Zero and 999999.999999 are valid costs."""
+    with TraceContext(name="test_trace"):
+        with span("llm_call", kind="llm") as s:
+            s.set_cost(0)
+            assert s._build_span_data()["total_cost"] == 0
+            s.set_cost(999_999.999999)
+            assert s._build_span_data()["total_cost"] == 999_999.999999
+
+
 def test_set_tokens_accepts_the_bounds():
     """Zero and 1e12 are valid token counts."""
     with TraceContext(name="test_trace"):
@@ -230,6 +257,22 @@ def test_span_helper_function():
             assert s.name == "test_span"
             assert s.kind == "tool"
             assert s.metadata == {"key": "value"}
+
+
+def test_span_and_trace_end_times_survive_wall_clock_step_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wall clock that steps back mid-span still yields end_time >= start_time."""
+    install_stepping_back_clock(monkeypatch, "continua.trace", "continua.span")
+    stub_client = StubClient()
+
+    with traced_span(stub_client) as s:
+        s.log("work")
+
+    for record in (stub_client.spans[-1], stub_client.traces[-1]):
+        start_time = parse_rfc3339_timestamp(record["start_time"])
+        end_time = parse_rfc3339_timestamp(record["end_time"])
+        assert end_time > start_time
 
 
 def test_explicit_events_receive_monotonic_sequence_and_timestamps():

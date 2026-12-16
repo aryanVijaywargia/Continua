@@ -158,8 +158,9 @@ export function TraceEngineSection() {
           <EngineProjectionBanner projectionState={engine.projection_state} />
         </div>
 
+        {/* The tab strip scrolls sideways, so without shrink-0 this column would squash it. */}
         <Tabs
-          className="mt-4 border-b border-line"
+          className="mt-4 shrink-0 border-b border-line"
           idPrefix={ENGINE_PANES_ID}
           label="Engine run views"
           size="sm"

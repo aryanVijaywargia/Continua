@@ -314,6 +314,14 @@ func TestTraceDetailToAPI_PreservesArbitraryJSON(t *testing.T) {
 	}
 }
 
+// The span read returns the kind of each ingest span type, not CUSTOM for five of
+// them (#382).
+func TestSpanToAPI_ReturnsTheSpanKind(t *testing.T) {
+	for spanType, want := range map[string]SpanKind{"embedding": SpanKindEMBEDDING, "default": SpanKindCUSTOM} {
+		assert.Equal(t, want, spanToAPI(&store.SpanSummary{Type: spanType}).Kind, spanType)
+	}
+}
+
 func TestSpanToAPI_MapsLLMContextAndTruncationFields(t *testing.T) {
 	t.Run("maps truncated payload metadata", func(t *testing.T) {
 		inputReason := "size_limit"

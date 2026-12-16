@@ -27,7 +27,8 @@
 // (#569). checkpoint_fullfsync makes each checkpoint use F_FULLFSYNC instead: one full
 // flush per checkpoint, not per commit (#447).
 //
-// Write gate. Before BEGIN IMMEDIATE, a writer takes a flock on <file>.write.lock.
+// Write gate. Before BEGIN IMMEDIATE, a writer takes a flock on <file>.write.lock, next
+// to the real file when the path is a symbolic link.
 // SQLite's busy handler polls with sleeps and keeps no queue, so a writer in one
 // process could wait seconds while writers in another process took the lock in turn;
 // the kernel hands the flock to the next waiter when it is released (#447). Every
@@ -123,9 +124,6 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create the directory of %s: %w", path, err)
 	}
-	if err := createOwnerOnly(path); err != nil {
-		return nil, err
-	}
 	s := &Store{path: path, stopOptimize: make(chan struct{}), optimizeDone: make(chan struct{})}
 	if err := s.open(ctx); err != nil {
 		return nil, errors.Join(err, s.closeDBs())
@@ -135,14 +133,19 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return s, nil
 }
 
-// open opens both connection pools. It holds the write gate while it opens the first
-// connection, migrates and gathers statistics, as a write transaction would.
+// open opens both connection pools. It holds the write gate while it creates the file,
+// opens the first connection, migrates and gathers statistics, as a write transaction
+// would. A reset that deletes the file holds the gate too, so the file that the store
+// opens is the one that it created with mode 0600, or one that was there before.
 func (s *Store) open(ctx context.Context) error {
 	gate, err := s.lockGate(ctx)
 	if err != nil {
 		return err
 	}
 	defer releaseLock(gate)
+	if err := createOwnerOnly(s.path); err != nil {
+		return err
+	}
 
 	file := fileURI(s.path) + "?"
 	if s.write, err = sql.Open("sqlite", file+writePragmas); err != nil {
@@ -175,10 +178,16 @@ func (s *Store) open(ctx context.Context) error {
 // of the database file, so they are the owner's only too. A file that exists keeps its
 // mode.
 func createOwnerOnly(path string) error {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		return nil
+	if err := createExclusive(path); !errors.Is(err, fs.ErrExist) {
+		return err
 	}
+	return nil
+}
+
+// createExclusive creates an empty file at path, with mode 0600, and fails with
+// fs.ErrExist when path exists.
+func createExclusive(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", path, err)
 	}
@@ -254,6 +263,20 @@ func (s *Store) WithTx(ctx context.Context, fn func(store.Tx) error) error {
 	return s.writeTx(ctx, func(tx *Tx) error { return fn(tx) })
 }
 
+// WithEngineTx runs fn in one write transaction, as WithTx does, and also hands fn the
+// transaction itself: the engine journal (internal/engine/journal, #457) writes its own
+// tables there, and the platform's rows through store.Tx, so a step and its span commit
+// together, and the engine adds no second writer to the file.
+func (s *Store) WithEngineTx(ctx context.Context, fn func(*sql.Tx, store.Tx) error) error {
+	return s.writeTx(ctx, func(tx *Tx) error { return fn(tx.sql, tx) })
+}
+
+// ReadDB lets the engine journal run its own queries without the write connection. Its
+// connections are query_only: a write on them fails.
+func (s *Store) ReadDB() *sql.DB {
+	return s.read
+}
+
 // writeTx runs fn in one write transaction and commits when fn returns nil.
 func (s *Store) writeTx(ctx context.Context, fn func(*Tx) error) error {
 	return s.withWriteConn(ctx, func(conn *sql.Conn) error {
@@ -265,7 +288,7 @@ func (s *Store) writeTx(ctx context.Context, fn func(*Tx) error) error {
 
 		// The write lock is held from here to the commit, so a transaction that commits
 		// later reads a later clock, as Postgres's NOW() does for a later transaction.
-		tx := &Tx{q: s.writeQ.WithTx(sqlTx), now: time.Now().UnixMicro()}
+		tx := &Tx{q: s.writeQ.WithTx(sqlTx), sql: sqlTx, now: time.Now().UnixMicro()}
 		if err := fn(tx); err != nil {
 			return conflictOrErr(err)
 		}
@@ -292,57 +315,92 @@ func (s *Store) withWriteConn(ctx context.Context, fn func(*sql.Conn) error) err
 	return fn(conn)
 }
 
-// lockGate takes the write gate. It returns at once when no other process holds it;
-// otherwise it waits until the kernel hands the gate over, or until ctx ends. Each call
-// opens the lock file anew, so a wait that ctx abandoned holds its own open file and
-// releases only its own lock.
+// lockGate takes the write gate.
 func (s *Store) lockGate(ctx context.Context) (*os.File, error) {
-	path := s.path + ".write.lock"
-	gate, err := tryLockPath(path)
-	if !errors.Is(err, errLocked) {
-		return gate, err
-	}
-
-	gate, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	gate, err := lockPath(ctx, gatePath(s.path))
 	if err != nil {
-		return nil, fmt.Errorf("open the write gate: %w", err)
+		return nil, fmt.Errorf("take the write gate: %w", err)
 	}
-	locked := make(chan error, 1)
-	// Ends when the gate is free; nothing else touches gate until it has.
-	go func() { locked <- lockFile(gate, true) }()
-	select {
-	case err := <-locked:
-		if err != nil {
-			_ = gate.Close()
-			return nil, fmt.Errorf("take the write gate: %w", err)
-		}
-		return gate, nil
-	case <-ctx.Done():
-		// Releases the gate if the abandoned wait takes it.
-		go func() {
-			if <-locked == nil {
-				releaseLock(gate)
-				return
-			}
-			_ = gate.Close()
-		}()
-		return nil, fmt.Errorf("wait for the write gate: %w", ctx.Err())
-	}
+	return gate, nil
 }
 
 // TryLock implements store.Store with an OS file lock on <file>.lock-<key>: one holder
 // in every process that opens the file, this one included. The OS drops the lock when
-// the holder's process exits, so a crashed holder leaves nothing to expire.
+// the holder's process exits, so a crashed holder leaves nothing to expire. Stores that
+// open one file through different symbolic links share its locks.
 func (s *Store) TryLock(_ context.Context, key int64) (unlock func(), ok bool, err error) {
-	f, err := tryLockPath(s.path + ".lock-" + strconv.FormatInt(key, 10))
+	path, err := s.keyPath(key)
+	if err != nil {
+		return nil, false, err
+	}
+	f, err := tryLockPath(path)
 	if errors.Is(err, errLocked) {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("take lock %d: %w", key, err)
 	}
-	var once sync.Once
-	return func() { once.Do(func() { releaseLock(f) }) }, true, nil
+	return sync.OnceFunc(func() { releaseLock(f) }), true, nil
+}
+
+// Lock takes the lock that TryLock takes, and waits for its holder until ctx ends.
+func (s *Store) Lock(ctx context.Context, key int64) (unlock func(), err error) {
+	path, err := s.keyPath(key)
+	if err != nil {
+		return nil, err
+	}
+	f, err := lockPath(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("take lock %d: %w", key, err)
+	}
+	return sync.OnceFunc(func() { releaseLock(f) }), nil
+}
+
+// keyPath returns the path of the lock file of key. It fails when it cannot resolve the
+// links to the SQLite file, which exists since Open: two holders could result otherwise.
+func (s *Store) keyPath(key int64) (string, error) {
+	path, err := filepath.EvalSymlinks(s.path)
+	if err != nil {
+		return "", fmt.Errorf("resolve the path of lock %d: %w", key, err)
+	}
+	return path + ".lock-" + strconv.FormatInt(key, 10), nil
+}
+
+// lockPath opens path, and creates it, and takes its lock. It returns at once when no
+// other open file holds the lock; otherwise it waits until the kernel hands the lock
+// over, or until ctx ends. Each call opens the file anew, so a wait that ctx abandoned
+// holds its own open file and releases only its own lock.
+func lockPath(ctx context.Context, path string) (*os.File, error) {
+	f, err := tryLockPath(path)
+	if !errors.Is(err, errLocked) {
+		return f, err
+	}
+
+	f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open lock file: %w", err)
+	}
+	locked := make(chan error, 1)
+	// Ends when the lock is free; nothing else touches f until it has.
+	go func() { locked <- lockFile(f, true) }()
+	select {
+	case err := <-locked:
+		if err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+		return f, nil
+	case <-ctx.Done():
+		// Releases the lock if the abandoned wait takes it.
+		go func() {
+			if <-locked == nil {
+				releaseLock(f)
+				return
+			}
+			_ = f.Close()
+		}()
+		return nil, fmt.Errorf("wait for the lock: %w", ctx.Err())
+	}
 }
 
 // tryLockPath opens path, and creates it, and takes its lock without waiting. It fails
@@ -370,15 +428,32 @@ func releaseLock(f *os.File) {
 // conflictOrErr returns err as a *store.ConflictError when SQLite gave up waiting for
 // the write lock (SQLITE_BUSY), and unchanged otherwise. The transaction wrote nothing.
 func conflictOrErr(err error) error {
-	var sqliteErr *moderncsqlite.Error
-	if errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_BUSY {
+	if isBusy(err) {
 		return &store.ConflictError{Code: "SQLITE_BUSY", Err: err}
 	}
 	return err
 }
 
-// isUniqueViolation reports whether err is a write that a unique index refused.
-func isUniqueViolation(err error) bool {
+// IsNotADatabase reports whether err says that the file is not an SQLite database, or is
+// a damaged one: SQLITE_NOTADB or SQLITE_CORRUPT.
+func IsNotADatabase(err error) bool {
+	var sqliteErr *moderncsqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		return false
+	}
+	code := sqliteErr.Code() & 0xff
+	return code == sqlite3.SQLITE_NOTADB || code == sqlite3.SQLITE_CORRUPT
+}
+
+// isBusy reports whether err is SQLite's SQLITE_BUSY, or one of its extended codes: a
+// lock that another connection held past busy_timeout.
+func isBusy(err error) bool {
+	var sqliteErr *moderncsqlite.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_BUSY
+}
+
+// IsUniqueViolation reports whether err is a write that a unique index refused.
+func IsUniqueViolation(err error) bool {
 	var sqliteErr *moderncsqlite.Error
 	return errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
 }
@@ -386,6 +461,8 @@ func isUniqueViolation(err error) bool {
 // Tx implements store.Tx on a SQLite write transaction.
 type Tx struct {
 	q *platformsqlite.Queries
+	// sql is the transaction itself, for the engine journal (WithEngineTx).
+	sql *sql.Tx
 	// now is the transaction's clock, in microseconds since the Unix epoch: every row it
 	// writes gets the same time, as with Postgres's NOW().
 	now int64

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
+	"github.com/continua-ai/continua/pkg/truncation"
 )
 
 func newIngestServer(t *testing.T) (*Server, store.Store, uuid.UUID) {
@@ -243,7 +245,9 @@ func TestIngest_ResponseMeansTraceTotalsIncludeTheBatch(t *testing.T) {
 	assert.Equal(t, testutil.Ptr(float32(0.75)), detail.TotalCostUsd)
 }
 
-func TestIngest_AcceptsUnknownExplicitEventType(t *testing.T) {
+// An event_type outside the contract's enum used to be stored with 200 and read back
+// as custom (#382). It is now a 400, as an unknown span type or status is.
+func TestIngest_RejectsUnknownEventType(t *testing.T) {
 	server, s, projectID := newIngestServer(t)
 	traceID := "trace-" + uuid.NewString()[:8]
 	startTime := time.Now().UTC().Format(time.RFC3339Nano)
@@ -260,18 +264,13 @@ func TestIngest_AcceptsUnknownExplicitEventType(t *testing.T) {
 		}`,
 	)
 
-	require.Equal(t, http.StatusOK, rec.Code)
-	resp := decodeJSONBody[IngestResponse](t, rec)
-	assert.Equal(t, Ok, resp.Status)
-	require.NotNil(t, resp.EventCount)
-	assert.Equal(t, int32(1), *resp.EventCount)
-
-	trace := testutil.TraceByExternalID(t, s, projectID, traceID)
-
-	events, err := s.ListSpanEventsByTrace(context.Background(), store.BoundScope(projectID), trace.ID)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	body := decodeJSONBody[Error](t, rec)
+	assert.Equal(t, "validation_error", body.Code)
+	assert.Contains(t, body.Message, "event[0] invalid event_type: workflow_step")
+	count, err := s.CountTraces(context.Background(), store.BoundScope(projectID))
 	require.NoError(t, err)
-	require.Len(t, events, 1)
-	assert.Equal(t, "workflow_step", events[0].EventType)
+	assert.Zero(t, count)
 }
 
 func TestIngest_SnapshotMarkerRoundTripsThroughTimeline(t *testing.T) {
@@ -356,4 +355,51 @@ func TestIngest_ConflictRetryExhaustionReturnsServiceUnavailable(t *testing.T) {
 
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code, "body: %s", rec.Body.String())
 	assert.Equal(t, "ingest_conflict", decodeJSONBody[Error](t, rec).Code)
+}
+
+// A trace's input and output are truncated past 64 KB like a span's, and the trace
+// read now says so: a flag, the original size and the reason. A patch without the
+// payload keeps its state. Trace metadata went in unbounded; it now has the span
+// metadata bound (#382).
+func TestIngest_TracePayloadTruncationReadsBack(t *testing.T) {
+	server, s, projectID := newIngestServer(t)
+	traceID := "trace-" + uuid.NewString()[:8]
+	large := `"` + strings.Repeat("x", truncation.DefaultMaxBytes+1) + `"`
+	send := func(batchKey, fields string) {
+		t.Helper()
+		rec := invokeIngest(t, server, projectID,
+			`{"batch_key":"`+traceID+batchKey+`","traces":[{"trace_id":"`+traceID+`"`+fields+`}]}`)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	}
+	read := func() TraceDetail {
+		t.Helper()
+		trace := testutil.TraceByExternalID(t, s, projectID, traceID)
+		rec := invokeGetTrace(t, server, projectID, trace.ID)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		return decodeJSONBody[TraceDetail](t, rec)
+	}
+
+	send("-1", `,"input":`+large+`,"output":"small","metadata":{"blob":`+large+`}`)
+	detail := read()
+	assert.Equal(t, testutil.Ptr(true), detail.InputTruncated)
+	assert.Equal(t, testutil.Ptr(int64(len(large))), detail.InputOriginalSizeBytes)
+	assert.Equal(t, testutil.Ptr("size_limit"), detail.InputTruncationReason)
+	assert.Equal(t, testutil.Ptr(false), detail.OutputTruncated)
+	assert.Nil(t, detail.OutputOriginalSizeBytes)
+	assert.Nil(t, detail.OutputTruncationReason)
+	require.NotNil(t, detail.Metadata)
+	metadata, err := json.Marshal(*detail.Metadata)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(metadata), truncation.DefaultMaxBytes)
+
+	send("-2", `,"output":`+large)
+	detail = read()
+	assert.Equal(t, testutil.Ptr(true), detail.InputTruncated, "a patch without input keeps its state")
+	assert.Equal(t, testutil.Ptr(true), detail.OutputTruncated)
+
+	send("-3", `,"input":"small"`)
+	detail = read()
+	assert.Equal(t, testutil.Ptr(false), detail.InputTruncated)
+	assert.Nil(t, detail.InputOriginalSizeBytes)
+	assert.Equal(t, "small", detail.Input)
 }

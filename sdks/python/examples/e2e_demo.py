@@ -15,6 +15,9 @@ Usage:
 
 CONTINUA_ENDPOINT, CONTINUA_PROJECT, and CONTINUA_AUTH_TOKEN pick the server,
 the project, and the bearer token, as they do for the SDK.
+
+The console links at the end open CONTINUA_ENDPOINT, where the server serves
+the console. Set CONTINUA_APP_URL to open them on a Vite dev server instead.
 """
 
 import json
@@ -42,7 +45,7 @@ from continua.engine_control import EngineControlClient
 
 # Configuration: verification reads the server and project the SDK writes to.
 API_URL, API_HEADERS = resolve_connection()
-APP_URL = os.environ.get("CONTINUA_APP_URL", "http://localhost:3000").rstrip("/")
+APP_URL = (os.environ.get("CONTINUA_APP_URL") or API_URL).rstrip("/")
 DEMO_RUN_ID = os.environ.get(
     "CONTINUA_DEMO_RUN_ID",
     datetime.now().strftime("%Y%m%d%H%M%S"),
@@ -495,6 +498,20 @@ def fetch_json(
     return response.json()
 
 
+def find_project_id(client: httpx.Client) -> str | None:
+    """Return the id of the project the demo writes to, or None if the lookup fails.
+
+    Without project_id in its URL the console opens its first project, which may
+    not hold the demo traces. A failed lookup only drops project_id from the links.
+    """
+    name = API_HEADERS.get("X-Continua-Project", "default")
+    try:
+        projects = fetch_json(client, "/api/projects").get("projects", [])
+    except (httpx.HTTPError, ValueError):
+        return None
+    return next((project["id"] for project in projects if project.get("name") == name), None)
+
+
 def verify_demo_data() -> bool:
     """Verify the demo sessions, traces, and timeline events exist."""
     print("\n" + "=" * 60)
@@ -716,10 +733,13 @@ def main():
 
     print("\n" + "=" * 60)
     if success:
+        with httpx.Client(timeout=10.0) as http_client:
+            project_id = find_project_id(http_client)
+        project_query = f"?project_id={project_id}" if project_id else ""
         print("SUCCESS: E2E demo completed!")
         print("\nNext steps:")
-        print(f"  1. Open {APP_URL}/traces in your browser")
-        print("  2. Open /sessions to see the new session groups")
+        print(f"  1. Open {APP_URL}/traces{project_query} in your browser")
+        print(f"  2. Open {APP_URL}/sessions{project_query} to see the new session groups")
         print(f"  3. Look for session IDs starting with demo-sdk-{DEMO_RUN_ID}")
     else:
         print("WARNING: Demo completed but verification failed")

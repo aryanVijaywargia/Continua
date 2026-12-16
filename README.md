@@ -75,6 +75,8 @@ make build   # builds the web UI, then bin/continua with the UI embedded
 http://127.0.0.1:8080
 ```
 
+When port 8080 is in use and `PORT` is not set, `continua` takes the next free port and prints its URL. `continua --open` opens the console in your browser. `continua doctor` checks the setup, `continua export <trace>` writes one trace to its own SQLite file, and `continua reset` deletes the data file. See the [command list](./docs-site/guides/installation.mdx#commands).
+
 The server binds `127.0.0.1` by default and needs no credential there: there is no API key. A request picks its project with the `project_id` query parameter (the UUID of an existing project), else the `X-Continua-Project` header (a new name creates the project). A request that names no project goes to the `default` project, which the server creates at start.
 
 Send sample traces (needs Python and uv):

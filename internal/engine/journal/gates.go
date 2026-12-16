@@ -1,0 +1,377 @@
+package journal
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
+)
+
+// ErrGateConflict reports an update of a gate that is not in the expected status: another
+// decision, claim or expiry came first.
+var ErrGateConflict = errors.New("journal: the gate is not in the expected status")
+
+// GateKind is why a gate holds a call.
+type GateKind string
+
+// The gate kinds.
+const (
+	GateKindApproval   GateKind = "approval"
+	GateKindDivergence GateKind = "divergence"
+	GateKindInDoubt    GateKind = "in_doubt"
+)
+
+// GateStatus is where a gate is in its life.
+type GateStatus string
+
+// The gate statuses. An approved gate becomes consumed when a call claims it.
+const (
+	GateStatusPending   GateStatus = "pending"
+	GateStatusApproved  GateStatus = "approved"
+	GateStatusRejected  GateStatus = "rejected"
+	GateStatusExpired   GateStatus = "expired"
+	GateStatusCancelled GateStatus = "cancelled"
+	GateStatusConsumed  GateStatus = "consumed"
+)
+
+// GateVerdict is a decision on a gate. UseRecorded, SupplyResult and GoLive are for
+// divergence and in-doubt gates.
+type GateVerdict string
+
+// The gate verdicts.
+const (
+	GateVerdictApprove      GateVerdict = "approve"
+	GateVerdictReject       GateVerdict = "reject"
+	GateVerdictUseRecorded  GateVerdict = "use_recorded"
+	GateVerdictSupplyResult GateVerdict = "supply_result"
+	GateVerdictGoLive       GateVerdict = "go_live"
+)
+
+// GateScope is what a decision covers.
+type GateScope string
+
+// The decision scopes: this call; the same tool and arguments for the rest of the run;
+// or this tool for the rest of the run.
+const (
+	GateScopeOnce        GateScope = "once"
+	GateScopeRunToolArgs GateScope = "run_tool_args"
+	GateScopeRunTool     GateScope = "run_tool"
+)
+
+// GateTimeoutAction is what an expired gate does with its call.
+type GateTimeoutAction string
+
+// The timeout actions.
+const (
+	GateTimeoutDeny  GateTimeoutAction = "deny"
+	GateTimeoutAllow GateTimeoutAction = "allow"
+)
+
+// GateDecision is the first decision on a gate.
+type GateDecision struct {
+	// ID is the decider's id for the decision: the same id again is the same decision.
+	ID      string
+	Verdict GateVerdict
+	Scope   GateScope
+	// EditedInput is the arguments that an approval sends upstream in place of the call's.
+	EditedInput *PayloadRef
+	// SuppliedOutput is the result that a human supplied.
+	SuppliedOutput *PayloadRef
+	// CandidateSeq is the recorded step that use_recorded chose.
+	CandidateSeq *int64
+	Comment      *string
+	DecidedBy    string
+	DecidedAt    time.Time
+}
+
+// Gate is a question to a human about one call.
+type Gate struct {
+	ID        uuid.UUID
+	ProjectID uuid.UUID
+	Kind      GateKind
+	Status    GateStatus
+	// RunID and Seq name the step that holds the gate. A retried call that adopts the
+	// gate becomes its holder.
+	RunID uuid.UUID
+	Seq   int64
+	// OriginRunID is the run that opened the gate.
+	OriginRunID uuid.UUID
+	Server      *string
+	Tool        *string
+	ArgsHash    *string
+	Input       *PayloadRef
+	// Candidates are, for a divergence gate, the recorded steps of the source run that
+	// the call can use.
+	Candidates    []int64
+	PolicyVersion *int64
+	PolicyRule    *string
+	OnTimeout     GateTimeoutAction
+	RequestedAt   time.Time
+	ExpiresAt     time.Time
+	// Decision is nil until the first decision.
+	Decision *GateDecision
+	// ConsumedRunID and ConsumedSeq name the step that claimed an approved gate.
+	ConsumedRunID *uuid.UUID
+	ConsumedSeq   *int64
+}
+
+// GateFilter selects a page of one project's gates, newest first. A nil filter field
+// matches every gate. RunID matches the run that holds the gate.
+type GateFilter struct {
+	ProjectID uuid.UUID
+	Status    *GateStatus
+	Kind      *GateKind
+	RunID     *uuid.UUID
+	Limit     int
+	Offset    int
+}
+
+// GateList is one page of gates, and the number of gates that the filter selects.
+type GateList struct {
+	Gates []Gate
+	Total int
+}
+
+// InsertGate inserts g with a new id, and the transaction's time as RequestedAt.
+func (t *Tx) InsertGate(ctx context.Context, g *Gate) (Gate, error) {
+	var c codec
+	d := c.decision(g.Decision)
+	params := enginesqlite.InsertGateParams{
+		ID:                uuid.Must(uuid.NewV7()),
+		ProjectID:         g.ProjectID,
+		Kind:              string(g.Kind),
+		Status:            string(g.Status),
+		RunID:             g.RunID,
+		Seq:               g.Seq,
+		OriginRunID:       g.OriginRunID,
+		Server:            g.Server,
+		Tool:              g.Tool,
+		ArgsHash:          g.ArgsHash,
+		InputRef:          c.encode(g.Input),
+		Candidates:        c.encode(g.Candidates),
+		PolicyVersion:     g.PolicyVersion,
+		PolicyRule:        g.PolicyRule,
+		OnTimeout:         string(g.OnTimeout),
+		RequestedAt:       t.now.UnixMicro(),
+		ExpiresAt:         g.ExpiresAt.UnixMicro(),
+		DecisionID:        d.id,
+		Verdict:           d.verdict,
+		Scope:             d.scope,
+		EditedInputRef:    d.editedInput,
+		SuppliedOutputRef: d.suppliedOutput,
+		CandidateSeq:      d.candidateSeq,
+		Comment:           d.comment,
+		DecidedBy:         d.decidedBy,
+		DecidedAt:         d.decidedAt,
+		ConsumedRunID:     g.ConsumedRunID,
+		ConsumedSeq:       g.ConsumedSeq,
+	}
+	if c.err != nil {
+		return Gate{}, fmt.Errorf("encode the gate of %s: %w", stepName(g.RunID, g.Seq), c.err)
+	}
+	row, err := t.q.InsertGate(ctx, params)
+	if err != nil {
+		return Gate{}, fmt.Errorf("insert the gate of %s: %w", stepName(g.RunID, g.Seq), err)
+	}
+	return gateFromRow(&row)
+}
+
+// UpdateGate writes the fields of g that change after it opens: Status, its holder
+// (RunID and Seq), Decision, ConsumedRunID and ConsumedSeq. It writes them only when the
+// stored gate is in status from, and fails with ErrGateConflict otherwise: of two
+// decisions, or two claims, the first wins. The caller must read g in this Tx: the update
+// writes the whole row, and from guards only the status.
+func (t *Tx) UpdateGate(ctx context.Context, g *Gate, from GateStatus) (Gate, error) {
+	var c codec
+	d := c.decision(g.Decision)
+	if c.err != nil {
+		return Gate{}, fmt.Errorf("encode gate %s: %w", g.ID, c.err)
+	}
+	row, err := t.q.UpdateGate(ctx, enginesqlite.UpdateGateParams{
+		ID:                g.ID,
+		Status:            string(g.Status),
+		RunID:             g.RunID,
+		Seq:               g.Seq,
+		DecisionID:        d.id,
+		Verdict:           d.verdict,
+		Scope:             d.scope,
+		EditedInputRef:    d.editedInput,
+		SuppliedOutputRef: d.suppliedOutput,
+		CandidateSeq:      d.candidateSeq,
+		Comment:           d.comment,
+		DecidedBy:         d.decidedBy,
+		DecidedAt:         d.decidedAt,
+		ConsumedRunID:     g.ConsumedRunID,
+		ConsumedSeq:       g.ConsumedSeq,
+		ExpectedStatus:    string(from),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		stored, err := t.Gate(ctx, g.ID)
+		if err != nil {
+			return Gate{}, err
+		}
+		return Gate{}, fmt.Errorf("gate %s is %s, not %s: %w", g.ID, stored.Status, from, ErrGateConflict)
+	}
+	if err != nil {
+		return Gate{}, fmt.Errorf("update gate %s: %w", g.ID, err)
+	}
+	return gateFromRow(&row)
+}
+
+// Gate returns the gate with this id, in any project.
+func (r reader) Gate(ctx context.Context, id uuid.UUID) (Gate, error) {
+	row, err := r.q.GetGate(ctx, id)
+	if err != nil {
+		return Gate{}, rowErr(err, "gate "+id.String())
+	}
+	return gateFromRow(&row)
+}
+
+// GetGate returns the project's gate with this id.
+func (s *Store) GetGate(ctx context.Context, projectID, id uuid.UUID) (Gate, error) {
+	return read(ctx, s, fmt.Errorf("gate %s: %w", id, ErrNotFound), func(r reader) (Gate, error) {
+		row, err := r.q.GetProjectGate(ctx, enginesqlite.GetProjectGateParams{ID: id, ProjectID: projectID})
+		if err != nil {
+			return Gate{}, rowErr(err, "gate "+id.String())
+		}
+		return gateFromRow(&row)
+	})
+}
+
+// ListGates returns the page of gates that f selects, and their number.
+func (s *Store) ListGates(ctx context.Context, f GateFilter) (GateList, error) {
+	return read(ctx, s, nil, func(r reader) (GateList, error) {
+		rows, err := r.q.ListGates(ctx, enginesqlite.ListGatesParams{
+			ProjectID: f.ProjectID, Status: optionalText(f.Status), Kind: optionalText(f.Kind),
+			RunID: uuidText(f.RunID), PageLimit: int64(f.Limit), PageOffset: int64(f.Offset),
+		})
+		if err != nil {
+			return GateList{}, fmt.Errorf("list gates: %w", err)
+		}
+		gates, err := gatesFromRows(rows)
+		if err != nil {
+			return GateList{}, err
+		}
+		total, err := r.countGates(ctx, f)
+		if err != nil {
+			return GateList{}, err
+		}
+		return GateList{Gates: gates, Total: total}, nil
+	})
+}
+
+// CountGates returns the number of gates that f selects. It ignores Limit and Offset.
+func (s *Store) CountGates(ctx context.Context, f GateFilter) (int, error) {
+	return read(ctx, s, nil, func(r reader) (int, error) { return r.countGates(ctx, f) })
+}
+
+func (r reader) countGates(ctx context.Context, f GateFilter) (int, error) {
+	n, err := r.q.CountGates(ctx, enginesqlite.CountGatesParams{
+		ProjectID: f.ProjectID, Status: optionalText(f.Status), Kind: optionalText(f.Kind), RunID: uuidText(f.RunID),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count gates: %w", err)
+	}
+	return int(n), nil
+}
+
+// runGates returns the gates that the run holds or opened, oldest first.
+func (r reader) runGates(ctx context.Context, runID uuid.UUID) ([]Gate, error) {
+	rows, err := r.q.ListRunGates(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("list the gates of run %s: %w", runID, err)
+	}
+	return gatesFromRows(rows)
+}
+
+func gatesFromRows(rows []enginesqlite.EngineGate) ([]Gate, error) {
+	gates := make([]Gate, 0, len(rows))
+	for i := range rows {
+		g, err := gateFromRow(&rows[i])
+		if err != nil {
+			return nil, err
+		}
+		gates = append(gates, g)
+	}
+	return gates, nil
+}
+
+func gateFromRow(row *enginesqlite.EngineGate) (Gate, error) {
+	g := Gate{
+		ID:            row.ID,
+		ProjectID:     row.ProjectID,
+		Kind:          GateKind(row.Kind),
+		Status:        GateStatus(row.Status),
+		RunID:         row.RunID,
+		Seq:           row.Seq,
+		OriginRunID:   row.OriginRunID,
+		Server:        row.Server,
+		Tool:          row.Tool,
+		ArgsHash:      row.ArgsHash,
+		PolicyVersion: row.PolicyVersion,
+		PolicyRule:    row.PolicyRule,
+		OnTimeout:     GateTimeoutAction(row.OnTimeout),
+		RequestedAt:   fromMicros(row.RequestedAt),
+		ExpiresAt:     fromMicros(row.ExpiresAt),
+		ConsumedRunID: row.ConsumedRunID,
+		ConsumedSeq:   row.ConsumedSeq,
+	}
+	var c codec
+	c.decode(row.InputRef, &g.Input)
+	c.decode(row.Candidates, &g.Candidates)
+	// The schema sets the decision's required columns together or not at all.
+	if row.DecisionID != nil {
+		g.Decision = &GateDecision{
+			ID:           *row.DecisionID,
+			Verdict:      GateVerdict(*row.Verdict),
+			Scope:        GateScope(*row.Scope),
+			CandidateSeq: row.CandidateSeq,
+			Comment:      row.Comment,
+			DecidedBy:    *row.DecidedBy,
+			DecidedAt:    fromMicros(*row.DecidedAt),
+		}
+		c.decode(row.EditedInputRef, &g.Decision.EditedInput)
+		c.decode(row.SuppliedOutputRef, &g.Decision.SuppliedOutput)
+	}
+	if c.err != nil {
+		return Gate{}, fmt.Errorf("decode gate %s: %w", row.ID, c.err)
+	}
+	return g, nil
+}
+
+// decisionColumns is a gate's decision as its columns, all NULL for none.
+type decisionColumns struct {
+	id, verdict, scope, editedInput, suppliedOutput, comment, decidedBy *string
+	candidateSeq, decidedAt                                             *int64
+}
+
+func (c *codec) decision(d *GateDecision) decisionColumns {
+	if d == nil {
+		return decisionColumns{}
+	}
+	return decisionColumns{
+		id:             &d.ID,
+		verdict:        optionalText(&d.Verdict),
+		scope:          optionalText(&d.Scope),
+		editedInput:    c.encode(d.EditedInput),
+		suppliedOutput: c.encode(d.SuppliedOutput),
+		comment:        d.Comment,
+		decidedBy:      &d.DecidedBy,
+		candidateSeq:   d.CandidateSeq,
+		decidedAt:      microsPtr(&d.DecidedAt),
+	}
+}
+
+// uuidText binds an optional id filter as nullable text.
+func uuidText(id *uuid.UUID) *string {
+	if id == nil {
+		return nil
+	}
+	text := id.String()
+	return &text
+}

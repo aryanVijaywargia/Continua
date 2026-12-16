@@ -11,6 +11,61 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 
+class Source(Enum):
+    """
+    Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+    """
+
+    env = "env"
+    keychain = "keychain"
+    file = "file"
+
+
+class AIKey(BaseModel):
+    set: bool
+    source: Source | None = Field(
+        None,
+        description="Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.",
+    )
+    last4: str | None = Field(
+        None,
+        description="The last 4 characters of the key. A key of 8 characters or fewer shows none.",
+    )
+
+
+class AICapabilities(BaseModel):
+    tools: bool = Field(..., description="Whether the model calls tools.")
+    parallel_tools: bool = Field(
+        ..., description="Whether the model calls more than one tool in one turn."
+    )
+    context_window: int = Field(..., description="The tokens that a request can hold.")
+    cache: bool = Field(
+        ..., description="Whether the provider caches the start of a request."
+    )
+    tested_at: AwareDatetime | None = Field(
+        None,
+        description="When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.",
+    )
+
+
+class AIProviderInfo(BaseModel):
+    name: str
+    base_url: str = Field(
+        ..., description="The endpoint that the provider uses when none is configured."
+    )
+    needs_key: bool
+
+
+class AISettingsUpdate(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    fast_model: str | None = None
+    api_key: str | None = None
+    redact: bool | None = None
+    consent_host: str | None = None
+
+
 class Error(BaseModel):
     code: str
     message: str
@@ -415,10 +470,19 @@ class EngineControlResponse(BaseModel):
 
 
 class Kind(Enum):
+    """
+    The span's ingest type in upper case; the default type is CUSTOM
+    """
+
     LLM = "LLM"
     TOOL = "TOOL"
     CHAIN = "CHAIN"
     AGENT = "AGENT"
+    RETRIEVAL = "RETRIEVAL"
+    EMBEDDING = "EMBEDDING"
+    GENERATION = "GENERATION"
+    EVALUATOR = "EVALUATOR"
+    GUARDRAIL = "GUARDRAIL"
     CUSTOM = "CUSTOM"
 
 
@@ -446,7 +510,10 @@ class Span(BaseModel):
         None, description="External parent span identifier"
     )
     name: str
-    kind: Kind
+    kind: Kind = Field(
+        ...,
+        description="The span's ingest type in upper case; the default type is CUSTOM",
+    )
     status: Status2
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -622,7 +689,10 @@ class CompareSpanSummary(BaseModel):
     span_id: str
     parent_span_id: str | None = None
     name: str
-    kind: Kind
+    kind: Kind = Field(
+        ...,
+        description="The span's ingest type in upper case; the default type is CUSTOM",
+    )
     status: Status5
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -693,7 +763,9 @@ class IngestSpanInput(BaseModel):
     status_message: str | None = None
     level: Level | None = Level.default
     start_time: AwareDatetime
-    end_time: AwareDatetime | None = None
+    end_time: AwareDatetime | None = Field(
+        None, description="Must not be before start_time."
+    )
     input: Any | None = Field(
         None, description="Span input data (any JSON-serializable value)"
     )
@@ -711,7 +783,7 @@ class IngestSpanInput(BaseModel):
         ge=0,
         le=1000000000000,
     )
-    total_cost: float | None = None
+    total_cost: float | None = Field(None, ge=0.0, le=999999.999999)
     metadata: dict[str, Any] | None = None
     sequence: int | None = None
     depth: int | None = None
@@ -865,6 +937,805 @@ class IngestResponse(BaseModel):
     errors: list[str] | None = None
 
 
+class PayloadRef(BaseModel):
+    """
+    A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+    in `value`. A larger value is stored once by content hash: `sha256` names it, and
+    getPayload returns it. A span keeps only a truncated copy.
+
+    """
+
+    value: Any | None = Field(
+        None, description="The value (any valid JSON), when it is stored inline"
+    )
+    sha256: str | None = Field(
+        None,
+        description="The SHA-256 of the value's bytes in lowercase hex, when it is stored by hash",
+        pattern="^[0-9a-f]{64}$",
+    )
+    size_bytes: int = Field(..., description="The size of the value's JSON bytes")
+
+
+class ProcessIdentity(BaseModel):
+    """
+    One process. The start time tells a process apart from a later one with the same pid.
+    """
+
+    pid: int
+    start_time: int = Field(
+        ...,
+        description="The process start time, in Unix milliseconds, as the OS reports it",
+    )
+
+
+class TraceContext(BaseModel):
+    """
+    W3C trace context that the agent or SDK propagates
+    """
+
+    traceparent: str
+    tracestate: str | None = None
+    baggage: str | None = Field(
+        None,
+        description="W3C baggage. The entry `continua.run=<run id>` names the run.",
+    )
+
+
+class RunOrigin(Enum):
+    """
+    `gateway`: an MCP shim, the HTTP front or `continua run` created the run.
+    `sdk`: an SDK wrapper created it.
+
+    """
+
+    gateway = "gateway"
+    sdk = "sdk"
+
+
+class RunStatus(Enum):
+    """
+    `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
+    join it. `waiting_gate`: a call waits on a gate.
+
+    """
+
+    armed = "armed"
+    open = "open"
+    waiting_gate = "waiting_gate"
+    completed = "completed"
+    failed = "failed"
+    cancelled = "cancelled"
+
+
+class RunMode(Enum):
+    live = "live"
+    replay = "replay"
+
+
+class RunLaunch(BaseModel):
+    """
+    The command that started the agent. The server stores no environment value.
+    """
+
+    argv: list[str]
+    cwd: str
+
+
+class CreateRunRequest(BaseModel):
+    origin: RunOrigin
+    name: str = Field(..., min_length=1)
+    run_key: str | None = Field(
+        None,
+        description="With `name`, makes the create idempotent. The same name and key return the same run.",
+    )
+    capture_group: str | None = Field(
+        None, description="Groups the runs of the shims of one agent process"
+    )
+    launch: RunLaunch | None = None
+    process: ProcessIdentity | None = Field(
+        None,
+        description="The `continua run` process. A shim with no run id sends its process chain,\nand the server binds the shim to this run when the chain has this process.\n",
+    )
+    trace_context: TraceContext | None = None
+
+
+class BindRunRequest(BaseModel):
+    process: ProcessIdentity = Field(..., description="The `continua run` process")
+    launch: RunLaunch | None = None
+
+
+class RunOverride(BaseModel):
+    """
+    A result that a fork serves in place of the recorded one
+    """
+
+    seq: int
+    output: PayloadRef
+
+
+class Run(BaseModel):
+    id: UUID
+    project_id: UUID
+    origin: RunOrigin
+    name: str
+    run_key: str | None = None
+    status: RunStatus
+    mode: RunMode
+    source_run_id: UUID | None = Field(
+        None, description="The run that a fork or replay run replays"
+    )
+    replay_through_seq: int | None = Field(
+        None,
+        description="The last source step in the replay set. Absent means the whole source run.",
+    )
+    replay_released: bool = Field(
+        ..., description='True after "go live" dropped the rest of the replay set'
+    )
+    overrides: list[RunOverride] | None = None
+    capture_group: str | None = None
+    launch: RunLaunch | None = None
+    policy_version: int | None = None
+    tool_catalog_ref: PayloadRef | None = Field(
+        None,
+        description="The run's tool catalog snapshot: a JSON object that maps each server name to\nits `tools/list` result. putRunToolCatalog stores one server's entry.\n",
+    )
+    trace_id: UUID = Field(..., description="The run's trace (`traces.id`)")
+    session_id: UUID | None = None
+    output: PayloadRef | None = None
+    error: str | None = None
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+    ended_at: AwareDatetime | None = None
+    last_call_at: AwareDatetime | None = None
+
+
+class RunList(BaseModel):
+    runs: list[Run]
+    total: int
+
+
+class FinishRunStatus(Enum):
+    completed = "completed"
+    failed = "failed"
+
+
+class FinishRunRequest(BaseModel):
+    status: FinishRunStatus
+    output: Any | None = Field(None, description="The run output (any valid JSON)")
+    error: str | None = None
+
+
+class ForkOverride(BaseModel):
+    seq: int = Field(
+        ..., description="The source step whose recorded result the fork replaces", ge=1
+    )
+    output: Any = Field(..., description="The result to serve (any valid JSON)")
+
+
+class ForkRunRequest(BaseModel):
+    through_seq: int | None = Field(
+        None,
+        description="The last source step to replay. Absent means the whole run.",
+        ge=0,
+    )
+    overrides: list[ForkOverride] | None = None
+    undo_after: bool | None = Field(
+        False,
+        description="Undo the source run's steps after `through_seq` before the fork starts",
+    )
+    capture_group: str | None = Field(
+        None, description="Arm the fork for the next run of this capture group"
+    )
+    launch: RunLaunch | None = None
+    process: ProcessIdentity | None = Field(
+        None, description="The `continua run --fork` process that binds the fork"
+    )
+
+
+class ForkRunResponse(BaseModel):
+    run: Run
+    launch_command: str | None = Field(
+        None,
+        description="The shell command that starts the agent on the fork. Absent when the source run has no recorded launch.",
+    )
+
+
+class StepRef(BaseModel):
+    run_id: UUID
+    seq: int
+
+
+class CallKind(Enum):
+    mcp = "mcp"
+    tool = "tool"
+    model = "model"
+    step = "step"
+
+
+class StepKind(Enum):
+    """
+    The call kinds, and `undo` for a compensation
+    """
+
+    mcp = "mcp"
+    tool = "tool"
+    model = "model"
+    step = "step"
+    undo = "undo"
+
+
+class StepEffect(Enum):
+    read = "read"
+    write = "write"
+
+
+class StepStatus(Enum):
+    """
+    `in_doubt`: the call may have run, and no result arrived. `replayed`: the step
+    served a recorded result. `pending`: a compensation waits for an executor.
+    `abandoned`: the caller gave the call up before it went upstream. `superseded`:
+    a retried call took over the step's gate.
+
+    """
+
+    awaiting_gate = "awaiting_gate"
+    running = "running"
+    completed = "completed"
+    failed = "failed"
+    in_doubt = "in_doubt"
+    replayed = "replayed"
+    pending = "pending"
+    abandoned = "abandoned"
+    superseded = "superseded"
+
+
+class UndoState(Enum):
+    none = "none"
+    available = "available"
+    manual = "manual"
+    irreversible = "irreversible"
+    queued = "queued"
+    done = "done"
+    failed = "failed"
+
+
+class RunStep(BaseModel):
+    run_id: UUID
+    seq: int = Field(
+        ...,
+        description='The order of begin in the run, for display and for "fork through step N"',
+    )
+    step_key: str = Field(
+        ...,
+        description="`{server}/{tool}:{args_hash[0:16]}#{occurrence}`, or `{step_name}#{occurrence}`",
+    )
+    kind: StepKind
+    server: str | None = None
+    tool: str | None = None
+    step_name: str | None = None
+    args_hash: str | None = Field(
+        None,
+        description="SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores",
+    )
+    effect: StepEffect
+    status: StepStatus
+    pass_id: str | None = None
+    occurrence: int | None = None
+    input: PayloadRef | None = None
+    effective_input: PayloadRef | None = Field(
+        None,
+        description="The arguments that went upstream, when a human edited them at a gate",
+    )
+    output: PayloadRef | None = None
+    is_error: bool
+    error: str | None = None
+    attempt: int
+    client_call_id: str | None = None
+    executor_id: str | None = None
+    source: StepRef | None = Field(
+        None, description="The recorded step whose result a `replayed` step served"
+    )
+    resumed: bool | None = Field(
+        None,
+        description="True when a new pass of the run got this step's recorded result",
+    )
+    diverged: bool = Field(
+        ...,
+        description="True for a model step whose call differed from the recorded one",
+    )
+    gate_id: str | None = None
+    compensates_seq: int | None = Field(
+        None, description="For an `undo` step, the step it compensates"
+    )
+    completion_order: int | None = Field(
+        None,
+        description="The order in which the run's steps completed. Undo runs in reverse of it.",
+    )
+    undo_state: UndoState
+    policy_version: int | None = None
+    policy_rule: str | None = None
+    span_id: str = Field(..., description="The external id of the step's span")
+    started_at: AwareDatetime | None = None
+    ended_at: AwareDatetime | None = None
+
+
+class CallBeginRequest(BaseModel):
+    client_call_id: str = Field(
+        ...,
+        description="The caller's id for this call. A repeated begin with the same id returns the first answer.",
+        min_length=1,
+    )
+    executor_id: str = Field(
+        ..., description="The registered executor that runs the call", min_length=1
+    )
+    pass_id: str = Field(
+        ...,
+        description="One pass of a caller over the run, such as one shim process or one SDK attempt",
+        min_length=1,
+    )
+    occurrence: int = Field(
+        ...,
+        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new run. The server does not\ncount it.\n",
+        ge=1,
+    )
+    jsonrpc_id: str | None = Field(
+        None, description="The JSON-RPC id of the agent's request, as text"
+    )
+    kind: CallKind
+    server: str | None = Field(
+        None, description="The MCP server name. Required for kind `mcp`."
+    )
+    tool: str | None = Field(
+        None, description="The tool name. Required for kinds `mcp` and `tool`."
+    )
+    step_name: str | None = Field(
+        None,
+        description="An SDK step name. The step key is then `{step_name}#{occurrence}`.",
+    )
+    args: Any = Field(..., description="The call's arguments (any valid JSON)")
+    effect_hint: StepEffect | None = Field(
+        None,
+        description="The effect that the caller knows, from the tool's `readOnlyHint` or the SDK\ndecorator. A policy rule wins over it.\n",
+    )
+    trace_context: TraceContext | None = None
+
+
+class CallAction(Enum):
+    execute = "execute"
+    replay = "replay"
+    wait = "wait"
+    deny = "deny"
+
+
+class CallClaimRequest(BaseModel):
+    client_call_id: str = Field(
+        ...,
+        description="The caller that began the step, or that adopted its gate",
+        min_length=1,
+    )
+    wait_ms: int | None = Field(
+        25000,
+        description="How long to wait for a decision, in milliseconds",
+        ge=0,
+        le=55000,
+    )
+
+
+class CallCompleteRequest(BaseModel):
+    client_call_id: str = Field(..., min_length=1)
+    result: Any | None = Field(
+        None, description="The full upstream result (any valid JSON)"
+    )
+    is_error: bool | None = Field(
+        False, description="The result's error flag (MCP `isError`)"
+    )
+    error: str | None = Field(
+        None, description="A transport or protocol error, when there is no result"
+    )
+
+
+class CallAbandonRequest(BaseModel):
+    client_call_id: str = Field(..., min_length=1)
+
+
+class GateKind(Enum):
+    approval = "approval"
+    divergence = "divergence"
+    in_doubt = "in_doubt"
+
+
+class GateStatus(Enum):
+    """
+    An `approved` gate becomes `consumed` when a call claims it, and `approved` again when that call is abandoned.
+    """
+
+    pending = "pending"
+    approved = "approved"
+    rejected = "rejected"
+    expired = "expired"
+    cancelled = "cancelled"
+    consumed = "consumed"
+
+
+class GateVerdict(Enum):
+    """
+    `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+    """
+
+    approve = "approve"
+    reject = "reject"
+    use_recorded = "use_recorded"
+    supply_result = "supply_result"
+    go_live = "go_live"
+
+
+class GateScope(Enum):
+    """
+    `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
+    the run. `run_tool`: this tool for the rest of the run.
+
+    """
+
+    once = "once"
+    run_tool_args = "run_tool_args"
+    run_tool = "run_tool"
+
+
+class GateTimeoutAction(Enum):
+    """
+    What an expired gate does with its call
+    """
+
+    deny = "deny"
+    allow = "allow"
+
+
+class GateDecision(BaseModel):
+    decision_id: str
+    verdict: GateVerdict
+    scope: GateScope
+    edited_args: PayloadRef | None = None
+    result: PayloadRef | None = Field(
+        None, description="The result that a human supplied"
+    )
+    candidate_seq: int | None = None
+    comment: str | None = None
+    decided_by: str = Field(
+        ..., description="`local` on a loopback bind, else the name of the token"
+    )
+    decided_at: AwareDatetime
+
+
+class Gate(BaseModel):
+    id: str
+    kind: GateKind
+    status: GateStatus
+    run_id: UUID = Field(
+        ...,
+        description="The run of the step that holds the gate. A retried call that adopts the gate becomes its holder.",
+    )
+    seq: int
+    origin_run_id: UUID = Field(
+        ..., description="The run that opened the gate. Adoption does not change it."
+    )
+    server: str | None = None
+    tool: str | None = None
+    args_hash: str | None = None
+    input: PayloadRef | None = None
+    candidates: list[int] | None = Field(
+        None,
+        description="For a divergence gate, the unconsumed recorded steps of the source run that the call can use",
+    )
+    policy_version: int | None = None
+    policy_rule: str | None = None
+    on_timeout: GateTimeoutAction
+    requested_at: AwareDatetime
+    expires_at: AwareDatetime
+    decision: GateDecision | None = None
+
+
+class GateList(BaseModel):
+    gates: list[Gate]
+    total: int
+
+
+class GateCount(BaseModel):
+    count: int
+
+
+class GateDecisionRequest(BaseModel):
+    decision_id: str = Field(
+        ...,
+        description="The decider's id for this decision. The same id again is a no-op.",
+        min_length=1,
+    )
+    verdict: GateVerdict
+    edited_args: Any | None = Field(
+        None,
+        description="With `approve`, the arguments to send upstream in place of the agent's (any valid JSON)",
+    )
+    result: Any | None = Field(
+        None,
+        description="With `supply_result`, the result to give the agent (any valid JSON)",
+    )
+    candidate_seq: int | None = Field(
+        None, description="With `use_recorded`, the recorded step to use"
+    )
+    scope: GateScope | None = None
+    comment: str | None = None
+
+
+class GateConflictError(BaseModel):
+    code: str
+    message: str
+    gate: Gate | None = None
+
+
+class ExecutorKind(Enum):
+    shim = "shim"
+    cli = "cli"
+    sdk = "sdk"
+
+
+class ClientInfo(BaseModel):
+    """
+    The MCP `clientInfo` that the agent sent in `initialize`
+    """
+
+    name: str
+    version: str | None = None
+
+
+class ExecutorRegisterRequest(BaseModel):
+    executor_id: str = Field(
+        ...,
+        description="An id that the process makes for itself, such as a UUID. No other process uses it",
+        min_length=1,
+    )
+    kind: ExecutorKind
+    server: str | None = Field(
+        None, description="The MCP server name. A shim sends it."
+    )
+    upstream_argv: list[str] | None = Field(
+        None, description="The command of a stdio upstream"
+    )
+    upstream_url: str | None = Field(
+        None, description="The URL of an HTTP upstream (`continua mcp wrap --url`)"
+    )
+    cwd: str
+    pid_chain: list[ProcessIdentity] = Field(
+        ..., description="The executor's ancestor processes, parent first"
+    )
+    client_info: ClientInfo | None = None
+    capture_group: str | None = None
+    run_id: UUID | None = Field(
+        None, description="The run from `CONTINUA_RUN_ID`, when the executor has it"
+    )
+
+
+class Executor(BaseModel):
+    executor_id: str
+    kind: ExecutorKind
+    server: str | None = None
+    upstream_argv: list[str] | None = None
+    upstream_url: str | None = None
+    cwd: str
+    pid_chain: list[ProcessIdentity]
+    client_info: ClientInfo | None = None
+    capture_group: str | None = None
+    run_id: UUID | None = Field(
+        None,
+        description="The run the executor is bound to, from `CONTINUA_RUN_ID` or a process chain match",
+    )
+    attached: bool = Field(
+        ...,
+        description="True while the executor holds attachExecutor open. Only the server that owns the engine knows it; another server on the same home answers false.",
+    )
+    registered_at: AwareDatetime
+
+
+class ExecutorPollRequest(BaseModel):
+    executor_id: str = Field(..., min_length=1)
+    servers: list[str] = Field(..., min_length=1)
+    wait_ms: int | None = Field(25000, ge=0, le=55000)
+
+
+class ExecutorWork(BaseModel):
+    """
+    One compensation to run upstream. The executor reports its result with
+    completeCall on `run_id` and `seq`, with this `client_call_id`.
+
+    """
+
+    run_id: UUID
+    seq: int = Field(..., description="The compensation step")
+    client_call_id: str
+    server: str
+    tool: str
+    args: Any = Field(..., description="The compensator's arguments (any valid JSON)")
+    idempotency_key: str = Field(
+        ...,
+        description="`undo:{run_id}:{seq}`. The executor sends it upstream in `_meta`.",
+    )
+    attempt: int
+
+
+class PolicyDocument(BaseModel):
+    """
+    The policy document: `version`, `defaults`, and rules per server under
+    `servers`. The first matching rule of a server wins. Verdicts are `allow`,
+    `deny` and `require_approval`; the default is `allow`, and a server can set
+    `default: {verdict: require_approval}`.
+
+    """
+
+
+class PolicyWarning(BaseModel):
+    code: str = Field(
+        ..., description="Such as `write_without_undo` or `irreversible_allowed`"
+    )
+    message: str
+    rule: str | None = Field(None, description="Where the rule is in the document")
+
+
+class PutPolicyRequest(BaseModel):
+    doc: PolicyDocument
+
+
+class PolicyVerdict(Enum):
+    allow = "allow"
+    deny = "deny"
+    require_approval = "require_approval"
+
+
+class PolicyTestRequest(BaseModel):
+    server: str = Field(..., min_length=1)
+    tool: str = Field(..., min_length=1)
+    args: Any = Field(..., description="The call's arguments (any valid JSON)")
+    read_only_hint: bool | None = Field(
+        None,
+        description="The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it.",
+    )
+
+
+class PolicyTestResponse(BaseModel):
+    verdict: PolicyVerdict
+    effect: StepEffect
+    policy_version: int
+    rule: str | None = Field(
+        None,
+        description="Where the matching rule is in the document. Absent when a default decided.",
+    )
+    undo: Any | None = Field(
+        None, description="The matching rule's `undo` declaration (any valid JSON)"
+    )
+
+
+class UndoRequest(BaseModel):
+    """
+    Give `from_seq` or `seqs`, not both.
+    """
+
+    from_seq: int | None = Field(
+        None,
+        description="Undo the completed write steps with this `seq` or a later one",
+        ge=1,
+    )
+    seqs: list[int] | None = Field(None, description="Undo these steps")
+    dry_run: bool | None = Field(False, description="Return the plan and queue nothing")
+    acknowledge_cannot_undo: bool | None = Field(
+        False,
+        description="The user saw the items that Continua cannot undo. Without it, a plan with\n`cannot_undo` items queues nothing.\n",
+    )
+
+
+class UndoItemState(Enum):
+    """
+    `manual`: the user must do it by hand and tick it. `cannot_undo`: no
+    compensator, or the tool is irreversible. `in_doubt`: decide the step's gate
+    first; the plan waits.
+
+    """
+
+    planned = "planned"
+    queued = "queued"
+    running = "running"
+    done = "done"
+    failed = "failed"
+    manual = "manual"
+    cannot_undo = "cannot_undo"
+    in_doubt = "in_doubt"
+    skipped = "skipped"
+
+
+class UndoPlanItem(BaseModel):
+    seq: int = Field(..., description="The original step")
+    server: str | None = None
+    tool: str | None = None
+    completion_order: int | None = None
+    state: UndoItemState
+    compensation_seq: int | None = Field(
+        None, description="The `undo` step, once it is queued"
+    )
+    executor_id: str | None = Field(
+        None, description="The executor of the original step"
+    )
+    executor_live: bool | None = Field(
+        None,
+        description="True when a live executor has the same `upstream_argv` (or `upstream_url`)\nand `cwd` as the original step's executor. When false, `cli_command` runs\nthe compensation.\n",
+    )
+    instruction: str | None = Field(
+        None, description="For a `manual` item, what the user must do"
+    )
+    reason: str | None = None
+
+
+class UndoPlan(BaseModel):
+    run_id: UUID
+    dry_run: bool
+    cli_command: str | None = Field(
+        None,
+        description="`continua engine undo --run <id>`. Present when an item has no live executor.",
+    )
+    items: list[UndoPlanItem] = Field(
+        ..., description="In the order the compensations run, reverse completion order"
+    )
+
+
+class UndoDoneOutcome(Enum):
+    """
+    `done`: the user did the compensation by hand. `skipped`: leave the step as it
+    is and go on. `retry`: run a failed compensation again.
+
+    """
+
+    done = "done"
+    skipped = "skipped"
+    retry = "retry"
+
+
+class UndoDoneRequest(BaseModel):
+    outcome: UndoDoneOutcome
+    note: str | None = None
+
+
+class AISettings(BaseModel):
+    provider: str = Field(
+        ...,
+        description="The model provider, one of the `providers`; empty when none is configured.",
+    )
+    base_url: str = Field(
+        ...,
+        description="The provider's endpoint, which is the configured one or the provider's default.",
+    )
+    model: str
+    fast_model: str = Field(
+        ...,
+        description="The model for small, quick steps. When it is empty, `model` serves them.",
+    )
+    from_env: list[str] = Field(
+        ...,
+        description="The settings that the environment sets, which a change cannot touch: `provider`, `base_url`, `model`, `fast_model` and `api_key`.",
+    )
+    api_key: AIKey
+    redact: bool = Field(
+        ...,
+        description="Whether the selected project replaces secrets and personal data with placeholders before they go to a model. It is on unless the project turns it off.",
+    )
+    remote_host: str = Field(
+        ...,
+        description="The host of the provider when it is not this machine; empty for a local model.",
+    )
+    consent_required: bool = Field(
+        ...,
+        description="Whether the user must agree before data goes to `remote_host`.",
+    )
+    capabilities: AICapabilities | None = None
+    providers: list[AIProviderInfo] = Field(
+        ..., description="The providers that the server supports."
+    )
+
+
 class EngineTraceInfo(BaseModel):
     run_id: UUID
     definition_name: str
@@ -924,10 +1795,26 @@ class TraceDetail(Trace):
     tags: list[str] | None = None
     environment: str | None = None
     release: str | None = None
-    input: Any | None = Field(None, description="Trace input payload (any valid JSON)")
-    output: Any | None = Field(
-        None, description="Trace output payload (any valid JSON)"
+    input: Any | None = Field(
+        None, description="Trace input payload (any valid JSON), truncated past 64 KB"
     )
+    input_truncated: bool | None = Field(
+        None, description="True when the stored input was truncated"
+    )
+    input_original_size_bytes: int | None = Field(
+        None, description="The size of the input as sent, when it was truncated"
+    )
+    input_truncation_reason: str | None = None
+    output: Any | None = Field(
+        None, description="Trace output payload (any valid JSON), truncated past 64 KB"
+    )
+    output_truncated: bool | None = Field(
+        None, description="True when the stored output was truncated"
+    )
+    output_original_size_bytes: int | None = Field(
+        None, description="The size of the output as sent, when it was truncated"
+    )
+    output_truncation_reason: str | None = None
     engine: EngineRunSummary | None = None
 
 
@@ -1022,16 +1909,77 @@ class IngestTraceInput(BaseModel):
     tags: list[str] | None = None
     environment: str | None = None
     release: str | None = None
-    metadata: dict[str, Any] | None = None
+    metadata: dict[str, Any] | None = Field(
+        None, description="Truncated past 64 KB, as a span's metadata is"
+    )
     input: Any | None = Field(
-        None, description="Trace input data (any JSON-serializable value)"
+        None,
+        description="Trace input data (any JSON-serializable value), truncated past 64 KB",
     )
     output: Any | None = Field(
-        None, description="Trace output data (any JSON-serializable value)"
+        None,
+        description="Trace output data (any JSON-serializable value), truncated past 64 KB",
     )
     status: Status6 | None = Status6.running
     start_time: AwareDatetime | None = None
-    end_time: AwareDatetime | None = None
+    end_time: AwareDatetime | None = Field(
+        None, description="Must not be before start_time when the record sets both."
+    )
+
+
+class RunDetail(Run):
+    steps: list[RunStep]
+    gates: list[Gate]
+
+
+class CallBeginResponse(BaseModel):
+    run_id: UUID
+    seq: int
+    step_key: str
+    action: CallAction
+    span_id: str = Field(..., description="The external id of the step's span")
+    idempotency_key: str | None = Field(
+        None, description="For `execute`. The caller sends it upstream in `_meta`."
+    )
+    effective_args: Any | None = Field(
+        None,
+        description="For `execute`. The arguments to send upstream; a human may have edited them at a gate.",
+    )
+    result: Any | None = Field(
+        None, description="For `replay`. The recorded result (any valid JSON)."
+    )
+    is_error: bool | None = Field(
+        None, description="For `replay`. The recorded error flag."
+    )
+    resumed: bool | None = Field(
+        None,
+        description="For `replay`. True when the result comes from an earlier pass of this run, not from a source run.",
+    )
+    source: StepRef | None = Field(None, description="For `replay`. The recorded step.")
+    gate: Gate | None = Field(
+        None,
+        description="For `wait`. The gate the call waits on. The caller polls claimCall for the decision.",
+    )
+    hold_for_ms: int | None = Field(
+        None,
+        description="For `wait`. How long to hold the agent's call before it returns the error\nthat tells the agent to retry.\n",
+    )
+    reason: str | None = Field(
+        None, description="For `deny`. Why the call does not run."
+    )
+
+
+class Policy(BaseModel):
+    version: int = Field(
+        ...,
+        description="The stored version. 0 means no policy is stored, and `doc` is the built-in default.",
+    )
+    doc: PolicyDocument
+    created_at: AwareDatetime | None = None
+    warnings: list[PolicyWarning] | None = Field(
+        None,
+        description="The linter's warnings on the document, such as a write tool with no undo and\nno approval, or an irreversible tool that the policy allows\n",
+    )
 
 
 class SessionNarrativeResponse(BaseModel):

@@ -294,6 +294,11 @@ export function buildFetchHandler({
       }
     }
 
+    // A server without CONTINUA_AI_PREVIEW has no AI routes.
+    if (url.pathname.startsWith('/api/ai/')) {
+      return jsonResponse({ code: 'not_found', message: 'Resource not found' }, 404);
+    }
+
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
   };
 }

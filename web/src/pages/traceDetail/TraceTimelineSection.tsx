@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { formatDuration, getTraceTiming } from '../../utils/format';
+import { StepName } from '../../components/ui/TraceName';
+import { formatDuration, getTraceTiming, stepLabel } from '../../utils/format';
 import {
   buildTimelinePhases,
   buildTimelineRows,
@@ -10,8 +11,9 @@ import {
   type TimelineRowLevel,
   type TimelineRowType,
 } from '../../utils/timelineRows';
-import { deriveWaterfallWindow } from '../../utils/waterfallTime';
 import { InspectorEmptyState } from './CompactPayloadInspector';
+import { OpenStepButton } from './OpenStepButton';
+import { TimelineNotLoaded } from './TimelineNotLoaded';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
 const TIMELINE_FILTERS: Array<{ id: TimelineRowType | 'all'; label: string }> = [
@@ -21,10 +23,17 @@ const TIMELINE_FILTERS: Array<{ id: TimelineRowType | 'all'; label: string }> = 
   { id: 'log', label: 'Logs' },
 ];
 
-/** Chronological trace events with a zoomable phase ribbon and type filters. */
-export function TraceTimelineSection() {
-  const { events, selectSpanAndShowDetails, spanIndex, spans, trace } =
-    useTraceDetailWorkspace();
+// From lg up each event is one row under a header. Below lg the fixed columns
+// leave the message too little room, so the header is hidden and the message
+// goes on its own line under the offset, type, level, and span.
+const WIDE_COLUMNS = 'lg:grid-cols-[90px_70px_70px_220px_minmax(0,1fr)]';
+
+/**
+ * Chronological trace events with a zoomable phase ribbon and type filters.
+ * The step name of an event opens the step with `onOpenStep`.
+ */
+export function TraceTimelineSection({ onOpenStep }: { onOpenStep: (spanId: string) => void }) {
+  const { events, spanIndex, spans, timelineLoad, trace, traceEndMs } = useTraceDetailWorkspace();
   const [zoom, setZoom] = useState(1);
   const [filter, setFilter] = useState<TimelineRowType | 'all'>('all');
 
@@ -34,19 +43,8 @@ export function TraceTimelineSection() {
   );
   const { running } = getTraceTiming(trace);
   // A terminal trace without an end time is bounded by its last recorded activity.
+  // A running trace ends where the header and the steps are measured to.
   const boundedByActivity = !running && !trace.ended_at;
-  const traceEndMs = useMemo(
-    () =>
-      running
-        ? Date.now()
-        : (deriveWaterfallWindow({
-            traceStartedAt: trace.started_at,
-            traceEndedAt: trace.ended_at,
-            spans,
-            events,
-          })?.endMs ?? traceStartMs),
-    [events, running, spans, trace.ended_at, trace.started_at, traceStartMs]
-  );
   const totalMs = Math.max(traceEndMs - traceStartMs, 1);
 
   const rootSpanId = useMemo(() => findRootSpanId(spans), [spans]);
@@ -73,6 +71,10 @@ export function TraceTimelineSection() {
     return counts;
   }, [rows]);
 
+  if (!timelineLoad.hasSnapshot) {
+    return <TimelineNotLoaded className="px-5 py-4" />;
+  }
+
   const filteredRows = filter === 'all' ? rows : rows.filter((row) => row.type === filter);
 
   const filterCount = (id: TimelineRowType | 'all') =>
@@ -91,8 +93,8 @@ export function TraceTimelineSection() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center justify-between border-b border-[var(--c-border-subtle)] px-4 py-2.5">
-        <div className="flex gap-1 rounded-md border border-[var(--c-border)] bg-[var(--c-surface-muted)] p-0.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--c-border-subtle)] px-4 py-2.5">
+        <div className="flex flex-wrap gap-1 rounded-md border border-[var(--c-border)] bg-[var(--c-surface-muted)] p-0.5">
           {timelineFilters.map((option) => {
             const active = filter === option.id;
             return (
@@ -181,8 +183,7 @@ export function TraceTimelineSection() {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div
-          className="sticky top-0 z-[1] grid border-b border-[var(--c-border)] bg-[var(--c-table-head-bg)] px-4 py-1.5 text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--c-text-muted)]"
-          style={{ gridTemplateColumns: '90px 70px 70px 220px minmax(0, 1fr)' }}
+          className={`sticky top-0 z-[1] hidden border-b border-[var(--c-border)] bg-[var(--c-table-head-bg)] px-4 py-1.5 text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--c-text-muted)] lg:grid ${WIDE_COLUMNS}`}
         >
           <span>Offset</span>
           <span>Type</span>
@@ -197,21 +198,11 @@ export function TraceTimelineSection() {
           </InspectorEmptyState>
         ) : (
           filteredRows.map((row) => {
-            const canSelectSpan = Boolean(row.spanId && spanIndex.has(row.spanId));
+            const canOpenStep = Boolean(row.spanId && spanIndex.has(row.spanId));
             return (
-              <button
+              <div
                 key={row.id}
-                type="button"
-                disabled={!canSelectSpan}
-                onClick={
-                  canSelectSpan
-                    ? () => selectSpanAndShowDetails(row.spanId!)
-                    : undefined
-                }
-                className={`grid w-full items-baseline gap-0 border-b border-[var(--c-border-subtle)] px-4 py-1.5 text-left text-xs transition ${
-                  canSelectSpan ? 'cursor-pointer hover:bg-[var(--c-row-hover-bg)]' : 'cursor-default'
-                }`}
-                style={{ gridTemplateColumns: '90px 70px 70px 220px minmax(0, 1fr)' }}
+                className={`grid grid-cols-[auto_auto_auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-0.5 border-b border-[var(--c-border-subtle)] px-4 py-1.5 text-xs lg:gap-0 ${WIDE_COLUMNS}`}
               >
                 <span className="font-mono tabular-nums text-[var(--c-text-muted)]">
                   {formatOffset(row.offsetMs)}
@@ -228,10 +219,14 @@ export function TraceTimelineSection() {
                 >
                   {row.level}
                 </span>
-                <span className="truncate font-mono text-[var(--c-text-secondary)]">
-                  {row.spanName}
-                </span>
-                <span className="min-w-0 text-[var(--c-text-primary)]">
+                {canOpenStep ? (
+                  <OpenStepButton name={row.spanName} onOpen={() => onOpenStep(row.spanId!)} />
+                ) : (
+                  <span className="truncate font-mono text-[var(--c-text-secondary)]">
+                    <StepName name={row.spanName} />
+                  </span>
+                )}
+                <span className="col-span-full min-w-0 break-words text-[var(--c-text-primary)] lg:col-auto">
                   {row.message}
                   {row.meta ? (
                     <span className="ml-2.5 font-mono text-[11px] text-[var(--c-text-muted)]">
@@ -239,7 +234,7 @@ export function TraceTimelineSection() {
                     </span>
                   ) : null}
                 </span>
-              </button>
+              </div>
             );
           })
         )}
@@ -277,7 +272,7 @@ function TimelinePhaseRibbon({
               background: tone.bg,
               borderLeft: `2px solid ${tone.border}`,
             }}
-            title={`${phase.name} · ${formatDuration(phase.durationMs)}`}
+            title={`${stepLabel(phase.name)} · ${formatDuration(phase.durationMs)}`}
           />
         );
       })}

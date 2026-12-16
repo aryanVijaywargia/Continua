@@ -27,6 +27,11 @@ multiple places.
 
 When an ingest request returns, the trace totals already include that batch.
 
+A token total stops at 9,223,372,036,854,775,807, the largest 64-bit integer. One span
+holds at most 1,000,000,000,000 tokens, but a trace has no span limit. A trace whose
+`end_time` is before its `start_time`, which records from different batches can give it,
+has no duration.
+
 ## Token buckets
 
 `set_tokens` accepts named buckets:
@@ -42,8 +47,10 @@ If you only set `prompt` and `completion`, the SDK and server compute `total` fo
 
 ## Cost
 
-`set_cost(value)` accepts a `float` (USD by default; Continua does not enforce a
-currency). Costs are summed across spans into the trace and session totals.
+`set_cost(value)` accepts a `float` from 0 to 999,999.999999 (USD by default; Continua
+does not enforce a currency). The SDK raises `ValueError` for a value outside that range,
+because the server rejects the whole batch. Costs are summed across spans into the trace
+and session totals.
 
 If your provider reports costs in micro-units, convert before calling `set_cost` so
 totals are comparable across providers.

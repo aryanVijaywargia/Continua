@@ -212,4 +212,55 @@ describe('client', () => {
     expect(shouldRetryQuery(0, new TypeError('Failed to fetch'))).toBe(true);
     expect(shouldRetryQuery(3, new TypeError('Failed to fetch'))).toBe(false);
   });
+
+  it('keeps the code, message and detail of a JSON error answer', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ code: 'comparison_too_large', message: 'Too many spans', detail: { max_spans: 5 } }, 422)
+    );
+
+    await expect(fetchAPI('/api/traces')).rejects.toMatchObject({
+      status: 422,
+      code: 'comparison_too_large',
+      message: 'Too many spans',
+      detail: { max_spans: 5 },
+    });
+  });
+
+  it('reports the text of a plain-text error answer, trimmed and limited', async () => {
+    const reason = "Invalid format for parameter id: error unmarshaling 'not-a-uuid' text as *uuid.UUID";
+    fetchMock.mockResolvedValueOnce(
+      new Response(`${reason}\n`, { status: 400, headers: { 'Content-Type': 'text/plain' } })
+    );
+    fetchMock.mockResolvedValueOnce(
+      new Response('x'.repeat(500), { status: 500, headers: { 'Content-Type': 'text/plain' } })
+    );
+
+    await expect(fetchAPI('/api/traces/not-a-uuid')).rejects.toMatchObject({
+      status: 400,
+      message: reason,
+    });
+    await expect(fetchAPI('/api/traces')).rejects.toMatchObject({
+      status: 500,
+      message: `${'x'.repeat(200)}…`,
+    });
+  });
+
+  it('reports the status of an error answer with no text or an HTML page', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 502, statusText: 'Bad Gateway' }));
+    fetchMock.mockResolvedValueOnce(
+      new Response('<html><body>Proxy error</body></html>', {
+        status: 503,
+        headers: { 'Content-Type': 'text/html' },
+      })
+    );
+
+    await expect(fetchAPI('/api/traces')).rejects.toMatchObject({
+      status: 502,
+      message: 'HTTP 502 Bad Gateway',
+    });
+    await expect(fetchAPI('/api/traces')).rejects.toMatchObject({
+      status: 503,
+      message: 'HTTP 503',
+    });
+  });
 });
