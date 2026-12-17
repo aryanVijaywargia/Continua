@@ -490,6 +490,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{id}/digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a compact outline of one run
+         * @description Returns the run's totals, its failure, the calls that need a look and the first
+         *     and last calls in order, with the state, the effect, the gate and the undo state of
+         *     each call. It carries no arguments and no results. It reads the journal and the
+         *     run's trace, and does not start the engine.
+         *
+         */
+        get: operations["getRunDigest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{id}/finish": {
         parameters: {
             query?: never;
@@ -2072,7 +2096,7 @@ export interface components {
             mode: components["schemas"]["AIRunMode"];
             context?: components["schemas"]["AIRunContext"];
         };
-        /** @description What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about. */
+        /** @description What the user looks at. The run reads it before the first turn. Without it, the run reads the trace, the session or the engine run that the thread is about. */
         AIRunContext: {
             /** Format: uuid */
             trace_id?: string;
@@ -2080,6 +2104,11 @@ export interface components {
             span_id?: string;
             /** Format: uuid */
             session_id?: string;
+            /**
+             * Format: uuid
+             * @description The id of an engine v2 run (getRun)
+             */
+            run_id?: string;
         };
         /** @description One event of a run. Each type has its own fields:
          *
@@ -2701,6 +2730,11 @@ export interface components {
             id: string;
             /** @description External trace identifier the producer sent */
             trace_id?: string;
+            /**
+             * Format: uuid
+             * @description The engine v2 run whose trace this is (getRunDigest), if it has one
+             */
+            run_id?: string;
             name: string;
             /** @enum {string} */
             status: "RUNNING" | "COMPLETED" | "FAILED";
@@ -3633,6 +3667,188 @@ export interface components {
         RunDetail: components["schemas"]["Run"] & {
             steps: components["schemas"]["RunStep"][];
             gates: components["schemas"]["Gate"][];
+        };
+        /** @description Compact outline of one run. It carries no arguments and no results. Text of the
+         *     program is cut to 100 characters (names) or 120 (errors and comments).
+         *      */
+        RunDigest: {
+            run: components["schemas"]["RunDigestRun"];
+            trace: components["schemas"]["TraceDigestTrace"];
+            totals: components["schemas"]["RunDigestTotals"];
+            failure?: components["schemas"]["RunDigestFailure"];
+            /** @description At most 8 calls that need a look, the most important kind first: the last
+             *     failed call of a failed run, then the calls in doubt, failed, open, diverged,
+             *     with a gate, and with an undo. totals counts all of them. A call can be here
+             *     and in `calls`.
+             *      */
+            notable_calls: components["schemas"]["RunDigestCall"][];
+            /** @description The first 2 and the last 6 calls of the run, in `seq` order */
+            calls: components["schemas"]["RunDigestCall"][];
+            /** @description Number of calls left out of `calls` after the second one */
+            calls_omitted: number;
+        };
+        RunDigestRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            trace_id: string;
+            /** Format: uuid */
+            session_id?: string;
+            name: string;
+            origin: components["schemas"]["RunOrigin"];
+            status: components["schemas"]["RunStatus"];
+            mode: components["schemas"]["RunMode"];
+            /**
+             * Format: uuid
+             * @description The run that this one replays
+             */
+            source_run_id?: string;
+            /**
+             * Format: int64
+             * @description The last source step in the replay set. Absent means the whole source run.
+             */
+            replay_through_seq?: number;
+            /** @description True after "go live" dropped the rest of the replay set. Only a run with `source_run_id` has it. */
+            replay_released?: boolean;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: date-time */
+            last_call_at?: string;
+            /**
+             * Format: int64
+             * @description For a run that has not ended, the time since it started
+             */
+            duration_ms?: number;
+        };
+        /** @description Counts of the run's calls, and the tokens and the cost of its trace. The trace has
+         *     tokens only for the model calls that something exported to it.
+         *      */
+        RunDigestTotals: {
+            call_count: number;
+            write_count: number;
+            /** @description The calls that failed or returned an error result */
+            failed_count: number;
+            /** @description The calls that may have run, with no result */
+            in_doubt_count: number;
+            /** @description The calls that run, wait for a gate, or wait for an executor */
+            open_count: number;
+            /** @description The calls that their caller gave up before they went upstream. They are no failures. */
+            abandoned_count: number;
+            /** @description The calls whose recorded result a new pass of the run got */
+            resumed_count: number;
+            /** @description The calls that served a recorded result of the source run */
+            replayed_count: number;
+            diverged_count: number;
+            gate_count: number;
+            pending_gate_count: number;
+            undo?: components["schemas"]["RunDigestUndo"];
+            /** Format: int64 */
+            tokens_in: number;
+            /** Format: int64 */
+            tokens_out: number;
+            cost_usd?: number;
+        };
+        /** @description The calls by undo state. Absent when no call has one. */
+        RunDigestUndo: {
+            available: number;
+            manual: number;
+            irreversible: number;
+            queued: number;
+            done: number;
+            failed: number;
+        };
+        /** @description How the run failed. Present when the run failed. */
+        RunDigestFailure: {
+            /** @description First line of the run's error, at most 120 characters */
+            error_preview?: string;
+            /**
+             * Format: int64
+             * @description The last call that failed, the first of `notable_calls`. The run can have failed
+             *     for another reason.
+             *
+             */
+            last_failed_seq?: number;
+        };
+        RunDigestCall: {
+            /** Format: uuid */
+            trace_id: string;
+            /** @description External identifier of the call's span */
+            span_id: string;
+            /**
+             * Format: uuid
+             * @description Internal span UUID, the span_uuid that getSpanPayload takes
+             */
+            span_uuid?: string;
+            /**
+             * Format: int64
+             * @description The order of begin in the run, from 1
+             */
+            seq: number;
+            /** @description `{server}/{tool}`, or the name that the program gave the step */
+            name: string;
+            kind: components["schemas"]["StepKind"];
+            effect: components["schemas"]["StepEffect"];
+            status: components["schemas"]["StepStatus"];
+            /** @description True when the call returned an error result. Its `status` is `completed` all the same. */
+            is_error?: boolean;
+            /**
+             * Format: int64
+             * @description The number of times that the call went out, when it is over 1
+             */
+            attempt?: number;
+            /**
+             * Format: int64
+             * @description For a running call, the time since it started. Absent for a call in doubt.
+             */
+            duration_ms?: number;
+            /** @description First line of the call's error, at most 120 characters */
+            error_preview?: string;
+            /** @description True when a new pass of the run got the recorded result of this call */
+            resumed?: boolean;
+            /** @description True when the call differed from the recorded one */
+            diverged?: boolean;
+            /**
+             * Format: int64
+             * @description The step of the source run whose result a `replayed` call served
+             */
+            source_seq?: number;
+            gate?: components["schemas"]["RunDigestGate"];
+            /** @description Absent for `none` */
+            undo_state?: components["schemas"]["UndoState"];
+            /**
+             * Format: int64
+             * @description For an `undo` call, the call that it compensates
+             */
+            compensates_seq?: number;
+        };
+        /** @description The gate that the call waited on, and the decision */
+        RunDigestGate: {
+            kind: components["schemas"]["GateKind"];
+            status: components["schemas"]["GateStatus"];
+            policy_rule?: string;
+            /** Format: date-time */
+            requested_at: string;
+            /**
+             * Format: date-time
+             * @description Only a pending gate has it
+             */
+            expires_at?: string;
+            verdict?: components["schemas"]["GateVerdict"];
+            scope?: components["schemas"]["GateScope"];
+            /** @description True when the decision changed the arguments */
+            edited_input?: boolean;
+            /**
+             * Format: int64
+             * @description The recorded step that `use_recorded` chose
+             */
+            candidate_seq?: number;
+            /** @description First line of the comment, at most 120 characters */
+            comment_preview?: string;
+            decided_by?: string;
+            /** Format: date-time */
+            decided_at?: string;
         };
         /** @enum {string} */
         FinishRunStatus: "completed" | "failed";
@@ -5521,10 +5737,15 @@ export interface operations {
             query?: {
                 /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
+                /** @description Filter by status. */
                 status?: components["schemas"]["RunStatus"];
+                /** @description Filter by what created the run. */
                 origin?: components["schemas"]["RunOrigin"];
+                /** @description Filter by the exact name of the run. */
                 name?: string;
+                /** @description The most runs to return. */
                 limit?: number;
+                /** @description The number of runs to skip. */
                 offset?: number;
             };
             header?: never;
@@ -5600,6 +5821,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
+        };
+    };
+    getRunDigest: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The id of the run, from the id field of a run or the run_id of a trace. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The outline of the run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDigest"];
                 };
             };
             401: components["responses"]["Unauthorized"];

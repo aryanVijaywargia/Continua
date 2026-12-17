@@ -193,7 +193,7 @@ func TestPromptFor(t *testing.T) {
 		}
 		return out
 	}
-	trace, session := Focus{TraceID: uuid.New()}, Focus{SessionID: uuid.New()}
+	trace, session, engineRun := Focus{TraceID: uuid.New()}, Focus{SessionID: uuid.New()}, Focus{RunID: uuid.New()}
 	for _, tc := range []struct {
 		name  string
 		caps  llm.Caps
@@ -202,6 +202,7 @@ func TestPromptFor(t *testing.T) {
 	}{
 		{"a trace", llm.Caps{Tools: true, ContextWindow: smallWindow}, trace, []string{"find_in_trace", "get_span", "list_spans"}},
 		{"a session", llm.Caps{Tools: true, ContextWindow: smallWindow}, session, []string{"find_in_trace", "get_span", "get_trace_digest", "list_spans", "list_traces"}},
+		{"an engine run", llm.Caps{Tools: true, ContextWindow: smallWindow}, engineRun, []string{"find_in_trace", "get_span", "get_trace_digest", "list_spans"}},
 		{"the project", llm.Caps{Tools: true, ContextWindow: 16_384}, Focus{}, []string{"find_in_trace", "get_span", "get_trace_digest", "list_spans", "list_traces"}},
 		{"no tools", llm.Caps{ContextWindow: smallWindow}, trace, []string{}},
 		{"a large window", llm.Caps{Tools: true, ContextWindow: 32_768}, trace, names(fullPrompt())},

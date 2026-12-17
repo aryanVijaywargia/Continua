@@ -82,25 +82,30 @@ func timelineEventToDigest(event *TimelineEvent) digest.Event {
 	return out
 }
 
+func digestTraceToAPI(trace *store.TraceRead) TraceDigestTrace {
+	summary := traceDetailToAPI(trace)
+	return TraceDigestTrace{
+		Id:         summary.Id,
+		TraceId:    stringPtr(trace.TraceID),
+		RunId:      summary.RunId,
+		Name:       summary.Name,
+		Status:     TraceDigestTraceStatus(summary.Status),
+		StartedAt:  &summary.StartedAt,
+		EndedAt:    summary.EndedAt,
+		DurationMs: trace.DurationMs,
+	}
+}
+
 func traceDigestToAPI(trace *store.TraceRead, spanCount int, d *digest.Digest) TraceDigest {
-	summary := traceToAPI(trace)
 	resp := TraceDigest{
-		Trace: TraceDigestTrace{
-			Id:         summary.Id,
-			TraceId:    stringPtr(trace.TraceID),
-			Name:       summary.Name,
-			Status:     TraceDigestTraceStatus(summary.Status),
-			StartedAt:  &summary.StartedAt,
-			EndedAt:    summary.EndedAt,
-			DurationMs: trace.DurationMs,
-		},
+		Trace: digestTraceToAPI(trace),
 		Totals: TraceDigestTotals{
 			SpanCount:       spanCount,
 			FailedSpanCount: d.FailedSpanCount,
 			ErrorEventCount: d.ErrorEventCount,
 			TokensIn:        trace.TotalTokensIn,
 			TokensOut:       trace.TotalTokensOut,
-			CostUsd:         summary.TotalCostUsd,
+			CostUsd:         traceToAPI(trace).TotalCostUsd,
 		},
 		RootCauseCandidates: digestSpansToAPI(trace.ID, d.RootCauseCandidates),
 		FailingSpans:        digestSpansToAPI(trace.ID, d.FailingSpans),

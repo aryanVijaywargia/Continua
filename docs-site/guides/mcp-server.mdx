@@ -136,6 +136,25 @@ console URL. In Claude Code:
 
 `continua tools list` prints the tools.
 
+### Engine runs
+
+An engine run is the journal of the calls of one agent or program. Two tools read it, in the
+same way as the [Engine runs](/debugger/engine-runs#engine-v2-runs) page:
+
+- `list_runs` returns the runs of the project, newest first, with the number of steps that
+  failed or are in doubt.
+- `get_run_digest` returns a compact outline of one run: why it failed, the calls that need
+  attention, the first and the last calls in order, and the totals. A call shows its effect
+  (`read` or `write`), and a result that came from an earlier pass or a replay. It also shows
+  its approval and its undo state when the run has them.
+
+The digest shows no arguments and no results. Each call in it has a `span_uuid`, with which
+`get_span` reads them.
+
+These tools only read the journal. They do not start the engine or create its tables. A
+project without runs gets an empty list. On Postgres there are no such runs, and both tools
+answer with the error `engine_unavailable`.
+
 ## What the agent sees
 
 Each result holds metadata: names, status, timings, tokens, cost, ids, tags, links to the

@@ -64,6 +64,29 @@ var Registry = []Tool{
 		},
 	},
 	{
+		Name:           "get_run_digest",
+		Description:    "Start here for one engine run. Returns a compact outline of its journal without arguments and results: totals, the failure, the calls that need a look (in doubt, failed, open, diverged, gated or undone) and the first and last calls in order, each with its state, read or write effect, gate decision, span ids and deep link. A call in_doubt may have run and has no result. For the calls in between use list_spans, and for arguments and results get_span, with the run's trace_id as id.",
+		ReadOnly:       true,
+		MaxResultBytes: 20000,
+		Method:         "GET",
+		Path:           "/v1/runs/{id}/digest",
+		PathParams:     []string{"id"},
+		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"id\":{\"description\":\"The id of the run, from the id field of a run or the run_id of a trace.\",\"format\":\"uuid\",\"type\":\"string\"}},\"required\":[\"id\"],\"type\":\"object\"}"),
+		Entities: []Entity{
+			{Kind: "span", Path: []string{"calls", "*"}},
+			{Kind: "span", Path: []string{"notable_calls", "*"}},
+			{Kind: "run", Path: []string{"run"}},
+			{Kind: "trace", Path: []string{"trace"}},
+		},
+		Untrusted: []UntrustedField{
+			{Source: "step.error", Path: []string{"calls", "*", "error_preview"}},
+			{Source: "gate.comment", Path: []string{"calls", "*", "gate", "comment_preview"}},
+			{Source: "run.error", Path: []string{"failure", "error_preview"}},
+			{Source: "step.error", Path: []string{"notable_calls", "*", "error_preview"}},
+			{Source: "gate.comment", Path: []string{"notable_calls", "*", "gate", "comment_preview"}},
+		},
+	},
+	{
 		Name:           "get_session",
 		Description:    "Get one session by its id: external id, name, user, metadata and trace count.",
 		ReadOnly:       true,
@@ -187,6 +210,27 @@ var Registry = []Tool{
 		Untrusted: []UntrustedField{
 			{Source: "event.message", Path: []string{"events", "*", "message"}},
 			{Source: "event.payload", Path: []string{"events", "*", "payload"}},
+		},
+	},
+	{
+		Name:           "list_runs",
+		Description:    "List the engine runs of the project, newest first. An engine run is the journal of the calls that one agent or program made through Continua, and it has one trace. Filters: status, origin and exact name. Returns each run's id, trace_id, name, status, times, error, url and step_counts: the number of its calls, of the failed ones and of the ones in doubt. Page with limit and offset; a page cut to fit has next_offset. Then read one run with get_run_digest.",
+		ReadOnly:       true,
+		MaxResultBytes: 24000,
+		Method:         "GET",
+		Path:           "/v1/runs",
+		Paging:         "offset",
+		QueryParams:    []string{"limit", "name", "offset", "origin", "status"},
+		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"limit\":{\"default\":50,\"description\":\"The most runs to return.\",\"maximum\":200,\"minimum\":1,\"type\":\"integer\"},\"name\":{\"description\":\"Filter by the exact name of the run.\",\"type\":\"string\"},\"offset\":{\"default\":0,\"description\":\"The number of runs to skip.\",\"minimum\":0,\"type\":\"integer\"},\"origin\":{\"description\":\"Filter by what created the run.\",\"enum\":[\"gateway\",\"sdk\"],\"type\":\"string\"},\"status\":{\"description\":\"Filter by status.\",\"enum\":[\"armed\",\"open\",\"waiting_gate\",\"completed\",\"failed\",\"cancelled\"],\"type\":\"string\"}},\"type\":\"object\"}"),
+		Entities: []Entity{
+			{Kind: "run", Path: []string{"runs", "*"}},
+		},
+		Untrusted: []UntrustedField{
+			{Source: "run.error", Path: []string{"runs", "*", "error"}},
+			{Source: "run.launch", Path: []string{"runs", "*", "launch"}},
+			{Source: "run.output", Path: []string{"runs", "*", "output"}},
+			{Source: "run.overrides", Path: []string{"runs", "*", "overrides"}},
+			{Source: "run.tool_catalog", Path: []string{"runs", "*", "tool_catalog_ref"}},
 		},
 	},
 	{

@@ -28,11 +28,11 @@
 // A tool that takes limit and offset pages by offset; one that takes limit and after or
 // cursor pages by cursor. The dispatcher continues a cut page with them.
 //
-// Two schema extensions shape the answers. x-continua-entity (trace, span or session)
+// Two schema extensions shape the answers. x-continua-entity (trace, span, session or run)
 // on a schema marks the objects that get a url deep link: a trace or a session needs an
-// id property, a span trace_id and span_id. x-continua-untrusted on a property names the
-// source of ingested data, such as span.output, which reaches a model in an envelope
-// that marks it untrusted. A source that ends in .error or .error_message is error text:
+// id property, a span trace_id and span_id, and an engine run id and trace_id.
+// x-continua-untrusted on a property names the source of ingested data, such as
+// span.output, which reaches a model in an envelope that marks it untrusted. A source that ends in .error or .error_message is error text:
 // MCP returns the start of it, and leaves every other marked field out until a client
 // asks for payloads. Generation checks every 2xx answer, and fails when one is not
 // application/json; when it is recursive, because a path cannot name every level of it;
@@ -608,6 +608,7 @@ var entityFields = map[string][]string{
 	"trace":   {"id"},
 	"session": {"id"},
 	"span":    {"trace_id", "span_id"},
+	"run":     {"id", "trace_id"},
 }
 
 // checkRoot fails when the root of an answer is not an object, which the dispatcher
@@ -651,7 +652,7 @@ func (w *walker) walk(schema node, path []string) error {
 	if kind, ok := schema["x-continua-entity"]; ok {
 		fields, known := entityFields[fmt.Sprint(kind)]
 		if !known {
-			return fmt.Errorf("x-continua-entity %v: want trace, span or session", kind)
+			return fmt.Errorf("x-continua-entity %v: want trace, span, session or run", kind)
 		}
 		props, err := w.properties(schema)
 		if err != nil {

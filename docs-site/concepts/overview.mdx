@@ -118,6 +118,7 @@ needs the SQLite store, and its contract is not frozen. These endpoints work:
 POST /v1/runs                          (create a run, or get the one with this run_key)
 GET  /v1/runs
 GET  /v1/runs/{id}                     (with its steps and gates)
+GET  /v1/runs/{id}/digest              (compact outline: failure, calls in doubt, gates, replay, undo, totals)
 POST /v1/runs/{id}/finish
 POST /v1/runs/{id}/cancel
 POST /v1/runs/{id}/calls:begin         (before the call: run it, use a result, or stop)

@@ -1,4 +1,5 @@
-// Package digest builds agent-sized views of one trace. Its analyses are a Go port
+// Package digest builds agent-sized views of one trace, and of one engine run from its
+// journal (run.go). The analyses of a trace are a Go port
 // of the debugger's: web/src/utils/failureAnalysis.ts, retrySafety.ts and
 // waitStallAnalysis.ts. Given the spans and timeline events that the API returns,
 // both give the same findings; the Go and Vitest parity tests run the fixtures in

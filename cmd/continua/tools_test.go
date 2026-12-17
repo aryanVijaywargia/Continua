@@ -67,6 +67,14 @@ func TestToolsCallOnSQLite(t *testing.T) {
 		"text": `{"alert":"Agent workflow stalled: no step completed in 10 minutes"}`,
 	}, trace["input"])
 
+	// No engine ran yet, so there are no runs, and no tables for them after the read.
+	out, err = runTools(t, "call", "list_runs", "--project", "demo")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"content_trust": "untrusted_trace_data", "runs": [], "total": 0}`, out)
+	versions, err := sqlite.SchemaVersions(context.Background(), filepath.Join(home, "continua.db"))
+	require.NoError(t, err)
+	assert.NotContains(t, versions, "engine")
+
 	_, err = runTools(t, "call", "list_traces", "--project", "absent")
 	require.EqualError(t, err, `no project is named "absent"`)
 	_, err = runTools(t, "call", "list_traces", "--project", "demo", "--args", `{"project_id": "`+id+`"}`)

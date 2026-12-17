@@ -174,7 +174,7 @@ class AIRunLimits(BaseModel):
 
 class AIRunContext(BaseModel):
     """
-    What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
+    What the user looks at. The run reads it before the first turn. Without it, the run reads the trace, the session or the engine run that the thread is about.
     """
 
     trace_id: UUID | None = None
@@ -182,6 +182,7 @@ class AIRunContext(BaseModel):
         None, description="The `span_id` of the selected span. It needs `trace_id`."
     )
     session_id: UUID | None = None
+    run_id: UUID | None = Field(None, description="The id of an engine v2 run (getRun)")
 
 
 class Type(Enum):
@@ -742,6 +743,10 @@ class TraceDigestTrace(BaseModel):
     id: UUID
     trace_id: str | None = Field(
         None, description="External trace identifier the producer sent"
+    )
+    run_id: UUID | None = Field(
+        None,
+        description="The engine v2 run whose trace this is (getRunDigest), if it has one",
     )
     name: str
     status: Status3
@@ -1754,6 +1759,60 @@ class RunStepCounts(BaseModel):
         ..., description="The steps that failed or returned an error result"
     )
     in_doubt: int
+
+
+class RunDigestRun(BaseModel):
+    id: UUID
+    trace_id: UUID
+    session_id: UUID | None = None
+    name: str
+    origin: RunOrigin
+    status: RunStatus
+    mode: RunMode
+    source_run_id: UUID | None = Field(
+        None, description="The run that this one replays"
+    )
+    replay_through_seq: int | None = Field(
+        None,
+        description="The last source step in the replay set. Absent means the whole source run.",
+    )
+    replay_released: bool | None = Field(
+        None,
+        description='True after "go live" dropped the rest of the replay set. Only a run with `source_run_id` has it.',
+    )
+    started_at: AwareDatetime
+    ended_at: AwareDatetime | None = None
+    last_call_at: AwareDatetime | None = None
+    duration_ms: int | None = Field(
+        None, description="For a run that has not ended, the time since it started"
+    )
+
+
+class RunDigestUndo(BaseModel):
+    """
+    The calls by undo state. Absent when no call has one.
+    """
+
+    available: int
+    manual: int
+    irreversible: int
+    queued: int
+    done: int
+    failed: int
+
+
+class RunDigestFailure(BaseModel):
+    """
+    How the run failed. Present when the run failed.
+    """
+
+    error_preview: str | None = Field(
+        None, description="First line of the run's error, at most 120 characters"
+    )
+    last_failed_seq: int | None = Field(
+        None,
+        description="The last call that failed, the first of `notable_calls`. The run can have failed\nfor another reason.\n",
+    )
 
 
 class FinishRunStatus(Enum):
@@ -2821,6 +2880,70 @@ class RunDetail(Run):
     gates: list[Gate]
 
 
+class RunDigestTotals(BaseModel):
+    """
+    Counts of the run's calls, and the tokens and the cost of its trace. The trace has
+    tokens only for the model calls that something exported to it.
+
+    """
+
+    call_count: int
+    write_count: int
+    failed_count: int = Field(
+        ..., description="The calls that failed or returned an error result"
+    )
+    in_doubt_count: int = Field(
+        ..., description="The calls that may have run, with no result"
+    )
+    open_count: int = Field(
+        ..., description="The calls that run, wait for a gate, or wait for an executor"
+    )
+    abandoned_count: int = Field(
+        ...,
+        description="The calls that their caller gave up before they went upstream. They are no failures.",
+    )
+    resumed_count: int = Field(
+        ..., description="The calls whose recorded result a new pass of the run got"
+    )
+    replayed_count: int = Field(
+        ..., description="The calls that served a recorded result of the source run"
+    )
+    diverged_count: int
+    gate_count: int
+    pending_gate_count: int
+    undo: RunDigestUndo | None = None
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float | None = None
+
+
+class RunDigestGate(BaseModel):
+    """
+    The gate that the call waited on, and the decision
+    """
+
+    kind: GateKind
+    status: GateStatus
+    policy_rule: str | None = None
+    requested_at: AwareDatetime
+    expires_at: AwareDatetime | None = Field(
+        None, description="Only a pending gate has it"
+    )
+    verdict: GateVerdict | None = None
+    scope: GateScope | None = None
+    edited_input: bool | None = Field(
+        None, description="True when the decision changed the arguments"
+    )
+    candidate_seq: int | None = Field(
+        None, description="The recorded step that `use_recorded` chose"
+    )
+    comment_preview: str | None = Field(
+        None, description="First line of the comment, at most 120 characters"
+    )
+    decided_by: str | None = None
+    decided_at: AwareDatetime | None = None
+
+
 class ForkRunResponse(BaseModel):
     run: Run
     launch_command: str | None = Field(
@@ -2975,6 +3098,52 @@ class IngestRequest(BaseModel):
     events: list[IngestEventInput] | None = None
 
 
+class RunDigestCall(BaseModel):
+    trace_id: UUID
+    span_id: str = Field(..., description="External identifier of the call's span")
+    span_uuid: UUID | None = Field(
+        None, description="Internal span UUID, the span_uuid that getSpanPayload takes"
+    )
+    seq: int = Field(..., description="The order of begin in the run, from 1")
+    name: str = Field(
+        ..., description="`{server}/{tool}`, or the name that the program gave the step"
+    )
+    kind: StepKind
+    effect: StepEffect
+    status: StepStatus
+    is_error: bool | None = Field(
+        None,
+        description="True when the call returned an error result. Its `status` is `completed` all the same.",
+    )
+    attempt: int | None = Field(
+        None,
+        description="The number of times that the call went out, when it is over 1",
+    )
+    duration_ms: int | None = Field(
+        None,
+        description="For a running call, the time since it started. Absent for a call in doubt.",
+    )
+    error_preview: str | None = Field(
+        None, description="First line of the call's error, at most 120 characters"
+    )
+    resumed: bool | None = Field(
+        None,
+        description="True when a new pass of the run got the recorded result of this call",
+    )
+    diverged: bool | None = Field(
+        None, description="True when the call differed from the recorded one"
+    )
+    source_seq: int | None = Field(
+        None,
+        description="The step of the source run whose result a `replayed` call served",
+    )
+    gate: RunDigestGate | None = None
+    undo_state: UndoState | None = Field(None, description="Absent for `none`")
+    compensates_seq: int | None = Field(
+        None, description="For an `undo` call, the call that it compensates"
+    )
+
+
 class AIThreadDetail(BaseModel):
     thread: AIThread
     runs: list[AIThreadRun]
@@ -2986,3 +3155,26 @@ class SessionCompareResponse(BaseModel):
     candidate: CompareTraceHeader
     summary: CompareSummary
     span_diffs: list[SpanDiffRow]
+
+
+class RunDigest(BaseModel):
+    """
+    Compact outline of one run. It carries no arguments and no results. Text of the
+    program is cut to 100 characters (names) or 120 (errors and comments).
+
+    """
+
+    run: RunDigestRun
+    trace: TraceDigestTrace
+    totals: RunDigestTotals
+    failure: RunDigestFailure | None = None
+    notable_calls: list[RunDigestCall] = Field(
+        ...,
+        description="At most 8 calls that need a look, the most important kind first: the last\nfailed call of a failed run, then the calls in doubt, failed, open, diverged,\nwith a gate, and with an undo. totals counts all of them. A call can be here\nand in `calls`.\n",
+    )
+    calls: list[RunDigestCall] = Field(
+        ..., description="The first 2 and the last 6 calls of the run, in `seq` order"
+    )
+    calls_omitted: int = Field(
+        ..., description="Number of calls left out of `calls` after the second one"
+    )

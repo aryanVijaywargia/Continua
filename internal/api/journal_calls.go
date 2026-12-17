@@ -45,6 +45,28 @@ func (s *Server) engineV2Project(w http.ResponseWriter, r *http.Request) (*super
 	return engine, projectID, ok
 }
 
+// journalReads returns the journal to read from and the project of the request, or
+// answers and returns false. It does not start the engine.
+func (s *Server) journalReads(w http.ResponseWriter, r *http.Request) (*journal.Store, uuid.UUID, bool) {
+	projectID, ok := requestProjectID(w, r)
+	if !ok {
+		return nil, uuid.Nil, false
+	}
+	if s.journal != nil {
+		return s.journal, projectID, true
+	}
+	engine, ok := s.engineV2(w)
+	if !ok {
+		return nil, uuid.Nil, false
+	}
+	reads, err := engine.Journal(r.Context())
+	if err != nil {
+		writeEngineV2Error(w, r, err)
+		return nil, uuid.Nil, false
+	}
+	return reads, projectID, true
+}
+
 // CreateRun implements ServerInterface.
 func (s *Server) CreateRun(w http.ResponseWriter, r *http.Request) {
 	engine, projectID, ok := s.engineV2Project(w, r)
@@ -83,7 +105,7 @@ func (s *Server) CreateRun(w http.ResponseWriter, r *http.Request) {
 
 // ListRuns implements ServerInterface.
 func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams) {
-	engine, projectID, ok := s.engineV2Project(w, r)
+	reads, projectID, ok := s.journalReads(w, r)
 	if !ok {
 		return
 	}
@@ -96,11 +118,6 @@ func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRun
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
-	}
-	reads, err := engine.Journal(r.Context())
-	if err != nil {
-		writeEngineV2Error(w, r, err)
-		return
 	}
 	limit, offset := normalizePagination(params.Limit, params.Offset)
 	list, err := reads.ListRuns(r.Context(), journal.RunFilter{
@@ -123,13 +140,8 @@ func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRun
 
 // GetRun implements ServerInterface.
 func (s *Server) GetRun(w http.ResponseWriter, r *http.Request, id RunId, _ GetRunParams) {
-	engine, projectID, ok := s.engineV2Project(w, r)
+	reads, projectID, ok := s.journalReads(w, r)
 	if !ok {
-		return
-	}
-	reads, err := engine.Journal(r.Context())
-	if err != nil {
-		writeEngineV2Error(w, r, err)
 		return
 	}
 	detail, err := reads.GetRun(r.Context(), projectID, id)

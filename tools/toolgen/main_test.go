@@ -239,6 +239,7 @@ func TestParse_Rejects(t *testing.T) {
 		{name: "an unknown field", old: "readOnly: true\n", new: "readOnly: true\n        hidden: true\n", wantErr: `unknown field "hidden"`},
 		{name: "a name that is not snake_case", old: "name: find_things", new: "name: Find-Things", wantErr: "not snake_case"},
 		{name: "a span without its span_id", old: "    span_id: {type: string}", wantErr: "a span entity needs the property span_id"},
+		{name: "a run without its trace_id", old: "x-continua-entity: trace", new: "x-continua-entity: run", wantErr: "a run entity needs the property trace_id"},
 		{name: "an unmarked object", old: metadata, new: "metadata: {type: object}", wantErr: "things.*.metadata holds free-form data"},
 		{name: "an unmarked open object", old: metadata, new: "metadata: {type: object, properties: {a: {type: string}}, additionalProperties: true}", wantErr: "things.*.metadata holds free-form data"},
 		{name: "an unmarked value of any type", old: metadata, new: "metadata: {description: Any JSON.}", wantErr: "things.*.metadata holds free-form data"},

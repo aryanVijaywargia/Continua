@@ -23,6 +23,7 @@ import (
 	"github.com/continua-ai/continua/internal/ai/llm/llmtest"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/config"
+	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 )
@@ -53,7 +54,7 @@ func newAIWorld(t *testing.T, turns ...llmtest.Turn) *aiWorld {
 	s := testutil.NewStore(t)
 	w := &aiWorld{server: NewServer(s, nil), store: s, script: llmtest.New(turns...), project: testutil.CreateProject(t, s)}
 	w.models = &scriptedModels{model: ai.Model{Provider: w.script, ProviderName: "fake", Name: t.Name()}}
-	runner := agent.NewRunner(s, w.models, NewInProcessRouter(NewServer(s, nil), middleware.NewLocalProjectResolver(s)))
+	runner := agent.NewRunner(s, w.models, NewInProcessRouter(NewReadServer(s, testutil.Journal(s)), middleware.NewLocalProjectResolver(s)))
 	w.server.aiService = func() *ai.Service { return nil }
 	w.server.aiRunner = func() *agent.Runner { return runner }
 	w.http = httptest.NewUnstartedServer(newProjectRouter(w.server, s))
@@ -444,6 +445,55 @@ func TestAIThreadEndpoints(t *testing.T) {
 	resp := w.request(context.Background(), t, http.MethodDelete, "/api/ai/threads/"+thread.Id.String(), "", w.project.ID)
 	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assert.Equal(t, "not_found", callAI[Error](t, w, http.MethodGet, "/api/ai/threads/"+thread.Id.String(), "", http.StatusNotFound).Code)
+}
+
+// A run about an engine run starts from its digest, and can cite the run and its calls. The
+// request or the thread names the engine run. Postgres has none, and the run says so.
+func TestAIRunAboutAnEngineRun(t *testing.T) {
+	w := newAIWorld(t)
+	w.http.Start()
+	runID := uuid.New()
+	var want []string
+	if j := testutil.Journal(w.store); j != nil {
+		trace := testutil.UpsertTrace(t, w.store, &store.UpsertTraceParams{
+			ProjectID: w.project.ID, TraceID: testutil.UniqueID("trace"), StartTime: testutil.Ptr(time.Now().UTC()),
+		})
+		runID = testutil.CreateRun(t, j, &journal.Run{
+			ProjectID: w.project.ID, TraceID: trace.ID, Origin: journal.RunOriginGateway, Name: "release",
+			Status: journal.RunStatusFailed, Mode: journal.RunModeLive,
+		}, journal.Step{
+			Kind: journal.StepKindMCP, Tool: testutil.StrPtr("merge"), Effect: journal.StepEffectWrite, Status: journal.StepStatusInDoubt,
+			Attempt: 1, UndoState: journal.UndoStateNone, SpanID: "span-1",
+		}).ID
+		want = []string{"[[run:" + runID.String() + "]]", "[[span:" + trace.ID.String() + "/span-1]]"}
+	}
+	about := callAI[AIThread](t, w, http.MethodPost, "/api/ai/threads", `{"scope_kind":"run","scope_id":"`+runID.String()+`"}`, http.StatusCreated)
+	for thread, body := range map[uuid.UUID]string{
+		about.Id:       askFast,
+		w.thread(t).Id: `{"message":"Why?","mode":"fast","context":{"run_id":"` + runID.String() + `"}}`,
+	} {
+		answer := "The merge is in doubt " + strings.Join(want, " ")
+		w.script = llmtest.New(llmtest.Turn{Text: []string{answer}})
+		w.models.model.Provider = w.script
+		events := readEvents(t, w.request(context.Background(), t, http.MethodPost, "/api/ai/threads/"+thread.String()+"/runs", body, w.project.ID)).rest(t)
+		run, err := w.store.GetAIRun(context.Background(), store.BoundScope(w.project.ID), events[0].RunId)
+		require.NoError(t, err)
+		if want == nil {
+			assert.Equal(t, "failed", run.Status)
+			assert.Contains(t, run.Error, "this server stores its data in Postgres")
+			continue
+		}
+		assert.Equal(t, "done", run.Status, run.Error)
+		stored, err := w.store.ListAIThreadSteps(context.Background(), thread)
+		require.NoError(t, err)
+		var text string
+		for i := range stored {
+			if stored[i].Kind == agent.KindText {
+				text += stored[i].Summary
+			}
+		}
+		assert.Equal(t, answer, text, "each citation is of an entity that the run read")
+	}
 }
 
 // Another project sees no thread and no run, and a run reads only its own project.

@@ -6,7 +6,7 @@
 // A tool call runs in-process: Dispatcher builds an HTTP request from the arguments
 // and serves it with the API router, for one project, with no listener. The answer
 // is then shaped for a model: capped at the tool's MaxResultBytes, with a url deep
-// link on each trace, span and session, and payload text in an untrusted envelope.
+// link on each trace, span, session and engine run, and payload text in an untrusted envelope.
 // content_trust says of the whole result that a traced program wrote it.
 package tools
 
@@ -43,7 +43,7 @@ type Tool struct {
 	// PayloadInputs are the arguments that read payload text.
 	PayloadInputs []PayloadInput
 
-	// Entities are the traces, spans and sessions of an answer, which get a url.
+	// Entities are the traces, spans, sessions and engine runs of an answer, which get a url.
 	Entities []Entity
 	// Untrusted are the fields of an answer that hold ingested payloads.
 	Untrusted []UntrustedField
@@ -61,7 +61,7 @@ type PayloadInput struct {
 
 // Entity locates the objects of one kind in an answer.
 type Entity struct {
-	// Kind is "trace", "span" or "session" (x-continua-entity).
+	// Kind is "trace", "span", "session" or "run" (x-continua-entity).
 	Kind string
 	// Path is the property names from the answer's root to the objects; "*" stands for
 	// each item of an array. An empty path is the root.
