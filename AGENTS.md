@@ -56,7 +56,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - `db/platform`: Postgres migrations and SQLC query inputs.
 - `contracts`: OpenAPI and generated client/server types.
 - `web`: Vite React debugger UI.
-- `sdks/python`: functional SDK (0.2.0) with batching, retries, and trace/span/session helpers. It takes `project=` (or `CONTINUA_PROJECT`), `CONTINUA_ENDPOINT`, and `token=` (or `CONTINUA_AUTH_TOKEN`); there is no API key.
+- `sdks/python`: functional SDK (0.2.0) with batching, retries, and trace/span/session helpers. It takes `project=` (or `CONTINUA_PROJECT`), `CONTINUA_ENDPOINT`, and `token=` (or `CONTINUA_AUTH_TOKEN`); there is no API key. Release wheels also contain the `continua` binary: `hatch_build.py` and `scripts/build_wheels.py` add it, and a plain `uv build` does not need it.
 - `engine`: separate Go module implementing the durable execution runtime (preview) — workflow/activity workers, event-sourced history + replay, projector, and the `continua-engine` CLI.
 
 ## Architecture Conventions

@@ -2,8 +2,9 @@ name: Release
 
 # A v* tag publishes the GoReleaser archives (.goreleaser.yaml) as a GitHub release,
 # after the snapshot build of the same commit passes the smoke tests. The tagged commit
-# must be on main: a tag on any other commit fails the publish job. Pull requests and
-# manual runs build the snapshot and run the smoke tests only: they publish nothing.
+# must be on main: a tag on any other commit fails the publish job. The tag must name the
+# version in sdks/python/pyproject.toml. Pull requests and manual runs build the snapshot
+# and run the smoke tests only: they publish nothing. No event publishes the Python wheels.
 on:
   push:
     tags: ['v*']
@@ -30,6 +31,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+
+      # One version for the binary and the Python package. GoReleaser takes it from the tag,
+      # the wheels from pyproject.toml. uv writes a tag such as 0.2.0-rc.1 as 0.2.0rc1.
+      - name: Check that the tag names the version of the Python package
+        if: github.event_name == 'push'
+        working-directory: sdks/python
+        run: |
+          package=$(uv version --short)
+          tag=$(uv version --short --frozen --dry-run "${GITHUB_REF_NAME#v}")
+          if [ "$tag" != "$package" ]; then
+            echo "::error::$GITHUB_REF_NAME does not name the version in sdks/python/pyproject.toml, $package."
+            exit 1
+          fi
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -75,6 +94,26 @@ jobs:
             dist/*.zip
             dist/*_checksums.txt
             dist/homebrew/Casks/continua.rb
+          retention-days: 3
+
+      - name: Build the Python wheels from the archives
+        run: |
+          python3 sdks/python/scripts/build_wheels.py dist dist/wheels
+          cd dist/wheels
+          test "$(ls *-macosx_*.whl *-manylinux_*.whl *-win_*.whl | wc -l)" -eq 6
+          {
+            echo '| Python package | Bytes |'
+            echo '| --- | --- |'
+            for f in *.whl *.tar.gz; do echo "| $f | $(wc -c < "$f") |"; done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the snapshot wheels
+        uses: actions/upload-artifact@v7
+        with:
+          name: snapshot-wheels
+          path: |
+            dist/wheels/*.whl
+            dist/wheels/*.tar.gz
           retention-days: 3
 
   smoke:
@@ -150,11 +189,57 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"; fi
           scripts/install-smoke.sh dist brew
 
+  # Installs the snapshot packages with pip. Nothing here or in publish uploads to PyPI.
+  wheel:
+    name: Python wheel (${{ matrix.target }})
+    needs: snapshot
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux_amd64
+            runner: ubuntu-latest
+          - target: linux_arm64
+            runner: ubuntu-24.04-arm
+          - target: darwin_amd64
+            runner: macos-15-intel
+          - target: darwin_arm64
+            runner: macos-latest
+          - target: windows_amd64
+            runner: windows-latest
+          - target: windows_arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: snapshot-wheels
+          path: wheels
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          # pip picks the wheel for the CPU of this Python, not of the machine.
+          architecture: ${{ endsWith(matrix.target, '_arm64') && 'arm64' || 'x64' }}
+
+      - name: Install the packages in clean environments and run them
+        run: python sdks/python/scripts/wheel_smoke.py wheels
+
+      # Alpine has musl and no glibc, so this fails for a binary that is not static.
+      - name: Do the same on Alpine, with the oldest Python that the SDK supports
+        if: runner.os == 'Linux'
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro" python:3.10-alpine
+          python /repo/sdks/python/scripts/wheel_smoke.py /repo/wheels
+
   publish:
     name: Publish release
     # Only a tag push publishes: a manual run on a tag stays a snapshot.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [smoke, docker, brew]
+    needs: [smoke, docker, brew, wheel]
     runs-on: ubuntu-latest
     permissions:
       contents: write
