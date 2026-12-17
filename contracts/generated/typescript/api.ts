@@ -825,16 +825,33 @@ export interface paths {
         put?: never;
         /**
          * Resolve the run of a call, then begin it
-         * @description For a caller with no run id. The server picks the run from, in order: the trace
-         *     context (`traceparent`, or baggage `continua.run`); the executor's process chain,
-         *     when it matches a `continua run` process; then the executor's own connection,
-         *     where a gap of 10 minutes between calls starts a new run. It creates the run when
-         *     none matches, then answers as `beginCall` does. The run and the step commit in one
-         *     transaction.
+         * @description For a caller that does not know the run. The server finds the run, or creates it,
+         *     and then answers as `beginCall` does. The first rule that applies gives the run:
          *
-         *     The process chain and the 10-minute gap are not implemented yet: without a trace
-         *     context, an executor's calls join the run that it is bound to until that run
-         *     ends.
+         *     1. A begin that is sent again, with the same `client_call_id` and
+         *        `occurrence_run_id`, stays in its run.
+         *     2. The baggage entry `continua.run` names the run. A run that the project does not
+         *        have gets `404`.
+         *     3. The pass has an equal call whose outcome it does not know: its write is
+         *        `in_doubt`, or it was denied and did not get the outcome since then. The call
+         *        joins the run of that one, so no new run lets a write run twice.
+         *     4. The trace of the `traceparent` has a run in the project.
+         *     5. The executor has a fixed run: its `run_id` from `CONTINUA_RUN_ID`, or else the
+         *        run of the nearest `continua run` process in its `pid_chain`. When that run is in
+         *        another project, the call gets `409` with code `run_in_other_project`.
+         *     6. The connection of the executor has a run: the last one that rule 2, 4 or 7 gave
+         *        it. It is used until it ends, or until 10 minutes after its last call began or
+         *        ended. A `traceparent` whose trace has no run leaves it too, unless the trace
+         *        context of an earlier call gave it: an agent can start a trace for each call.
+         *     7. The server creates a run, on the trace of the `traceparent` if there is one.
+         *
+         *     A run that rules 1 to 5 give and that has ended gets `409` with code `run_ended`.
+         *
+         *     The caller counts `occurrence` for one run, and it does not know the rules. So it
+         *     sends that run as `occurrence_run_id`. When the call belongs to another run, the
+         *     server makes no step and answers `409` with code `run_changed` and the `run_id` of
+         *     that run, which can be a new one. The caller counts the call for that run and sends
+         *     the begin again, with the same `client_call_id`.
          *
          */
         post: operations["resolveCall"];
@@ -1971,6 +1988,15 @@ export interface components {
         Error: {
             code: string;
             message: string;
+        };
+        EngineConflictError: {
+            code: string;
+            message: string;
+            /**
+             * Format: uuid
+             * @description For code `run_changed`. The run that the call belongs to.
+             */
+            run_id?: string;
         };
         Project: {
             /** Format: uuid */
@@ -3216,7 +3242,9 @@ export interface components {
             pid: number;
             /**
              * Format: int64
-             * @description The process start time, in Unix milliseconds, as the OS reports it
+             * @description The process start time in milliseconds, as the OS reports it: since 1970 on
+             *     macOS, and since the start of the machine on Linux. The server only compares it.
+             *
              */
             start_time: number;
         };
@@ -3243,7 +3271,10 @@ export interface components {
         RunStatus: "armed" | "open" | "waiting_gate" | "completed" | "failed" | "cancelled";
         /** @enum {string} */
         RunMode: "live" | "replay";
-        /** @description The command that started the agent. The server stores no environment value. */
+        /** @description The command that started the agent, for people to read. `continua run` sends only the
+         *     program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+         *     which can hold a secret. It sends no value of the environment.
+         *      */
         RunLaunch: {
             argv: string[];
             cwd: string;
@@ -3257,7 +3288,8 @@ export interface components {
             capture_group?: string;
             launch?: components["schemas"]["RunLaunch"];
             /** @description The `continua run` process. A shim with no run id sends its process chain,
-             *     and the server binds the shim to this run when the chain has this process.
+             *     and the server binds the shim to this run when the chain has this process. The
+             *     server ignores it from a client that is not on its machine (see `pid_chain`).
              *      */
             process?: components["schemas"]["ProcessIdentity"];
             trace_context?: components["schemas"]["TraceContext"];
@@ -3487,7 +3519,8 @@ export interface components {
              * @description The caller counts it: the number of earlier calls in this pass with the same
              *     call key, plus one. It starts again at 1 in a new pass. The server does not
              *     count it. A denied call counts too. A call that the caller abandoned does not:
-             *     an agent makes it again, and a later pass makes the two once.
+             *     an agent makes it again, and a later pass makes the two once. In a new run the
+             *     pass has no earlier call, so it starts again at 1 there too.
              *
              *     A caller that compares arguments in its own way, such as by their text, can
              *     count other numbers than by the `args_hash` of the server. A new pass still gets
@@ -3495,6 +3528,14 @@ export interface components {
              *
              */
             occurrence: number;
+            /**
+             * Format: uuid
+             * @description The run for which the caller counted `occurrence`. When the call belongs to
+             *     another run, it gets `409` with code `run_changed` and makes no step (see
+             *     resolveCall). Without it, the server takes `occurrence` as it is.
+             *
+             */
+            occurrence_run_id?: string;
             /** @description The JSON-RPC id of the agent's request, as text */
             jsonrpc_id?: string;
             kind: components["schemas"]["CallKind"];
@@ -3716,9 +3757,16 @@ export interface components {
              *      */
             upstream_sha256?: string;
             cwd: string;
-            /** @description The executor's ancestor processes, parent first */
+            /** @description The executor's ancestor processes, parent first. They bind an executor without a
+             *     `run_id` to the run of a `continua run` process. The server ignores them from a
+             *     client that is not on its machine: a request that does not come from a loopback
+             *     address, or that came through a proxy.
+             *      */
             pid_chain: components["schemas"]["ProcessIdentity"][];
             client_info?: components["schemas"]["ClientInfo"];
+            /** @description The same text for the executors of one agent process: for a shim its parent
+             *     process, as `<pid>-<start_time>`. The runs that the server creates for them get it.
+             *      */
             capture_group?: string;
             /**
              * Format: uuid
@@ -3739,7 +3787,9 @@ export interface components {
             capture_group?: string;
             /**
              * Format: uuid
-             * @description The run the executor is bound to, from `CONTINUA_RUN_ID` or a process chain match
+             * @description The run the executor is bound to, from `CONTINUA_RUN_ID`, a process chain match or
+             *     its last call
+             *
              */
             run_id?: string;
             /** @description True while the executor holds attachExecutor open. Only the server that owns the engine knows it; another server on the same home answers false. */
@@ -3986,7 +4036,10 @@ export interface components {
          *     run (code `run_ended`), or a claim or abandon by a caller that does not hold the
          *     step. Code `executor_not_attached` means that the executor of a call holds no
          *     attachment. Code `client_call_id_reused` means that another call has this
-         *     `client_call_id`. Code `engine_owned_elsewhere` means that another `continua` process owns the engine of
+         *     `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
+         *     `run_in_other_project` are for resolveCall.
+         *
+         *     Code `engine_owned_elsewhere` means that another `continua` process owns the engine of
          *     this home: only that process writes, and every process reads. Do not delete its
          *     lock files to get past this answer. Code
          *     `engine_schema_outdated` means that the engine tables are older than this server,
@@ -3998,7 +4051,7 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
-                "application/json": components["schemas"]["Error"];
+                "application/json": components["schemas"]["EngineConflictError"];
             };
         };
         /** @description This server has no engine v2: it stores its data in Postgres (`DATABASE_URL` is
@@ -5707,6 +5760,7 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
             413: components["responses"]["PayloadTooLarge"];
             501: components["responses"]["JournalUnavailable"];

@@ -975,7 +975,9 @@ type AIThreadRun struct {
 
 // BindRunRequest defines model for BindRunRequest.
 type BindRunRequest struct {
-	// Launch The command that started the agent. The server stores no environment value.
+	// Launch The command that started the agent, for people to read. `continua run` sends only the
+	// program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+	// which can hold a secret. It sends no value of the environment.
 	Launch *RunLaunch `json:"launch,omitempty"`
 
 	// Process One process. The start time tells a process apart from a later one with the same pid.
@@ -1010,12 +1012,18 @@ type CallBeginRequest struct {
 	// Occurrence The caller counts it: the number of earlier calls in this pass with the same
 	// call key, plus one. It starts again at 1 in a new pass. The server does not
 	// count it. A denied call counts too. A call that the caller abandoned does not:
-	// an agent makes it again, and a later pass makes the two once.
+	// an agent makes it again, and a later pass makes the two once. In a new run the
+	// pass has no earlier call, so it starts again at 1 there too.
 	//
 	// A caller that compares arguments in its own way, such as by their text, can
 	// count other numbers than by the `args_hash` of the server. A new pass still gets
 	// each recorded result once.
 	Occurrence int32 `json:"occurrence"`
+
+	// OccurrenceRunId The run for which the caller counted `occurrence`. When the call belongs to
+	// another run, it gets `409` with code `run_changed` and makes no step (see
+	// resolveCall). Without it, the server takes `occurrence` as it is.
+	OccurrenceRunId *openapi_types.UUID `json:"occurrence_run_id,omitempty"`
 
 	// PassId One pass of a caller over the run, such as one shim process or one SDK attempt.
 	// Each pass has its own executor: the server resumes the steps of a pass only
@@ -1234,7 +1242,9 @@ type CreateRunRequest struct {
 	// CaptureGroup Groups the runs of the shims of one agent process
 	CaptureGroup *string `json:"capture_group,omitempty"`
 
-	// Launch The command that started the agent. The server stores no environment value.
+	// Launch The command that started the agent, for people to read. `continua run` sends only the
+	// program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+	// which can hold a secret. It sends no value of the environment.
 	Launch *RunLaunch `json:"launch,omitempty"`
 	Name   string     `json:"name"`
 
@@ -1250,6 +1260,15 @@ type CreateRunRequest struct {
 
 	// TraceContext W3C trace context that the agent or SDK propagates
 	TraceContext *TraceContext `json:"trace_context,omitempty"`
+}
+
+// EngineConflictError defines model for EngineConflictError.
+type EngineConflictError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+
+	// RunId For code `run_changed`. The run that the call belongs to.
+	RunId *openapi_types.UUID `json:"run_id,omitempty"`
 }
 
 // EngineControlResponse defines model for EngineControlResponse.
@@ -1694,7 +1713,8 @@ type Executor struct {
 	PidChain     []ProcessIdentity `json:"pid_chain"`
 	RegisteredAt time.Time         `json:"registered_at"`
 
-	// RunId The run the executor is bound to, from `CONTINUA_RUN_ID` or a process chain match
+	// RunId The run the executor is bound to, from `CONTINUA_RUN_ID`, a process chain match or
+	// its last call
 	RunId          *openapi_types.UUID `json:"run_id,omitempty"`
 	Server         *string             `json:"server,omitempty"`
 	UpstreamArgv   *[]string           `json:"upstream_argv,omitempty"`
@@ -1714,6 +1734,8 @@ type ExecutorPollRequest struct {
 
 // ExecutorRegisterRequest defines model for ExecutorRegisterRequest.
 type ExecutorRegisterRequest struct {
+	// CaptureGroup The same text for the executors of one agent process: for a shim its parent
+	// process, as `<pid>-<start_time>`. The runs that the server creates for them get it.
 	CaptureGroup *string `json:"capture_group,omitempty"`
 
 	// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
@@ -1724,7 +1746,10 @@ type ExecutorRegisterRequest struct {
 	ExecutorId string       `json:"executor_id"`
 	Kind       ExecutorKind `json:"kind"`
 
-	// PidChain The executor's ancestor processes, parent first
+	// PidChain The executor's ancestor processes, parent first. They bind an executor without a
+	// `run_id` to the run of a `continua run` process. The server ignores them from a
+	// client that is not on its machine: a request that does not come from a loopback
+	// address, or that came through a proxy.
 	PidChain []ProcessIdentity `json:"pid_chain"`
 
 	// RunId The run from `CONTINUA_RUN_ID`, when the executor has it
@@ -1792,7 +1817,9 @@ type ForkRunRequest struct {
 	// CaptureGroup Arm the fork for the next run of this capture group
 	CaptureGroup *string `json:"capture_group,omitempty"`
 
-	// Launch The command that started the agent. The server stores no environment value.
+	// Launch The command that started the agent, for people to read. `continua run` sends only the
+	// program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+	// which can hold a secret. It sends no value of the environment.
 	Launch    *RunLaunch      `json:"launch,omitempty"`
 	Overrides *[]ForkOverride `json:"overrides,omitempty"`
 
@@ -2188,7 +2215,8 @@ type PolicyWarning struct {
 type ProcessIdentity struct {
 	Pid int64 `json:"pid"`
 
-	// StartTime The process start time, in Unix milliseconds, as the OS reports it
+	// StartTime The process start time in milliseconds, as the OS reports it: since 1970 on
+	// macOS, and since the start of the machine on Linux. The server only compares it.
 	StartTime int64 `json:"start_time"`
 }
 
@@ -2226,7 +2254,9 @@ type Run struct {
 	Id           openapi_types.UUID `json:"id"`
 	LastCallAt   *time.Time         `json:"last_call_at,omitempty"`
 
-	// Launch The command that started the agent. The server stores no environment value.
+	// Launch The command that started the agent, for people to read. `continua run` sends only the
+	// program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+	// which can hold a secret. It sends no value of the environment.
 	Launch *RunLaunch `json:"launch,omitempty"`
 	Mode   RunMode    `json:"mode"`
 	Name   string     `json:"name"`
@@ -2288,7 +2318,9 @@ type RunDetail struct {
 	Id           openapi_types.UUID `json:"id"`
 	LastCallAt   *time.Time         `json:"last_call_at,omitempty"`
 
-	// Launch The command that started the agent. The server stores no environment value.
+	// Launch The command that started the agent, for people to read. `continua run` sends only the
+	// program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+	// which can hold a secret. It sends no value of the environment.
 	Launch *RunLaunch `json:"launch,omitempty"`
 	Mode   RunMode    `json:"mode"`
 	Name   string     `json:"name"`
@@ -2341,7 +2373,9 @@ type RunDetail struct {
 	UpdatedAt time.Time          `json:"updated_at"`
 }
 
-// RunLaunch The command that started the agent. The server stores no environment value.
+// RunLaunch The command that started the agent, for people to read. `continua run` sends only the
+// program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+// which can hold a secret. It sends no value of the environment.
 type RunLaunch struct {
 	Argv []string `json:"argv"`
 	Cwd  string   `json:"cwd"`
@@ -3273,7 +3307,7 @@ type AIRemoteChange = Error
 type EngineBusy = Error
 
 // EngineConflict defines model for EngineConflict.
-type EngineConflict = Error
+type EngineConflict = EngineConflictError
 
 // EngineUnavailable defines model for EngineUnavailable.
 type EngineUnavailable = Error

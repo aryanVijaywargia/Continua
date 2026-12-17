@@ -70,7 +70,7 @@ func (s *Server) CreateRun(w http.ResponseWriter, r *http.Request) {
 	if req.Launch != nil {
 		run.Launch = &journal.Launch{Argv: req.Launch.Argv, Cwd: req.Launch.Cwd}
 	}
-	if req.Process != nil {
+	if req.Process != nil && fromLoopback(r) { // or it is a process of another machine
 		run.Process = &journal.Process{PID: req.Process.Pid, StartTime: req.Process.StartTime}
 	}
 	created, err := calls.CreateRun(r.Context(), engine, run, traceContextFromAPI(req.TraceContext))
@@ -221,8 +221,8 @@ func (s *Server) beginCall(
 	}
 	answer, err := begin(r.Context(), engine, projectID, &calls.Call{
 		ClientCallID: req.ClientCallId, ExecutorID: req.ExecutorId, PassID: req.PassId,
-		Occurrence: int64(req.Occurrence), JSONRPCID: req.JsonrpcId, Kind: journal.StepKind(req.Kind),
-		Server: req.Server, Tool: req.Tool, StepName: req.StepName, Args: req.Args,
+		Occurrence: int64(req.Occurrence), OccurrenceRunID: req.OccurrenceRunId, JSONRPCID: req.JsonrpcId,
+		Kind: journal.StepKind(req.Kind), Server: req.Server, Tool: req.Tool, StepName: req.StepName, Args: req.Args,
 		EffectHint: (*journal.StepEffect)(req.EffectHint), Trace: traceContextFromAPI(req.TraceContext),
 	})
 	if err != nil {

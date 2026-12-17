@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -140,15 +139,12 @@ func (s *shim) finish(c *call) {
 // decide asks continua what to do with the call, and does it.
 func (s *shim) decide(c *call) {
 	s.link.identify(c.meta.ClientInfo)
-	var trace *calls.TraceContext
-	if tc := c.request.TraceContext; tc != nil && s.cfg.RunID == nil {
-		trace = &calls.TraceContext{Traceparent: tc.Traceparent}
-		if tc.Baggage != nil {
-			trace.Baggage = *tc.Baggage
-		}
+	var named uuid.UUID
+	if tc := c.request.TraceContext; tc != nil && tc.Baggage != nil {
+		named, _ = (&calls.TraceContext{Baggage: *tc.Baggage}).RunID()
 	}
-	c.begun = s.passes.begin(trace.RunHint(), c.key)
-	c.request.ClientCallId, c.request.Occurrence = c.begun.id, c.begun.occurrence
+	c.begun = s.passes.begin(named, c.key)
+	c.request.ClientCallId = c.begun.id
 
 	answer, away, err := s.begin(c)
 	if err != nil {
@@ -182,9 +178,17 @@ func (s *shim) decide(c *call) {
 	}
 }
 
+// maxRecounts is how often one call can move to another run before it fails. Continua finds
+// the same run again for a call that it sent to another run, so once is enough.
+const maxRecounts = 10
+
 // begin journals the call. It tries again until the call has waited long enough, unless
 // continua refuses the call or is gone. After an error, away is true when continua never
 // answered and cannot have the begin: no attempt made a connection.
+//
+// The shim counts the call for the run of the last one. Only continua knows whether it
+// belongs to that run, for example after a long time without a call. When it does not, the
+// begin goes again, counted for its own run.
 func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
 	deadline := time.Now().Add(s.beginWait)
 	if c.arrived.Before(s.lateAt) {
@@ -197,8 +201,14 @@ func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
 	for n := 0; ; n++ {
 		attempt := s.link.ready(ctx)
 		if attempt == nil {
-			if answer, attempt = s.client.begin(ctx, s.cfg.RunID, &c.request); attempt == nil {
+			c.request.Occurrence, c.request.OccurrenceRunId = c.begun.occurrence, nilIfZero(c.begun.run)
+			if answer, attempt = s.client.begin(ctx, &c.request); attempt == nil {
 				return answer, false, nil
+			}
+			if run, changed := runChanged(attempt); changed && n < maxRecounts {
+				s.passes.recount(c.begun, run)
+				away = false
+				continue
 			}
 			c.begun.unsure = c.begun.unsure || lostAnswer(attempt)
 		}
@@ -223,7 +233,7 @@ func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
 // the call ran before, or that it may have.
 func (s *shim) notBegun(c *call, away bool, err error) {
 	if s.cfg.FailOpen && away && c.waiting.Err() == nil && s.attached.Err() == nil {
-		s.log.printf("sent a call of %s/%s unrecorded, because %s", s.cfg.Server, *c.request.Tool, s.cause(err))
+		s.log.printf("sent a call of %s/%s unrecorded, because %s", s.cfg.Server, *c.request.Tool, s.client.cause(err))
 		s.send(c, nil)
 		return
 	}
@@ -233,39 +243,22 @@ func (s *shim) notBegun(c *call, away bool, err error) {
 	}
 	var answered *apiError
 	switch {
+	case errors.As(err, &answered) && answered.code == "run_ended" && !unsure:
+		s.refuse(c, "This call did not run, because "+s.client.cause(err)+
+			". Start the agent again for a new run, for example with `continua run`.")
 	case errors.Is(err, errAgentGone) || errors.As(err, &answered) && !unsure:
-		s.refuse(c, "This call did not run, because "+s.cause(err)+".")
+		s.refuse(c, "This call did not run, because "+s.client.cause(err)+".")
 	case unsure:
 		// An earlier pass can have made the call, and continua can have its result.
-		s.refuse(c, "This call was not sent to the MCP server, because "+s.cause(err)+
+		s.refuse(c, "This call was not sent to the MCP server, because "+s.client.cause(err)+
 			". Make sure that Continua runs (`continua serve`), and make the same call again: it gets the result if the call ran before.")
 	default:
 		advice := ". Start Continua with `continua serve` and call the tool again."
 		if !s.cfg.FailOpen {
 			advice += " To let calls run without Continua, add --fail-open to `continua mcp wrap`."
 		}
-		s.refuse(c, "This call did not run, because "+s.cause(err)+advice)
+		s.refuse(c, "This call did not run, because "+s.client.cause(err)+advice)
 	}
-}
-
-// cause says why continua did not record a call.
-func (s *shim) cause(err error) string {
-	if errors.Is(err, errAgentGone) {
-		return err.Error()
-	}
-	var answered *apiError
-	if errors.As(err, &answered) {
-		return "Continua did not record it: " + strings.TrimSuffix(answered.message, ".")
-	}
-	var failed *sendError
-	if errors.As(err, &failed) && failed.gaveUp {
-		return "Continua at " + s.client.endpoint + " did not answer in time"
-	}
-	var request *url.Error
-	if errors.As(err, &request) {
-		err = request.Err // without the URL, which the text has
-	}
-	return fmt.Sprintf("Continua is not reachable at %s to record it (%v)", s.client.endpoint, err)
 }
 
 // send sends the call upstream, unless the agent cancelled it or is gone. A nil step is a
@@ -441,7 +434,11 @@ func (s *shim) settleBegin(c *call) {
 			if err := s.link.ready(ctx); err != nil {
 				return err
 			}
-			answer, err := s.client.begin(ctx, s.cfg.RunID, &c.request)
+			answer, err := s.client.begin(ctx, &c.request)
+			if _, changed := runChanged(err); changed {
+				s.passes.settle(c.begun, false) // the run does not have the begin
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -480,8 +477,13 @@ func (s *shim) persist(name string, record func(context.Context) error, err erro
 // call takes the begin over, with its id, and gets the answer. It would get a second step
 // with a begin of its own, and the call would run again.
 type begun struct {
-	hint, key  string
-	id         string
+	// named is the run that the baggage of the call names, or zero.
+	named uuid.UUID
+	key   string
+	id    string
+	// occurrence is the number of the call in run. A zero run is not known yet, and then no
+	// call of the shim has an answer.
+	run        uuid.UUID
 	occurrence int32
 	// unsure is true when continua can have the begin and the agent has no answer of it.
 	// Only the call that has the begin uses it.
@@ -496,19 +498,20 @@ type begun struct {
 // are one call for a later pass, which makes it once and has to find the step that ran.
 type passes struct {
 	mu sync.Mutex
-	// runs has the last run for each hint (calls.TraceContext.RunHint).
-	runs map[string]uuid.UUID
+	// run is the run of the last call, where the next one belongs unless continua says
+	// otherwise.
+	run  uuid.UUID
 	made map[callInRun]*occurrences
-	// left has the begins that wait for the next identical call.
-	left map[callWithHint]*begun
+	// left has the begins that wait for the next identical call. Their run is the one that
+	// the baggage names, or zero: an agent can start a new trace for each call, so the trace
+	// does not tell two identical calls apart.
+	left map[callInRun]*begun
 }
 
 type callInRun struct {
 	run uuid.UUID
 	key string
 }
-
-type callWithHint struct{ hint, key string }
 
 // occurrences are the numbers of the identical calls in a run.
 type occurrences struct {
@@ -518,25 +521,43 @@ type occurrences struct {
 }
 
 func newPasses() *passes {
-	return &passes{runs: map[string]uuid.UUID{}, made: map[callInRun]*occurrences{}, left: map[callWithHint]*begun{}}
+	return &passes{made: map[callInRun]*occurrences{}, left: map[callInRun]*begun{}}
 }
 
-// begin returns the begin of the next call with this hint and call key.
-func (p *passes) begin(hint, key string) *begun {
+// begin returns the begin of the next call with this call key. named is the run that its
+// baggage names, or zero.
+func (p *passes) begin(named uuid.UUID, key string) *begun {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if b := p.left[callWithHint{hint, key}]; b != nil {
-		delete(p.left, callWithHint{hint, key})
+	if b := p.left[callInRun{named, key}]; b != nil {
+		delete(p.left, callInRun{named, key})
 		return b
 	}
-	b := &begun{hint: hint, key: key, id: uuid.NewString(), occurrence: 1}
-	if o := p.made[callInRun{p.runs[hint], key}]; o != nil {
+	b := &begun{named: named, key: key, id: uuid.NewString()}
+	run := named
+	if run == uuid.Nil {
+		run = p.run
+	}
+	p.number(b, run)
+	return b
+}
+
+// number counts the begin for run.
+func (p *passes) number(b *begun, run uuid.UUID) {
+	b.run, b.occurrence = run, 1
+	if o := p.made[callInRun{run, b.key}]; o != nil {
 		b.occurrence = o.last + 1
 		if len(o.free) > 0 {
 			b.occurrence = slices.Min(o.free)
 		}
 	}
-	return b
+}
+
+// recount counts the begin for another run than before: continua says that it belongs there.
+func (p *passes) recount(b *begun, run uuid.UUID) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.number(b, run)
 }
 
 // leave keeps the begin for the next identical call. The call that had it did not go
@@ -546,7 +567,7 @@ func (p *passes) leave(b *begun, settle bool) (ask bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	b.unsure = true
-	p.left[callWithHint{b.hint, b.key}] = b
+	p.left[callInRun{b.named, b.key}] = b
 	ask = settle && !b.settling
 	b.settling = b.settling || settle
 	return ask
@@ -558,10 +579,10 @@ func (p *passes) settle(b *begun, unused bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	b.settling = false
-	if !unused || p.left[callWithHint{b.hint, b.key}] != b {
+	if !unused || p.left[callInRun{b.named, b.key}] != b {
 		return false
 	}
-	delete(p.left, callWithHint{b.hint, b.key})
+	delete(p.left, callInRun{b.named, b.key})
 	return true
 }
 
@@ -569,7 +590,7 @@ func (p *passes) settle(b *begun, unused bool) bool {
 func (p *passes) count(b *begun, run uuid.UUID) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.runs[b.hint] = run
+	p.run = run
 	o := p.made[callInRun{run, b.key}]
 	if o == nil {
 		o = &occurrences{}

@@ -152,7 +152,7 @@ func startShim(t *testing.T, f *fakeContinua, address string, configure ...func(
 	}
 	stderr, err := os.Create(s.stderr)
 	require.NoError(t, err)
-	cfg := &Config{Server: "toy", URL: address, Header: http.Header{}, Endpoint: f.URL, Stdin: inRead, Stdout: outWrite, Stderr: stderr}
+	cfg := &Config{Server: "toy", URL: address, Header: http.Header{}, Continua: Continua{Endpoint: f.URL}, Stdin: inRead, Stdout: outWrite, Stderr: stderr}
 	for _, c := range configure {
 		c(cfg)
 	}

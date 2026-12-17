@@ -204,6 +204,14 @@ class Error(BaseModel):
     message: str
 
 
+class EngineConflictError(BaseModel):
+    code: str
+    message: str
+    run_id: UUID | None = Field(
+        None, description="For code `run_changed`. The run that the call belongs to."
+    )
+
+
 class Project(BaseModel):
     id: UUID
     name: str
@@ -1503,7 +1511,7 @@ class ProcessIdentity(BaseModel):
     pid: int
     start_time: int = Field(
         ...,
-        description="The process start time, in Unix milliseconds, as the OS reports it",
+        description="The process start time in milliseconds, as the OS reports it: since 1970 on\nmacOS, and since the start of the machine on Linux. The server only compares it.\n",
     )
 
 
@@ -1553,7 +1561,10 @@ class RunMode(Enum):
 
 class RunLaunch(BaseModel):
     """
-    The command that started the agent. The server stores no environment value.
+    The command that started the agent, for people to read. `continua run` sends only the
+    program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+    which can hold a secret. It sends no value of the environment.
+
     """
 
     argv: list[str]
@@ -1574,7 +1585,7 @@ class CreateRunRequest(BaseModel):
     launch: RunLaunch | None = None
     process: ProcessIdentity | None = Field(
         None,
-        description="The `continua run` process. A shim with no run id sends its process chain,\nand the server binds the shim to this run when the chain has this process.\n",
+        description="The `continua run` process. A shim with no run id sends its process chain,\nand the server binds the shim to this run when the chain has this process. The\nserver ignores it from a client that is not on its machine (see `pid_chain`).\n",
     )
     trace_context: TraceContext | None = None
 
@@ -1818,8 +1829,12 @@ class CallBeginRequest(BaseModel):
     )
     occurrence: int = Field(
         ...,
-        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new pass. The server does not\ncount it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once.\n\nA caller that compares arguments in its own way, such as by their text, can\ncount other numbers than by the `args_hash` of the server. A new pass still gets\neach recorded result once.\n",
+        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new pass. The server does not\ncount it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once. In a new run the\npass has no earlier call, so it starts again at 1 there too.\n\nA caller that compares arguments in its own way, such as by their text, can\ncount other numbers than by the `args_hash` of the server. A new pass still gets\neach recorded result once.\n",
         ge=1,
+    )
+    occurrence_run_id: UUID | None = Field(
+        None,
+        description="The run for which the caller counted `occurrence`. When the call belongs to\nanother run, it gets `409` with code `run_changed` and makes no step (see\nresolveCall). Without it, the server takes `occurrence` as it is.\n",
     )
     jsonrpc_id: str | None = Field(
         None, description="The JSON-RPC id of the agent's request, as text"
@@ -2061,10 +2076,15 @@ class ExecutorRegisterRequest(BaseModel):
     )
     cwd: str
     pid_chain: list[ProcessIdentity] = Field(
-        ..., description="The executor's ancestor processes, parent first"
+        ...,
+        description="The executor's ancestor processes, parent first. They bind an executor without a\n`run_id` to the run of a `continua run` process. The server ignores them from a\nclient that is not on its machine: a request that does not come from a loopback\naddress, or that came through a proxy.\n",
+        max_length=64,
     )
     client_info: ClientInfo | None = None
-    capture_group: str | None = None
+    capture_group: str | None = Field(
+        None,
+        description="The same text for the executors of one agent process: for a shim its parent\nprocess, as `<pid>-<start_time>`. The runs that the server creates for them get it.\n",
+    )
     run_id: UUID | None = Field(
         None, description="The run from `CONTINUA_RUN_ID`, when the executor has it"
     )
@@ -2083,7 +2103,7 @@ class Executor(BaseModel):
     capture_group: str | None = None
     run_id: UUID | None = Field(
         None,
-        description="The run the executor is bound to, from `CONTINUA_RUN_ID` or a process chain match",
+        description="The run the executor is bound to, from `CONTINUA_RUN_ID`, a process chain match or\nits last call\n",
     )
     attached: bool = Field(
         ...,
