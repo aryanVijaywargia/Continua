@@ -485,6 +485,37 @@ func TestAWriteInDoubtIsFoundInEachRun(t *testing.T) {
 	}
 }
 
+// The trace of a call brought the connection to the run of an earlier pass, which left a write
+// in doubt. That one stays visible: no idle time lets a call without the trace leave the run.
+func TestAWriteInDoubtOfAnEarlierPassAfterTheIdleTime(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		first := f.connect(t, &journal.Executor{ID: "first"})
+		call, answer := first.call(`"other"`, traced(1))
+		first.end(call, &answer, calls.Completion{Result: json.RawMessage(`1`)})
+		_, write := first.call(`{}`, nil)
+		first.die()
+		time.Sleep(time.Second)
+
+		second := f.connect(t, &journal.Executor{ID: "second"})
+		second.call(`"other"`, traced(1))
+		time.Sleep(idle)
+		_, retry := second.call(`{}`, nil)
+		assert.Equal(t, calls.ActionDeny, retry.Action)
+		assert.Equal(t, write.Step.RunID, retry.Step.RunID)
+
+		time.Sleep(idle)
+		_, other := second.call(`{}`, traced(2))
+		assert.Equal(t, write.Step.RunID, other.Step.RunID, "the pass does not know the outcome")
+		_, other = second.call(`"other"`, traced(2))
+		assert.Equal(t, write.Step.RunID, other.Step.RunID, "the call with the new trace was no idle time")
+		time.Sleep(idle)
+		_, other = second.call(`"other"`, traced(2))
+		assert.NotEqual(t, write.Step.RunID, other.Step.RunID, "a new trace after the idle time")
+	})
+}
+
 // The run of a write in doubt can end. Then the retry is refused, and does not run elsewhere.
 func TestAWriteInDoubtInARunThatEnded(t *testing.T) {
 	t.Parallel()

@@ -252,7 +252,8 @@ Continua finds the run of each call. The first of these rules that applies decid
    does this only for a client on the same machine, and on macOS and Linux. It does not find the
    run when a process between the two has ended.
 5. The run of the last call of the same `continua mcp wrap`. After 10 minutes without a call the
-   next one starts a new run.
+   next one starts a new run. But a run that rule 1 or rule 3 found, or that started with a
+   trace, keeps the calls without a trace for as long as `continua mcp wrap` runs.
 6. A new run.
 
 A trace that has no run gets one only when it is the first trace of a connection. An agent that

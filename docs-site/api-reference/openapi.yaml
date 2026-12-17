@@ -1611,7 +1611,9 @@ paths:
         6. The connection of the executor has a run: the last one that rule 2, 4 or 7 gave
            it. It is used until it ends, or until 10 minutes after its last call began or
            ended. A `traceparent` whose trace has no run leaves it too, unless the trace
-           context of an earlier call gave it: an agent can start a trace for each call.
+           context of an earlier call gave it: an agent can start a trace for each call. A
+           call without a `traceparent` does not leave a run that a trace context gave, also
+           not after 10 minutes: an equal write of an earlier pass can be `in_doubt` there.
         7. The server creates a run, on the trace of the `traceparent` if there is one.
 
         A run that rules 1 to 5 give and that has ended gets `409` with code `run_ended`.

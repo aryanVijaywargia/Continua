@@ -147,8 +147,8 @@ const idleWindow = 10 * time.Minute
 //  4. The run of the caller's trace.
 //  5. The fixed run of the executor: of CONTINUA_RUN_ID, or of the `continua run` process that
 //     started it.
-//  6. The run of the connection, unless it ended, was idle for the idleWindow, or is not the
-//     one of the caller's new trace (leavesConnection).
+//  6. The run of the connection, unless it ended, or the call starts a new piece of work: after
+//     the idleWindow, or with a new trace (leavesConnection).
 //  7. A new run, on the caller's trace.
 //
 // The run key in the URL of the HTTP front (#585) comes between 5 and 6.
@@ -255,11 +255,18 @@ func connect(
 // A call that still runs does not keep the run: the server does not know the ones that the
 // agent cancelled, and their steps run until the executor is gone. Their results still go to
 // the run that they are in.
+//
+// A run from a trace context has no idle time for the calls without one: an earlier pass can
+// have left a write in doubt there, which only this run shows. The price is that such a
+// connection keeps all its calls without a new trace in one run, however many days it lives.
 func leavesConnection(
 	ctx context.Context, tx *journal.Tx, e *journal.Executor, run *journal.Run, newTrace bool,
 ) (bool, error) {
 	if ended(run) || newTrace && e.RunBinding == journal.RunBindingConnection {
 		return true, nil
+	}
+	if !newTrace && e.RunBinding == journal.RunBindingContext {
+		return false, nil
 	}
 	last := run.CreatedAt
 	if run.LastCallAt != nil {
