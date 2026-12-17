@@ -37,6 +37,10 @@ const (
 	// searchTimeout bounds find and grep. A search looks at it between matches, so it
 	// can end some seconds later.
 	searchTimeout = 3 * time.Second
+
+	// queryTimeout bounds a search over the traces or the spans of a project. A word in
+	// each of 1,000,000 spans, with 50 filters, took 8 s on SQLite.
+	queryTimeout = 15 * time.Second
 )
 
 // errInvalidPayloadWindow marks a getSpanPayload window parameter that the client
@@ -74,7 +78,9 @@ func (s *Server) ListTraces(w http.ResponseWriter, r *http.Request, params ListT
 	filter := traceFilterFromParams(scope, &params, limit, offset)
 	switch {
 	case traceNeedsDynamicQuery(&filter):
-		result, err := s.store.ListTracesFiltered(r.Context(), filter)
+		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+		defer cancel()
+		result, err := s.store.ListTracesFiltered(ctx, filter)
 		if err != nil {
 			writeSearchError(w, err, "Failed to search traces")
 			return
@@ -157,7 +163,9 @@ func (s *Server) SearchTraces(w http.ResponseWriter, r *http.Request, _ SearchTr
 		return
 	}
 
-	result, err := s.store.ListTracesFiltered(r.Context(), filter)
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	result, err := s.store.ListTracesFiltered(ctx, filter)
 	if err != nil {
 		writeSearchError(w, err, "Failed to search traces")
 		return
@@ -191,7 +199,8 @@ func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpa
 	if !decodeJSONRequest(w, r, &req) {
 		return
 	}
-	if strings.TrimSpace(req.Query) == "" {
+	query := strings.TrimSpace(req.Query)
+	if query == "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "query is required")
 		return
 	}
@@ -202,10 +211,12 @@ func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpa
 	}
 
 	limit := normalizeLimit(req.Limit, defaultSearchLimit, maxSearchLimit)
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
 	// One span past the page tells whether another page follows.
-	matches, err := s.store.SearchSpans(r.Context(), store.SpanSearch{
+	matches, err := s.store.SearchSpans(ctx, store.SpanSearch{
 		Scope:   scope,
-		Query:   req.Query,
+		Query:   query,
 		Filters: storeFilters(req.Filters),
 		Limit:   limit + 1,
 		Offset:  offset,
@@ -236,8 +247,9 @@ func storeFilters(filters *[]SearchFilter) []store.Filter {
 	return converted
 }
 
-// writeSearchError answers a search that the store rejected with 400, and any other error
-// with 500.
+// writeSearchError answers a search that the store rejected with 400, one that ran into
+// queryTimeout with 422, and any other error with 500. The same search would run into the
+// timeout again, so the answer is not a 503, which asks for a retry.
 func writeSearchError(w http.ResponseWriter, err error, message string) {
 	var filterErr *store.FilterError
 	var traceFilterErr *store.TraceFilterValidationError
@@ -246,6 +258,9 @@ func writeSearchError(w http.ResponseWriter, err error, message string) {
 		writeError(w, http.StatusBadRequest, "invalid_filter", filterErr.Error())
 	case errors.As(err, &traceFilterErr), errors.Is(err, store.ErrInvalidQuery):
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	case errors.Is(err, context.DeadlineExceeded):
+		writeError(w, http.StatusUnprocessableEntity, "search_too_broad", fmt.Sprintf(
+			"The search took longer than %s. Narrow it: use fewer or rarer words, such as an error name or an id.", queryTimeout))
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", message)
 	}
@@ -299,11 +314,17 @@ func parsePositionCursor(cursor *string) (*store.TracePosition, error) {
 	if err != nil {
 		return nil, errInvalidSearchCursor
 	}
+	startedAt := time.UnixMicro(micros).UTC()
+	// No trace starts before year 0, the first of RFC 3339. Postgres takes no time before
+	// 4713 BC.
+	if startedAt.Year() < 0 {
+		return nil, errInvalidSearchCursor
+	}
 	traceID, err := uuid.Parse(id)
 	if err != nil {
 		return nil, errInvalidSearchCursor
 	}
-	return &store.TracePosition{StartedAt: time.UnixMicro(micros), ID: traceID}, nil
+	return &store.TracePosition{StartedAt: startedAt, ID: traceID}, nil
 }
 
 // GetTrace returns a trace by ID.

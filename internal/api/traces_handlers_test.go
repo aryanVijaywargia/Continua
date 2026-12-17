@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -1322,6 +1323,8 @@ func TestSearchTracesAndSpans(t *testing.T) {
 		{"/api/traces/search", `{"query":"` + strings.Repeat("é", 1001) + `"}`, "invalid_request"},
 		{"/api/traces/search", `{"filters":[` + strings.Repeat(`{"field":"name","op":"exists"},`, 50) + `{"field":"name","op":"exists"}]}`, "invalid_filter"},
 		{"/api/traces/search", `{"filters":[{"field":"trace_status","op":"eq","value":"failed"}]}`, "invalid_filter"},
+		// A start before 4713 BC, which Postgres does not take.
+		{"/api/traces/search", `{"cursor":` + strconv.Quote(*encodeSearchCursor("-300000000000000000/" + traces[0].ID.String())) + `}`, "invalid_cursor"},
 		// A cursor of a search with a query does not fit one without, and the reverse.
 		{"/api/traces/search", `{"cursor":` + strconv.Quote(*page.NextCursor) + `}`, "invalid_cursor"},
 	}
@@ -1337,6 +1340,14 @@ func TestSearchTracesAndSpans(t *testing.T) {
 		assert.Equal(t, "invalid_request", decodeJSONBody[Error](t, rec).Code)
 	}
 
+	// Each endpoint trims the query, so the limit counts the trimmed text.
+	padded := strings.Repeat(" ", 1000) + "checkout "
+	assert.Equal(t, http.StatusOK, post("/api/traces/search", `{"query":"`+padded+`"}`).Code)
+	assert.Equal(t, http.StatusOK, post("/api/spans/search", `{"query":"`+padded+`"}`).Code)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/traces?q="+url.QueryEscape(padded)+"&project_id="+projectID.String(), http.NoBody))
+	assert.Equal(t, http.StatusOK, rec.Code)
+
 	// The largest search that the limits let pass.
 	names := `"` + strings.Repeat("é", 1000) + `"` + strings.Repeat(`,"checkout"`, 499)
 	body := `{"query":"` + strings.Repeat("a ", 500) + `","filters":[{"field":"name","op":"in","value":[` + names + `]}` +
@@ -1348,6 +1359,31 @@ func TestSearchTracesAndSpans(t *testing.T) {
 
 // Without a query, a trace that arrives between two requests shifts no page: the pages
 // give each trace that was there at the first request once.
+func TestSearchThatRunsOutOfTimeAsksForANarrowerOne(t *testing.T) {
+	s := testutil.NewStore(t)
+	server := NewServer(s, nil)
+	ctx := context.WithValue(context.Background(), middleware.ProjectIDKey, testutil.CreateProject(t, s).ID)
+	ctx, cancel := context.WithDeadline(ctx, time.Now())
+	defer cancel()
+	searches := map[string]func(http.ResponseWriter, *http.Request){
+		"list": func(w http.ResponseWriter, r *http.Request) {
+			server.ListTraces(w, r, ListTracesParams{Q: testutil.Ptr("checkout")})
+		},
+		"traces": func(w http.ResponseWriter, r *http.Request) { server.SearchTraces(w, r, SearchTracesParams{}) },
+		"spans":  func(w http.ResponseWriter, r *http.Request) { server.SearchSpans(w, r, SearchSpansParams{}) },
+	}
+	for name, search := range searches {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"query":"checkout"}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		search(rec, req.WithContext(ctx))
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, name)
+		resp := decodeJSONBody[Error](t, rec)
+		assert.Equal(t, "search_too_broad", resp.Code, name)
+		assert.Contains(t, resp.Message, "rarer words", name)
+	}
+}
+
 func TestSearchTracesPagesStayInPlace(t *testing.T) {
 	s := testutil.NewStore(t)
 	projectID := testutil.CreateProject(t, s).ID

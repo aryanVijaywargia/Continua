@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
 	"github.com/continua-ai/continua/internal/store"
@@ -78,12 +79,16 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 		idEqual, idContains = " OR t.id = @query COLLATE NOCASE", ` OR t.id LIKE @pattern ESCAPE '\'`
 	}
 	if query != "" {
-		// hits holds each trace whose own row or a span's row has every word, with its
-		// best rank, and whether the trace's own row matched. The columns of an FTS5 table
+		// hits holds each trace whose own row or a span's row has every word, whether the
+		// trace's own row matched, and with ByRank its best rank. The columns of an FTS5 table
 		// have no type, and SQLite joins on an untyped column without an index: each trace
 		// would scan every hit. The CAST gives the column a type.
+		rank := ""
+		if filter.ByRank {
+			rank = ", min(rank) AS rank"
+		}
 		with = `WITH hits AS (
-				SELECT CAST(trace_rowid AS INTEGER) AS trace_rowid, min(rank) AS rank, max(kind = 'trace') AS on_trace
+				SELECT CAST(trace_rowid AS INTEGER) AS trace_rowid, max(kind = 'trace') AS on_trace` + rank + `
 				FROM fts_meta WHERE fts_meta MATCH @match GROUP BY trace_rowid
 			) `
 		from += " LEFT JOIN hits h ON h.trace_rowid = t.rowid"
@@ -214,19 +219,23 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 }
 
 // ftsQuery returns the fts_meta query of a search query: each of its words as a phrase,
-// so a row matches when it has every word. The tokenizer splits a word as it splits the
-// indexed text, so "user_1" is the phrase "user 1". A word without a letter or digit is
-// an empty phrase, which FTS5 skips; a query of such words matches no row. A repeated
-// word is there once: bm25 scores each phrase in each row, so 50 copies of three common
-// words took 8 s on 100,000 traces.
+// so a row matches when it has every word. A word is split at punctuation and symbols, as
+// the tokenizer splits the indexed text, so "user_1" is the phrase "user 1". A word
+// without a letter or digit is an empty phrase, which FTS5 skips; a query of such words
+// matches no row.
+//
+// Words with the same tokens, such as "Step," and "step", are there once: bm25 scores each
+// phrase in each row, so 50 copies of three common words took 8 s on 100,000 traces. The
+// tokens that repeat inside a word stay, because "10.10.10.10" must not match each "10".
 func ftsQuery(query string) string {
 	words := strings.Fields(query)
-	slices.Sort(words)
-	words = slices.Compact(words)
 	for i, word := range words {
-		words[i] = `"` + strings.ReplaceAll(word, `"`, `""`) + `"`
+		tokens := strings.FieldsFunc(word, func(r rune) bool { return unicode.IsPunct(r) || unicode.IsSymbol(r) })
+		words[i] = strings.Join(tokens, " ")
 	}
-	return strings.Join(words, " ")
+	slices.SortFunc(words, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	words = slices.CompactFunc(words, strings.EqualFold)
+	return `"` + strings.Join(words, `" "`) + `"`
 }
 
 // SearchSpans implements store.Store. fts_meta finds the query's words in a span's name,
@@ -252,27 +261,29 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 	}
 	onTrace, onSpan := conditionsSQL(conditions, &args)
 	where := append(append([]string{"s.project_id = @project_id"}, onTrace...), onSpan...)
-	// The CAST lets the join use an index, as in ListTracesFiltered: 0.2 s in place of
-	// more than 60 s for 100,000 matches. The LIKE reads fts_meta, because its rows are
+	// found holds each matching span once: the spans whose words match, then those that
+	// only contain the query. The CROSS JOINs keep it the outer loop. With 43 filters or
+	// more, SQLite expected so few rows from spans that it read all of the hits for each
+	// span, and the search did not end. The LIKE reads fts_meta, because its rows are
 	// smaller than those of spans, which hold the payloads.
 	rows, err := s.read.QueryContext(ctx, `
 		WITH hits AS MATERIALIZED (
 			SELECT CAST(span_rowid AS INTEGER) AS span_rowid, rank, snippet(fts_meta, -1, '«', '»', '…', 12) AS snippet
 			FROM fts_meta WHERE fts_meta MATCH @match AND kind = 'span'
+		), found AS MATERIALIZED (
+			SELECT span_rowid, rank, snippet FROM hits
+			UNION ALL
+			SELECT CAST(span_rowid AS INTEGER), NULL, NULL FROM fts_meta
+			WHERE kind = 'span' AND rowid NOT IN (SELECT span_rowid FROM hits)
+			  AND (name LIKE @pattern ESCAPE '\' OR status_message LIKE @pattern ESCAPE '\' OR ids LIKE @pattern ESCAPE '\')
 		)
 		SELECT s.id, s.trace_id, s.span_id, s.name, s.type, s.status, s.status_message, s.model, s.provider,
-		       s.start_time, s.duration_ms, h.snippet
-		FROM spans s
-		JOIN traces t ON t.id = s.trace_id
-		LEFT JOIN hits h ON h.span_rowid = s.rowid
-		WHERE s.rowid IN (
-			SELECT span_rowid FROM hits
-			UNION
-			SELECT CAST(span_rowid AS INTEGER) FROM fts_meta
-			WHERE kind = 'span' AND (name LIKE @pattern ESCAPE '\' OR status_message LIKE @pattern ESCAPE '\' OR ids LIKE @pattern ESCAPE '\')
-		)
-		  AND `+strings.Join(where, " AND ")+`
-		ORDER BY h.rank NULLS LAST, s.start_time DESC, s.id DESC
+		       s.start_time, s.duration_ms, found.snippet
+		FROM found
+		CROSS JOIN spans s ON s.rowid = found.span_rowid
+		CROSS JOIN traces t ON t.id = s.trace_id
+		WHERE `+strings.Join(where, " AND ")+`
+		ORDER BY found.rank NULLS LAST, s.start_time DESC, s.id DESC
 		LIMIT @limit OFFSET @offset`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("search spans: %w", err)

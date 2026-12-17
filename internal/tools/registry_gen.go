@@ -231,7 +231,7 @@ var Registry = []Tool{
 	},
 	{
 		Name:           "search_spans",
-		Description:    "Keyword search over span names, status messages and span ids. The filters status, name, start_time, duration_ms, total_cost, tokens_in and tokens_out test the span; trace_status and the other trace_ fields test its trace. Returns trace and span ids, a snippet of the match and a deep link. New spans can shift the next page, so a span can repeat or be missed.",
+		Description:    "Keyword search over span names, status messages and span ids. The filters status, name, start_time, duration_ms, total_cost, tokens_in and tokens_out test the span; trace_status and the other trace_ fields test its trace. The answer gives duration_ms as latency_ms, and status running as SCHEDULED or STARTED. Returns trace and span ids, a snippet of the match and a deep link. New spans can shift the next page, so a span can repeat or be missed.",
 		ReadOnly:       true,
 		MaxResultBytes: 24000,
 		Method:         "POST",
@@ -249,7 +249,7 @@ var Registry = []Tool{
 	},
 	{
 		Name:           "search_traces",
-		Description:    "Find traces with typed filters and an optional keyword query. Returns ids, rollups (duration, spans, errors, cost, tokens) and deep links. With a query, new traces can shift the next page, so a trace can repeat or be missed.",
+		Description:    "Find traces with typed filters and an optional keyword query. Returns ids, rollups (duration, spans, errors, cost, tokens) and deep links. One span must pass all the kind, model and provider filters. So ne on one of them keeps a trace that has the value on one span and not on another. With a query, new traces can shift the next page, so a trace can repeat or be missed.",
 		ReadOnly:       true,
 		MaxResultBytes: 24000,
 		Method:         "POST",

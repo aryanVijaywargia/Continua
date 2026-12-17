@@ -197,3 +197,17 @@ func TestFileURI(t *testing.T) {
 		assert.Equal(t, tt.path, decoded)
 	}
 }
+
+// FTS5 reads every row of each phrase, so a repeated word costs time and finds no more.
+func TestFTSQueryHasEachWordOnce(t *testing.T) {
+	t.Parallel()
+	for query, want := range map[string]string{
+		"step Step STEP":       `"step"`,
+		"step, step. (step)!":  `"step"`,
+		"card card-no card_no": `"card" "card no"`,
+		"10.10.10.10":          `"10 10 10 10"`,
+		`say "hi"`:             `"hi" "say"`,
+	} {
+		assert.True(t, strings.EqualFold(want, ftsQuery(query)), "%s: %s", query, ftsQuery(query))
+	}
+}

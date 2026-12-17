@@ -5895,6 +5895,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The search took longer than 15 seconds; use fewer or rarer words */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     searchTraces: {
@@ -5940,6 +5949,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The search took longer than 15 seconds; use fewer or rarer words */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     searchSpans: {
@@ -5978,6 +5996,15 @@ export interface operations {
             };
             /** @description Unauthorized - missing or invalid credentials */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The search took longer than 15 seconds; use fewer or rarer words */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

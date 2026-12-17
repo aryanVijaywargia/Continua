@@ -59,7 +59,13 @@ var spanFilterColumns = map[store.FilterField]string{
 func conditionsSQL(conditions []store.Condition, args *[]any) (onTrace, onSpan []string) {
 	bind := func(value any) string {
 		*args = append(*args, value)
-		return "$" + strconv.Itoa(len(*args))
+		param := "$" + strconv.Itoa(len(*args))
+		if _, isInt := value.(int64); isInt {
+			// Without the cast, an int4 column makes its parameter an int4 too, and a
+			// larger value fails.
+			param += "::bigint"
+		}
+		return param
 	}
 	engineOnly := false
 	for i := range conditions {

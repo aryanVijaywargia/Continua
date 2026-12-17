@@ -267,6 +267,8 @@ func TestStores_TypedFilters(t *testing.T) {
 		{"tokens_out gte", []store.Filter{f(store.FieldTokensOut, store.OpGte, 20.0)}, []string{"a"}},
 		{"error_count ne", []store.Filter{f(store.FieldErrorCount, store.OpNe, 0.0)}, []string{"b"}},
 		{"error_count lte", []store.Filter{f(store.FieldErrorCount, store.OpLte, 0.0)}, []string{"e", "c", "a"}},
+		{"error_count above an int4", []store.Filter{f(store.FieldErrorCount, store.OpLte, 3e9)}, []string{"e", "c", "b", "a"}},
+		{"engine_child_depth above an int4", []store.Filter{f(store.FieldEngineChildDepth, store.OpLte, 3e9)}, []string{"e"}},
 		{"model ne", []store.Filter{f(store.FieldModel, store.OpNe, "gpt-x")}, []string{"b", "a"}},
 		{"model in", []store.Filter{f(store.FieldModel, store.OpIn, []any{"gpt-x"})}, []string{"a"}},
 		{"provider eq", []store.Filter{f(store.FieldProvider, store.OpEq, "openai")}, []string{"a"}},

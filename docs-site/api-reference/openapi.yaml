@@ -2328,6 +2328,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '422':
+          description: The search took longer than 15 seconds; use fewer or rarer words
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/traces/search:
     post:
       operationId: searchTraces
@@ -2356,7 +2362,7 @@ paths:
         name: search_traces
         readOnly: true
         maxResultBytes: 24000
-        description: Find traces with typed filters and an optional keyword query. Returns ids, rollups (duration, spans, errors, cost, tokens) and deep links. With a query, new traces can shift the next page, so a trace can repeat or be missed.
+        description: Find traces with typed filters and an optional keyword query. Returns ids, rollups (duration, spans, errors, cost, tokens) and deep links. One span must pass all the kind, model and provider filters. So ne on one of them keeps a trace that has the value on one span and not on another. With a query, new traces can shift the next page, so a trace can repeat or be missed.
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
       requestBody:
@@ -2384,6 +2390,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '422':
+          description: The search took longer than 15 seconds; use fewer or rarer words
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/spans/search:
     post:
       operationId: searchSpans
@@ -2406,7 +2418,7 @@ paths:
         name: search_spans
         readOnly: true
         maxResultBytes: 24000
-        description: Keyword search over span names, status messages and span ids. The filters status, name, start_time, duration_ms, total_cost, tokens_in and tokens_out test the span; trace_status and the other trace_ fields test its trace. Returns trace and span ids, a snippet of the match and a deep link. New spans can shift the next page, so a span can repeat or be missed.
+        description: Keyword search over span names, status messages and span ids. The filters status, name, start_time, duration_ms, total_cost, tokens_in and tokens_out test the span; trace_status and the other trace_ fields test its trace. The answer gives duration_ms as latency_ms, and status running as SCHEDULED or STARTED. Returns trace and span ids, a snippet of the match and a deep link. New spans can shift the next page, so a span can repeat or be missed.
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
       requestBody:
@@ -2430,6 +2442,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: The search took longer than 15 seconds; use fewer or rarer words
           content:
             application/json:
               schema:
