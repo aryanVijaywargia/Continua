@@ -96,6 +96,9 @@ func TestShownArgsHaveNoSecrets(t *testing.T) {
 		{"docker", "run", "-e", "X=correct-horse"}, {"server", "postgresql://me:correct-horse@h/db"}, {"server", "https://h/mcp?x=correct-horse"},
 		{"server", "https://h/mcp#correct-horse"}, {"server", "--header", "correct-horse"}, {"server", "--user-pat", "correct-horse"},
 		{"mysql", "-pcorrect-horse1"}, {"server", "--pin=123456789"}, {"server", "--token", "--", "correct-horse x"},
+		{"server", "--db", "admin:correct-horse@localhost"}, {"server", "--db=admin:correct-horse@localhost:5432/app"},
+		{"server", "admin:correct-horse@localhost"}, {"server", ":correct-horse@localhost"}, {"server", "jdbc:mysql://me:correct-horse@h/db"},
+		{"server", "--connection", "correct-horse"}, {"server", "--connectionString=correct-horse"}, {"server", "--license", "correct-horse"},
 		{"server", "--TOKEN", "correct-horse"}, {"server", "--accessKey", "correct-horse"}, {"server", "--oauth2-client-secret", "correct-horse"},
 	}
 	for _, argv := range tests {

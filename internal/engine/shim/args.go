@@ -32,7 +32,7 @@ var (
 		"key": true, "keys": true, "pat": true, "pass": true, "pwd": true, "auth": true, "oauth": true, "authorization": true,
 		"cred": true, "creds": true, "user": true, "username": true, "login": true, "header": true, "headers": true, "bearer": true,
 		"cookie": true, "cookies": true, "session": true, "sig": true, "signature": true, "jwt": true, "pin": true, "otp": true,
-		"dsn": true, "private": true, "u": true, "p": true, "a": true, "h": true,
+		"dsn": true, "connection": true, "license": true, "licence": true, "private": true, "u": true, "p": true, "a": true, "h": true,
 	}
 	secretParts = []string{"password", "passwd", "passphrase", "secret", "token", "apikey", "credential"}
 )
@@ -138,8 +138,12 @@ func secretName(name string) bool {
 
 // plain reports whether text is made of words and small numbers, with the signs of paths,
 // packages and versions between them. The random text of a token is not, and neither is
-// what the redaction for the AI features finds, such as an email address.
+// user:password@host, nor what the redaction for the AI features finds, such as an email
+// address.
 func plain(text string) bool {
+	if _, after, found := strings.Cut(text, ":"); found && strings.Contains(after, "@") {
+		return false
+	}
 	digits := 0
 	word := func(part string) bool {
 		letters := strings.TrimRightFunc(part, unicode.IsDigit)
