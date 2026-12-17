@@ -8005,6 +8005,13 @@ components:
           description: |
             The run the executor is bound to, from `CONTINUA_RUN_ID`, a process chain match or
             its last call
+        run_project:
+          type: string
+          description: |
+            The name of the project of the run, in the answer to registerExecutor when the
+            server found the run by the `pid_chain`. An agent does not always give
+            `CONTINUA_PROJECT` to the MCP servers that it starts. A client that names no project
+            then sends this one as `X-Continua-Project`, so its calls join the run.
         attached:
           type: boolean
           description: True while the executor holds attachExecutor open. Only the server that owns the engine knows it; another server on the same home answers false.

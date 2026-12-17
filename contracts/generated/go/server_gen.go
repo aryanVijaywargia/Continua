@@ -1737,11 +1737,17 @@ type Executor struct {
 
 	// RunId The run the executor is bound to, from `CONTINUA_RUN_ID`, a process chain match or
 	// its last call
-	RunId          *openapi_types.UUID `json:"run_id,omitempty"`
-	Server         *string             `json:"server,omitempty"`
-	UpstreamArgv   *[]string           `json:"upstream_argv,omitempty"`
-	UpstreamSha256 *string             `json:"upstream_sha256,omitempty"`
-	UpstreamUrl    *string             `json:"upstream_url,omitempty"`
+	RunId *openapi_types.UUID `json:"run_id,omitempty"`
+
+	// RunProject The name of the project of the run, in the answer to registerExecutor when the
+	// server found the run by the `pid_chain`. An agent does not always give
+	// `CONTINUA_PROJECT` to the MCP servers that it starts. A client that names no project
+	// then sends this one as `X-Continua-Project`, so its calls join the run.
+	RunProject     *string   `json:"run_project,omitempty"`
+	Server         *string   `json:"server,omitempty"`
+	UpstreamArgv   *[]string `json:"upstream_argv,omitempty"`
+	UpstreamSha256 *string   `json:"upstream_sha256,omitempty"`
+	UpstreamUrl    *string   `json:"upstream_url,omitempty"`
 }
 
 // ExecutorKind defines model for ExecutorKind.

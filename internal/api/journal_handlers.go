@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -8,6 +9,8 @@ import (
 	"net/http"
 	"regexp"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/journal"
@@ -118,7 +121,31 @@ func (s *Server) RegisterExecutor(w http.ResponseWriter, r *http.Request) {
 		writeEngineV2Error(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, executorToAPI(engine, &executor))
+	out := executorToAPI(engine, &executor)
+	if req.RunId == nil && executor.RunID != nil {
+		if out.RunProject, err = s.runProject(r.Context(), engine, *executor.RunID); err != nil {
+			writeEngineV2Error(w, r, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// runProject returns the name of the project of the run.
+func (s *Server) runProject(ctx context.Context, engine *supervisor.Supervisor, runID uuid.UUID) (*string, error) {
+	reads, err := engine.Journal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	run, err := reads.Run(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	project, err := s.store.GetProject(ctx, run.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("get the project of run %s: %w", runID, err)
+	}
+	return &project.Name, nil
 }
 
 // GetExecutor implements ServerInterface.

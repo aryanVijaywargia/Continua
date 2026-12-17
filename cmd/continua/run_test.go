@@ -229,6 +229,36 @@ func runSessions(t *testing.T, launcher []string) (printed []string, written int
 	return printed, len(linesOf(path))
 }
 
+// A shim that the agent gives no CONTINUA_PROJECT takes the project of the run that it finds by
+// its processes (#584).
+func TestRunGivesItsProjectToTheShims(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	t.Setenv("CONTINUA_ENDPOINT", server)
+	t.Setenv("CONTINUA_PROJECT", "team")
+	self, err := os.Executable()
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "counter")
+	a := startAgent(t, "run", "agent", "--", self, "few", "one", path)
+	assert.Equal(t, "appended one\n", a.next())
+	assert.Equal(t, "appended one\n", a.next())
+	assert.Zero(t, a.exit())
+
+	var runs api.RunList
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodGet, server+"/v1/runs", "", &runs))
+	assert.Zero(t, runs.Total, "the default project has no run")
+	var projects api.ProjectList
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodGet, server+"/api/projects", "", &projects))
+	team := slices.IndexFunc(projects.Projects, func(p api.Project) bool { return p.Name == "team" })
+	require.GreaterOrEqual(t, team, 0)
+	query := "?project_id=" + projects.Projects[team].Id.String()
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodGet, server+"/v1/runs"+query, "", &runs))
+	require.Len(t, runs.Runs, 1)
+	var run api.RunDetail
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodGet, server+"/v1/runs/"+runs.Runs[0].Id.String()+query, "", &run))
+	assert.Len(t, run.Steps, 2)
+}
+
 // The command gets the input, and its output and exit code are those of `continua run`. The
 // run ends as the command does.
 func TestRunEndsWithItsCommand(t *testing.T) {

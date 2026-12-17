@@ -136,8 +136,10 @@ func retryable(err error) bool {
 // client sends requests to the continua server.
 type client struct {
 	endpoint string
-	header   http.Header
 	http     *http.Client
+
+	mu     sync.Mutex
+	header http.Header
 }
 
 func newClient(to *Continua) *client {
@@ -145,12 +147,23 @@ func newClient(to *Continua) *client {
 	transport.DialContext = (&net.Dialer{Timeout: dialTimeout}).DialContext
 	c := &client{endpoint: strings.TrimRight(to.Endpoint, "/"), header: http.Header{}, http: &http.Client{Transport: transport}}
 	if to.Project != "" {
-		c.header.Set("X-Continua-Project", to.Project)
+		c.header.Set(projectHeader, to.Project)
 	}
 	if to.AuthToken != "" {
 		c.header.Set("Authorization", "Bearer "+to.AuthToken)
 	}
 	return c
+}
+
+const projectHeader = "X-Continua-Project"
+
+// join takes the project of the run that the shim joins, unless it has one of its own.
+func (c *client) join(project string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.header.Get(projectHeader) == "" {
+		c.header.Set(projectHeader, project)
+	}
 }
 
 // cause says why continua did not record a call or a run.
@@ -202,9 +215,11 @@ func (c *client) open(ctx context.Context, method, path string, body any) (*http
 	if err != nil {
 		return nil, err
 	}
+	c.mu.Lock()
 	for name, values := range c.header {
 		req.Header[name] = values
 	}
+	c.mu.Unlock()
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -417,8 +432,12 @@ func (l *link) register(ctx context.Context) error {
 	if done {
 		return nil
 	}
-	if err := l.client.do(ctx, http.MethodPost, "/v1/executors", &executor, nil); err != nil {
+	var registered contract.Executor
+	if err := l.client.do(ctx, http.MethodPost, "/v1/executors", &executor, &registered); err != nil {
 		return err
+	}
+	if registered.RunProject != nil {
+		l.client.join(*registered.RunProject)
 	}
 	l.mu.Lock()
 	l.registered = l.executor.ClientInfo == executor.ClientInfo

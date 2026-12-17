@@ -2109,6 +2109,10 @@ class Executor(BaseModel):
         None,
         description="The run the executor is bound to, from `CONTINUA_RUN_ID`, a process chain match or\nits last call\n",
     )
+    run_project: str | None = Field(
+        None,
+        description="The name of the project of the run, in the answer to registerExecutor when the\nserver found the run by the `pid_chain`. An agent does not always give\n`CONTINUA_PROJECT` to the MCP servers that it starts. A client that names no project\nthen sends this one as `X-Continua-Project`, so its calls join the run.\n",
+    )
     attached: bool = Field(
         ...,
         description="True while the executor holds attachExecutor open. Only the server that owns the engine knows it; another server on the same home answers false.",

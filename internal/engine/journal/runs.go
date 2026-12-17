@@ -295,6 +295,13 @@ func (r reader) RunByKey(ctx context.Context, projectID uuid.UUID, name, runKey 
 	return runFromRow(&row)
 }
 
+// Run returns the run with this id, in any project.
+func (s *Store) Run(ctx context.Context, id uuid.UUID) (Run, error) {
+	return read(ctx, s, fmt.Errorf("run %s: %w", id, ErrNotFound), func(r reader) (Run, error) {
+		return r.Run(ctx, id)
+	})
+}
+
 // RunByKey returns the project's run with this name and run key.
 func (s *Store) RunByKey(ctx context.Context, projectID uuid.UUID, name, runKey string) (Run, error) {
 	return read(ctx, s, fmt.Errorf("run %q with key %q: %w", name, runKey, ErrNotFound), func(r reader) (Run, error) {

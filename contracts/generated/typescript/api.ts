@@ -3834,6 +3834,12 @@ export interface components {
              *
              */
             run_id?: string;
+            /** @description The name of the project of the run, in the answer to registerExecutor when the
+             *     server found the run by the `pid_chain`. An agent does not always give
+             *     `CONTINUA_PROJECT` to the MCP servers that it starts. A client that names no project
+             *     then sends this one as `X-Continua-Project`, so its calls join the run.
+             *      */
+            run_project?: string;
             /** @description True while the executor holds attachExecutor open. Only the server that owns the engine knows it; another server on the same home answers false. */
             attached: boolean;
             /** Format: date-time */
