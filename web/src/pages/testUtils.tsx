@@ -85,6 +85,7 @@ export function buildFetchHandler({
   enginePendingWork,
   engineResult,
   engineAction,
+  ai,
 }: {
   list?: JsonHandler;
   detail?: JsonHandler;
@@ -99,6 +100,8 @@ export function buildFetchHandler({
   enginePendingWork?: JsonHandler;
   engineResult?: JsonHandler;
   engineAction?: JsonHandler;
+  /** Answers /api/ai. Without it the server has no AI features. */
+  ai?: JsonHandler;
 } = {}) {
   return async (input: RequestInput, init?: RequestInit) => {
     const url = new URL(readRequestUrl(input), 'http://localhost');
@@ -294,9 +297,13 @@ export function buildFetchHandler({
       }
     }
 
+    if (url.pathname === '/api/health') {
+      return jsonResponse({ status: 'ok', version: 'test', ai: Boolean(ai) });
+    }
+
     // A server without CONTINUA_AI_PREVIEW has no AI routes.
     if (url.pathname.startsWith('/api/ai/')) {
-      return jsonResponse({ code: 'not_found', message: 'Resource not found' }, 404);
+      return ai?.(url, init) ?? jsonResponse({ code: 'not_found', message: 'Resource not found' }, 404);
     }
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);

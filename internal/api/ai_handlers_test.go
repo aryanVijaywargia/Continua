@@ -75,7 +75,7 @@ func serveAI(t *testing.T, router http.Handler, method, target, body string, edi
 }
 
 // The /api/ai routes exist only with CONTINUA_AI_PREVIEW=1, and CONTINUA_AI_DISABLED=1
-// removes them always.
+// removes them always. The health answer tells the console which one it is.
 func TestAIRoutesFollowTheTwoFlags(t *testing.T) {
 	s := testutil.NewStore(t)
 	tests := []struct {
@@ -99,6 +99,9 @@ func TestAIRoutesFollowTheTwoFlags(t *testing.T) {
 
 			assert.Equal(t, tt.want, serveAI(t, router, http.MethodGet, "/api/ai/settings", "").Code)
 			assert.Equal(t, tt.want == http.StatusOK, serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "").Code != http.StatusNotFound)
+			var health HealthResponse
+			require.NoError(t, json.Unmarshal(serveAI(t, router, http.MethodGet, "/api/health", "").Body.Bytes(), &health))
+			assert.Equal(t, tt.want == http.StatusOK, health.AI)
 		})
 	}
 }

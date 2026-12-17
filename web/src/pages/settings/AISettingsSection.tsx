@@ -11,6 +11,7 @@ import {
   type AISettings,
   type AISettingsUpdate,
 } from '../../api/client';
+import { AI_SETTINGS_KEY, PROVIDER_LABELS } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
 import { DateTime } from '../../components/ui/DateTime';
 import { SettingsSection } from './SettingsSection';
@@ -26,15 +27,6 @@ const FIELD_ENV: Record<ModelField, string> = {
   base_url: 'CONTINUA_AI_BASE_URL',
   model: 'CONTINUA_AI_MODEL',
   fast_model: 'CONTINUA_AI_FAST_MODEL',
-};
-
-const PROVIDER_LABELS: Record<string, string> = {
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-  openrouter: 'OpenRouter',
-  ollama: 'Ollama',
-  lmstudio: 'LM Studio',
-  llamacpp: 'llama.cpp server',
 };
 
 const KEY_SOURCE_LABELS = {
@@ -61,7 +53,7 @@ function errorMessage(error: unknown): string {
 export function AISettingsSection({ projectId }: { projectId?: string }) {
   const queryClient = useQueryClient();
   // The redaction flag belongs to the project.
-  const queryKey = ['ai-settings', projectId ?? null];
+  const queryKey = [...AI_SETTINGS_KEY, projectId ?? null];
   const settingsQuery = useQuery({ queryKey, queryFn: fetchAISettings });
   const { data, error } = settingsQuery;
 

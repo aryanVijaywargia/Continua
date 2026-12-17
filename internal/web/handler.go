@@ -6,6 +6,10 @@ import (
 	"strings"
 )
 
+// contentSecurityPolicy keeps a page from sending recorded data to another host: text that
+// a trace or a model wrote can name an image or an address there.
+const contentSecurityPolicy = "img-src 'self' data:; connect-src 'self'"
+
 // Handler returns an http.Handler that serves the embedded SPA.
 func Handler() http.Handler {
 	// Get the static subdirectory
@@ -33,6 +37,7 @@ func Handler() http.Handler {
 			r.URL.Path = "/"
 		}
 
+		w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
 		fileServer.ServeHTTP(w, r)
 	})
 }

@@ -7,6 +7,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
+import { shortcutLabel } from '../utils/platform';
 
 export interface CommandPaletteCommand {
   id: string;
@@ -25,7 +26,7 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const listboxId = useId();
-  const shortcutHint = getCommandPaletteShortcutHint();
+  const shortcutHint = shortcutLabel('K');
   const filteredCommands = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     if (!normalizedQuery) {
@@ -220,18 +221,6 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
       ) : null}
     </>
   );
-}
-
-function getCommandPaletteShortcutHint() {
-  return isMacLikePlatform() ? '⌘K' : 'Ctrl+K';
-}
-
-function isMacLikePlatform() {
-  if (typeof navigator === 'undefined') {
-    return false;
-  }
-
-  return /(mac|iphone|ipad)/i.test(navigator.platform);
 }
 
 function shouldSuppressShortcut(activeElement: Element | null) {

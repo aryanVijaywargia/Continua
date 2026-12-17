@@ -34,7 +34,9 @@ func TestHandlerServesTheSPAOnlyForPageReads(t *testing.T) {
 			assert.Equal(t, tt.wantStatus, rec.Code)
 			if tt.wantStatus != http.StatusOK {
 				assert.NotContains(t, rec.Header().Get("Content-Type"), "text/html")
+				return
 			}
+			assert.Equal(t, "img-src 'self' data:; connect-src 'self'", rec.Header().Get("Content-Security-Policy"))
 		})
 	}
 }
