@@ -12,11 +12,10 @@
 //
 // Resume. A pass is one caller's walk through the run, and it counts its own calls: the
 // second identical call of a pass has occurrence 2. When a pass dies, the next pass makes
-// the same calls again and takes the steps of the dead one over, call key by call key and
-// occurrence by occurrence. What is left at other occurrences goes to the calls that find
-// none at their own. A pass gets a step once. A pass is dead when its executor is gone for
-// the supervisor. The steps of a pass whose executor lives, or may still attach again, are
-// not touched: two agents that work in one run at the same time both run their calls. The
+// the same calls again and takes the steps of the dead one over, until it runs a call
+// itself: beginning.answer has the rules. A pass is dead when its executor is gone for the
+// supervisor. The steps of a pass whose executor lives, or may still attach again, are not
+// touched: two agents that work in one run at the same time both run their calls. The
 // server sees a death a little late, so a write that another live pass made too waits for
 // that pass a moment (leaveWait) before it runs.
 //
@@ -27,12 +26,6 @@
 // call. It stays denied, and its pass is owed the outcome of the step: when a late result
 // settles the step, the next equal call of the pass gets it, also while the executor of
 // the step is attached again. A read that ran may run again.
-//
-// A step with a name is the same with any arguments: a new pass that calls it with others
-// gets the recorded outcome. After a pass was denied for a name, its numbers no longer
-// match those of earlier passes, because it counted the denied call too. The pass then gets
-// outcomes of that name for equal arguments only, and no other write with the name runs in
-// it.
 package calls
 
 import (

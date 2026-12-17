@@ -1700,7 +1700,7 @@ class CallBeginRequest(BaseModel):
     )
     step_name: str | None = Field(
         None,
-        description="An SDK step name, which is then the call key. Required for kind `step`.",
+        description="An SDK step name, which is then the call key. Required for kind `step`. Give\neach logical step of the program its own name. The server tells steps with one\nname apart by their arguments, or else by their `occurrence`. When both change\nin a new pass, it cannot: a step can then get the outcome of another one, with\n`diverged`, or run again.\n",
     )
     args: Any = Field(
         ..., description="The call's arguments (any valid JSON), at most 8 MiB"

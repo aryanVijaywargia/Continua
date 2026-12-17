@@ -1135,6 +1135,27 @@ func TestANamedReadRunsAgainWithItsNewArguments(t *testing.T) {
 	assert.Equal(t, calls.ActionDeny, f.begin(t, f.attach(t, "sdk-3").stepCall("fetch", `{"at":2}`)).Action)
 }
 
+// The step that a live pass ran again with its own arguments is its own: an equal call of
+// another pass runs too.
+func TestALivePassKeepsAStepThatItRanAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		read, write := journal.StepEffectRead, journal.StepEffectWrite
+		var up upstream
+		first := f.attach(t, "sdk-1")
+		c := first.stepCall("sync", `{"at":1}`)
+		c.EffectHint = &read
+		f.begin(t, c)
+		first.die()
+		for _, id := range []string{"sdk-2", "sdk-3"} {
+			c := f.attach(t, id).stepCall("sync", `{"at":2}`)
+			c.EffectHint = &write
+			assert.Equal(t, calls.ActionExecute, up.run(t, f, c).Action)
+		}
+	})
+}
+
 // A read that the new pass calls a write does not run again beside an equal write in doubt.
 func TestAReadDoesNotRunAgainAsAWriteInDoubt(t *testing.T) {
 	t.Parallel()

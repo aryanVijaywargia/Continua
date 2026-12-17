@@ -776,7 +776,11 @@ type CallBeginRequest struct {
 	// Server The MCP server name. Required for kind `mcp`.
 	Server *string `json:"server,omitempty"`
 
-	// StepName An SDK step name, which is then the call key. Required for kind `step`.
+	// StepName An SDK step name, which is then the call key. Required for kind `step`. Give
+	// each logical step of the program its own name. The server tells steps with one
+	// name apart by their arguments, or else by their `occurrence`. When both change
+	// in a new pass, it cannot: a step can then get the outcome of another one, with
+	// `diverged`, or run again.
 	StepName *string `json:"step_name,omitempty"`
 
 	// Tool The tool name. Required for kinds `mcp` and `tool`.
