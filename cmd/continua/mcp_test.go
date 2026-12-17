@@ -462,7 +462,8 @@ func TestWrapRecordsAfterTheAgentEnded(t *testing.T) {
 
 // An agent dies during a write, and the next one makes the same write on the same run. While
 // the write is in doubt, the second agent learns to ask the user. The first shim still
-// records the late result (#150).
+// records the late result, and the second agent gets it when it makes the write again. Each
+// further write that it wants runs (#150).
 func TestWrapTheNextAgentDoesNotRepeatAWrite(t *testing.T) {
 	setSQLiteServeTestEnv(t)
 	t.Setenv("ENGINE_START_GRACE", "0")
@@ -483,8 +484,16 @@ func TestWrapTheNextAgentDoesNotRepeatAWrite(t *testing.T) {
 	assert.Contains(t, second.nextResult(1, true), "Ask the user")
 	requireSteps(t, server, run.Id, "completed")
 	require.NoError(t, first.cmd.Wait(), "the shim of the dead agent ends by itself")
+	second.call(2, "append_line", write)
+	assert.Equal(t, "appended one", second.nextResult(2, false))
+	assert.Equal(t, []string{"one"}, linesOf(path), "the second agent gets the result of the first one")
+	for id := 3; id <= 4; id++ {
+		second.call(id, "append_line", write)
+		assert.Equal(t, "appended one", second.nextResult(id, false))
+	}
+	assert.Equal(t, []string{"one", "one", "one"}, linesOf(path))
+	requireSteps(t, server, run.Id, "completed", "completed", "completed")
 	assert.Zero(t, second.exit())
-	assert.Equal(t, []string{"one"}, linesOf(path))
 }
 
 // The second pass of a run gets the recorded result of the first one, also when the answer of
