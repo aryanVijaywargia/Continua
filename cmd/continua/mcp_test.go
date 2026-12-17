@@ -321,6 +321,34 @@ func TestWrapRecordsEachCall(t *testing.T) {
 	}, 30*time.Second, 5*time.Millisecond, "the end of the shim ends its attachment")
 }
 
+// With --url the MCP server is remote, and gets the headers of the command line. Continua
+// gets neither them nor the path of the URL.
+func TestWrapARemoteServer(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	t.Setenv("TOY_TOKEN", "header-secret")
+	_, server := startServerProcess(t)
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer header-secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"remote"}]}}`)
+	}))
+	t.Cleanup(remote.Close)
+	proxy := newContinuaProxy(t, server)
+	a := startWrapped(t, proxy.URL, "", "--name", "remote", "--url", remote.URL+"/path-secret", "--header", "Authorization: Bearer ${TOY_TOKEN}")
+	a.call(1, "any", `{}`)
+	assert.Equal(t, "remote", a.nextResult(1, false))
+	steps := requireSteps(t, server, onlyRun(t, server).Id, "completed")
+	var executor api.Executor
+	require.Equal(t, http.StatusOK,
+		engineRequest(t, http.MethodGet, server+"/v1/executors/"+*steps[0].ExecutorId, "", &executor))
+	assert.Equal(t, remote.URL, *executor.UpstreamUrl)
+	assert.Zero(t, a.exit())
+	assert.NotContains(t, proxy.bodies(), "-secret")
+}
+
 // Nothing of the agent's environment reaches continua, and no secret argument.
 func TestWrapSendsNoSecrets(t *testing.T) {
 	setSQLiteServeTestEnv(t)
