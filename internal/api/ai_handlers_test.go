@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,6 +42,7 @@ func newAIRouter(t *testing.T, s store.Store, env config.AIConfig, token string)
 	reset := func() {
 		require.NoError(t, s.PutAISettings(context.Background(), map[string]string{
 			"provider": "", "base_url": "", "model": "", "fast_model": "", "capabilities": "", "consent/api.openai.com": "",
+			"daily_token_cap": "",
 		}))
 	}
 	reset()
@@ -166,6 +169,10 @@ func TestAISettingsEndpoints(t *testing.T) {
 	settings = decodeJSONBody[AISettings](t, rec)
 	assert.Equal(t, &caps, settings.Capabilities, "the measured capabilities are stored")
 
+	rec = serveAI(t, router, http.MethodPut, settingsURL, `{"daily_token_cap":50000}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, int64(50_000), decodeJSONBody[AISettings](t, rec).DailyTokenCap)
+
 	rec = serveAI(t, router, http.MethodPut, settingsURL, `{"base_url":"`+srv.URL+`/wrong"}`)
 	require.Equal(t, http.StatusOK, rec.Code)
 	rec = serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "")
@@ -255,7 +262,7 @@ func TestAISettingsKeepTheEnvironment(t *testing.T) {
 	assert.Equal(t, []string{"provider", "model"}, settings.FromEnv)
 }
 
-// aiCallCounter counts the AI settings reads and writes that reach the store.
+// aiCallCounter counts the AI queries that reach the store.
 type aiCallCounter struct {
 	store.Store
 	calls atomic.Int32
@@ -264,6 +271,11 @@ type aiCallCounter struct {
 func (c *aiCallCounter) AISettings(ctx context.Context) (map[string]string, error) {
 	c.calls.Add(1)
 	return c.Store.AISettings(ctx)
+}
+
+func (c *aiCallCounter) InterruptAIRuns(ctx context.Context, scope store.Scope, now time.Time, data json.RawMessage) error {
+	c.calls.Add(1)
+	return c.Store.InterruptAIRuns(ctx, scope, now, data)
 }
 
 func (c *aiCallCounter) PutAISettings(ctx context.Context, values map[string]string) error {

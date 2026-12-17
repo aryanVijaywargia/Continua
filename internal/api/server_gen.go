@@ -19,11 +19,67 @@ const (
 	BearerAuthScopes = "bearerAuth.Scopes"
 )
 
+// Defines values for AIEntityKind.
+const (
+	AIEntityKindRun     AIEntityKind = "run"
+	AIEntityKindSession AIEntityKind = "session"
+	AIEntityKindSpan    AIEntityKind = "span"
+	AIEntityKindTrace   AIEntityKind = "trace"
+)
+
 // Defines values for AIKeySource.
 const (
 	Env      AIKeySource = "env"
 	File     AIKeySource = "file"
 	Keychain AIKeySource = "keychain"
+)
+
+// Defines values for AIRunEventReason.
+const (
+	ContextWindow AIRunEventReason = "context_window"
+	DailyTokens   AIRunEventReason = "daily_tokens"
+	InputTokens   AIRunEventReason = "input_tokens"
+	OutputTokens  AIRunEventReason = "output_tokens"
+	Time          AIRunEventReason = "time"
+	ToolCalls     AIRunEventReason = "tool_calls"
+	Turns         AIRunEventReason = "turns"
+)
+
+// Defines values for AIRunEventType.
+const (
+	AIRunEventTypeError        AIRunEventType = "error"
+	AIRunEventTypeEvidence     AIRunEventType = "evidence"
+	AIRunEventTypePlan         AIRunEventType = "plan"
+	AIRunEventTypeRunFinished  AIRunEventType = "run.finished"
+	AIRunEventTypeRunStarted   AIRunEventType = "run.started"
+	AIRunEventTypeTextDelta    AIRunEventType = "text.delta"
+	AIRunEventTypeToolFinished AIRunEventType = "tool.finished"
+	AIRunEventTypeToolStarted  AIRunEventType = "tool.started"
+	AIRunEventTypeUsage        AIRunEventType = "usage"
+)
+
+// Defines values for AIRunMode.
+const (
+	Fast AIRunMode = "fast"
+	Pro  AIRunMode = "pro"
+)
+
+// Defines values for AIRunStatus.
+const (
+	AIRunStatusBudget      AIRunStatus = "budget"
+	AIRunStatusCancelled   AIRunStatus = "cancelled"
+	AIRunStatusDone        AIRunStatus = "done"
+	AIRunStatusFailed      AIRunStatus = "failed"
+	AIRunStatusInterrupted AIRunStatus = "interrupted"
+	AIRunStatusRunning     AIRunStatus = "running"
+)
+
+// Defines values for AIScopeKind.
+const (
+	AIScopeKindProject AIScopeKind = "project"
+	AIScopeKindRun     AIScopeKind = "run"
+	AIScopeKindSession AIScopeKind = "session"
+	AIScopeKindTrace   AIScopeKind = "trace"
 )
 
 // Defines values for CallAction.
@@ -246,16 +302,16 @@ const (
 
 // Defines values for IngestSpanInputType.
 const (
-	Agent      IngestSpanInputType = "agent"
-	Chain      IngestSpanInputType = "chain"
-	Default    IngestSpanInputType = "default"
-	Embedding  IngestSpanInputType = "embedding"
-	Evaluator  IngestSpanInputType = "evaluator"
-	Generation IngestSpanInputType = "generation"
-	Guardrail  IngestSpanInputType = "guardrail"
-	Llm        IngestSpanInputType = "llm"
-	Retrieval  IngestSpanInputType = "retrieval"
-	Tool       IngestSpanInputType = "tool"
+	IngestSpanInputTypeAgent      IngestSpanInputType = "agent"
+	IngestSpanInputTypeChain      IngestSpanInputType = "chain"
+	IngestSpanInputTypeDefault    IngestSpanInputType = "default"
+	IngestSpanInputTypeEmbedding  IngestSpanInputType = "embedding"
+	IngestSpanInputTypeEvaluator  IngestSpanInputType = "evaluator"
+	IngestSpanInputTypeGeneration IngestSpanInputType = "generation"
+	IngestSpanInputTypeGuardrail  IngestSpanInputType = "guardrail"
+	IngestSpanInputTypeLlm        IngestSpanInputType = "llm"
+	IngestSpanInputTypeRetrieval  IngestSpanInputType = "retrieval"
+	IngestSpanInputTypeTool       IngestSpanInputType = "tool"
 )
 
 // Defines values for IngestTraceInputStatus.
@@ -628,16 +684,16 @@ const (
 
 // Defines values for ListTracesParamsEngineRunStatus.
 const (
-	ListTracesParamsEngineRunStatusCancelled      ListTracesParamsEngineRunStatus = "cancelled"
-	ListTracesParamsEngineRunStatusCompleted      ListTracesParamsEngineRunStatus = "completed"
-	ListTracesParamsEngineRunStatusContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
-	ListTracesParamsEngineRunStatusFailed         ListTracesParamsEngineRunStatus = "failed"
-	ListTracesParamsEngineRunStatusQuarantined    ListTracesParamsEngineRunStatus = "quarantined"
-	ListTracesParamsEngineRunStatusQueued         ListTracesParamsEngineRunStatus = "queued"
-	ListTracesParamsEngineRunStatusRunning        ListTracesParamsEngineRunStatus = "running"
-	ListTracesParamsEngineRunStatusSuspended      ListTracesParamsEngineRunStatus = "suspended"
-	ListTracesParamsEngineRunStatusTerminated     ListTracesParamsEngineRunStatus = "terminated"
-	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
+	Cancelled      ListTracesParamsEngineRunStatus = "cancelled"
+	Completed      ListTracesParamsEngineRunStatus = "completed"
+	ContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
+	Failed         ListTracesParamsEngineRunStatus = "failed"
+	Quarantined    ListTracesParamsEngineRunStatus = "quarantined"
+	Queued         ListTracesParamsEngineRunStatus = "queued"
+	Running        ListTracesParamsEngineRunStatus = "running"
+	Suspended      ListTracesParamsEngineRunStatus = "suspended"
+	Terminated     ListTracesParamsEngineRunStatus = "terminated"
+	Waiting        ListTracesParamsEngineRunStatus = "waiting"
 )
 
 // AICapabilities defines model for AICapabilities.
@@ -657,6 +713,24 @@ type AICapabilities struct {
 	// Tools Whether the model calls tools.
 	Tools bool `json:"tools"`
 }
+
+// AIEntity defines model for AIEntity.
+type AIEntity struct {
+	// Id The entity's id; for a span, its `span_id`.
+	Id     string       `json:"id"`
+	Kind   AIEntityKind `json:"kind"`
+	Name   *string      `json:"name,omitempty"`
+	Status *string      `json:"status,omitempty"`
+
+	// TraceId The trace of a span or of an engine run.
+	TraceId *string `json:"trace_id,omitempty"`
+
+	// Url The console page of the entity, as a path.
+	Url string `json:"url"`
+}
+
+// AIEntityKind defines model for AIEntity.Kind.
+type AIEntityKind string
 
 // AIKey defines model for AIKey.
 type AIKey struct {
@@ -679,6 +753,132 @@ type AIProviderInfo struct {
 	NeedsKey bool   `json:"needs_key"`
 }
 
+// AIRun defines model for AIRun.
+type AIRun struct {
+	// Error Why a `failed` run failed.
+	Error      *string            `json:"error,omitempty"`
+	FinishedAt *time.Time         `json:"finished_at,omitempty"`
+	Id         openapi_types.UUID `json:"id"`
+
+	// Mode `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
+	Mode      AIRunMode `json:"mode"`
+	Model     string    `json:"model"`
+	Provider  string    `json:"provider"`
+	StartedAt time.Time `json:"started_at"`
+
+	// Status `budget` is a run that a limit ended, and `interrupted` one that a server stop ended. Neither resumes by itself.
+	Status   AIRunStatus        `json:"status"`
+	ThreadId openapi_types.UUID `json:"thread_id"`
+	Usage    AIRunUsage         `json:"usage"`
+}
+
+// AIRunContext What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
+type AIRunContext struct {
+	SessionId *openapi_types.UUID `json:"session_id,omitempty"`
+
+	// SpanId The `span_id` of the selected span. It needs `trace_id`.
+	SpanId  *string             `json:"span_id,omitempty"`
+	TraceId *openapi_types.UUID `json:"trace_id,omitempty"`
+}
+
+// AIRunEvent One event of a run. Each type has its own fields:
+//
+//   - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+//   - `plan`: `text`, of a `pro` run
+//   - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
+//     looks at
+//   - `tool.finished`: the same, and `tool_seq`, `text` (one line about the result),
+//     `entities`, `duration_ms`, and `failed` when the tool failed
+//   - `evidence`: the one entity in `entities` that the text after it cites
+//   - `text.delta`: `text`, the next piece of the answer
+//   - `usage`: `usage` so far, at the end of each model turn
+//   - `error`: `text`, before `run.finished` of a `failed` run
+//   - `run.finished`: `status`, `usage`, and `reason`, the limit that ended a run with
+//     the status `budget`
+//
+// The text cites entities as `[[trace:<id>]]`, `[[span:<trace id>/<span_id>]]`,
+// `[[session:<id>]]` and `[[run:<id>]]`. The run read each of them. A citation of
+// something else comes as `[[unverified:<kind>:<id>]]`: show it as no evidence.
+type AIRunEvent struct {
+	// Args The arguments of the tool call.
+	Args       *map[string]interface{} `json:"args,omitempty"`
+	Context    *bool                   `json:"context,omitempty"`
+	CreatedAt  time.Time               `json:"created_at"`
+	DurationMs *int64                  `json:"duration_ms,omitempty"`
+	Entities   *[]AIEntity             `json:"entities,omitempty"`
+	Failed     *bool                   `json:"failed,omitempty"`
+	Limits     *AIRunLimits            `json:"limits,omitempty"`
+
+	// Mode `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
+	Mode     *AIRunMode         `json:"mode,omitempty"`
+	Model    *string            `json:"model,omitempty"`
+	Provider *string            `json:"provider,omitempty"`
+	Reason   *AIRunEventReason  `json:"reason,omitempty"`
+	RunId    openapi_types.UUID `json:"run_id"`
+
+	// Seq Counts from 1 in the run.
+	Seq int64 `json:"seq"`
+
+	// Status `budget` is a run that a limit ended, and `interrupted` one that a server stop ended. Neither resumes by itself.
+	Status *AIRunStatus `json:"status,omitempty"`
+	Text   *string      `json:"text,omitempty"`
+	Tool   *string      `json:"tool,omitempty"`
+
+	// ToolSeq The `seq` of the `tool.started` event of the call.
+	ToolSeq *int64         `json:"tool_seq,omitempty"`
+	Type    AIRunEventType `json:"type"`
+	Usage   *AIRunUsage    `json:"usage,omitempty"`
+}
+
+// AIRunEventReason defines model for AIRunEvent.Reason.
+type AIRunEventReason string
+
+// AIRunEventType defines model for AIRunEvent.Type.
+type AIRunEventType string
+
+// AIRunLimits defines model for AIRunLimits.
+type AIRunLimits struct {
+	InputTokens int64 `json:"input_tokens"`
+	Seconds     int64 `json:"seconds"`
+	ToolCalls   int64 `json:"tool_calls"`
+	Turns       int   `json:"turns"`
+}
+
+// AIRunMode `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
+type AIRunMode string
+
+// AIRunRequest defines model for AIRunRequest.
+type AIRunRequest struct {
+	// Context What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
+	Context *AIRunContext `json:"context,omitempty"`
+
+	// Message The question, of at most 32 KB.
+	Message string `json:"message"`
+
+	// Mode `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
+	Mode AIRunMode `json:"mode"`
+}
+
+// AIRunStatus `budget` is a run that a limit ended, and `interrupted` one that a server stop ended. Neither resumes by itself.
+type AIRunStatus string
+
+// AIRunUsage defines model for AIRunUsage.
+type AIRunUsage struct {
+	// BadCitations The citations of things that the run never read.
+	BadCitations int64 `json:"bad_citations"`
+
+	// EgressBytes The bytes of questions and recorded data that went to a provider on another machine, after redaction. Data that several turns send again counts once.
+	EgressBytes int64 `json:"egress_bytes"`
+
+	// InputTokens The input tokens of every turn, the cached ones included.
+	InputTokens  int64 `json:"input_tokens"`
+	OutputTokens int64 `json:"output_tokens"`
+	ToolCalls    int64 `json:"tool_calls"`
+}
+
+// AIScopeKind What a thread is about.
+type AIScopeKind string
+
 // AISettings defines model for AISettings.
 type AISettings struct {
 	ApiKey AIKey `json:"api_key"`
@@ -689,6 +889,9 @@ type AISettings struct {
 
 	// ConsentRequired Whether the user must agree before data goes to `remote_host`.
 	ConsentRequired bool `json:"consent_required"`
+
+	// DailyTokenCap The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.
+	DailyTokenCap int64 `json:"daily_token_cap"`
 
 	// FastModel The model for small, quick steps. When it is empty, `model` serves them.
 	FastModel string `json:"fast_model"`
@@ -712,13 +915,62 @@ type AISettings struct {
 
 // AISettingsUpdate defines model for AISettingsUpdate.
 type AISettingsUpdate struct {
-	ApiKey      *string `json:"api_key,omitempty"`
-	BaseUrl     *string `json:"base_url,omitempty"`
-	ConsentHost *string `json:"consent_host,omitempty"`
-	FastModel   *string `json:"fast_model,omitempty"`
-	Model       *string `json:"model,omitempty"`
-	Provider    *string `json:"provider,omitempty"`
-	Redact      *bool   `json:"redact,omitempty"`
+	ApiKey        *string `json:"api_key,omitempty"`
+	BaseUrl       *string `json:"base_url,omitempty"`
+	ConsentHost   *string `json:"consent_host,omitempty"`
+	DailyTokenCap *int64  `json:"daily_token_cap,omitempty"`
+	FastModel     *string `json:"fast_model,omitempty"`
+	Model         *string `json:"model,omitempty"`
+	Provider      *string `json:"provider,omitempty"`
+	Redact        *bool   `json:"redact,omitempty"`
+}
+
+// AIThread defines model for AIThread.
+type AIThread struct {
+	CreatedAt time.Time          `json:"created_at"`
+	Id        openapi_types.UUID `json:"id"`
+
+	// ScopeId The id of the trace, session or engine run. A thread about the project has none.
+	ScopeId *string `json:"scope_id,omitempty"`
+
+	// ScopeKind What a thread is about.
+	ScopeKind AIScopeKind `json:"scope_kind"`
+
+	// Title Empty until the first message.
+	Title string `json:"title"`
+
+	// UpdatedAt When the last run started.
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// AIThreadCreate defines model for AIThreadCreate.
+type AIThreadCreate struct {
+	// ScopeId The id of the trace, session or engine run; none for a thread about the project.
+	ScopeId *openapi_types.UUID `json:"scope_id,omitempty"`
+
+	// ScopeKind What a thread is about.
+	ScopeKind AIScopeKind `json:"scope_kind"`
+
+	// Title One line of at most 80 characters.
+	Title *string `json:"title,omitempty"`
+}
+
+// AIThreadDetail defines model for AIThreadDetail.
+type AIThreadDetail struct {
+	Runs   []AIThreadRun `json:"runs"`
+	Thread AIThread      `json:"thread"`
+}
+
+// AIThreadList defines model for AIThreadList.
+type AIThreadList struct {
+	Threads []AIThread `json:"threads"`
+}
+
+// AIThreadRun defines model for AIThreadRun.
+type AIThreadRun struct {
+	// Events The events so far, in order.
+	Events []AIRunEvent `json:"events"`
+	Run    AIRun        `json:"run"`
 }
 
 // BindRunRequest defines model for BindRunRequest.
@@ -2881,6 +3133,12 @@ type UpdateProjectRequest struct {
 	Name string `json:"name"`
 }
 
+// AIRunId defines model for AIRunId.
+type AIRunId = openapi_types.UUID
+
+// AIThreadId defines model for AIThreadId.
+type AIThreadId = openapi_types.UUID
+
 // ExecutorId defines model for ExecutorId.
 type ExecutorId = string
 
@@ -2898,6 +3156,15 @@ type ServerName = string
 
 // StepSeq defines model for StepSeq.
 type StepSeq = int64
+
+// AIBodyTooLarge defines model for AIBodyTooLarge.
+type AIBodyTooLarge = Error
+
+// AINotFound defines model for AINotFound.
+type AINotFound = Error
+
+// AIRemoteChange defines model for AIRemoteChange.
+type AIRemoteChange = Error
 
 // EngineBusy defines model for EngineBusy.
 type EngineBusy = Error
@@ -2923,6 +3190,21 @@ type NotImplemented = Error
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
 
+// CancelAIRunParams defines parameters for CancelAIRun.
+type CancelAIRunParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// StreamAIRunEventsParams defines parameters for StreamAIRunEvents.
+type StreamAIRunEventsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// After The `seq` of the last event that the client has.
+	After *int64 `form:"after,omitempty" json:"after,omitempty"`
+}
+
 // GetAISettingsParams defines parameters for GetAISettings.
 type GetAISettingsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -2931,6 +3213,48 @@ type GetAISettingsParams struct {
 
 // UpdateAISettingsParams defines parameters for UpdateAISettings.
 type UpdateAISettingsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// ListAIThreadsParams defines parameters for ListAIThreads.
+type ListAIThreadsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// ScopeKind Only the threads with this scope.
+	ScopeKind *AIScopeKind `form:"scope_kind,omitempty" json:"scope_kind,omitempty"`
+
+	// ScopeId Only the threads about the trace, session or engine run with this id.
+	ScopeId *openapi_types.UUID `form:"scope_id,omitempty" json:"scope_id,omitempty"`
+
+	// Limit The most threads to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset The number of threads to skip.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// CreateAIThreadParams defines parameters for CreateAIThread.
+type CreateAIThreadParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// DeleteAIThreadParams defines parameters for DeleteAIThread.
+type DeleteAIThreadParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// GetAIThreadParams defines parameters for GetAIThread.
+type GetAIThreadParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// StartAIRunParams defines parameters for StartAIRun.
+type StartAIRunParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
@@ -3220,6 +3544,12 @@ type OTLPTracesJSONBody = openapi_types.File
 // UpdateAISettingsJSONRequestBody defines body for UpdateAISettings for application/json ContentType.
 type UpdateAISettingsJSONRequestBody = AISettingsUpdate
 
+// CreateAIThreadJSONRequestBody defines body for CreateAIThread for application/json ContentType.
+type CreateAIThreadJSONRequestBody = AIThreadCreate
+
+// StartAIRunJSONRequestBody defines body for StartAIRun for application/json ContentType.
+type StartAIRunJSONRequestBody = AIRunRequest
+
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
 
@@ -3473,6 +3803,12 @@ func (a EngineWaitState) MarshalJSON() ([]byte, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// Cancel an AI run
+	// (POST /api/ai/runs/{id}/cancel)
+	CancelAIRun(w http.ResponseWriter, r *http.Request, id AIRunId, params CancelAIRunParams)
+	// Follow an AI run
+	// (GET /api/ai/runs/{id}/events)
+	StreamAIRunEvents(w http.ResponseWriter, r *http.Request, id AIRunId, params StreamAIRunEventsParams)
 	// Read the AI settings
 	// (GET /api/ai/settings)
 	GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams)
@@ -3482,6 +3818,21 @@ type ServerInterface interface {
 	// Test the connection to the configured model
 	// (POST /api/ai/settings/test)
 	TestAISettings(w http.ResponseWriter, r *http.Request)
+	// List the AI threads of the project
+	// (GET /api/ai/threads)
+	ListAIThreads(w http.ResponseWriter, r *http.Request, params ListAIThreadsParams)
+	// Create an AI thread
+	// (POST /api/ai/threads)
+	CreateAIThread(w http.ResponseWriter, r *http.Request, params CreateAIThreadParams)
+	// Delete an AI thread
+	// (DELETE /api/ai/threads/{id})
+	DeleteAIThread(w http.ResponseWriter, r *http.Request, id AIThreadId, params DeleteAIThreadParams)
+	// Read an AI thread with its runs
+	// (GET /api/ai/threads/{id})
+	GetAIThread(w http.ResponseWriter, r *http.Request, id AIThreadId, params GetAIThreadParams)
+	// Ask a question in an AI thread
+	// (POST /api/ai/threads/{id}/runs)
+	StartAIRun(w http.ResponseWriter, r *http.Request, id AIThreadId, params StartAIRunParams)
 	// List all projects in the deployment
 	// (GET /api/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
@@ -3698,6 +4049,18 @@ type ServerInterface interface {
 
 type Unimplemented struct{}
 
+// Cancel an AI run
+// (POST /api/ai/runs/{id}/cancel)
+func (_ Unimplemented) CancelAIRun(w http.ResponseWriter, r *http.Request, id AIRunId, params CancelAIRunParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Follow an AI run
+// (GET /api/ai/runs/{id}/events)
+func (_ Unimplemented) StreamAIRunEvents(w http.ResponseWriter, r *http.Request, id AIRunId, params StreamAIRunEventsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // Read the AI settings
 // (GET /api/ai/settings)
 func (_ Unimplemented) GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams) {
@@ -3713,6 +4076,36 @@ func (_ Unimplemented) UpdateAISettings(w http.ResponseWriter, r *http.Request, 
 // Test the connection to the configured model
 // (POST /api/ai/settings/test)
 func (_ Unimplemented) TestAISettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List the AI threads of the project
+// (GET /api/ai/threads)
+func (_ Unimplemented) ListAIThreads(w http.ResponseWriter, r *http.Request, params ListAIThreadsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Create an AI thread
+// (POST /api/ai/threads)
+func (_ Unimplemented) CreateAIThread(w http.ResponseWriter, r *http.Request, params CreateAIThreadParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Delete an AI thread
+// (DELETE /api/ai/threads/{id})
+func (_ Unimplemented) DeleteAIThread(w http.ResponseWriter, r *http.Request, id AIThreadId, params DeleteAIThreadParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read an AI thread with its runs
+// (GET /api/ai/threads/{id})
+func (_ Unimplemented) GetAIThread(w http.ResponseWriter, r *http.Request, id AIThreadId, params GetAIThreadParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Ask a question in an AI thread
+// (POST /api/ai/threads/{id}/runs)
+func (_ Unimplemented) StartAIRun(w http.ResponseWriter, r *http.Request, id AIThreadId, params StartAIRunParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4145,6 +4538,98 @@ type ServerInterfaceWrapper struct {
 
 type MiddlewareFunc func(http.Handler) http.Handler
 
+// CancelAIRun operation middleware
+func (siw *ServerInterfaceWrapper) CancelAIRun(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id AIRunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CancelAIRunParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelAIRun(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StreamAIRunEvents operation middleware
+func (siw *ServerInterfaceWrapper) StreamAIRunEvents(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id AIRunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StreamAIRunEventsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "after" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "after", r.URL.Query(), &params.After)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StreamAIRunEvents(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetAISettings operation middleware
 func (siw *ServerInterfaceWrapper) GetAISettings(w http.ResponseWriter, r *http.Request) {
 
@@ -4222,6 +4707,230 @@ func (siw *ServerInterfaceWrapper) TestAISettings(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.TestAISettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAIThreads operation middleware
+func (siw *ServerInterfaceWrapper) ListAIThreads(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAIThreadsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "scope_kind" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "scope_kind", r.URL.Query(), &params.ScopeKind)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scope_kind", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "scope_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "scope_id", r.URL.Query(), &params.ScopeId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scope_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "offset", r.URL.Query(), &params.Offset)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAIThreads(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateAIThread operation middleware
+func (siw *ServerInterfaceWrapper) CreateAIThread(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateAIThreadParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateAIThread(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteAIThread operation middleware
+func (siw *ServerInterfaceWrapper) DeleteAIThread(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id AIThreadId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteAIThreadParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteAIThread(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAIThread operation middleware
+func (siw *ServerInterfaceWrapper) GetAIThread(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id AIThreadId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAIThreadParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAIThread(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartAIRun operation middleware
+func (siw *ServerInterfaceWrapper) StartAIRun(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id AIThreadId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StartAIRunParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartAIRun(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7015,6 +7724,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	}
 
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/runs/{id}/cancel", wrapper.CancelAIRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/runs/{id}/events", wrapper.StreamAIRunEvents)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/ai/settings", wrapper.GetAISettings)
 	})
 	r.Group(func(r chi.Router) {
@@ -7022,6 +7737,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/ai/settings/test", wrapper.TestAISettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/threads", wrapper.ListAIThreads)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/threads", wrapper.CreateAIThread)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/ai/threads/{id}", wrapper.DeleteAIThread)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/threads/{id}", wrapper.GetAIThread)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/threads/{id}/runs", wrapper.StartAIRun)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/projects", wrapper.ListProjects)
