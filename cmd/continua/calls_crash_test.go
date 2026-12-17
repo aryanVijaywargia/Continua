@@ -42,7 +42,7 @@ func newCrashScene(t *testing.T, effect string) *crashScene {
 func (s *crashScene) startShim(t *testing.T, id string) {
 	t.Helper()
 	requireRegistered(t, s.url, id)
-	s.shim, s.shimID = startProcess(t, "shim"), id
+	s.shim, s.shimID = startProcess(t, nil, "shim"), id
 	s.shim.attach(t, s.url, id)
 }
 
@@ -283,7 +283,7 @@ func TestALateResultAfterADenial(t *testing.T) {
 			s.shim.attach(t, s.url, s.shimID)
 		}},
 		{"the shim attaches again", func(t *testing.T, s *crashScene) {
-			startProcess(t, "shim").attach(t, s.url, "shim-1")
+			startProcess(t, nil, "shim").attach(t, s.url, "shim-1")
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

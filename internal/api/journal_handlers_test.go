@@ -39,10 +39,7 @@ func TestEngineV2RoutesAnswerNotImplemented(t *testing.T) {
 		{http.MethodPost, run + "/fork", "forkRun"},
 		{http.MethodPost, run + "/release", "releaseRun"},
 		{http.MethodPost, run + "/bind", "bindRun"},
-		{http.MethodPut, run + "/tool-catalogs/github", "putRunToolCatalog"},
-		{http.MethodGet, run + "/tool-catalogs/github", "getRunToolCatalog"},
 		{http.MethodPost, run + "/calls/7:claim", "claimCall"},
-		{http.MethodPost, run + "/calls/7:abandon", "abandonCall"},
 		{http.MethodGet, run + "/undo", "getUndoPlan"},
 		{http.MethodPost, run + "/undo", "undoRun"},
 		{http.MethodPost, run + "/undo/7:done", "markUndoDone"},
@@ -136,13 +133,14 @@ func TestRegisterAndGetExecutor(t *testing.T) {
 
 	rec = call(router, http.MethodPost, "/v1/executors", `{"executor_id":"shim-1","kind":"shim","cwd":"/other",
 		"pid_chain":[{"pid":41,"start_time":1700000000000}],"server":"github","upstream_argv":["npx","-y","server"],
-		"upstream_url":"https://mcp.example","client_info":{"name":"claude-code","version":"2.1"},"capture_group":"pid:41"}`)
+		"upstream_url":"https://mcp.example","upstream_sha256":"`+strings.Repeat("ab", 32)+`","client_info":{"name":"claude-code","version":"2.1"},"capture_group":"pid:41"}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	version, server, url, group := "2.1", "github", "https://mcp.example", "pid:41"
+	hash := strings.Repeat("ab", 32)
 	want := Executor{
 		ExecutorId: "shim-1", Kind: ExecutorKindShim, Cwd: "/other",
 		PidChain: []ProcessIdentity{{Pid: 41, StartTime: 1700000000000}}, Server: &server,
-		UpstreamArgv: &[]string{"npx", "-y", "server"}, UpstreamUrl: &url,
+		UpstreamArgv: &[]string{"npx", "-y", "server"}, UpstreamUrl: &url, UpstreamSha256: &hash,
 		ClientInfo: &ClientInfo{Name: "claude-code", Version: &version}, CaptureGroup: &group,
 		RegisteredAt: registered.RegisteredAt,
 	}
@@ -163,6 +161,10 @@ func TestRegisterExecutorRefusesABadRequest(t *testing.T) {
 		{"no id", `{"kind":"shim","cwd":"/w","pid_chain":[]}`, "invalid_request", http.StatusBadRequest},
 		{"no cwd", `{"executor_id":"s","kind":"shim","pid_chain":[]}`, "invalid_request", http.StatusBadRequest},
 		{"no process chain", `{"executor_id":"s","kind":"shim","cwd":"/w"}`, "invalid_request", http.StatusBadRequest},
+		{
+			"hash of another form", `{"executor_id":"s","kind":"shim","cwd":"/w","pid_chain":[],"upstream_sha256":"AB"}`,
+			"invalid_request", http.StatusBadRequest,
+		},
 		{"unknown kind", `{"executor_id":"s","kind":"http","cwd":"/w","pid_chain":[]}`, "invalid_request", http.StatusBadRequest},
 		{
 			"unknown run", `{"executor_id":"s","kind":"shim","cwd":"/w","pid_chain":[],"run_id":"` + uuid.NewString() + `"}`,
@@ -311,6 +313,9 @@ func TestServerWithoutEngineV2(t *testing.T) {
 		{http.MethodPost, run + "/cancel"},
 		{http.MethodPost, run + "/calls:begin"},
 		{http.MethodPost, run + "/calls/7:complete"},
+		{http.MethodPost, run + "/calls/7:abandon"},
+		{http.MethodPut, run + "/tool-catalogs/github"},
+		{http.MethodGet, run + "/tool-catalogs/github"},
 		{http.MethodPost, "/v1/calls:resolve"},
 		{http.MethodGet, "/v1/payloads/" + strings.Repeat("ab", 32)},
 	} {

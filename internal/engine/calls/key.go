@@ -13,6 +13,15 @@ import (
 	"unicode/utf16"
 )
 
+// Key returns the call key of c. A caller counts the occurrences of its calls by it.
+func (c *Call) Key() (string, error) {
+	argsHash, err := hashArgs(c.Args)
+	if err != nil {
+		return "", err
+	}
+	return c.callKey(argsHash), nil
+}
+
 // callKey names what c calls: "{server}/{tool}:{args_hash[0:16]}", or the name of an SDK
 // step. Calls of a run with the same call key are the same call, made again.
 func (c *Call) callKey(argsHash string) string {
@@ -56,7 +65,7 @@ func writeCanonical(b *bytes.Buffer, v any) {
 	case bool:
 		b.WriteString(strconv.FormatBool(v))
 	case json.Number:
-		b.WriteString(canonicalNumber(v.String()))
+		b.WriteString(CanonicalNumber(v.String()))
 	case string:
 		writeCanonicalString(b, v)
 	case []any:
@@ -90,10 +99,10 @@ func writeCanonical(b *bytes.Buffer, v any) {
 	}
 }
 
-// canonicalNumber formats a JSON number as ECMAScript does. RFC 8785 rounds each number
+// CanonicalNumber formats a JSON number as ECMAScript does. RFC 8785 rounds each number
 // to a double, and the calls for two large ids could then have one key: an integer that a
 // double cannot hold, and a number outside its range, keep their text.
-func canonicalNumber(text string) string {
+func CanonicalNumber(text string) string {
 	f, err := strconv.ParseFloat(text, 64)
 	if err != nil {
 		return text

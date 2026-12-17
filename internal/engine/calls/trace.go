@@ -53,6 +53,19 @@ func (tc *TraceContext) runID() (uuid.UUID, bool) {
 	return uuid.Nil, false
 }
 
+// RunHint is what tc says about the run of a call without a run id. The calls of one
+// executor with the same hint join the same run, as long as it goes on. The hint is "" for
+// the run that the executor is bound to.
+func (tc *TraceContext) RunHint() string {
+	if id, ok := tc.runID(); ok {
+		return "run " + id.String()
+	}
+	if traceID, _ := tc.parent(); traceID != nil {
+		return "trace " + *traceID
+	}
+	return ""
+}
+
 // newTraceID and newSpanID return ids in the form of OpenTelemetry's, which an exporter
 // of the same trace uses.
 func newTraceID() string { return randomHex(16) }

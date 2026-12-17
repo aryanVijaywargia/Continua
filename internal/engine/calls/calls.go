@@ -7,8 +7,9 @@
 //
 // Who may run a call. The server answers Execute for a step only to the caller that holds
 // it: the one whose client call id the step has. A step begins to run only for an
-// executor that holds its attachment in the same transaction. After that only the end of
-// the attachment can lose the call, and the supervisor then marks a write in_doubt.
+// executor that holds its attachment in the same transaction. After that the call can be
+// lost in two ways, and a write then becomes in_doubt: the attachment ends, or the caller
+// lives and reports that the answer of the upstream is lost (Completion.OutcomeUnknown).
 //
 // Resume. A pass is one caller's walk through the run, and it counts its own calls: the
 // second identical call of a pass has occurrence 2. When a pass dies, the next pass makes
@@ -25,7 +26,11 @@
 // retries after the denial would otherwise run it twice. The journal keeps each denied
 // call. It stays denied, and its pass is owed the outcome of the step: when a late result
 // settles the step, the next equal call of the pass gets it, also while the executor of
-// the step is attached again. A read that ran may run again.
+// the step is attached again. A pass that lost the answer of its own write is owed it in the
+// same way. A read that ran may run again.
+//
+// A caller that does not send a call upstream abandons it (Abandon). Then the call did not
+// run, and the next equal one is answered as if it was never made.
 package calls
 
 import (

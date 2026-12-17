@@ -2,6 +2,7 @@ package journal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -314,6 +315,38 @@ func (s *Store) GetRun(ctx context.Context, projectID, id uuid.UUID) (RunDetail,
 			return RunDetail{}, err
 		}
 		return RunDetail{Run: run, Steps: steps, Gates: gates}, nil
+	})
+}
+
+// ToolCatalogs returns the tools/list results that the run has, by server name.
+func (r reader) ToolCatalogs(ctx context.Context, run *Run) (map[string]json.RawMessage, error) {
+	catalogs := map[string]json.RawMessage{}
+	if run.ToolCatalog == nil {
+		return catalogs, nil
+	}
+	value, err := r.Value(ctx, *run.ToolCatalog)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(value, &catalogs); err != nil {
+		return nil, fmt.Errorf("decode the tool catalogs of run %s: %w", run.ID, err)
+	}
+	return catalogs, nil
+}
+
+// ToolCatalogs returns the tools/list results that the project's run has, by server name.
+func (s *Store) ToolCatalogs(ctx context.Context, projectID, id uuid.UUID) (map[string]json.RawMessage, error) {
+	absent := fmt.Errorf("run %s: %w", id, ErrNotFound)
+	return read(ctx, s, absent, func(r reader) (map[string]json.RawMessage, error) {
+		row, err := r.q.GetProjectRun(ctx, enginesqlite.GetProjectRunParams{ID: id, ProjectID: projectID})
+		if err != nil {
+			return nil, rowErr(err, "run "+id.String())
+		}
+		run, err := runFromRow(&row)
+		if err != nil {
+			return nil, err
+		}
+		return r.ToolCatalogs(ctx, &run)
 	})
 }
 

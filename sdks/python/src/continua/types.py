@@ -2019,6 +2019,10 @@ class CallCompleteRequest(BaseModel):
     error: str | None = Field(
         None, description="A transport or protocol error, when there is no result"
     )
+    outcome_unknown: bool | None = Field(
+        False,
+        description="With `error`: the call went upstream and may have run, but its answer is lost.\n",
+    )
 
 
 class CallAbandonRequest(BaseModel):
@@ -2184,10 +2188,17 @@ class ExecutorRegisterRequest(BaseModel):
         None, description="The MCP server name. A shim sends it."
     )
     upstream_argv: list[str] | None = Field(
-        None, description="The command of a stdio upstream"
+        None,
+        description="The command of a stdio upstream, for people to read. An argument can hold a\nsecret, so a shim sends only the program, the names of the flags and plain\nwords, such as paths and versions, and `[HIDDEN]` in place of the rest.\n",
     )
     upstream_url: str | None = Field(
-        None, description="The URL of an HTTP upstream (`continua mcp wrap --url`)"
+        None,
+        description="The scheme and the host of an HTTP upstream (`continua mcp wrap --url`), for\npeople to read. The rest of the URL can hold a secret.\n",
+    )
+    upstream_sha256: str | None = Field(
+        None,
+        description="The SHA-256, in lowercase hex, of the exact upstream: of the arguments of its\ncommand with a NUL byte between them, or of its URL. Two executors with the same\nhash and `cwd` run the same upstream.\n",
+        pattern="^[0-9a-f]{64}$",
     )
     cwd: str
     pid_chain: list[ProcessIdentity] = Field(
@@ -2206,6 +2217,7 @@ class Executor(BaseModel):
     server: str | None = None
     upstream_argv: list[str] | None = None
     upstream_url: str | None = None
+    upstream_sha256: str | None = None
     cwd: str
     pid_chain: list[ProcessIdentity]
     client_info: ClientInfo | None = None
@@ -2349,7 +2361,7 @@ class UndoPlanItem(BaseModel):
     )
     executor_live: bool | None = Field(
         None,
-        description="True when a live executor has the same `upstream_argv` (or `upstream_url`)\nand `cwd` as the original step's executor. When false, `cli_command` runs\nthe compensation.\n",
+        description="True when a live executor has the same `upstream_sha256` and `cwd` as the\noriginal step's executor. When false, `cli_command` runs the compensation.\n",
     )
     instruction: str | None = Field(
         None, description="For a `manual` item, what the user must do"
