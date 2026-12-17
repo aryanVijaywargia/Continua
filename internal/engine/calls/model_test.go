@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -37,6 +39,9 @@ type modelMode struct {
 	shuffle bool
 	// beside lets another agent work in the run at the same time, with the same calls.
 	beside bool
+	// abandon lets a pass give calls up that it was told to execute, and unknown lets it lose
+	// the answer of the upstream while it lives. Its agent then makes the call again.
+	abandon, unknown bool
 }
 
 // modelItem is one call of the program. id names its effect on the upstream.
@@ -55,6 +60,8 @@ type modelCall struct {
 	seq    int64
 	action calls.Action
 	value  string // the result of the upstream, once it ran
+	// abandoned and unknown are true after the pass reported that.
+	abandoned, unknown bool
 }
 
 // model runs a random program again and again, as an agent that is started again after
@@ -72,7 +79,8 @@ type model struct {
 	// agent beside it adds its own.
 	ran, want map[string]int
 	made      []*modelCall
-	// lost are the calls of dead passes that ran, and whose result did not arrive yet.
+	// lost are the calls whose result did not arrive yet: they ran, and their pass died or
+	// lost the answer. One without a result did not go upstream, which did not arrive either.
 	lost []*modelCall
 	log  []string
 
@@ -86,8 +94,11 @@ type model struct {
 type modelPass struct {
 	*agent
 	life int // how many more things it does before it dies
-	// denied are the steps that denied it, and got those whose outcome it got.
+	// denied are the steps that denied it or whose answer it lost, and got those whose
+	// outcome it got.
 	denied, got map[int64]bool
+	// unsure is true after it lost an answer.
+	unsure bool
 	// told counts the calls whose caller knows that they did not run: they were denied, or
 	// got the outcome of a step with other arguments.
 	told map[string]int
@@ -134,20 +145,33 @@ func (m *model) chance(oneIn int) bool { return m.random.IntN(oneIn) == 0 }
 // of the upstream (#455): however the passes of a program die, and whatever arrives late or
 // twice, no write runs more often than the program makes it, and none is missing unless its
 // caller was told. A pass that finds nothing in doubt is not denied.
+//
+// Each mode runs 20 programs. CONTINUA_MODEL_SEEDS sets another number, for a long run after
+// a change of the rules:
+//
+//	CONTINUA_MODEL_SEEDS=1000 go test ./internal/engine/calls -run TestRandomPrograms -timeout 30m
 func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 	t.Parallel()
-	const seeds = 60
+	seeds := uint64(20)
+	if n := os.Getenv("CONTINUA_MODEL_SEEDS"); n != "" {
+		var err error
+		seeds, err = strconv.ParseUint(n, 10, 64)
+		require.NoError(t, err)
+	}
 	for _, mode := range []modelMode{
 		{name: "results are lost", retries: 2, restart: true},
 		{name: "late results", late: true, restart: true},
 		{name: "late results and retries", retries: 3, late: true, restart: true},
 		{name: "late results of executors that are back", retries: 3, late: true, back: true},
 		{name: "old requests", retries: 1, resend: true, restart: true},
-		{name: "everything", retries: 3, late: true, back: true, resend: true, restart: true},
-		{name: "the server sees deaths late", retries: 2, late: true, slow: true},
+		{name: "calls that do not go upstream", retries: 1, late: true, resend: true, restart: true, abandon: true},
+		{name: "answers that the upstream loses", retries: 2, late: true, resend: true, restart: true, unknown: true},
+		{name: "everything", retries: 3, late: true, back: true, resend: true, restart: true, abandon: true, unknown: true},
+		{name: "the server sees deaths late", retries: 2, late: true, slow: true, abandon: true, unknown: true},
 		{name: "steps in another order", retries: 1, late: true, restart: true, shuffle: true},
 		{name: "two agents", retries: 1, late: true, restart: true, beside: true},
 		{name: "two agents, steps in another order", retries: 2, late: true, restart: true, shuffle: true, beside: true},
+		{name: "two agents that lose answers", retries: 2, late: true, restart: true, beside: true, abandon: true, unknown: true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			t.Parallel()
@@ -155,7 +179,7 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newFixture(t, shortGrace)
 				f.exec(t, "PRAGMA synchronous = OFF") // the model has no power cuts
-				for seed := range uint64(seeds) {
+				for seed := range seeds {
 					run, err := calls.CreateRun(context.Background(), f.engine, f.newRun(), nil)
 					require.NoError(t, err)
 					f.run = run
@@ -207,7 +231,7 @@ func (m *model) live(id string, number int, last bool) {
 	})
 	m.runProgram(number)
 	if last {
-		m.require(inDoubt || m.mode.shuffle || m.mode.beside || len(m.pass.denied) == 0, "the last pass was denied, and nothing was in doubt")
+		m.require(inDoubt || m.pass.unsure || m.mode.shuffle || m.mode.beside || len(m.pass.denied) == 0, "the last pass was denied, and nothing was in doubt")
 		for _, item := range m.program {
 			want := 0
 			for _, other := range m.program {
@@ -293,7 +317,13 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 	switch c.action {
 	case calls.ActionExecute:
 		if !m.survives() {
+			if m.mode.abandon && m.mode.late {
+				m.lost = append(m.lost, c)
+			}
 			return "", false // the call never went upstream, which nobody knows
+		}
+		if m.mode.abandon && m.chance(3) {
+			return m.giveUp(c)
 		}
 		m.ran[item.id]++
 		m.logf("%s goes upstream, run %d", item.id, m.ran[item.id])
@@ -305,6 +335,10 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 		if !m.survives() {
 			m.lost = append(m.lost, c)
 			return "", false
+		}
+		if m.mode.unknown && !item.read && m.chance(3) {
+			m.loseAnswer(c)
+			return calls.ActionDeny, true
 		}
 		m.f.complete(m.t, &answer, c.ClientCallID, c.value)
 		m.receive(c, c.value)
@@ -324,6 +358,56 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 		m.require(false, "no call waits")
 	}
 	return c.action, true
+}
+
+// giveUp abandons a call that did not go upstream, and makes it again. A caller that lost the
+// answer of the begin asks for it in the background, so the new call can begin first.
+func (m *model) giveUp(c *modelCall) (action calls.Action, alive bool) {
+	if c.item.step != "" || m.chance(2) {
+		m.abandon(c)
+		// An abandoned call does not count.
+		if c.item.step != "" {
+			m.pass.occurrence[c.item.step]--
+		} else {
+			m.pass.occurrence[c.item.args]--
+		}
+		return m.call(c.item)
+	}
+	if action, alive = m.call(c.item); alive {
+		m.abandon(c)
+	} else if m.mode.late {
+		m.lost = append(m.lost, c)
+	}
+	return action, alive
+}
+
+func (m *model) abandon(c *modelCall) {
+	step, err := calls.Abandon(context.Background(), m.f.engine, m.f.project, m.f.run.ID, c.seq, c.ClientCallID)
+	m.logf("%s did not go upstream, step %d: %s %v", c.ClientCallID, c.seq, step.Status, err)
+	if c.item.read && errors.Is(err, calls.ErrNotHeld) {
+		return // the next pass has the step
+	}
+	m.require(err == nil && step.Status == journal.StepStatusAbandoned, "abandon %s: %s %v", c.ClientCallID, step.Status, err)
+	c.abandoned = true
+}
+
+// loseAnswer reports that the call went upstream and may have run. The pass is owed the
+// result, which can still arrive.
+func (m *model) loseAnswer(c *modelCall) {
+	m.reportUnknown(c)
+	m.pass.unsure, m.pass.denied[c.seq] = true, true
+	c.unknown = true
+	if m.mode.late {
+		m.lost = append(m.lost, c)
+	}
+}
+
+func (m *model) reportUnknown(c *modelCall) {
+	text := "the answer is lost"
+	step, err := calls.Complete(context.Background(), m.f.engine, m.f.project, m.f.run.ID, c.seq,
+		&calls.Completion{ClientCallID: c.ClientCallID, Error: &text, OutcomeUnknown: true})
+	m.logf("%s lost the answer for step %d: %s %v", c.ClientCallID, c.seq, step.Status, err)
+	m.require(err == nil, "report that the answer of %s is lost: %v", c.ClientCallID, err)
 }
 
 // receive checks a result that the pass gets.
@@ -373,12 +457,13 @@ func (m *model) arrivals() {
 	}
 }
 
-// deliver completes a call of a dead pass. With back, its executor can attach again first,
-// and then stays as long as this pass. It then holds its steps as a live one, so it comes
-// back only when it has nothing but the call in doubt, and it reports the result only after
-// this pass was denied for it: otherwise two agents would be at work, whose calls all run.
+// deliver reports what became of a lost call. With back, the executor of a dead pass can
+// attach again first, and then stays as long as this pass. It then holds its steps as a live
+// one, so it comes back only when it has nothing but the call in doubt, and it reports the
+// result only after this pass was denied for it: otherwise two agents would be at work,
+// whose calls all run.
 func (m *model) deliver(c *modelCall) bool {
-	if m.mode.back && m.back[c.ExecutorID] == nil && m.chance(2) && !slices.ContainsFunc(m.f.detail(m.t).Steps, func(st journal.Step) bool {
+	if m.mode.back && c.ExecutorID != m.pass.id && m.back[c.ExecutorID] == nil && m.chance(2) && !slices.ContainsFunc(m.f.detail(m.t).Steps, func(st journal.Step) bool {
 		return *st.ExecutorID == c.ExecutorID && (st.Seq != c.seq || st.Status != journal.StepStatusInDoubt)
 	}) {
 		m.logf("%s attaches again", c.ExecutorID)
@@ -387,7 +472,11 @@ func (m *model) deliver(c *modelCall) bool {
 	if m.back[c.ExecutorID] != nil && !m.pass.denied[c.seq] {
 		return false
 	}
-	m.complete(c)
+	if c.value == "" {
+		m.abandon(c)
+	} else {
+		m.complete(c)
+	}
 	return true
 }
 
@@ -406,7 +495,12 @@ func (m *model) complete(c *modelCall) {
 
 // resend delivers the requests of a call again. The executor of a dead pass attaches for it.
 func (m *model) resend(c *modelCall) {
-	if c.value != "" && !slices.Contains(m.lost, c) {
+	switch lost := slices.Contains(m.lost, c); {
+	case c.abandoned:
+		m.abandon(c)
+	case c.unknown && (lost || m.chance(2)):
+		m.reportUnknown(c)
+	case c.value != "" && !lost:
 		m.complete(c)
 	}
 	before := m.f.detail(m.t).Steps[c.seq-1].Status

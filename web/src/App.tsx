@@ -7,6 +7,7 @@ import { EngineRunsPage } from './pages/EngineRunsPage';
 import { SessionsPage } from './pages/SessionsPage';
 import { SessionDetailPage } from './pages/SessionDetailPage';
 import { SessionComparePage } from './pages/SessionComparePage';
+import { InvestigateRoute } from './pages/investigate/InvestigateRoute';
 import { SettingsPage } from './pages/SettingsPage';
 import { EngineHealthPage, EngineProjectionRepairRedirect } from './pages/EngineHealthPage';
 import { ThemeProvider } from './hooks/ThemeProvider';
@@ -40,6 +41,7 @@ export function App() {
                 <Route path="/sessions" element={<SessionsPage />} />
                 <Route path="/sessions/:id" element={<SessionDetailPage />} />
                 <Route path="/sessions/:id/compare" element={<SessionComparePage />} />
+                <Route path="/investigate/:threadId?" element={<InvestigateRoute />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/tools/engine-projections" element={<EngineProjectionRepairRedirect />} />
                 <Route path="/tools/engine-health" element={<EngineHealthPage />} />

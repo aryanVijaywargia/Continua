@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import {
   fetchAISettings,
   type AIRunContext,
+  type AIRunFilters,
   type AIRunMode,
   type AISettings,
 } from '../../api/client';
@@ -13,6 +14,7 @@ import { AIComposer } from './AIComposer';
 import { AIQuestion, AIRun, Working } from './AIRun';
 import { AISetupCard } from './AISetupCard';
 import { describeAIError, describeRun } from './aiRunView';
+import { scopeFilters, splitScope, withScope, type AIQuestionScope } from './aiScope';
 import { AI_SETTINGS_KEY, missingSetup } from './aiSetup';
 import type { OpenTrace } from './EvidenceChip';
 import type { AIChat as Chat } from './useAIChat';
@@ -27,24 +29,36 @@ const FOLLOW_DISTANCE = 48;
 export function AIChat({
   chat,
   context,
+  controls,
   initialDraft,
+  inputRef,
+  needsTools = false,
   note,
   onDraftChange,
   openTrace,
   projectId,
+  scope,
   starters,
 }: {
   chat: Chat;
   /** What the user looks at. It goes with each question. */
   context?: AIRunContext;
+  /** What the user can set for the next question, above the question field. */
+  controls?: ReactNode;
   /** The question that the user did not send before the chat closed. */
   initialDraft?: string;
+  /** Gets the question field. */
+  inputRef?: RefObject<HTMLTextAreaElement>;
+  /** Whether a model without tool calls is of no use here. */
+  needsTools?: boolean;
   /** Names the context under the question field. */
   note?: string;
   onDraftChange?: (draft: string) => void;
   /** Set on the page of a trace. */
   openTrace?: OpenTrace;
   projectId?: string;
+  /** The traces that the next question is about, in a chat about the project. */
+  scope?: AIQuestionScope;
   /** The questions that an empty chat offers. */
   starters: string[];
 }) {
@@ -56,17 +70,26 @@ export function AIChat({
   const lastRun = chat.runs.at(-1);
   const lastView = useMemo(() => lastRun && describeRun(lastRun.events), [lastRun]);
   const running = lastView?.running ?? false;
-  const missing = settings && missingSetup(settings);
   const canPlan = settings?.capabilities?.tools ?? false;
+  const missing = settings && (missingSetup(settings) ?? (needsTools && !canPlan ? 'tools' : null));
   const mode = canPlan ? pickedMode : 'fast';
   const canAsk = settings !== undefined && !missing && !chat.busy;
   const { contentRef, listRef } = useFollowedList();
 
-  const ask = (message: string, askedMode: AIRunMode) =>
-    void chat.ask({ message, mode: askedMode, context });
+  const ask = (question: string, askedMode: AIRunMode, askedFilters?: AIRunFilters) => {
+    const now = new Date();
+    const filters = scope && (askedFilters ?? scopeFilters(scope, now));
+    const message = filters ? withScope(question, filters, now) : question;
+    void chat.ask({ message, mode: askedMode, context, filters });
+  };
   // A button that asks goes away with the click, so the focus moves to the conversation.
-  const askFromList = (message: string, askedMode: AIRunMode) => {
-    ask(message, askedMode);
+  const askFromList = (question: string) => {
+    ask(question, mode);
+    listRef.current?.focus();
+  };
+  /** Asks with the scope that the question had, and with the time of now. */
+  const askAgain = (message: string, askedMode: AIRunMode, filters?: AIRunFilters) => {
+    ask(scope ? splitScope(message).question : message, askedMode, filters);
     listRef.current?.focus();
   };
 
@@ -89,7 +112,7 @@ export function AIChat({
               openTrace={openTrace}
               onAskAgain={
                 id === lastRun?.id && lastView && canAsk && !pending
-                  ? () => askFromList(lastView.question, lastView.mode)
+                  ? () => askAgain(lastView.question, lastView.mode, lastView.filters)
                   : undefined
               }
             />
@@ -110,7 +133,7 @@ export function AIChat({
                   ? undefined
                   : () => {
                       if (pending) {
-                        askFromList(pending.message, pending.mode);
+                        askAgain(pending.message, pending.mode, pending.filters);
                       } else if (chat.deleted) {
                         chat.newChat();
                       } else {
@@ -138,14 +161,20 @@ export function AIChat({
           {canAsk && !lastRun && !pending && !chat.error ? (
             <div className="flex flex-col items-start gap-2">
               <p className="m-0 text-xs text-fg-2">
-                Ask about this data. Each answer links to its evidence.
+                Ask about this data. Each answer links to its evidence. A question that you select
+                here is sent at once.
               </p>
               {starters.map((starter) => (
                 <button
                   key={starter}
                   type="button"
                   className="rounded-[3px] border border-line-strong bg-panel px-3 py-1.5 text-left text-[13px] text-fg hover:bg-hover"
-                  onClick={() => askFromList(starter, mode)}
+                  onClick={(event) => {
+                    // The second click of a double click in the command palette lands here.
+                    if (event.detail < 2) {
+                      askFromList(starter);
+                    }
+                  }}
                 >
                   {starter}
                 </button>
@@ -163,15 +192,17 @@ export function AIChat({
       {settings && !missing ? (
         <div className="flex flex-col gap-2 border-t border-line px-4 py-3">
           {canPlan ? null : <DigestOnlyNote projectId={projectId} settings={settings} />}
+          {controls}
           <AIComposer
             canPlan={canPlan}
             disabled={!canAsk}
             initialDraft={initialDraft}
+            inputRef={inputRef}
             mode={mode}
-            note={note}
+            note={note ?? (settings.remote_host ? `Send goes to ${settings.remote_host}` : undefined)}
             onDraftChange={onDraftChange}
             onModeChange={setPickedMode}
-            onSend={(message) => ask(message, mode)}
+            onSend={(question) => ask(question, mode)}
             onStop={running && lastRun ? () => void chat.stop(lastRun.id) : undefined}
           />
         </div>

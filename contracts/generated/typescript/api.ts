@@ -637,14 +637,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get a server's tool catalog for a run (not implemented yet)
+         * Get a server's tool catalog for a run
          * @description A replay answers `tools/list` from it while the upstream is stopped.
          */
         get: operations["getRunToolCatalog"];
         /**
-         * Store a server's tool catalog for a run (not implemented yet)
+         * Store a server's tool catalog for a run
          * @description Stores the upstream's `tools/list` result as the run's snapshot for this server,
-         *     in `tool_catalog_ref`. A later snapshot of the same server replaces it.
+         *     in `tool_catalog_ref`. A later snapshot of the same server replaces it. The
+         *     snapshots of a run can have 8 MiB together.
          *
          */
         put: operations["putRunToolCatalog"];
@@ -687,9 +688,9 @@ export interface paths {
          *
          *     1. The pass was denied for an equal call whose outcome arrived since then, with
          *        completeCall. The call gets that outcome, and does not run.
-         *     2. The pass got `execute` for a new step with this call before. It is past the
-         *        history of the call and on its own, and gets no outcome of another pass for it
-         *        any more. Rule 6 is next.
+         *     2. The pass got `execute` for a new step with this call before, and did not abandon
+         *        it. It is past the history of the call and on its own, and gets no outcome of
+         *        another pass for it any more. Rule 6 is next.
          *     3. A gone pass left a step with the same arguments and `occurrence`. A recorded
          *        result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
          *        read that has neither runs again.
@@ -707,7 +708,9 @@ export interface paths {
          *     7. The call gets `execute`, as a new step.
          *
          *     Calls are equal when they have the same call key and arguments. For rule 6, two
-         *     calls with one `step_name` are equal with any arguments.
+         *     calls with one `step_name` are equal with any arguments. A pass that completed a
+         *     write with `outcome_unknown` counts as denied for it. An abandoned step did not run,
+         *     so no rule gives it to a call.
          *
          *     A denied call stays denied when it is repeated. A write without an outcome stays
          *     `in_doubt` in each later pass too, so a new pass does not help before the outcome
@@ -777,6 +780,13 @@ export interface paths {
          *     closes its span. An executor also reports a compensation with it. It takes either
          *     `result`, or `error` when the call has no result.
          *
+         *     An `error` says that the upstream refused the call, and the step becomes `failed`.
+         *     A caller that lost the answer, because the upstream died or the connection broke,
+         *     sends `outcome_unknown` with the `error`: the call may have run, so a write becomes
+         *     `in_doubt`. While it is, the server denies each equal call of the run. A result that
+         *     comes later still settles it, and then the next equal call of the pass gets that
+         *     result. A read becomes `failed`.
+         *
          *     Only the caller that holds the step can complete it, named by `client_call_id`;
          *     another one gets `409` with code `call_not_held`. A repeated request changes
          *     nothing and returns the step. The executor needs no attachment, so it can still
@@ -809,12 +819,16 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Abandon a call before it goes upstream (not implemented yet)
+         * Abandon a call before it goes upstream
          * @description The caller did not send the call upstream, for example because the agent closed
          *     its stream after the caller claimed an approval. Only the claimant can abandon:
          *     the caller whose `client_call_id` got `execute` for the step from beginCall or
-         *     claimCall. The step must be `running`. It becomes `abandoned`, which a retry
-         *     treats as not run, and a `consumed` gate becomes `approved` again.
+         *     claimCall. The step must be `running`, or `in_doubt` because the caller lost its
+         *     attachment. It becomes `abandoned`, which a retry treats as not run: the same call
+         *     gets a new step, or what an earlier pass left for it. A `consumed` gate becomes
+         *     `approved` again. A repeated request changes nothing and returns the step. A step
+         *     that the caller completed with `outcome_unknown` went upstream, so it stays
+         *     `in_doubt` and the request gets `409 call_not_held`.
          *
          */
         post: operations["abandonCall"];
@@ -1073,8 +1087,10 @@ export interface paths {
         };
         /**
          * Get an executor
-         * @description `continua engine undo` reads the original executor's `upstream_argv` (or
-         *     `upstream_url`) and `cwd` here, to start the upstream for a compensation.
+         * @description `continua engine undo` reads the original executor's upstream and `cwd` here, to
+         *     start the upstream for a compensation. When `upstream_sha256` is not the hash of
+         *     `upstream_argv` (or `upstream_url`), a part of it is missing there: the user
+         *     gives the exact command or URL then, and the hash shows that it is the same.
          *
          */
         get: operations["getExecutor"];
@@ -1135,8 +1151,8 @@ export interface paths {
          * Wait for a compensation to run (not implemented yet)
          * @description Long poll. It returns `200` with the next compensation for one of the
          *     executor's servers, or `204` when `wait_ms` passes first. A compensation goes
-         *     only to an executor whose `upstream_argv` (or `upstream_url`) and `cwd` equal
-         *     those of the original step's executor.
+         *     only to an executor whose `upstream_sha256` and `cwd` equal those of the original
+         *     step's executor.
          *
          */
         post: operations["pollExecutor"];
@@ -1828,6 +1844,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/runs/{id}/steps/{seq}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the result of a tool call of an AI run
+         * @description Returns what the tool gave the model, as the run stored it: cut to the size that
+         *     the model got, and redacted when the project redacts. `seq` is that of the
+         *     `tool.finished` event. The events leave the results out, because those of one run
+         *     can take megabytes.
+         *
+         */
+        get: operations["getAIStepResult"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/runs/{id}/cancel": {
         parameters: {
             query?: never;
@@ -2095,6 +2135,19 @@ export interface components {
             message: string;
             mode: components["schemas"]["AIRunMode"];
             context?: components["schemas"]["AIRunContext"];
+            filters?: components["schemas"]["AIRunFilters"];
+        };
+        /** @description Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited. */
+        AIRunFilters: {
+            /**
+             * Format: date-time
+             * @description Keeps the traces that started at or after this time.
+             */
+            start_time_from?: string;
+            /** @enum {string} */
+            status?: "running" | "completed" | "failed";
+            /** @description Keeps the traces of engine runs. */
+            engine_only?: boolean;
         };
         /** @description What the user looks at. The run reads it before the first turn. Without it, the run reads the trace, the session or the engine run that the thread is about. */
         AIRunContext: {
@@ -2112,7 +2165,8 @@ export interface components {
         };
         /** @description One event of a run. Each type has its own fields:
          *
-         *     - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+         *     - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`,
+         *       and the `filters` of the request
          *     - `plan`: `text`, of a `pro` run
          *     - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
          *       looks at
@@ -2146,6 +2200,7 @@ export interface components {
             provider?: string;
             model?: string;
             limits?: components["schemas"]["AIRunLimits"];
+            filters?: components["schemas"]["AIRunFilters"];
             tool?: string;
             /** @description The arguments of the tool call. */
             args?: {
@@ -2165,6 +2220,10 @@ export interface components {
             status?: components["schemas"]["AIRunStatus"];
             /** @enum {string} */
             reason?: "turns" | "tool_calls" | "input_tokens" | "output_tokens" | "context_window" | "time" | "daily_tokens";
+        };
+        AIStepResult: {
+            /** @description The JSON value that the tool returned, or an object with `error` when it failed. */
+            result: unknown | null;
         };
         AIEntity: {
             /** @enum {string} */
@@ -2584,7 +2643,7 @@ export interface components {
             /** @description Terminal workflow result payload when available. `summary_only` and
              *     `journal_expired` runs continue to return the retained terminal shell.
              *      */
-            result: unknown | null;
+            result: unknown;
             failure?: components["schemas"]["EngineFailureSummary"];
         };
         EngineHistoryEvent: {
@@ -4099,6 +4158,12 @@ export interface components {
             is_error: boolean;
             /** @description A transport or protocol error, when there is no result */
             error?: string;
+            /**
+             * @description With `error`: the call went upstream and may have run, but its answer is lost.
+             *
+             * @default false
+             */
+            outcome_unknown: boolean;
         };
         CallAbandonRequest: {
             client_call_id: string;
@@ -4215,10 +4280,20 @@ export interface components {
             kind: components["schemas"]["ExecutorKind"];
             /** @description The MCP server name. A shim sends it. */
             server?: string;
-            /** @description The command of a stdio upstream */
+            /** @description The command of a stdio upstream, for people to read. An argument can hold a
+             *     secret, so a shim sends only the program, the names of the flags and plain
+             *     words, such as paths and versions, and `[HIDDEN]` in place of the rest.
+             *      */
             upstream_argv?: string[];
-            /** @description The URL of an HTTP upstream (`continua mcp wrap --url`) */
+            /** @description The scheme and the host of an HTTP upstream (`continua mcp wrap --url`), for
+             *     people to read. The rest of the URL can hold a secret.
+             *      */
             upstream_url?: string;
+            /** @description The SHA-256, in lowercase hex, of the exact upstream: of the arguments of its
+             *     command with a NUL byte between them, or of its URL. Two executors with the same
+             *     hash and `cwd` run the same upstream.
+             *      */
+            upstream_sha256?: string;
             cwd: string;
             /** @description The executor's ancestor processes, parent first */
             pid_chain: components["schemas"]["ProcessIdentity"][];
@@ -4236,6 +4311,7 @@ export interface components {
             server?: string;
             upstream_argv?: string[];
             upstream_url?: string;
+            upstream_sha256?: string;
             cwd: string;
             pid_chain: components["schemas"]["ProcessIdentity"][];
             client_info?: components["schemas"]["ClientInfo"];
@@ -4375,9 +4451,8 @@ export interface components {
             compensation_seq?: number;
             /** @description The executor of the original step */
             executor_id?: string;
-            /** @description True when a live executor has the same `upstream_argv` (or `upstream_url`)
-             *     and `cwd` as the original step's executor. When false, `cli_command` runs
-             *     the compensation.
+            /** @description True when a live executor has the same `upstream_sha256` and `cwd` as the
+             *     original step's executor. When false, `cli_command` runs the compensation.
              *      */
             executor_live?: boolean;
             /** @description For a `manual` item, what the user must do */
@@ -6039,7 +6114,8 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
         };
     };
     putRunToolCatalog: {
@@ -6071,7 +6147,9 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     beginCall: {
@@ -6216,7 +6294,8 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     resolveCall: {
@@ -8263,6 +8342,37 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["AIEventStream"];
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["AINotFound"];
+        };
+    };
+    getAIStepResult: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The id of the AI run */
+                id: components["parameters"]["AIRunId"];
+                /** @description The step's `seq` in the run */
+                seq: components["parameters"]["StepSeq"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIStepResult"];
+                };
+            };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["AINotFound"];

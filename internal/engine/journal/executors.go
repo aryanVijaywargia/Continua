@@ -28,16 +28,20 @@ type ClientInfo struct {
 }
 
 // Executor is a process that runs calls with the user's environment. An undo with no
-// live shim starts the upstream again from UpstreamArgv (or UpstreamURL) and Cwd. It
-// holds no environment value.
+// live shim starts the upstream again in Cwd. It holds no environment value.
 type Executor struct {
 	// ID is the id that the executor chose.
-	ID           string
-	Kind         ExecutorKind
-	Server       *string
+	ID     string
+	Kind   ExecutorKind
+	Server *string
+	// UpstreamArgv is the command of a stdio upstream and UpstreamURL the address of an
+	// HTTP one. A shim replaces what looks like a secret in them with a placeholder.
 	UpstreamArgv []string
 	UpstreamURL  *string
-	Cwd          string
+	// UpstreamSHA256 is the hash of the exact command or URL, so two executors of one
+	// upstream compare equal, and an upstream with a placeholder shows that it has one.
+	UpstreamSHA256 *string
+	Cwd            string
 	// PIDChain is the executor's ancestor processes, parent first.
 	PIDChain     []Process
 	ClientInfo   *ClientInfo
@@ -59,17 +63,18 @@ func (t *Tx) RegisterExecutor(ctx context.Context, e *Executor) (Executor, error
 	}
 	var c codec
 	params := enginesqlite.RegisterExecutorParams{
-		ExecutorID:   e.ID,
-		Kind:         string(e.Kind),
-		Server:       e.Server,
-		UpstreamArgv: c.encode(e.UpstreamArgv),
-		UpstreamUrl:  e.UpstreamURL,
-		Cwd:          e.Cwd,
-		PidChain:     string(pidChain),
-		ClientInfo:   c.encode(e.ClientInfo),
-		CaptureGroup: e.CaptureGroup,
-		RunID:        e.RunID,
-		Now:          t.now.UnixMicro(),
+		ExecutorID:     e.ID,
+		Kind:           string(e.Kind),
+		Server:         e.Server,
+		UpstreamArgv:   c.encode(e.UpstreamArgv),
+		UpstreamUrl:    e.UpstreamURL,
+		UpstreamSha256: e.UpstreamSHA256,
+		Cwd:            e.Cwd,
+		PidChain:       string(pidChain),
+		ClientInfo:     c.encode(e.ClientInfo),
+		CaptureGroup:   e.CaptureGroup,
+		RunID:          e.RunID,
+		Now:            t.now.UnixMicro(),
 	}
 	if c.err != nil {
 		return Executor{}, fmt.Errorf("encode executor %q: %w", e.ID, c.err)
@@ -99,15 +104,16 @@ func (s *Store) Executor(ctx context.Context, id string) (Executor, error) {
 
 func executorFromRow(row *enginesqlite.EngineExecutor) (Executor, error) {
 	e := Executor{
-		ID:           row.ExecutorID,
-		Kind:         ExecutorKind(row.Kind),
-		Server:       row.Server,
-		UpstreamURL:  row.UpstreamUrl,
-		Cwd:          row.Cwd,
-		CaptureGroup: row.CaptureGroup,
-		RunID:        row.RunID,
-		RegisteredAt: fromMicros(row.RegisteredAt),
-		UpdatedAt:    fromMicros(row.UpdatedAt),
+		ID:             row.ExecutorID,
+		Kind:           ExecutorKind(row.Kind),
+		Server:         row.Server,
+		UpstreamURL:    row.UpstreamUrl,
+		UpstreamSHA256: row.UpstreamSha256,
+		Cwd:            row.Cwd,
+		CaptureGroup:   row.CaptureGroup,
+		RunID:          row.RunID,
+		RegisteredAt:   fromMicros(row.RegisteredAt),
+		UpdatedAt:      fromMicros(row.UpdatedAt),
 	}
 	var c codec
 	c.decode(row.UpstreamArgv, &e.UpstreamArgv)

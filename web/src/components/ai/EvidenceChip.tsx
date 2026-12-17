@@ -1,19 +1,13 @@
 import { Link } from 'react-router-dom';
 import type { AIEntity } from '../../api/client';
 import { shortId } from '../../utils/format';
+import { KIND_LABELS } from './aiRunView';
 
 /** The trace that the page shows, and how to select one of its steps. */
 export interface OpenTrace {
   id: string;
   onSelectSpan: (spanId: string) => void;
 }
-
-const KIND_LABELS: Record<AIEntity['kind'], string> = {
-  trace: 'Trace',
-  span: 'Step',
-  session: 'Session',
-  run: 'Run',
-};
 
 const CHIP_CLASS =
   'mx-0.5 inline-flex max-w-full items-baseline gap-1 rounded-[3px] border border-line-strong bg-panel px-1.5 align-baseline text-xs leading-[18px]';

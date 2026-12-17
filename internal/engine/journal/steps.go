@@ -371,8 +371,25 @@ func (t *Tx) KeepPassCall(ctx context.Context, c *PassCall, st *Step, began bool
 	return nil
 }
 
-// Began reports whether the pass began a step for the call itself, or with anyArgs for the
-// call with any arguments.
+// DropPassCall takes back what KeepPassCall recorded for a step that its pass began and then
+// abandoned. It changes nothing for a step that the pass took over.
+func (t *Tx) DropPassCall(ctx context.Context, st *Step) error {
+	c := &PassCall{Kind: st.Kind, Server: st.Server, Tool: st.Tool, StepName: st.StepName}
+	called, err := c.called()
+	if err != nil {
+		return err
+	}
+	err = t.q.DeletePassCall(ctx, enginesqlite.DeletePassCallParams{
+		RunID: st.RunID, PassID: *st.PassID, Called: called, Began: 1, ArgsHash: *st.ArgsHash, Seq: st.Seq,
+	})
+	if err != nil {
+		return fmt.Errorf("drop %s for pass %q: %w", stepName(st.RunID, st.Seq), *st.PassID, err)
+	}
+	return nil
+}
+
+// Began reports whether the pass began a step for the call itself and did not abandon it, or
+// with anyArgs for the call with any arguments.
 func (r reader) Began(ctx context.Context, c *PassCall, anyArgs bool) (bool, error) {
 	called, err := c.called()
 	if err != nil {

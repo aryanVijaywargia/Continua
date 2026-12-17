@@ -213,6 +213,18 @@ func (s *Store) ListAIThreadSteps(ctx context.Context, threadID uuid.UUID) ([]st
 	return steps, nil
 }
 
+// GetAIStepResult implements store.Store.
+func (s *Store) GetAIStepResult(ctx context.Context, scope store.Scope, runID uuid.UUID, seq int64) (json.RawMessage, error) {
+	result, err := s.q.GetAIStepResult(ctx, platformsqlite.GetAIStepResultParams{RunID: runID, Seq: seq, ProjectID: scope.ProjectID()})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return jsonRaw(result), nil
+}
+
 // InterruptAIRuns implements store.Store.
 func (s *Store) InterruptAIRuns(ctx context.Context, scope store.Scope, now time.Time, data json.RawMessage) error {
 	return s.writeTx(ctx, func(tx *Tx) error {

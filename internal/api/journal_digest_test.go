@@ -231,6 +231,29 @@ func TestGetRunDigest(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
 
+// A call that went upstream and lost its answer is in doubt, and one that its pass gave up
+// before it went upstream is abandoned. Neither is a failure.
+func TestGetRunDigestOfLostAndAbandonedCalls(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	runPath := "/v1/runs/" + run.Id.String()
+	postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", `{"pr":1}`))
+	postOK[RunStep](t, f, runPath+"/calls/1:complete", `{"client_call_id":"c1","error":"the stream broke","outcome_unknown":true}`)
+	postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c2", `{"pr":2}`))
+	postOK[RunStep](t, f, runPath+"/calls/2:abandon", `{"client_call_id":"c2"}`)
+
+	d, _ := getDigest(t, f.router, run.Id, nil)
+	assert.Equal(t, 1, d.Totals.InDoubtCount)
+	assert.Equal(t, 1, d.Totals.AbandonedCount)
+	assert.Zero(t, d.Totals.FailedCount)
+	require.Len(t, d.Calls, 2)
+	assert.Equal(t, StepStatusInDoubt, d.Calls[0].Status)
+	assert.Equal(t, "the stream broke", *d.Calls[0].ErrorPreview)
+	assert.Equal(t, StepStatusAbandoned, d.Calls[1].Status)
+	assert.Equal(t, []RunDigestCall{d.Calls[0]}, d.NotableCalls)
+}
+
 // The digest of a run neither starts the engine nor creates its tables: another process can
 // still become the owner. A server that only reads gives the same digest.
 func TestGetRunDigestDoesNotStartTheEngine(t *testing.T) {

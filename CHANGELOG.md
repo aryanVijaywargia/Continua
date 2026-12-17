@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
 ### Changed
 - **Breaking:** `GET /api/traces/{id}/spans` no longer returns span `input`, `output`, or `metadata`; each span carries `has_input`/`has_output`, and `GET /api/traces/{id}/spans/{span_uuid}/payload` returns one span's payloads (#317)
 - Redesign operator console with M3 editorial design language: top-nav layout replacing sidebar, Inter 900 bold headlines, landing page replica of ux_design.html, full M3 color token system, and Material Symbols icons
@@ -22,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release archives for macOS, Linux and Windows on amd64 and arm64, built by GoReleaser with the web UI embedded, and a `FROM scratch` Docker image that runs as user 65532 (#463)
 - Install a release with Homebrew (this repository is the tap, `Casks/continua.rb`) or with `install.sh`, which checks the SHA-256 checksum and installs `continua` to `~/.local/bin` without sudo (#464)
 - Python wheels for macOS, Linux and Windows on amd64 and arm64 that contain the Python SDK and the `continua` binary, built from the release archives. Each release uploads them to PyPI as `continua-sdk` (#465)
+- `continua mcp wrap` records the tool calls of an agent to a stdio or Streamable HTTP MCP server, sends no call twice after a crash, and leaves no MCP server behind when a signal ends it (#150)
 - Add batch ingestion pipeline with idempotency, payload truncation, and trace/span/event processing
 - Initial project scaffold
 - OpenAPI contract-first API design

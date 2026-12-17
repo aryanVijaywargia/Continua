@@ -1,6 +1,7 @@
 import type { operations } from '@continua/contracts/generated/typescript/api';
 
 import { DEFAULT_PAGE_SIZE, normalizeUiPageSize } from './pagination';
+import { UUID_PATTERN } from './projectSearchParams';
 
 export type TraceStatusFilter = 'running' | 'completed' | 'failed';
 export type TraceSortBy = 'started_at';
@@ -152,8 +153,6 @@ const VALID_ENGINE_RUN_STATUSES = new Set<EngineRunStatusFilter>(
 const VALID_ENGINE_PROJECTION_STATES = new Set<EngineProjectionStateFilter>(
   ENGINE_PROJECTION_STATE_FILTER_VALUES
 );
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_INPUT_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_DATE_TIME_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;

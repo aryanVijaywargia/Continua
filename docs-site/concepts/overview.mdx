@@ -123,6 +123,9 @@ POST /v1/runs/{id}/finish
 POST /v1/runs/{id}/cancel
 POST /v1/runs/{id}/calls:begin         (before the call: run it, use a result, or stop)
 POST /v1/runs/{id}/calls/{seq}:complete
+POST /v1/runs/{id}/calls/{seq}:abandon (the call did not go upstream)
+PUT  /v1/runs/{id}/tool-catalogs/{server}
+GET  /v1/runs/{id}/tool-catalogs/{server}
 POST /v1/calls:resolve                 (a begin that finds or opens the run)
 GET  /v1/payloads/{sha256}
 POST /v1/executors
@@ -139,12 +142,12 @@ does not change that span.
 Know these limits:
 
 - **A call that may have run does not run again.** When the process that made a write call
-  dies before it reports the result, the step is `in_doubt`. The server answers `deny` for
-  that call and for each equal call of the run. The process can still report the result
-  late. An agent that then makes the call again gets this result, and the call does not run.
-  You cannot settle such a step yourself yet: when no result arrives, the call stays denied
-  in this run, also when you start the agent again. For an SDK step, this is so for each
-  write with the same step name.
+  dies before it reports the result, or when it reports that the answer is lost, the step is
+  `in_doubt`. The server answers `deny` for that call and for each equal call of the run. The
+  process can still report the result late. An agent that then makes the call again gets this
+  result, and the call does not run. You cannot settle such a step yourself yet: when no
+  result arrives, the call stays denied in this run, also when you start the agent again. For
+  an SDK step, this is so for each write with the same step name.
 - **A new pass gets recorded results only until it runs the call itself.** When you start an
   agent again in a run, each call first gets the result that an earlier pass left for it.
   After the agent ran a call itself, each further equal call runs too. So two agents that
@@ -158,6 +161,71 @@ Know these limits:
   wait for each other. With 100 calls at once during an ingest of 5,000 spans per second,
   the design limit for what the journal adds to a call is 100 ms at the median and 250 ms at
   the 99th percentile.
+
+### Record the calls to an MCP server
+
+`continua mcp wrap` records the tool calls of any MCP client. Put it in the client's
+configuration, in front of the command of the MCP server:
+
+```json
+{
+  "mcpServers": {
+    "files": {
+      "command": "continua",
+      "args": ["mcp", "wrap", "--name", "files", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "."],
+      "env": { "CONTINUA_ENDPOINT": "http://localhost:8080" }
+    },
+    "docs": {
+      "command": "continua",
+      "args": ["mcp", "wrap", "--name", "docs", "--url", "https://mcp.example.com/mcp", "--header", "Authorization: Bearer ${DOCS_TOKEN}"],
+      "env": { "DOCS_TOKEN": "..." }
+    }
+  }
+}
+```
+
+Some clients give an MCP server only a few variables of their environment, so set the
+`CONTINUA_*` variables in `env`.
+
+- **Every message passes as it is.** Only `tools/call` waits until Continua has the call, and
+  its result until Continua has that. Each call is a step and a span. One start of the command
+  is one run, or the run in `CONTINUA_RUN_ID`.
+- **A call goes to the MCP server once.** When Continua restarts during a call, the agent gets
+  the result, and the command records it when Continua is back. When the MCP server dies during
+  a call, the agent gets an error that says that the call may have run. When the answer of
+  Continua is lost before a call, the call does not go to the MCP server. The agent can make the
+  same call again, and gets the recorded result if an earlier start of the command made it.
+- **The end of the agent.** The calls that run are `in_doubt` at once, so the next agent on the
+  same run does not repeat them. The command waits up to 30 seconds for their results and
+  records them.
+- **Signals.** After SIGINT, SIGTERM or SIGHUP the MCP server and the processes that it started
+  end in less than 2 seconds, and after a second signal at once. When the command itself is
+  killed (SIGKILL), its MCP server gets a SIGTERM on Linux. On macOS and Windows only the input
+  of the server closes, so a server that ignores that stays. On Windows the command ends only
+  the MCP server, and not the processes that the server started.
+- **Without Continua, a tool call fails.** The error says what to do, and the call does not run.
+  With `--fail-open` the call runs, and Continua does not have it. This is only for a Continua
+  that is not there: when the command has a connection to it, and Continua refuses the call or
+  does not answer, the call fails, because Continua can know that the call ran before.
+- **Only JSON passes.** A line of the agent that is not valid JSON gets the error -32700, because
+  the command cannot see whether it has a tool call in it. The command also writes this error to
+  its standard error. The agent gets each answer of the MCP server, also one that is not valid
+  JSON, for example with `NaN` in it. Continua cannot store such an answer, so the call is
+  `in_doubt`.
+- **No password on the terminal.** On macOS and Linux the MCP server runs in a background process
+  group, so the system stops a server that asks for a password on the terminal. An example is
+  `ssh host mcp-server` without a key. Use a key that `ssh` can read without a question, or put
+  the key in `ssh-agent` and give `SSH_AUTH_SOCK` to the command. Connect to the host once by hand,
+  so that `ssh` knows it. With `ssh -o BatchMode=yes` a missing key is an error, and `ssh` does not
+  wait.
+- **Secrets.** Continua stores the arguments and the results of the tool calls. It stores no
+  variable and no header. Of the command of the MCP server it stores the program, the names of
+  the flags and plain words, with `[HIDDEN]` in place of the rest, and of a URL only the scheme
+  and the host. It also stores the SHA-256 hash of the exact command or URL. A secret that is a
+  plain word, and that no flag names as a secret, stays: give secrets in `env`.
+
+`--url` works with Streamable HTTP servers, not with the older HTTP+SSE transport. It does
+not do an OAuth login: give the token with `--header`.
 
 ## Contracts and generation
 

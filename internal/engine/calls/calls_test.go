@@ -1,9 +1,11 @@
 package calls_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -133,6 +135,16 @@ func (f *fixture) complete(t *testing.T, answer *calls.Answer, clientCallID, res
 	t.Helper()
 	step, err := calls.Complete(context.Background(), f.engine, f.project, f.run.ID, answer.Step.Seq,
 		&calls.Completion{ClientCallID: clientCallID, Result: json.RawMessage(result)})
+	require.NoError(t, err)
+	return step
+}
+
+// abandon begins a call that does not go upstream, and returns its step.
+func (f *fixture) abandon(t *testing.T, c *calls.Call) journal.Step {
+	t.Helper()
+	answer := f.begin(t, c)
+	require.Equal(t, calls.ActionExecute, answer.Action)
+	step, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, answer.Step.Seq, c.ClientCallID)
 	require.NoError(t, err)
 	return step
 }
@@ -689,6 +701,189 @@ func TestAWriteInDoubtNeverRunsAgain(t *testing.T) {
 	assert.JSONEq(t, `{"merged":true}`, string(answer.Value))
 }
 
+// A live pass that lost the answer of a write holds each identical call up, its own too,
+// until the result is known. A read whose answer is lost failed: it changed nothing.
+func TestAnUnknownOutcome(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, shortGrace)
+	shim := f.attach(t, "shim-1")
+	write, read := shim.mergeCall(`{"pr":1}`), shim.readCall(`{}`)
+	broke := "the stream broke"
+	lose := func(c *calls.Call) (began calls.Answer, st journal.Step) {
+		began = f.begin(t, c)
+		for range 2 { // the caller sends a completion again when it lost the answer
+			var err error
+			st, err = calls.Complete(ctx, f.engine, f.project, f.run.ID, began.Step.Seq,
+				&calls.Completion{ClientCallID: c.ClientCallID, Error: &broke, OutcomeUnknown: true})
+			require.NoError(t, err)
+		}
+		return began, st
+	}
+
+	began, step := lose(write)
+	assert.Equal(t, journal.StepStatusInDoubt, step.Status)
+	assert.Equal(t, broke, *step.Error)
+	assert.Nil(t, step.EndedAt)
+	assert.Equal(t, "running", f.spans(t)[0].Status)
+	_, step = lose(read)
+	assert.Equal(t, journal.StepStatusFailed, step.Status)
+
+	for _, pass := range []*agent{shim, f.attach(t, "shim-2")} {
+		answer := f.begin(t, pass.mergeCall(`{"pr":1}`))
+		assert.Equal(t, calls.ActionDeny, answer.Action, pass.id)
+		assert.Contains(t, answer.Reason, "may have run")
+		assert.Equal(t, calls.ActionExecute, f.begin(t, pass.mergeCall(`{"pr":2}`)).Action, "another call runs")
+	}
+	step = f.complete(t, &began, write.ClientCallID, `{"merged":true}`)
+	assert.Equal(t, journal.StepStatusCompleted, step.Status)
+	assert.Nil(t, step.Error)
+	assert.Equal(t, "completed", f.spans(t)[0].Status)
+	assert.Equal(t, calls.ActionReplay, f.begin(t, shim.mergeCall(`{"pr":1}`)).Action, "the call was denied")
+	assert.Equal(t, calls.ActionExecute, f.begin(t, shim.mergeCall(`{"pr":1}`)).Action)
+}
+
+// The agent of a call with an unknown outcome saw an error. When the outcome arrives before
+// the agent makes the call again, the call gets it and does not run twice.
+func TestAnUnknownOutcomeThatArrivesBeforeTheRetry(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	shim := f.attach(t, "shim-1")
+	c, broke := shim.mergeCall(`{}`), "the stream broke"
+	began := f.begin(t, c)
+	_, err := calls.Complete(context.Background(), f.engine, f.project, f.run.ID, began.Step.Seq,
+		&calls.Completion{ClientCallID: c.ClientCallID, Error: &broke, OutcomeUnknown: true})
+	require.NoError(t, err)
+	f.complete(t, &began, c.ClientCallID, `"done"`)
+
+	again := shim.mergeCall(`{}`)
+	answer := f.begin(t, again)
+	assert.Equal(t, calls.ActionReplay, answer.Action)
+	assert.Equal(t, began.Step.Seq, answer.Step.Seq)
+	assert.Equal(t, json.RawMessage(`"done"`), answer.Value)
+	for _, repeated := range []*calls.Call{c, again} {
+		assert.Equal(t, calls.ActionReplay, f.begin(t, repeated).Action, "the begin, sent again")
+	}
+	assert.Equal(t, calls.ActionExecute, f.begin(t, shim.mergeCall(`{}`)).Action, "a further call is wanted")
+}
+
+// A call that its caller did not send upstream did not run, also when the caller lost its
+// attachment in the meantime: the next pass runs it.
+func TestAbandon(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, shortGrace)
+	shim := f.attach(t, "shim-1")
+	abandon := func(answer *calls.Answer, clientCallID string) (journal.Step, error) {
+		return calls.Abandon(ctx, f.engine, f.project, f.run.ID, answer.Step.Seq, clientCallID)
+	}
+
+	done := shim.mergeCall(`{"pr":1}`)
+	completed := f.begin(t, done)
+	f.complete(t, &completed, done.ClientCallID, `1`)
+	_, err := abandon(&completed, done.ClientCallID)
+	require.ErrorIs(t, err, calls.ErrNotHeld, "it ran")
+
+	lost := shim.mergeCall(`{"pr":3}`)
+	upstream, text := f.begin(t, lost), "the MCP server ended"
+	_, err = calls.Complete(ctx, f.engine, f.project, f.run.ID, upstream.Step.Seq,
+		&calls.Completion{ClientCallID: lost.ClientCallID, Error: &text, OutcomeUnknown: true})
+	require.NoError(t, err)
+	_, err = abandon(&upstream, lost.ClientCallID)
+	require.ErrorIs(t, err, calls.ErrNotHeld, "it went upstream")
+
+	c := shim.mergeCall(`{"pr":2}`)
+	began := f.begin(t, c)
+	_, err = abandon(&began, "")
+	require.ErrorIs(t, err, calls.ErrInvalidCall)
+	_, err = abandon(&began, "other")
+	require.ErrorIs(t, err, calls.ErrNotHeld)
+	shim.die()
+	require.Equal(t, journal.StepStatusInDoubt, f.detail(t).Steps[2].Status)
+	step, err := abandon(&began, c.ClientCallID)
+	require.NoError(t, err)
+	assert.Equal(t, journal.StepStatusAbandoned, step.Status)
+	assert.NotNil(t, step.EndedAt)
+	assert.Equal(t, "failed", f.spans(t)[2].Status)
+	again, err := abandon(&began, c.ClientCallID)
+	require.NoError(t, err)
+	assert.Equal(t, step, again)
+	_, err = calls.Complete(ctx, f.engine, f.project, f.run.ID, began.Step.Seq,
+		&calls.Completion{ClientCallID: c.ClientCallID, Result: json.RawMessage(`1`)})
+	require.ErrorIs(t, err, calls.ErrNotHeld)
+
+	next := f.attach(t, "shim-2")
+	c = next.mergeCall(`{"pr":2}`)
+	answer := f.begin(t, c)
+	assert.Equal(t, calls.ActionExecute, answer.Action)
+	assert.NotEqual(t, began.Step.Seq, answer.Step.Seq)
+
+	// The next pass makes the call once, and finds the step that ran, not the abandoned one.
+	f.complete(t, &answer, c.ClientCallID, `2`)
+	next.die()
+	answer = f.begin(t, f.attach(t, "shim-3").mergeCall(`{"pr":2}`))
+	assert.Equal(t, calls.ActionReplay, answer.Action)
+	assert.Equal(t, json.RawMessage(`2`), answer.Value)
+}
+
+// A completion of an abandoned step shows that the call went upstream after all. The step
+// stays as it is, and the server warns about it. This test does not run beside others: it
+// reads the log of the process.
+func TestACompletionOfAnAbandonedStepIsLogged(t *testing.T) {
+	var log bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	f := newFixture(t, shortGrace)
+	shim := f.attach(t, "shim-1")
+	abandoned, held := shim.mergeCall(`{"pr":1}`), shim.mergeCall(`{"pr":2}`)
+	f.abandon(t, abandoned)
+	f.begin(t, held)
+	complete := func(seq int64, clientCallID string) error {
+		_, err := calls.Complete(context.Background(), f.engine, f.project, f.run.ID, seq,
+			&calls.Completion{ClientCallID: clientCallID, Result: json.RawMessage(`1`)})
+		return err
+	}
+
+	require.ErrorIs(t, complete(2, abandoned.ClientCallID), calls.ErrNotHeld)
+	require.ErrorIs(t, complete(1, held.ClientCallID), calls.ErrNotHeld)
+	assert.Empty(t, log.String(), "a caller that never held the step says nothing about it")
+	require.ErrorIs(t, complete(1, abandoned.ClientCallID), calls.ErrNotHeld)
+	assert.Contains(t, log.String(), fmt.Sprintf("level=WARN msg=engine_abandoned_step_went_upstream run_id=%s seq=1 effect=write", f.run.ID))
+	assert.Equal(t, journal.StepStatusAbandoned, f.detail(t).Steps[0].Status)
+}
+
+// The snapshots of a run have one entry for each server, and the last one of a server
+// stays. They are no part of another project's run.
+func TestToolCatalogs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, shortGrace)
+	get := func(server string) (string, error) {
+		catalog, err := calls.ToolCatalog(ctx, f.engine, f.project, f.run.ID, server)
+		return string(catalog), err
+	}
+	_, err := get("github")
+	require.ErrorIs(t, err, journal.ErrNotFound)
+
+	large := `{"tools":[{"name":"merge","description":"` + strings.Repeat("<m>", journal.InlineLimit) + `"}]}`
+	for _, put := range [][2]string{{"github", `{"tools":[]}`}, {"slack", `{"tools":[1]}`}, {"github", large}} {
+		require.NoError(t, calls.PutToolCatalog(ctx, f.engine, f.project, f.run.ID, put[0], json.RawMessage(put[1])))
+	}
+	for server, want := range map[string]string{"github": large, "slack": `{"tools":[1]}`} {
+		catalog, err := get(server)
+		require.NoError(t, err)
+		assert.Equal(t, want, catalog)
+	}
+
+	tooLarge := json.RawMessage(`"` + strings.Repeat("x", journal.MaxPayloadBytes) + `"`)
+	require.ErrorIs(t, calls.PutToolCatalog(ctx, f.engine, f.project, f.run.ID, "github", tooLarge), journal.ErrPayloadTooLarge)
+	require.ErrorIs(t, calls.PutToolCatalog(ctx, f.engine, uuid.New(), f.run.ID, "github", json.RawMessage(`1`)),
+		journal.ErrNotFound, "another project")
+	_, err = calls.ToolCatalog(ctx, f.engine, uuid.New(), f.run.ID, "github")
+	require.ErrorIs(t, err, journal.ErrNotFound, "another project")
+}
+
 // The error of a call without a result is its outcome: a new pass gets the same one.
 func TestANewPassGetsTheRecordedError(t *testing.T) {
 	t.Parallel()
@@ -901,14 +1096,12 @@ func TestAWriteInDoubtOfALivePass(t *testing.T) {
 // passes, also when a caller counted both.
 func TestAbandonedCalls(t *testing.T) {
 	t.Parallel()
-	const abandon = `UPDATE engine_steps SET status = 'abandoned', ended_at = started_at WHERE seq = 1`
 	for _, occurrence := range []int64{1, 2} {
 		t.Run(fmt.Sprintf("the call after it has occurrence %d", occurrence), func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, shortGrace)
 			first := f.attach(t, "shim-1")
-			f.begin(t, first.mergeCall(`{}`))
-			f.exec(t, abandon)
+			f.abandon(t, first.mergeCall(`{}`))
 			c := first.mergeCall(`{}`)
 			c.Occurrence = occurrence
 			ran := f.begin(t, c)
@@ -928,8 +1121,7 @@ func TestAbandonedCalls(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			f := newFixture(t, shortGrace)
-			f.begin(t, f.attach(t, "shim-1").mergeCall(`{}`))
-			f.exec(t, abandon)
+			f.abandon(t, f.attach(t, "shim-1").mergeCall(`{}`))
 			start := time.Now()
 			assert.Equal(t, calls.ActionExecute, f.begin(t, f.attach(t, "shim-2").mergeCall(`{}`)).Action)
 			assert.Zero(t, time.Since(start), "no wait for a pass that did not make the call")
@@ -940,23 +1132,75 @@ func TestAbandonedCalls(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, shortGrace)
 		first := f.attach(t, "shim-1")
-		f.begin(t, first.mergeCall(`{}`))
+		c := first.mergeCall(`{}`)
+		f.begin(t, c)
 		first.die()
 		second := f.attach(t, "shim-2")
 		denied := second.mergeCall(`{}`)
 		require.Equal(t, calls.ActionDeny, f.begin(t, denied).Action)
-		f.exec(t, abandon)
+		_, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, 1, c.ClientCallID)
+		require.NoError(t, err)
 
-		assert.Equal(t, calls.ActionDeny, f.begin(t, denied).Action)
+		answer := f.begin(t, denied)
+		assert.Equal(t, calls.ActionDeny, answer.Action)
+		assert.Contains(t, answer.Reason, "did not run after all. "+calls.MakeAgain)
 		again := second.mergeCall(`{}`)
 		ran := f.begin(t, again)
 		require.Equal(t, calls.ActionExecute, ran.Action)
 		f.complete(t, &ran, again.ClientCallID, `"done"`)
 		second.die()
-		answer := f.begin(t, f.attach(t, "shim-3").mergeCall(`{}`))
+		answer = f.begin(t, f.attach(t, "shim-3").mergeCall(`{}`))
 		assert.Equal(t, calls.ActionReplay, answer.Action)
 		assert.Equal(t, ran.Step.Seq, answer.Step.Seq)
 	})
+}
+
+// A pass that abandoned its call did not run it. So it is not past what the passes before it
+// left: when one of them dies late, the agent that makes the call again gets its outcome.
+func TestAPassThatAbandonedItsCallGetsTheOutcomeOfAnother(t *testing.T) {
+	t.Parallel()
+	merge := func(a *agent) *calls.Call { return a.mergeCall(`{}`) }
+	charge := func(a *agent) *calls.Call { return a.stepCall("charge", fmt.Sprintf(`{"at":"%s-%d"}`, a.id, a.calls)) }
+	for _, tt := range []struct {
+		name string
+		call func(*agent) *calls.Call
+		// ran is true for a pass that also ran the call, beside the one that it abandoned.
+		ran, ranFirst bool
+		want          calls.Action
+	}{
+		{name: "a write", call: merge, want: calls.ActionReplay},
+		{name: "a step with other arguments", call: charge, want: calls.ActionReplay},
+		{name: "a write that also ran before", call: merge, ran: true, ranFirst: true, want: calls.ActionExecute},
+		{name: "a write that also ran after", call: merge, ran: true, want: calls.ActionExecute},
+		{name: "a step that also ran", call: charge, ran: true, want: calls.ActionExecute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				var up upstream
+				first, second := f.attach(t, "shim-1"), f.attach(t, "shim-2")
+				up.run(t, f, tt.call(first))
+				if tt.ranFirst {
+					require.Equal(t, calls.ActionExecute, up.run(t, f, tt.call(second)).Action)
+				}
+				unused := tt.call(second)
+				began := f.begin(t, unused)
+				require.Equal(t, calls.ActionExecute, began.Action)
+				if tt.ran && !tt.ranFirst {
+					require.Equal(t, calls.ActionExecute, up.run(t, f, tt.call(second)).Action)
+				}
+				_, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, began.Step.Seq, unused.ClientCallID)
+				require.NoError(t, err)
+				first.die()
+
+				again := tt.call(second)
+				again.Occurrence = unused.Occurrence // an abandoned call does not count
+				assert.Equal(t, tt.want, up.run(t, f, again).Action)
+				assert.Equal(t, calls.ActionExecute, up.run(t, f, tt.call(second)).Action, "each further call is wanted")
+			})
+		})
+	}
 }
 
 // The step key holds 64 bits of the hash of the arguments. Calls with other arguments that
@@ -1463,6 +1707,7 @@ func TestComplete(t *testing.T) {
 		{ClientCallID: c.ClientCallID},
 		{ClientCallID: c.ClientCallID, Result: json.RawMessage(`1`), Error: &lost},
 		{Result: json.RawMessage(`1`)},
+		{ClientCallID: c.ClientCallID, Result: json.RawMessage(`1`), OutcomeUnknown: true},
 	} {
 		_, err := complete(&invalid)
 		require.ErrorIs(t, err, calls.ErrInvalidCall)

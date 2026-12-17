@@ -172,6 +172,26 @@ class AIRunLimits(BaseModel):
     seconds: int
 
 
+class Status(Enum):
+    running = "running"
+    completed = "completed"
+    failed = "failed"
+
+
+class AIRunFilters(BaseModel):
+    """
+    Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+    """
+
+    start_time_from: AwareDatetime | None = Field(
+        None, description="Keeps the traces that started at or after this time."
+    )
+    status: Status | None = None
+    engine_only: bool | None = Field(
+        None, description="Keeps the traces of engine runs."
+    )
+
+
 class AIRunContext(BaseModel):
     """
     What the user looks at. The run reads it before the first turn. Without it, the run reads the trace, the session or the engine run that the thread is about.
@@ -205,6 +225,13 @@ class Reason(Enum):
     context_window = "context_window"
     time = "time"
     daily_tokens = "daily_tokens"
+
+
+class AIStepResult(BaseModel):
+    result: Any = Field(
+        ...,
+        description="The JSON value that the tool returned, or an object with `error` when it failed.",
+    )
 
 
 class Kind(Enum):
@@ -474,7 +501,7 @@ class EngineFailureSummary(BaseModel):
     status: str
 
 
-class Status(Enum):
+class Status1(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -526,7 +553,7 @@ class EngineDefinitionListResponse(BaseModel):
     definitions: list[EngineDefinition]
 
 
-class Status1(Enum):
+class Status2(Enum):
     active = "active"
     stale = "stale"
 
@@ -536,7 +563,7 @@ class EngineWorkerHealth(BaseModel):
     last_claim_at: AwareDatetime
     active_leases: int
     expired_leases: int
-    status: Status1
+    status: Status2
 
 
 class Projector(BaseModel):
@@ -649,7 +676,7 @@ class Kind1(Enum):
     CUSTOM = "CUSTOM"
 
 
-class Status2(Enum):
+class Status3(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -677,7 +704,7 @@ class Span(BaseModel):
         ...,
         description="The span's ingest type in upper case; the default type is CUSTOM",
     )
-    status: Status2
+    status: Status3
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     tokens_in: int | None = None
@@ -733,7 +760,7 @@ class SpanList(BaseModel):
     spans: list[Span]
 
 
-class Status3(Enum):
+class Status4(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -749,7 +776,7 @@ class TraceDigestTrace(BaseModel):
         description="The engine v2 run whose trace this is (getRunDigest), if it has one",
     )
     name: str
-    status: Status3
+    status: Status4
     started_at: AwareDatetime | None = None
     ended_at: AwareDatetime | None = None
     duration_ms: int | None = None
@@ -780,7 +807,7 @@ class Kind2(Enum):
     CUSTOM = "CUSTOM"
 
 
-class Status4(Enum):
+class Status5(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -1039,7 +1066,7 @@ class TraceSearchRequest(BaseModel):
     cursor: str | None = Field(None, description="The next_cursor of the previous page")
 
 
-class Status5(Enum):
+class Status6(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -1049,7 +1076,7 @@ class TraceSearchHit(BaseModel):
     id: UUID
     trace_id: str = Field(..., description="External trace identifier")
     name: str
-    status: Status5
+    status: Status6
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     duration_ms: int | None = None
@@ -1089,7 +1116,7 @@ class SpanSearchRequest(BaseModel):
     cursor: str | None = Field(None, description="The next_cursor of the previous page")
 
 
-class Status6(Enum):
+class Status7(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -1102,7 +1129,7 @@ class SpanSearchHit(BaseModel):
     span_id: str = Field(..., description="External span identifier")
     name: str
     kind: Kind2
-    status: Status6
+    status: Status7
     error_message: str | None = None
     model: str | None = None
     provider: str | None = None
@@ -1275,7 +1302,7 @@ class SessionNarrativeSummary(BaseModel):
     )
 
 
-class Status7(Enum):
+class Status8(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -1367,7 +1394,7 @@ class Kind4(Enum):
     CUSTOM = "CUSTOM"
 
 
-class Status9(Enum):
+class Status10(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -1383,7 +1410,7 @@ class CompareSpanSummary(BaseModel):
         ...,
         description="The span's ingest type in upper case; the default type is CUSTOM",
     )
-    status: Status9
+    status: Status10
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     tokens_in: int | None = None
@@ -1404,7 +1431,7 @@ class CompareSemanticSummary(BaseModel):
     payload: dict[str, Any] | None = None
 
 
-class Status10(Enum):
+class Status11(Enum):
     running = "running"
     completed = "completed"
     failed = "failed"
@@ -1449,7 +1476,7 @@ class IngestSpanInput(BaseModel):
     )
     name: str
     type: Type2 | None = Type2.default
-    status: Status10 | None = Status10.running
+    status: Status11 | None = Status11.running
     status_message: str | None = None
     level: Level | None = Level.default
     start_time: AwareDatetime
@@ -1595,7 +1622,7 @@ class TimelineResponse(BaseModel):
     engine: Engine | None = None
 
 
-class Status12(Enum):
+class Status13(Enum):
     """
     `ok` when this request stored the batch. `duplicate` when the same batch with
     the same `batch_key` is already stored; this request stored nothing.
@@ -1607,7 +1634,7 @@ class Status12(Enum):
 
 
 class IngestResponse(BaseModel):
-    status: Status12 = Field(
+    status: Status13 = Field(
         ...,
         description="`ok` when this request stored the batch. `duplicate` when the same batch with\nthe same `batch_key` is already stored; this request stored nothing.\n",
     )
@@ -2051,6 +2078,10 @@ class CallCompleteRequest(BaseModel):
     error: str | None = Field(
         None, description="A transport or protocol error, when there is no result"
     )
+    outcome_unknown: bool | None = Field(
+        False,
+        description="With `error`: the call went upstream and may have run, but its answer is lost.\n",
+    )
 
 
 class CallAbandonRequest(BaseModel):
@@ -2216,10 +2247,17 @@ class ExecutorRegisterRequest(BaseModel):
         None, description="The MCP server name. A shim sends it."
     )
     upstream_argv: list[str] | None = Field(
-        None, description="The command of a stdio upstream"
+        None,
+        description="The command of a stdio upstream, for people to read. An argument can hold a\nsecret, so a shim sends only the program, the names of the flags and plain\nwords, such as paths and versions, and `[HIDDEN]` in place of the rest.\n",
     )
     upstream_url: str | None = Field(
-        None, description="The URL of an HTTP upstream (`continua mcp wrap --url`)"
+        None,
+        description="The scheme and the host of an HTTP upstream (`continua mcp wrap --url`), for\npeople to read. The rest of the URL can hold a secret.\n",
+    )
+    upstream_sha256: str | None = Field(
+        None,
+        description="The SHA-256, in lowercase hex, of the exact upstream: of the arguments of its\ncommand with a NUL byte between them, or of its URL. Two executors with the same\nhash and `cwd` run the same upstream.\n",
+        pattern="^[0-9a-f]{64}$",
     )
     cwd: str
     pid_chain: list[ProcessIdentity] = Field(
@@ -2238,6 +2276,7 @@ class Executor(BaseModel):
     server: str | None = None
     upstream_argv: list[str] | None = None
     upstream_url: str | None = None
+    upstream_sha256: str | None = None
     cwd: str
     pid_chain: list[ProcessIdentity]
     client_info: ClientInfo | None = None
@@ -2381,7 +2420,7 @@ class UndoPlanItem(BaseModel):
     )
     executor_live: bool | None = Field(
         None,
-        description="True when a live executor has the same `upstream_argv` (or `upstream_url`)\nand `cwd` as the original step's executor. When false, `cli_command` runs\nthe compensation.\n",
+        description="True when a live executor has the same `upstream_sha256` and `cwd` as the\noriginal step's executor. When false, `cli_command` runs the compensation.\n",
     )
     instruction: str | None = Field(
         None, description="For a `manual` item, what the user must do"
@@ -2504,13 +2543,15 @@ class AIRunRequest(BaseModel):
     message: str = Field(..., description="The question, of at most 32 KB.")
     mode: AIRunMode
     context: AIRunContext | None = None
+    filters: AIRunFilters | None = None
 
 
 class AIRunEvent(BaseModel):
     """
     One event of a run. Each type has its own fields:
 
-    - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+    - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`,
+      and the `filters` of the request
     - `plan`: `text`, of a `pro` run
     - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
       looks at
@@ -2538,6 +2579,7 @@ class AIRunEvent(BaseModel):
     provider: str | None = None
     model: str | None = None
     limits: AIRunLimits | None = None
+    filters: AIRunFilters | None = None
     tool: str | None = None
     args: dict[str, Any] | None = Field(
         None, description="The arguments of the tool call."
@@ -2594,7 +2636,7 @@ class Trace(BaseModel):
     session_id: UUID | None = None
     session_external_id: str | None = None
     name: str
-    status: Status
+    status: Status1
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     total_tokens_in: int | None = None
@@ -2675,7 +2717,7 @@ class TraceDigestSpan(BaseModel):
     )
     name: str = Field(..., description="The span's name, at most 100 characters of it")
     kind: Kind2
-    status: Status4
+    status: Status5
     duration_ms: int | None = Field(
         None,
         description="For an open span of a running trace, the time since it started. Absent for an open span of a trace that has ended.",
@@ -2752,7 +2794,7 @@ class SessionNarrativeTrace(BaseModel):
         ..., description="External trace identifier for the narrative trace."
     )
     name: str
-    status: Status7
+    status: Status8
     user_id: str | None = None
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -2779,7 +2821,7 @@ class CompareTraceHeader(BaseModel):
     id: UUID
     trace_id: str
     name: str
-    status: Status7
+    status: Status8
     user_id: str | None = None
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -2824,7 +2866,7 @@ class IngestTraceInput(BaseModel):
         None,
         description="Trace output data (any JSON-serializable value), truncated past 64 KB",
     )
-    status: Status10 | None = Status10.running
+    status: Status11 | None = Status11.running
     start_time: AwareDatetime | None = None
     end_time: AwareDatetime | None = Field(
         None, description="Must not be before start_time when the record sets both."

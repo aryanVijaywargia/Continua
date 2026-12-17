@@ -1,0 +1,1015 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/api"
+)
+
+// testAgent is an agent that uses the MCP server of a process of its own: the toy, or the
+// shim in front of it.
+type testAgent struct {
+	*testProcess
+	t     *testing.T
+	lines chan string
+}
+
+func startAgent(t *testing.T, env []string, program string, args ...string) *testAgent {
+	t.Helper()
+	a := &testAgent{testProcess: startProcess(t, env, program, args...), t: t, lines: make(chan string, 100)}
+	go func() {
+		defer close(a.lines)
+		lines := bufio.NewReader(a.stdout)
+		for {
+			line, err := lines.ReadString('\n')
+			if err != nil {
+				return
+			}
+			a.lines <- line
+		}
+	}()
+	return a
+}
+
+func (a *testAgent) send(line string) {
+	a.t.Helper()
+	_, err := io.WriteString(a.stdin, line+"\n")
+	require.NoError(a.t, err)
+}
+
+// next returns the next line that the agent gets, with its newline.
+func (a *testAgent) next() string {
+	a.t.Helper()
+	select {
+	case line, ok := <-a.lines:
+		require.True(a.t, ok, "the MCP server closed its output")
+		return line
+	case <-time.After(30 * time.Second):
+		require.FailNow(a.t, "the agent gets no message")
+		return ""
+	}
+}
+
+// call sends a tools/call of the toy with these JSON arguments.
+func (a *testAgent) call(id int, tool, args string) {
+	a.t.Helper()
+	a.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, id, tool, args))
+}
+
+// nextResult returns the text of the next line, which is the result of the call with this
+// id.
+func (a *testAgent) nextResult(id int, isError bool) string {
+	a.t.Helper()
+	line := a.next()
+	var answer struct {
+		ID     int `json:"id"`
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	require.NoError(a.t, json.Unmarshal([]byte(line), &answer), line)
+	require.Equal(a.t, id, answer.ID, line)
+	require.Equal(a.t, isError, answer.Result.IsError, line)
+	require.Len(a.t, answer.Result.Content, 1, line)
+	return answer.Result.Content[0].Text
+}
+
+// exit closes the input of the MCP server and returns its exit code.
+func (a *testAgent) exit() int {
+	a.t.Helper()
+	_ = a.stdin.Close()
+	for range a.lines { // an answer that the test did not read
+	}
+	_ = a.cmd.Wait()
+	return a.cmd.ProcessState.ExitCode()
+}
+
+// wrapArgs are the arguments of `continua mcp wrap` for the toy.
+func wrapArgs(t *testing.T, toyArgs ...string) []string {
+	t.Helper()
+	self, err := os.Executable()
+	require.NoError(t, err)
+	return append([]string{"--name", "toy", "--", self}, toyArgs...)
+}
+
+// startWrapped starts the toy behind the shim, with the run of the calls or "".
+func startWrapped(t *testing.T, endpoint, run string, args ...string) *testAgent {
+	t.Helper()
+	return startWrappedWith(t, wrapEnv(endpoint, run), args...)
+}
+
+// startWrappedWith is startWrapped with any environment. A call waits long for continua, as
+// the tests run beside each other, also on a slow machine. A test of a continua that is away
+// gives a shorter --begin-wait.
+func startWrappedWith(t *testing.T, env []string, args ...string) *testAgent {
+	t.Helper()
+	return startAgent(t, env, "wrap", append([]string{"--begin-wait", "30s"}, args...)...)
+}
+
+func wrapEnv(endpoint, run string) []string {
+	return []string{"CONTINUA_ENDPOINT=" + endpoint, "CONTINUA_RUN_ID=" + run}
+}
+
+// serverEnv is the environment of a server with a home of its own. The tests of the shim
+// mostly wait for processes, so they run beside each other.
+func serverEnv(t *testing.T, more ...string) []string {
+	t.Helper()
+	return append(sqliteServeEnv(filepath.Join(t.TempDir(), "home")), more...)
+}
+
+// noStartGrace lets a server mark the write of an executor that is gone at once: the grace
+// is for executors that come back.
+const noStartGrace = "ENGINE_START_GRACE=0"
+
+// heldArgs are the arguments of a call that ends when the test calls release.
+func heldArgs(t *testing.T, path string) (args string, release func()) {
+	t.Helper()
+	until := filepath.Join(t.TempDir(), "until")
+	return fmt.Sprintf(`{"path":%q,"line":"one","until":%q}`, path, until), func() { appendText(until, "") }
+}
+
+func appendArgs(path, line string) string {
+	return fmt.Sprintf(`{"path":%q,"line":%q}`, path, line)
+}
+
+func createRun(t *testing.T, server string) api.Run {
+	t.Helper()
+	var run api.Run
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodPost, server+"/v1/runs", `{"origin":"gateway","name":"agent"}`, &run))
+	return run
+}
+
+func runDetail(t *testing.T, server string, id uuid.UUID) api.RunDetail {
+	t.Helper()
+	var detail api.RunDetail
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodGet, server+"/v1/runs/"+id.String(), "", &detail))
+	return detail
+}
+
+// onlyRun returns the one run of the server.
+func onlyRun(t *testing.T, server string) api.RunDetail {
+	t.Helper()
+	var runs api.RunList
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodGet, server+"/v1/runs", "", &runs))
+	require.Len(t, runs.Runs, 1)
+	return runDetail(t, server, runs.Runs[0].Id)
+}
+
+// requireSteps waits until the run has steps with these statuses, and returns them.
+func requireSteps(t *testing.T, server string, run uuid.UUID, want ...api.StepStatus) []api.RunStep {
+	t.Helper()
+	var steps []api.RunStep
+	var got []api.StepStatus
+	if !assert.Eventually(t, func() bool {
+		steps, got = runDetail(t, server, run).Steps, got[:0]
+		for i := range steps {
+			got = append(got, steps[i].Status)
+		}
+		return slices.Equal(got, want)
+	}, 30*time.Second, 5*time.Millisecond) {
+		require.FailNow(t, "wrong steps", "want %v, got %v", want, got)
+	}
+	return steps
+}
+
+// sessionLine is a line of an MCP client and the number of lines that the toy sends next.
+type sessionLine struct {
+	line    string
+	answers int
+}
+
+const meta2026 = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"toy-agent","version":"9"},` +
+	`"traceparent":"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}`
+
+// sessions are whole MCP sessions, with spaces, escapes, numbers and key orders that a
+// decoder and an encoder would change.
+var sessions = map[string][]sessionLine{
+	"2025-11-25": {
+		{`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"roots":{}},"clientInfo":{"name":"toy-agent","version":"9"}}}`, 1},
+		{`{"jsonrpc":"2.0","method":"notifications/initialized"}`, 0},
+		{`{"method":"tools/list","id":"list é","jsonrpc":"2.0"}`, 1},
+		{`  {"jsonrpc" : "2.0", "id" : 1.0, "method" : "ping"}  ` + "\r", 1},
+		{`{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"toy:\/\/big","pad":"` + strings.Repeat("x", 1<<20) + `"}}`, 1},
+		{`{"jsonrpc":"2.0","id":3,"method":"no/such","params":{"n":1e400,"n":2}}`, 1},
+		{`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ask","_meta":{"progressToken":"p"}}}`, 2},
+		{`{"jsonrpc":"2.0","id":"q-4","result":{"roots":[ ]}}`, 1},
+		{`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"/no/such"}}}`, 1},
+		{`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"none"}}`, 1},
+		{`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":77}}`, 0},
+		{`[{"jsonrpc":"2.0","method":"notifications/x"}, {"jsonrpc":"2.0","id":7,"method":"ping"}]`, 1},
+	},
+	"2026-07-28": {
+		{`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{` + meta2026 + `}}`, 1},
+		{`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{` + meta2026 + `,"name":"ask"}}`, 2},
+		{`{"jsonrpc":"2.0","id":"q-2","result":{}}`, 1},
+		{`{"jsonrpc":"2.0","id":3,"method":"server/discover","params":{` + meta2026 + `}}`, 1},
+	},
+}
+
+// A recorded MCP session passes through byte for byte, in both directions, with the exit
+// code and the standard error of the server (#150). The recording is the same session
+// without the shim.
+func TestWrapPassesASessionThrough(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t)...)
+	for version, session := range sessions {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			files := t.TempDir()
+			play := func(a *testAgent) (output string) {
+				var got strings.Builder
+				for _, l := range session {
+					a.send(l.line)
+					for range l.answers {
+						got.WriteString(a.next())
+					}
+				}
+				assert.Equal(t, 3, a.exit(), "the exit code of the server")
+				return got.String()
+			}
+			direct, wrapped := filepath.Join(files, "direct"), filepath.Join(files, "wrapped")
+			want := play(startAgent(t, nil, "toy", "--exit", "3", "--record", direct))
+			shim := startWrapped(t, server, "", wrapArgs(t, "--exit", "3", "--record", wrapped)...)
+			got := play(shim)
+			requireSameText(t, want, got, "what the agent got")
+			assert.Equal(t, "toy: started\n", shim.stderr.String())
+			sent, err := os.ReadFile(direct)
+			require.NoError(t, err)
+			passed, err := os.ReadFile(wrapped)
+			require.NoError(t, err)
+			requireSameText(t, string(sent), string(passed), "what the server got")
+			assert.Equal(t, len(session), strings.Count(string(sent), "\n"))
+		})
+	}
+}
+
+// requireSameText compares texts of megabytes without a difference of megabytes.
+func requireSameText(t *testing.T, want, got, what string) {
+	t.Helper()
+	wants, gots := strings.SplitAfter(want, "\n"), strings.SplitAfter(got, "\n")
+	for i := range min(len(wants), len(gots)) {
+		if wants[i] != gots[i] {
+			require.Failf(t, what, "line %d differs:\nwithout the shim: %.300s\nwith the shim:    %.300s", i+1, wants[i], gots[i])
+		}
+	}
+	require.Len(t, gots, len(wants), what)
+}
+
+// A line that is not JSON does not reach the server, which may read more than JSON. The
+// session goes on after it.
+func TestWrapPassesOnlyJSON(t *testing.T) {
+	t.Parallel()
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	files := t.TempDir()
+	record, path := filepath.Join(files, "record"), filepath.Join(files, "counter")
+	a := startWrapped(t, down.URL, "", wrapArgs(t, "--record", record)...)
+	a.send(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"append_line","arguments":{"x":NaN,` + appendArgs(path, "one")[1:] + `}}`)
+	assert.Contains(t, a.next(), `"id":null,"error":{"code":-32700,`)
+	a.send("")
+	assert.Contains(t, a.next(), "Parse error", "an empty line is for the server to judge")
+	a.send(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	assert.Contains(t, a.next(), `"id":2`)
+	assert.Zero(t, a.exit())
+	assert.Equal(t, []string{"", `{"jsonrpc":"2.0","id":2,"method":"ping"}`}, linesOf(record))
+}
+
+// Every tools/call becomes a step and a span of one run, and the shim tells continua what
+// its upstream is, without its secrets (#150).
+func TestWrapRecordsEachCall(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t)...)
+	path := filepath.Join(t.TempDir(), "counter")
+	args := wrapArgs(t, "--api-key", "argument-secret")
+	a := startWrapped(t, server, "", args...)
+	for _, l := range sessions["2025-11-25"][:3] {
+		a.send(l.line)
+		if l.answers > 0 {
+			a.next()
+		}
+	}
+	a.call(1, "append_line", appendArgs(path, "one"))
+	assert.Equal(t, "appended one", a.nextResult(1, false))
+	a.call(2, "append_line", appendArgs(path, "one"))
+	a.nextResult(2, false)
+	a.call(3, "read_file", `{"path":"/no/such"}`)
+	a.nextResult(3, true)
+	a.call(4, "none", `{}`)
+	assert.Contains(t, a.next(), "Unknown tool: none")
+	assert.Equal(t, []string{"one", "one"}, linesOf(path))
+
+	run := onlyRun(t, server)
+	assert.Equal(t, api.RunStatusOpen, run.Status)
+	assert.Equal(t, "toy-agent", run.Name)
+	steps := requireSteps(t, server, run.Id, "completed", "completed", "completed", "failed")
+	assert.Equal(t, []int32{1, 2}, []int32{*steps[0].Occurrence, *steps[1].Occurrence})
+	assert.True(t, steps[2].IsError)
+	assert.Equal(t, "Unknown tool: none (JSON-RPC error -32602)", *steps[3].Error)
+	var spans api.SpanList
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodGet, server+"/api/traces/"+run.TraceId.String()+"/spans", "", &spans))
+	require.Len(t, spans.Spans, 4)
+	for i, span := range spans.Spans {
+		assert.Equal(t, steps[i].SpanId, span.SpanId)
+		assert.Equal(t, "toy/"+*steps[i].Tool, span.Name)
+		assert.NotNil(t, span.EndedAt)
+	}
+
+	var catalog struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	require.Equal(t, http.StatusOK,
+		engineRequest(t, http.MethodGet, server+"/v1/runs/"+run.Id.String()+"/tool-catalogs/toy", "", &catalog))
+	assert.Len(t, catalog.Tools, 3)
+
+	var executor api.Executor
+	requireExecutor := func() {
+		t.Helper()
+		require.Equal(t, http.StatusOK,
+			engineRequest(t, http.MethodGet, server+"/v1/executors/"+*steps[0].ExecutorId, "", &executor))
+	}
+	requireExecutor()
+	assert.True(t, executor.Attached)
+	assert.Equal(t, api.ExecutorKindShim, executor.Kind)
+	assert.Equal(t, []string{args[3], "--api-key", "[HIDDEN]"}, *executor.UpstreamArgv)
+	assert.Len(t, *executor.UpstreamSha256, 64)
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	assert.Equal(t, cwd, executor.Cwd)
+	assert.Equal(t, "toy-agent", executor.ClientInfo.Name)
+
+	assert.Zero(t, a.exit())
+	assert.Eventually(t, func() bool {
+		requireExecutor()
+		return !executor.Attached
+	}, 30*time.Second, 5*time.Millisecond, "the end of the shim ends its attachment")
+}
+
+// With --url the MCP server is remote, and gets the headers of the command line. Continua
+// gets neither them nor the path of the URL.
+func TestWrapARemoteServer(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t)...)
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer header-secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"remote"}]}}`)
+	}))
+	t.Cleanup(remote.Close)
+	proxy := newContinuaProxy(t, server)
+	a := startWrappedWith(t, append(wrapEnv(proxy.URL, ""), "TOY_TOKEN=header-secret"), "--name", "remote", "--url", remote.URL+"/path-secret", "--header", "Authorization: Bearer ${TOY_TOKEN}")
+	a.call(1, "any", `{}`)
+	assert.Equal(t, "remote", a.nextResult(1, false))
+	steps := requireSteps(t, server, onlyRun(t, server).Id, "completed")
+	var executor api.Executor
+	require.Equal(t, http.StatusOK,
+		engineRequest(t, http.MethodGet, server+"/v1/executors/"+*steps[0].ExecutorId, "", &executor))
+	assert.Equal(t, remote.URL, *executor.UpstreamUrl)
+	assert.Zero(t, a.exit())
+	assert.NotContains(t, proxy.bodies(), "-secret")
+}
+
+// Nothing of the agent's environment reaches continua, and no secret argument.
+func TestWrapSendsNoSecrets(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t)...)
+	proxy := newContinuaProxy(t, server)
+	env := append(wrapEnv(proxy.URL, ""), "A_SECRET=environment-secret")
+	a := startWrappedWith(t, env, wrapArgs(t, "--api-key", "argument-secret")...)
+	a.call(1, "read_file", `{"path":"/no/such"}`)
+	a.nextResult(1, true)
+	assert.Zero(t, a.exit())
+	sent := proxy.bodies()
+	assert.Contains(t, sent, "upstream_argv")
+	assert.Contains(t, sent, "/no/such")
+	for _, secret := range []string{"environment-secret", "A_SECRET", "argument-secret"} {
+		assert.NotContains(t, sent, secret)
+	}
+}
+
+// Without continua a tools/call fails with an error that says what to do, and does not
+// run. Everything else passes (#150).
+func TestWrapFailsClosed(t *testing.T) {
+	t.Parallel()
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	path := filepath.Join(t.TempDir(), "counter")
+	a := startWrapped(t, down.URL, "", append([]string{"--begin-wait", "2s"}, wrapArgs(t)...)...)
+	a.call(1, "append_line", appendArgs(path, "lost"))
+	a.send(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	assert.Equal(t, `{"jsonrpc":"2.0","id":2,"result":{}}`+"\n", a.next(), "a ping does not wait for the call")
+	text := a.nextResult(1, true)
+	assert.Contains(t, text, "This call did not run, because Continua is not reachable at "+down.URL+" to record it (dial tcp")
+	assert.Contains(t, text, "Start Continua with `continua serve` and call the tool again.")
+	assert.Contains(t, text, "add --fail-open to `continua mcp wrap`")
+	assert.Empty(t, linesOf(path))
+	assert.Zero(t, a.exit())
+	assert.Contains(t, a.stderr.String(), "each tool call fails until it is back")
+}
+
+// The shim that failed a call records the next one when continua is there.
+func TestWrapConnectsToAContinuaThatStartsLater(t *testing.T) {
+	t.Parallel()
+	proxy := newContinuaProxy(t, "")
+	path := filepath.Join(t.TempDir(), "counter")
+	a := startWrapped(t, proxy.URL, "", append([]string{"--begin-wait", "5s"}, wrapArgs(t)...)...)
+	a.call(1, "append_line", appendArgs(path, "lost"))
+	a.nextResult(1, true)
+	_, server := startServerProcess(t, serverEnv(t)...)
+	requireRegistered(t, server, "starts-the-engine") // so that the call does not wait for it
+	proxy.setTarget(t, server)
+	a.call(2, "append_line", appendArgs(path, "kept"))
+	assert.Equal(t, "appended kept", a.nextResult(2, false))
+	assert.Equal(t, []string{"kept"}, linesOf(path))
+	requireSteps(t, server, onlyRun(t, server).Id, "completed")
+}
+
+// With --fail-open a call runs without continua, and the shim says so.
+func TestWrapFailOpen(t *testing.T) {
+	t.Parallel()
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	path := filepath.Join(t.TempDir(), "counter")
+	const wait = 5 * time.Second
+	a := startWrapped(t, down.URL, "", append([]string{"--fail-open", "--begin-wait", wait.String()}, wrapArgs(t)...)...)
+	a.call(1, "append_line", appendArgs(path, "one"))
+	assert.Equal(t, "appended one", a.nextResult(1, false))
+	started := time.Now()
+	a.call(2, "append_line", appendArgs(path, "two"))
+	a.nextResult(2, false)
+	assert.Less(t, time.Since(started), wait, "only the first call waits for a restart")
+	assert.Zero(t, a.exit())
+	assert.Equal(t, []string{"one", "two"}, linesOf(path))
+	assert.Equal(t, 2, strings.Count(a.stderr.String(),
+		"sent a call of toy/append_line unrecorded, because Continua is not reachable"), a.stderr.String())
+}
+
+// When the agent ends, the shim detaches at once, so its running write is in doubt. It then
+// records the results of the calls that are upstream, which settles them (#150).
+func TestWrapRecordsAfterTheAgentEnded(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+	run := createRun(t, server)
+	path := filepath.Join(t.TempDir(), "counter")
+	write, release := heldArgs(t, path)
+	a := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+	a.call(1, "append_line", write)
+	require.Eventually(t, func() bool { return len(linesOf(path)) == 1 }, 30*time.Second, time.Millisecond)
+	assert.Equal(t, api.StepStatusRunning, runDetail(t, server, run.Id).Steps[0].Status)
+	require.NoError(t, a.stdin.Close())
+	requireSteps(t, server, run.Id, "in_doubt")
+	release()
+	assert.Equal(t, "appended one", a.nextResult(1, false), "somebody can still read the answer")
+	assert.Zero(t, a.exit())
+	steps := runDetail(t, server, run.Id).Steps
+	require.Len(t, steps, 1)
+	assert.Equal(t, api.StepStatusCompleted, steps[0].Status, "the shim ends after it recorded the result")
+	assert.NotNil(t, steps[0].Output)
+}
+
+// An agent dies during a write, and the next one makes the same write on the same run. While
+// the write is in doubt, the second agent learns to ask the user. The first shim still
+// records the late result, and the second agent gets it when it makes the write again. Each
+// further write that it wants runs (#150).
+func TestWrapTheNextAgentDoesNotRepeatAWrite(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+	run := createRun(t, server)
+	path := filepath.Join(t.TempDir(), "counter")
+	write, release := heldArgs(t, path)
+	first := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+	first.call(1, "append_line", write)
+	require.Eventually(t, func() bool { return len(linesOf(path)) == 1 }, 30*time.Second, time.Millisecond)
+	// The death of the agent closes both ends that it had.
+	require.NoError(t, first.stdin.Close())
+	require.NoError(t, first.stdout.Close())
+	requireSteps(t, server, run.Id, "in_doubt")
+
+	second := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+	second.call(1, "append_line", write)
+	assert.Contains(t, second.nextResult(1, true), "Ask the user")
+	release()
+	requireSteps(t, server, run.Id, "completed")
+	require.NoError(t, first.cmd.Wait(), "the shim of the dead agent ends by itself")
+	second.call(2, "append_line", write)
+	assert.Equal(t, "appended one", second.nextResult(2, false))
+	assert.Equal(t, []string{"one"}, linesOf(path), "the second agent gets the result of the first one")
+	for id := 3; id <= 4; id++ {
+		second.call(id, "append_line", write)
+		assert.Equal(t, "appended one", second.nextResult(id, false))
+	}
+	assert.Equal(t, []string{"one", "one", "one"}, linesOf(path))
+	requireSteps(t, server, run.Id, "completed", "completed", "completed")
+	assert.Zero(t, second.exit())
+}
+
+// The second pass of a run gets the recorded result of the first one, also when the answer of
+// continua to its begin is lost. The write does not run again (#150).
+func TestWrapTakesOverALostBegin(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		// lose loses the answer that the proxy holds, and returns the server that runs next.
+		// env is that of the server.
+		lose func(t *testing.T, a *testAgent, proxy *continuaProxy, process *testProcess, server string, env []string) string
+	}{
+		{"the answer does not come", func(t *testing.T, a *testAgent, _ *continuaProxy, _ *testProcess, server string, _ []string) string {
+			assert.Contains(t, a.nextResult(1, true), "This call was not sent to the MCP server")
+			return server
+		}},
+		{"the server dies", func(t *testing.T, a *testAgent, proxy *continuaProxy, process *testProcess, _ string, env []string) string {
+			process.kill()
+			proxy.setTarget(t, "")
+			proxy.CloseClientConnections()
+			assert.Contains(t, a.nextResult(1, true), "This call was not sent to the MCP server")
+			_, server := startServerProcess(t, env...)
+			requireRegistered(t, server, "starts-the-engine") // so that the call does not wait for it
+			proxy.setTarget(t, server)
+			return server
+		}},
+		{"the agent cancels the call", func(_ *testing.T, a *testAgent, _ *continuaProxy, _ *testProcess, server string, _ []string) string {
+			a.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`)
+			return server
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := serverEnv(t, noStartGrace)
+			process, server := startServerProcess(t, env...)
+			run := createRun(t, server)
+			proxy := newContinuaProxy(t, server)
+			path := filepath.Join(t.TempDir(), "counter")
+			args := append([]string{"--begin-wait", "5s"}, wrapArgs(t)...)
+			a := startWrapped(t, proxy.URL, run.Id.String(), args...)
+			a.call(1, "append_line", appendArgs(path, "one"))
+			assert.Equal(t, "appended one", a.nextResult(1, false))
+			assert.Zero(t, a.exit())
+
+			proxy.stop, proxy.after = ":begin", true
+			a = startWrapped(t, proxy.URL, run.Id.String(), args...)
+			a.call(1, "append_line", appendArgs(path, "one"))
+			<-proxy.held
+			server = tt.lose(t, a, proxy, process, server, env)
+			a.call(2, "append_line", appendArgs(path, "one"))
+			assert.Equal(t, "appended one", a.nextResult(2, false))
+			assert.Equal(t, []string{"one"}, linesOf(path))
+			a.call(3, "append_line", appendArgs(path, "one"))
+			assert.Equal(t, "appended one", a.nextResult(3, false))
+			assert.Equal(t, []string{"one", "one"}, linesOf(path), "the first pass made one call")
+			assert.Zero(t, a.exit())
+			for _, step := range runDetail(t, server, run.Id).Steps {
+				assert.Contains(t, []api.StepStatus{api.StepStatusCompleted, api.StepStatusReplayed}, step.Status)
+			}
+		})
+	}
+}
+
+// The death of the shim marks its running write in_doubt at once (#150).
+func TestWrapDropsItsAttachment(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+	run := createRun(t, server)
+	write, release := heldArgs(t, filepath.Join(t.TempDir(), "counter"))
+	defer release() // the toy ends then
+	a := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+	a.call(1, "append_line", write)
+	requireSteps(t, server, run.Id, "running")
+	require.NoError(t, a.cmd.Process.Kill())
+	killed := time.Now()
+	requireSteps(t, server, run.Id, "in_doubt")
+	assert.Less(t, time.Since(killed), 5*time.Second, "the server does not wait for a heartbeat")
+}
+
+// When the MCP server dies during a write, the agent learns that the call may have run,
+// and the step is in_doubt. The next pass does not run it again.
+func TestWrapWhenTheServerDies(t *testing.T) {
+	t.Parallel()
+	for name, how := range map[string]string{"before its answer": `"die":true`, "in its answer": `"die":true,"cut":true`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+			run := createRun(t, server)
+			path := filepath.Join(t.TempDir(), "counter")
+			die := fmt.Sprintf(`{"path":%q,"line":"one",%s}`, path, how)
+			a := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+			a.call(1, "append_line", die)
+			const lost = "The answer of the MCP server toy is lost: the MCP server ended. The call may have run."
+			assert.Equal(t, lost+" Do not call the tool again. Ask the user to check whether the call took effect.", a.nextResult(1, true))
+			assert.Equal(t, 7, a.exit(), "the exit code of the MCP server")
+			steps := requireSteps(t, server, run.Id, "in_doubt")
+			assert.Equal(t, lost, *steps[0].Error)
+
+			a = startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+			a.call(1, "append_line", die)
+			assert.Contains(t, a.nextResult(1, true), "This call may have run, but its result was lost.")
+			assert.Equal(t, []string{"one"}, linesOf(path))
+		})
+	}
+}
+
+// The agent gets an answer that is not valid JSON, and the step is in doubt at once: the
+// shim does not wait for another answer when the agent ends.
+func TestWrapAnAnswerThatIsNotJSON(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+	run := createRun(t, server)
+	path := filepath.Join(t.TempDir(), "counter")
+	write := fmt.Sprintf(`{"path":%q,"line":"one","nan":true}`, path)
+	a := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+	a.call(1, "append_line", write)
+	assert.Equal(t, `{"jsonrpc":"2.0","id":1,"result":{"content":[],"structuredContent":{"mean":NaN}}}`+"\n", a.next())
+	steps := requireSteps(t, server, run.Id, "in_doubt")
+	assert.Contains(t, *steps[0].Error, "it is not a valid JSON-RPC response")
+	ended := time.Now()
+	assert.Zero(t, a.exit())
+	assert.Less(t, time.Since(ended), 10*time.Second)
+
+	a = startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+	a.call(1, "append_line", write)
+	assert.Contains(t, a.nextResult(1, true), "This call may have run, but its result was lost.")
+	assert.Equal(t, []string{"one"}, linesOf(path))
+}
+
+// Some MCP servers write their log to the standard output. A line of it can have the id of a
+// call, and is no answer to it: Continua gets the real answer.
+func TestWrapALogLineIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t)...)
+	run := createRun(t, server)
+	path := filepath.Join(t.TempDir(), "counter")
+	a := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+	logs := []string{
+		`INFO loaded user {"id": ID, "name": "ann"}`,
+		`DEBUG sending {"jsonrpc":"2.0","id":ID,"result":{"content":[]}}`,
+		`{"level":"info","id":ID}`,
+		`{"level":"error","id":ID,"error":"no such user","mean":NaN}`,
+		// An answer with a raw line break in it: only the second line has the id.
+		`{"result":{"content":[{"type":"text","text":"a` + "\n" + `b"}]},"jsonrpc":"2.0","id":ID}`,
+	}
+	want := make([]api.StepStatus, len(logs))
+	for i, log := range logs {
+		want[i] = "completed"
+		log = strings.ReplaceAll(log, "ID", strconv.Itoa(i+1))
+		args, err := json.Marshal(map[string]string{"path": path, "line": strconv.Itoa(i), "say": log})
+		require.NoError(t, err)
+		a.call(i+1, "append_line", string(args))
+		for line := range strings.SplitSeq(log, "\n") {
+			assert.Equal(t, line+"\n", a.next(), "the agent gets the line as it is")
+		}
+		assert.Equal(t, fmt.Sprintf("appended %d", i), a.nextResult(i+1, false))
+	}
+	requireSteps(t, server, run.Id, want...)
+	assert.Zero(t, a.exit())
+}
+
+// A call that runs for longer than a restart of continua and its start grace is not in
+// doubt: the shim attaches to the next server in time (#150).
+func TestWrapAttachesAgain(t *testing.T) {
+	t.Parallel()
+	env := serverEnv(t)
+	process, server := startServerProcess(t, env...)
+	run := createRun(t, server)
+	proxy := newContinuaProxy(t, server)
+	path := filepath.Join(t.TempDir(), "counter")
+	a := startWrapped(t, proxy.URL, run.Id.String(), wrapArgs(t)...)
+	a.call(1, "append_line", fmt.Sprintf(`{"path":%q,"line":"one","sleep_ms":5000}`, path))
+	require.Eventually(t, func() bool { return len(linesOf(path)) == 1 }, 30*time.Second, time.Millisecond)
+
+	process.kill()
+	proxy.setTarget(t, "")
+	next, server := startServerProcess(t, env...)
+	proxy.setTarget(t, server)
+	var executor api.Executor
+	require.Eventually(t, func() bool {
+		id := *runDetail(t, server, run.Id).Steps[0].ExecutorId
+		return engineRequest(t, http.MethodGet, server+"/v1/executors/"+id, "", &executor) == http.StatusOK && executor.Attached
+	}, 30*time.Second, 5*time.Millisecond)
+	assert.Equal(t, "appended one", a.nextResult(1, false))
+	requireSteps(t, server, run.Id, "completed")
+	assert.Equal(t, []string{"one"}, linesOf(path))
+	assert.Zero(t, a.exit())
+	next.kill()
+	assert.NotContains(t, next.stderr.String(), "engine_steps_in_doubt")
+}
+
+// The MCP client of the Python SDK works through the shim. The test needs uv, and the
+// network for the first run, so it runs only with CONTINUA_TEST_MCP_PYTHON=1.
+func TestWrapWithThePythonClient(t *testing.T) {
+	if os.Getenv("CONTINUA_TEST_MCP_PYTHON") == "" {
+		t.Skip("set CONTINUA_TEST_MCP_PYTHON=1 to run it")
+	}
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t)...)
+	path := filepath.Join(t.TempDir(), "counter")
+	calls := fmt.Sprintf(`[["append_line",%[1]s],["append_line",%[1]s],["read_file",{"path":%[2]q}]]`, appendArgs(path, "one"), path)
+	self, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.Command("uv", append([]string{"run", "--no-project", "--with", "mcp==1.26.0", "python",
+		filepath.Join("testdata", "mcp_agent.py"), calls, self}, wrapArgs(t)...)...)
+	cmd.Env = append(os.Environ(), testProgramEnv+"=wrap", "CONTINUA_ENDPOINT="+server)
+	cmd.Stderr = t.Output()
+	out, err := cmd.Output()
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"tools":["read_file","append_line","ask"],"results":[{"error":false,"text":"appended one"},
+		{"error":false,"text":"appended one"},{"error":false,"text":"one\none\n"}]}`, string(out))
+	run := onlyRun(t, server)
+	assert.Equal(t, "mcp", run.Name, "the name of the client")
+	requireSteps(t, server, run.Id, "completed", "completed", "completed")
+}
+
+// Calls run at the same time and end in any order. The cancellation of one reaches the
+// server, and its late result is recorded.
+func TestWrapConcurrentAndCancelledCalls(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+	files := t.TempDir()
+	path, record := filepath.Join(files, "counter"), filepath.Join(files, "record")
+	a := startWrapped(t, server, "", wrapArgs(t, "--record", record)...)
+	slow, release := heldArgs(t, path)
+	a.call(1, "append_line", slow)
+	a.call(2, "append_line", appendArgs(path, "fast"))
+	a.nextResult(2, false)
+	const cancelled = `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1,"reason":"too slow"}}`
+	a.send(cancelled)
+	require.Eventually(t, func() bool { return slices.Contains(linesOf(record), cancelled) }, 30*time.Second, time.Millisecond)
+	release()
+	requireSteps(t, server, onlyRun(t, server).Id, "completed", "completed")
+	assert.Zero(t, a.exit())
+	assert.Equal(t, cancelled, linesOf(record)[2])
+}
+
+// continuaProxy stands between a shim and the server. A test can stop it at a request, to
+// kill either of them at that point, and point it at the next server. Without a server it
+// closes each connection.
+type continuaProxy struct {
+	*httptest.Server
+
+	mu     sync.Mutex
+	target *url.URL
+	seen   strings.Builder
+	// stop holds the next request whose path ends with it. The proxy has passed it to the
+	// server before, when after is true. held is closed then.
+	stop  string
+	after bool
+	held  chan struct{}
+}
+
+func newContinuaProxy(t *testing.T, server string) *continuaProxy {
+	t.Helper()
+	p := &continuaProxy{held: make(chan struct{})}
+	p.setTarget(t, server)
+	p.Server = httptest.NewServer(p)
+	t.Cleanup(p.Close)
+	t.Cleanup(p.CloseClientConnections)
+	return p
+}
+
+func (p *continuaProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(strings.NewReader(string(body)))
+	p.mu.Lock()
+	p.seen.Write(body)
+	target, after := p.target, p.after
+	stopped := p.stop != "" && strings.HasSuffix(r.URL.Path, p.stop)
+	if stopped {
+		p.stop = ""
+	}
+	p.mu.Unlock()
+	if target == nil {
+		panic(http.ErrAbortHandler)
+	}
+	forward := &httputil.ReverseProxy{
+		Rewrite:       func(r *httputil.ProxyRequest) { r.SetURL(target) },
+		FlushInterval: -1, // for the heartbeats
+		ErrorHandler:  func(http.ResponseWriter, *http.Request, error) { panic(http.ErrAbortHandler) },
+	}
+	if !stopped {
+		forward.ServeHTTP(w, r)
+		return
+	}
+	if after {
+		forward.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	close(p.held)
+	<-r.Context().Done()
+}
+
+func (p *continuaProxy) setTarget(t *testing.T, server string) {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.target = nil
+	if server != "" {
+		target, err := url.Parse(server)
+		require.NoError(t, err)
+		p.target = target
+	}
+}
+
+// bodies returns the bodies of all requests.
+func (p *continuaProxy) bodies() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.seen.String()
+}
+
+// TestWrapCrashBoundaries kills the shim or the server with kill -9 at each point of a
+// write, and makes the call again when the shim died. The upstream runs the write at most
+// once (#150, #455).
+func TestWrapCrashBoundaries(t *testing.T) {
+	t.Parallel()
+	const completed, inDoubt = api.StepStatusCompleted, api.StepStatusInDoubt
+	tests := []struct {
+		name string
+		// The proxy holds the request whose path ends with stop, before or after the server
+		// handled it.
+		stop  string
+		after bool
+		// killServer kills the server there, and the next one takes its place. Otherwise the
+		// test kills the shim, and the next shim makes the call again.
+		killServer bool
+		// wantCrashed are the steps after the death of the shim.
+		wantCrashed []api.StepStatus
+		wantStep    api.StepStatus
+		wantLines   int
+	}{
+		{name: "the shim dies before begin", stop: ":begin", wantStep: completed, wantLines: 1},
+		{
+			name: "the shim dies before the upstream call", stop: ":begin", after: true,
+			wantCrashed: []api.StepStatus{inDoubt}, wantStep: inDoubt, wantLines: 0,
+		},
+		{
+			name: "the shim dies after the upstream call", stop: ":complete",
+			wantCrashed: []api.StepStatus{inDoubt}, wantStep: inDoubt, wantLines: 1,
+		},
+		{
+			name: "the shim dies after complete", stop: ":complete", after: true,
+			wantCrashed: []api.StepStatus{completed}, wantStep: completed, wantLines: 1,
+		},
+		{name: "the server dies before begin", stop: ":begin", killServer: true, wantStep: completed, wantLines: 1},
+		{
+			name: "the server dies before it answers the begin", stop: ":begin", after: true, killServer: true,
+			wantStep: completed, wantLines: 1,
+		},
+		{name: "the server dies before complete", stop: ":complete", killServer: true, wantStep: completed, wantLines: 1},
+		{
+			name: "the server dies before it answers the complete", stop: ":complete", after: true, killServer: true,
+			wantStep: completed, wantLines: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := serverEnv(t)
+			if !tt.killServer {
+				env = append(env, noStartGrace)
+			}
+			process, server := startServerProcess(t, env...)
+			run := createRun(t, server)
+			proxy := newContinuaProxy(t, server)
+			proxy.stop, proxy.after = tt.stop, tt.after
+			path := filepath.Join(t.TempDir(), "counter")
+			// The start of the next server takes longer than the usual wait on a busy machine.
+			args := append([]string{"--begin-wait", "1m"}, wrapArgs(t)...)
+			a := startWrapped(t, proxy.URL, run.Id.String(), args...)
+			a.call(1, "append_line", appendArgs(path, "one"))
+			select {
+			case <-proxy.held:
+			case <-time.After(30 * time.Second):
+				require.FailNow(t, "the shim does not send "+tt.stop)
+			}
+
+			if tt.killServer {
+				process.kill()
+				proxy.setTarget(t, "")
+				proxy.CloseClientConnections()
+				_, server = startServerProcess(t, env...)
+				proxy.setTarget(t, server)
+			} else {
+				a.kill()
+				requireSteps(t, server, run.Id, tt.wantCrashed...)
+				a = startWrapped(t, proxy.URL, run.Id.String(), args...)
+				a.call(1, "append_line", appendArgs(path, "one"))
+			}
+			text := a.nextResult(1, tt.wantStep == inDoubt)
+			if tt.wantStep == inDoubt {
+				assert.Contains(t, text, "This call may have run, but its result was lost. It does not run again.")
+			} else {
+				assert.Equal(t, "appended one", text)
+			}
+			requireSteps(t, server, run.Id, tt.wantStep)
+			assert.Len(t, linesOf(path), tt.wantLines)
+
+			// The shim goes on with the server that runs now.
+			a.call(2, "append_line", appendArgs(path, "two"))
+			assert.Equal(t, "appended two", a.nextResult(2, false))
+			requireSteps(t, server, run.Id, tt.wantStep, completed)
+			assert.Zero(t, a.exit())
+		})
+	}
+}
+
+func TestWrapConfig(t *testing.T) {
+	t.Setenv("CONTINUA_ENDPOINT", "")
+	t.Setenv("CONTINUA_RUN_ID", "")
+	t.Setenv("TOKEN", "t0p")
+	t.Setenv("CONTINUA_PROJECT", "p")
+	cfg, err := wrapConfig("docs", "https://mcp.example.com/mcp", []string{"Authorization: Bearer ${TOKEN}", "X-A:b:c"}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "http://localhost:8080", cfg.Endpoint)
+	assert.Equal(t, "p", cfg.Project)
+	assert.Equal(t, http.Header{"Authorization": {"Bearer t0p"}, "X-A": {"b:c"}}, cfg.Header)
+	assert.Nil(t, cfg.RunID)
+
+	run := uuid.New()
+	t.Setenv("CONTINUA_RUN_ID", run.String())
+	cfg, err = wrapConfig("files", "", nil, []string{"npx", "server"})
+	require.NoError(t, err)
+	assert.Equal(t, run, *cfg.RunID)
+	assert.Equal(t, []string{"npx", "server"}, cfg.Argv)
+
+	argv := []string{"server"}
+	tests := []struct {
+		name      string
+		server    string
+		url       string
+		headers   []string
+		argv      []string
+		setting   [2]string
+		wantError string
+	}{
+		{name: "no name", argv: argv, wantError: "--name is required"},
+		{name: "no upstream", server: "s", wantError: "give the command of the MCP server after --, or its --url"},
+		{name: "two upstreams", server: "s", url: "http://x", argv: argv, wantError: "not both"},
+		{name: "header without url", server: "s", argv: argv, headers: []string{"A: b"}, wantError: "--header goes with --url"},
+		{name: "bad url", server: "s", url: "ftp://u:secret@x", wantError: "--url is not an http:// or https:// URL"},
+		{name: "bad header", server: "s", url: "http://x", headers: []string{"secret"}, wantError: "--header has the form 'NAME: VALUE'"},
+		{name: "bad header name", server: "s", url: "http://x", headers: []string{"X Key: secret"}, wantError: `--header "X Key": HTTP does not allow`},
+		{name: "bad header value", server: "s", url: "http://x", headers: []string{"X-Key: a\nsecret"}, wantError: `--header "X-Key": HTTP does not allow`},
+		{
+			name: "bad token", server: "s", argv: argv, setting: [2]string{"CONTINUA_AUTH_TOKEN", "secret\n"},
+			wantError: "CONTINUA_AUTH_TOKEN has a character that an HTTP header does not allow",
+		},
+		{
+			name: "unset variable", server: "s", url: "http://x", headers: []string{"A: $NO_SUCH_VAR"},
+			wantError: "the environment variable NO_SUCH_VAR is not set",
+		},
+		{
+			name: "bad endpoint", server: "s", argv: argv, setting: [2]string{"CONTINUA_ENDPOINT", "localhost:8080"},
+			wantError: "CONTINUA_ENDPOINT is not an http:// or https:// URL",
+		},
+		{
+			name: "bad run", server: "s", argv: argv, setting: [2]string{"CONTINUA_RUN_ID", "r1"},
+			wantError: "CONTINUA_RUN_ID is not the id of a run",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.setting[0] != "" {
+				t.Setenv(tt.setting[0], tt.setting[1])
+			}
+			_, err := wrapConfig(tt.server, tt.url, tt.headers, tt.argv)
+			require.ErrorContains(t, err, tt.wantError)
+			assert.NotContains(t, err.Error(), "secret")
+		})
+	}
+}
+
+// The flags of the MCP server's command are not flags of wrap, also without a "--".
+func TestWrapCommandLine(t *testing.T) {
+	cmd := newRootCmd()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"mcp", "wrap", "--name", "x", "/no/such/server", "-y", "--unknown"})
+	err := cmd.ExecuteContext(t.Context())
+	require.ErrorContains(t, err, "start the MCP server x: ")
+	require.ErrorContains(t, err, "/no/such/server")
+}

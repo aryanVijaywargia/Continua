@@ -96,6 +96,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getAIRunStmt, err = db.PrepareContext(ctx, getAIRun); err != nil {
 		return nil, fmt.Errorf("error preparing query GetAIRun: %w", err)
 	}
+	if q.getAIStepResultStmt, err = db.PrepareContext(ctx, getAIStepResult); err != nil {
+		return nil, fmt.Errorf("error preparing query GetAIStepResult: %w", err)
+	}
 	if q.getAIThreadStmt, err = db.PrepareContext(ctx, getAIThread); err != nil {
 		return nil, fmt.Errorf("error preparing query GetAIThread: %w", err)
 	}
@@ -408,6 +411,11 @@ func (q *Queries) Close() error {
 	if q.getAIRunStmt != nil {
 		if cerr := q.getAIRunStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getAIRunStmt: %w", cerr)
+		}
+	}
+	if q.getAIStepResultStmt != nil {
+		if cerr := q.getAIStepResultStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getAIStepResultStmt: %w", cerr)
 		}
 	}
 	if q.getAIThreadStmt != nil {
@@ -788,6 +796,7 @@ type Queries struct {
 	deleteVecDocStmt                       *sql.Stmt
 	deleteVecStateStmt                     *sql.Stmt
 	getAIRunStmt                           *sql.Stmt
+	getAIStepResultStmt                    *sql.Stmt
 	getAIThreadStmt                        *sql.Stmt
 	getBatchStmt                           *sql.Stmt
 	getCompareSemanticCountsStmt           *sql.Stmt
@@ -881,6 +890,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteVecDocStmt:                       q.deleteVecDocStmt,
 		deleteVecStateStmt:                     q.deleteVecStateStmt,
 		getAIRunStmt:                           q.getAIRunStmt,
+		getAIStepResultStmt:                    q.getAIStepResultStmt,
 		getAIThreadStmt:                        q.getAIThreadStmt,
 		getBatchStmt:                           q.getBatchStmt,
 		getCompareSemanticCountsStmt:           q.getCompareSemanticCountsStmt,

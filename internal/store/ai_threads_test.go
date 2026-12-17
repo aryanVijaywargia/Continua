@@ -151,6 +151,14 @@ func TestStores_SaveAIRunStoresTheRunItsStepsAndTheUsage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(240), tokens)
 
+	result, err := s.GetAIStepResult(ctx, store.BoundScope(project.ID), run.ID, 2)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"text":"a\u0000b"}`, string(result))
+	_, err = s.GetAIStepResult(ctx, store.BoundScope(project.ID), run.ID, 1)
+	require.ErrorIs(t, err, store.ErrNotFound, "the question has no result")
+	_, err = s.GetAIStepResult(ctx, store.BoundScope(testutil.CreateProject(t, s).ID), run.ID, 2)
+	require.ErrorIs(t, err, store.ErrNotFound, "another project")
+
 	step.Result = nil
 	steps, err := s.ListAIStepsAfter(ctx, run.ID, 1, 10)
 	require.NoError(t, err)

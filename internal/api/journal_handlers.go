@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/continua-ai/continua/internal/engine/calls"
@@ -21,6 +22,9 @@ import (
 // errNotImplemented is the code of the 501 that an engine v2 endpoint answers before
 // it is built.
 const errNotImplemented = "not_implemented"
+
+// sha256Pattern is a SHA-256 as the contract writes it.
+var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // writeNotImplemented answers for the operation, so a client and a test can see which
 // handler the route reached.
@@ -41,20 +45,8 @@ func (*Server) BindRun(w http.ResponseWriter, _ *http.Request, _ RunId) {
 	writeNotImplemented(w, "bindRun")
 }
 
-func (*Server) PutRunToolCatalog(w http.ResponseWriter, _ *http.Request, _ RunId, _ ServerName) {
-	writeNotImplemented(w, "putRunToolCatalog")
-}
-
-func (*Server) GetRunToolCatalog(w http.ResponseWriter, _ *http.Request, _ RunId, _ ServerName) {
-	writeNotImplemented(w, "getRunToolCatalog")
-}
-
 func (*Server) ClaimCall(w http.ResponseWriter, _ *http.Request, _ RunId, _ StepSeq) {
 	writeNotImplemented(w, "claimCall")
-}
-
-func (*Server) AbandonCall(w http.ResponseWriter, _ *http.Request, _ RunId, _ StepSeq) {
-	writeNotImplemented(w, "abandonCall")
 }
 
 func (*Server) GetUndoPlan(w http.ResponseWriter, _ *http.Request, _ RunId, _ GetUndoPlanParams) {
@@ -101,6 +93,10 @@ func (s *Server) RegisterExecutor(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ExecutorId == "" || req.Cwd == "" || req.PidChain == nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "executor_id, cwd and pid_chain are required")
+		return
+	}
+	if req.UpstreamSha256 != nil && !sha256Pattern.MatchString(*req.UpstreamSha256) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "upstream_sha256 is 64 lowercase hex digits")
 		return
 	}
 	if err := enumParamError("kind", &req.Kind, ExecutorKindShim, ExecutorKindCli, ExecutorKindSdk); err != nil {
@@ -248,7 +244,8 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "call_not_held", err.Error())
 	case errors.Is(err, journal.ErrPayloadTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large",
-			"The arguments are over 8 MiB. The call has no step; do not send it upstream.")
+			"The value is over 8 MiB, and nothing was stored. A call with such arguments has no step: do not send it "+
+				"upstream.")
 	case errors.Is(err, supervisor.ErrStopping):
 		writeError(w, http.StatusServiceUnavailable, "server_stopping", "The server is stopping.")
 	case errors.As(err, &busy):
@@ -265,13 +262,14 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 
 func executorFromAPI(req *ExecutorRegisterRequest) *journal.Executor {
 	executor := &journal.Executor{
-		ID:           req.ExecutorId,
-		Kind:         journal.ExecutorKind(req.Kind),
-		Server:       req.Server,
-		UpstreamURL:  req.UpstreamUrl,
-		Cwd:          req.Cwd,
-		CaptureGroup: req.CaptureGroup,
-		RunID:        req.RunId,
+		ID:             req.ExecutorId,
+		Kind:           journal.ExecutorKind(req.Kind),
+		Server:         req.Server,
+		UpstreamURL:    req.UpstreamUrl,
+		UpstreamSHA256: req.UpstreamSha256,
+		Cwd:            req.Cwd,
+		CaptureGroup:   req.CaptureGroup,
+		RunID:          req.RunId,
 	}
 	if req.UpstreamArgv != nil {
 		executor.UpstreamArgv = *req.UpstreamArgv
@@ -290,16 +288,17 @@ func executorFromAPI(req *ExecutorRegisterRequest) *journal.Executor {
 
 func executorToAPI(engine *supervisor.Supervisor, executor *journal.Executor) Executor {
 	out := Executor{
-		ExecutorId:   executor.ID,
-		Kind:         ExecutorKind(executor.Kind),
-		Server:       executor.Server,
-		UpstreamUrl:  executor.UpstreamURL,
-		Cwd:          executor.Cwd,
-		PidChain:     make([]ProcessIdentity, len(executor.PIDChain)),
-		CaptureGroup: executor.CaptureGroup,
-		RunId:        executor.RunID,
-		Attached:     engine.Liveness(executor.ID) == supervisor.LivenessLive,
-		RegisteredAt: executor.RegisteredAt,
+		ExecutorId:     executor.ID,
+		Kind:           ExecutorKind(executor.Kind),
+		Server:         executor.Server,
+		UpstreamUrl:    executor.UpstreamURL,
+		UpstreamSha256: executor.UpstreamSHA256,
+		Cwd:            executor.Cwd,
+		PidChain:       make([]ProcessIdentity, len(executor.PIDChain)),
+		CaptureGroup:   executor.CaptureGroup,
+		RunId:          executor.RunID,
+		Attached:       engine.Liveness(executor.ID) == supervisor.LivenessLive,
+		RegisteredAt:   executor.RegisteredAt,
 	}
 	if executor.UpstreamArgv != nil {
 		out.UpstreamArgv = &executor.UpstreamArgv

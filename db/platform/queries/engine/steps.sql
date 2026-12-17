@@ -167,13 +167,20 @@ LIMIT 1;
 
 -- name: InsertPassCall :exec
 INSERT INTO engine_pass_calls (run_id, pass_id, called, began, args_hash, seq)
-VALUES (sqlc.arg(run_id), sqlc.arg(pass_id), sqlc.arg(called), sqlc.arg(began), sqlc.arg(args_hash), sqlc.arg(seq))
-ON CONFLICT DO NOTHING;
+VALUES (sqlc.arg(run_id), sqlc.arg(pass_id), sqlc.arg(called), sqlc.arg(began), sqlc.arg(args_hash), sqlc.arg(seq));
+
+-- name: DeletePassCall :exec
+DELETE FROM engine_pass_calls
+WHERE run_id = sqlc.arg(run_id) AND pass_id = sqlc.arg(pass_id) AND called = sqlc.arg(called)
+  AND began = sqlc.arg(began) AND args_hash = sqlc.arg(args_hash) AND seq = sqlc.arg(seq);
 
 -- name: GetPassCall :one
+-- The first step of the pass for the call.
 SELECT seq FROM engine_pass_calls
 WHERE run_id = sqlc.arg(run_id) AND pass_id = sqlc.arg(pass_id) AND called = sqlc.arg(called)
-  AND began = sqlc.arg(began) AND args_hash = sqlc.arg(args_hash);
+  AND began = sqlc.arg(began) AND args_hash = sqlc.arg(args_hash)
+ORDER BY seq
+LIMIT 1;
 
 -- name: GetPassCallWithAnyArgs :one
 SELECT seq FROM engine_pass_calls

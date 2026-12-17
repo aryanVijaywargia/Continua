@@ -18,13 +18,16 @@ export interface CommandPaletteCommand {
 
 interface CommandPaletteProps {
   commands: CommandPaletteCommand[];
+  /** A command for the text that the user typed. It comes after the ones that match. */
+  textCommand?: (text: string) => CommandPaletteCommand;
 }
 
-export function CommandPalette({ commands }: CommandPaletteProps) {
+export function CommandPalette({ commands, textCommand }: CommandPaletteProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const listboxId = useId();
   const shortcutHint = shortcutLabel('K');
   const filteredCommands = useMemo(() => {
@@ -33,7 +36,7 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
       return commands;
     }
 
-    return commands.filter((command) => {
+    const matches = commands.filter((command) => {
       const haystack = [
         command.title,
         ...(command.keywords ?? []),
@@ -43,7 +46,14 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
 
       return haystack.includes(normalizedQuery);
     });
-  }, [commands, query]);
+    return textCommand ? [...matches, textCommand(query.trim())] : matches;
+  }, [commands, query, textCommand]);
+
+  /** Closes without a command, so the user goes on where the palette opened. */
+  const dismiss = () => {
+    setIsOpen(false);
+    openerRef.current?.focus();
+  };
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -53,12 +63,16 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
         }
 
         event.preventDefault();
-        setIsOpen((open) => !open);
+        if (isOpen) {
+          dismiss();
+        } else {
+          setIsOpen(true);
+        }
         return;
       }
 
-      if (event.key === 'Escape') {
-        setIsOpen(false);
+      if (isOpen && event.key === 'Escape') {
+        dismiss();
       }
     };
 
@@ -82,6 +96,7 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
       return;
     }
 
+    openerRef.current = document.activeElement as HTMLElement | null;
     searchInputRef.current?.focus();
   }, [isOpen]);
 
@@ -120,18 +135,13 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
       return;
     }
 
-    if (event.key === 'Enter') {
+    // Enter also ends the input of a composed character, such as in Japanese.
+    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
       event.preventDefault();
       const command = filteredCommands[activeIndex];
       if (command) {
         executeCommand(command);
       }
-      return;
-    }
-
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      setIsOpen(false);
     }
   };
 
@@ -154,7 +164,7 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
         <div
           data-testid="command-palette-backdrop"
           className="fixed inset-0 z-[80] flex items-start justify-center bg-black/40 px-4 py-20"
-          onClick={() => setIsOpen(false)}
+          onClick={dismiss}
         >
           <div
             role="dialog"
@@ -204,13 +214,13 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
                           type="button"
                           role="option"
                           aria-selected={isActive}
-                          className={`flex w-full items-center justify-between rounded-[3px] px-4 py-2.5 text-left text-sm ${
+                          className={`flex w-full items-center justify-between gap-3 rounded-[3px] px-4 py-2.5 text-left text-sm ${
                             isActive ? 'bg-sel text-fg' : 'text-fg-2 hover:bg-hover'
                           }`}
                           onMouseEnter={() => setActiveIndex(index)}
                           onClick={() => executeCommand(command)}
                         >
-                          <span className="font-medium">{command.title}</span>
+                          <span className="min-w-0 truncate font-medium">{command.title}</span>
                           <span className="font-mono text-[11px] text-fg-3">Enter</span>
                         </button>
                       </li>
@@ -227,7 +237,8 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
 }
 
 function shouldSuppressShortcut(activeElement: Element | null) {
-  if (!activeElement) {
+  // In the question field of a chat, Enter sends what the user meant for the palette.
+  if (!activeElement || activeElement.matches('[data-palette-shortcut]')) {
     return false;
   }
 
