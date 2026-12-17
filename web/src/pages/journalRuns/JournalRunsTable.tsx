@@ -1,3 +1,4 @@
+import type { Ref } from 'react';
 import { Link, type To } from 'react-router-dom';
 import type { Run } from '../../api/client';
 import { DateTime } from '../../components/ui/DateTime';
@@ -19,6 +20,7 @@ export function JournalRunsTable({
   onSelect,
   runs,
   selectTo,
+  selectedLinkRef,
   selectedRunId,
 }: {
   /** The time that a run without an end is measured up to. */
@@ -26,6 +28,8 @@ export function JournalRunsTable({
   onSelect: (runId: string) => void;
   runs: Run[];
   selectTo: (runId: string) => To;
+  /** Gets the link in the row of the selected run. */
+  selectedLinkRef: Ref<HTMLAnchorElement>;
   selectedRunId?: string;
 }) {
   return (
@@ -71,6 +75,7 @@ export function JournalRunsTable({
               </td>
               <th scope="row" className={`${CELL} text-left font-normal`}>
                 <Link
+                  ref={selected ? selectedLinkRef : undefined}
                   to={selectTo(run.id)}
                   aria-current={selected ? 'true' : undefined}
                   className="flex min-w-0 flex-col gap-px font-mono text-xs text-fg"

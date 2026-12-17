@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate, type To } from 'react-router-dom';
 import { ArrowUpRight, FilterX, Workflow } from 'lucide-react';
@@ -26,6 +27,7 @@ const RUNS_GUIDE_URL = 'https://www.continua.in/docs/debugger/engine-runs';
 export function JournalRuns() {
   const location = useLocation();
   const navigate = useNavigate();
+  const selectedLinkRef = useRef<HTMLAnchorElement>(null);
   const searchParams = new URLSearchParams(location.search);
   const projectId = getProjectIdFromSearchParams(searchParams);
   const tab = RUN_TABS.find(({ id }) => id === searchParams.get('status')) ?? RUN_TABS[0];
@@ -128,6 +130,7 @@ export function JournalRuns() {
                 nowMs={runsQuery.dataUpdatedAt}
                 runs={runs}
                 selectTo={(runId) => pageWith({ run: runId })}
+                selectedLinkRef={selectedLinkRef}
                 selectedRunId={selectedRunId}
                 onSelect={(runId) => navigate(pageWith({ run: runId }))}
               />
@@ -154,10 +157,15 @@ export function JournalRuns() {
       {selectedRunId ? (
         <JournalRunPanel
           key={selectedRunId}
+          listReady={!runsQuery.isPending}
           projectId={projectId}
           returnTo={`${location.pathname}${location.search}`}
           runId={selectedRunId}
-          onClose={() => navigate(pageWith({ run: undefined }))}
+          onClose={() => {
+            // The Close button goes away with the panel, so the focus returns to the row.
+            selectedLinkRef.current?.focus();
+            navigate(pageWith({ run: undefined }));
+          }}
         />
       ) : null}
     </div>

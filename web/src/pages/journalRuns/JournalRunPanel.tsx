@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom';
-import type { RunDetail, RunStep } from '../../api/client';
+import { isRecordNotFoundError, type RunDetail, type RunStep } from '../../api/client';
+import { ClampedContent } from '../../components/trace/ClampedContent';
 import { DateTime } from '../../components/ui/DateTime';
+import { LoadErrorState } from '../../components/ui/PageState';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { calculateDuration, formatDuration } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
@@ -13,11 +15,14 @@ import { useJournalRun } from './useJournalRun';
 
 /** The selected run: identity, the steps in doubt, and every step. */
 export function JournalRunPanel({
+  listReady,
   onClose,
   projectId,
   returnTo,
   runId,
 }: {
+  /** False until the list has its first answer: its rows push the panel down. */
+  listReady: boolean;
   onClose: () => void;
   projectId?: string;
   returnTo: string;
@@ -26,7 +31,7 @@ export function JournalRunPanel({
   const runQuery = useJournalRun(runId);
 
   return (
-    <SelectedRunFrame selectedId={runId}>
+    <SelectedRunFrame ready={listReady && !runQuery.isPending} selectedId={runId}>
       {runQuery.data ? (
         <RunDetails
           nowMs={runQuery.dataUpdatedAt}
@@ -37,11 +42,24 @@ export function JournalRunPanel({
         />
       ) : (
         <div className="flex items-start gap-2 px-4 py-3.5">
-          <p className="m-0 flex-1 text-sm text-fg-2">
-            {runQuery.isError
-              ? `The run could not be loaded. ${queryErrorMessage(runQuery.error)}`
-              : 'Loading the run…'}
-          </p>
+          {runQuery.isPending ? (
+            <p className="m-0 flex-1 text-sm text-fg-2">Loading the run…</p>
+          ) : isRecordNotFoundError(runQuery.error) ? (
+            <div className="flex-1 text-sm">
+              <h2 className="m-0 font-medium text-fg">Run not found</h2>
+              <p className="m-0 text-fg-2">
+                This run does not exist in this project, or it was removed.
+              </p>
+            </div>
+          ) : (
+            <LoadErrorState
+              className="min-w-0 flex-1"
+              retrying={runQuery.isFetching}
+              onRetry={() => void runQuery.refetch()}
+            >
+              Could not load the run: {queryErrorMessage(runQuery.error)}
+            </LoadErrorState>
+          )}
           <CloseButton onClick={onClose} />
         </div>
       )}
@@ -89,9 +107,11 @@ function RunDetails({
           </dd>
         </dl>
         {run.error ? (
-          <p className="m-0 rounded-[3px] border border-err-line bg-err-bg px-3 py-2 font-mono text-xs text-err [overflow-wrap:anywhere]">
-            {run.error}
-          </p>
+          <ClampedContent label="error">
+            <p className="m-0 whitespace-pre-wrap rounded-[3px] border border-err-line bg-err-bg px-3 py-2 font-mono text-xs text-err [overflow-wrap:anywhere]">
+              {run.error}
+            </p>
+          </ClampedContent>
         ) : null}
         <Link
           className="self-start rounded-[3px] border border-line-strong px-3 py-[5px] text-[13px] text-fg hover:bg-hover"

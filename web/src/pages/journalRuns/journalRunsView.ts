@@ -1,5 +1,6 @@
 import type { Run, RunDetail, RunStatus, RunStep } from '../../api/client';
 import { calculateDuration } from '../../utils/format';
+import { ENGINE_RUNS_POLL_MS } from '../engineRuns/engineRunsView';
 
 export type RunsTab = 'all' | RunStatus;
 
@@ -17,9 +18,20 @@ export const RUN_ORIGIN_LABELS: Record<Run['origin'], string> = {
   sdk: 'SDK',
 };
 
-/** True while the run can change: it goes on, or a call that it made still runs. */
-export function isRunLive(run: RunDetail): boolean {
-  return !run.ended_at || run.steps.some((step) => step.status === 'running');
+/** A step in doubt can stay so for days, so a finished run that has one polls less often. */
+const IN_DOUBT_POLL_MS = 15_000;
+
+/** True while the step can still get its result, also after its run ended. */
+export function isStepUnsettled(step: RunStep): boolean {
+  return step.status === 'running' || step.status === 'in_doubt';
+}
+
+/** How often to read the run again, or false when it cannot change any more. */
+export function runPollMs(run: RunDetail): number | false {
+  if (!run.ended_at || run.steps.some((step) => step.status === 'running')) {
+    return ENGINE_RUNS_POLL_MS;
+  }
+  return run.steps.some(isStepUnsettled) ? IN_DOUBT_POLL_MS : false;
 }
 
 /** "github/merge_pull_request" for a tool call, or the name that the program gave the step. */

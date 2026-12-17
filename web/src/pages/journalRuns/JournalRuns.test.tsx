@@ -1,11 +1,12 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Run, RunDetail, RunStep } from '../../api/client';
+import type { Run, RunDetail, RunStep, Span } from '../../api/client';
 import { setMatchMediaMatches } from '../../test/matchMedia';
 import {
   TRACE_DETAIL,
   buildFetchHandler,
+  createDeferredResponse,
   createSpan,
   getRequests,
   jsonResponse,
@@ -86,21 +87,44 @@ const LISTED_RUNS: Run[] = [
   },
 ];
 
+function runDetail(overrides: Partial<RunDetail> = {}): RunDetail {
+  return { ...RUN, steps: STEPS, gates: [], ...overrides };
+}
+
+/** A finished run whose second step is in doubt, until its late result arrives. */
+function finishedRun(lateResult: boolean): RunDetail {
+  const settled = step(2, { tool: 'merge_pull_request', effect: 'write' });
+  return runDetail({
+    status: 'completed',
+    ended_at: '2026-12-16T10:00:10.000Z',
+    steps: lateResult ? [STEPS[0], settled, STEPS[2]] : STEPS,
+  });
+}
+
 let fetchMock: ReturnType<typeof vi.fn>;
 
 /** A server in SQLite mode, whose trace TRACE_DETAIL is the trace of RUN. */
 function serve(
   overrides: {
-    runs?: (url: URL) => Response;
+    /** The answer of GET /v1/runs/{id}. */
+    run?: () => Response | Promise<Response>;
+    runs?: (url: URL) => Response | Promise<Response>;
     payload?: (url: URL) => Response;
+    spans?: () => Span[];
     steps?: RunStep[];
+    traceStatus?: 'RUNNING' | 'COMPLETED';
   } = {}
 ) {
   const platform = buildFetchHandler({
-    detail: () => jsonResponse({ ...TRACE_DETAIL, status: 'RUNNING', run_id: RUN_ID }),
+    detail: () =>
+      jsonResponse({
+        ...TRACE_DETAIL,
+        status: overrides.traceStatus ?? 'RUNNING',
+        run_id: RUN_ID,
+      }),
     spans: () =>
       jsonResponse({
-        spans: [
+        spans: overrides.spans?.() ?? [
           createSpan({
             span_id: 'span-1',
             name: 'github/get_issue',
@@ -128,8 +152,7 @@ function serve(
       return overrides.runs?.(url) ?? jsonResponse({ runs: LISTED_RUNS, total: 2 });
     }
     if (url.pathname === `/v1/runs/${RUN_ID}`) {
-      const run: RunDetail = { ...RUN, steps: overrides.steps ?? STEPS, gates: [] };
-      return jsonResponse(run);
+      return overrides.run?.() ?? jsonResponse(runDetail({ steps: overrides.steps ?? STEPS }));
     }
     if (url.pathname.startsWith('/v1/payloads/')) {
       return overrides.payload?.(url) ?? jsonResponse({ body: 'the whole result' });
@@ -146,6 +169,7 @@ beforeEach(() => {
 
 afterEach(() => {
   localStorage.clear();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -263,6 +287,157 @@ describe('journal runs on the runs page', () => {
   });
 });
 
+describe('the panel of the selected run', () => {
+  const findPanel = async () =>
+    within(await screen.findByRole('complementary', { name: 'Selected run' }));
+  const runPath = `/v1/runs/${RUN_ID}`;
+
+  it('shows the late result of a step in doubt after the run ended, and then stops polling', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let lateResult = false;
+    serve({ run: () => jsonResponse(finishedRun(lateResult)) });
+
+    renderTraceRoutes([`/engine/runs?run=${RUN_ID}`]);
+    const panel = await findPanel();
+    await panel.findByRole('region', { name: 'Steps in doubt' });
+    lateResult = true;
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+
+    expect(panel.queryByRole('region', { name: 'Steps in doubt' })).not.toBeInTheDocument();
+    expect(
+      panel.getByRole('link', { name: /merge_pull_request.*Completed/ })
+    ).toBeInTheDocument();
+    const requests = getRequests(fetchMock, runPath).length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(getRequests(fetchMock, runPath)).toHaveLength(requests);
+  });
+
+  it('offers a retry when the run does not load', async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    serve({
+      run: () =>
+        fail
+          ? jsonResponse({ code: 'engine_conflict', message: 'Another server has the file.' }, 409)
+          : jsonResponse(runDetail()),
+    });
+
+    renderTraceRoutes([`/engine/runs?run=${RUN_ID}`]);
+
+    const panel = await findPanel();
+    const alert = await panel.findByRole('alert');
+    expect(alert).toHaveTextContent('Could not load the run: Another server has the file.');
+    fail = false;
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+    expect(await panel.findByRole('list', { name: 'Run steps' })).toBeInTheDocument();
+  });
+
+  it.each([
+    [400, 'Invalid format for parameter id: invalid UUID length: 10'],
+    [404, 'No such run in the journal'],
+  ])('says that the run of the URL was not found (%i)', async (status, message) => {
+    serve({ run: () => jsonResponse({ code: 'error', message }, status) });
+
+    renderTraceRoutes([`/engine/runs?run=${RUN_ID}`]);
+
+    const panel = await findPanel();
+    expect(await panel.findByRole('heading', { name: 'Run not found' })).toBeInTheDocument();
+    expect(panel.queryByText(message, { exact: false })).not.toBeInTheDocument();
+    expect(panel.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('clamps a long error of the run and shows all of it on request', async () => {
+    vi.stubGlobal('ResizeObserver', undefined); // jsdom has no layout: the clamp keeps its button
+    const user = userEvent.setup();
+    const error = 'Traceback line\n'.repeat(500);
+    serve({ run: () => jsonResponse(runDetail({ status: 'failed', error })) });
+
+    renderTraceRoutes([`/engine/runs?run=${RUN_ID}`]);
+
+    const panel = await findPanel();
+    const showAll = await panel.findByRole('button', { name: 'Show all of the error' });
+    await user.click(showAll);
+    expect(showAll).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('returns the focus to the row of the run when it closes', async () => {
+    const user = userEvent.setup();
+    serve();
+
+    renderTraceRoutes(['/engine/runs']);
+    const row = await screen.findByRole('link', { name: 'release-agent Gateway' });
+    await user.click(row);
+    await user.click(await screen.findByRole('button', { name: 'Close panel' }));
+
+    expect(screen.queryByRole('complementary', { name: 'Selected run' })).not.toBeInTheDocument();
+    expect(row).toHaveFocus();
+  });
+
+  describe('below the list, on a narrow screen', () => {
+    let scrollIntoView: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      setMatchMediaMatches(false);
+      scrollIntoView = vi.fn();
+      HTMLElement.prototype.scrollIntoView = scrollIntoView; // jsdom has none
+    });
+
+    it('scrolls into view again when the run of a clicked row has loaded, and not on a poll', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const run = createDeferredResponse();
+      let first = true;
+      serve({
+        run: () => {
+          const answer = first ? run.promise : jsonResponse(runDetail());
+          first = false;
+          return answer;
+        },
+      });
+
+      renderTraceRoutes(['/engine/runs']);
+      await user.click(await screen.findByRole('link', { name: 'release-agent Gateway' }));
+      expect(await screen.findByText('Loading the run…')).toBeInTheDocument();
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+      run.resolve(jsonResponse(runDetail()));
+      await screen.findByRole('list', { name: 'Run steps' });
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(getRequests(fetchMock, runPath)).toHaveLength(2);
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    });
+
+    it('waits for the list too, because its rows push the panel down', async () => {
+      const list = createDeferredResponse();
+      serve({ runs: () => list.promise });
+
+      renderTraceRoutes([`/engine/runs?run=${RUN_ID}`]);
+      await screen.findByRole('list', { name: 'Run steps' });
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+      list.resolve(jsonResponse({ runs: LISTED_RUNS, total: 2 }));
+      await screen.findByRole('table');
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    });
+
+    it('stays where the user scrolled while the run loaded', async () => {
+      const run = createDeferredResponse();
+      serve({ run: () => run.promise });
+
+      renderTraceRoutes([`/engine/runs?run=${RUN_ID}`]);
+      await screen.findByRole('table');
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      fireEvent.wheel(window);
+
+      run.resolve(jsonResponse(runDetail()));
+      await screen.findByRole('list', { name: 'Run steps' });
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
 describe('a journal run on its trace page', () => {
   const inspector = () => screen.getByRole('complementary', { name: 'Inspector' });
 
@@ -285,6 +460,55 @@ describe('a journal run on its trace page', () => {
     await within(inspector()).findByRole('heading', { level: 2, name: 'github/merge_pull_request' });
     expect(within(inspector()).getByText('In doubt')).toBeInTheDocument();
     expect(within(inspector()).getByText('write')).toBeInTheDocument();
+  });
+
+  it('shows the late result of a step in doubt after the trace ended', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let lateResult = false;
+    serve({
+      run: () => jsonResponse(finishedRun(lateResult)),
+      traceStatus: 'COMPLETED',
+      spans: () => [
+        createSpan({
+          span_id: 'span-2',
+          name: 'github/merge_pull_request',
+          status: lateResult ? 'COMPLETED' : 'STARTED',
+        }),
+      ],
+    });
+
+    renderTraceRoutes([`/traces/${TRACE_DETAIL.id}?span=span-2`]);
+    await screen.findByRole('region', { name: 'Steps in doubt' });
+    const tracePath = `/api/traces/${TRACE_DETAIL.id}`;
+    const before = (path: string) => getRequests(fetchMock, path).length;
+    const [traces, events] = [before(tracePath), before(`${tracePath}/events`)];
+    lateResult = true;
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+
+    expect(screen.queryByRole('region', { name: 'Steps in doubt' })).not.toBeInTheDocument();
+    expect(await within(inspector()).findByText('OK')).toBeInTheDocument();
+    expect(getRequests(fetchMock, tracePath).length).toBe(traces + 1);
+    expect(getRequests(fetchMock, `${tracePath}/events`).length).toBe(events + 1);
+  });
+
+  it('says that a step in doubt is not marked when the run does not load', async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    serve({
+      run: () =>
+        fail
+          ? jsonResponse({ code: 'engine_conflict', message: 'Another server has the file.' }, 409)
+          : jsonResponse(runDetail()),
+    });
+
+    renderTraceRoutes([`/traces/${TRACE_DETAIL.id}`]);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Could not load the run of this trace.');
+    fail = false;
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('region', { name: 'Steps in doubt' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('loads the full payload of a truncated step from the journal', async () => {

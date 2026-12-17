@@ -5,16 +5,45 @@ import { useMediaQuery } from '../../hooks/useMediaQuery';
 /** Matches the `xl:` classes that put the panel beside the table. */
 const SIDE_BY_SIDE_QUERY = '(min-width: 1280px)';
 
-/** The pane of the selected run: beside the table, or below it and scrolled into view. */
-export function SelectedRunFrame({ children, selectedId }: { children: ReactNode; selectedId: string }) {
+/** What a user does to scroll, or to act on what is on screen now. */
+const USER_INPUT_EVENTS = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
+
+/**
+ * The pane of the selected run: beside the table, or below it and scrolled into view.
+ * While the table or the run still loads, the page is too short to bring the pane to the
+ * top, and the table pushes it down later. So the pane scrolls once more when it is
+ * `ready`, unless the user did something in the meantime.
+ */
+export function SelectedRunFrame({
+  children,
+  ready = true,
+  selectedId,
+}: {
+  children: ReactNode;
+  ready?: boolean;
+  selectedId: string;
+}) {
   const panelRef = useRef<HTMLElement>(null);
+  const placedId = useRef<string>();
   const sideBySide = useMediaQuery(SIDE_BY_SIDE_QUERY);
 
   useEffect(() => {
-    if (!sideBySide) {
-      panelRef.current?.scrollIntoView({ block: 'start' });
+    if (sideBySide || placedId.current === selectedId) {
+      return;
     }
-  }, [sideBySide, selectedId]);
+    const keepPlace = () => {
+      placedId.current = selectedId;
+    };
+    panelRef.current?.scrollIntoView({ block: 'start' });
+    if (ready) {
+      keepPlace();
+      return;
+    }
+    USER_INPUT_EVENTS.forEach((type) =>
+      window.addEventListener(type, keepPlace, { passive: true })
+    );
+    return () => USER_INPUT_EVENTS.forEach((type) => window.removeEventListener(type, keepPlace));
+  }, [ready, sideBySide, selectedId]);
 
   return (
     <aside

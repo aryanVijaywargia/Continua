@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { fetchRun } from '../../api/client';
-import { ENGINE_RUNS_POLL_MS } from '../engineRuns/engineRunsView';
-import { isRunLive } from './journalRunsView';
+import { runPollMs } from './journalRunsView';
 
 /** An engine v2 run with its steps. It polls while the run can change. */
 export function useJournalRun(runId: string | undefined) {
@@ -9,7 +8,6 @@ export function useJournalRun(runId: string | undefined) {
     queryKey: ['journal-run', runId],
     queryFn: () => fetchRun(runId!),
     enabled: Boolean(runId),
-    refetchInterval: (query) =>
-      query.state.data && isRunLive(query.state.data) ? ENGINE_RUNS_POLL_MS : false,
+    refetchInterval: (query) => (query.state.data ? runPollMs(query.state.data) : false),
   });
 }
