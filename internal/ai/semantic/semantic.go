@@ -46,6 +46,8 @@ const (
 	// restFactor is how long a pass rests after a batch while ingest writes, in times of the
 	// batch. Without it, a catch-up with a fast model took 20 % of the ingest rate.
 	restFactor = 3
+	// testText is a text that every model takes.
+	testText = "test"
 	// maxCachedQueries is how many query vectors the index keeps. The next page of a search
 	// needs the same vector.
 	maxCachedQueries = 32
@@ -375,29 +377,40 @@ func (x *Index) embedBatch(projectID uuid.UUID, e *ai.Embedder, batch *store.Vec
 	if len(texts) == 0 {
 		return nil
 	}
-	return x.embedDocs(projectID, e, changed, texts, batch.Dim)
+	return x.embedDocs(projectID, e, changed, texts, batch.Dim, new(bool))
 }
 
 // embedDocs sets the vector of each document. When the model refuses the request, it sends
 // each half of it alone, so it skips only the documents that the model refuses alone.
-func (x *Index) embedDocs(projectID uuid.UUID, e *ai.Embedder, docs []*store.VecDoc, texts []string, dim int) error {
+// accepts reports that the model took a text of the batch. Until then, a refusal can be one
+// of every text, so embedDocs sends testText before it skips a document.
+func (x *Index) embedDocs(
+	projectID uuid.UUID, e *ai.Embedder, docs []*store.VecDoc, texts []string, dim int, accepts *bool,
+) error {
 	ctx, cancel := context.WithTimeout(x.ctx, batchTimeout)
 	defer cancel()
 	vectors, err := x.embed(ctx, projectID, e, texts, false)
 	if refused(err) {
 		if len(docs) == 1 {
+			if !*accepts {
+				if _, err := x.embed(ctx, projectID, e, []string{testText}, false); err != nil {
+					return err
+				}
+				*accepts = true
+			}
 			docs[0].Skipped = true
 			return nil
 		}
 		half := len(docs) / 2
-		if err := x.embedDocs(projectID, e, docs[:half], texts[:half], dim); err != nil {
+		if err := x.embedDocs(projectID, e, docs[:half], texts[:half], dim, accepts); err != nil {
 			return err
 		}
-		return x.embedDocs(projectID, e, docs[half:], texts[half:], dim)
+		return x.embedDocs(projectID, e, docs[half:], texts[half:], dim, accepts)
 	}
 	if err != nil {
 		return err
 	}
+	*accepts = true
 	for i, vector := range vectors {
 		if vector != nil && len(vector) != dim {
 			return fmt.Errorf("%w: the model answered a vector of %d numbers, and the index has %d: search again",

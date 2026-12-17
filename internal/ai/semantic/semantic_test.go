@@ -304,6 +304,38 @@ func TestARefusedDocumentIsSkipped(t *testing.T) {
 	}
 }
 
+// A document that is alone in its batch is skipped only when the model still takes another
+// text. A server that refuses every text stops the pass with nothing skipped.
+func TestARefusalOfEveryTextSkipsNothing(t *testing.T) {
+	w := newWorld(t)
+	w.query(t, "q")
+	w.server.Answer(func(request *llmtest.EmbedRequest) int {
+		if strings.Contains(request.Input[0], "poison") {
+			return http.StatusBadRequest
+		}
+		return http.StatusOK
+	})
+	w.span(t, "poison", "x")
+	assert.InDelta(t, 1, w.query(t, "q"), 0)
+	assert.Equal(t, store.VecIndex{Docs: 2, Skipped: 1, Coverage: 1, Stored: true}, w.vecIndex(t))
+	assert.Equal(t, []string{"checkout", "poison\n\"x\"", "test"}, w.documents("q"))
+	assert.Equal(t, int64(3), w.tokens(t), "the query, the trace and the test text")
+
+	w.server.Answer(func(*llmtest.EmbedRequest) int { return http.StatusBadRequest })
+	for i := range batchDocs {
+		w.span(t, fmt.Sprintf("span-%02d", i), "x")
+	}
+	before := len(w.server.Requests())
+	assert.Less(t, w.query(t, "q"), 1.0)
+	require.ErrorIs(t, w.index.LastError(w.project), ai.ErrProvider)
+	assert.Equal(t, int64(1), w.vecIndex(t).Skipped)
+	assert.Len(t, w.server.Requests(), before+8, "64 texts, the halves down to one text, and the test text")
+
+	w.server.Answer(nil)
+	assert.InDelta(t, 1, w.query(t, "q"), 0)
+	assert.Equal(t, store.VecIndex{Docs: 2 + batchDocs, Skipped: 1, Coverage: 1, Stored: true}, w.vecIndex(t))
+}
+
 // The tokens of an answer that the index refuses count.
 func TestTheTokensOfARefusedAnswerCount(t *testing.T) {
 	w := newWorld(t)
