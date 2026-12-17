@@ -602,11 +602,16 @@ type CallBeginRequest struct {
 	Kind      CallKind `json:"kind"`
 
 	// Occurrence The caller counts it: the number of earlier calls in this pass with the same
-	// call key, plus one. It starts again at 1 in a new run. The server does not
-	// count it.
+	// call key, plus one. It starts again at 1 in a new pass. The server does not
+	// count it. A caller that compares arguments in its own way, such as by their
+	// text, can count other numbers than by the `args_hash` of the server. A new pass
+	// still gets each recorded result once.
 	Occurrence int32 `json:"occurrence"`
 
-	// PassId One pass of a caller over the run, such as one shim process or one SDK attempt
+	// PassId One pass of a caller over the run, such as one shim process or one SDK attempt.
+	// Each pass has its own executor: the server resumes the steps of a pass only
+	// after the attachment of its executor ended, so a new pass with the executor of
+	// the earlier one runs all its calls again.
 	PassId string `json:"pass_id"`
 
 	// Server The MCP server name. Required for kind `mcp`.
@@ -681,7 +686,7 @@ type CallCompleteRequest struct {
 	IsError *bool `json:"is_error,omitempty"`
 
 	// Result The full upstream result (any valid JSON). The journal keeps the start of one
-	// over 8 MiB.
+	// over 8 MiB. `null` is a result too, but with an `error` it counts as no result.
 	Result interface{} `json:"result,omitempty"`
 }
 
@@ -1945,7 +1950,11 @@ type RunStatus string
 
 // RunStep defines model for RunStep.
 type RunStep struct {
-	// ArgsHash SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores
+	// ArgsHash SHA-256 of the canonical JSON of the arguments, without the paths that policy
+	// ignores. The canonical JSON is RFC 8785 with two differences: an integer that a
+	// double cannot hold keeps all its digits, so two large ids are two calls, and
+	// `null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library
+	// can therefore differ: use the hash in the server's answers.
 	ArgsHash     *string `json:"args_hash,omitempty"`
 	Attempt      int32   `json:"attempt"`
 	ClientCallId *string `json:"client_call_id,omitempty"`
@@ -1956,7 +1965,8 @@ type RunStep struct {
 	// CompletionOrder The order in which the run's steps completed. Undo runs in reverse of it.
 	CompletionOrder *int64 `json:"completion_order,omitempty"`
 
-	// Diverged True for a model step whose call differed from the recorded one
+	// Diverged True for a model step whose call differed from the recorded one, and for a step
+	// with a `step_name` that a new pass called with other arguments
 	Diverged bool       `json:"diverged"`
 	Effect   StepEffect `json:"effect"`
 
@@ -2002,7 +2012,7 @@ type RunStep struct {
 	PolicyRule    *string     `json:"policy_rule,omitempty"`
 	PolicyVersion *int64      `json:"policy_version,omitempty"`
 
-	// Resumed True when a new pass of the run got this step's recorded result
+	// Resumed True when a new pass of the run got this step's recorded result or error
 	Resumed *bool              `json:"resumed,omitempty"`
 	RunId   openapi_types.UUID `json:"run_id"`
 
@@ -2024,7 +2034,8 @@ type RunStep struct {
 	// StepKey The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and
 	// a number that the server counts in the run, from 1. It differs from
 	// `occurrence`, which the caller counts in its pass, when two passes of the run
-	// make the same call at the same time.
+	// make the same call at the same time. A caller takes the key from the server's
+	// answers and does not compute it.
 	StepKey   string    `json:"step_key"`
 	StepName  *string   `json:"step_name,omitempty"`
 	Tool      *string   `json:"tool,omitempty"`

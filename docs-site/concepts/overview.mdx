@@ -134,7 +134,10 @@ Know these limits:
 
 - **A call that may have run does not run again.** When the process that made a write call
   dies before it reports the result, the step is `in_doubt`. The server answers `deny` for
-  that call until its result is known.
+  that call and for each equal call of the run. The process can still report the result
+  late. An agent that then makes the call again gets this result, and the call does not run.
+  You cannot settle such a step yourself yet: when no result arrives, the call stays denied
+  in this run.
 - **8 MiB for each payload.** A call with larger arguments is refused. A larger result still
   completes its step, with a marker object and the first 1 MiB in its place.
 - **Bursts of calls.** One process writes to one file, so calls that start at the same moment

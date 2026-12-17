@@ -656,13 +656,30 @@ export interface paths {
          *     `in_doubt`, or was taken over by a later pass. Only claimCall takes a gate's
          *     decision.
          *
-         *     A new pass of the run resumes the steps of a pass whose executor is gone. The
-         *     first call with a call key and `occurrence` of the earlier pass takes over its
-         *     step: a recorded result comes back as `replay` with `resumed`, a recorded error
-         *     as `deny`, and a read that has neither runs again. A write that has neither is
-         *     `in_doubt`. It may have run, so it never gets `execute` again: the server answers
-         *     `deny` for it, and for each further call of the run with the same call key. Every
-         *     other call makes a new step.
+         *     A new pass of the run resumes the steps of each pass whose executor is gone. A
+         *     call takes over the step with its call key and `occurrence`: a recorded result
+         *     comes back as `replay` with `resumed`, a recorded error as `deny`, and a read that
+         *     has neither runs again. Without such a step, the call gets the oldest result that
+         *     a gone executor left for its call key and arguments. Every other call makes a new
+         *     step.
+         *
+         *     A write that has no result and no error is `in_doubt`. It may have run, so it
+         *     never gets `execute` again. The server answers `deny` for it, and for each further
+         *     write of the run with the same call key, also while the executor of the first one
+         *     is attached again. A denied call stays denied when it is repeated. After the
+         *     outcome arrives with completeCall, the next call of the denied pass with the same
+         *     call key gets it once, and does not run.
+         *
+         *     A `step_name` is the call key with any arguments. A new pass that calls the step
+         *     with other arguments gets the recorded outcome, and a read that runs again runs
+         *     with the new arguments; `diverged` is then true. A denied call counts as an
+         *     `occurrence`, so after a `deny` for a step `in_doubt` the numbers of the pass no
+         *     longer match those of earlier passes. From then on the pass gets recorded outcomes
+         *     of this `step_name` for equal arguments only, and each other write with the name
+         *     gets `deny`. The next pass starts at 1 again.
+         *
+         *     The server answers `400` for arguments that are nested deeper than 9,999 levels,
+         *     and the call does not run.
          *
          */
         post: operations["beginCall"];
@@ -722,12 +739,15 @@ export interface paths {
          *
          *     Only the caller that holds the step can complete it, named by `client_call_id`;
          *     another one gets `409` with code `call_not_held`. A repeated request changes
-         *     nothing and returns the step. A late result also settles a step that is
-         *     `in_doubt`, and the server records it when the run has ended.
+         *     nothing and returns the step. The executor needs no attachment, so it can still
+         *     report a result after it closed the attachment or lost it. Such a late result
+         *     settles a step that is `in_doubt`. The server records it also when the run has
+         *     ended.
          *
          *     A result over 8 MiB does not fail the call. The step completes, and the journal
          *     keeps the start of the result in its place: `output.truncated` is true. The
-         *     server reads at most 64 MiB. It answers `413` for a larger request and leaves the
+         *     server reads at most 64 MiB, and a result has at most 9,999 levels of nesting. It
+         *     answers `413` for a larger request and `400` for a deeper result, and leaves the
          *     step as it is; complete the step with `error` then, and do not send the call
          *     again.
          *
@@ -1033,9 +1053,15 @@ export interface paths {
         };
         /**
          * Hold an executor's attachment open
-         * @description The executor keeps this request open for its whole life. The server answers
-         *     `200` at once, then writes a newline every 10 s. It ends the body only when it
-         *     stops; the executor then attaches again to the next server.
+         * @description The executor keeps this request open while the caller that it works for, such as
+         *     the agent of a shim, is alive. It closes the request as soon as that caller is
+         *     gone, also when it still waits for the results of calls, and does not attach
+         *     again. While the attachment is open, the caller counts as alive, and a new pass
+         *     runs its own calls instead of resuming those of this executor. The executor can
+         *     still report late results with completeCall after it closed the request.
+         *
+         *     The server answers `200` at once, then writes a newline every 10 s. It ends the
+         *     body only when it stops; the executor then attaches again to the next server.
          *
          *     When the connection drops, the server marks the executor's `running` write steps
          *     `in_doubt` at once. It marks none during the start grace (`ENGINE_START_GRACE`,
@@ -2613,14 +2639,20 @@ export interface components {
             /** @description The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and
              *     a number that the server counts in the run, from 1. It differs from
              *     `occurrence`, which the caller counts in its pass, when two passes of the run
-             *     make the same call at the same time.
+             *     make the same call at the same time. A caller takes the key from the server's
+             *     answers and does not compute it.
              *      */
             step_key: string;
             kind: components["schemas"]["StepKind"];
             server?: string;
             tool?: string;
             step_name?: string;
-            /** @description SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores */
+            /** @description SHA-256 of the canonical JSON of the arguments, without the paths that policy
+             *     ignores. The canonical JSON is RFC 8785 with two differences: an integer that a
+             *     double cannot hold keeps all its digits, so two large ids are two calls, and
+             *     `null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library
+             *     can therefore differ: use the hash in the server's answers.
+             *      */
             args_hash?: string;
             effect: components["schemas"]["StepEffect"];
             status: components["schemas"]["StepStatus"];
@@ -2639,9 +2671,11 @@ export interface components {
             executor_id?: string;
             /** @description The recorded step whose result a `replayed` step served */
             source?: components["schemas"]["StepRef"];
-            /** @description True when a new pass of the run got this step's recorded result */
+            /** @description True when a new pass of the run got this step's recorded result or error */
             resumed?: boolean;
-            /** @description True for a model step whose call differed from the recorded one */
+            /** @description True for a model step whose call differed from the recorded one, and for a step
+             *     with a `step_name` that a new pass called with other arguments
+             *      */
             diverged: boolean;
             gate_id?: string;
             /**
@@ -2672,13 +2706,19 @@ export interface components {
             client_call_id: string;
             /** @description The registered executor that runs the call */
             executor_id: string;
-            /** @description One pass of a caller over the run, such as one shim process or one SDK attempt */
+            /** @description One pass of a caller over the run, such as one shim process or one SDK attempt.
+             *     Each pass has its own executor: the server resumes the steps of a pass only
+             *     after the attachment of its executor ended, so a new pass with the executor of
+             *     the earlier one runs all its calls again.
+             *      */
             pass_id: string;
             /**
              * Format: int32
              * @description The caller counts it: the number of earlier calls in this pass with the same
-             *     call key, plus one. It starts again at 1 in a new run. The server does not
-             *     count it.
+             *     call key, plus one. It starts again at 1 in a new pass. The server does not
+             *     count it. A caller that compares arguments in its own way, such as by their
+             *     text, can count other numbers than by the `args_hash` of the server. A new pass
+             *     still gets each recorded result once.
              *
              */
             occurrence: number;
@@ -2751,7 +2791,7 @@ export interface components {
         CallCompleteRequest: {
             client_call_id: string;
             /** @description The full upstream result (any valid JSON). The journal keeps the start of one
-             *     over 8 MiB.
+             *     over 8 MiB. `null` is a result too, but with an `error` it counts as no result.
              *      */
             result?: unknown;
             /**

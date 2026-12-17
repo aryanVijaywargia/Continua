@@ -1220,7 +1220,7 @@ class RunStep(BaseModel):
     )
     step_key: str = Field(
         ...,
-        description="The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and\na number that the server counts in the run, from 1. It differs from\n`occurrence`, which the caller counts in its pass, when two passes of the run\nmake the same call at the same time.\n",
+        description="The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and\na number that the server counts in the run, from 1. It differs from\n`occurrence`, which the caller counts in its pass, when two passes of the run\nmake the same call at the same time. A caller takes the key from the server's\nanswers and does not compute it.\n",
     )
     kind: StepKind
     server: str | None = None
@@ -1228,7 +1228,7 @@ class RunStep(BaseModel):
     step_name: str | None = None
     args_hash: str | None = Field(
         None,
-        description="SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores",
+        description="SHA-256 of the canonical JSON of the arguments, without the paths that policy\nignores. The canonical JSON is RFC 8785 with two differences: an integer that a\ndouble cannot hold keeps all its digits, so two large ids are two calls, and\n`null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library\ncan therefore differ: use the hash in the server's answers.\n",
     )
     effect: StepEffect
     status: StepStatus
@@ -1250,11 +1250,11 @@ class RunStep(BaseModel):
     )
     resumed: bool | None = Field(
         None,
-        description="True when a new pass of the run got this step's recorded result",
+        description="True when a new pass of the run got this step's recorded result or error",
     )
     diverged: bool = Field(
         ...,
-        description="True for a model step whose call differed from the recorded one",
+        description="True for a model step whose call differed from the recorded one, and for a step\nwith a `step_name` that a new pass called with other arguments\n",
     )
     gate_id: str | None = None
     compensates_seq: int | None = Field(
@@ -1283,12 +1283,12 @@ class CallBeginRequest(BaseModel):
     )
     pass_id: str = Field(
         ...,
-        description="One pass of a caller over the run, such as one shim process or one SDK attempt",
+        description="One pass of a caller over the run, such as one shim process or one SDK attempt.\nEach pass has its own executor: the server resumes the steps of a pass only\nafter the attachment of its executor ended, so a new pass with the executor of\nthe earlier one runs all its calls again.\n",
         min_length=1,
     )
     occurrence: int = Field(
         ...,
-        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new run. The server does not\ncount it.\n",
+        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new pass. The server does not\ncount it. A caller that compares arguments in its own way, such as by their\ntext, can count other numbers than by the `args_hash` of the server. A new pass\nstill gets each recorded result once.\n",
         ge=1,
     )
     jsonrpc_id: str | None = Field(
@@ -1340,7 +1340,7 @@ class CallCompleteRequest(BaseModel):
     client_call_id: str = Field(..., min_length=1)
     result: Any | None = Field(
         None,
-        description="The full upstream result (any valid JSON). The journal keeps the start of one\nover 8 MiB.\n",
+        description="The full upstream result (any valid JSON). The journal keeps the start of one\nover 8 MiB. `null` is a result too, but with an `error` it counts as no result.\n",
     )
     is_error: bool | None = Field(
         False, description="The result's error flag (MCP `isError`)"
