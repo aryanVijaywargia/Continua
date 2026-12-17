@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fetchSpans,
   fetchTrace,
@@ -35,6 +35,9 @@ import {
   useTraceTimeline,
 } from './useTraceTimeline';
 import { useEnginePendingWork } from './useEnginePendingWork';
+import { InDoubtNotice } from './journalRuns/InDoubtNotice';
+import { isStepUnsettled } from './journalRuns/journalRunsView';
+import { useJournalRun } from './journalRuns/useJournalRun';
 import {
   DefinitionVersionMismatchBanner,
   TraceDetailEmptyState,
@@ -132,6 +135,29 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
   });
   const trace = traceQuery.data ?? null;
   useDocumentTitle(trace ? `${traceLabel(trace.name)} · Trace` : 'Trace');
+
+  // A finished trace does not poll, but a late result can still end a step of its run.
+  // The run polls for that, and a change there loads the trace again.
+  const queryClient = useQueryClient();
+  const unsettledSteps = useJournalRun(trace?.run_id)
+    .data?.steps.filter(isStepUnsettled)
+    .map((step) => step.seq)
+    .join();
+  const seenUnsettledSteps = useRef(unsettledSteps);
+  const { isLive: isTimelineLive, refetch: refetchTimeline } = timeline;
+  useEffect(() => {
+    const seen = seenUnsettledSteps.current;
+    seenUnsettledSteps.current = unsettledSteps;
+    if (seen === undefined || seen === unsettledSteps) {
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: ['trace', traceId, projectQueryKey] });
+    void queryClient.invalidateQueries({ queryKey: ['spans', traceId, projectQueryKey] });
+    if (!isTimelineLive) {
+      void refetchTimeline();
+    }
+  }, [isTimelineLive, projectQueryKey, queryClient, refetchTimeline, traceId, unsettledSteps]);
+
   const lineageAncestorsQuery = useQuery({
     queryKey: [
       'trace-lineage-ancestors',
@@ -182,7 +208,6 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
     ]
   );
 
-  const refetchTimeline = timeline.refetch;
   const timelineLoad = useMemo<TimelineLoadState>(
     () => ({
       hasSnapshot: timeline.hasSnapshot,
@@ -316,7 +341,12 @@ function TraceDetailBody({
     setEventsView,
     showSpanInExecution,
   } = useTraceDetailSectionParams();
-  const [isNarrowStepOpen, setIsNarrowStepOpen] = useState(false);
+  const location = useLocation();
+  // A link to one step of a run asks for the step itself, not the step list.
+  const [isNarrowStepOpen, setIsNarrowStepOpen] = useState(
+    Boolean((location.state as { openStep?: boolean } | null)?.openStep)
+  );
+  const runQuery = useJournalRun(trace.run_id);
   const [isTraceContextOpen, setIsTraceContextOpen] = useState(false);
   const aiEnabled = useAIEnabled();
   const copilotOpen = aiEnabled && copilotRequested;
@@ -498,6 +528,19 @@ function TraceDetailBody({
         />
 
         {timelineStatus === 'FAILED' ? <TraceFailureBanner onJumpToSpan={jumpToSpan} /> : null}
+        {runQuery.data ? (
+          <InDoubtNotice
+            className="border-b px-5"
+            steps={runQuery.data.steps}
+            onOpenStep={jumpToSpan}
+          />
+        ) : runQuery.errorUpdateCount > 0 ? (
+          // Not isError: a new try clears it, and this line would come and go. The button is
+          // not disabled during a try, because that takes its focus away.
+          <LoadErrorState className="px-5 py-2.5" onRetry={() => void runQuery.refetch()}>
+            Could not load the run of this trace. A step in doubt is not marked.
+          </LoadErrorState>
+        ) : null}
 
         <TraceDetailTabs
           activeSection={activeSection}

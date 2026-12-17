@@ -120,6 +120,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - The traces page is URL-driven and exposes current backend filters.
 - Trace detail is failure-first and uses polling of `/api/traces/{id}/events`, not a live WebSocket subscription.
 - Desktop trace detail uses a drawer for trace context; mobile trace detail uses `Summary`, `Execution`, `Timeline`, and `State` top-level tabs.
+- `/engine/runs` shows the runs of the server's engine: the journal runs (`web/src/pages/journalRuns/`, read-only, over `/v1/runs`) on SQLite, and the Go workflow console (`web/src/pages/engineRuns/`) on Postgres, until story 6.1.
 - Session detail and session compare preserve URL-driven state and return navigation.
 - Payload inspection, truncation banners, breadcrumb navigation, local tree-rail quick filters, and session drill-down are implemented in `web/src`.
 

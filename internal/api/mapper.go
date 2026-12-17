@@ -146,6 +146,10 @@ func traceDetailToAPIWithEngine(t *store.TraceRead, engine *EngineRunSummary) Tr
 	if trace.Engine == nil {
 		trace.Engine = projectedEngineRunSummaryFromTrace(t)
 	}
+	if trace.Engine == nil {
+		// The journal sets only this one of the trace's engine columns.
+		trace.RunId = openapiUUIDPtr(t.EngineRunID)
+	}
 
 	if t.TraceID != "" {
 		trace.TraceId = &t.TraceID

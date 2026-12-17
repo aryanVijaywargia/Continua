@@ -104,12 +104,15 @@ func TestRunsAndCalls(t *testing.T) {
 
 	list := getOK[RunList](t, f, "/v1/runs?status=completed&origin=gateway&name=release%20agent")
 	assert.Equal(t, 1, list.Total)
+	finished.StepCounts = &RunStepCounts{Total: 1, Failed: 1}
 	assert.Equal(t, []Run{finished}, list.Runs)
 	assert.Zero(t, getOK[RunList](t, f, "/v1/runs?status=failed").Total)
 
 	trace := getOK[TraceDetail](t, f, "/api/traces/"+run.TraceId.String())
 	assert.Equal(t, "release agent", trace.Name)
 	assert.Equal(t, TraceDetailStatus("COMPLETED"), trace.Status)
+	assert.Equal(t, run.Id, *trace.RunId)
+	assert.Nil(t, trace.Engine)
 	assert.Equal(t, 1, *trace.ErrorCount)
 	spans := getOK[SpanList](t, f, "/api/traces/"+run.TraceId.String()+"/spans").Spans
 	require.Len(t, spans, 1)

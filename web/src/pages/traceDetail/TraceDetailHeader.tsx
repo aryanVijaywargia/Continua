@@ -231,6 +231,14 @@ export function TraceDetailHeader({
               {trace.engine.definition_name}
             </Chip>
           ) : null}
+          {trace.run_id ? (
+            <Link
+              to={appendProjectToPath(`/engine/runs?run=${trace.run_id}`, projectId)}
+              className="ml-1 text-accent hover:underline"
+            >
+              Open run
+            </Link>
+          ) : null}
         </span>
       }
     >

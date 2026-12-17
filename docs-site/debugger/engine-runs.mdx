@@ -1,6 +1,6 @@
 ---
 title: "Engine runs console"
-description: "Inspect durable engine workflow runs: list, detail, pending work, projection repair."
+description: "Inspect engine runs: the steps of engine v2 runs, and Go workflow runs with pending work and projection repair."
 ---
 
 The Engine runs console at `/engine/runs` is the operator surface for the durable engine.
@@ -14,7 +14,42 @@ repair projection state.
   [Engine foundation](/concepts/engine-foundation) and [Roadmap](/roadmap).
 </Warning>
 
+## Which runs the page shows
+
+A server has one engine, and the page shows the runs of that engine:
+
+| Server | Runs on the page |
+| --- | --- |
+| SQLite (the default) | [Engine v2 runs](#engine-v2-runs): the calls of agents and programs that the server journals |
+| Postgres (`DATABASE_URL`) | Go workflow runs: the [runs list](#runs-list) and the sections after it |
+
+## Engine v2 runs
+
+The list polls `GET /v1/runs` every 5 seconds, newest run first. The URL keeps the status
+tab (`status`), the page (`offset`, `limit`), and the selected run (`run`). Each row shows the
+status, the name, the origin (Gateway or SDK), the start time, the duration, and the number of
+steps. The step count also says how many steps failed and how many are in doubt.
+
+Select a run to see its steps in order. A step shows its server and tool (or the name that the
+program gave it), its effect (`read` or `write`), its status, and its duration. `resumed` means
+that a later pass of the run got the recorded result, so the call did not run again.
+
+**A step in doubt** is a write that may have run: Continua did not get its result, for example
+because the process that made the call stopped. The write does not run again: Continua denies
+the same call in this run until the result arrives. Look in the system that the tool writes
+to, and see if the change is there. When the call reports its result later, the step gets it,
+also after the run ended, and the open page shows it in 15 seconds or less.
+
+A step row opens the span of the step on the [Trace detail](/debugger/trace-detail) page.
+**Open run** there goes back to the run. A span keeps at most 64 KiB of a payload. **Load full
+input** and **Load full output** load the whole value from the journal
+(`GET /v1/payloads/{sha256}`). Of a value over 8 MiB, the journal keeps only the start.
+
+The page only reads. To open it does not start the engine or create its tables.
+
 ## Runs list
+
+This list and the sections after it are for Go workflow runs, on a server with Postgres.
 
 The list page polls `GET /api/traces?engine_only=true` on a 5-second interval, so newly
 created runs appear without a manual refresh.
