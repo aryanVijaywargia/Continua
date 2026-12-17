@@ -159,8 +159,8 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.nextCompletionOrderStmt, err = db.PrepareContext(ctx, nextCompletionOrder); err != nil {
 		return nil, fmt.Errorf("error preparing query NextCompletionOrder: %w", err)
 	}
-	if q.nextExecutorWithOutcomesStmt, err = db.PrepareContext(ctx, nextExecutorWithOutcomes); err != nil {
-		return nil, fmt.Errorf("error preparing query NextExecutorWithOutcomes: %w", err)
+	if q.nextPassWithOutcomesStmt, err = db.PrepareContext(ctx, nextPassWithOutcomes); err != nil {
+		return nil, fmt.Errorf("error preparing query NextPassWithOutcomes: %w", err)
 	}
 	if q.nextStepSeqStmt, err = db.PrepareContext(ctx, nextStepSeq); err != nil {
 		return nil, fmt.Errorf("error preparing query NextStepSeq: %w", err)
@@ -422,9 +422,9 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing nextCompletionOrderStmt: %w", cerr)
 		}
 	}
-	if q.nextExecutorWithOutcomesStmt != nil {
-		if cerr := q.nextExecutorWithOutcomesStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing nextExecutorWithOutcomesStmt: %w", cerr)
+	if q.nextPassWithOutcomesStmt != nil {
+		if cerr := q.nextPassWithOutcomesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing nextPassWithOutcomesStmt: %w", cerr)
 		}
 	}
 	if q.nextStepSeqStmt != nil {
@@ -514,125 +514,125 @@ func (q *Queries) queryRow(ctx context.Context, stmt *sql.Stmt, query string, ar
 }
 
 type Queries struct {
-	db                           DBTX
-	tx                           *sql.Tx
-	cancelRunGatesStmt           *sql.Stmt
-	countCallsWithIDStmt         *sql.Stmt
-	countGatesStmt               *sql.Stmt
-	countRunsStmt                *sql.Stmt
-	countStepsInKeyRangeStmt     *sql.Stmt
-	createRunStmt                *sql.Stmt
-	deletePassCallStmt           *sql.Stmt
-	endRunTraceStmt              *sql.Stmt
-	getActivePolicyStmt          *sql.Stmt
-	getDeniedCallStmt            *sql.Stmt
-	getExecutorStmt              *sql.Stmt
-	getGateStmt                  *sql.Stmt
-	getLastStepEndStmt           *sql.Stmt
-	getOldestOutcomeStmt         *sql.Stmt
-	getPassCallStmt              *sql.Stmt
-	getPassCallWithAnyArgsStmt   *sql.Stmt
-	getPayloadStmt               *sql.Stmt
-	getProjectGateStmt           *sql.Stmt
-	getProjectRunStmt            *sql.Stmt
-	getRunStmt                   *sql.Stmt
-	getRunByKeyStmt              *sql.Stmt
-	getRunByProcessStmt          *sql.Stmt
-	getRunByTraceIDStmt          *sql.Stmt
-	getStepStmt                  *sql.Stmt
-	getStepByClientCallIDStmt    *sql.Stmt
-	getStepByKeyStmt             *sql.Stmt
-	getTakenCallStmt             *sql.Stmt
-	insertDeniedCallStmt         *sql.Stmt
-	insertGateStmt               *sql.Stmt
-	insertPassCallStmt           *sql.Stmt
-	insertPolicyStmt             *sql.Stmt
-	insertStepStmt               *sql.Stmt
-	insertTakenCallStmt          *sql.Stmt
-	listGatesStmt                *sql.Stmt
-	listOpenWritesStmt           *sql.Stmt
-	listRunGatesStmt             *sql.Stmt
-	listRunStepsStmt             *sql.Stmt
-	listRunningExecutorsStmt     *sql.Stmt
-	listRunsStmt                 *sql.Stmt
-	listStepsByOccurrenceStmt    *sql.Stmt
-	listStepsDeniedStmt          *sql.Stmt
-	listStepsOwedStmt            *sql.Stmt
-	listUnsettledCallsStmt       *sql.Stmt
-	markStepsInDoubtStmt         *sql.Stmt
-	nextCompletionOrderStmt      *sql.Stmt
-	nextExecutorWithOutcomesStmt *sql.Stmt
-	nextStepSeqStmt              *sql.Stmt
-	openStepSpanStmt             *sql.Stmt
-	putPayloadStmt               *sql.Stmt
-	registerExecutorStmt         *sql.Stmt
-	setRunLastCallStmt           *sql.Stmt
-	startRunTraceStmt            *sql.Stmt
-	updateGateStmt               *sql.Stmt
-	updateRunStmt                *sql.Stmt
-	updateStepStmt               *sql.Stmt
-	updateStepSpanStmt           *sql.Stmt
+	db                         DBTX
+	tx                         *sql.Tx
+	cancelRunGatesStmt         *sql.Stmt
+	countCallsWithIDStmt       *sql.Stmt
+	countGatesStmt             *sql.Stmt
+	countRunsStmt              *sql.Stmt
+	countStepsInKeyRangeStmt   *sql.Stmt
+	createRunStmt              *sql.Stmt
+	deletePassCallStmt         *sql.Stmt
+	endRunTraceStmt            *sql.Stmt
+	getActivePolicyStmt        *sql.Stmt
+	getDeniedCallStmt          *sql.Stmt
+	getExecutorStmt            *sql.Stmt
+	getGateStmt                *sql.Stmt
+	getLastStepEndStmt         *sql.Stmt
+	getOldestOutcomeStmt       *sql.Stmt
+	getPassCallStmt            *sql.Stmt
+	getPassCallWithAnyArgsStmt *sql.Stmt
+	getPayloadStmt             *sql.Stmt
+	getProjectGateStmt         *sql.Stmt
+	getProjectRunStmt          *sql.Stmt
+	getRunStmt                 *sql.Stmt
+	getRunByKeyStmt            *sql.Stmt
+	getRunByProcessStmt        *sql.Stmt
+	getRunByTraceIDStmt        *sql.Stmt
+	getStepStmt                *sql.Stmt
+	getStepByClientCallIDStmt  *sql.Stmt
+	getStepByKeyStmt           *sql.Stmt
+	getTakenCallStmt           *sql.Stmt
+	insertDeniedCallStmt       *sql.Stmt
+	insertGateStmt             *sql.Stmt
+	insertPassCallStmt         *sql.Stmt
+	insertPolicyStmt           *sql.Stmt
+	insertStepStmt             *sql.Stmt
+	insertTakenCallStmt        *sql.Stmt
+	listGatesStmt              *sql.Stmt
+	listOpenWritesStmt         *sql.Stmt
+	listRunGatesStmt           *sql.Stmt
+	listRunStepsStmt           *sql.Stmt
+	listRunningExecutorsStmt   *sql.Stmt
+	listRunsStmt               *sql.Stmt
+	listStepsByOccurrenceStmt  *sql.Stmt
+	listStepsDeniedStmt        *sql.Stmt
+	listStepsOwedStmt          *sql.Stmt
+	listUnsettledCallsStmt     *sql.Stmt
+	markStepsInDoubtStmt       *sql.Stmt
+	nextCompletionOrderStmt    *sql.Stmt
+	nextPassWithOutcomesStmt   *sql.Stmt
+	nextStepSeqStmt            *sql.Stmt
+	openStepSpanStmt           *sql.Stmt
+	putPayloadStmt             *sql.Stmt
+	registerExecutorStmt       *sql.Stmt
+	setRunLastCallStmt         *sql.Stmt
+	startRunTraceStmt          *sql.Stmt
+	updateGateStmt             *sql.Stmt
+	updateRunStmt              *sql.Stmt
+	updateStepStmt             *sql.Stmt
+	updateStepSpanStmt         *sql.Stmt
 }
 
 func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 	return &Queries{
-		db:                           tx,
-		tx:                           tx,
-		cancelRunGatesStmt:           q.cancelRunGatesStmt,
-		countCallsWithIDStmt:         q.countCallsWithIDStmt,
-		countGatesStmt:               q.countGatesStmt,
-		countRunsStmt:                q.countRunsStmt,
-		countStepsInKeyRangeStmt:     q.countStepsInKeyRangeStmt,
-		createRunStmt:                q.createRunStmt,
-		deletePassCallStmt:           q.deletePassCallStmt,
-		endRunTraceStmt:              q.endRunTraceStmt,
-		getActivePolicyStmt:          q.getActivePolicyStmt,
-		getDeniedCallStmt:            q.getDeniedCallStmt,
-		getExecutorStmt:              q.getExecutorStmt,
-		getGateStmt:                  q.getGateStmt,
-		getLastStepEndStmt:           q.getLastStepEndStmt,
-		getOldestOutcomeStmt:         q.getOldestOutcomeStmt,
-		getPassCallStmt:              q.getPassCallStmt,
-		getPassCallWithAnyArgsStmt:   q.getPassCallWithAnyArgsStmt,
-		getPayloadStmt:               q.getPayloadStmt,
-		getProjectGateStmt:           q.getProjectGateStmt,
-		getProjectRunStmt:            q.getProjectRunStmt,
-		getRunStmt:                   q.getRunStmt,
-		getRunByKeyStmt:              q.getRunByKeyStmt,
-		getRunByProcessStmt:          q.getRunByProcessStmt,
-		getRunByTraceIDStmt:          q.getRunByTraceIDStmt,
-		getStepStmt:                  q.getStepStmt,
-		getStepByClientCallIDStmt:    q.getStepByClientCallIDStmt,
-		getStepByKeyStmt:             q.getStepByKeyStmt,
-		getTakenCallStmt:             q.getTakenCallStmt,
-		insertDeniedCallStmt:         q.insertDeniedCallStmt,
-		insertGateStmt:               q.insertGateStmt,
-		insertPassCallStmt:           q.insertPassCallStmt,
-		insertPolicyStmt:             q.insertPolicyStmt,
-		insertStepStmt:               q.insertStepStmt,
-		insertTakenCallStmt:          q.insertTakenCallStmt,
-		listGatesStmt:                q.listGatesStmt,
-		listOpenWritesStmt:           q.listOpenWritesStmt,
-		listRunGatesStmt:             q.listRunGatesStmt,
-		listRunStepsStmt:             q.listRunStepsStmt,
-		listRunningExecutorsStmt:     q.listRunningExecutorsStmt,
-		listRunsStmt:                 q.listRunsStmt,
-		listStepsByOccurrenceStmt:    q.listStepsByOccurrenceStmt,
-		listStepsDeniedStmt:          q.listStepsDeniedStmt,
-		listStepsOwedStmt:            q.listStepsOwedStmt,
-		listUnsettledCallsStmt:       q.listUnsettledCallsStmt,
-		markStepsInDoubtStmt:         q.markStepsInDoubtStmt,
-		nextCompletionOrderStmt:      q.nextCompletionOrderStmt,
-		nextExecutorWithOutcomesStmt: q.nextExecutorWithOutcomesStmt,
-		nextStepSeqStmt:              q.nextStepSeqStmt,
-		openStepSpanStmt:             q.openStepSpanStmt,
-		putPayloadStmt:               q.putPayloadStmt,
-		registerExecutorStmt:         q.registerExecutorStmt,
-		setRunLastCallStmt:           q.setRunLastCallStmt,
-		startRunTraceStmt:            q.startRunTraceStmt,
-		updateGateStmt:               q.updateGateStmt,
-		updateRunStmt:                q.updateRunStmt,
-		updateStepStmt:               q.updateStepStmt,
-		updateStepSpanStmt:           q.updateStepSpanStmt,
+		db:                         tx,
+		tx:                         tx,
+		cancelRunGatesStmt:         q.cancelRunGatesStmt,
+		countCallsWithIDStmt:       q.countCallsWithIDStmt,
+		countGatesStmt:             q.countGatesStmt,
+		countRunsStmt:              q.countRunsStmt,
+		countStepsInKeyRangeStmt:   q.countStepsInKeyRangeStmt,
+		createRunStmt:              q.createRunStmt,
+		deletePassCallStmt:         q.deletePassCallStmt,
+		endRunTraceStmt:            q.endRunTraceStmt,
+		getActivePolicyStmt:        q.getActivePolicyStmt,
+		getDeniedCallStmt:          q.getDeniedCallStmt,
+		getExecutorStmt:            q.getExecutorStmt,
+		getGateStmt:                q.getGateStmt,
+		getLastStepEndStmt:         q.getLastStepEndStmt,
+		getOldestOutcomeStmt:       q.getOldestOutcomeStmt,
+		getPassCallStmt:            q.getPassCallStmt,
+		getPassCallWithAnyArgsStmt: q.getPassCallWithAnyArgsStmt,
+		getPayloadStmt:             q.getPayloadStmt,
+		getProjectGateStmt:         q.getProjectGateStmt,
+		getProjectRunStmt:          q.getProjectRunStmt,
+		getRunStmt:                 q.getRunStmt,
+		getRunByKeyStmt:            q.getRunByKeyStmt,
+		getRunByProcessStmt:        q.getRunByProcessStmt,
+		getRunByTraceIDStmt:        q.getRunByTraceIDStmt,
+		getStepStmt:                q.getStepStmt,
+		getStepByClientCallIDStmt:  q.getStepByClientCallIDStmt,
+		getStepByKeyStmt:           q.getStepByKeyStmt,
+		getTakenCallStmt:           q.getTakenCallStmt,
+		insertDeniedCallStmt:       q.insertDeniedCallStmt,
+		insertGateStmt:             q.insertGateStmt,
+		insertPassCallStmt:         q.insertPassCallStmt,
+		insertPolicyStmt:           q.insertPolicyStmt,
+		insertStepStmt:             q.insertStepStmt,
+		insertTakenCallStmt:        q.insertTakenCallStmt,
+		listGatesStmt:              q.listGatesStmt,
+		listOpenWritesStmt:         q.listOpenWritesStmt,
+		listRunGatesStmt:           q.listRunGatesStmt,
+		listRunStepsStmt:           q.listRunStepsStmt,
+		listRunningExecutorsStmt:   q.listRunningExecutorsStmt,
+		listRunsStmt:               q.listRunsStmt,
+		listStepsByOccurrenceStmt:  q.listStepsByOccurrenceStmt,
+		listStepsDeniedStmt:        q.listStepsDeniedStmt,
+		listStepsOwedStmt:          q.listStepsOwedStmt,
+		listUnsettledCallsStmt:     q.listUnsettledCallsStmt,
+		markStepsInDoubtStmt:       q.markStepsInDoubtStmt,
+		nextCompletionOrderStmt:    q.nextCompletionOrderStmt,
+		nextPassWithOutcomesStmt:   q.nextPassWithOutcomesStmt,
+		nextStepSeqStmt:            q.nextStepSeqStmt,
+		openStepSpanStmt:           q.openStepSpanStmt,
+		putPayloadStmt:             q.putPayloadStmt,
+		registerExecutorStmt:       q.registerExecutorStmt,
+		setRunLastCallStmt:         q.setRunLastCallStmt,
+		startRunTraceStmt:          q.startRunTraceStmt,
+		updateGateStmt:             q.updateGateStmt,
+		updateRunStmt:              q.updateRunStmt,
+		updateStepStmt:             q.updateStepStmt,
+		updateStepSpanStmt:         q.updateStepSpanStmt,
 	}
 }

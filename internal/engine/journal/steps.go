@@ -80,8 +80,8 @@ type Step struct {
 	// StepKey is "{server}/{tool}:{args_hash[0:16]}#{occurrence}" or
 	// "{step_name}#{occurrence}", unique in the run.
 	StepKey string
-	// PassID is the caller's pass over the run that last took the step, and Occurrence
-	// the number it counted. A compensation has neither.
+	// PassID is the pass over the run that last took the step, which is one life of an agent,
+	// and Occurrence the number that the caller counted. A compensation has neither.
 	PassID     *string
 	Occurrence *int64
 	Kind       StepKind
@@ -320,27 +320,26 @@ func (r reader) StepsByOccurrence(ctx context.Context, c *PassCall, occurrence i
 	return stepsWithCallKey(rows, c.Key)
 }
 
-// NextExecutorWithOutcomes returns the first executor after this one, in the order of their
-// ids, that holds a step of the run with a result or an error. It returns ErrNotFound after
-// the last.
-func (r reader) NextExecutorWithOutcomes(ctx context.Context, runID uuid.UUID, after string) (string, error) {
-	id, err := r.q.NextExecutorWithOutcomes(ctx, enginesqlite.NextExecutorWithOutcomesParams{RunID: runID, AfterExecutorID: &after})
+// NextPassWithOutcomes returns the first pass after this one, in the order of their ids, that
+// has a step of the run with a result or an error. It returns ErrNotFound after the last.
+func (r reader) NextPassWithOutcomes(ctx context.Context, runID uuid.UUID, after string) (string, error) {
+	id, err := r.q.NextPassWithOutcomes(ctx, enginesqlite.NextPassWithOutcomesParams{RunID: runID, AfterPassID: &after})
 	if err != nil {
-		return "", rowErr(err, fmt.Sprintf("executor with outcomes of run %s after %q", runID, after))
+		return "", rowErr(err, fmt.Sprintf("pass with outcomes of run %s after %q", runID, after))
 	}
 	return id, nil
 }
 
-// OldestOutcome returns the executor's oldest step with a result or an error for the call,
-// at any occurrence and with the same arguments. It leaves out the steps that the pass had
-// before.
-func (r reader) OldestOutcome(ctx context.Context, c *PassCall, executorID string) (Step, error) {
+// OldestOutcome returns the oldest step with a result or an error for the call that another
+// pass left, at any occurrence and with the same arguments. It leaves out the steps that the
+// pass of the call had before.
+func (r reader) OldestOutcome(ctx context.Context, c *PassCall, passID string) (Step, error) {
 	row, err := r.q.GetOldestOutcome(ctx, enginesqlite.GetOldestOutcomeParams{
-		RunID: c.RunID, ExecutorID: &executorID, Kind: string(c.Kind),
-		Server: c.Server, Tool: c.Tool, StepName: c.StepName, ArgsHash: &c.ArgsHash, PassID: &c.PassID,
+		RunID: c.RunID, FromPassID: &passID, Kind: string(c.Kind),
+		Server: c.Server, Tool: c.Tool, StepName: c.StepName, ArgsHash: &c.ArgsHash, PassID: c.PassID,
 	})
 	if err != nil {
-		return Step{}, rowErr(err, fmt.Sprintf("outcome for %q of executor %q in run %s", c.Key, executorID, c.RunID))
+		return Step{}, rowErr(err, fmt.Sprintf("outcome for %q of pass %q in run %s", c.Key, passID, c.RunID))
 	}
 	return stepFromRow(&row)
 }
@@ -467,13 +466,11 @@ func (r reader) StepsOwed(ctx context.Context, c *PassCall) ([]Step, error) {
 }
 
 // UnsettledRuns returns the runs, newest first, that have an equal call of the pass whose
-// outcome it does not know: a write of its executor that is in doubt, or a step that StepsOwed
-// returns and that ran or may have run. It does not use the RunID of the call.
-func (r reader) UnsettledRuns(ctx context.Context, c *PassCall, executorID string) ([]uuid.UUID, error) {
+// outcome it does not know: a write that is in doubt, or a step that StepsOwed returns and that
+// ran or may have run. It does not use the RunID of the call.
+func (r reader) UnsettledRuns(ctx context.Context, c *PassCall) ([]uuid.UUID, error) {
 	from, to := stepKeys(c.Key)
-	rows, err := r.q.ListUnsettledCalls(ctx, enginesqlite.ListUnsettledCallsParams{
-		ExecutorID: &executorID, PassID: c.PassID, FromKey: from, ToKey: to,
-	})
+	rows, err := r.q.ListUnsettledCalls(ctx, enginesqlite.ListUnsettledCallsParams{PassID: &c.PassID, FromKey: from, ToKey: to})
 	if err != nil {
 		return nil, fmt.Errorf("list the unsettled calls %q of pass %q: %w", c.Key, c.PassID, err)
 	}
@@ -550,7 +547,8 @@ func (r reader) TakenStep(ctx context.Context, runID uuid.UUID, clientCallID str
 	return r.Step(ctx, runID, call.Seq)
 }
 
-// DenyCall records that the call of the pass was denied because the step was in doubt.
+// DenyCall records that the call of the pass did not get the outcome of the step: it was
+// denied, or its answer is lost. The pass is owed the outcome then (StepsOwed).
 func (t *Tx) DenyCall(ctx context.Context, st *Step, clientCallID, passID string) error {
 	err := t.q.InsertDeniedCall(ctx, enginesqlite.InsertDeniedCallParams{
 		RunID: st.RunID, ClientCallID: clientCallID, PassID: passID, Seq: st.Seq,

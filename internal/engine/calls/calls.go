@@ -11,14 +11,15 @@
 // lost in two ways, and a write then becomes in_doubt: the attachment ends, or the caller
 // lives and reports that the answer of the upstream is lost (Completion.OutcomeUnknown).
 //
-// Resume. A pass is one caller's walk through the run, and it counts its own calls: the
-// second identical call of a pass has occurrence 2. When a pass dies, the next pass makes
-// the same calls again and takes the steps of the dead one over, until it runs a call
-// itself: beginning.answer has the rules. A pass is dead when its executor is gone for the
-// supervisor. The steps of a pass whose executor lives, or may still attach again, are not
-// touched: two agents that work in one run at the same time both run their calls. The
-// server sees a death a little late, so a write that another live pass made too waits for
-// that pass a moment (leaveWait) before it runs.
+// Resume. A pass is one life of an agent: one walk through the run, which counts its own
+// calls. The second identical call of a pass has occurrence 2. An agent can open many MCP
+// sessions, each with its own executor, and all of them are one pass. When an agent dies, the
+// next one makes the same calls again and takes the steps of the dead one over, until it runs
+// a call itself: beginning.answer has the rules. An agent is dead when all its executors are
+// gone for the supervisor. The steps of an agent that lives, or whose executor may still attach
+// again, are not touched: two agents that work in one run at the same time both run their
+// calls. The server sees a death a little late, so a write that another live agent made too
+// waits for that agent a moment (leaveWait) before it runs.
 //
 // A write runs at most once without a decision of a user. A write that ran when its
 // executor died may have reached the upstream, so nobody gets Execute for it again, and
@@ -137,7 +138,7 @@ type Action string
 const (
 	// ActionExecute sends the call upstream, with the arguments in Answer.Value.
 	ActionExecute Action = "execute"
-	// ActionReplay uses the recorded result in Answer.Value.
+	// ActionReplay uses the recorded result in Answer.Value, and shows Answer.Reason with it.
 	ActionReplay Action = "replay"
 	// ActionWait waits for the decision on Answer.Gate.
 	ActionWait Action = "wait"
@@ -151,6 +152,8 @@ type Answer struct {
 	Action Action
 	Value  json.RawMessage
 	Gate   *journal.Gate
+	// Reason is why the call is denied. With ActionReplay it is empty, or what the agent must
+	// know about the result.
 	Reason string
 }
 

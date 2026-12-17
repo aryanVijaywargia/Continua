@@ -28,7 +28,9 @@ const idle = 10 * time.Minute
 // the shim does.
 type connection struct {
 	*agent
-	t       *testing.T
+	t *testing.T
+	// pass is the pass of the calls. "" is one of the connection itself.
+	pass    string
 	project uuid.UUID
 	run     uuid.UUID
 	// made counts the calls by run and arguments, and moved the answers that named another run.
@@ -58,6 +60,9 @@ func (c *connection) count(args string) string { return c.run.String() + args }
 func (c *connection) try(args string, tc *calls.TraceContext) (*calls.Call, calls.Answer, error) {
 	call := c.mergeCall(args)
 	call.Trace = tc
+	if c.pass != "" {
+		call.PassID = c.pass
+	}
 	for range 2 {
 		call.Occurrence, call.OccurrenceRunID = c.made[c.count(args)]+1, nil
 		if c.run != uuid.Nil {

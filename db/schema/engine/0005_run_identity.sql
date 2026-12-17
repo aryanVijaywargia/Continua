@@ -14,3 +14,10 @@ CREATE INDEX idx_engine_runs_process ON engine_runs (process_pid, process_start_
 -- run in the next one. It serves the lookups of the index that it replaces.
 DROP INDEX idx_engine_denied_calls_pass;
 CREATE INDEX idx_engine_denied_calls_pass ON engine_denied_calls (pass_id, run_id, seq);
+
+-- A pass is one life of an agent process, which can open an MCP session, and so an executor,
+-- for each call. So a new pass looks for the oldest outcome that each earlier pass left, and
+-- not each executor.
+DROP INDEX idx_engine_steps_outcome;
+CREATE INDEX idx_engine_steps_outcome ON engine_steps (run_id, pass_id, args_hash, tool, step_name, seq)
+    WHERE status IN ('completed', 'replayed', 'failed');

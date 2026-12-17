@@ -220,7 +220,7 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *new
 // outcome the pass does not know. There the call is denied, or gets the outcome; in another
 // run it would run beside the one that may have run.
 func unsettledRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *newCall) (journal.Run, error) {
-	runs, err := tx.UnsettledRuns(ctx, &journal.PassCall{PassID: c.PassID, Key: c.key}, c.ExecutorID)
+	runs, err := tx.UnsettledRuns(ctx, &journal.PassCall{PassID: c.PassID, Key: c.key})
 	if err != nil {
 		return journal.Run{}, err
 	}
@@ -284,6 +284,9 @@ func leavesConnection(
 func runOf(projectID uuid.UUID, e *journal.Executor) *journal.Run {
 	run := &journal.Run{
 		ProjectID: projectID, Origin: journal.RunOriginGateway, Name: string(e.Kind), CaptureGroup: e.CaptureGroup,
+	}
+	if e.CaptureGroup != nil && *e.CaptureGroup == UnknownAgent {
+		run.CaptureGroup = nil
 	}
 	if e.Kind == journal.ExecutorKindSDK {
 		run.Origin = journal.RunOriginSDK

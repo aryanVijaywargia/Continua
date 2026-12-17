@@ -124,6 +124,27 @@ func TestRunsAndCalls(t *testing.T) {
 	assert.Equal(t, RunStatusCancelled, cancelled.Status)
 }
 
+// An agent whose session ended before the answer gets the result with its next equal call, and
+// hears that this one did not run (#584).
+func TestAnUndeliveredResult(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"release agent"}`)
+	runPath := "/v1/runs/" + run.Id.String()
+	postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", `{}`))
+	for _, undelivered := range []string{"false", "true"} {
+		postOK[RunStep](t, f, runPath+"/calls/1:complete", `{"client_call_id":"c1","result":"merged","undelivered":`+undelivered+`}`)
+	}
+	answer := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c2", `{}`))
+	assert.Equal(t, CallActionReplay, answer.Action)
+	assert.Equal(t, "merged", answer.Result)
+	require.NotNil(t, answer.Reason)
+	assert.Contains(t, *answer.Reason, "did not run")
+	answer = postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c3", `{}`))
+	assert.Equal(t, CallActionExecute, answer.Action)
+	assert.Nil(t, answer.Reason)
+}
+
 // An agent that also exports its own trace can send a span with the id of a step's span,
 // and an end of the trace while the run goes on. The journal's span and the status of the
 // run's trace stay as they are (#455).

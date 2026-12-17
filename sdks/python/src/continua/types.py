@@ -1824,12 +1824,12 @@ class CallBeginRequest(BaseModel):
     )
     pass_id: str = Field(
         ...,
-        description="One pass of a caller over the run, such as one shim process or one SDK attempt.\nEach pass has its own executor: the server resumes the steps of a pass only\nafter the attachment of its executor ended, so a new pass with the executor of\nthe earlier one runs all its calls again. A program that starts its next pass\nitself closes the attachment of the last one first. beginCall then waits up to\n250 ms for the server to see that; an explicit detach is future work.\n",
+        description="One life of the agent: one agent process, from its start to its end, or one SDK\nattempt. Every MCP session of that process sends the same `pass_id`, each with\nits own executor, because an agent can open a session for each call. What one of\nthem got is used up for all. An agent that starts again has a new `pass_id`.\n\nNo two passes have the same `pass_id`, also not in different runs: the server\nlooks for the calls of a pass that are `in_doubt` in all runs. A process ID is\nnot enough, because the system uses it again. A shim makes a UUID from the\nprocess ID, the start time and the boot of the machine. When it does not find\nthe agent, it sends its `executor_id`, and `unknown` as its `capture_group`.\n\nThe server resumes the steps of a pass only after the attachments of its\nexecutors ended, so a new pass with an executor of the earlier one runs all its\ncalls again. A program that starts its next pass itself closes the attachments\nof the last one first. beginCall then waits up to 250 ms for the server to see\nthat; an explicit detach is future work.\n",
         min_length=1,
     )
     occurrence: int = Field(
         ...,
-        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new pass. The server does not\ncount it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once. In a new run the\npass has no earlier call, so it starts again at 1 there too.\n\nA caller that compares arguments in its own way, such as by their text, can\ncount other numbers than by the `args_hash` of the server. A new pass still gets\neach recorded result once.\n",
+        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new pass. The MCP sessions of one\npass do not know of each other, so each can count its own calls. The server does\nnot count it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once. In a new run the\npass has no earlier call, so it starts again at 1 there too.\n\nA caller that compares arguments in its own way, such as by their text, can\ncount other numbers than by the `args_hash` of the server. A new pass still gets\neach recorded result once.\n",
         ge=1,
     )
     occurrence_run_id: UUID | None = Field(
@@ -1896,6 +1896,10 @@ class CallCompleteRequest(BaseModel):
     outcome_unknown: bool | None = Field(
         False,
         description="With `error`: the call went upstream and may have run, but its answer is lost.\n",
+    )
+    undelivered: bool | None = Field(
+        None,
+        description="True when the agent does not get this end of the call, because its MCP session\nended first. The next equal call of the pass, in any session, then gets it and\ndoes not run. Send it again with `true` when the session ends after the step was\ncompleted and before the answer is written, also for a step that answered\n`replay`. Without it, the server takes a step as undelivered that is `in_doubt`\nbecause the attachment of its executor ended.\n",
     )
 
 
@@ -2083,7 +2087,7 @@ class ExecutorRegisterRequest(BaseModel):
     client_info: ClientInfo | None = None
     capture_group: str | None = Field(
         None,
-        description="The same text for the executors of one agent process: for a shim its parent\nprocess, as `<pid>-<start_time>`. The runs that the server creates for them get it.\n",
+        description="The agent process that the executor works for, as `<pid>-<start_time>` for a shim.\nIt is the same text for each executor of one agent. The runs that the server\ncreates for them get it.\n\nA shim names the process at the other end of its standard input, and not a program\nthat only starts the shim, such as `sh`, `npx` or `uvx`. When that process can\nitself be a part of the agent, its parent is the `capture_group`, while the\n`pass_id` is of the process: then two passes have one `capture_group`, and can be\none agent (see beginCall). `unknown` is for a shim that does not find the process.\nWithout a `capture_group`, the `pass_id` tells the agents apart for sure.\n",
     )
     run_id: UUID | None = Field(
         None, description="The run from `CONTINUA_RUN_ID`, when the executor has it"
@@ -2697,7 +2701,8 @@ class CallBeginResponse(BaseModel):
         description="For `wait`. How long to hold the agent's call before it returns the error\nthat tells the agent to retry.\n",
     )
     reason: str | None = Field(
-        None, description="For `deny`. Why the call does not run."
+        None,
+        description="For `deny`: why the call does not run. For `replay`: that the result is the one of\nan earlier call of this pass. The caller shows it to the agent with the result,\nbecause the agent can have wanted a new call. Without it the result is the history\nof an earlier agent.\n",
     )
 
 

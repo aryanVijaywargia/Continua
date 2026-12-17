@@ -15,10 +15,10 @@ import (
 
 // beginning is one begin in its transaction.
 type beginning struct {
-	tx       *journal.Tx
-	liveness func(executorID string) supervisor.Liveness
-	run      *journal.Run
-	call     *newCall
+	tx     *journal.Tx
+	engine *supervisor.Supervisor
+	run    *journal.Run
+	call   *newCall
 	// lookup is the call for the lookups of the steps of other passes.
 	lookup *journal.PassCall
 	// waited is true after the wait for the passes of live, the other live executors that
@@ -28,33 +28,41 @@ type beginning struct {
 }
 
 func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Run, c *newCall, waited bool) *beginning {
-	return &beginning{tx: tx, liveness: engine.Liveness, run: run, call: c, waited: waited, lookup: &journal.PassCall{
+	return &beginning{tx: tx, engine: engine, run: run, call: c, waited: waited, lookup: &journal.PassCall{
 		RunID: run.ID, PassID: c.PassID, Key: c.key, Kind: c.Kind, Server: c.Server, Tool: c.Tool,
 		StepName: c.StepName, ArgsHash: c.argsHash,
 	}}
 }
 
-// answer finds or makes the step of the call, and answers for it. A new pass replays the
-// history of the passes that are gone. It gets each recorded outcome at most once. A write
-// is never dropped and never repeated in silence: when the server can be sure of neither,
-// it denies the call. The first rule that applies decides:
+// answer finds or makes the step of the call, and answers for it. A pass is one life of an
+// agent process. It can open many MCP sessions, also one for each call, and each session has
+// its own executor. What one session of the pass got is used up for all of them.
+//
+// A new pass replays the history of the agents that are gone, and only of those: an agent
+// lives while one of its executors does. The pass gets each recorded outcome at most once. A
+// write is never dropped and never repeated in silence: when the server can be sure of
+// neither, it denies the call. The first rule that applies decides:
 //
 //  1. repeated: a begin that the caller sends again gets the answer for its step.
-//  2. owed: the pass was denied for an equal call, or lost its answer, and the outcome is
-//     known now. It gets it.
+//  2. owed: the pass was denied for an equal call, or did not get its answer, and the outcome
+//     is known now. It gets it, with a note (recorded).
 //  3. Began: the pass began a step for this call itself and did not abandon it, so it is
 //     past the history of the call and on its own. It gets no outcome of another pass any
 //     more: go on with rule 7.
-//  4. sameOccurrence: the step of a gone pass with the arguments and the number of the call.
-//  5. leftOver: the oldest outcome of a gone pass for these arguments at any other number.
-//  6. otherArguments: for a step with a name, the one of a gone pass with the same number
+//  4. sameOccurrence: the step of a gone agent with the arguments and the number of the call.
+//  5. leftOver: the oldest outcome of a gone agent for these arguments at any other number.
+//  6. otherArguments: for a step with a name, the one of a gone agent with the same number
 //     and other arguments, unless the pass is on its own for the name or was denied for it.
 //  7. heldUp: a write that may have run, in another pass or for another call of this one,
-//     is denied. One that a live pass made too waits for that pass a moment.
+//     is denied. One that a live agent made too waits for that agent a moment.
 //  8. begun: the call runs, as a new step.
 //
+// The outcome of rules 4 to 6 can be one that this agent got already, when its executor cannot
+// tell (maybeSameAgent). Then the call is denied, and the next equal one gets it by rule 2.
+//
 // An abandoned step did not run, so no rule gives it to a call. A write whose caller lost the
-// answer (Completion.OutcomeUnknown) is in doubt, and its pass counts as denied for it.
+// answer (Completion.OutcomeUnknown) is in doubt, and its pass counts as denied for it. So does
+// a pass whose MCP session ended before the answer (Completion.Undelivered).
 //
 // Rule 3 has a price. A write that runs beside a pass that died unseen (leaveWait) puts the
 // new pass on its own, and its next equal calls run too.
@@ -144,6 +152,11 @@ func (b *beginning) answerDenied(ctx context.Context, st *journal.Step) (Answer,
 	} else if !errors.Is(err, journal.ErrNotFound) {
 		return Answer{}, err
 	}
+	if same, err := b.maybeSameAgent(ctx, st); err != nil {
+		return Answer{}, err
+	} else if same && *st.PassID != b.call.PassID {
+		return deny(st, maybeGot), nil
+	}
 	return deny(st, was+"Its outcome is known now. "+MakeAgain), nil
 }
 
@@ -198,14 +211,14 @@ func (b *beginning) atOccurrence(ctx context.Context, sameArgs bool) (a Answer, 
 		if st.ExecutorID == nil || !b.sameCall(st) || b.sameArgs(st) != sameArgs || !open && !hasOutcome(st) {
 			continue
 		}
-		if left, err := b.left(st); err != nil {
+		if left, err := b.left(ctx, st); err != nil {
 			return Answer{}, false, err
 		} else if !left {
 			continue
 		}
 		switch {
 		case hasOutcome(st):
-			a, err = b.resume(ctx, st)
+			a, err = b.replay(ctx, st)
 		case st.Status == journal.StepStatusInDoubt:
 			// The step stays with its call, whose late result can still settle it.
 			a, err = b.deny(ctx, st, inDoubt)
@@ -221,19 +234,53 @@ func (b *beginning) atOccurrence(ctx context.Context, sameArgs bool) (a Answer, 
 	return Answer{}, false, nil
 }
 
-// left reports whether the step of another pass is left for the call: its executor is gone,
-// or only used its outcome for a call with other arguments than those that ran.
-func (b *beginning) left(st *journal.Step) (bool, error) {
+// left reports whether the step of another pass is left for the call: its agent is gone, or
+// only used its outcome for a call with other arguments than those that ran. An agent whose
+// session ended can have others.
+func (b *beginning) left(ctx context.Context, st *journal.Step) (bool, error) {
 	if st.Resumed && st.Diverged && b.sameArgs(st) {
 		return true, nil
 	}
-	return b.gone(*st.ExecutorID)
+	if gone, err := b.gone(*st.ExecutorID); !gone || err != nil {
+		return false, err
+	}
+	if same, err := b.maybeSameAgent(ctx, st); same || err != nil {
+		return same, err
+	}
+	executor, err := b.tx.Executor(ctx, *st.ExecutorID)
+	if err != nil || executor.CaptureGroup == nil {
+		return err == nil, err
+	}
+	others := b.engine.LiveInGroup(*executor.CaptureGroup)
+	b.live = append(b.live, others...)
+	return len(others) == 0, nil
+}
+
+// UnknownAgent is the capture group of an executor that cannot tell for which agent it works.
+const UnknownAgent = "unknown"
+
+// maybeSameAgent reports whether the agent of the step, which is of another pass, can be the
+// one of the call: both executors name the same capture group, or one of them does not know
+// its agent. An executor without a group has a pass_id that tells its agent for sure.
+func (b *beginning) maybeSameAgent(ctx context.Context, st *journal.Step) (bool, error) {
+	var groups [2]*string
+	for i, id := range []string{b.call.ExecutorID, *st.ExecutorID} {
+		executor, err := b.tx.Executor(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		if executor.CaptureGroup == nil {
+			return false, nil
+		}
+		groups[i] = executor.CaptureGroup
+	}
+	return *groups[0] == *groups[1] || *groups[0] == UnknownAgent || *groups[1] == UnknownAgent, nil
 }
 
 // gone reports whether the executor, which has the same call, is gone. It fails while
 // nobody knows.
 func (b *beginning) gone(executorID string) (bool, error) {
-	liveness := b.liveness(executorID)
+	liveness := b.engine.Liveness(executorID)
 	if liveness == supervisor.LivenessUnknown {
 		return false, undecidedError{executorID: executorID}
 	}
@@ -252,10 +299,13 @@ func (b *beginning) leaving() error {
 	return leavingError{executorIDs: b.live}
 }
 
+// recorded tells the agent that its call did not run: it can have wanted a new one.
+const recorded = "This call did not run. This is the recorded result of an earlier equal call."
+
 // owed gives the call the outcome of a step for which the pass was denied, or whose answer
-// it lost: the agent makes the call again, and counts it as another occurrence. The executor
-// of the step can be live, because it attached again to report the outcome, and it can be
-// this one: only the server knows then that the outcome arrived.
+// it did not get: the agent makes the call again, and counts it as another occurrence. The
+// executor of the step can be live, because it attached again to report the outcome, and it
+// can be this one: only the server knows then that the outcome arrived.
 func (b *beginning) owed(ctx context.Context) (a Answer, found bool, err error) {
 	steps, err := b.tx.StepsOwed(ctx, b.lookup)
 	if err != nil {
@@ -264,37 +314,40 @@ func (b *beginning) owed(ctx context.Context) (a Answer, found bool, err error) 
 	for i := range steps {
 		if st := &steps[i]; b.sameCall(st) && b.sameArgs(st) && hasOutcome(st) {
 			a, err := b.resume(ctx, st)
+			if a.Action == ActionReplay {
+				a.Reason = recorded
+			}
 			return a, true, err
 		}
 	}
 	return Answer{}, false, nil
 }
 
-// leftOver gives the call the oldest outcome that a dead pass left for it at any other
+// leftOver gives the call the oldest outcome that a gone agent left for it at any other
 // occurrence. Passes do not count the same: a pass that was denied made its call more
-// often, two passes that lived at the same time had the same numbers, and the calls of one
-// step name can change their order.
+// often, two passes that lived at the same time had the same numbers, each session of a pass
+// counts from 1, and the calls of one step name can change their order.
 func (b *beginning) leftOver(ctx context.Context) (a Answer, found bool, err error) {
 	var oldest *journal.Step
-	for executorID := ""; ; {
-		executorID, err = b.tx.NextExecutorWithOutcomes(ctx, b.run.ID, executorID)
+	for passID := ""; ; {
+		passID, err = b.tx.NextPassWithOutcomes(ctx, b.run.ID, passID)
 		if errors.Is(err, journal.ErrNotFound) {
 			break
 		}
 		if err != nil {
 			return Answer{}, false, err
 		}
-		if executorID == b.call.ExecutorID {
+		if passID == b.call.PassID {
 			continue
 		}
-		st, err := b.tx.OldestOutcome(ctx, b.lookup, executorID)
+		st, err := b.tx.OldestOutcome(ctx, b.lookup, passID)
 		if errors.Is(err, journal.ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			return Answer{}, false, err
 		}
-		if left, err := b.left(&st); err != nil {
+		if left, err := b.left(ctx, &st); err != nil {
 			return Answer{}, false, err
 		} else if left && (oldest == nil || st.Seq < oldest.Seq) {
 			oldest = &st
@@ -303,8 +356,23 @@ func (b *beginning) leftOver(ctx context.Context) (a Answer, found bool, err err
 	if oldest == nil {
 		return Answer{}, false, nil
 	}
-	a, err = b.resume(ctx, oldest)
+	a, err = b.replay(ctx, oldest)
 	return a, true, err
+}
+
+// maybeGot denies a call for an outcome that its agent may have got before.
+const maybeGot = "An equal call of this run ran before, and Continua cannot tell whether this agent made it. " +
+	"This call did not run. The next equal call gets the recorded result. " + MakeAgain
+
+// replay gives the call the outcome that a gone agent left. An agent that got it itself would
+// lose a call that it wants, so one that may be the same agent is denied first.
+func (b *beginning) replay(ctx context.Context, st *journal.Step) (Answer, error) {
+	if same, err := b.maybeSameAgent(ctx, st); err != nil {
+		return Answer{}, err
+	} else if same {
+		return b.deny(ctx, st, maybeGot)
+	}
+	return b.resume(ctx, st)
 }
 
 // resume gives the call the outcome of a step of an earlier pass.

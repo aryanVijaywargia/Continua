@@ -251,7 +251,7 @@ func (s *Server) CompleteCall(w http.ResponseWriter, r *http.Request, id RunId, 
 	}
 	step, err := calls.Complete(r.Context(), engine, projectID, id, seq, &calls.Completion{
 		ClientCallID: req.ClientCallId, Result: req.Result, IsError: req.IsError != nil && *req.IsError, Error: req.Error,
-		OutcomeUnknown: req.OutcomeUnknown != nil && *req.OutcomeUnknown,
+		OutcomeUnknown: req.OutcomeUnknown != nil && *req.OutcomeUnknown, Undelivered: req.Undelivered,
 	})
 	if err != nil {
 		writeEngineV2Error(w, r, err)

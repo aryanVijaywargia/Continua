@@ -24,6 +24,10 @@ type Completion struct {
 	// OutcomeUnknown is true for an Error that does not say whether the call ran: the
 	// upstream died before it answered, or the connection broke.
 	OutcomeUnknown bool
+	// Undelivered is true when the agent does not get this end of the call, because its MCP
+	// session ended first. Nil is for a caller that does not say: then a step that is in doubt
+	// because its executor is gone counts as undelivered.
+	Undelivered *bool
 }
 
 // Complete records the end of a step of the project's run and closes its span. A
@@ -36,7 +40,8 @@ type Completion struct {
 //
 // A write whose outcome is unknown becomes in_doubt. Its span stays open, as that of each
 // step in doubt, until the step is settled. The pass then counts as denied for the call: when
-// the outcome arrives, the next equal call of the pass gets it.
+// the outcome arrives, the next equal call of the pass gets it. An undelivered end does the
+// same: the agent can live on, and make the call again in another session.
 func Complete(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, seq int64, c *Completion,
 ) (st journal.Step, err error) {
@@ -76,6 +81,15 @@ func Complete(
 			return err
 		}
 		st = held
+		undelivered := st.Status == journal.StepStatusInDoubt && engine.Liveness(*st.ExecutorID) != supervisor.LivenessLive
+		if c.Undelivered != nil {
+			undelivered = *c.Undelivered
+		}
+		if undelivered {
+			if err := tx.DenyCall(ctx, &st, c.ClientCallID, *st.PassID); err != nil {
+				return err
+			}
+		}
 		if hasOutcome(&st) {
 			return nil
 		}
