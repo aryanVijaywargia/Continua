@@ -20,6 +20,15 @@ func (s *Store) GetProject(ctx context.Context, id uuid.UUID) (store.Project, er
 	return projectOrErr(project, err)
 }
 
+// GetProjectByName implements store.Store.
+func (s *Store) GetProjectByName(ctx context.Context, name string) (store.Project, error) {
+	project, err := s.q.GetProjectByName(ctx, name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return store.Project{}, store.ErrNotFound
+	}
+	return projectOrErr(project, err)
+}
+
 // GetOrCreateProjectByName implements store.Store. The read comes first because every
 // request resolves its project: an upsert per request would write and lock the project
 // row each time.

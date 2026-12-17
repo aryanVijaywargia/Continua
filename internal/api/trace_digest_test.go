@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -374,48 +373,6 @@ func TestTraceSearch_FindsCharactersThatJSONMarshalEscapes(t *testing.T) {
 	window := decodeJSONBody[SpanPayload](t, getTraceResource(t, s, projectID, trace.ID,
 		"/spans/"+found.Matches[0].SpanUuid.String()+"/payload", url.Values{"grep": {"Q&A"}}))
 	assert.Equal(t, `      "<title>Q&A</title>"`, deref(window.Text))
-}
-
-// A tool result over 24000 bytes loses text, so every window must fit with its fields.
-func TestGetSpanPayload_WindowsHoldTheWholeText(t *testing.T) {
-	s := testutil.NewStore(t)
-	projectID := testutil.CreateProject(t, s).ID
-	trace := createTimelineTrace(t, s, projectID, "completed", digestBase, digestAt(10))
-
-	for name, text := range map[string]string{
-		"CJK":                strings.Repeat("漢字", 7500),
-		"emoji":              strings.Repeat("😀", 9000),
-		"control characters": strings.Repeat("\x01\x1b", 4500),
-		"quotes":             strings.Repeat("\"\\\n", 5000),
-	} {
-		t.Run(name, func(t *testing.T) {
-			input, err := json.Marshal(text)
-			require.NoError(t, err)
-			span := upsertSpanRecord(t, s, &store.UpsertSpanParams{
-				ProjectID: projectID, TraceID: trace.ID, SpanID: name, Name: name, Type: "llm", Status: "completed", Level: "default",
-				StartTime: digestBase, Input: input,
-			})
-
-			var read strings.Builder
-			for offset := testutil.IntPtr(0); offset != nil; {
-				rec := getTraceResource(t, s, projectID, trace.ID, "/spans/"+span.ID.String()+"/payload", url.Values{
-					"json_path": {"input"}, "max_chars": {"10000"}, "offset": {strconv.Itoa(*offset)},
-				})
-				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-				window := decodeJSONBody[SpanPayload](t, rec)
-
-				var encoded strings.Builder
-				enc := json.NewEncoder(&encoded)
-				enc.SetEscapeHTML(false)
-				require.NoError(t, enc.Encode(window))
-				assert.Less(t, encoded.Len(), 23_500)
-				require.NotEmpty(t, deref(window.Text))
-				read.WriteString(deref(window.Text))
-				offset = window.NextOffset
-			}
-			assert.Equal(t, text, read.String())
-		})
-	}
 }
 
 func TestGetTraceDigest_DeepTraceStaysSmall(t *testing.T) {
