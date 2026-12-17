@@ -39,7 +39,7 @@ func TestKeysLookInTheEnvironmentThenTheFileThenTheKeychain(t *testing.T) {
 
 	get := func(provider string) (string, KeySource) {
 		t.Helper()
-		key, source, err := keys.get(provider)
+		key, source, err := keys.get(provider, true)
 		require.NoError(t, err)
 		return key, source
 	}
@@ -87,7 +87,7 @@ func TestKeysStoreInTheKeychain(t *testing.T) {
 	require.NoError(t, keys.delete("anthropic"))
 	_, err = keyring.Get("continua", "anthropic")
 	require.ErrorIs(t, err, keyring.ErrNotFound)
-	key, source, err := keys.get("anthropic")
+	key, source, err := keys.get("anthropic", true)
 	require.NoError(t, err)
 	assert.Empty(t, key)
 	assert.Empty(t, source)
@@ -116,7 +116,7 @@ func TestKeysFallBackToTheFileWithoutAKeychain(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o700), dirInfo.Mode().Perm())
 
-	key, source, err := keys.get("openrouter")
+	key, source, err := keys.get("openrouter", true)
 	require.NoError(t, err)
 	assert.Equal(t, "sk-or-v1-abc", key)
 	assert.Equal(t, KeyFromFile, source)

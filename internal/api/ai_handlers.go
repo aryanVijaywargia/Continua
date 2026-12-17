@@ -71,7 +71,12 @@ func (s *Server) UpdateAISettings(w http.ResponseWriter, r *http.Request, _ Upda
 		return
 	}
 	service := s.aiService()
-	err := service.Update(r.Context(), projectID, ai.Update{
+	redacted, err := service.Redacts(r.Context(), projectID)
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	err = service.Update(r.Context(), projectID, ai.Update{
 		Provider:      body.Provider,
 		BaseURL:       body.BaseUrl,
 		Model:         body.Model,
@@ -89,6 +94,13 @@ func (s *Server) UpdateAISettings(w http.ResponseWriter, r *http.Request, _ Upda
 	if err != nil {
 		writeAIError(w, r, err)
 		return
+	}
+	// The stored vectors come from texts with their secrets.
+	if settings.Redact && !redacted && s.semanticIndex != nil {
+		if err := s.semanticIndex().Delete(r.Context(), projectID); err != nil {
+			writeAIError(w, r, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, apiAISettings(&settings))
 }
@@ -145,6 +157,12 @@ func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "consent_required", err.Error())
 	case errors.Is(err, ai.ErrProvider):
 		writeError(w, http.StatusBadGateway, "provider_error", err.Error())
+	case errors.Is(err, ai.ErrSemanticOff):
+		writeError(w, http.StatusConflict, "semantic_off", err.Error())
+	case errors.Is(err, store.ErrNoVecStore):
+		writeError(w, http.StatusNotImplemented, "semantic_unsupported", err.Error())
+	case errors.Is(err, errRemoteClient):
+		writeError(w, http.StatusForbidden, "remote_client", err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "The project has no such thread or run")
 	case errors.Is(err, agent.ErrInvalidRequest):
@@ -155,7 +173,7 @@ func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "tools_required", err.Error())
 	case errors.Is(err, agent.ErrTooManyRuns):
 		writeError(w, http.StatusTooManyRequests, "too_many_runs", err.Error())
-	case errors.Is(err, agent.ErrDailyCap):
+	case errors.Is(err, ai.ErrDailyCap):
 		writeError(w, http.StatusTooManyRequests, "daily_token_cap", err.Error())
 	case errors.Is(err, agent.ErrStopping):
 		writeError(w, http.StatusServiceUnavailable, "server_stopping", err.Error())

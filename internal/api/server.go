@@ -8,6 +8,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/ai/agent"
+	"github.com/continua-ai/continua/internal/ai/semantic"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
@@ -53,6 +54,9 @@ type Server struct {
 	aiService func() *ai.Service
 	// aiRunner builds the runner of the AI runs on first use. It is nil with aiService.
 	aiRunner func() *agent.Runner
+	// semanticIndex builds the index of the semantic search on first use. It is nil with
+	// aiService, and on a store without vectors.
+	semanticIndex func() *semantic.Index
 	// aiPing is how often an AI event stream sends a comment line.
 	aiPing time.Duration
 }
@@ -103,6 +107,9 @@ func newConfiguredServer(p serverParams) *Server {
 			router := NewInProcessRouter(server, middleware.NewLocalProjectResolver(p.Store))
 			return agent.NewRunner(p.Store, server.aiService(), router)
 		})
+		if vectors, ok := p.Store.(store.VecStore); ok {
+			server.semanticIndex = sync.OnceValue(func() *semantic.Index { return semantic.New(vectors, server.aiService()) })
+		}
 	}
 	if p.EngineControl != nil {
 		p.EngineControl.completionGrace = p.Config.Engine.LeaseCompletionGrace
