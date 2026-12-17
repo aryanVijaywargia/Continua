@@ -208,6 +208,12 @@ Some clients give an MCP server only a few variables of their environment, so se
   its standard error. The agent gets each answer of the MCP server, also one that is not valid
   JSON, for example with `NaN` in it. Continua cannot store such an answer, so the call is
   `in_doubt`.
+- **No password on the terminal.** On macOS and Linux the MCP server runs in a background process
+  group, so the system stops a server that asks for a password on the terminal. An example is
+  `ssh host mcp-server` without a key. Use a key that `ssh` can read without a question, or put
+  the key in `ssh-agent` and give `SSH_AUTH_SOCK` to the command. Connect to the host once by hand,
+  so that `ssh` knows it. With `ssh -o BatchMode=yes` a missing key is an error, and `ssh` does not
+  wait.
 - **Secrets.** Continua stores the arguments and the results of the tool calls. It stores no
   variable and no header. Of the command of the MCP server it stores the program, the names of
   the flags and plain words, with `[HIDDEN]` in place of the rest, and of a URL only the scheme
