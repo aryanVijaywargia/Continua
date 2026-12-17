@@ -26,7 +26,11 @@ export function buildSpanTree(spans: Span[]): SpanTreeNode[] {
 
   const hasCycleInChain = cycleChecker(spanIndex);
 
-  for (const span of spans) {
+  // One node per span_id, linked by the span that the node shows (the last one
+  // with that id), so the cycle check and the links read the same parents and
+  // no node can become its own ancestor. The store keeps span_id unique within
+  // a trace, so this matters only for malformed input.
+  for (const span of spanIndex.values()) {
     const node = spanMap.get(span.span_id);
     if (!node) {
       continue;

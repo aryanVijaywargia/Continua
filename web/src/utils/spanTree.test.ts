@@ -134,4 +134,14 @@ describe('spanTree utilities on deep trees (#320)', () => {
       .sort();
     expect(rootIds).toEqual(['a', 'b', 'c', 'root', 'tail']);
   });
+
+  it('never makes a node its own ancestor when a span_id repeats', () => {
+    const tree = buildSpanTree([
+      createSpan({ span_id: 'a', parent_span_id: 'a' }),
+      createSpan({ span_id: 'a' }),
+    ]);
+    expect(tree).toHaveLength(1);
+    expect(tree[0].children).toHaveLength(0);
+    expect(flattenPreorder(tree)).toHaveLength(1);
+  });
 });

@@ -6,7 +6,8 @@ interface PageErrorBoundaryProps {
 }
 
 interface PageErrorBoundaryState {
-  error: Error | null;
+  failed: boolean;
+  message: string;
 }
 
 /**
@@ -15,21 +16,21 @@ interface PageErrorBoundaryState {
  * (#320). AppShell keys it by path, so moving to another page clears the error.
  */
 export class PageErrorBoundary extends Component<PageErrorBoundaryProps, PageErrorBoundaryState> {
-  state: PageErrorBoundaryState = { error: null };
+  state: PageErrorBoundaryState = { failed: false, message: '' };
 
-  static getDerivedStateFromError(error: Error): PageErrorBoundaryState {
-    return { error };
+  static getDerivedStateFromError(error: unknown): PageErrorBoundaryState {
+    return { failed: true, message: error instanceof Error ? error.message : String(error) };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
+  componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error('The page failed to render', error, info.componentStack);
   }
 
   render() {
-    if (this.state.error) {
+    if (this.state.failed) {
       return (
-        <LoadErrorState onRetry={() => this.setState({ error: null })}>
-          This page failed to render: {this.state.error.message}
+        <LoadErrorState onRetry={() => this.setState({ failed: false, message: '' })}>
+          This page failed to render: {this.state.message}
         </LoadErrorState>
       );
     }
