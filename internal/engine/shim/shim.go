@@ -26,6 +26,11 @@
 // repeats that begin, with its client_call_id, and gets that answer. After the end of the
 // agent nobody can ask any more, and a step that the begin made is in doubt.
 //
+// The agent. A pass is one life of the agent process (findAgent), and each MCP session of it
+// has a shim. So what one session got is used up for the others: when the agent does not get
+// an answer, because it cancelled the call or its session ended, the shim tells continua, and
+// the next equal call of any session gets that result.
+//
 // The end of the agent. The shim ends its attachment as soon as the agent is gone, as its
 // own death does, and sends no more calls upstream. The server marks the calls in flight
 // in_doubt, so the shim of the next agent, on the same run, does not repeat them. The shim
