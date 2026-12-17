@@ -6,6 +6,7 @@ import { PaginationControls } from '../../components/PaginationControls';
 import { TraceName } from '../../components/ui/TraceName';
 import { DateTime } from '../../components/ui/DateTime';
 import { StatusPill } from '../../components/ui/StatusPill';
+import { UnavailableDuration } from '../../components/ui/UnavailableDuration';
 import {
   formatCost,
   formatDerivedDuration,
@@ -208,7 +209,11 @@ function SessionTraceRow({
         </div>
       </Td>
       <Td align="right" mono className="text-xs">
-        {formatDerivedDuration(duration)}
+        {duration == null ? (
+          <UnavailableDuration className="whitespace-nowrap" />
+        ) : (
+          formatDerivedDuration(duration)
+        )}
       </Td>
       <Td align="right" mono dim className="text-xs">
         {usageVerified

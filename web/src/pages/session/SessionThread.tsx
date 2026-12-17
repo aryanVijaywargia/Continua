@@ -11,6 +11,7 @@ import {
 import { DateTime } from '../../components/ui/DateTime';
 import { SpanKindTag } from '../../components/ui/SpanKindTag';
 import { StatusPill } from '../../components/ui/StatusPill';
+import { UnavailableDuration } from '../../components/ui/UnavailableDuration';
 import { StepName, TraceName } from '../../components/ui/TraceName';
 import { findPrimaryFailedSpan } from '../../utils/failureAnalysis';
 import {
@@ -165,7 +166,11 @@ function TurnCard({
           <TraceName name={trace.name} />
         </Link>
         <span className="flex-1" />
-        <span>{formatDerivedDuration(durationMs)}</span>
+        {durationMs == null ? (
+          <UnavailableDuration />
+        ) : (
+          <span>{formatDerivedDuration(durationMs)}</span>
+        )}
         {usageVerified ? (
           <>
             <span>

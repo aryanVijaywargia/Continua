@@ -220,7 +220,11 @@ describe('ExecutionWaterfall reveal', () => {
   function renderLongWaterfall(spans: Span[]) {
     const tree = buildSpanTree(spans);
     const durations = buildDurations(spans);
-    const element = (revealTarget: string | null, expandedSpanIds = new Set(['root'])) => (
+    const element = (
+      revealTarget: string | null,
+      expandedSpanIds = new Set(['root']),
+      revealRequest = 0
+    ) => (
       <ExecutionWaterfall
         events={[]}
         rows={deriveVisibleRows(tree, expandedSpanIds)}
@@ -229,6 +233,7 @@ describe('ExecutionWaterfall reveal', () => {
         selectedSpanId={revealTarget}
         onSelectSpan={vi.fn()}
         revealTarget={revealTarget}
+        revealRequest={revealRequest}
         expandedSpanIds={expandedSpanIds}
         traceStartedAt={spans[0].started_at}
         traceEndedAt={spans[0].ended_at}
@@ -261,6 +266,19 @@ describe('ExecutionWaterfall reveal', () => {
     expect(stepList().scrollTop).toBe(0);
 
     rerender(element('step-40'));
+    expect(stepList().scrollTop).toBeGreaterThan(0);
+  });
+
+  it('scrolls to the selected step again on a reveal request (#657)', () => {
+    const { element, rerender } = renderLongWaterfall(buildLongTrace());
+
+    rerender(element('step-50'));
+    stepList().scrollTop = 0;
+    fireEvent.scroll(stepList());
+    rerender(element('step-50'));
+    expect(stepList().scrollTop).toBe(0);
+
+    rerender(element('step-50', new Set(['root']), 1));
     expect(stepList().scrollTop).toBeGreaterThan(0);
   });
 
