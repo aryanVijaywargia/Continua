@@ -41,7 +41,7 @@ func newAIRouter(t *testing.T, s store.Store, env config.AIConfig, token string)
 	}
 	reset := func() {
 		require.NoError(t, s.PutAISettings(context.Background(), map[string]string{
-			"provider": "", "base_url": "", "model": "", "fast_model": "", "capabilities": "", "consent/api.openai.com": "",
+			"provider": "", "base_url": "", "model": "", "fast_model": "", "capabilities": "", "fast_capabilities": "", "consent/api.openai.com": "",
 			"daily_token_cap": "",
 		}))
 	}
@@ -168,6 +168,16 @@ func TestAISettingsEndpoints(t *testing.T) {
 	rec = serveAI(t, router, http.MethodGet, settingsURL, "")
 	settings = decodeJSONBody[AISettings](t, rec)
 	assert.Equal(t, &caps, settings.Capabilities, "the measured capabilities are stored")
+
+	rec = serveAI(t, router, http.MethodPut, settingsURL, `{"fast_model":"qwen3:4b"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, &AICapabilities{ContextWindow: 8192}, decodeJSONBody[AISettings](t, rec).FastCapabilities)
+	rec = serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	tested := decodeJSONBody[AISettingsTest](t, rec)
+	require.NotNil(t, tested.FastCapabilities)
+	assert.True(t, tested.Tools)
+	assert.True(t, tested.FastCapabilities.Tools)
 
 	rec = serveAI(t, router, http.MethodPut, settingsURL, `{"daily_token_cap":50000}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

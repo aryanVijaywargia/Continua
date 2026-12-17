@@ -222,8 +222,8 @@ function AISettingsForm({
 
   const runTest = async () => {
     try {
-      const capabilities = await testAISettings();
-      setSettings((current) => ({ ...current, capabilities }));
+      const { fast_capabilities, ...capabilities } = await testAISettings();
+      setSettings((current) => ({ ...current, capabilities, fast_capabilities }));
       setNotice('The connection works.');
     } catch (err) {
       if (err instanceof ApiError && err.code === 'consent_required') {
@@ -485,7 +485,21 @@ function AISettingsForm({
         </div>
       ) : null}
 
-      {settings.provider ? <CapabilitiesSummary capabilities={settings.capabilities} /> : null}
+      {settings.provider ? (
+        <CapabilitiesSummary
+          capabilities={settings.capabilities}
+          withoutTools="This model does not call tools. The trace copilot can only summarize, and Investigate stays off."
+        />
+      ) : null}
+      {settings.fast_capabilities ? (
+        <div className="flex flex-col gap-1.5">
+          <p className="m-0 text-xs text-fg-2">Fast model {settings.fast_model}</p>
+          <CapabilitiesSummary
+            capabilities={settings.fast_capabilities}
+            withoutTools="This model does not call tools. It can only summarize."
+          />
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-1 border-t border-line pt-4">
         <label className="flex w-fit cursor-pointer items-center gap-2 text-[13px] font-medium text-fg">
@@ -549,7 +563,13 @@ function Field({
   );
 }
 
-function CapabilitiesSummary({ capabilities }: { capabilities?: AICapabilities }) {
+function CapabilitiesSummary({
+  capabilities,
+  withoutTools,
+}: {
+  capabilities?: AICapabilities;
+  withoutTools: string;
+}) {
   if (!capabilities?.tested_at) {
     return (
       <p className="m-0 text-xs text-fg-3">
@@ -563,13 +583,14 @@ function CapabilitiesSummary({ capabilities }: { capabilities?: AICapabilities }
       <dl className="m-0 flex flex-wrap gap-x-6 gap-y-1 text-xs">
         <Capability label="Tool calls" value={capabilities.tools ? 'Yes' : 'No'} />
         <Capability label="Parallel tool calls" value={capabilities.parallel_tools ? 'Yes' : 'No'} />
+        <Capability
+          label="Context window"
+          value={`${capabilities.context_window.toLocaleString()} tokens`}
+        />
         <Capability label="Tested" value={<DateTime relative value={capabilities.tested_at} />} />
       </dl>
       {capabilities.tools ? null : (
-        <p className="m-0 text-xs text-warn">
-          This model does not call tools. The trace copilot can only summarize, and Investigate
-          stays off.
-        </p>
+        <p className="m-0 text-xs text-warn">{withoutTools}</p>
       )}
     </div>
   );
