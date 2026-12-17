@@ -8,6 +8,33 @@ import (
 	"github.com/google/uuid"
 )
 
+type AiRun struct {
+	ID           uuid.UUID
+	ThreadID     uuid.UUID
+	Mode         string
+	Status       string
+	Provider     string
+	Model        string
+	InputTokens  int64
+	OutputTokens int64
+	ToolCalls    int64
+	BadCitations int64
+	EgressBytes  int64
+	Error        string
+	StartedAt    int64
+	FinishedAt   *int64
+}
+
+type AiThread struct {
+	ID        uuid.UUID
+	ProjectID uuid.UUID
+	ScopeKind string
+	ScopeID   string
+	Title     string
+	CreatedAt int64
+	UpdatedAt int64
+}
+
 type Project struct {
 	ID        uuid.UUID
 	Name      string

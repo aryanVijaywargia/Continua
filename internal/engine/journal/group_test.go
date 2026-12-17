@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"modernc.org/sqlite"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/store"
@@ -75,6 +76,32 @@ func TestWritesThatWaitCommitInGroups(t *testing.T) {
 		assert.Len(t, transactions, 2)
 		assert.Equal(t, writes+1, f.count(t, "SELECT count(*) FROM engine_runs"))
 	})
+}
+
+// The caller of a write that a transaction ran does not start another one for it.
+func TestNoTransactionWithoutAWrite(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	conn, err := f.db.WriteDB().Conn(ctx)
+	require.NoError(t, err)
+	commits := 0
+	require.NoError(t, conn.Raw(func(driverConn any) error {
+		driverConn.(sqlite.HookRegisterer).RegisterCommitHook(func() int32 {
+			commits++
+			return 0
+		})
+		return nil
+	}))
+	require.NoError(t, conn.Close())
+	const writes = 100
+	for range writes {
+		f.write(t, func(ctx context.Context, tx *journal.Tx) { require.NoError(t, tx.TouchRun(ctx, run.ID)) })
+	}
+	// The last write returns before its caller could lead again.
+	require.NoError(t, f.db.WithTx(ctx, func(store.Tx) error { return nil }))
+	assert.Equal(t, writes+1, commits)
 }
 
 // A write that fails undoes its own rows, and no other write of its group.

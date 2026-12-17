@@ -20,6 +20,22 @@ sql:
             go_type:
               import: "encoding/json"
               type: "RawMessage"
+          - column: "ai_steps.args_json"
+            go_type:
+              import: "encoding/json"
+              type: "RawMessage"
+          - column: "ai_steps.result_json"
+            go_type:
+              import: "encoding/json"
+              type: "RawMessage"
+          - column: "ai_steps.entity_ids_json"
+            go_type:
+              import: "encoding/json"
+              type: "RawMessage"
+          - column: "ai_steps.data_json"
+            go_type:
+              import: "encoding/json"
+              type: "RawMessage"
   # The platform queries ported to SQLite (#450), against the baseline in db/schema/.
   # The caller generates every id and binds every time: the schema has no defaults for
   # them. The Go types follow the column types: times are int64 microseconds since the
@@ -54,6 +70,12 @@ sql:
               import: "github.com/google/uuid"
               type: "UUID"
               pointer: true
+          - column: "ai_runs.thread_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "ai_steps.run_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "ai_steps.thread_id"
+            go_type: "github.com/google/uuid.UUID"
           # engine_run_id, engine_parent_run_id and engine_root_run_id
           - column: "traces.engine_*run_id"
             go_type:
@@ -81,6 +103,10 @@ sql:
           - column: "engine_runs.id"
             go_type: "github.com/google/uuid.UUID"
           - column: "engine_taken_calls.run_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "engine_denied_calls.run_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "engine_pass_calls.run_id"
             go_type: "github.com/google/uuid.UUID"
           - column: "spans.id"
             go_type: "github.com/google/uuid.UUID"

@@ -2,7 +2,9 @@ package journal
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -106,7 +108,8 @@ type Step struct {
 	SourceSeq   *int64
 	// Resumed is true when a new pass of the run got this step's recorded result.
 	Resumed bool
-	// Diverged is true for a model step whose call differed from the recorded one.
+	// Diverged is true for a model step whose call differed from the recorded one, and for
+	// a step with a name that a new pass called with other arguments.
 	Diverged bool
 	GateID   *uuid.UUID
 	// CompensatesSeq is, for an undo step, the step that it compensates.
@@ -185,10 +188,11 @@ func (t *Tx) InsertStep(ctx context.Context, st *Step) (Step, error) {
 }
 
 // UpdateStep writes the fields of st that change after a step begins: PassID,
-// Occurrence, Status, EffectiveInput, Output, IsError, Error, Attempt, ClientCallID,
-// JSONRPCID, ExecutorID, SourceRunID, SourceSeq, Resumed, Diverged, GateID,
-// CompletionOrder, UndoState, UndoSpec, PolicyVersion, PolicyRule, StartedAt and
-// EndedAt. A completed step without a completion order gets the run's next one.
+// Occurrence, ArgsHash, Effect, Status, Input, EffectiveInput, Output, IsError, Error,
+// Attempt, ClientCallID, JSONRPCID, ExecutorID, SourceRunID, SourceSeq, Resumed,
+// Diverged, GateID, CompletionOrder, UndoState, UndoSpec, PolicyVersion, PolicyRule,
+// StartedAt and EndedAt. A completed step without a completion order gets the run's next
+// one.
 func (t *Tx) UpdateStep(ctx context.Context, st *Step) (Step, error) {
 	completionOrder, err := t.completionOrder(ctx, st)
 	if err != nil {
@@ -200,7 +204,10 @@ func (t *Tx) UpdateStep(ctx context.Context, st *Step) (Step, error) {
 		Seq:               st.Seq,
 		PassID:            st.PassID,
 		Occurrence:        st.Occurrence,
+		ArgsHash:          st.ArgsHash,
+		Effect:            string(st.Effect),
 		Status:            string(st.Status),
+		InputRef:          c.encode(st.Input),
 		EffectiveInputRef: c.encode(st.EffectiveInput),
 		OutputRef:         c.encode(st.Output),
 		IsError:           flag(st.IsError),
@@ -286,27 +293,160 @@ func (r reader) NextStepKey(ctx context.Context, runID uuid.UUID, callKey string
 	return from + strconv.FormatInt(n+1, 10), nil
 }
 
-// StepsByOccurrence returns the run's steps with this call key and occurrence, in seq
-// order: the same call in the passes of the run.
-func (r reader) StepsByOccurrence(ctx context.Context, runID uuid.UUID, callKey string, occurrence int64) ([]Step, error) {
-	from, to := stepKeys(callKey)
-	rows, err := r.q.ListStepsByOccurrence(ctx, enginesqlite.ListStepsByOccurrenceParams{
-		RunID: runID, Occurrence: &occurrence, FromKey: from, ToKey: to,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list call %d of %q in run %s: %w", occurrence, callKey, runID, err)
-	}
-	return stepsWithCallKey(rows, callKey)
+// PassCall is a call of a pass, for which the journal looks up the steps of earlier passes.
+type PassCall struct {
+	RunID  uuid.UUID
+	PassID string
+	// Key is the call key: a step key without its number.
+	Key      string
+	Kind     StepKind
+	Server   *string
+	Tool     *string
+	StepName *string
+	ArgsHash string
 }
 
-// StepsInDoubt returns the run's in_doubt steps with this call key, in seq order.
-func (r reader) StepsInDoubt(ctx context.Context, runID uuid.UUID, callKey string) ([]Step, error) {
-	from, to := stepKeys(callKey)
-	rows, err := r.q.ListStepsInDoubt(ctx, enginesqlite.ListStepsInDoubtParams{RunID: runID, FromKey: from, ToKey: to})
+// StepsByOccurrence returns the steps with the key of the call and this occurrence, in seq
+// order: the same call in the other passes of the run. It leaves out the steps that the
+// pass had before.
+func (r reader) StepsByOccurrence(ctx context.Context, c *PassCall, occurrence int64) ([]Step, error) {
+	from, to := stepKeys(c.Key)
+	rows, err := r.q.ListStepsByOccurrence(ctx, enginesqlite.ListStepsByOccurrenceParams{
+		RunID: c.RunID, Occurrence: &occurrence, FromKey: from, ToKey: to, PassID: &c.PassID,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("list the steps %q of run %s in doubt: %w", callKey, runID, err)
+		return nil, fmt.Errorf("list call %d of %q in run %s: %w", occurrence, c.Key, c.RunID, err)
 	}
-	return stepsWithCallKey(rows, callKey)
+	return stepsWithCallKey(rows, c.Key)
+}
+
+// NextExecutorWithOutcomes returns the first executor after this one, in the order of their
+// ids, that holds a step of the run with a result or an error. It returns ErrNotFound after
+// the last.
+func (r reader) NextExecutorWithOutcomes(ctx context.Context, runID uuid.UUID, after string) (string, error) {
+	id, err := r.q.NextExecutorWithOutcomes(ctx, enginesqlite.NextExecutorWithOutcomesParams{RunID: runID, AfterExecutorID: &after})
+	if err != nil {
+		return "", rowErr(err, fmt.Sprintf("executor with outcomes of run %s after %q", runID, after))
+	}
+	return id, nil
+}
+
+// OldestOutcome returns the executor's oldest step with a result or an error for the call,
+// at any occurrence and with the same arguments. It leaves out the steps that the pass had
+// before.
+func (r reader) OldestOutcome(ctx context.Context, c *PassCall, executorID string) (Step, error) {
+	row, err := r.q.GetOldestOutcome(ctx, enginesqlite.GetOldestOutcomeParams{
+		RunID: c.RunID, ExecutorID: &executorID, Kind: string(c.Kind),
+		Server: c.Server, Tool: c.Tool, StepName: c.StepName, ArgsHash: &c.ArgsHash, PassID: &c.PassID,
+	})
+	if err != nil {
+		return Step{}, rowErr(err, fmt.Sprintf("outcome for %q of executor %q in run %s", c.Key, executorID, c.RunID))
+	}
+	return stepFromRow(&row)
+}
+
+// called is what the call names, without its arguments. Unlike a call key, no two calls
+// share it.
+func (c *PassCall) called() (string, error) {
+	called, err := json.Marshal([]any{c.Kind, c.Server, c.Tool, c.StepName})
+	if err != nil {
+		return "", fmt.Errorf("encode what %q calls: %w", c.Key, err)
+	}
+	return string(called), nil
+}
+
+// KeepPassCall records for Began that the pass began the step itself, or for GivenAway that
+// its call got the outcome of the step, which has other arguments.
+func (t *Tx) KeepPassCall(ctx context.Context, c *PassCall, st *Step, began bool) error {
+	called, err := c.called()
+	if err != nil {
+		return err
+	}
+	err = t.q.InsertPassCall(ctx, enginesqlite.InsertPassCallParams{
+		RunID: c.RunID, PassID: c.PassID, Called: called, Began: flag(began), ArgsHash: *st.ArgsHash, Seq: st.Seq,
+	})
+	if err != nil {
+		return fmt.Errorf("keep %s for pass %q: %w", stepName(st.RunID, st.Seq), c.PassID, err)
+	}
+	return nil
+}
+
+// Began reports whether the pass began a step for the call itself, or with anyArgs for the
+// call with any arguments.
+func (r reader) Began(ctx context.Context, c *PassCall, anyArgs bool) (bool, error) {
+	called, err := c.called()
+	if err != nil {
+		return false, err
+	}
+	if anyArgs {
+		_, err = r.q.GetPassCallWithAnyArgs(ctx, enginesqlite.GetPassCallWithAnyArgsParams{
+			RunID: c.RunID, PassID: c.PassID, Called: called, Began: 1,
+		})
+	} else {
+		_, err = r.q.GetPassCall(ctx, enginesqlite.GetPassCallParams{
+			RunID: c.RunID, PassID: c.PassID, Called: called, Began: 1, ArgsHash: c.ArgsHash,
+		})
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("whether pass %q of run %s began %q: %w", c.PassID, c.RunID, c.Key, err)
+	}
+	return true, nil
+}
+
+// GivenAway returns the step with the arguments of the call whose outcome the pass got for
+// a call with other arguments.
+func (r reader) GivenAway(ctx context.Context, c *PassCall) (Step, error) {
+	called, err := c.called()
+	if err != nil {
+		return Step{}, err
+	}
+	seq, err := r.q.GetPassCall(ctx, enginesqlite.GetPassCallParams{
+		RunID: c.RunID, PassID: c.PassID, Called: called, Began: 0, ArgsHash: c.ArgsHash,
+	})
+	if err != nil {
+		return Step{}, rowErr(err, fmt.Sprintf("step for %q of run %s that pass %q gave away", c.Key, c.RunID, c.PassID))
+	}
+	return r.Step(ctx, c.RunID, seq)
+}
+
+// OpenWrites returns the run's write steps with the key of the call that run or are in
+// doubt, in seq order.
+func (r reader) OpenWrites(ctx context.Context, c *PassCall) ([]Step, error) {
+	from, to := stepKeys(c.Key)
+	rows, err := r.q.ListOpenWrites(ctx, enginesqlite.ListOpenWritesParams{RunID: c.RunID, FromKey: from, ToKey: to})
+	if err != nil {
+		return nil, fmt.Errorf("list the open writes %q of run %s: %w", c.Key, c.RunID, err)
+	}
+	return stepsWithCallKey(rows, c.Key)
+}
+
+// StepsDenied returns the steps with the key of the call for which DenyCall denied a call
+// of the pass, in seq order.
+func (r reader) StepsDenied(ctx context.Context, c *PassCall) ([]Step, error) {
+	from, to := stepKeys(c.Key)
+	rows, err := r.q.ListStepsDenied(ctx, enginesqlite.ListStepsDeniedParams{
+		RunID: c.RunID, PassID: c.PassID, FromKey: from, ToKey: to,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the steps %q of run %s that denied pass %q: %w", c.Key, c.RunID, c.PassID, err)
+	}
+	return stepsWithCallKey(rows, c.Key)
+}
+
+// StepsOwed returns those of StepsDenied whose outcome the pass is owed: no call of the
+// pass got it after the denial.
+func (r reader) StepsOwed(ctx context.Context, c *PassCall) ([]Step, error) {
+	from, to := stepKeys(c.Key)
+	rows, err := r.q.ListStepsOwed(ctx, enginesqlite.ListStepsOwedParams{
+		RunID: c.RunID, PassID: c.PassID, FromKey: from, ToKey: to,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the steps %q of run %s owed to pass %q: %w", c.Key, c.RunID, c.PassID, err)
+	}
+	return stepsWithCallKey(rows, c.Key)
 }
 
 // stepKeys returns the range [from, to) that holds the step keys of a call key. It also
@@ -327,9 +467,10 @@ func stepsWithCallKey(rows []enginesqlite.EngineStep, callKey string) ([]Step, e
 // TakenStep still finds it for that call. The caller then gives the step to the new call
 // with UpdateStep.
 func (t *Tx) TakeCall(ctx context.Context, st *Step) error {
-	if err := t.q.InsertTakenCall(ctx, enginesqlite.InsertTakenCallParams{
-		RunID: st.RunID, ClientCallID: *st.ClientCallID, Seq: st.Seq,
-	}); err != nil {
+	err := t.q.InsertTakenCall(ctx, enginesqlite.InsertTakenCallParams{
+		RunID: st.RunID, ClientCallID: *st.ClientCallID, PassID: *st.PassID, Seq: st.Seq,
+	})
+	if err != nil {
 		return fmt.Errorf("take %s from call %q: %w", stepName(st.RunID, st.Seq), *st.ClientCallID, err)
 	}
 	return nil
@@ -338,11 +479,31 @@ func (t *Tx) TakeCall(ctx context.Context, st *Step) error {
 // TakenStep returns the run's step that the call with this id had until a later pass took
 // it over.
 func (r reader) TakenStep(ctx context.Context, runID uuid.UUID, clientCallID string) (Step, error) {
-	row, err := r.q.GetTakenStep(ctx, enginesqlite.GetTakenStepParams{RunID: runID, ClientCallID: clientCallID})
+	call, err := r.q.GetTakenCall(ctx, enginesqlite.GetTakenCallParams{RunID: runID, ClientCallID: clientCallID})
 	if err != nil {
 		return Step{}, rowErr(err, fmt.Sprintf("step of run %s that call %q had", runID, clientCallID))
 	}
-	return stepFromRow(&row)
+	return r.Step(ctx, runID, call.Seq)
+}
+
+// DenyCall records that the call of the pass was denied because the step was in doubt.
+func (t *Tx) DenyCall(ctx context.Context, st *Step, clientCallID, passID string) error {
+	err := t.q.InsertDeniedCall(ctx, enginesqlite.InsertDeniedCallParams{
+		RunID: st.RunID, ClientCallID: clientCallID, PassID: passID, Seq: st.Seq,
+	})
+	if err != nil {
+		return fmt.Errorf("deny call %q for %s: %w", clientCallID, stepName(st.RunID, st.Seq), err)
+	}
+	return nil
+}
+
+// DeniedStep returns the run's step for which the call with this id was denied.
+func (r reader) DeniedStep(ctx context.Context, runID uuid.UUID, clientCallID string) (Step, error) {
+	call, err := r.q.GetDeniedCall(ctx, enginesqlite.GetDeniedCallParams{RunID: runID, ClientCallID: clientCallID})
+	if err != nil {
+		return Step{}, rowErr(err, fmt.Sprintf("step of run %s that denied call %q", runID, clientCallID))
+	}
+	return r.Step(ctx, runID, call.Seq)
 }
 
 // RunningExecutors returns the executors that have a running write step.

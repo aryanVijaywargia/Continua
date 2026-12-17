@@ -8,6 +8,13 @@ import (
 	"github.com/google/uuid"
 )
 
+type EngineDeniedCall struct {
+	RunID        uuid.UUID
+	ClientCallID string
+	PassID       string
+	Seq          int64
+}
+
 type EngineExecutor struct {
 	ExecutorID     string
 	Kind           string
@@ -125,4 +132,11 @@ type EngineStep struct {
 	SpanID            string
 	StartedAt         *int64
 	EndedAt           *int64
+}
+
+type EngineTakenCall struct {
+	RunID        uuid.UUID
+	ClientCallID string
+	PassID       string
+	Seq          int64
 }

@@ -30,6 +30,7 @@ var t0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 type world struct {
 	store      store.Store
 	ingest     *ingest.Service
+	router     http.Handler
 	dispatcher *tools.Dispatcher
 	project    store.Project
 	other      store.Project
@@ -49,6 +50,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{
 		store:      s,
 		ingest:     service,
+		router:     router,
 		dispatcher: tools.NewDispatcher(router),
 		project:    testutil.CreateProject(t, s),
 		other:      testutil.CreateProject(t, s),
@@ -226,6 +228,28 @@ func TestCall_EveryToolDispatches(t *testing.T) {
 				assert.Equal(t, traceURL, result["baseline"].(map[string]any)["url"])
 			},
 		},
+		"search_traces": {
+			args: map[string]any{"query": "checkout", "filters": []any{
+				map[string]any{"field": "start_time", "op": "lte", "value": t0.Format(time.RFC3339)},
+			}},
+			check: func(t *testing.T, result map[string]any) {
+				traces := result["traces"].([]any)
+				require.Len(t, traces, 1)
+				assert.Equal(t, traceURL, traces[0].(map[string]any)["url"])
+			},
+		},
+		"search_spans": {
+			args: map[string]any{"query": "plan", "filters": []any{
+				map[string]any{"field": "trace_start_time", "op": "lte", "value": t0.Format(time.RFC3339)},
+			}},
+			check: func(t *testing.T, result map[string]any) {
+				spans := result["spans"].([]any)
+				require.Len(t, spans, 1)
+				span := spans[0].(map[string]any)
+				assert.Equal(t, traceURL+"&span=s-llm", span["url"])
+				assert.Equal(t, map[string]any{"untrusted": true, "source": "span.snippet", "text": "«plan»"}, span["snippet"])
+			},
+		},
 	}
 	for _, tool := range tools.Registry {
 		tc, ok := cases[tool.Name]
@@ -350,6 +374,17 @@ func TestCall_StaysInTheCallersProject(t *testing.T) {
 		assert.NotEqual(t, w.otherTrace.ID.String(), trace.(map[string]any)["id"])
 	}
 	assert.Len(t, traces, 2)
+
+	// The other project's trace and span have the names that these queries find here.
+	for tool, args := range map[string]map[string]any{
+		"search_traces": {"query": "checkout_agent"},
+		"search_spans":  {"query": "plan"},
+	} {
+		list := strings.TrimPrefix(tool, "search_")
+		assert.Len(t, w.call(t, tool, args)[list], 2, tool)
+		args["filters"] = []any{map[string]any{"field": "session_id", "op": "eq", "value": otherSession}}
+		assert.Empty(t, w.call(t, tool, args)[list], tool)
+	}
 
 	_, err := w.dispatcher.Call(ctx, w.project.ID, "list_traces", mustJSON(t, map[string]any{"project_id": w.other.ID}))
 	require.ErrorIs(t, err, tools.ErrInvalidArguments)
@@ -556,6 +591,11 @@ func TestCall_CutsAnOffsetPage(t *testing.T) {
 
 	next := w.call(t, "list_traces", map[string]any{"limit": 1, "offset": first.NextOffset})
 	assert.Equal(t, all[first.NextOffset].ID.String(), next["traces"].([]any)[0].(map[string]any)["id"])
+
+	small := tools.NewDispatcher(w.router, tools.CapResults(3000))
+	raw, err = small.Call(context.Background(), w.project.ID, "list_traces", nil)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(raw), 3000)
 }
 
 // A cursor-paged list over the cap is asked for again with a limit that fits, so its

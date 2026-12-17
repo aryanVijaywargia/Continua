@@ -3,6 +3,7 @@ package calls
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -60,15 +61,24 @@ func Complete(
 	}
 	err = engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 		run, held, err := heldStep(ctx, tx, projectID, runID, seq, c.ClientCallID)
+		if errors.Is(err, ErrNotHeld) && hasOutcome(&held) {
+			taken, lookup := tx.TakenStep(ctx, runID, c.ClientCallID)
+			if lookup == nil && taken.Seq == seq {
+				st = taken
+				return nil // a later pass took the outcome, which stays
+			}
+			if lookup != nil && !errors.Is(lookup, journal.ErrNotFound) {
+				return lookup
+			}
+		}
 		if err != nil {
 			return err
 		}
 		st = held
-		switch st.Status {
-		case journal.StepStatusRunning, journal.StepStatusInDoubt:
-		case journal.StepStatusCompleted, journal.StepStatusFailed, journal.StepStatusReplayed:
+		if hasOutcome(&st) {
 			return nil
-		default:
+		}
+		if st.Status != journal.StepStatusRunning && st.Status != journal.StepStatusInDoubt {
 			return fmt.Errorf("step %d of run %s is %s: %w", seq, runID, st.Status, ErrNotHeld)
 		}
 		if c.OutcomeUnknown && st.Effect == journal.StepEffectWrite {
@@ -136,7 +146,8 @@ func Abandon(
 	return st, err
 }
 
-// heldStep returns the step of the project's run that the call with this id holds.
+// heldStep returns the step of the project's run that the call with this id holds. With
+// ErrNotHeld it returns the step that another call holds.
 func heldStep(
 	ctx context.Context, tx *journal.Tx, projectID, runID uuid.UUID, seq int64, clientCallID string,
 ) (journal.Run, journal.Step, error) {
@@ -149,7 +160,7 @@ func heldStep(
 		return journal.Run{}, journal.Step{}, err
 	}
 	if st.ClientCallID == nil || *st.ClientCallID != clientCallID {
-		return journal.Run{}, journal.Step{}, fmt.Errorf("step %d of run %s: %w", seq, runID, ErrNotHeld)
+		return journal.Run{}, st, fmt.Errorf("step %d of run %s: %w", seq, runID, ErrNotHeld)
 	}
 	return run, st, nil
 }

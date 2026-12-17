@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -39,8 +41,11 @@ type Store interface {
 	) ([]TraceRead, error)
 	CountTracesBySession(ctx context.Context, scope Scope, sessionID uuid.UUID) (int64, error)
 	// ListTracesFiltered returns the traces that match filter, and their total. It fails
-	// with a *TraceFilterValidationError when filter.Validate does.
+	// as filter.Validate does.
 	ListTracesFiltered(ctx context.Context, filter TraceFilter) (TraceSearchResult, error)
+	// SearchSpans returns the spans that match search, best match first. It fails as
+	// search.Validate does.
+	SearchSpans(ctx context.Context, search SpanSearch) ([]SpanMatch, error)
 
 	// ListSpanSummariesByTrace returns the spans of a trace without their payloads.
 	ListSpanSummariesByTrace(ctx context.Context, scope Scope, traceID uuid.UUID) ([]SpanSummary, error)
@@ -73,6 +78,38 @@ type Store interface {
 	// PutAISettings stores each value under its key, in one write transaction. An empty
 	// value deletes the key.
 	PutAISettings(ctx context.Context, values map[string]string) error
+
+	CreateAIThread(ctx context.Context, thread *AIThread) error
+	// GetAIThread fails with ErrNotFound when the project has no such thread.
+	GetAIThread(ctx context.Context, scope Scope, id uuid.UUID) (AIThread, error)
+	// ListAIThreads returns the project's threads, the last used first.
+	ListAIThreads(ctx context.Context, scope Scope, filter AIThreadFilter, limit, offset int32) ([]AIThread, error)
+	// DeleteAIThread deletes the thread with its runs and steps. It fails with
+	// ErrNotFound when the project has no such thread.
+	DeleteAIThread(ctx context.Context, scope Scope, id uuid.UUID) error
+	// CreateAIRun stores a new run with its first step, in one write transaction. The
+	// thread becomes the last used one, and gets title when it has none. It fails with
+	// ErrNotFound when the thread is gone.
+	CreateAIRun(ctx context.Context, run *AIRun, title string, first *AIStep) error
+	// GetAIRun fails with ErrNotFound when no thread of the project has the run.
+	GetAIRun(ctx context.Context, scope Scope, id uuid.UUID) (AIRun, error)
+	// ListAIRuns returns the runs of a thread, oldest first.
+	ListAIRuns(ctx context.Context, threadID uuid.UUID) ([]AIRun, error)
+	// SaveAIRun updates the status, counters and error of a running run, adds steps, and
+	// adds usage to its day when it is not nil, in one write transaction. It fails with
+	// ErrNotFound when the run is deleted or no longer running.
+	SaveAIRun(ctx context.Context, run *AIRun, usage *AIUsage, steps ...AIStep) error
+	// ListAIStepsAfter returns the first steps of the run with a seq over after, in
+	// order and without results.
+	ListAIStepsAfter(ctx context.Context, runID uuid.UUID, after int64, limit int32) ([]AIStep, error)
+	// ListAIThreadSteps returns the steps of every run of the thread without results,
+	// grouped by run and in order in each run.
+	ListAIThreadSteps(ctx context.Context, threadID uuid.UUID) ([]AIStep, error)
+	// InterruptAIRuns sets each running run of the project to interrupted, with a last
+	// step of kind finish that holds data.
+	InterruptAIRuns(ctx context.Context, scope Scope, now time.Time, data json.RawMessage) error
+	// AITokensOn returns the input and output tokens of every model on a UTC day.
+	AITokensOn(ctx context.Context, day string) (int64, error)
 
 	// WithTx runs fn in one write transaction. The writes commit when fn returns nil;
 	// otherwise none of them do, and WithTx returns fn's error. When the database

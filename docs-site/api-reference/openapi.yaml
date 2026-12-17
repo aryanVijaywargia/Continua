@@ -1363,13 +1363,46 @@ paths:
         `in_doubt`, or was taken over by a later pass. Only claimCall takes a gate's
         decision.
 
-        A new pass of the run resumes the steps of a pass whose executor is gone. The
-        first call with a call key and `occurrence` of the earlier pass takes over its
-        step: a recorded result comes back as `replay` with `resumed`, a recorded error
-        as `deny`, and a read that has neither runs again. A write that has neither is
-        `in_doubt`. It may have run, so it never gets `execute` again: the server answers
-        `deny` for it, and for each further call of the run with the same call key. Every
-        other call makes a new step.
+        A new pass of the run replays the history of each pass whose executor is gone. It
+        gets each recorded outcome at most once. A write is never dropped and never
+        repeated in silence: when the server can be sure of neither, it answers `deny`.
+        The first rule that applies to a new call decides:
+
+        1. The pass was denied for an equal call whose outcome arrived since then, with
+           completeCall. The call gets that outcome, and does not run.
+        2. The pass got `execute` for a new step with this call before. It is past the
+           history of the call and on its own, and gets no outcome of another pass for it
+           any more. Rule 6 is next.
+        3. A gone pass left a step with the same arguments and `occurrence`. A recorded
+           result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
+           read that has neither runs again.
+        4. A gone pass left an outcome for the same arguments at another `occurrence`. The
+           call gets the oldest one.
+        5. The call has a `step_name`, and a gone pass left a step with this name and
+           `occurrence`, and with other arguments. The call gets that step as in rule 3,
+           with `diverged`. A read that runs again runs with the new arguments. This rule
+           ends for a name when the pass gets `execute` for a new step with it, or `deny`
+           by rule 6.
+        6. The call is a write that may have run. It gets `deny`: while an equal write of
+           the run is `in_doubt`, also when the executor of that one is attached again;
+           when another call of the pass got the outcome of this one by rule 5; and after
+           the pass was denied for the same `step_name`.
+        7. The call gets `execute`, as a new step.
+
+        Calls are equal when they have the same call key and arguments. For rule 6, two
+        calls with one `step_name` are equal with any arguments.
+
+        A denied call stays denied when it is repeated. A write without an outcome stays
+        `in_doubt` in each later pass too, so a new pass does not help before the outcome
+        arrives.
+
+        The server can see the end of an executor a little late. So a write that another
+        pass made too, and whose executor still holds its attachment, waits up to 250 ms
+        for the end of that attachment before rule 7. If the server does not see the end
+        in that time, the write runs, and by rule 2 the next equal calls of the pass do.
+
+        The server answers `400` for arguments that are nested deeper than 9,999 levels,
+        and the call does not run.
       tags:
         - Calls
       parameters:
@@ -1466,12 +1499,15 @@ paths:
 
         Only the caller that holds the step can complete it, named by `client_call_id`;
         another one gets `409` with code `call_not_held`. A repeated request changes
-        nothing and returns the step. A late result also settles a step that is
-        `in_doubt`, and the server records it when the run has ended.
+        nothing and returns the step. The executor needs no attachment, so it can still
+        report a result after it closed the attachment or lost it. Such a late result
+        settles a step that is `in_doubt`. The server records it also when the run has
+        ended.
 
         A result over 8 MiB does not fail the call. The step completes, and the journal
         keeps the start of the result in its place: `output.truncated` is true. The
-        server reads at most 64 MiB. It answers `413` for a larger request and leaves the
+        server reads at most 64 MiB, and a result has at most 9,999 levels of nesting. It
+        answers `413` for a larger request and `400` for a deeper result, and leaves the
         step as it is; complete the step with `error` then, and do not send the call
         again.
       tags:
@@ -1976,9 +2012,15 @@ paths:
       operationId: attachExecutor
       summary: Hold an executor's attachment open
       description: |
-        The executor keeps this request open for its whole life. The server answers
-        `200` at once, then writes a newline every 10 s. It ends the body only when it
-        stops; the executor then attaches again to the next server.
+        The executor keeps this request open while the caller that it works for, such as
+        the agent of a shim, is alive. It closes the request as soon as that caller is
+        gone, also when it still waits for the results of calls, and does not attach
+        again. While the attachment is open, the caller counts as alive, and a new pass
+        runs its own calls instead of resuming those of this executor. The executor can
+        still report late results with completeCall after it closed the request.
+
+        The server answers `200` at once, then writes a newline every 10 s. It ends the
+        body only when it stops; the executor then attaches again to the next server.
 
         When the connection drops, the server marks the executor's `running` write steps
         `in_doubt` at once. It marks none during the start grace (`ENGINE_START_GRACE`,
@@ -2252,7 +2294,7 @@ paths:
         name: list_traces
         readOnly: true
         maxResultBytes: 24000
-        description: 'List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q searches trace names and user ids. Returns each trace''s id, name, status, timings, token and cost totals, error count and url. Page with limit and offset; a page cut to fit has next_offset, the offset of the next trace.'
+        description: 'List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q is a keyword search over traces and their spans. Returns each trace''s id, name, status, timings, token and cost totals, error count and url. Page with limit and offset; a page cut to fit has next_offset, the offset of the next trace.'
       summary: List traces
       tags:
         - Traces
@@ -2278,9 +2320,10 @@ paths:
             format: uuid
         - name: q
           in: query
-          description: Full-text search query (searches trace name and user_id)
+          description: Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character.
           schema:
             type: string
+            maxLength: 1000
         - name: sort_by
           in: query
           description: Sort traces by started time. Ignored when q is present.
@@ -2418,6 +2461,130 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: The search took longer than 15 seconds; use fewer or rarer words
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/traces/search:
+    post:
+      operationId: searchTraces
+      summary: Search traces
+      description: |
+        Finds traces with typed filters and an optional keyword query. Each filter tests
+        one field; a trace must pass all of them. The span fields (kind, model, provider)
+        keep a trace when one of its spans passes all of the filters on them.
+
+        Without a query the newest trace is first, and a cursor continues after the last
+        trace of its page. With a query, the traces with a field equal to it are first,
+        then the traces that match in their own fields, then those that match in a span
+        only; the best match is first in each group. New traces change the ranks, so with
+        a query a trace can move between two pages.
+
+        A query matches, without case, as a part of the trace's name, trace_id, user id
+        or session external id, or of a span's name, status message or span id. A query
+        of 8 to 36 hex digits and dashes also matches as a part of the trace's id. A
+        query also matches word by word, in any order. On the default SQLite store, every
+        word must be in those fields of the trace, or of one span; a word matches without
+        case and accents, but not by its stem. On a Postgres store, a word matches by its
+        English stem, and only in the trace's name and user id, or in a span's name.
+      tags:
+        - Traces
+      x-continua-tool:
+        name: search_traces
+        readOnly: true
+        maxResultBytes: 24000
+        description: Find traces with typed filters and an optional keyword query. Returns ids, rollups (duration, spans, errors, cost, tokens) and deep links. One span must pass all the kind, model and provider filters. So ne on one of them keeps a trace that has the value on one span and not on another. With a query, new traces can shift the next page, so a trace can repeat or be missed.
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TraceSearchRequest'
+      responses:
+        '200':
+          description: The page of matching traces
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TraceSearchResponse'
+        '400':
+          description: The query is too long or has a NUL character (code invalid_request); a filter names an unknown field, an op that its field does not take, or a value of the wrong type, or there are too many filters or values (code invalid_filter); or the cursor is not valid (code invalid_cursor)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: The search took longer than 15 seconds; use fewer or rarer words
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/spans/search:
+    post:
+      operationId: searchSpans
+      summary: Search spans by keyword
+      description: |
+        Finds spans by a keyword query on their name, status message and span id, best
+        match first. The query matches as a part of one of them, or when every one of its
+        words is in them, without case. On the default SQLite store a word also matches
+        without accents, but not by its stem; on a Postgres store it matches by its
+        English stem, in the name and status message only. The snippet shows each matched
+        word between « and ». A span that matched only a part of a word has no snippet on
+        SQLite, and one without marks on Postgres.
+
+        The filters test the span, except those on a field that only a trace has, such as
+        user_id, and those with the prefix trace_, such as trace_status: they test the
+        span's trace.
+      tags:
+        - Spans
+      x-continua-tool:
+        name: search_spans
+        readOnly: true
+        maxResultBytes: 24000
+        description: Keyword search over span names, status messages and span ids. The filters status, name, start_time, duration_ms, total_cost, tokens_in and tokens_out test the span; trace_status and the other trace_ fields test its trace. The answer gives duration_ms as latency_ms, and status running as SCHEDULED or STARTED. Returns trace and span ids, a snippet of the match and a deep link. New spans can shift the next page, so a span can repeat or be missed.
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SpanSearchRequest'
+      responses:
+        '200':
+          description: The page of matching spans
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpanSearchResponse'
+        '400':
+          description: The query is blank, is too long or has a NUL character (code invalid_request); a filter is not valid (code invalid_filter); or the cursor is not valid (code invalid_cursor)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: The search took longer than 15 seconds; use fewer or rarer words
           content:
             application/json:
               schema:
@@ -3072,6 +3239,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/AIBodyTooLarge'
   /api/ai/settings/test:
     post:
       operationId: testAISettings
@@ -3121,8 +3290,268 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/ai/threads:
+    get:
+      operationId: listAIThreads
+      summary: List the AI threads of the project
+      description: Returns the conversations of the selected project, the last used first.
+      tags:
+        - AI
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+        - name: scope_kind
+          in: query
+          description: Only the threads with this scope.
+          schema:
+            $ref: '#/components/schemas/AIScopeKind'
+        - name: scope_id
+          in: query
+          description: Only the threads about the trace, session or engine run with this id.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          description: The most threads to return.
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          description: The number of threads to skip.
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: The threads, without their runs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIThreadList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      operationId: createAIThread
+      summary: Create an AI thread
+      description: |
+        Creates an empty conversation in the selected project. A thread without a title
+        gets one from its first message.
+      tags:
+        - AI
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AIThreadCreate'
+      responses:
+        '201':
+          description: The new thread
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIThread'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AIRemoteChange'
+        '413':
+          $ref: '#/components/responses/AIBodyTooLarge'
+  /api/ai/threads/{id}:
+    get:
+      operationId: getAIThread
+      summary: Read an AI thread with its runs
+      description: |
+        Returns the thread and its runs, oldest first, each with the events that it has
+        so far. Follow a run with the status `running` from its last event with
+        `GET /api/ai/runs/{id}/events?after=<seq>`.
+      tags:
+        - AI
+      parameters:
+        - $ref: '#/components/parameters/AIThreadId'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: The thread
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIThreadDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/AINotFound'
+    delete:
+      operationId: deleteAIThread
+      summary: Delete an AI thread
+      description: Deletes the thread with its runs. An active run is cancelled first.
+      tags:
+        - AI
+      parameters:
+        - $ref: '#/components/parameters/AIThreadId'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '204':
+          description: The thread is gone
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AIRemoteChange'
+        '404':
+          $ref: '#/components/responses/AINotFound'
+  /api/ai/threads/{id}/runs:
+    post:
+      operationId: startAIRun
+      summary: Ask a question in an AI thread
+      description: |
+        Stores the message, starts a run on it, and answers with the event stream of the
+        run, as `GET /api/ai/runs/{id}/events` does from the first event. The run reads the
+        project's data with read-only tools. It goes on when the client disconnects.
+
+        A thread has one active run, and a server has two. Each run has limits on its
+        turns, tool calls, input tokens and time, which `run.started` names. At a limit the
+        model answers with what it has, and the run ends with the status `budget`.
+      tags:
+        - AI
+      parameters:
+        - $ref: '#/components/parameters/AIThreadId'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AIRunRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/AIEventStream'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AIRemoteChange'
+        '404':
+          $ref: '#/components/responses/AINotFound'
+        '409':
+          description: |
+            The run cannot start: the thread has an active run (code `run_active`), no
+            model is configured (`ai_not_configured`), the user has not agreed to send data
+            to the provider's host (`consent_required`), or the model does not call tools
+            and the question needs them (`tools_required`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/AIBodyTooLarge'
+        '429':
+          description: |
+            The server works on two runs already (code `too_many_runs`), or the runs of
+            today used the daily token cap (`daily_token_cap`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The server is stopping, with code `server_stopping`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/ai/runs/{id}/events:
+    get:
+      operationId: streamAIRunEvents
+      summary: Follow an AI run
+      description: |
+        Sends the stored events of the run with a `seq` over `after`, then the new ones as
+        they happen, with none left out and none twice. The stream ends after
+        `run.finished`. A client that loses the connection asks again with the last `seq`
+        that it got.
+      tags:
+        - AI
+      parameters:
+        - $ref: '#/components/parameters/AIRunId'
+        - $ref: '#/components/parameters/SelectedProjectId'
+        - name: after
+          in: query
+          description: The `seq` of the last event that the client has.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          $ref: '#/components/responses/AIEventStream'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/AINotFound'
+  /api/ai/runs/{id}/cancel:
+    post:
+      operationId: cancelAIRun
+      summary: Cancel an AI run
+      description: |
+        Stops the run, waits for its end and returns it. A run that has ended stays as it
+        is.
+      tags:
+        - AI
+      parameters:
+        - $ref: '#/components/parameters/AIRunId'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: The run after its end
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AIRemoteChange'
+        '404':
+          $ref: '#/components/responses/AINotFound'
 components:
   responses:
+    AIEventStream:
+      description: |
+        Server-sent events. Each one has its type in `event` and an `AIRunEvent` in `data`.
+        A comment line, `: ping`, comes every 15 s.
+      content:
+        text/event-stream:
+          schema:
+            type: string
+    AINotFound:
+      description: The project has no such thread or run
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    AIBodyTooLarge:
+      description: The request body has more than 256 KB, with code `body_too_large`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    AIRemoteChange:
+      description: |
+        A change from a client that is not on this machine, on a server without a bearer
+        token, with code `remote_change`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     EngineUnavailable:
       description: |
         The engine is not available on this server: it stores its data in SQLite (no
@@ -3218,6 +3647,22 @@ components:
       schema:
         type: string
         format: uuid
+    AIThreadId:
+      name: id
+      in: path
+      required: true
+      description: The thread id
+      schema:
+        type: string
+        format: uuid
+    AIRunId:
+      name: id
+      in: path
+      required: true
+      description: The id of the AI run
+      schema:
+        type: string
+        format: uuid
     StepSeq:
       name: seq
       in: path
@@ -3266,6 +3711,7 @@ components:
         - redact
         - remote_host
         - consent_required
+        - daily_token_cap
         - providers
       properties:
         provider:
@@ -3297,6 +3743,10 @@ components:
           description: Whether the user must agree before data goes to `remote_host`.
         capabilities:
           $ref: '#/components/schemas/AICapabilities'
+        daily_token_cap:
+          type: integer
+          format: int64
+          description: The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.
         providers:
           type: array
           description: The providers that the server supports.
@@ -3375,6 +3825,339 @@ components:
           type: boolean
         consent_host:
           type: string
+        daily_token_cap:
+          type: integer
+          format: int64
+          minimum: 0
+    AIScopeKind:
+      type: string
+      description: What a thread is about.
+      enum:
+        - project
+        - trace
+        - session
+        - run
+    AIThread:
+      type: object
+      required:
+        - id
+        - scope_kind
+        - title
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        scope_kind:
+          $ref: '#/components/schemas/AIScopeKind'
+        scope_id:
+          type: string
+          description: The id of the trace, session or engine run. A thread about the project has none.
+        title:
+          type: string
+          description: Empty until the first message.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+          description: When the last run started.
+    AIThreadList:
+      type: object
+      required:
+        - threads
+      properties:
+        threads:
+          type: array
+          items:
+            $ref: '#/components/schemas/AIThread'
+    AIThreadCreate:
+      type: object
+      required:
+        - scope_kind
+      properties:
+        scope_kind:
+          $ref: '#/components/schemas/AIScopeKind'
+        scope_id:
+          type: string
+          format: uuid
+          description: The id of the trace, session or engine run; none for a thread about the project.
+        title:
+          type: string
+          description: One line of at most 80 characters.
+    AIThreadDetail:
+      type: object
+      required:
+        - thread
+        - runs
+      properties:
+        thread:
+          $ref: '#/components/schemas/AIThread'
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/AIThreadRun'
+    AIThreadRun:
+      type: object
+      required:
+        - run
+        - events
+      properties:
+        run:
+          $ref: '#/components/schemas/AIRun'
+        events:
+          type: array
+          description: The events so far, in order.
+          items:
+            $ref: '#/components/schemas/AIRunEvent'
+    AIRunMode:
+      type: string
+      description: '`fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.'
+      enum:
+        - fast
+        - pro
+    AIRunStatus:
+      type: string
+      description: '`budget` is a run that a limit ended, and `interrupted` one that a server stop ended. Neither resumes by itself.'
+      enum:
+        - running
+        - done
+        - failed
+        - cancelled
+        - interrupted
+        - budget
+    AIRun:
+      type: object
+      required:
+        - id
+        - thread_id
+        - mode
+        - status
+        - provider
+        - model
+        - usage
+        - started_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        thread_id:
+          type: string
+          format: uuid
+        mode:
+          $ref: '#/components/schemas/AIRunMode'
+        status:
+          $ref: '#/components/schemas/AIRunStatus'
+        provider:
+          type: string
+        model:
+          type: string
+        usage:
+          $ref: '#/components/schemas/AIRunUsage'
+        error:
+          type: string
+          description: Why a `failed` run failed.
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+    AIRunUsage:
+      type: object
+      required:
+        - input_tokens
+        - output_tokens
+        - tool_calls
+        - bad_citations
+        - egress_bytes
+      properties:
+        input_tokens:
+          type: integer
+          format: int64
+          description: The input tokens of every turn, the cached ones included.
+        output_tokens:
+          type: integer
+          format: int64
+        tool_calls:
+          type: integer
+          format: int64
+        bad_citations:
+          type: integer
+          format: int64
+          description: The citations of things that the run never read.
+        egress_bytes:
+          type: integer
+          format: int64
+          description: The bytes of questions and recorded data that went to a provider on another machine, after redaction. Data that several turns send again counts once.
+    AIRunLimits:
+      type: object
+      required:
+        - turns
+        - tool_calls
+        - input_tokens
+        - seconds
+      properties:
+        turns:
+          type: integer
+        tool_calls:
+          type: integer
+          format: int64
+        input_tokens:
+          type: integer
+          format: int64
+        seconds:
+          type: integer
+          format: int64
+    AIRunRequest:
+      type: object
+      required:
+        - message
+        - mode
+      properties:
+        message:
+          type: string
+          description: The question, of at most 32 KB.
+        mode:
+          $ref: '#/components/schemas/AIRunMode'
+        context:
+          $ref: '#/components/schemas/AIRunContext'
+    AIRunContext:
+      type: object
+      description: What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
+      properties:
+        trace_id:
+          type: string
+          format: uuid
+        span_id:
+          type: string
+          description: The `span_id` of the selected span. It needs `trace_id`.
+        session_id:
+          type: string
+          format: uuid
+    AIRunEvent:
+      type: object
+      description: |
+        One event of a run. Each type has its own fields:
+
+        - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+        - `plan`: `text`, of a `pro` run
+        - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
+          looks at
+        - `tool.finished`: the same, and `tool_seq`, `text` (one line about the result),
+          `entities`, `duration_ms`, and `failed` when the tool failed
+        - `evidence`: the one entity in `entities` that the text after it cites
+        - `text.delta`: `text`, the next piece of the answer
+        - `usage`: `usage` so far, at the end of each model turn
+        - `error`: `text`, before `run.finished` of a `failed` run
+        - `run.finished`: `status`, `usage`, and `reason`, the limit that ended a run with
+          the status `budget`
+
+        The text cites entities as `[[trace:<id>]]`, `[[span:<trace id>/<span_id>]]`,
+        `[[session:<id>]]` and `[[run:<id>]]`. The run read each of them. A citation of
+        something else comes as `[[unverified:<kind>:<id>]]`: show it as no evidence.
+      required:
+        - seq
+        - run_id
+        - type
+        - created_at
+      properties:
+        seq:
+          type: integer
+          format: int64
+          description: Counts from 1 in the run.
+        run_id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum:
+            - run.started
+            - plan
+            - tool.started
+            - tool.finished
+            - evidence
+            - text.delta
+            - usage
+            - error
+            - run.finished
+        created_at:
+          type: string
+          format: date-time
+        text:
+          type: string
+        mode:
+          $ref: '#/components/schemas/AIRunMode'
+        provider:
+          type: string
+        model:
+          type: string
+        limits:
+          $ref: '#/components/schemas/AIRunLimits'
+        tool:
+          type: string
+        args:
+          type: object
+          additionalProperties: true
+          description: The arguments of the tool call.
+        tool_seq:
+          type: integer
+          format: int64
+          description: The `seq` of the `tool.started` event of the call.
+        context:
+          type: boolean
+        failed:
+          type: boolean
+        entities:
+          type: array
+          items:
+            $ref: '#/components/schemas/AIEntity'
+        duration_ms:
+          type: integer
+          format: int64
+        usage:
+          $ref: '#/components/schemas/AIRunUsage'
+        status:
+          $ref: '#/components/schemas/AIRunStatus'
+        reason:
+          type: string
+          enum:
+            - turns
+            - tool_calls
+            - input_tokens
+            - output_tokens
+            - context_window
+            - time
+            - daily_tokens
+    AIEntity:
+      type: object
+      required:
+        - kind
+        - id
+        - url
+      properties:
+        kind:
+          type: string
+          enum:
+            - trace
+            - span
+            - session
+            - run
+        trace_id:
+          type: string
+          description: The trace of a span or of an engine run.
+        id:
+          type: string
+          description: The entity's id; for a span, its `span_id`.
+        name:
+          type: string
+        status:
+          type: string
+        url:
+          type: string
+          description: The console page of the entity, as a path.
     Error:
       type: object
       required:
@@ -4854,6 +5637,369 @@ components:
         created_at:
           type: string
           format: date-time
+    SearchFilter:
+      type: object
+      description: |
+        One condition: field op value. The ops a field takes depend on its type:
+        text fields (name, user_id, environment, release, model, provider,
+        engine_instance_key, engine_definition_name, engine_definition_version,
+        engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+        exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+        take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+        engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+        total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+        gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
+        ne also keeps rows where the field has no value. A filter on an engine field
+        keeps engine runs only.
+      required:
+        - field
+        - op
+      properties:
+        field:
+          type: string
+          description: |
+            status is running, completed or failed. kind is the span kind: llm, tool,
+            chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+            custom. kind, model and provider test a span; the other
+            fields test the trace. start_time is the trace start, or the time the server
+            received it. session_id is the session's id (a UUID), not its external id.
+            duration_ms has no value while a trace runs.
+          enum:
+            - status
+            - name
+            - user_id
+            - session_id
+            - environment
+            - release
+            - tags
+            - start_time
+            - duration_ms
+            - total_cost
+            - tokens_in
+            - tokens_out
+            - error_count
+            - kind
+            - model
+            - provider
+            - engine_run_id
+            - engine_parent_run_id
+            - engine_root_run_id
+            - engine_instance_key
+            - engine_definition_name
+            - engine_definition_version
+            - engine_run_status
+            - engine_child_key
+            - engine_child_depth
+            - engine_projection_state
+          x-enum-varnames:
+            - SearchFieldStatus
+            - SearchFieldName
+            - SearchFieldUserID
+            - SearchFieldSessionID
+            - SearchFieldEnvironment
+            - SearchFieldRelease
+            - SearchFieldTags
+            - SearchFieldStartTime
+            - SearchFieldDurationMs
+            - SearchFieldTotalCost
+            - SearchFieldTokensIn
+            - SearchFieldTokensOut
+            - SearchFieldErrorCount
+            - SearchFieldKind
+            - SearchFieldModel
+            - SearchFieldProvider
+            - SearchFieldEngineRunID
+            - SearchFieldEngineParentRunID
+            - SearchFieldEngineRootRunID
+            - SearchFieldEngineInstanceKey
+            - SearchFieldEngineDefinitionName
+            - SearchFieldEngineDefinitionVersion
+            - SearchFieldEngineRunStatus
+            - SearchFieldEngineChildKey
+            - SearchFieldEngineChildDepth
+            - SearchFieldEngineProjectionState
+        op:
+          type: string
+          enum:
+            - eq
+            - ne
+            - in
+            - gte
+            - lte
+            - contains
+            - exists
+          x-enum-varnames:
+            - SearchOpEq
+            - SearchOpNe
+            - SearchOpIn
+            - SearchOpGte
+            - SearchOpLte
+            - SearchOpContains
+            - SearchOpExists
+        value:
+          description: A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.
+    SpanSearchFilter:
+      type: object
+      x-go-type: SearchFilter
+      description: |
+        One condition: field op value. The ops a field takes depend on its type:
+        text fields (name, user_id, environment, release, model, provider,
+        engine_instance_key, engine_definition_name, engine_definition_version,
+        engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+        exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+        take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+        engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+        total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+        gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+        field with the prefix trace_ takes the ops of the field without it. ne also keeps
+        rows where the field has no value. A filter on an engine field keeps engine runs
+        only.
+      required:
+        - field
+        - op
+      properties:
+        field:
+          type: string
+          description: |
+            status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
+            kind, model and provider test the span. trace_status, trace_name,
+            trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
+            trace_tokens_out test the span's trace, and so do user_id, session_id,
+            environment, release, tags, error_count and the engine fields, which a span
+            does not have. status and trace_status are running, completed or failed. kind
+            is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
+            evaluator, guardrail or custom. session_id is the session's id (a UUID), not
+            its external id. duration_ms and trace_duration_ms have no value before the
+            end of the span or trace.
+          enum:
+            - status
+            - name
+            - user_id
+            - session_id
+            - environment
+            - release
+            - tags
+            - start_time
+            - duration_ms
+            - total_cost
+            - tokens_in
+            - tokens_out
+            - error_count
+            - kind
+            - model
+            - provider
+            - engine_run_id
+            - engine_parent_run_id
+            - engine_root_run_id
+            - engine_instance_key
+            - engine_definition_name
+            - engine_definition_version
+            - engine_run_status
+            - engine_child_key
+            - engine_child_depth
+            - engine_projection_state
+            - trace_status
+            - trace_name
+            - trace_start_time
+            - trace_duration_ms
+            - trace_total_cost
+            - trace_tokens_in
+            - trace_tokens_out
+        op:
+          type: string
+          enum:
+            - eq
+            - ne
+            - in
+            - gte
+            - lte
+            - contains
+            - exists
+        value:
+          description: A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.
+    TraceSearchRequest:
+      type: object
+      properties:
+        query:
+          type: string
+          maxLength: 1000
+          description: Keywords or a part of a name, message or id; no NUL character
+        filters:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SearchFilter'
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+        cursor:
+          type: string
+          description: The next_cursor of the previous page
+    TraceSearchHit:
+      type: object
+      x-continua-entity: trace
+      required:
+        - id
+        - trace_id
+        - name
+        - status
+        - started_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        trace_id:
+          type: string
+          description: External trace identifier
+        name:
+          type: string
+        status:
+          type: string
+          enum:
+            - RUNNING
+            - COMPLETED
+            - FAILED
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        duration_ms:
+          type: integer
+          format: int64
+        total_spans:
+          type: integer
+        error_count:
+          type: integer
+        total_cost_usd:
+          type: number
+        total_tokens_in:
+          type: integer
+          format: int64
+        total_tokens_out:
+          type: integer
+          format: int64
+        user_id:
+          type: string
+        session_id:
+          type: string
+          format: uuid
+        session_external_id:
+          type: string
+    TraceSearchResponse:
+      type: object
+      required:
+        - traces
+        - total
+      properties:
+        traces:
+          type: array
+          items:
+            $ref: '#/components/schemas/TraceSearchHit'
+        total:
+          type: integer
+          description: The number of matching traces over every page
+        next_cursor:
+          type: string
+          description: Pass as cursor to read the next page; absent on the last page
+    SpanSearchRequest:
+      type: object
+      required:
+        - query
+      properties:
+        query:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: Keywords or a part of a name, status message or span id; no NUL character
+        filters:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SpanSearchFilter'
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+        cursor:
+          type: string
+          description: The next_cursor of the previous page
+    SpanSearchHit:
+      type: object
+      x-continua-entity: span
+      required:
+        - id
+        - trace_id
+        - span_id
+        - name
+        - kind
+        - status
+        - started_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        trace_id:
+          type: string
+          format: uuid
+        span_id:
+          type: string
+          description: External span identifier
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+            - LLM
+            - TOOL
+            - CHAIN
+            - AGENT
+            - RETRIEVAL
+            - EMBEDDING
+            - GENERATION
+            - EVALUATOR
+            - GUARDRAIL
+            - CUSTOM
+        status:
+          type: string
+          enum:
+            - SCHEDULED
+            - STARTED
+            - COMPLETED
+            - FAILED
+        error_message:
+          type: string
+          x-continua-untrusted: span.error_message
+        model:
+          type: string
+        provider:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        latency_ms:
+          type: integer
+          format: int64
+        snippet:
+          type: string
+          x-continua-untrusted: span.snippet
+          description: The matched text, with each matched word between « and »
+    SpanSearchResponse:
+      type: object
+      required:
+        - spans
+      properties:
+        spans:
+          type: array
+          items:
+            $ref: '#/components/schemas/SpanSearchHit'
+        next_cursor:
+          type: string
+          description: Pass as cursor to read the next page; absent on the last page
     SessionList:
       type: object
       required:
@@ -6165,7 +7311,8 @@ components:
             The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and
             a number that the server counts in the run, from 1. It differs from
             `occurrence`, which the caller counts in its pass, when two passes of the run
-            make the same call at the same time.
+            make the same call at the same time. A caller takes the key from the server's
+            answers and does not compute it.
         kind:
           $ref: '#/components/schemas/StepKind'
         server:
@@ -6176,7 +7323,12 @@ components:
           type: string
         args_hash:
           type: string
-          description: SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores
+          description: |
+            SHA-256 of the canonical JSON of the arguments, without the paths that policy
+            ignores. The canonical JSON is RFC 8785 with two differences: an integer that a
+            double cannot hold keeps all its digits, so two large ids are two calls, and
+            `null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library
+            can therefore differ: use the hash in the server's answers.
         effect:
           $ref: '#/components/schemas/StepEffect'
         status:
@@ -6209,10 +7361,12 @@ components:
           description: The recorded step whose result a `replayed` step served
         resumed:
           type: boolean
-          description: True when a new pass of the run got this step's recorded result
+          description: True when a new pass of the run got this step's recorded result or error
         diverged:
           type: boolean
-          description: True for a model step whose call differed from the recorded one
+          description: |
+            True for a model step whose call differed from the recorded one, and for a step
+            with a `step_name` that a new pass called with other arguments
         gate_id:
           type: string
         compensates_seq:
@@ -6262,16 +7416,26 @@ components:
         pass_id:
           type: string
           minLength: 1
-          description: One pass of a caller over the run, such as one shim process or one SDK attempt
+          description: |
+            One pass of a caller over the run, such as one shim process or one SDK attempt.
+            Each pass has its own executor: the server resumes the steps of a pass only
+            after the attachment of its executor ended, so a new pass with the executor of
+            the earlier one runs all its calls again. A program that starts its next pass
+            itself closes the attachment of the last one first. beginCall then waits up to
+            250 ms for the server to see that; an explicit detach is future work.
         occurrence:
           type: integer
           format: int32
           minimum: 1
           description: |
             The caller counts it: the number of earlier calls in this pass with the same
-            call key, plus one. It starts again at 1 in a new run. The server does not
+            call key, plus one. It starts again at 1 in a new pass. The server does not
             count it. A denied call counts too. A call that the caller abandoned does not:
             an agent makes it again, and a later pass makes the two once.
+
+            A caller that compares arguments in its own way, such as by their text, can
+            count other numbers than by the `args_hash` of the server. A new pass still gets
+            each recorded result once.
         jsonrpc_id:
           type: string
           description: The JSON-RPC id of the agent's request, as text
@@ -6285,7 +7449,12 @@ components:
           description: The tool name. Required for kinds `mcp` and `tool`.
         step_name:
           type: string
-          description: An SDK step name, which is then the call key. Required for kind `step`.
+          description: |
+            An SDK step name, which is then the call key. Required for kind `step`. Give
+            each logical step of the program its own name. The server tells steps with one
+            name apart by their arguments, or else by their `occurrence`. When both change
+            in a new pass, it cannot: a step can then get the outcome of another one, with
+            `diverged`, or run again.
         args:
           description: The call's arguments (any valid JSON), at most 8 MiB
         effect_hint:
@@ -6389,7 +7558,7 @@ components:
         result:
           description: |
             The full upstream result (any valid JSON). The journal keeps the start of one
-            over 8 MiB.
+            over 8 MiB. `null` is a result too, but with an `error` it counts as no result.
         is_error:
           type: boolean
           default: false

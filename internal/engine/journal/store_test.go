@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
-	"slices"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -230,8 +231,8 @@ func TestRacingFirstWritesCreateTheTablesOnce(t *testing.T) {
 			}
 
 			assert.Equal(t, []string{
-				"engine_executors", "engine_gates", "engine_payloads", "engine_policy", "engine_runs", "engine_steps",
-				"engine_taken_calls",
+				"engine_denied_calls", "engine_executors", "engine_gates", "engine_pass_calls", "engine_payloads", "engine_policy", "engine_runs",
+				"engine_steps", "engine_taken_calls",
 			}, engineTables(t, f.db))
 			migrations, err := fs.Glob(engineschema.Migrations, "*.sql")
 			require.NoError(t, err)
@@ -424,31 +425,63 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 	require.NoError(t, f.db.WithEngineTx(ctx, func(tx *sql.Tx, _ store.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 			WITH RECURSIVE n (seq) AS (SELECT 1 UNION ALL SELECT seq + 1 FROM n WHERE seq < 2000)
-			INSERT INTO engine_steps (run_id, seq, step_key, occurrence, kind, effect, status, span_id)
-			SELECT ?, seq, 'poll#' || seq, seq, 'mcp', 'write', 'completed', seq FROM n`, run.ID.String())
+			INSERT INTO engine_steps (run_id, seq, step_key, pass_id, occurrence, kind, effect, status, executor_id, span_id)
+			SELECT ?, seq, 'poll#' || seq, 'pass', seq, 'mcp', 'write', 'completed', 'shim', seq FROM n`, run.ID.String())
 		if err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, "ANALYZE")
 		return err
 	}))
-	for _, tt := range []struct{ where, plan string }{
-		{
-			"occurrence = ? AND step_key >= ? AND step_key < ?",
-			"idx_engine_steps_occurrence (run_id=? AND occurrence=? AND step_key>? AND step_key<?)",
-		},
-		{"status = 'in_doubt' AND step_key >= ? AND step_key < ?", "idx_engine_steps_in_doubt (run_id=? AND step_key>? AND step_key<?)"},
+	source, err := os.ReadFile("../../../db/platform/queries/engine/steps.sql")
+	require.NoError(t, err)
+	const (
+		steps    = "SEARCH engine_steps USING INDEX "
+		bySeq    = steps + "sqlite_autoindex_engine_steps_1 (run_id=? AND seq=?)"
+		keyRange = "step_key>? AND step_key<?)"
+
+		passCalls = "SEARCH engine_pass_calls USING PRIMARY KEY (run_id=? AND pass_id=? AND called=? AND began=?"
+	)
+	for _, tt := range []struct {
+		query string
+		want  []string
+	}{
+		{"ListStepsByOccurrence :many", []string{steps + "idx_engine_steps_occurrence (run_id=? AND occurrence=? AND " + keyRange}},
+		{"ListOpenWrites :many", []string{steps + "idx_engine_steps_open (run_id=? AND " + keyRange}},
+		{"ListStepsDenied :many", []string{bySeq, "idx_engine_denied_calls_pass (run_id=? AND pass_id=?)"}},
+		{"ListStepsOwed :many", []string{bySeq, "idx_engine_denied_calls_pass (run_id=? AND pass_id=?)"}},
+		{"NextExecutorWithOutcomes :one", []string{steps + "idx_engine_steps_outcome (run_id=? AND executor_id>?)"}},
+		{"GetOldestOutcome :one", []string{
+			steps + "idx_engine_steps_outcome (run_id=? AND executor_id=? AND args_hash=? AND tool=? AND step_name=?)",
+		}},
+		{"GetPassCall :one", []string{passCalls + " AND args_hash=?)"}},
+		{"GetPassCallWithAnyArgs :one", []string{passCalls + ")"}},
 	} {
-		args := []any{run.ID.String(), 1, "poll#", "poll$"}
-		if !strings.HasPrefix(tt.where, "occurrence") {
-			args = slices.Delete(args, 1, 2)
-		}
-		var id, parent, notUsed int
-		var plan string
-		require.NoError(t, f.db.ReadDB().QueryRowContext(ctx,
-			"EXPLAIN QUERY PLAN SELECT * FROM engine_steps WHERE run_id = ? AND "+tt.where+" ORDER BY seq", args...).
-			Scan(&id, &parent, &notUsed, &plan))
-		assert.Equal(t, "SEARCH engine_steps USING INDEX "+tt.plan, plan)
+		t.Run(tt.query, func(t *testing.T) {
+			_, query, found := strings.Cut(string(source), "-- name: "+tt.query+"\n")
+			require.True(t, found)
+			query, _, _ = strings.Cut(query, ";\n")
+			arg := regexp.MustCompile(`sqlc\.n?arg\(\w+\)`)
+			args := make([]any, len(arg.FindAllString(query, -1)))
+			rows, err := f.db.ReadDB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+arg.ReplaceAllString(query, "?"), args...)
+			require.NoError(t, err)
+			defer rows.Close()
+			var plan []string
+			for rows.Next() {
+				var id, parent, notUsed int
+				var detail string
+				require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
+				plan = append(plan, detail)
+			}
+			require.NoError(t, rows.Err())
+			for _, want := range tt.want {
+				assert.Contains(t, strings.Join(plan, "\n"), want)
+			}
+			assert.NotContains(t, strings.Join(plan, "\n"), "SCAN")
+			if strings.HasPrefix(tt.query, "GetOldestOutcome") {
+				assert.NotContains(t, strings.Join(plan, "\n"), "TEMP B-TREE", "the index has the order")
+			}
+		})
 	}
 }
 

@@ -139,7 +139,18 @@ Know these limits:
 
 - **A call that may have run does not run again.** When the process that made a write call
   dies before it reports the result, or when it reports that the answer is lost, the step is
-  `in_doubt`. The server answers `deny` for that call until its result is known.
+  `in_doubt`. The server answers `deny` for that call and for each equal call of the run. The
+  process can still report the result late. An agent that then makes the call again gets this
+  result, and the call does not run. You cannot settle such a step yourself yet: when no
+  result arrives, the call stays denied in this run, also when you start the agent again. For
+  an SDK step, this is so for each write with the same step name.
+- **A new pass gets recorded results only until it runs the call itself.** When you start an
+  agent again in a run, each call first gets the result that an earlier pass left for it.
+  After the agent ran a call itself, each further equal call runs too. So two agents that
+  work in one run at the same time do not get each other's later results.
+- **Each SDK step needs its own name.** Steps with one name are told apart by their
+  arguments, or else by their number. When a new pass calls them in another order and a step
+  got the result of another one, the server marks it as `diverged` and denies the other one.
 - **8 MiB for each payload.** A call with larger arguments is refused. A larger result still
   completes its step, with a marker object and the first 1 MiB in its place.
 - **Bursts of calls.** One process writes to one file, so calls that start at the same moment

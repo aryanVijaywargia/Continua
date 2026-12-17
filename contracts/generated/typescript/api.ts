@@ -657,13 +657,46 @@ export interface paths {
          *     `in_doubt`, or was taken over by a later pass. Only claimCall takes a gate's
          *     decision.
          *
-         *     A new pass of the run resumes the steps of a pass whose executor is gone. The
-         *     first call with a call key and `occurrence` of the earlier pass takes over its
-         *     step: a recorded result comes back as `replay` with `resumed`, a recorded error
-         *     as `deny`, and a read that has neither runs again. A write that has neither is
-         *     `in_doubt`. It may have run, so it never gets `execute` again: the server answers
-         *     `deny` for it, and for each further call of the run with the same call key. Every
-         *     other call makes a new step.
+         *     A new pass of the run replays the history of each pass whose executor is gone. It
+         *     gets each recorded outcome at most once. A write is never dropped and never
+         *     repeated in silence: when the server can be sure of neither, it answers `deny`.
+         *     The first rule that applies to a new call decides:
+         *
+         *     1. The pass was denied for an equal call whose outcome arrived since then, with
+         *        completeCall. The call gets that outcome, and does not run.
+         *     2. The pass got `execute` for a new step with this call before. It is past the
+         *        history of the call and on its own, and gets no outcome of another pass for it
+         *        any more. Rule 6 is next.
+         *     3. A gone pass left a step with the same arguments and `occurrence`. A recorded
+         *        result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
+         *        read that has neither runs again.
+         *     4. A gone pass left an outcome for the same arguments at another `occurrence`. The
+         *        call gets the oldest one.
+         *     5. The call has a `step_name`, and a gone pass left a step with this name and
+         *        `occurrence`, and with other arguments. The call gets that step as in rule 3,
+         *        with `diverged`. A read that runs again runs with the new arguments. This rule
+         *        ends for a name when the pass gets `execute` for a new step with it, or `deny`
+         *        by rule 6.
+         *     6. The call is a write that may have run. It gets `deny`: while an equal write of
+         *        the run is `in_doubt`, also when the executor of that one is attached again;
+         *        when another call of the pass got the outcome of this one by rule 5; and after
+         *        the pass was denied for the same `step_name`.
+         *     7. The call gets `execute`, as a new step.
+         *
+         *     Calls are equal when they have the same call key and arguments. For rule 6, two
+         *     calls with one `step_name` are equal with any arguments.
+         *
+         *     A denied call stays denied when it is repeated. A write without an outcome stays
+         *     `in_doubt` in each later pass too, so a new pass does not help before the outcome
+         *     arrives.
+         *
+         *     The server can see the end of an executor a little late. So a write that another
+         *     pass made too, and whose executor still holds its attachment, waits up to 250 ms
+         *     for the end of that attachment before rule 7. If the server does not see the end
+         *     in that time, the write runs, and by rule 2 the next equal calls of the pass do.
+         *
+         *     The server answers `400` for arguments that are nested deeper than 9,999 levels,
+         *     and the call does not run.
          *
          */
         post: operations["beginCall"];
@@ -729,12 +762,15 @@ export interface paths {
          *
          *     Only the caller that holds the step can complete it, named by `client_call_id`;
          *     another one gets `409` with code `call_not_held`. A repeated request changes
-         *     nothing and returns the step. A late result also settles a step that is
-         *     `in_doubt`, and the server records it when the run has ended.
+         *     nothing and returns the step. The executor needs no attachment, so it can still
+         *     report a result after it closed the attachment or lost it. Such a late result
+         *     settles a step that is `in_doubt`. The server records it also when the run has
+         *     ended.
          *
          *     A result over 8 MiB does not fail the call. The step completes, and the journal
          *     keeps the start of the result in its place: `output.truncated` is true. The
-         *     server reads at most 64 MiB. It answers `413` for a larger request and leaves the
+         *     server reads at most 64 MiB, and a result has at most 9,999 levels of nesting. It
+         *     answers `413` for a larger request and `400` for a deeper result, and leaves the
          *     step as it is; complete the step with `error` then, and do not send the call
          *     again.
          *
@@ -1045,9 +1081,15 @@ export interface paths {
         };
         /**
          * Hold an executor's attachment open
-         * @description The executor keeps this request open for its whole life. The server answers
-         *     `200` at once, then writes a newline every 10 s. It ends the body only when it
-         *     stops; the executor then attaches again to the next server.
+         * @description The executor keeps this request open while the caller that it works for, such as
+         *     the agent of a shim, is alive. It closes the request as soon as that caller is
+         *     gone, also when it still waits for the results of calls, and does not attach
+         *     again. While the attachment is open, the caller counts as alive, and a new pass
+         *     runs its own calls instead of resuming those of this executor. The executor can
+         *     still report late results with completeCall after it closed the request.
+         *
+         *     The server answers `200` at once, then writes a newline every 10 s. It ends the
+         *     body only when it stops; the executor then attaches again to the next server.
          *
          *     When the connection drops, the server marks the executor's `running` write steps
          *     `in_doubt` at once. It marks none during the start grace (`ENGINE_START_GRACE`,
@@ -1196,6 +1238,74 @@ export interface paths {
         get: operations["listTraces"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traces/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search traces
+         * @description Finds traces with typed filters and an optional keyword query. Each filter tests
+         *     one field; a trace must pass all of them. The span fields (kind, model, provider)
+         *     keep a trace when one of its spans passes all of the filters on them.
+         *
+         *     Without a query the newest trace is first, and a cursor continues after the last
+         *     trace of its page. With a query, the traces with a field equal to it are first,
+         *     then the traces that match in their own fields, then those that match in a span
+         *     only; the best match is first in each group. New traces change the ranks, so with
+         *     a query a trace can move between two pages.
+         *
+         *     A query matches, without case, as a part of the trace's name, trace_id, user id
+         *     or session external id, or of a span's name, status message or span id. A query
+         *     of 8 to 36 hex digits and dashes also matches as a part of the trace's id. A
+         *     query also matches word by word, in any order. On the default SQLite store, every
+         *     word must be in those fields of the trace, or of one span; a word matches without
+         *     case and accents, but not by its stem. On a Postgres store, a word matches by its
+         *     English stem, and only in the trace's name and user id, or in a span's name.
+         *
+         */
+        post: operations["searchTraces"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spans/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search spans by keyword
+         * @description Finds spans by a keyword query on their name, status message and span id, best
+         *     match first. The query matches as a part of one of them, or when every one of its
+         *     words is in them, without case. On the default SQLite store a word also matches
+         *     without accents, but not by its stem; on a Postgres store it matches by its
+         *     English stem, in the name and status message only. The snippet shows each matched
+         *     word between « and ». A span that matched only a part of a word has no snippet on
+         *     SQLite, and one without marks on Postgres.
+         *
+         *     The filters test the span, except those on a field that only a trace has, such as
+         *     user_id, and those with the prefix trace_, such as trace_status: they test the
+         *     span's trace.
+         *
+         */
+        post: operations["searchSpans"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1473,6 +1583,132 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the AI threads of the project
+         * @description Returns the conversations of the selected project, the last used first.
+         */
+        get: operations["listAIThreads"];
+        put?: never;
+        /**
+         * Create an AI thread
+         * @description Creates an empty conversation in the selected project. A thread without a title
+         *     gets one from its first message.
+         *
+         */
+        post: operations["createAIThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/threads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an AI thread with its runs
+         * @description Returns the thread and its runs, oldest first, each with the events that it has
+         *     so far. Follow a run with the status `running` from its last event with
+         *     `GET /api/ai/runs/{id}/events?after=<seq>`.
+         *
+         */
+        get: operations["getAIThread"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an AI thread
+         * @description Deletes the thread with its runs. An active run is cancelled first.
+         */
+        delete: operations["deleteAIThread"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/threads/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask a question in an AI thread
+         * @description Stores the message, starts a run on it, and answers with the event stream of the
+         *     run, as `GET /api/ai/runs/{id}/events` does from the first event. The run reads the
+         *     project's data with read-only tools. It goes on when the client disconnects.
+         *
+         *     A thread has one active run, and a server has two. Each run has limits on its
+         *     turns, tool calls, input tokens and time, which `run.started` names. At a limit the
+         *     model answers with what it has, and the run ends with the status `budget`.
+         *
+         */
+        post: operations["startAIRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/runs/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Follow an AI run
+         * @description Sends the stored events of the run with a `seq` over `after`, then the new ones as
+         *     they happen, with none left out and none twice. The stream ends after
+         *     `run.finished`. A client that loses the connection asks again with the last `seq`
+         *     that it got.
+         *
+         */
+        get: operations["streamAIRunEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an AI run
+         * @description Stops the run, waits for its end and returns it. A run that has ended stays as it
+         *     is.
+         *
+         */
+        post: operations["cancelAIRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1495,6 +1731,11 @@ export interface components {
             /** @description Whether the user must agree before data goes to `remote_host`. */
             consent_required: boolean;
             capabilities?: components["schemas"]["AICapabilities"];
+            /**
+             * Format: int64
+             * @description The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.
+             */
+            daily_token_cap: number;
             /** @description The providers that the server supports. */
             providers: components["schemas"]["AIProviderInfo"][];
         };
@@ -1537,6 +1778,191 @@ export interface components {
             api_key?: string;
             redact?: boolean;
             consent_host?: string;
+            /** Format: int64 */
+            daily_token_cap?: number;
+        };
+        /**
+         * @description What a thread is about.
+         * @enum {string}
+         */
+        AIScopeKind: "project" | "trace" | "session" | "run";
+        AIThread: {
+            /** Format: uuid */
+            id: string;
+            scope_kind: components["schemas"]["AIScopeKind"];
+            /** @description The id of the trace, session or engine run. A thread about the project has none. */
+            scope_id?: string;
+            /** @description Empty until the first message. */
+            title: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the last run started.
+             */
+            updated_at: string;
+        };
+        AIThreadList: {
+            threads: components["schemas"]["AIThread"][];
+        };
+        AIThreadCreate: {
+            scope_kind: components["schemas"]["AIScopeKind"];
+            /**
+             * Format: uuid
+             * @description The id of the trace, session or engine run; none for a thread about the project.
+             */
+            scope_id?: string;
+            /** @description One line of at most 80 characters. */
+            title?: string;
+        };
+        AIThreadDetail: {
+            thread: components["schemas"]["AIThread"];
+            runs: components["schemas"]["AIThreadRun"][];
+        };
+        AIThreadRun: {
+            run: components["schemas"]["AIRun"];
+            /** @description The events so far, in order. */
+            events: components["schemas"]["AIRunEvent"][];
+        };
+        /**
+         * @description `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
+         * @enum {string}
+         */
+        AIRunMode: "fast" | "pro";
+        /**
+         * @description `budget` is a run that a limit ended, and `interrupted` one that a server stop ended. Neither resumes by itself.
+         * @enum {string}
+         */
+        AIRunStatus: "running" | "done" | "failed" | "cancelled" | "interrupted" | "budget";
+        AIRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            thread_id: string;
+            mode: components["schemas"]["AIRunMode"];
+            status: components["schemas"]["AIRunStatus"];
+            provider: string;
+            model: string;
+            usage: components["schemas"]["AIRunUsage"];
+            /** @description Why a `failed` run failed. */
+            error?: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at?: string;
+        };
+        AIRunUsage: {
+            /**
+             * Format: int64
+             * @description The input tokens of every turn, the cached ones included.
+             */
+            input_tokens: number;
+            /** Format: int64 */
+            output_tokens: number;
+            /** Format: int64 */
+            tool_calls: number;
+            /**
+             * Format: int64
+             * @description The citations of things that the run never read.
+             */
+            bad_citations: number;
+            /**
+             * Format: int64
+             * @description The bytes of questions and recorded data that went to a provider on another machine, after redaction. Data that several turns send again counts once.
+             */
+            egress_bytes: number;
+        };
+        AIRunLimits: {
+            turns: number;
+            /** Format: int64 */
+            tool_calls: number;
+            /** Format: int64 */
+            input_tokens: number;
+            /** Format: int64 */
+            seconds: number;
+        };
+        AIRunRequest: {
+            /** @description The question, of at most 32 KB. */
+            message: string;
+            mode: components["schemas"]["AIRunMode"];
+            context?: components["schemas"]["AIRunContext"];
+        };
+        /** @description What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about. */
+        AIRunContext: {
+            /** Format: uuid */
+            trace_id?: string;
+            /** @description The `span_id` of the selected span. It needs `trace_id`. */
+            span_id?: string;
+            /** Format: uuid */
+            session_id?: string;
+        };
+        /** @description One event of a run. Each type has its own fields:
+         *
+         *     - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+         *     - `plan`: `text`, of a `pro` run
+         *     - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
+         *       looks at
+         *     - `tool.finished`: the same, and `tool_seq`, `text` (one line about the result),
+         *       `entities`, `duration_ms`, and `failed` when the tool failed
+         *     - `evidence`: the one entity in `entities` that the text after it cites
+         *     - `text.delta`: `text`, the next piece of the answer
+         *     - `usage`: `usage` so far, at the end of each model turn
+         *     - `error`: `text`, before `run.finished` of a `failed` run
+         *     - `run.finished`: `status`, `usage`, and `reason`, the limit that ended a run with
+         *       the status `budget`
+         *
+         *     The text cites entities as `[[trace:<id>]]`, `[[span:<trace id>/<span_id>]]`,
+         *     `[[session:<id>]]` and `[[run:<id>]]`. The run read each of them. A citation of
+         *     something else comes as `[[unverified:<kind>:<id>]]`: show it as no evidence.
+         *      */
+        AIRunEvent: {
+            /**
+             * Format: int64
+             * @description Counts from 1 in the run.
+             */
+            seq: number;
+            /** Format: uuid */
+            run_id: string;
+            /** @enum {string} */
+            type: "run.started" | "plan" | "tool.started" | "tool.finished" | "evidence" | "text.delta" | "usage" | "error" | "run.finished";
+            /** Format: date-time */
+            created_at: string;
+            text?: string;
+            mode?: components["schemas"]["AIRunMode"];
+            provider?: string;
+            model?: string;
+            limits?: components["schemas"]["AIRunLimits"];
+            tool?: string;
+            /** @description The arguments of the tool call. */
+            args?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: int64
+             * @description The `seq` of the `tool.started` event of the call.
+             */
+            tool_seq?: number;
+            context?: boolean;
+            failed?: boolean;
+            entities?: components["schemas"]["AIEntity"][];
+            /** Format: int64 */
+            duration_ms?: number;
+            usage?: components["schemas"]["AIRunUsage"];
+            status?: components["schemas"]["AIRunStatus"];
+            /** @enum {string} */
+            reason?: "turns" | "tool_calls" | "input_tokens" | "output_tokens" | "context_window" | "time" | "daily_tokens";
+        };
+        AIEntity: {
+            /** @enum {string} */
+            kind: "trace" | "span" | "session" | "run";
+            /** @description The trace of a span or of an engine run. */
+            trace_id?: string;
+            /** @description The entity's id; for a span, its `span_id`. */
+            id: string;
+            name?: string;
+            status?: string;
+            /** @description The console page of the entity, as a path. */
+            url: string;
         };
         Error: {
             code: string;
@@ -2214,6 +2640,147 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        /** @description One condition: field op value. The ops a field takes depend on its type:
+         *     text fields (name, user_id, environment, release, model, provider,
+         *     engine_instance_key, engine_definition_name, engine_definition_version,
+         *     engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+         *     exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+         *     take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+         *     engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+         *     total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+         *     gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
+         *     ne also keeps rows where the field has no value. A filter on an engine field
+         *     keeps engine runs only.
+         *      */
+        SearchFilter: {
+            /**
+             * @description status is running, completed or failed. kind is the span kind: llm, tool,
+             *     chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+             *     custom. kind, model and provider test a span; the other
+             *     fields test the trace. start_time is the trace start, or the time the server
+             *     received it. session_id is the session's id (a UUID), not its external id.
+             *     duration_ms has no value while a trace runs.
+             *
+             * @enum {string}
+             */
+            field: "status" | "name" | "user_id" | "session_id" | "environment" | "release" | "tags" | "start_time" | "duration_ms" | "total_cost" | "tokens_in" | "tokens_out" | "error_count" | "kind" | "model" | "provider" | "engine_run_id" | "engine_parent_run_id" | "engine_root_run_id" | "engine_instance_key" | "engine_definition_name" | "engine_definition_version" | "engine_run_status" | "engine_child_key" | "engine_child_depth" | "engine_projection_state";
+            /** @enum {string} */
+            op: "eq" | "ne" | "in" | "gte" | "lte" | "contains" | "exists";
+            /** @description A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive. */
+            value?: unknown;
+        };
+        /** @description One condition: field op value. The ops a field takes depend on its type:
+         *     text fields (name, user_id, environment, release, model, provider,
+         *     engine_instance_key, engine_definition_name, engine_definition_version,
+         *     engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+         *     exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+         *     take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+         *     engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+         *     total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+         *     gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+         *     field with the prefix trace_ takes the ops of the field without it. ne also keeps
+         *     rows where the field has no value. A filter on an engine field keeps engine runs
+         *     only.
+         *      */
+        SpanSearchFilter: {
+            /**
+             * @description status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
+             *     kind, model and provider test the span. trace_status, trace_name,
+             *     trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
+             *     trace_tokens_out test the span's trace, and so do user_id, session_id,
+             *     environment, release, tags, error_count and the engine fields, which a span
+             *     does not have. status and trace_status are running, completed or failed. kind
+             *     is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
+             *     evaluator, guardrail or custom. session_id is the session's id (a UUID), not
+             *     its external id. duration_ms and trace_duration_ms have no value before the
+             *     end of the span or trace.
+             *
+             * @enum {string}
+             */
+            field: "status" | "name" | "user_id" | "session_id" | "environment" | "release" | "tags" | "start_time" | "duration_ms" | "total_cost" | "tokens_in" | "tokens_out" | "error_count" | "kind" | "model" | "provider" | "engine_run_id" | "engine_parent_run_id" | "engine_root_run_id" | "engine_instance_key" | "engine_definition_name" | "engine_definition_version" | "engine_run_status" | "engine_child_key" | "engine_child_depth" | "engine_projection_state" | "trace_status" | "trace_name" | "trace_start_time" | "trace_duration_ms" | "trace_total_cost" | "trace_tokens_in" | "trace_tokens_out";
+            /** @enum {string} */
+            op: "eq" | "ne" | "in" | "gte" | "lte" | "contains" | "exists";
+            /** @description A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive. */
+            value?: unknown;
+        };
+        TraceSearchRequest: {
+            /** @description Keywords or a part of a name, message or id; no NUL character */
+            query?: string;
+            filters?: components["schemas"]["SearchFilter"][];
+            /** @default 20 */
+            limit: number;
+            /** @description The next_cursor of the previous page */
+            cursor?: string;
+        };
+        TraceSearchHit: {
+            /** Format: uuid */
+            id: string;
+            /** @description External trace identifier */
+            trace_id: string;
+            name: string;
+            /** @enum {string} */
+            status: "RUNNING" | "COMPLETED" | "FAILED";
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: int64 */
+            duration_ms?: number;
+            total_spans?: number;
+            error_count?: number;
+            total_cost_usd?: number;
+            /** Format: int64 */
+            total_tokens_in?: number;
+            /** Format: int64 */
+            total_tokens_out?: number;
+            user_id?: string;
+            /** Format: uuid */
+            session_id?: string;
+            session_external_id?: string;
+        };
+        TraceSearchResponse: {
+            traces: components["schemas"]["TraceSearchHit"][];
+            /** @description The number of matching traces over every page */
+            total: number;
+            /** @description Pass as cursor to read the next page; absent on the last page */
+            next_cursor?: string;
+        };
+        SpanSearchRequest: {
+            /** @description Keywords or a part of a name, status message or span id; no NUL character */
+            query: string;
+            filters?: components["schemas"]["SpanSearchFilter"][];
+            /** @default 20 */
+            limit: number;
+            /** @description The next_cursor of the previous page */
+            cursor?: string;
+        };
+        SpanSearchHit: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            trace_id: string;
+            /** @description External span identifier */
+            span_id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "LLM" | "TOOL" | "CHAIN" | "AGENT" | "RETRIEVAL" | "EMBEDDING" | "GENERATION" | "EVALUATOR" | "GUARDRAIL" | "CUSTOM";
+            /** @enum {string} */
+            status: "SCHEDULED" | "STARTED" | "COMPLETED" | "FAILED";
+            error_message?: string;
+            model?: string;
+            provider?: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: int64 */
+            latency_ms?: number;
+            /** @description The matched text, with each matched word between « and » */
+            snippet?: string;
+        };
+        SpanSearchResponse: {
+            spans: components["schemas"]["SpanSearchHit"][];
+            /** @description Pass as cursor to read the next page; absent on the last page */
+            next_cursor?: string;
+        };
         SessionList: {
             sessions: components["schemas"]["Session"][];
             total: number;
@@ -2836,14 +3403,20 @@ export interface components {
             /** @description The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and
              *     a number that the server counts in the run, from 1. It differs from
              *     `occurrence`, which the caller counts in its pass, when two passes of the run
-             *     make the same call at the same time.
+             *     make the same call at the same time. A caller takes the key from the server's
+             *     answers and does not compute it.
              *      */
             step_key: string;
             kind: components["schemas"]["StepKind"];
             server?: string;
             tool?: string;
             step_name?: string;
-            /** @description SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores */
+            /** @description SHA-256 of the canonical JSON of the arguments, without the paths that policy
+             *     ignores. The canonical JSON is RFC 8785 with two differences: an integer that a
+             *     double cannot hold keeps all its digits, so two large ids are two calls, and
+             *     `null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library
+             *     can therefore differ: use the hash in the server's answers.
+             *      */
             args_hash?: string;
             effect: components["schemas"]["StepEffect"];
             status: components["schemas"]["StepStatus"];
@@ -2862,9 +3435,11 @@ export interface components {
             executor_id?: string;
             /** @description The recorded step whose result a `replayed` step served */
             source?: components["schemas"]["StepRef"];
-            /** @description True when a new pass of the run got this step's recorded result */
+            /** @description True when a new pass of the run got this step's recorded result or error */
             resumed?: boolean;
-            /** @description True for a model step whose call differed from the recorded one */
+            /** @description True for a model step whose call differed from the recorded one, and for a step
+             *     with a `step_name` that a new pass called with other arguments
+             *      */
             diverged: boolean;
             gate_id?: string;
             /**
@@ -2895,14 +3470,24 @@ export interface components {
             client_call_id: string;
             /** @description The registered executor that runs the call */
             executor_id: string;
-            /** @description One pass of a caller over the run, such as one shim process or one SDK attempt */
+            /** @description One pass of a caller over the run, such as one shim process or one SDK attempt.
+             *     Each pass has its own executor: the server resumes the steps of a pass only
+             *     after the attachment of its executor ended, so a new pass with the executor of
+             *     the earlier one runs all its calls again. A program that starts its next pass
+             *     itself closes the attachment of the last one first. beginCall then waits up to
+             *     250 ms for the server to see that; an explicit detach is future work.
+             *      */
             pass_id: string;
             /**
              * Format: int32
              * @description The caller counts it: the number of earlier calls in this pass with the same
-             *     call key, plus one. It starts again at 1 in a new run. The server does not
+             *     call key, plus one. It starts again at 1 in a new pass. The server does not
              *     count it. A denied call counts too. A call that the caller abandoned does not:
              *     an agent makes it again, and a later pass makes the two once.
+             *
+             *     A caller that compares arguments in its own way, such as by their text, can
+             *     count other numbers than by the `args_hash` of the server. A new pass still gets
+             *     each recorded result once.
              *
              */
             occurrence: number;
@@ -2913,7 +3498,12 @@ export interface components {
             server?: string;
             /** @description The tool name. Required for kinds `mcp` and `tool`. */
             tool?: string;
-            /** @description An SDK step name, which is then the call key. Required for kind `step`. */
+            /** @description An SDK step name, which is then the call key. Required for kind `step`. Give
+             *     each logical step of the program its own name. The server tells steps with one
+             *     name apart by their arguments, or else by their `occurrence`. When both change
+             *     in a new pass, it cannot: a step can then get the outcome of another one, with
+             *     `diverged`, or run again.
+             *      */
             step_name?: string;
             /** @description The call's arguments (any valid JSON), at most 8 MiB */
             args: unknown;
@@ -2975,7 +3565,7 @@ export interface components {
         CallCompleteRequest: {
             client_call_id: string;
             /** @description The full upstream result (any valid JSON). The journal keeps the start of one
-             *     over 8 MiB.
+             *     over 8 MiB. `null` is a result too, but with an `error` it counts as no result.
              *      */
             result?: unknown;
             /**
@@ -3308,6 +3898,46 @@ export interface components {
         };
     };
     responses: {
+        /** @description Server-sent events. Each one has its type in `event` and an `AIRunEvent` in `data`.
+         *     A comment line, `: ping`, comes every 15 s.
+         *      */
+        AIEventStream: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "text/event-stream": string;
+            };
+        };
+        /** @description The project has no such thread or run */
+        AINotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The request body has more than 256 KB, with code `body_too_large` */
+        AIBodyTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description A change from a client that is not on this machine, on a server without a bearer
+         *     token, with code `remote_change`
+         *      */
+        AIRemoteChange: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description The engine is not available on this server: it stores its data in SQLite (no
          *     `DATABASE_URL`), and the engine needs Postgres until the next release. Every
          *     `/v1/engine` request gets this answer, with code `engine_unavailable`. Start the
@@ -3420,6 +4050,10 @@ export interface components {
         SelectedProjectId: string;
         /** @description The run id */
         RunId: string;
+        /** @description The thread id */
+        AIThreadId: string;
+        /** @description The id of the AI run */
+        AIRunId: string;
         /** @description The step's `seq` in the run */
         StepSeq: number;
         /** @description The gate id */
@@ -5738,7 +6372,7 @@ export interface operations {
                 offset?: number;
                 /** @description Filter by session id (the id field of a session). */
                 session_id?: string;
-                /** @description Full-text search query (searches trace name and user_id) */
+                /** @description Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character. */
                 q?: string;
                 /** @description Sort traces by started time. Ignored when q is present. */
                 sort_by?: "started_at";
@@ -5805,6 +6439,123 @@ export interface operations {
             };
             /** @description Unauthorized - missing or invalid credentials */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The search took longer than 15 seconds; use fewer or rarer words */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    searchTraces: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TraceSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description The page of matching traces */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceSearchResponse"];
+                };
+            };
+            /** @description The query is too long or has a NUL character (code invalid_request); a filter names an unknown field, an op that its field does not take, or a value of the wrong type, or there are too many filters or values (code invalid_filter); or the cursor is not valid (code invalid_cursor) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The search took longer than 15 seconds; use fewer or rarer words */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    searchSpans: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpanSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description The page of matching spans */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpanSearchResponse"];
+                };
+            };
+            /** @description The query is blank, is too long or has a NUL character (code invalid_request); a filter is not valid (code invalid_filter); or the cursor is not valid (code invalid_cursor) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The search took longer than 15 seconds; use fewer or rarer words */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6425,6 +7176,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            413: components["responses"]["AIBodyTooLarge"];
         };
     };
     testAISettings: {
@@ -6484,6 +7236,237 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listAIThreads: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+                /** @description Only the threads with this scope. */
+                scope_kind?: components["schemas"]["AIScopeKind"];
+                /** @description Only the threads about the trace, session or engine run with this id. */
+                scope_id?: string;
+                /** @description The most threads to return. */
+                limit?: number;
+                /** @description The number of threads to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The threads, without their runs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIThreadList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createAIThread: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIThreadCreate"];
+            };
+        };
+        responses: {
+            /** @description The new thread */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIThread"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AIRemoteChange"];
+            413: components["responses"]["AIBodyTooLarge"];
+        };
+    };
+    getAIThread: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The thread id */
+                id: components["parameters"]["AIThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thread */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIThreadDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["AINotFound"];
+        };
+    };
+    deleteAIThread: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The thread id */
+                id: components["parameters"]["AIThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thread is gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AIRemoteChange"];
+            404: components["responses"]["AINotFound"];
+        };
+    };
+    startAIRun: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The thread id */
+                id: components["parameters"]["AIThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIRunRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["AIEventStream"];
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AIRemoteChange"];
+            404: components["responses"]["AINotFound"];
+            /** @description The run cannot start: the thread has an active run (code `run_active`), no
+             *     model is configured (`ai_not_configured`), the user has not agreed to send data
+             *     to the provider's host (`consent_required`), or the model does not call tools
+             *     and the question needs them (`tools_required`)
+             *      */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["AIBodyTooLarge"];
+            /** @description The server works on two runs already (code `too_many_runs`), or the runs of
+             *     today used the daily token cap (`daily_token_cap`)
+             *      */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The server is stopping, with code `server_stopping` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    streamAIRunEvents: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+                /** @description The `seq` of the last event that the client has. */
+                after?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The id of the AI run */
+                id: components["parameters"]["AIRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["AIEventStream"];
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["AINotFound"];
+        };
+    };
+    cancelAIRun: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The id of the AI run */
+                id: components["parameters"]["AIRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run after its end */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AIRemoteChange"];
+            404: components["responses"]["AINotFound"];
         };
     };
 }

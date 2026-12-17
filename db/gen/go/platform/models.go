@@ -5,16 +5,67 @@
 package platform
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AiRun struct {
+	ID           uuid.UUID          `json:"id"`
+	ThreadID     uuid.UUID          `json:"thread_id"`
+	Mode         string             `json:"mode"`
+	Status       string             `json:"status"`
+	Provider     string             `json:"provider"`
+	Model        string             `json:"model"`
+	InputTokens  int64              `json:"input_tokens"`
+	OutputTokens int64              `json:"output_tokens"`
+	ToolCalls    int64              `json:"tool_calls"`
+	BadCitations int64              `json:"bad_citations"`
+	EgressBytes  int64              `json:"egress_bytes"`
+	Error        string             `json:"error"`
+	StartedAt    time.Time          `json:"started_at"`
+	FinishedAt   pgtype.Timestamptz `json:"finished_at"`
+}
+
 type AiSetting struct {
 	Key       string    `json:"key"`
 	Value     string    `json:"value"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type AiStep struct {
+	RunID         uuid.UUID       `json:"run_id"`
+	Seq           int64           `json:"seq"`
+	ThreadID      uuid.UUID       `json:"thread_id"`
+	Kind          string          `json:"kind"`
+	Tool          string          `json:"tool"`
+	ArgsJson      json.RawMessage `json:"args_json"`
+	ResultJson    json.RawMessage `json:"result_json"`
+	Summary       string          `json:"summary"`
+	EntityIdsJson json.RawMessage `json:"entity_ids_json"`
+	DataJson      json.RawMessage `json:"data_json"`
+	DurationMs    *int64          `json:"duration_ms"`
+	CreatedAt     time.Time       `json:"created_at"`
+}
+
+type AiThread struct {
+	ID        uuid.UUID `json:"id"`
+	ProjectID uuid.UUID `json:"project_id"`
+	ScopeKind string    `json:"scope_kind"`
+	ScopeID   string    `json:"scope_id"`
+	Title     string    `json:"title"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type AiUsageDaily struct {
+	Day          string `json:"day"`
+	Provider     string `json:"provider"`
+	Model        string `json:"model"`
+	InputTokens  int64  `json:"input_tokens"`
+	OutputTokens int64  `json:"output_tokens"`
 }
 
 type IngestBatch struct {

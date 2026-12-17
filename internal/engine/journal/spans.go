@@ -57,10 +57,11 @@ type SpanState struct {
 	Output  SpanPayload
 }
 
-// InsertStepSpan inserts the open span of a step and rolls the trace up. Ingest does not
-// change the span: an ingested span with the same id is dropped.
-func (t *Tx) InsertStepSpan(ctx context.Context, sp *StepSpan) error {
-	err := t.q.InsertStepSpan(ctx, enginesqlite.InsertStepSpanParams{
+// OpenStepSpan inserts the open span of a step and rolls the trace up. Ingest does not
+// change the span: an ingested span with the same id is dropped. When the span is open
+// already, because the step runs again, it gets the new parent, start, input and metadata.
+func (t *Tx) OpenStepSpan(ctx context.Context, sp *StepSpan) error {
+	err := t.q.OpenStepSpan(ctx, enginesqlite.OpenStepSpanParams{
 		ID:                     uuid.Must(uuid.NewV7()),
 		ProjectID:              sp.ProjectID,
 		TraceID:                sp.TraceID,
@@ -81,7 +82,7 @@ func (t *Tx) InsertStepSpan(ctx context.Context, sp *StepSpan) error {
 		Now:                    t.now.UnixMicro(),
 	})
 	if err != nil {
-		return fmt.Errorf("insert span %s of trace %s: %w", sp.SpanID, sp.TraceID, err)
+		return fmt.Errorf("open span %s of trace %s: %w", sp.SpanID, sp.TraceID, err)
 	}
 	return t.rollupSpan(ctx, sp.TraceID, sp.SpanID)
 }
