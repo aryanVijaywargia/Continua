@@ -28,6 +28,7 @@ linters:
             - "**/internal/api/**"
             - "**/internal/ingest/**"
             - "**/internal/maintenance/**"
+            - "**/internal/mcpserver/**"
             - "**/internal/otlp/**"
             - "**/internal/store/*.go"
             - "**/internal/tools/**"

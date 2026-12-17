@@ -158,6 +158,20 @@ func (s *Service) effective(stored map[string]string) modelConfig {
 	return cfg
 }
 
+// Redacts reports whether the project redacts secrets and personal data (see
+// Settings.Redact). Unlike Settings, it reads no API key, so it never opens the keychain.
+func (s *Service) Redacts(ctx context.Context, projectID uuid.UUID) (bool, error) {
+	stored, err := s.store.AISettings(ctx)
+	if err != nil {
+		return false, fmt.Errorf("read the AI settings: %w", err)
+	}
+	return redacts(stored, projectID), nil
+}
+
+func redacts(stored map[string]string, projectID uuid.UUID) bool {
+	return stored[redactPrefix+projectID.String()] != "off"
+}
+
 // Settings returns the effective settings of the project.
 func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, error) {
 	cfg, err := s.load(ctx)
@@ -170,7 +184,7 @@ func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, 
 		Model:     cfg.model,
 		FastModel: cfg.fastModel,
 		FromEnv:   cfg.fromEnv,
-		Redact:    cfg.stored[redactPrefix+projectID.String()] != "off",
+		Redact:    redacts(cfg.stored, projectID),
 	}
 	if cfg.provider == "" {
 		return settings, nil
