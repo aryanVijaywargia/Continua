@@ -25,6 +25,16 @@ type pastCall struct {
 	invalid bool
 }
 
+// toolCall is a call to make.
+type toolCall struct {
+	llm.ToolCall
+	// context marks a call that loads what the user looks at. It does not count in the
+	// limits of the run.
+	context bool
+	// about names an entity that the call reads and its result does not name.
+	about []tools.Ref
+}
+
 // toolResult is the end of one tool call.
 type toolResult struct {
 	index int
@@ -57,7 +67,7 @@ func (r *run) callTools(ctx context.Context, calls []llm.ToolCall) error {
 	if r.timeIsUp() {
 		allowed = 0
 	}
-	var run []llm.ToolCall
+	var run []toolCall
 	var at []int
 	for i, call := range calls {
 		switch {
@@ -66,10 +76,10 @@ func (r *run) callTools(ctx context.Context, calls []llm.ToolCall) error {
 		case int64(len(run)) >= allowed:
 			refuse(i, "not called: the limit of this run is reached")
 		default:
-			run, at = append(run, call), append(at, i)
+			run, at = append(run, toolCall{ToolCall: call}), append(at, i)
 		}
 	}
-	ended, err := r.runTools(ctx, run, false)
+	ended, err := r.runTools(ctx, run)
 	if err != nil {
 		return err
 	}
@@ -83,9 +93,8 @@ func (r *run) callTools(ctx context.Context, calls []llm.ToolCall) error {
 }
 
 // runTools makes the calls, at most maxParallel at a time, stores a step at the start and
-// the end of each one, and returns the results in the order of the calls. isContext
-// marks calls that load what the user looks at, which do not count in the limits.
-func (r *run) runTools(ctx context.Context, calls []llm.ToolCall, isContext bool) ([]toolResult, error) {
+// the end of each one, and returns the results in the order of the calls.
+func (r *run) runTools(ctx context.Context, calls []toolCall) ([]toolResult, error) {
 	results := make([]toolResult, len(calls))
 	startSeq := make([]int64, len(calls))
 	ended := make(chan toolResult)
@@ -93,18 +102,18 @@ func (r *run) runTools(ctx context.Context, calls []llm.ToolCall, isContext bool
 	var err error
 	for {
 		for err == nil && started < len(calls) && active < maxParallel {
-			index, call := started, calls[started]
-			if !isContext {
+			index, call := started, &calls[started]
+			if !call.context {
 				r.record.ToolCalls++
 			}
 			err = r.save(ctx, nil, store.AIStep{
-				Kind: KindToolStart, Tool: call.Name, Args: call.Input, Data: encode(details{Context: isContext}),
+				Kind: KindToolStart, Tool: call.Name, Args: call.Input, Data: encode(details{Context: call.context}),
 			})
 			startSeq[index] = r.seq
 			started++
 			active++
 			go func() {
-				result := r.callTool(ctx, call)
+				result := r.callTool(ctx, &call.ToolCall)
 				result.index = index
 				ended <- result
 			}()
@@ -114,13 +123,15 @@ func (r *run) runTools(ctx context.Context, calls []llm.ToolCall, isContext bool
 		}
 		result := <-ended
 		active--
+		call := &calls[result.index]
+		result.refs = append(result.refs, call.about...)
 		results[result.index] = result
 		r.ledger.add(result.refs)
 		took := result.took.Milliseconds()
 		saveErr := r.save(ctx, nil, store.AIStep{
-			Kind: KindTool, Tool: calls[result.index].Name, Args: calls[result.index].Input,
+			Kind: KindTool, Tool: call.Name, Args: call.Input,
 			Result: json.RawMessage(result.content), Summary: result.summary, EntityIDs: encode(result.refs), DurationMS: &took,
-			Data: encode(details{ToolSeq: startSeq[result.index], Context: isContext, Failed: result.failed}),
+			Data: encode(details{ToolSeq: startSeq[result.index], Context: call.context, Failed: result.failed}),
 		})
 		err = errors.Join(err, saveErr, ctx.Err())
 	}
@@ -132,7 +143,7 @@ type toolError struct {
 }
 
 // callTool makes one call. It runs in its own goroutine.
-func (r *run) callTool(ctx context.Context, call llm.ToolCall) toolResult {
+func (r *run) callTool(ctx context.Context, call *llm.ToolCall) toolResult {
 	start := time.Now()
 	ctx, stop := context.WithTimeout(ctx, r.toolTimeout)
 	defer stop()

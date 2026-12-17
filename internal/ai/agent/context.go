@@ -74,7 +74,7 @@ func (r *run) loadFocus(ctx context.Context, b *strings.Builder) error {
 	if err != nil || len(calls) == 0 {
 		return err
 	}
-	results, err := r.runTools(ctx, calls, true)
+	results, err := r.runTools(ctx, calls)
 	if err != nil {
 		return err
 	}
@@ -84,20 +84,27 @@ func (r *run) loadFocus(ctx context.Context, b *strings.Builder) error {
 			return fmt.Errorf("load what the question is about: %s", results[i].summary)
 		}
 		fmt.Fprintf(b, "%s %s\n%s\n\n", calls[i].Name, calls[i].Input, results[i].content)
+		if about := calls[i].about; about != nil {
+			b.WriteString("That is the selected span:\n")
+			b.Write(encode(map[string]any{"untrusted": true, "source": "span", "entities": about}))
+			b.WriteString("\n\n")
+		}
 	}
 	return nil
 }
 
 // focusCalls returns the tool calls that load the focus.
-func (r *run) focusCalls(ctx context.Context) ([]llm.ToolCall, error) {
-	var calls []llm.ToolCall
+func (r *run) focusCalls(ctx context.Context) ([]toolCall, error) {
+	var calls []toolCall
+	add := func(name string, args map[string]any, about ...tools.Ref) {
+		calls = append(calls, toolCall{ToolCall: llm.ToolCall{Name: name, Input: encode(args)}, context: true, about: about})
+	}
 	if r.focus.SessionID != uuid.Nil {
-		calls = append(calls, llm.ToolCall{Name: "get_session_narrative", Input: encode(map[string]any{"id": r.focus.SessionID})})
+		add("get_session_narrative", map[string]any{"id": r.focus.SessionID})
 	}
-	if r.focus.TraceID == uuid.Nil {
-		return calls, nil
+	if r.focus.TraceID != uuid.Nil {
+		add(traceTool(), map[string]any{"id": r.focus.TraceID})
 	}
-	calls = append(calls, llm.ToolCall{Name: traceTool(), Input: encode(map[string]any{"id": r.focus.TraceID})})
 	if r.focus.SpanID == "" {
 		return calls, nil
 	}
@@ -105,14 +112,12 @@ func (r *run) focusCalls(ctx context.Context) ([]llm.ToolCall, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the spans of the trace: %w", err)
 	}
-	i := slices.IndexFunc(spans, func(span store.SpanSummary) bool { return span.SpanID == r.focus.SpanID })
-	if i < 0 {
-		// The selected span can be one that has not arrived yet.
-		return calls, nil
+	// A span that the trace lacks is one that has not arrived yet.
+	if i := slices.IndexFunc(spans, func(span store.SpanSummary) bool { return span.SpanID == r.focus.SpanID }); i >= 0 {
+		add("get_span", map[string]any{"id": r.focus.TraceID, "span_uuid": spans[i].ID},
+			tools.Ref{Kind: "span", TraceID: r.focus.TraceID.String(), ID: r.focus.SpanID, Name: spans[i].Name})
 	}
-	return append(calls, llm.ToolCall{
-		Name: "get_span", Input: encode(map[string]any{"id": r.focus.TraceID, "span_uuid": spans[i].ID}),
-	}), nil
+	return calls, nil
 }
 
 // traceTool returns the tool that describes a trace best: the digest (#615), or the trace
