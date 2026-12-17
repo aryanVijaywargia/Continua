@@ -94,6 +94,7 @@ func demoToolArgs(t *testing.T, c *mcpClient, candidateID string) map[string]any
 		"/api/traces/": trace.ID, "/api/sessions/": trace.SessionID, "span_uuid": spans.Spans[0].ID,
 		"baseline_trace_id": trace.ID, "candidate_trace_id": candidateID,
 		"pattern": "stalled", // find_in_trace (#615)
+		"query":   "stalled", // search_spans (#614)
 	}
 }
 

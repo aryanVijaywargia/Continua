@@ -28,8 +28,8 @@ import (
 const (
 	consoleURL = "http://console.test:8080"
 	// payloadText is in every payload of the seeded traces, and past character 160 of
-	// each error message.
-	payloadText = "PAYLOAD TEXT"
+	// each error message. It is one word, because a search snippet marks each word.
+	payloadText = "PAYLOADTEXT"
 	// userEmail is in the plain fields and the payloads of the seeded traces.
 	userEmail = "ann@example.com"
 )
@@ -88,6 +88,7 @@ func newWorld(t *testing.T) *world {
 			"/api/traces/": first.ID, "/api/sessions/": *first.SessionID, "span_uuid": spans[0].ID,
 			"baseline_trace_id": first.ID, "candidate_trace_id": second.ID,
 			"pattern": payloadText, // find_in_trace (#615)
+			"query":   payloadText, // search_spans (#614)
 		},
 		trace: first,
 	}
