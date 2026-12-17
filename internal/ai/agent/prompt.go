@@ -41,6 +41,8 @@ const (
 	planStart = "Now follow the plan. Change it when the data says so."
 	// lastTurnRequest asks for the answer when a budget ended.
 	lastTurnRequest = "You cannot call more tools. Answer the question now with what you have, and say what you could not check."
+	// oldPlaceholders warns of the answers that earlier runs wrote with their own redactor.
+	oldPlaceholders = "A placeholder such as [SECRET_1] in your earlier answers can stand for another value now."
 	// noToolsNotice tells a model without tool calls what it has.
 	noToolsNotice = "You have no tools in this conversation. Answer only from the context above, and say what it does not show."
 )

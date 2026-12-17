@@ -27,6 +27,7 @@ const UNCONFIGURED: AISettings = {
   redact: true,
   remote_host: '',
   consent_required: false,
+  daily_token_cap: 2000000,
   providers: PROVIDERS,
 };
 

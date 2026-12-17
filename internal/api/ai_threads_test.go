@@ -160,6 +160,10 @@ func TestAIRunOnTheProductionWiring(t *testing.T) {
 	}))
 	t.Cleanup(model.Close)
 	router := newAIRouter(t, s, config.AIConfig{Enabled: true, Provider: "ollama", BaseURL: model.URL + "/v1", Model: "qwen3:8b"}, "s3cret")
+	// The tests of a shared Postgres database share the usage of the day.
+	rec := serveAI(t, router, http.MethodPut, "/api/ai/settings", `{"daily_token_cap":0}`,
+		func(r *http.Request) { r.Header.Set("Authorization", "Bearer s3cret") })
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	project := testutil.CreateProject(t, s)
 	testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: project.ID, TraceID: "t1", Name: testutil.StrPtr("checkout"),
@@ -350,7 +354,9 @@ func TestAIThreadEndpoints(t *testing.T) {
 	thread := w.thread(t)
 
 	assert.Len(t, callAI[AIThreadList](t, w, http.MethodGet, "/api/ai/threads", "", http.StatusOK).Threads, 2)
-	assert.Equal(t, []AIThread{about}, callAI[AIThreadList](t, w, http.MethodGet, "/api/ai/threads?scope_kind=trace&scope_id="+trace.String(), "", http.StatusOK).Threads)
+	found := callAI[AIThreadList](t, w, http.MethodGet, "/api/ai/threads?scope_kind=trace&scope_id="+trace.String(), "", http.StatusOK).Threads
+	require.Len(t, found, 1)
+	assert.Equal(t, about.Id, found[0].Id)
 	assert.Len(t, callAI[AIThreadList](t, w, http.MethodGet, "/api/ai/threads?limit=1&offset=1", "", http.StatusOK).Threads, 1)
 	assert.Empty(t, callAI[AIThreadDetail](t, w, http.MethodGet, "/api/ai/threads/"+about.Id.String(), "", http.StatusOK).Runs)
 

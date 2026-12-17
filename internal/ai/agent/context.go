@@ -49,6 +49,9 @@ func (r *run) begin(ctx context.Context) error {
 	if r.toolset == nil {
 		b.WriteString(noToolsNotice + "\n\n")
 	}
+	if r.redactor != nil && len(r.messages) > 0 {
+		b.WriteString(oldPlaceholders + "\n\n")
+	}
 	b.WriteString("The developer's question:\n" + r.question)
 	if r.record.Mode == ModePro {
 		b.WriteString("\n\n" + planRequest)
