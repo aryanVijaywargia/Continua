@@ -29,6 +29,7 @@ func newMCPHandler(server *Server, resolver middleware.ProjectResolver) http.Han
 					return source, func() error { return nil }, err
 				},
 				ConsoleURL: requestOrigin(r),
+				OneRequest: true,
 				Version:    string(server.version),
 			})
 		})

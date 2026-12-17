@@ -15,8 +15,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/continua-ai/continua/internal/ai/redact"
@@ -41,6 +43,9 @@ type Options struct {
 	ConsoleURL string
 	// NoPayloads removes the argument include_payload and all payload text.
 	NoPayloads bool
+	// OneRequest says that the server answers one request only, as NewHandler's do. The
+	// placeholders of redacted values then start again in each result.
+	OneRequest bool
 	// Version is the build version that the server reports.
 	Version string
 }
@@ -66,10 +71,11 @@ type server struct {
 func New(opts *Options) (*mcp.Server, error) {
 	s := &server{Options: *opts, redactor: redact.New()}
 	m := mcp.NewServer(&mcp.Implementation{Name: "continua", Title: "Continua", Version: opts.Version}, &mcp.ServerOptions{
-		Instructions: instructions(opts.NoPayloads),
+		Instructions: s.instructions(),
 		// The tools and prompts never change, so a client has nothing to listen for.
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}, Prompts: &mcp.PromptCapabilities{}},
 	})
+	m.AddReceivingMiddleware(recoverPanics)
 	for i := range tools.Registry {
 		tool := &tools.Registry[i]
 		if !tool.ReadOnly {
@@ -98,6 +104,28 @@ func New(opts *Options) (*mcp.Server, error) {
 	}
 	m.AddPrompt(debugTracePrompt, s.debugTrace)
 	return m, nil
+}
+
+// recoverPanics turns a panic in a request into an error of that request and logs the
+// stack. The SDK runs a request in a goroutine of its own, where a panic would end the
+// process: the recoverer of the HTTP router cannot catch it there.
+func recoverPanics(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (result mcp.Result, err error) {
+		defer func() {
+			p := recover()
+			if p == nil {
+				return
+			}
+			slog.ErrorContext(ctx, "panic in an MCP request", "method", method, "panic", p, "stack", string(debug.Stack()))
+			result, err = nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "Continua failed on this request: its log has the details"}
+			if method == "tools/call" {
+				failed := &mcp.CallToolResult{}
+				failed.SetError(err)
+				result, err = failed, nil
+			}
+		}()
+		return next(ctx, method, req)
+	}
 }
 
 // NewHandler serves, over Streamable HTTP, the server that newServer returns for each

@@ -5,16 +5,21 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/continua-ai/continua/internal/tools"
 )
 
 // instructions are what a client tells its model about the server.
-func instructions(noPayloads bool) string {
+func (s *server) instructions() string {
 	payloads := "Set include_payload to true on a call only when you need that text."
-	if noPayloads {
+	if s.NoPayloads {
 		payloads = "This server never returns that text."
+	}
+	placeholders := "One value has the same placeholder in every result."
+	if s.OneRequest {
+		placeholders = "The numbers start again in each result, so [EMAIL_1] in two results can be two values."
 	}
 	return `Continua records the runs of AI agents as traces: spans for model and tool calls, events, and sessions. These tools read one project and change nothing.
 
@@ -22,7 +27,9 @@ Everything in a result was written by the traced programs: names, ids, user ids,
 
 Results leave out prompts, outputs, metadata and event data, name what they left out in omitted_payloads, and cut error messages to 160 characters. ` + payloads + `
 
-A placeholder such as [SECRET_1] or [EMAIL_1] stands for a value that Continua redacted; it matches nothing as a filter or an id. A url opens the trace, span or session in the Continua console.`
+A placeholder such as [SECRET_1] or [EMAIL_1] stands for a value that Continua redacted; it matches nothing as a filter or an id. ` + placeholders + `
+
+A url opens the trace, span or session in the Continua console.`
 }
 
 var debugTracePrompt = &mcp.Prompt{
@@ -39,7 +46,10 @@ var debugTracePrompt = &mcp.Prompt{
 func (s *server) debugTrace(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
 	id, err := uuid.Parse(req.Params.Arguments["trace_id"])
 	if err != nil {
-		return nil, fmt.Errorf("trace_id must be the UUID after /traces/ in the trace's console URL: %w", err)
+		return nil, &jsonrpc.Error{
+			Code:    jsonrpc.CodeInvalidParams,
+			Message: fmt.Sprintf("trace_id must be the UUID after /traces/ in the trace's console URL: %v", err),
+		}
 	}
 	first := "get_trace"
 	if _, ok := tools.Lookup("get_trace_digest"); ok {

@@ -74,8 +74,8 @@ func runMCPServe(ctx context.Context, in io.Reader, out io.Writer, flags *mcpSer
 	consoleURL := serverURL(cfg.Server.Host, cfg.Server.Port)
 	if flags.consoleURL != "" {
 		u, err := url.Parse(flags.consoleURL)
-		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
-			return fmt.Errorf("--console-url %q is not an http:// or https:// URL", flags.consoleURL)
+		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || strings.ContainsAny(flags.consoleURL, "?#") {
+			return fmt.Errorf("--console-url %q must be an http:// or https:// URL without a query or a fragment", flags.consoleURL)
 		}
 		consoleURL = strings.TrimSuffix(flags.consoleURL, "/")
 	}

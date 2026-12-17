@@ -89,6 +89,7 @@ func TestMCPReadsTheProjectOfTheRequest(t *testing.T) {
 		assert.Equal(t, url+"/traces/"+id+"?project_id="+project.ID.String(), traces[0]["url"], name)
 		assert.Equal(t, "mail [EMAIL_1]", traces[0]["name"], name)
 		assert.Equal(t, "1.2.3", client.InitializeResult().ServerInfo.Version, name)
+		assert.Contains(t, client.InitializeResult().Instructions, "The numbers start again in each result", name)
 	}
 
 	proxied := connectMCP(t, url+"/v1/mcp?project_id="+other.ID.String(), withHeaders{"X-Forwarded-Proto": "https"})

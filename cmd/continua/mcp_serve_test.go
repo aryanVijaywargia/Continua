@@ -221,7 +221,9 @@ func TestMCPServeRefusals(t *testing.T) {
 	}
 
 	refuses(`no project is named "absent"`, "--project", "absent")
-	refuses(`--console-url "localhost:8080" is not an http:// or https:// URL`, "--project", "demo", "--console-url", "localhost:8080")
+	for _, consoleURL := range []string{"localhost:8080", "http://localhost:8080/?a=b", "http://localhost:8080#traces", "http://localhost:8080?"} {
+		refuses(`--console-url "`+consoleURL+`" must be`, "--project", "demo", "--console-url", consoleURL)
+	}
 	for _, flags := range [][2]string{{"", ""}, {"1", "1"}} {
 		t.Setenv("CONTINUA_AI_PREVIEW", flags[0])
 		t.Setenv("CONTINUA_AI_DISABLED", flags[1])
@@ -242,14 +244,16 @@ func TestMCPServeRefusals(t *testing.T) {
 		refuses(tc.want.Error(), "--project", "demo")
 	}
 
-	t.Setenv("CONTINUA_HOME", t.TempDir())
-	refuses("continua.db")
+	empty := t.TempDir()
+	t.Setenv("CONTINUA_HOME", empty)
+	refuses(filepath.Join(empty, "continua.db") + " does not exist: start continua once to create it, or set CONTINUA_HOME to the directory that has it")
+	assert.Empty(t, testutil.DirNames(t, empty))
 }
 
-// Help lists no MCP command until the release gate (#625).
-func TestMCPIsHiddenFromHelp(t *testing.T) {
-	out, err := runCommand(t, strings.NewReader(""), "--help")
+// Help does not list continua mcp serve until the release gate (#625).
+func TestMCPServeIsHiddenFromHelp(t *testing.T) {
+	out, err := runCommand(t, strings.NewReader(""), "mcp", "--help")
 	require.NoError(t, err)
-	assert.Contains(t, out, "\n  tools ")
-	assert.NotContains(t, out, "mcp")
+	assert.Contains(t, out, "help for mcp")
+	assert.NotRegexp(t, `(?m)^ +serve\b`, out)
 }

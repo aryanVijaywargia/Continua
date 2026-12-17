@@ -72,7 +72,7 @@ the `default` project.
 | --- | --- | --- |
 | `--project` | `default` | The name of the project to read. It must exist |
 | `--no-payloads` | off | Never return the text of prompts, outputs, metadata and events |
-| `--console-url` | From `HOST` and `PORT`: `http://127.0.0.1:8080` | The address that the links in the results start with. Set it when your server uses another address or port |
+| `--console-url` | From `HOST` and `PORT`: `http://127.0.0.1:8080` | The address that the links in the results start with. Set it when your server uses another address or port. It takes no query and no fragment |
 
 If you set `CONTINUA_HOME` or `DATABASE_URL` for the server, set the same value in the
 environment of the MCP configuration. An agent may not pass on the variables of your shell.
@@ -174,9 +174,13 @@ Remove `CONTINUA_AI_PREVIEW`, or set `CONTINUA_AI_DISABLED=1`, which wins over i
 
 ## Troubleshooting
 
+These messages stop `continua mcp serve` at its start. Run the command in a terminal to see
+them. A tool call that fails later returns its message to the agent.
+
 | Message | Cause |
 | --- | --- |
 | `set CONTINUA_AI_PREVIEW=1 to use it` | The variable is not in the environment of the MCP configuration |
+| `continua.db does not exist` | The directory has no database yet. Start the Continua server once, or set `CONTINUA_HOME` in the MCP configuration to the directory that the server uses |
 | `no project is named "..."` | `--project` names no project of this database |
 | `database schema is newer than this binary` | A newer Continua migrated the file. Update the `continua` that the agent starts |
 | `database schema is older than this binary` | Start the Continua server once. It migrates the file |
