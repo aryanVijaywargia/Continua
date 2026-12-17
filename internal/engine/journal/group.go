@@ -96,6 +96,14 @@ func (s *Store) commit(ctx context.Context, fn func(context.Context, *Tx) error)
 		case <-w.done:
 			return w.wait()
 		case s.leading <- struct{}{}:
+			// The last group ended before this caller could lead. When w was in it, nothing is
+			// left to lead for.
+			select {
+			case <-w.done:
+				<-s.leading
+				return w.wait()
+			default:
+			}
 			s.commitGroup(ctx)
 		case <-ctx.Done():
 			if s.writes.remove(w) {
