@@ -3204,6 +3204,27 @@ func TestGetTrace_UsesLiveFallbackForNonCurrentProjectionStatesAndStaleCheckpoin
 	}
 }
 
+func TestGetTraceDigest_ReadsTheLiveWaitWhenTheProjectionIsBehind(t *testing.T) {
+	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
+	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))
+	start := decodeJSONBody[EngineStartRunResponse](t, invokeStartEngineRun(t, server, projectID, EngineStartRunRequest{
+		DefinitionName: "checkout", DefinitionVersion: "v1", InstanceKey: "instance-digest", RequestKey: "req-digest",
+	}))
+	trace := testutil.TraceByExternalID(t, platformStore, projectID, start.TraceId)
+	setEngineRunWaiting(t, ctx, platformStore, start.RunId, map[string]any{"step": "live"})
+	setTraceProjectionState(ctx, t, platformStore, trace.ID, publicprojection.StateCatchingUp.String())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/traces/"+trace.ID.String()+"/digest", nil)
+	rec := httptest.NewRecorder()
+	server.GetTraceDigest(rec, req.WithContext(context.WithValue(req.Context(), middleware.ProjectIDKey, projectID)), trace.ID, GetTraceDigestParams{})
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	digest := decodeJSONBody[TraceDigest](t, rec)
+	require.NotNil(t, digest.WaitStall)
+	assert.Equal(t, TraceDigestWaitStallClassification("declared_wait"), digest.WaitStall.Classification)
+	assert.Equal(t, "signal", deref(digest.WaitStall.WaitKind))
+}
+
 func TestTraceMetadataReadSurfacesReportCatchingUpWhenHistoryCheckpointIsStale(t *testing.T) {
 	ctx, platformStore, engineQueries, server, projectID := setupEngineHandlerTest(t)
 	require.NoError(t, publishCheckoutDefinition(ctx, engineQueries))

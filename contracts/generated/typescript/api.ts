@@ -1262,7 +1262,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the input, output, and metadata payloads of one span */
+        /**
+         * Get the input, output, and metadata payloads of one span
+         * @description Without window parameters, returns the payloads as JSON values. With
+         *     any of offset, max_chars, json_path or grep, returns a window of the
+         *     payload text instead: `text`, `offset`, `total_chars`, and
+         *     `next_offset` when more text follows.
+         *
+         */
         get: operations["getSpanPayload"];
         put?: never;
         post?: never;
@@ -1281,6 +1288,54 @@ export interface paths {
         };
         /** List timeline events for a trace */
         get: operations["getTraceEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traces/{id}/digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a compact outline of one trace
+         * @description Returns the trace's totals, its failures and their root-cause
+         *     candidates, retry safety, wait state and slowest path, without payload
+         *     text. The analyses give the findings the trace detail page shows.
+         *
+         */
+        get: operations["getTraceDigest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traces/{id}/find": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find text in the spans of one trace
+         * @description Matches an RE2 regular expression against the span names, status
+         *     messages and payload text of one trace. Returns the matching spans
+         *     with a short snippet around each match. The search looks for no more
+         *     matches after 3 seconds, and reads the first 256 KB of the text of a
+         *     field; `incomplete` reports both.
+         *
+         */
+        get: operations["findInTrace"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1993,15 +2048,171 @@ export interface components {
             output_original_size_bytes?: number;
             output_truncation_reason?: string;
         };
+        /** @description The payloads of one span. A request with window parameters gets text,
+         *     offset, total_chars and next_offset instead of input, output and
+         *     metadata.
+         *      */
         SpanPayload: {
             /** @description Span input payload (any valid JSON) */
             input?: unknown;
             /** @description Span output payload (any valid JSON) */
             output?: unknown;
             metadata?: Record<string, never>;
+            /** @description The window of the payload text */
+            text?: string;
+            /** @description Character offset of the window in the payload text */
+            offset?: number;
+            /** @description Length of the whole payload text in characters */
+            total_chars?: number;
+            /** @description Offset of the next window. Absent when the window reaches the end. */
+            next_offset?: number;
+            /** @description Present with grep. True when grep did not search all the text, so matching lines can be missing, even when text is empty. Use a simpler pattern, or json_path to search less text. */
+            incomplete?: boolean;
         };
         SpanList: {
             spans: components["schemas"]["Span"][];
+        };
+        /** @description Compact outline of one trace. It carries no payload text. */
+        TraceDigest: {
+            trace: components["schemas"]["TraceDigestTrace"];
+            totals: components["schemas"]["TraceDigestTotals"];
+            failure?: components["schemas"]["TraceDigestFailure"];
+            /** @description Failed spans with no failed child span, earliest failure first. When the failed spans are all in a parent cycle, the earliest one. */
+            root_cause_candidates: components["schemas"]["TraceDigestSpan"][];
+            /** @description Failed spans, earliest failure first. totals.failed_span_count counts all of them. */
+            failing_spans: components["schemas"]["TraceDigestSpan"][];
+            retry_safety?: components["schemas"]["TraceDigestRetrySafety"];
+            wait_stall?: components["schemas"]["TraceDigestWaitStall"];
+            /** @description The slowest root span, then the slowest child at each level, without error previews. A long path keeps the root and its last five spans. */
+            slowest_path: components["schemas"]["TraceDigestSpan"][];
+            /** @description Number of spans left out of slowest_path after the root */
+            slowest_path_omitted: number;
+        };
+        TraceDigestTrace: {
+            /** Format: uuid */
+            id: string;
+            /** @description External trace identifier the producer sent */
+            trace_id?: string;
+            name: string;
+            /** @enum {string} */
+            status: "RUNNING" | "COMPLETED" | "FAILED";
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: int64 */
+            duration_ms?: number;
+        };
+        TraceDigestTotals: {
+            span_count: number;
+            failed_span_count: number;
+            /** @description Error, exception and span-failed events, and events with level error */
+            error_event_count: number;
+            /** Format: int64 */
+            tokens_in: number;
+            /** Format: int64 */
+            tokens_out: number;
+            cost_usd?: number;
+        };
+        TraceDigestSpan: {
+            /**
+             * Format: uuid
+             * @description Internal trace UUID
+             */
+            trace_id: string;
+            /** @description External span identifier */
+            span_id: string;
+            /**
+             * Format: uuid
+             * @description Internal span UUID, the span_uuid that getSpanPayload takes
+             */
+            span_uuid: string;
+            /** @description The span's name, at most 100 characters of it */
+            name: string;
+            /** @enum {string} */
+            kind: "LLM" | "TOOL" | "CHAIN" | "AGENT" | "RETRIEVAL" | "EMBEDDING" | "GENERATION" | "EVALUATOR" | "GUARDRAIL" | "CUSTOM";
+            /** @enum {string} */
+            status: "SCHEDULED" | "STARTED" | "COMPLETED" | "FAILED";
+            /**
+             * Format: int64
+             * @description For an open span of a running trace, the time since it started. Absent for an open span of a trace that has ended.
+             */
+            duration_ms?: number;
+            /** @description First line of the span's error, at most 120 characters */
+            error_preview?: string;
+            retry_safety?: components["schemas"]["RetrySafetyClassification"];
+        };
+        /** @description The earliest failed span. Present when a span failed. */
+        TraceDigestFailure: {
+            span: components["schemas"]["TraceDigestSpan"];
+            /** Format: date-time */
+            failed_at?: string;
+            /** @description The failed span's ancestors from the root, then the failed span, without error previews. A long one keeps the root and the last five spans. */
+            breadcrumb: components["schemas"]["TraceDigestSpan"][];
+            /** @description Number of spans left out of breadcrumb after the root */
+            breadcrumb_omitted: number;
+        };
+        /** @enum {string} */
+        RetrySafetyClassification: "retryable" | "unsafe" | "unknown";
+        /** @description Whether a retry of the failed trace could repeat an external side effect, from the recorded effect events. Present when the trace failed. */
+        TraceDigestRetrySafety: {
+            classification: components["schemas"]["RetrySafetyClassification"];
+            /** @enum {string} */
+            reason: "read_only_effect" | "mutating_non_idempotent" | "mutating_idempotent_with_key" | "no_effect_events" | "malformed_effect_payload" | "mutating_missing_idempotent" | "mutating_idempotent_missing_key";
+            explanation: string;
+            span?: components["schemas"]["TraceDigestSpan"];
+            /** @description The effect event that decided the classification */
+            event_id?: string;
+            effect_kind?: string;
+        };
+        /** @description What a running trace waits on. Present when the trace is running. */
+        TraceDigestWaitStall: {
+            /** @enum {string} */
+            classification: "declared_wait" | "waiting_on_model" | "waiting_on_tool" | "actively_executing" | "possibly_stalled" | "unknown";
+            /** @enum {string} */
+            basis: "declared" | "inferred" | "heuristic";
+            /** @enum {string} */
+            reason: "open_declared_wait" | "open_model_span" | "open_tool_span" | "open_generic_span" | "recent_activity_without_open_span" | "stale_without_stronger_signal" | "insufficient_running_evidence";
+            /** @description The kind of the declared wait */
+            wait_kind?: string;
+            span?: components["schemas"]["TraceDigestSpan"];
+            /** @description The wait event that decided the classification */
+            event_id?: string;
+            /** Format: date-time */
+            latest_activity_at?: string;
+            /** Format: int64 */
+            runtime_ms?: number;
+            /** Format: int64 */
+            inactivity_ms?: number;
+        };
+        /** @enum {string} */
+        TraceFindField: "name" | "status_message" | "input" | "output" | "metadata";
+        TraceFindResult: {
+            matches: components["schemas"]["TraceFindMatch"][];
+            /** @description True when the trace has more matches than limit */
+            has_more: boolean;
+            /** @description True when the search did not read all the text, so matches can be missing. Use a simpler pattern or fewer fields. */
+            incomplete: boolean;
+        };
+        TraceFindMatch: {
+            /**
+             * Format: uuid
+             * @description Internal trace UUID
+             */
+            trace_id: string;
+            /** @description External span identifier */
+            span_id: string;
+            /**
+             * Format: uuid
+             * @description Internal span UUID, the span_uuid that getSpanPayload takes
+             */
+            span_uuid: string;
+            span_name: string;
+            field: components["schemas"]["TraceFindField"];
+            /** @description Character offset of the match in the field's text. For input, output and metadata, this is an offset that getSpanPayload takes with json_path set to the field. */
+            offset: number;
+            /** @description The match with the text around it, whitespace collapsed */
+            snippet: string;
         };
         Session: {
             /** Format: uuid */
@@ -5708,6 +5919,14 @@ export interface operations {
             query?: {
                 /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
+                /** @description Character offset in the payload text where the window starts. */
+                offset?: number;
+                /** @description Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars. */
+                max_chars?: number;
+                /** @description Dotted path into {input, output, metadata}, for example `output.choices.0.message.content`. Write a key that holds dots as it is, such as `metadata.gen_ai.request.model`: the longest key that leads to a value wins. A string value is returned as its contents, any other value as indented JSON. */
+                json_path?: string;
+                /** @description RE2 regular expression, where ^ and $ match at line starts and ends. Only the matching lines of the payload text are returned; a long line is cut to the text around each match. The search looks for no more matches after 3 seconds, and reads the first 256 KB of the text; `incomplete` reports both. */
+                grep?: string;
             };
             header?: never;
             path: {
@@ -5727,6 +5946,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpanPayload"];
+                };
+            };
+            /** @description Invalid window parameter, json_path or grep pattern */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Unauthorized - missing or invalid credentials */
@@ -5778,6 +6006,109 @@ export interface operations {
                 };
             };
             /** @description Invalid cursor or pagination parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Trace not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getTraceDigest: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The id of the trace, from the id field of a trace. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Trace digest */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceDigest"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Trace not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    findInTrace: {
+        parameters: {
+            query: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+                /** @description RE2 regular expression, where ^ and $ match at line starts and ends. Use (?i) for a case-insensitive match. */
+                pattern: string;
+                /** @description Span fields to search. All fields when not set. */
+                fields?: components["schemas"]["TraceFindField"][];
+                /** @description Most matches to return. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The id of the trace, from the id field of a trace. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matches in span order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceFindResult"];
+                };
+            };
+            /** @description Invalid pattern, field or limit */
             400: {
                 headers: {
                     [name: string]: unknown;
