@@ -35,7 +35,7 @@ var Registry = []Tool{
 	},
 	{
 		Name:           "find_in_trace",
-		Description:    "Find an RE2 regular expression in the span names, status messages and payload text of one trace. Returns span ids, the field and a snippet per match. To read around a payload match, call get_span with json_path set to the field and offset near the match offset.",
+		Description:    "Find an RE2 regular expression in the span names, status messages and payload text of one trace. Returns span ids, the field and a snippet per match. incomplete: true means that the search stopped early, not that nothing else matches. To read around a payload match, call get_span with json_path set to the field and offset near the match offset.",
 		ReadOnly:       true,
 		MaxResultBytes: 16000,
 		Method:         "GET",
@@ -85,14 +85,14 @@ var Registry = []Tool{
 	},
 	{
 		Name:           "get_span",
-		Description:    "Read one span's input, output and metadata. Set max_chars, offset, json_path or grep to read a window of the payload text, and follow next_offset for more. span_uuid is the span's id from list_spans, or the span_uuid that the other tools return, not its span_id.",
+		Description:    "Read one span's input, output and metadata. Set max_chars, offset, json_path or grep to read a window of the payload text, and follow next_offset for more. incomplete: true means that grep stopped early, not that nothing else matches. span_uuid is the span's id from list_spans, or the span_uuid that the other tools return, not its span_id.",
 		ReadOnly:       true,
 		MaxResultBytes: 24000,
 		Method:         "GET",
 		Path:           "/api/traces/{id}/spans/{span_uuid}/payload",
 		PathParams:     []string{"id", "span_uuid"},
 		QueryParams:    []string{"grep", "json_path", "max_chars", "offset"},
-		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"grep\":{\"description\":\"RE2 regular expression, where ^ and $ match at line starts and ends. Only the matching lines of the payload text are returned; a long line is cut to the text around each match.\",\"maxLength\":500,\"type\":\"string\"},\"id\":{\"description\":\"The id of the trace, from the id field of a trace.\",\"format\":\"uuid\",\"type\":\"string\"},\"json_path\":{\"description\":\"Dotted path into {input, output, metadata}, for example `output.choices.0.message.content`. Write a key that holds dots as it is, such as `metadata.gen_ai.request.model`: the longest key that leads to a value wins. A string value is returned as its contents, any other value as indented JSON.\",\"maxLength\":500,\"type\":\"string\"},\"max_chars\":{\"default\":4000,\"description\":\"Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars.\",\"maximum\":10000,\"minimum\":1,\"type\":\"integer\"},\"offset\":{\"default\":0,\"description\":\"Character offset in the payload text where the window starts.\",\"minimum\":0,\"type\":\"integer\"},\"span_uuid\":{\"description\":\"Internal span UUID (the `id` field of a Span)\",\"format\":\"uuid\",\"type\":\"string\"}},\"required\":[\"id\",\"span_uuid\"],\"type\":\"object\"}"),
+		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"grep\":{\"description\":\"RE2 regular expression, where ^ and $ match at line starts and ends. Only the matching lines of the payload text are returned; a long line is cut to the text around each match. The search looks for no more matches after 3 seconds, and reads the first 256 KB of the text; `incomplete` reports both.\",\"maxLength\":500,\"type\":\"string\"},\"id\":{\"description\":\"The id of the trace, from the id field of a trace.\",\"format\":\"uuid\",\"type\":\"string\"},\"json_path\":{\"description\":\"Dotted path into {input, output, metadata}, for example `output.choices.0.message.content`. Write a key that holds dots as it is, such as `metadata.gen_ai.request.model`: the longest key that leads to a value wins. A string value is returned as its contents, any other value as indented JSON.\",\"maxLength\":500,\"type\":\"string\"},\"max_chars\":{\"default\":4000,\"description\":\"Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars.\",\"maximum\":10000,\"minimum\":1,\"type\":\"integer\"},\"offset\":{\"default\":0,\"description\":\"Character offset in the payload text where the window starts.\",\"minimum\":0,\"type\":\"integer\"},\"span_uuid\":{\"description\":\"Internal span UUID (the `id` field of a Span)\",\"format\":\"uuid\",\"type\":\"string\"}},\"required\":[\"id\",\"span_uuid\"],\"type\":\"object\"}"),
 		Untrusted: []UntrustedField{
 			{Source: "span.input", Path: []string{"input"}},
 			{Source: "span.metadata", Path: []string{"metadata"}},

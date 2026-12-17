@@ -1261,9 +1261,9 @@ export interface paths {
          * Find text in the spans of one trace
          * @description Matches an RE2 regular expression against the span names, status
          *     messages and payload text of one trace. Returns the matching spans
-         *     with a short snippet around each match. The search starts no new field
-         *     after 3 seconds, and reads the first 256 KB of the text of a field;
-         *     `incomplete` reports both.
+         *     with a short snippet around each match. The search looks for no more
+         *     matches after 3 seconds, and reads the first 256 KB of the text of a
+         *     field; `incomplete` reports both.
          *
          */
         get: operations["findInTrace"];
@@ -1997,6 +1997,8 @@ export interface components {
             total_chars?: number;
             /** @description Offset of the next window. Absent when the window reaches the end. */
             next_offset?: number;
+            /** @description Present with grep. True when grep did not search all the text, so matching lines can be missing, even when text is empty. Use a simpler pattern, or json_path to search less text. */
+            incomplete?: boolean;
         };
         SpanList: {
             spans: components["schemas"]["Span"][];
@@ -2056,6 +2058,7 @@ export interface components {
              * @description Internal span UUID, the span_uuid that getSpanPayload takes
              */
             span_uuid: string;
+            /** @description The span's name, at most 100 characters of it */
             name: string;
             /** @enum {string} */
             kind: "LLM" | "TOOL" | "CHAIN" | "AGENT" | "RETRIEVAL" | "EMBEDDING" | "GENERATION" | "EVALUATOR" | "GUARDRAIL" | "CUSTOM";
@@ -5784,7 +5787,7 @@ export interface operations {
                 max_chars?: number;
                 /** @description Dotted path into {input, output, metadata}, for example `output.choices.0.message.content`. Write a key that holds dots as it is, such as `metadata.gen_ai.request.model`: the longest key that leads to a value wins. A string value is returned as its contents, any other value as indented JSON. */
                 json_path?: string;
-                /** @description RE2 regular expression, where ^ and $ match at line starts and ends. Only the matching lines of the payload text are returned; a long line is cut to the text around each match. */
+                /** @description RE2 regular expression, where ^ and $ match at line starts and ends. Only the matching lines of the payload text are returned; a long line is cut to the text around each match. The search looks for no more matches after 3 seconds, and reads the first 256 KB of the text; `incomplete` reports both. */
                 grep?: string;
             };
             header?: never;

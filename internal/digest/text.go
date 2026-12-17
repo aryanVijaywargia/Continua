@@ -2,6 +2,7 @@ package digest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,12 +25,12 @@ const (
 // grows with the square of the depth: 18 KB nested 9,000 deep becomes 162 MB.
 const maxIndentDepth = 50
 
-// maxFindBytes is the length of text that FindMatches searches.
-const maxFindBytes = 256 << 10
+// maxSearchBytes is the length of text that Grep and FindMatches search.
+const maxSearchBytes = 256 << 10
 
-// Limits of a pattern. The instruction count bounds the time to search one text, which
-// nothing can interrupt: .{0,1000} twenty times is 180 characters, and searches 64 KB
-// in 11 s.
+// Limits of a pattern. The instruction count bounds the time to find one match, which
+// nothing can interrupt: .{0,1000} twenty times is 180 characters, and reads 64 KB in
+// 11 s.
 const (
 	maxPatternChars        = 500
 	maxPatternInstructions = 2500
@@ -142,12 +143,35 @@ func ResolvePath(doc json.RawMessage, path string) (json.RawMessage, error) {
 	return nil, fmt.Errorf("no value at %q", path)
 }
 
+// findAll returns the positions of the first limit matches of re in text, or of all
+// matches when limit is negative. It reports that the search is not complete when ctx
+// ends first or the text is longer than maxSearchBytes.
+//
+// A pattern such as a.*b|a can read the rest of the text at every match, so findAll
+// asks for 1, 2, 4 and more matches and looks at ctx in between. The repeated work at
+// most doubles the time.
+func findAll(ctx context.Context, re *regexp.Regexp, text string, limit int) (found [][]int, complete bool) {
+	searched := text[:runeStart(text, maxSearchBytes)]
+	for n := 1; ctx.Err() == nil; n *= 2 {
+		if limit >= 0 {
+			n = min(n, limit)
+		}
+		found = re.FindAllStringIndex(searched, n)
+		if len(found) < n || n == limit {
+			return found, len(searched) == len(text)
+		}
+	}
+	return found, false
+}
+
 // Grep returns the parts of text that match re, one per line: each matching line,
-// or the text around each match when the line is long.
-func Grep(text string, re *regexp.Regexp) string {
+// or the text around each match when the line is long. It reports that the search is
+// not complete as findAll does.
+func Grep(ctx context.Context, re *regexp.Regexp, text string) (lines string, complete bool) {
 	type segment struct{ from, to int }
 	var segments []segment
-	for _, match := range re.FindAllStringIndex(text, -1) {
+	found, complete := findAll(ctx, re, text, -1)
+	for _, match := range found {
 		lineStart := strings.LastIndexByte(text[:match[0]], '\n') + 1
 		lineEnd := len(text)
 		if next := strings.IndexByte(text[match[1]:], '\n'); next >= 0 {
@@ -162,11 +186,11 @@ func Grep(text string, re *regexp.Regexp) string {
 		segments = append(segments, segment{from: from, to: to})
 	}
 
-	lines := make([]string, len(segments))
+	parts := make([]string, len(segments))
 	for i, s := range segments {
-		lines[i] = clip(text, s.from, s.to)
+		parts[i] = clip(text, s.from, s.to)
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(parts, "\n"), complete
 }
 
 // Window is a run of characters of a text.
@@ -217,11 +241,10 @@ type Match struct {
 	Snippet string
 }
 
-// FindMatches returns the first limit matches of re in text. It searches the start of a
-// very long text only, and then reports that the search is not complete.
-func FindMatches(re *regexp.Regexp, text string, limit int) (matches []Match, complete bool) {
-	searched := text[:runeStart(text, maxFindBytes)]
-	found := re.FindAllStringIndex(searched, limit)
+// FindMatches returns the first limit matches of re in text. It reports that the search
+// is not complete as findAll does.
+func FindMatches(ctx context.Context, re *regexp.Regexp, text string, limit int) (matches []Match, complete bool) {
+	found, complete := findAll(ctx, re, text, limit)
 	matches = make([]Match, len(found))
 	for i, match := range found {
 		end := min(match[1], match[0]+maxMatchBytes)
@@ -232,7 +255,7 @@ func FindMatches(re *regexp.Regexp, text string, limit int) (matches []Match, co
 			Snippet: strings.Join(strings.Fields(clip(text, from, to)), " "),
 		}
 	}
-	return matches, len(searched) == len(text)
+	return matches, complete
 }
 
 // clip returns text[from:to], with "…" at an end that cuts a line of text.

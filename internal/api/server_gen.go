@@ -2245,6 +2245,9 @@ type SpanList struct {
 // offset, total_chars and next_offset instead of input, output and
 // metadata.
 type SpanPayload struct {
+	// Incomplete Present with grep. True when grep did not search all the text, so matching lines can be missing, even when text is empty. Use a simpler pattern, or json_path to search less text.
+	Incomplete *bool `json:"incomplete,omitempty"`
+
 	// Input Span input payload (any valid JSON)
 	Input    interface{}             `json:"input,omitempty"`
 	Metadata *map[string]interface{} `json:"metadata,omitempty"`
@@ -2469,10 +2472,12 @@ type TraceDigestSpan struct {
 	DurationMs *int64 `json:"duration_ms,omitempty"`
 
 	// ErrorPreview First line of the span's error, at most 120 characters
-	ErrorPreview *string                    `json:"error_preview,omitempty"`
-	Kind         TraceDigestSpanKind        `json:"kind"`
-	Name         string                     `json:"name"`
-	RetrySafety  *RetrySafetyClassification `json:"retry_safety,omitempty"`
+	ErrorPreview *string             `json:"error_preview,omitempty"`
+	Kind         TraceDigestSpanKind `json:"kind"`
+
+	// Name The span's name, at most 100 characters of it
+	Name        string                     `json:"name"`
+	RetrySafety *RetrySafetyClassification `json:"retry_safety,omitempty"`
 
 	// SpanId External span identifier
 	SpanId string `json:"span_id"`
@@ -2921,7 +2926,7 @@ type GetSpanPayloadParams struct {
 	// JsonPath Dotted path into {input, output, metadata}, for example `output.choices.0.message.content`. Write a key that holds dots as it is, such as `metadata.gen_ai.request.model`: the longest key that leads to a value wins. A string value is returned as its contents, any other value as indented JSON.
 	JsonPath *string `form:"json_path,omitempty" json:"json_path,omitempty"`
 
-	// Grep RE2 regular expression, where ^ and $ match at line starts and ends. Only the matching lines of the payload text are returned; a long line is cut to the text around each match.
+	// Grep RE2 regular expression, where ^ and $ match at line starts and ends. Only the matching lines of the payload text are returned; a long line is cut to the text around each match. The search looks for no more matches after 3 seconds, and reads the first 256 KB of the text; `incomplete` reports both.
 	Grep *string `form:"grep,omitempty" json:"grep,omitempty"`
 }
 

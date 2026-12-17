@@ -165,13 +165,18 @@ func errorPreview(value string) string {
 		if line == "" {
 			continue
 		}
-		units := utf16.Encode([]rune(line))
-		if len(units) <= errorPreviewMaxLength {
-			return line
-		}
-		return string(utf16.Decode(units[:errorPreviewMaxLength-3])) + "..."
+		return shorten(line, errorPreviewMaxLength)
 	}
 	return ""
+}
+
+// shorten cuts text to maxLength UTF-16 units, the last three of them dots.
+func shorten(text string, maxLength int) string {
+	units := utf16.Encode([]rune(text))
+	if len(units) <= maxLength {
+		return text
+	}
+	return string(utf16.Decode(units[:maxLength-3])) + "..."
 }
 
 func compareMissingLast(a, b *time.Time) int {

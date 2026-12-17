@@ -16,6 +16,8 @@ const (
 	maxFailingSpans        = 10
 	// maxPathTail is the number of spans that a capped path keeps after its root.
 	maxPathTail = 5
+	// maxNameLength is the length to which a finding cuts its span's name.
+	maxNameLength = 100
 )
 
 // Input is what the trace detail page gives its analyses.
@@ -76,6 +78,8 @@ type WaitStall struct {
 // SpanFinding is a span in the digest with what the analyses say about it.
 type SpanFinding struct {
 	Span *Span
+	// Name is the span's name, cut when it is long.
+	Name string
 	// Duration is nil when the span has no duration yet.
 	Duration     *time.Duration
 	ErrorPreview string
@@ -189,7 +193,7 @@ func (a *analyzer) findings(spans []*Span) []SpanFinding {
 func (a *analyzer) pathFindings(spans []*Span) []SpanFinding {
 	findings := make([]SpanFinding, len(spans))
 	for i, span := range spans {
-		findings[i] = SpanFinding{Span: span, Duration: a.duration(span)}
+		findings[i] = SpanFinding{Span: span, Name: shorten(span.Name, maxNameLength), Duration: a.duration(span)}
 	}
 	return findings
 }
@@ -206,6 +210,7 @@ func (a *analyzer) findingByID(spanID string) *SpanFinding {
 func (a *analyzer) finding(span *Span) SpanFinding {
 	finding := SpanFinding{
 		Span:         span,
+		Name:         shorten(span.Name, maxNameLength),
 		Duration:     a.duration(span),
 		ErrorPreview: a.Failure.InlineErrorPreviews[span.SpanID],
 	}

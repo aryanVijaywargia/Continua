@@ -560,6 +560,10 @@ class SpanPayload(BaseModel):
         None,
         description="Offset of the next window. Absent when the window reaches the end.",
     )
+    incomplete: bool | None = Field(
+        None,
+        description="Present with grep. True when grep did not search all the text, so matching lines can be missing, even when text is empty. Use a simpler pattern, or json_path to search less text.",
+    )
 
 
 class SpanList(BaseModel):
@@ -1999,7 +2003,7 @@ class TraceDigestSpan(BaseModel):
     span_uuid: UUID = Field(
         ..., description="Internal span UUID, the span_uuid that getSpanPayload takes"
     )
-    name: str
+    name: str = Field(..., description="The span's name, at most 100 characters of it")
     kind: Kind1
     status: Status4
     duration_ms: int | None = Field(

@@ -2429,8 +2429,10 @@ paths:
         description: >-
           Read one span's input, output and metadata. Set max_chars, offset,
           json_path or grep to read a window of the payload text, and follow
-          next_offset for more. span_uuid is the span's id from list_spans, or
-          the span_uuid that the other tools return, not its span_id.
+          next_offset for more. incomplete: true means that grep stopped early,
+          not that nothing else matches. span_uuid is the span's id from
+          list_spans, or the span_uuid that the other tools return, not its
+          span_id.
       parameters:
         - name: id
           in: path
@@ -2480,7 +2482,9 @@ paths:
           description: >-
             RE2 regular expression, where ^ and $ match at line starts and
             ends. Only the matching lines of the payload text are returned; a
-            long line is cut to the text around each match.
+            long line is cut to the text around each match. The search looks for
+            no more matches after 3 seconds, and reads the first 256 KB of the
+            text; `incomplete` reports both.
           schema:
             type: string
             maxLength: 500
@@ -2623,9 +2627,9 @@ paths:
       description: |
         Matches an RE2 regular expression against the span names, status
         messages and payload text of one trace. Returns the matching spans
-        with a short snippet around each match. The search starts no new field
-        after 3 seconds, and reads the first 256 KB of the text of a field;
-        `incomplete` reports both.
+        with a short snippet around each match. The search looks for no more
+        matches after 3 seconds, and reads the first 256 KB of the text of a
+        field; `incomplete` reports both.
       tags: [Traces]
       x-continua-tool:
         name: find_in_trace
@@ -2634,8 +2638,10 @@ paths:
         description: >-
           Find an RE2 regular expression in the span names, status messages
           and payload text of one trace. Returns span ids, the field and a
-          snippet per match. To read around a payload match, call get_span
-          with json_path set to the field and offset near the match offset.
+          snippet per match. incomplete: true means that the search stopped
+          early, not that nothing else matches. To read around a payload match,
+          call get_span with json_path set to the field and offset near the
+          match offset.
       parameters:
         - name: id
           in: path
@@ -4274,6 +4280,12 @@ components:
         next_offset:
           type: integer
           description: Offset of the next window. Absent when the window reaches the end.
+        incomplete:
+          type: boolean
+          description: >-
+            Present with grep. True when grep did not search all the text, so
+            matching lines can be missing, even when text is empty. Use a simpler
+            pattern, or json_path to search less text.
 
     SpanList:
       type: object
@@ -4388,6 +4400,7 @@ components:
           description: Internal span UUID, the span_uuid that getSpanPayload takes
         name:
           type: string
+          description: The span's name, at most 100 characters of it
         kind:
           type: string
           enum: [LLM, TOOL, CHAIN, AGENT, RETRIEVAL, EMBEDDING, GENERATION, EVALUATOR, GUARDRAIL, CUSTOM]

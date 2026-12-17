@@ -276,6 +276,34 @@ func TestCall_GetSpanWindowsHoldTheWholeText(t *testing.T) {
 	}
 }
 
+// The digest of a deep failed trace fits the tool's limit, so its omitted counts hold.
+func TestCall_DigestOfADeepTraceIsNotCut(t *testing.T) {
+	w := newWorld(t)
+	batch := &ingest.IngestRequest{BatchKey: "deep", Traces: []ingest.TraceInput{{TraceID: "deep", Status: testutil.StrPtr("failed"), StartTime: &t0}}}
+	var parent *string
+	for i := range 60 {
+		spanID := uuid.NewString()
+		batch.Spans = append(batch.Spans, ingest.SpanInput{
+			TraceID: "deep", SpanID: spanID, ParentSpanID: parent, Name: strings.Repeat("lookup_orders ", 1000), Type: testutil.StrPtr("tool"),
+			Status: testutil.StrPtr("failed"), StatusMessage: testutil.StrPtr(strings.Repeat("connection refused ", 20)),
+			StartTime: t0, EndTime: testutil.Ptr(t0.Add(time.Duration(60-i/59) * time.Second)), // The deepest span fails first.
+		})
+		parent = &spanID
+	}
+	w.seed(t, w.project.ID, batch)
+	trace := testutil.TraceByExternalID(t, w.store, w.project.ID, "deep")
+
+	result := w.call(t, "get_trace_digest", map[string]any{"id": trace.ID})
+	require.NotContains(t, result, "truncated")
+	assert.Len(t, result["slowest_path"], 6)
+	assert.EqualValues(t, 54, result["slowest_path_omitted"])
+	failure := result["failure"].(map[string]any)
+	assert.EqualValues(t, 54, failure["breadcrumb_omitted"])
+	breadcrumb := failure["breadcrumb"].([]any)
+	require.Len(t, breadcrumb, 6)
+	assert.Equal(t, *parent, breadcrumb[5].(map[string]any)["span_id"], "the breadcrumb ends with the failed span")
+}
+
 // A call reads the caller's project only: an id from another project is not found,
 // lists hold no row of it, and no argument can name a project.
 func TestCall_StaysInTheCallersProject(t *testing.T) {

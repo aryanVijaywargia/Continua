@@ -1,7 +1,9 @@
 package digest
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -115,7 +117,52 @@ func TestGrep(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, Grep(tt.text, regexp.MustCompile(tt.pattern)))
+			got, complete := Grep(context.Background(), regexp.MustCompile(tt.pattern), tt.text)
+			assert.Equal(t, tt.want, got)
+			assert.True(t, complete)
+		})
+	}
+}
+
+// expiringContext ends after its Err has reported no error a number of times, as a
+// deadline that passes in the middle of a search.
+type expiringContext struct {
+	context.Context
+	checks int
+}
+
+func (c *expiringContext) Err() error {
+	if c.checks == 0 {
+		return context.DeadlineExceeded
+	}
+	c.checks--
+	return nil
+}
+
+func TestSearch_StopsInsideATextWhenTheContextEnds(t *testing.T) {
+	t.Parallel()
+	re := regexp.MustCompile("hit")
+	text := "hit 1\nhit 2\nhit 3\nhit 4\nhit 5"
+	tests := []struct {
+		checks       int
+		wantGrep     string
+		wantMatches  int
+		wantComplete bool
+	}{
+		{checks: 0, wantGrep: "", wantMatches: 0},
+		{checks: 2, wantGrep: "hit 1\nhit 2", wantMatches: 2},
+		{checks: 4, wantGrep: text, wantMatches: 5, wantComplete: true},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("after %d checks", tt.checks), func(t *testing.T) {
+			t.Parallel()
+			got, complete := Grep(&expiringContext{Context: context.Background(), checks: tt.checks}, re, text)
+			assert.Equal(t, tt.wantGrep, got)
+			assert.Equal(t, tt.wantComplete, complete)
+
+			matches, complete := FindMatches(&expiringContext{Context: context.Background(), checks: tt.checks}, re, text, 50)
+			assert.Len(t, matches, tt.wantMatches)
+			assert.Equal(t, tt.wantComplete, complete)
 		})
 	}
 }
@@ -124,20 +171,25 @@ func TestFindMatches(t *testing.T) {
 	t.Parallel()
 	text := "{\n  \"é\": \"" + strings.Repeat("x", 100) + " timeout after 30s\",\n  \"next\": \"timeout\"\n}"
 
-	matches, complete := FindMatches(regexp.MustCompile("timeout"), text, 1)
+	ctx := context.Background()
+
+	matches, complete := FindMatches(ctx, regexp.MustCompile("timeout"), text, 1)
 
 	assert.True(t, complete)
 	require.Len(t, matches, 1)
 	assert.Equal(t, strings.Index(text, "timeout")-1, matches[0].Offset, "the offset counts é as one character")
 	assert.Equal(t, "…"+strings.Repeat("x", 80-1)+" timeout after 30s\", \"next\": \"timeout\" }", matches[0].Snippet)
-	matches, _ = FindMatches(regexp.MustCompile("timeout"), text, 5)
+	matches, _ = FindMatches(ctx, regexp.MustCompile("timeout"), text, 5)
 	assert.Len(t, matches, 2)
-	matches, _ = FindMatches(regexp.MustCompile("nothing"), text, 5)
+	matches, _ = FindMatches(ctx, regexp.MustCompile("nothing"), text, 5)
 	assert.Empty(t, matches)
 
-	matches, complete = FindMatches(regexp.MustCompile("timeout"), strings.Repeat("é", maxFindBytes)+"timeout", 5)
+	long := strings.Repeat("é", maxSearchBytes) + "timeout"
+	matches, complete = FindMatches(ctx, regexp.MustCompile("timeout"), long, 5)
 	assert.Empty(t, matches)
 	assert.False(t, complete, "a text over the limit is not searched to its end")
+	_, complete = Grep(ctx, regexp.MustCompile("timeout"), long)
+	assert.False(t, complete)
 }
 
 func TestCompilePattern(t *testing.T) {

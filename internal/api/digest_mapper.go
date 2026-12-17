@@ -162,7 +162,7 @@ func digestSpanToAPI(traceID uuid.UUID, finding *digest.SpanFinding) TraceDigest
 		TraceId:      traceID,
 		SpanId:       finding.Span.SpanID,
 		SpanUuid:     finding.Span.ID,
-		Name:         finding.Span.Name,
+		Name:         finding.Name,
 		Kind:         TraceDigestSpanKind(finding.Span.Kind),
 		Status:       TraceDigestSpanStatus(finding.Span.Status),
 		ErrorPreview: stringPtr(finding.ErrorPreview),

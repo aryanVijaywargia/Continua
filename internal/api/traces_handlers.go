@@ -30,7 +30,10 @@ const (
 
 	defaultFindLimit = int32(20)
 	maxFindLimit     = int32(50)
-	findTimeout      = 3 * time.Second
+
+	// searchTimeout bounds find and grep. A search looks at it between matches, so it
+	// can end some seconds later.
+	searchTimeout = 3 * time.Second
 )
 
 // errInvalidPayloadWindow marks a getSpanPayload window parameter that the client
@@ -216,7 +219,9 @@ func (s *Server) GetSpanPayload(w http.ResponseWriter, r *http.Request, id, span
 		return
 	}
 
-	window, err := spanPayloadWindow(&payload, &params)
+	ctx, cancel := context.WithTimeout(r.Context(), searchTimeout)
+	defer cancel()
+	window, err := spanPayloadWindow(ctx, &payload, &params)
 	if errors.Is(err, errInvalidPayloadWindow) {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
@@ -225,18 +230,14 @@ func (s *Server) GetSpanPayload(w http.ResponseWriter, r *http.Request, id, span
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to read span payload")
 		return
 	}
-	writeJSON(w, http.StatusOK, SpanPayload{
-		Text:       &window.Text,
-		Offset:     &window.Offset,
-		TotalChars: &window.TotalChars,
-		NextOffset: window.NextOffset,
-	})
+	writeJSON(w, http.StatusOK, window)
 }
 
 // spanPayloadWindow returns the window of the span's payload text that params select.
 // The text is the value at json_path in {input, output, metadata}, or that whole
-// object, filtered by grep. An invalid parameter fails with errInvalidPayloadWindow.
-func spanPayloadWindow(payload *store.SpanPayload, params *GetSpanPayloadParams) (digest.Window, error) {
+// object, filtered by grep until ctx ends. An invalid parameter fails with
+// errInvalidPayloadWindow.
+func spanPayloadWindow(ctx context.Context, payload *store.SpanPayload, params *GetSpanPayloadParams) (*SpanPayload, error) {
 	offset, maxChars := 0, defaultPayloadWindowChars
 	if params.Offset != nil {
 		offset = *params.Offset
@@ -245,19 +246,19 @@ func spanPayloadWindow(payload *store.SpanPayload, params *GetSpanPayloadParams)
 		maxChars = *params.MaxChars
 	}
 	if offset < 0 {
-		return digest.Window{}, fmt.Errorf("%w: offset must not be negative", errInvalidPayloadWindow)
+		return nil, fmt.Errorf("%w: offset must not be negative", errInvalidPayloadWindow)
 	}
 	if maxChars < 1 || maxChars > maxPayloadWindowChars {
-		return digest.Window{}, fmt.Errorf("%w: max_chars must be between 1 and %d", errInvalidPayloadWindow, maxPayloadWindowChars)
+		return nil, fmt.Errorf("%w: max_chars must be between 1 and %d", errInvalidPayloadWindow, maxPayloadWindowChars)
 	}
 	if utf8.RuneCountInString(deref(params.JsonPath)) > maxJSONPathChars {
-		return digest.Window{}, fmt.Errorf("%w: json_path is longer than %d characters", errInvalidPayloadWindow, maxJSONPathChars)
+		return nil, fmt.Errorf("%w: json_path is longer than %d characters", errInvalidPayloadWindow, maxJSONPathChars)
 	}
 	var grep *regexp.Regexp
 	if params.Grep != nil {
 		var err error
 		if grep, err = digest.CompilePattern(*params.Grep); err != nil {
-			return digest.Window{}, fmt.Errorf("%w: grep: %w", errInvalidPayloadWindow, err)
+			return nil, fmt.Errorf("%w: grep: %w", errInvalidPayloadWindow, err)
 		}
 	}
 
@@ -265,18 +266,27 @@ func spanPayloadWindow(payload *store.SpanPayload, params *GetSpanPayloadParams)
 	if params.JsonPath != nil {
 		value, err := digest.ResolvePath(raw, *params.JsonPath)
 		if err != nil {
-			return digest.Window{}, fmt.Errorf("%w: json_path: %w", errInvalidPayloadWindow, err)
+			return nil, fmt.Errorf("%w: json_path: %w", errInvalidPayloadWindow, err)
 		}
 		raw = value
 	}
 	text, err := digest.PayloadText(raw)
 	if err != nil {
-		return digest.Window{}, fmt.Errorf("render span payload: %w", err)
+		return nil, fmt.Errorf("render span payload: %w", err)
 	}
+	var incomplete *bool
 	if grep != nil {
-		text = digest.Grep(text, grep)
+		lines, complete := digest.Grep(ctx, grep, text)
+		text, incomplete = lines, boolPtr(!complete)
 	}
-	return digest.WindowOf(text, offset, maxChars, maxPayloadWindowBytes), nil
+	window := digest.WindowOf(text, offset, maxChars, maxPayloadWindowBytes)
+	return &SpanPayload{
+		Text:       &window.Text,
+		Offset:     &window.Offset,
+		TotalChars: &window.TotalChars,
+		NextOffset: window.NextOffset,
+		Incomplete: incomplete,
+	}, nil
 }
 
 // payloadDocument joins the stored payloads of a span into one JSON object, with the
@@ -362,7 +372,7 @@ func (s *Server) FindInTrace(w http.ResponseWriter, r *http.Request, id openapi_
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), findTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), searchTimeout)
 	defer cancel()
 	matches, complete, err := s.findInSpans(ctx, scope, spans, pattern, fields, limit+1)
 	if err != nil {
@@ -403,7 +413,7 @@ func (s *Server) findInSpans(
 			if err != nil {
 				return nil, false, fmt.Errorf("read %s of span %s: %w", field, span.ID, err)
 			}
-			found, searchedAll := digest.FindMatches(pattern, text, limit-len(matches))
+			found, searchedAll := digest.FindMatches(ctx, pattern, text, limit-len(matches))
 			complete = complete && searchedAll
 			for _, match := range found {
 				matches = append(matches, TraceFindMatch{

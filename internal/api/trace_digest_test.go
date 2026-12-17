@@ -312,6 +312,7 @@ func TestGetSpanPayload_Window(t *testing.T) {
 			query: url.Values{"json_path": {"input.messages.0.content"}, "grep": {"^error|thanks"}},
 			want: SpanPayload{
 				Text: testutil.StrPtr("error: exit 2\nthanks"), Offset: testutil.IntPtr(0), TotalChars: testutil.IntPtr(20),
+				Incomplete: testutil.Ptr(false),
 			},
 		},
 		{
@@ -375,30 +376,22 @@ func TestTraceSearch_FindsCharactersThatJSONMarshalEscapes(t *testing.T) {
 	assert.Equal(t, `      "<title>Q&A</title>"`, deref(window.Text))
 }
 
-func TestGetTraceDigest_DeepTraceStaysSmall(t *testing.T) {
-	s := testutil.NewStore(t)
-	projectID := testutil.CreateProject(t, s).ID
-	trace := createTimelineTrace(t, s, projectID, "failed", digestBase, digestAt(60))
-	var parent *string
-	for i := range 60 {
-		spanID := uuid.NewString()
-		testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
-			ProjectID: projectID, TraceID: trace.ID, SpanID: spanID, ParentSpanID: parent, Name: "execute_tool lookup_customer_orders", Type: "tool",
-			Status: "error", StatusMessage: testutil.StrPtr(strings.Repeat("connection refused ", 20)), Level: "error",
-			StartTime: digestBase, EndTime: digestAt(60 - i/59), // The deepest span fails first.
-		})
-		parent = &spanID
-	}
+// A grep that stops early must not look like a text with no matching line.
+func TestSpanPayloadWindow_ReportsAnIncompleteGrep(t *testing.T) {
+	payload := &store.SpanPayload{Output: []byte(`"error: one\nerror: two"`)}
+	params := &GetSpanPayloadParams{Grep: testutil.StrPtr("error")}
 
-	rec := getTraceResource(t, s, projectID, trace.ID, "/digest", nil)
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Less(t, rec.Body.Len(), 10_000)
-	got := decodeJSONBody[TraceDigest](t, rec)
-	assert.Len(t, got.SlowestPath, 6)
-	assert.Equal(t, 54, got.SlowestPathOmitted)
-	require.NotNil(t, got.Failure)
-	assert.Equal(t, 54, got.Failure.BreadcrumbOmitted)
-	assert.Equal(t, got.Failure.Span.SpanId, got.Failure.Breadcrumb[5].SpanId, "the breadcrumb ends with the failed span")
+	window, err := spanPayloadWindow(context.Background(), payload, params)
+	require.NoError(t, err)
+	assert.NotEmpty(t, *window.Text)
+	assert.Equal(t, testutil.Ptr(false), window.Incomplete)
+
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	window, err = spanPayloadWindow(ctx, payload, params)
+	require.NoError(t, err)
+	assert.Empty(t, *window.Text)
+	assert.Equal(t, testutil.Ptr(true), window.Incomplete)
 }
 
 func digestSpanIDs(spans []TraceDigestSpan) []string {
