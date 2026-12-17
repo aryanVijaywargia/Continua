@@ -128,6 +128,24 @@ func TestOpenAISendsToolResultsAsToolMessages(t *testing.T) {
 	]`, string(body.Messages))
 }
 
+func TestOpenAIForbidsToolCalls(t *testing.T) {
+	t.Parallel()
+	srv, got := replayServer(t, http.StatusOK, "ollama_tool_call.sse")
+	stream, err := newProvider(t, "ollama", srv.URL).Stream(context.Background(), llm.Request{
+		Messages: []llm.Message{userText("Answer now.")}, Tools: []llm.Tool{digestTool}, NoToolCalls: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, stream.Close())
+
+	var body struct {
+		ToolChoice string            `json:"tool_choice"`
+		Tools      []json.RawMessage `json:"tools"`
+	}
+	require.NoError(t, json.Unmarshal([]byte((<-got).body), &body))
+	assert.Equal(t, "none", body.ToolChoice)
+	assert.Len(t, body.Tools, 1)
+}
+
 func TestOpenAIReportsErrors(t *testing.T) {
 	t.Parallel()
 	request := llm.Request{Messages: []llm.Message{userText("hi")}}

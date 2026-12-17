@@ -19,8 +19,7 @@ type openAIProvider struct {
 
 func (p *openAIProvider) Capabilities() Caps { return p.cfg.Caps }
 
-// Stream implements Provider. The request sets no tool_choice, which Ollama does not
-// support, so the model is never forced to call a tool.
+// Stream implements Provider. It never forces the model to call a tool.
 func (p *openAIProvider) Stream(ctx context.Context, req Request) (Stream, error) {
 	header := http.Header{}
 	if p.cfg.APIKey != "" {
@@ -85,6 +84,10 @@ func (p *openAIProvider) request(req *Request) map[string]any {
 			tools[i].Function.Parameters = tool.InputSchema
 		}
 		body["tools"] = tools
+		if req.NoToolCalls {
+			// Ollama ignores tool_choice, so its model can still call a tool.
+			body["tool_choice"] = "none"
+		}
 	}
 	return body
 }

@@ -59,6 +59,10 @@ type Request struct {
 	Messages []Message
 	// Tools are the tools the model may call. The model is never forced to call one.
 	Tools []Tool
+	// NoToolCalls asks for an answer in text. Set it, and keep Tools, for a turn without
+	// tools in a conversation that used them: the Anthropic API refuses tool results in a
+	// request without tools, and the tools are part of the cached prefix.
+	NoToolCalls bool
 	// MaxTokens bounds the turn's output. Zero means the adapter's default,
 	// DefaultMaxTokens.
 	MaxTokens int

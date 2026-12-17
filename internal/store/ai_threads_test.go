@@ -19,6 +19,33 @@ func aiNow() time.Time {
 	return time.Now().UTC().Truncate(time.Microsecond)
 }
 
+// The Postgres store returns times in the local zone, so the tests compare them in UTC.
+
+func utcThreads(threads []store.AIThread) []store.AIThread {
+	for i := range threads {
+		threads[i].CreatedAt, threads[i].UpdatedAt = threads[i].CreatedAt.UTC(), threads[i].UpdatedAt.UTC()
+	}
+	return threads
+}
+
+func utcRuns(runs ...store.AIRun) []store.AIRun {
+	for i := range runs {
+		runs[i].StartedAt = runs[i].StartedAt.UTC()
+		if runs[i].FinishedAt != nil {
+			finished := runs[i].FinishedAt.UTC()
+			runs[i].FinishedAt = &finished
+		}
+	}
+	return runs
+}
+
+func utcSteps(steps []store.AIStep) []store.AIStep {
+	for i := range steps {
+		steps[i].CreatedAt = steps[i].CreatedAt.UTC()
+	}
+	return steps
+}
+
 func createAIThread(t *testing.T, s store.Store, projectID uuid.UUID, scopeKind, scopeID string) store.AIThread {
 	t.Helper()
 	now := aiNow()
@@ -51,11 +78,11 @@ func TestStores_AIThreadsAreListedByProjectAndScope(t *testing.T) {
 
 	threads, err := s.ListAIThreads(ctx, scope, store.AIThreadFilter{}, 10, 0)
 	require.NoError(t, err)
-	assert.Equal(t, []store.AIThread{general, about}, threads)
+	assert.Equal(t, []store.AIThread{general, about}, utcThreads(threads))
 
 	threads, err = s.ListAIThreads(ctx, scope, store.AIThreadFilter{ScopeKind: "trace", ScopeID: "trace-1"}, 10, 0)
 	require.NoError(t, err)
-	assert.Equal(t, []store.AIThread{about}, threads)
+	assert.Equal(t, []store.AIThread{about}, utcThreads(threads))
 
 	// A run makes its thread the last used one and names a thread without a title.
 	createAIRun(t, s, about.ID, "Why did this fail?")
@@ -82,7 +109,7 @@ func TestStores_AIThreadsAndRunsStayInTheirProject(t *testing.T) {
 
 	got, err := s.GetAIRun(ctx, store.BoundScope(project.ID), run.ID)
 	require.NoError(t, err)
-	assert.Equal(t, run, got)
+	assert.Equal(t, []store.AIRun{run}, utcRuns(got))
 }
 
 func TestStores_SaveAIRunStoresTheRunItsStepsAndTheUsage(t *testing.T) {
@@ -108,7 +135,7 @@ func TestStores_SaveAIRunStoresTheRunItsStepsAndTheUsage(t *testing.T) {
 
 	runs, err := s.ListAIRuns(ctx, thread.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []store.AIRun{run}, runs)
+	assert.Equal(t, []store.AIRun{run}, utcRuns(runs...))
 	tokens, err := s.AITokensOn(ctx, day)
 	require.NoError(t, err)
 	assert.Equal(t, int64(240), tokens)
@@ -116,7 +143,7 @@ func TestStores_SaveAIRunStoresTheRunItsStepsAndTheUsage(t *testing.T) {
 	step.Result = nil
 	steps, err := s.ListAIStepsAfter(ctx, run.ID, 1, 10)
 	require.NoError(t, err)
-	assert.Equal(t, []store.AIStep{step}, steps)
+	assert.Equal(t, []store.AIStep{step}, utcSteps(steps))
 	steps, err = s.ListAIThreadSteps(ctx, thread.ID)
 	require.NoError(t, err)
 	assert.Len(t, steps, 2)
@@ -147,12 +174,12 @@ func TestStores_InterruptAIRunsEndsTheRunningRunsOfTheProject(t *testing.T) {
 	runs, err := s.ListAIRuns(ctx, thread.ID)
 	require.NoError(t, err)
 	running.Status, running.FinishedAt = "interrupted", &now
-	assert.ElementsMatch(t, []store.AIRun{done, running}, runs)
+	assert.ElementsMatch(t, []store.AIRun{done, running}, utcRuns(runs...))
 	steps, err := s.ListAIStepsAfter(ctx, running.ID, 1, 10)
 	require.NoError(t, err)
 	assert.Equal(t, []store.AIStep{{
 		RunID: running.ID, Seq: 2, ThreadID: thread.ID, Kind: "finish", Data: json.RawMessage(`{"status":"interrupted"}`), CreatedAt: now,
-	}}, steps)
+	}}, utcSteps(steps))
 	got, err := s.GetAIRun(ctx, store.BoundScope(other.ID), elsewhere.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "running", got.Status)
