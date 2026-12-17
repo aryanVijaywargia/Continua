@@ -161,7 +161,8 @@ describe('SpanTree reveal', () => {
       {
         expandedSpanIds = new Set(['root']),
         revealPath = revealPathOf(selectedSpanId),
-      }: { expandedSpanIds?: Set<string>; revealPath?: Set<string> } = {}
+        revealRequest = 0,
+      }: { expandedSpanIds?: Set<string>; revealPath?: Set<string>; revealRequest?: number } = {}
     ) => (
       <SpanTree
         rows={deriveVisibleRows(tree, expandedSpanIds)}
@@ -171,6 +172,7 @@ describe('SpanTree reveal', () => {
         failedSpanIds={new Set()}
         primaryAncestorPath={new Set()}
         revealPath={revealPath}
+        revealRequest={revealRequest}
         inlineErrorPreviews={new Map()}
       />
     );
@@ -196,6 +198,18 @@ describe('SpanTree reveal', () => {
     rerender(element('first'));
     expect(scrollIntoView).toHaveBeenCalledTimes(2);
     expect(scrollIntoView.mock.contexts[1]).toBe(rowOf('First span'));
+  });
+
+  it('scrolls to the selected span again on a reveal request (#657)', () => {
+    const { element, rerender } = renderTree();
+
+    rerender(element('second'));
+    rerender(element('second'));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+    rerender(element('second', { revealRequest: 1 }));
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(scrollIntoView.mock.contexts[1]).toBe(rowOf('Second span'));
   });
 
   it('scrolls to a selected span once its collapsed parent expands', () => {

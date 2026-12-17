@@ -109,8 +109,20 @@ export interface TraceDetailWorkspaceValue {
   collapseAll: () => void;
   setExact: (expanded: ReadonlySet<string>) => void;
 
+  /**
+   * Counts reveal requests. A jump command (Jump to failure, Open step) adds
+   * one, so the step lists scroll to the selected step even when it was
+   * already selected (#657). Selecting a step in a list adds none.
+   */
+  revealRequest: number;
+
   // Actions.
   selectSpan: (spanId: string) => void;
+  /**
+   * Opens the collapsed ancestors of the step and scrolls the step lists to the
+   * selected step once more (see revealRequest).
+   */
+  requestReveal: (spanId: string) => void;
   /** Removes the `span` URL param, so no step is selected. */
   clearSelection: () => void;
   /** Selects and, on mobile, switches the workspace to the summary tab. */
