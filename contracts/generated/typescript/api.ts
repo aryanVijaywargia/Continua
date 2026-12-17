@@ -1520,6 +1520,132 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the AI threads of the project
+         * @description Returns the conversations of the selected project, the last used first.
+         */
+        get: operations["listAIThreads"];
+        put?: never;
+        /**
+         * Create an AI thread
+         * @description Creates an empty conversation in the selected project. A thread without a title
+         *     gets one from its first message.
+         *
+         */
+        post: operations["createAIThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/threads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an AI thread with its runs
+         * @description Returns the thread and its runs, oldest first, each with the events that it has
+         *     so far. Follow a run with the status `running` from its last event with
+         *     `GET /api/ai/runs/{id}/events?after=<seq>`.
+         *
+         */
+        get: operations["getAIThread"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an AI thread
+         * @description Deletes the thread with its runs. An active run is cancelled first.
+         */
+        delete: operations["deleteAIThread"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/threads/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask a question in an AI thread
+         * @description Stores the message, starts a run on it, and answers with the event stream of the
+         *     run, as `GET /api/ai/runs/{id}/events` does from the first event. The run reads the
+         *     project's data with read-only tools. It goes on when the client disconnects.
+         *
+         *     A thread has one active run, and a server has two. Each run has limits on its
+         *     turns, tool calls, input tokens and time, which `run.started` names. At a limit the
+         *     model answers with what it has, and the run ends with the status `budget`.
+         *
+         */
+        post: operations["startAIRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/runs/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Follow an AI run
+         * @description Sends the stored events of the run with a `seq` over `after`, then the new ones as
+         *     they happen, with none left out and none twice. The stream ends after
+         *     `run.finished`. A client that loses the connection asks again with the last `seq`
+         *     that it got.
+         *
+         */
+        get: operations["streamAIRunEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an AI run
+         * @description Stops the run, waits for its end and returns it. A run that has ended stays as it
+         *     is.
+         *
+         */
+        post: operations["cancelAIRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1542,6 +1668,11 @@ export interface components {
             /** @description Whether the user must agree before data goes to `remote_host`. */
             consent_required: boolean;
             capabilities?: components["schemas"]["AICapabilities"];
+            /**
+             * Format: int64
+             * @description The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.
+             */
+            daily_token_cap: number;
             /** @description The providers that the server supports. */
             providers: components["schemas"]["AIProviderInfo"][];
         };
@@ -1584,6 +1715,191 @@ export interface components {
             api_key?: string;
             redact?: boolean;
             consent_host?: string;
+            /** Format: int64 */
+            daily_token_cap?: number;
+        };
+        /**
+         * @description What a thread is about.
+         * @enum {string}
+         */
+        AIScopeKind: "project" | "trace" | "session" | "run";
+        AIThread: {
+            /** Format: uuid */
+            id: string;
+            scope_kind: components["schemas"]["AIScopeKind"];
+            /** @description The id of the trace, session or engine run. A thread about the project has none. */
+            scope_id?: string;
+            /** @description Empty until the first message. */
+            title: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the last run started.
+             */
+            updated_at: string;
+        };
+        AIThreadList: {
+            threads: components["schemas"]["AIThread"][];
+        };
+        AIThreadCreate: {
+            scope_kind: components["schemas"]["AIScopeKind"];
+            /**
+             * Format: uuid
+             * @description The id of the trace, session or engine run; none for a thread about the project.
+             */
+            scope_id?: string;
+            /** @description One line of at most 80 characters. */
+            title?: string;
+        };
+        AIThreadDetail: {
+            thread: components["schemas"]["AIThread"];
+            runs: components["schemas"]["AIThreadRun"][];
+        };
+        AIThreadRun: {
+            run: components["schemas"]["AIRun"];
+            /** @description The events so far, in order. */
+            events: components["schemas"]["AIRunEvent"][];
+        };
+        /**
+         * @description `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
+         * @enum {string}
+         */
+        AIRunMode: "fast" | "pro";
+        /**
+         * @description `budget` is a run that a limit ended, and `interrupted` one that a server stop ended. Neither resumes by itself.
+         * @enum {string}
+         */
+        AIRunStatus: "running" | "done" | "failed" | "cancelled" | "interrupted" | "budget";
+        AIRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            thread_id: string;
+            mode: components["schemas"]["AIRunMode"];
+            status: components["schemas"]["AIRunStatus"];
+            provider: string;
+            model: string;
+            usage: components["schemas"]["AIRunUsage"];
+            /** @description Why a `failed` run failed. */
+            error?: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at?: string;
+        };
+        AIRunUsage: {
+            /**
+             * Format: int64
+             * @description The input tokens of every turn, the cached ones included.
+             */
+            input_tokens: number;
+            /** Format: int64 */
+            output_tokens: number;
+            /** Format: int64 */
+            tool_calls: number;
+            /**
+             * Format: int64
+             * @description The citations of things that the run never read.
+             */
+            bad_citations: number;
+            /**
+             * Format: int64
+             * @description The bytes of questions and recorded data that went to a provider on another machine, after redaction. Data that several turns send again counts once.
+             */
+            egress_bytes: number;
+        };
+        AIRunLimits: {
+            turns: number;
+            /** Format: int64 */
+            tool_calls: number;
+            /** Format: int64 */
+            input_tokens: number;
+            /** Format: int64 */
+            seconds: number;
+        };
+        AIRunRequest: {
+            /** @description The question, of at most 32 KB. */
+            message: string;
+            mode: components["schemas"]["AIRunMode"];
+            context?: components["schemas"]["AIRunContext"];
+        };
+        /** @description What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about. */
+        AIRunContext: {
+            /** Format: uuid */
+            trace_id?: string;
+            /** @description The `span_id` of the selected span. It needs `trace_id`. */
+            span_id?: string;
+            /** Format: uuid */
+            session_id?: string;
+        };
+        /** @description One event of a run. Each type has its own fields:
+         *
+         *     - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+         *     - `plan`: `text`, of a `pro` run
+         *     - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
+         *       looks at
+         *     - `tool.finished`: the same, and `tool_seq`, `text` (one line about the result),
+         *       `entities`, `duration_ms`, and `failed` when the tool failed
+         *     - `evidence`: the one entity in `entities` that the text after it cites
+         *     - `text.delta`: `text`, the next piece of the answer
+         *     - `usage`: `usage` so far, at the end of each model turn
+         *     - `error`: `text`, before `run.finished` of a `failed` run
+         *     - `run.finished`: `status`, `usage`, and `reason`, the limit that ended a run with
+         *       the status `budget`
+         *
+         *     The text cites entities as `[[trace:<id>]]`, `[[span:<trace id>/<span_id>]]`,
+         *     `[[session:<id>]]` and `[[run:<id>]]`. The run read each of them. A citation of
+         *     something else comes as `[[unverified:<kind>:<id>]]`: show it as no evidence.
+         *      */
+        AIRunEvent: {
+            /**
+             * Format: int64
+             * @description Counts from 1 in the run.
+             */
+            seq: number;
+            /** Format: uuid */
+            run_id: string;
+            /** @enum {string} */
+            type: "run.started" | "plan" | "tool.started" | "tool.finished" | "evidence" | "text.delta" | "usage" | "error" | "run.finished";
+            /** Format: date-time */
+            created_at: string;
+            text?: string;
+            mode?: components["schemas"]["AIRunMode"];
+            provider?: string;
+            model?: string;
+            limits?: components["schemas"]["AIRunLimits"];
+            tool?: string;
+            /** @description The arguments of the tool call. */
+            args?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: int64
+             * @description The `seq` of the `tool.started` event of the call.
+             */
+            tool_seq?: number;
+            context?: boolean;
+            failed?: boolean;
+            entities?: components["schemas"]["AIEntity"][];
+            /** Format: int64 */
+            duration_ms?: number;
+            usage?: components["schemas"]["AIRunUsage"];
+            status?: components["schemas"]["AIRunStatus"];
+            /** @enum {string} */
+            reason?: "turns" | "tool_calls" | "input_tokens" | "output_tokens" | "context_window" | "time" | "daily_tokens";
+        };
+        AIEntity: {
+            /** @enum {string} */
+            kind: "trace" | "span" | "session" | "run";
+            /** @description The trace of a span or of an engine run. */
+            trace_id?: string;
+            /** @description The entity's id; for a span, its `span_id`. */
+            id: string;
+            name?: string;
+            status?: string;
+            /** @description The console page of the entity, as a path. */
+            url: string;
         };
         Error: {
             code: string;
@@ -3574,6 +3890,46 @@ export interface components {
         };
     };
     responses: {
+        /** @description Server-sent events. Each one has its type in `event` and an `AIRunEvent` in `data`.
+         *     A comment line, `: ping`, comes every 15 s.
+         *      */
+        AIEventStream: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "text/event-stream": string;
+            };
+        };
+        /** @description The project has no such thread or run */
+        AINotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The request body has more than 256 KB, with code `body_too_large` */
+        AIBodyTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description A change from a client that is not on this machine, on a server without a bearer
+         *     token, with code `remote_change`
+         *      */
+        AIRemoteChange: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description The engine is not available on this server: it stores its data in SQLite (no
          *     `DATABASE_URL`), and the engine needs Postgres until the next release. Every
          *     `/v1/engine` request gets this answer, with code `engine_unavailable`. Start the
@@ -3672,6 +4028,10 @@ export interface components {
         SelectedProjectId: string;
         /** @description The run id */
         RunId: string;
+        /** @description The thread id */
+        AIThreadId: string;
+        /** @description The id of the AI run */
+        AIRunId: string;
         /** @description The step's `seq` in the run */
         StepSeq: number;
         /** @description The gate id */
@@ -6828,6 +7188,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            413: components["responses"]["AIBodyTooLarge"];
         };
     };
     testAISettings: {
@@ -6887,6 +7248,237 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listAIThreads: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+                /** @description Only the threads with this scope. */
+                scope_kind?: components["schemas"]["AIScopeKind"];
+                /** @description Only the threads about the trace, session or engine run with this id. */
+                scope_id?: string;
+                /** @description The most threads to return. */
+                limit?: number;
+                /** @description The number of threads to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The threads, without their runs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIThreadList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createAIThread: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIThreadCreate"];
+            };
+        };
+        responses: {
+            /** @description The new thread */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIThread"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AIRemoteChange"];
+            413: components["responses"]["AIBodyTooLarge"];
+        };
+    };
+    getAIThread: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The thread id */
+                id: components["parameters"]["AIThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thread */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIThreadDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["AINotFound"];
+        };
+    };
+    deleteAIThread: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The thread id */
+                id: components["parameters"]["AIThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thread is gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AIRemoteChange"];
+            404: components["responses"]["AINotFound"];
+        };
+    };
+    startAIRun: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The thread id */
+                id: components["parameters"]["AIThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIRunRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["AIEventStream"];
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AIRemoteChange"];
+            404: components["responses"]["AINotFound"];
+            /** @description The run cannot start: the thread has an active run (code `run_active`), no
+             *     model is configured (`ai_not_configured`), the user has not agreed to send data
+             *     to the provider's host (`consent_required`), or the model does not call tools
+             *     and the question needs them (`tools_required`)
+             *      */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["AIBodyTooLarge"];
+            /** @description The server works on two runs already (code `too_many_runs`), or the runs of
+             *     today used the daily token cap (`daily_token_cap`)
+             *      */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The server is stopping, with code `server_stopping` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    streamAIRunEvents: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+                /** @description The `seq` of the last event that the client has. */
+                after?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The id of the AI run */
+                id: components["parameters"]["AIRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["AIEventStream"];
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["AINotFound"];
+        };
+    };
+    cancelAIRun: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The id of the AI run */
+                id: components["parameters"]["AIRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run after its end */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AIRemoteChange"];
+            404: components["responses"]["AINotFound"];
         };
     };
 }

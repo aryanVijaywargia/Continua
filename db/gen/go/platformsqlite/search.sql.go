@@ -18,7 +18,7 @@ WHERE t.rowid > (SELECT COALESCE(-MIN(first.rowid), 0) FROM (SELECT rowid FROM f
 UNION ALL
 SELECT s.rowid, 'span', t.rowid, s.rowid, s.name, s.status_message, s.span_id
 FROM spans s
-JOIN traces t ON t.id = s.trace_id
+CROSS JOIN traces t ON t.id = s.trace_id
 WHERE s.rowid > (SELECT COALESCE(MAX(last.rowid), 0) FROM (SELECT rowid FROM fts_meta ORDER BY rowid DESC LIMIT 1) AS last WHERE last.rowid > 0)
 `
 
@@ -26,6 +26,8 @@ WHERE s.rowid > (SELECT COALESCE(MAX(last.rowid), 0) FROM (SELECT rowid FROM fts
 // rowid above every other row of its table, and fts_meta loses the row of each deleted
 // trace and span, so the new rows are those above the largest rowid that fts_meta holds
 // (for a trace, below the smallest, because its rowid is negated there).
+// CROSS JOIN makes SQLite find the new spans first. With the statistics of a large file it
+// would else read the spans of every trace.
 func (q *Queries) IndexNewRows(ctx context.Context) error {
 	_, err := q.exec(ctx, q.indexNewRowsStmt, indexNewRows)
 	return err

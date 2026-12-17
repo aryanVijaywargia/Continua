@@ -528,6 +528,12 @@ func IsUniqueViolation(err error) bool {
 	return errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
 }
 
+// isForeignKeyViolation reports whether err is a write whose parent row is missing.
+func isForeignKeyViolation(err error) bool {
+	var sqliteErr *moderncsqlite.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
+}
+
 // Tx implements store.Tx on a SQLite write transaction.
 type Tx struct {
 	q *platformsqlite.Queries

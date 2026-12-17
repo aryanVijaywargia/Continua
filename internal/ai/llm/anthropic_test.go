@@ -14,14 +14,14 @@ import (
 )
 
 // A turn with thinking, text and two parallel tool calls streams the text, then each
-// call as its block ends, then the whole turn. The request caches after the tools and
-// after the system prompt, and forces no tool.
+// call as its block ends, then the whole turn. The request caches after the tools, after
+// the system prompt and at the end of the conversation, and forces no tool.
 func TestAnthropicStreamsATurnWithParallelToolCalls(t *testing.T) {
 	t.Parallel()
 	srv, got := replayServer(t, http.StatusOK, "anthropic_tool_calls.sse")
 	p := newProvider(t, "anthropic", srv.URL)
 
-	stream, err := p.Stream(context.Background(), llm.Request{
+	stream, err := p.Stream(context.Background(), &llm.Request{
 		System:   "You debug traces.",
 		Messages: []llm.Message{userText("Why did trace 4f2a9c fail?")},
 		Tools:    []llm.Tool{digestTool, spansTool},
@@ -46,7 +46,9 @@ func TestAnthropicStreamsATurnWithParallelToolCalls(t *testing.T) {
 			 "input_schema": {"type":"object","properties":{"trace_id":{"type":"string"}}},
 			 "cache_control": {"type": "ephemeral"}}
 		],
-		"messages": [{"role": "user", "content": [{"type": "text", "text": "Why did trace 4f2a9c fail?"}]}]
+		"messages": [{"role": "user", "content": [
+			{"type": "text", "text": "Why did trace 4f2a9c fail?", "cache_control": {"type": "ephemeral"}}
+		]}]
 	}`, req.body)
 
 	deltas, calls, turn := texts(events)
@@ -75,7 +77,7 @@ func TestAnthropicSendsTheTurnBackInOrder(t *testing.T) {
 	p := newProvider(t, "anthropic", srv.URL)
 	thinking := json.RawMessage(`{"type":"thinking","thinking":"","signature":"EqQB"}`)
 
-	stream, err := p.Stream(context.Background(), llm.Request{Messages: []llm.Message{
+	stream, err := p.Stream(context.Background(), &llm.Request{Messages: []llm.Message{
 		userText("Why did trace 4f2a9c fail?"),
 		{Role: llm.RoleAssistant, Parts: []llm.Part{
 			llm.Reasoning{Data: thinking},
@@ -86,6 +88,8 @@ func TestAnthropicSendsTheTurnBackInOrder(t *testing.T) {
 			llm.ToolResult{CallID: "toolu_1", Content: `{"status":"error"}`},
 			llm.Text{Text: ""},
 		}},
+		{Role: llm.RoleAssistant, Parts: []llm.Part{llm.Text{Text: " \n"}, llm.Reasoning{Data: thinking}}},
+		userText("Go on."),
 	}})
 	require.NoError(t, err)
 	_, err = collect(t, stream)
@@ -103,14 +107,15 @@ func TestAnthropicSendsTheTurnBackInOrder(t *testing.T) {
 			{"type": "tool_use", "id": "toolu_1", "name": "get_trace_digest", "input": {"trace_id": "4f2a9c"}}
 		]},
 		{"role": "user", "content": [
-			{"type": "tool_result", "tool_use_id": "toolu_1", "content": "{\"status\":\"error\"}", "is_error": false}
+			{"type": "tool_result", "tool_use_id": "toolu_1", "content": "{\"status\":\"error\"}", "is_error": false},
+			{"type": "text", "text": "Go on.", "cache_control": {"type": "ephemeral"}}
 		]}
 	]`, string(body.Messages))
 }
 
 func TestAnthropicReportsErrors(t *testing.T) {
 	t.Parallel()
-	request := llm.Request{Messages: []llm.Message{userText("hi")}}
+	request := &llm.Request{Messages: []llm.Message{userText("hi")}}
 
 	t.Run("a rejected key fails the request", func(t *testing.T) {
 		t.Parallel()
@@ -141,4 +146,24 @@ func TestAnthropicReportsErrors(t *testing.T) {
 		_, err = collect(t, stream)
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	})
+}
+
+// A turn without tool calls keeps the tools in the request, so the conversation stays
+// valid and cached, and forbids their use.
+func TestAnthropicForbidsToolCalls(t *testing.T) {
+	t.Parallel()
+	srv, got := replayServer(t, http.StatusOK, "anthropic_tool_calls.sse")
+	stream, err := newProvider(t, "anthropic", srv.URL).Stream(context.Background(), &llm.Request{
+		Messages: []llm.Message{userText("Answer now.")}, Tools: []llm.Tool{digestTool}, NoToolCalls: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, stream.Close())
+
+	var body struct {
+		ToolChoice json.RawMessage   `json:"tool_choice"`
+		Tools      []json.RawMessage `json:"tools"`
+	}
+	require.NoError(t, json.Unmarshal([]byte((<-got).body), &body))
+	assert.JSONEq(t, `{"type": "none"}`, string(body.ToolChoice))
+	assert.Len(t, body.Tools, 1)
 }

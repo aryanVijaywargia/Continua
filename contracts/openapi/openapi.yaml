@@ -3234,6 +3234,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/AIBodyTooLarge'
 
   /api/ai/settings/test:
     post:
@@ -3284,8 +3286,266 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /api/ai/threads:
+    get:
+      operationId: listAIThreads
+      summary: List the AI threads of the project
+      description: Returns the conversations of the selected project, the last used first.
+      tags: [AI]
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+        - name: scope_kind
+          in: query
+          description: Only the threads with this scope.
+          schema:
+            $ref: '#/components/schemas/AIScopeKind'
+        - name: scope_id
+          in: query
+          description: Only the threads about the trace, session or engine run with this id.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          description: The most threads to return.
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          description: The number of threads to skip.
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: The threads, without their runs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIThreadList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      operationId: createAIThread
+      summary: Create an AI thread
+      description: |
+        Creates an empty conversation in the selected project. A thread without a title
+        gets one from its first message.
+      tags: [AI]
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AIThreadCreate'
+      responses:
+        '201':
+          description: The new thread
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIThread'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AIRemoteChange'
+        '413':
+          $ref: '#/components/responses/AIBodyTooLarge'
+
+  /api/ai/threads/{id}:
+    get:
+      operationId: getAIThread
+      summary: Read an AI thread with its runs
+      description: |
+        Returns the thread and its runs, oldest first, each with the events that it has
+        so far. Follow a run with the status `running` from its last event with
+        `GET /api/ai/runs/{id}/events?after=<seq>`.
+      tags: [AI]
+      parameters:
+        - $ref: '#/components/parameters/AIThreadId'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: The thread
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIThreadDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/AINotFound'
+    delete:
+      operationId: deleteAIThread
+      summary: Delete an AI thread
+      description: Deletes the thread with its runs. An active run is cancelled first.
+      tags: [AI]
+      parameters:
+        - $ref: '#/components/parameters/AIThreadId'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '204':
+          description: The thread is gone
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AIRemoteChange'
+        '404':
+          $ref: '#/components/responses/AINotFound'
+
+  /api/ai/threads/{id}/runs:
+    post:
+      operationId: startAIRun
+      summary: Ask a question in an AI thread
+      description: |
+        Stores the message, starts a run on it, and answers with the event stream of the
+        run, as `GET /api/ai/runs/{id}/events` does from the first event. The run reads the
+        project's data with read-only tools. It goes on when the client disconnects.
+
+        A thread has one active run, and a server has two. Each run has limits on its
+        turns, tool calls, input tokens and time, which `run.started` names. At a limit the
+        model answers with what it has, and the run ends with the status `budget`.
+      tags: [AI]
+      parameters:
+        - $ref: '#/components/parameters/AIThreadId'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AIRunRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/AIEventStream'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AIRemoteChange'
+        '404':
+          $ref: '#/components/responses/AINotFound'
+        '409':
+          description: |
+            The run cannot start: the thread has an active run (code `run_active`), no
+            model is configured (`ai_not_configured`), the user has not agreed to send data
+            to the provider's host (`consent_required`), or the model does not call tools
+            and the question needs them (`tools_required`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/AIBodyTooLarge'
+        '429':
+          description: |
+            The server works on two runs already (code `too_many_runs`), or the runs of
+            today used the daily token cap (`daily_token_cap`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The server is stopping, with code `server_stopping`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/ai/runs/{id}/events:
+    get:
+      operationId: streamAIRunEvents
+      summary: Follow an AI run
+      description: |
+        Sends the stored events of the run with a `seq` over `after`, then the new ones as
+        they happen, with none left out and none twice. The stream ends after
+        `run.finished`. A client that loses the connection asks again with the last `seq`
+        that it got.
+      tags: [AI]
+      parameters:
+        - $ref: '#/components/parameters/AIRunId'
+        - $ref: '#/components/parameters/SelectedProjectId'
+        - name: after
+          in: query
+          description: The `seq` of the last event that the client has.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          $ref: '#/components/responses/AIEventStream'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/AINotFound'
+
+  /api/ai/runs/{id}/cancel:
+    post:
+      operationId: cancelAIRun
+      summary: Cancel an AI run
+      description: |
+        Stops the run, waits for its end and returns it. A run that has ended stays as it
+        is.
+      tags: [AI]
+      parameters:
+        - $ref: '#/components/parameters/AIRunId'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: The run after its end
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AIRemoteChange'
+        '404':
+          $ref: '#/components/responses/AINotFound'
+
 components:
   responses:
+    AIEventStream:
+      description: |
+        Server-sent events. Each one has its type in `event` and an `AIRunEvent` in `data`.
+        A comment line, `: ping`, comes every 15 s.
+      content:
+        text/event-stream:
+          schema:
+            type: string
+    AINotFound:
+      description: The project has no such thread or run
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    AIBodyTooLarge:
+      description: The request body has more than 256 KB, with code `body_too_large`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    AIRemoteChange:
+      description: |
+        A change from a client that is not on this machine, on a server without a bearer
+        token, with code `remote_change`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     EngineUnavailable:
       description: |
         The engine is not available on this server: it stores its data in SQLite (no
@@ -3372,6 +3632,22 @@ components:
       schema:
         type: string
         format: uuid
+    AIThreadId:
+      name: id
+      in: path
+      required: true
+      description: The thread id
+      schema:
+        type: string
+        format: uuid
+    AIRunId:
+      name: id
+      in: path
+      required: true
+      description: The id of the AI run
+      schema:
+        type: string
+        format: uuid
     StepSeq:
       name: seq
       in: path
@@ -3414,7 +3690,7 @@ components:
   schemas:
     AISettings:
       type: object
-      required: [provider, base_url, model, fast_model, from_env, api_key, redact, remote_host, consent_required, providers]
+      required: [provider, base_url, model, fast_model, from_env, api_key, redact, remote_host, consent_required, daily_token_cap, providers]
       properties:
         provider:
           type: string
@@ -3449,6 +3725,12 @@ components:
           description: Whether the user must agree before data goes to `remote_host`.
         capabilities:
           $ref: '#/components/schemas/AICapabilities'
+        daily_token_cap:
+          type: integer
+          format: int64
+          description: >-
+            The most input and output tokens that the AI runs of all projects may use in one
+            UTC day. 0 means no cap.
         providers:
           type: array
           description: The providers that the server supports.
@@ -3524,6 +3806,302 @@ components:
           type: boolean
         consent_host:
           type: string
+        daily_token_cap:
+          type: integer
+          format: int64
+          minimum: 0
+
+    AIScopeKind:
+      type: string
+      description: What a thread is about.
+      enum: [project, trace, session, run]
+
+    AIThread:
+      type: object
+      required: [id, scope_kind, title, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        scope_kind:
+          $ref: '#/components/schemas/AIScopeKind'
+        scope_id:
+          type: string
+          description: The id of the trace, session or engine run. A thread about the project has none.
+        title:
+          type: string
+          description: Empty until the first message.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+          description: When the last run started.
+
+    AIThreadList:
+      type: object
+      required: [threads]
+      properties:
+        threads:
+          type: array
+          items:
+            $ref: '#/components/schemas/AIThread'
+
+    AIThreadCreate:
+      type: object
+      required: [scope_kind]
+      properties:
+        scope_kind:
+          $ref: '#/components/schemas/AIScopeKind'
+        scope_id:
+          type: string
+          format: uuid
+          description: The id of the trace, session or engine run; none for a thread about the project.
+        title:
+          type: string
+          description: One line of at most 80 characters.
+
+    AIThreadDetail:
+      type: object
+      required: [thread, runs]
+      properties:
+        thread:
+          $ref: '#/components/schemas/AIThread'
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/AIThreadRun'
+
+    AIThreadRun:
+      type: object
+      required: [run, events]
+      properties:
+        run:
+          $ref: '#/components/schemas/AIRun'
+        events:
+          type: array
+          description: The events so far, in order.
+          items:
+            $ref: '#/components/schemas/AIRunEvent'
+
+    AIRunMode:
+      type: string
+      description: >-
+        `fast` answers in a minute, on the fast model when one is configured. `pro` plans
+        first and reads more, for up to 10 minutes.
+      enum: [fast, pro]
+
+    AIRunStatus:
+      type: string
+      description: >-
+        `budget` is a run that a limit ended, and `interrupted` one that a server stop
+        ended. Neither resumes by itself.
+      enum: [running, done, failed, cancelled, interrupted, budget]
+
+    AIRun:
+      type: object
+      required: [id, thread_id, mode, status, provider, model, usage, started_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        thread_id:
+          type: string
+          format: uuid
+        mode:
+          $ref: '#/components/schemas/AIRunMode'
+        status:
+          $ref: '#/components/schemas/AIRunStatus'
+        provider:
+          type: string
+        model:
+          type: string
+        usage:
+          $ref: '#/components/schemas/AIRunUsage'
+        error:
+          type: string
+          description: Why a `failed` run failed.
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+
+    AIRunUsage:
+      type: object
+      required: [input_tokens, output_tokens, tool_calls, bad_citations, egress_bytes]
+      properties:
+        input_tokens:
+          type: integer
+          format: int64
+          description: The input tokens of every turn, the cached ones included.
+        output_tokens:
+          type: integer
+          format: int64
+        tool_calls:
+          type: integer
+          format: int64
+        bad_citations:
+          type: integer
+          format: int64
+          description: The citations of things that the run never read.
+        egress_bytes:
+          type: integer
+          format: int64
+          description: >-
+            The bytes of questions and recorded data that went to a provider on another
+            machine, after redaction. Data that several turns send again counts once.
+
+    AIRunLimits:
+      type: object
+      required: [turns, tool_calls, input_tokens, seconds]
+      properties:
+        turns:
+          type: integer
+        tool_calls:
+          type: integer
+          format: int64
+        input_tokens:
+          type: integer
+          format: int64
+        seconds:
+          type: integer
+          format: int64
+
+    AIRunRequest:
+      type: object
+      required: [message, mode]
+      properties:
+        message:
+          type: string
+          description: The question, of at most 32 KB.
+        mode:
+          $ref: '#/components/schemas/AIRunMode'
+        context:
+          $ref: '#/components/schemas/AIRunContext'
+
+    AIRunContext:
+      type: object
+      description: >-
+        What the user looks at. The run reads it before the first turn. Without it, the run
+        reads the trace or the session that the thread is about.
+      properties:
+        trace_id:
+          type: string
+          format: uuid
+        span_id:
+          type: string
+          description: The `span_id` of the selected span. It needs `trace_id`.
+        session_id:
+          type: string
+          format: uuid
+
+    AIRunEvent:
+      type: object
+      description: |
+        One event of a run. Each type has its own fields:
+
+        - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+        - `plan`: `text`, of a `pro` run
+        - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
+          looks at
+        - `tool.finished`: the same, and `tool_seq`, `text` (one line about the result),
+          `entities`, `duration_ms`, and `failed` when the tool failed
+        - `evidence`: the one entity in `entities` that the text after it cites
+        - `text.delta`: `text`, the next piece of the answer
+        - `usage`: `usage` so far, at the end of each model turn
+        - `error`: `text`, before `run.finished` of a `failed` run
+        - `run.finished`: `status`, `usage`, and `reason`, the limit that ended a run with
+          the status `budget`
+
+        The text cites entities as `[[trace:<id>]]`, `[[span:<trace id>/<span_id>]]`,
+        `[[session:<id>]]` and `[[run:<id>]]`. The run read each of them. A citation of
+        something else comes as `[[unverified:<kind>:<id>]]`: show it as no evidence.
+      required: [seq, run_id, type, created_at]
+      properties:
+        seq:
+          type: integer
+          format: int64
+          description: Counts from 1 in the run.
+        run_id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum:
+            - run.started
+            - plan
+            - tool.started
+            - tool.finished
+            - evidence
+            - text.delta
+            - usage
+            - error
+            - run.finished
+        created_at:
+          type: string
+          format: date-time
+        text:
+          type: string
+        mode:
+          $ref: '#/components/schemas/AIRunMode'
+        provider:
+          type: string
+        model:
+          type: string
+        limits:
+          $ref: '#/components/schemas/AIRunLimits'
+        tool:
+          type: string
+        args:
+          type: object
+          additionalProperties: true
+          description: The arguments of the tool call.
+        tool_seq:
+          type: integer
+          format: int64
+          description: The `seq` of the `tool.started` event of the call.
+        context:
+          type: boolean
+        failed:
+          type: boolean
+        entities:
+          type: array
+          items:
+            $ref: '#/components/schemas/AIEntity'
+        duration_ms:
+          type: integer
+          format: int64
+        usage:
+          $ref: '#/components/schemas/AIRunUsage'
+        status:
+          $ref: '#/components/schemas/AIRunStatus'
+        reason:
+          type: string
+          enum: [turns, tool_calls, input_tokens, output_tokens, context_window, time, daily_tokens]
+
+    AIEntity:
+      type: object
+      required: [kind, id, url]
+      properties:
+        kind:
+          type: string
+          enum: [trace, span, session, run]
+        trace_id:
+          type: string
+          description: The trace of a span or of an engine run.
+        id:
+          type: string
+          description: The entity's id; for a span, its `span_id`.
+        name:
+          type: string
+        status:
+          type: string
+        url:
+          type: string
+          description: The console page of the entity, as a path.
 
     Error:
       type: object

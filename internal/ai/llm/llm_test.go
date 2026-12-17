@@ -126,7 +126,7 @@ func TestStreamRejectsAnAnswerThatIsNotAnEventStream(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	_, err := newProvider(t, "ollama", srv.URL).Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("hi")}})
+	_, err := newProvider(t, "ollama", srv.URL).Stream(context.Background(), &llm.Request{Messages: []llm.Message{userText("hi")}})
 
 	var apiErr *llm.APIError
 	require.ErrorAs(t, err, &apiErr)
@@ -146,7 +146,7 @@ func TestStreamFollowsNoRedirect(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	_, err := newProvider(t, "anthropic", srv.URL).Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("hi")}})
+	_, err := newProvider(t, "anthropic", srv.URL).Stream(context.Background(), &llm.Request{Messages: []llm.Message{userText("hi")}})
 
 	var apiErr *llm.APIError
 	require.ErrorAs(t, err, &apiErr)

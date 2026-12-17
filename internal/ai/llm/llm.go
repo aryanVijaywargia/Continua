@@ -26,7 +26,7 @@ type Provider interface {
 	// Stream sends req and returns the model's turn as a stream of events. An error
 	// before the turn starts, such as a rejected key or an unknown model, is returned
 	// here as an *APIError; an error during the turn ends the stream (Stream.Err).
-	Stream(ctx context.Context, req Request) (Stream, error)
+	Stream(ctx context.Context, req *Request) (Stream, error)
 	// Capabilities reports what the model can do.
 	Capabilities() Caps
 }
@@ -59,6 +59,10 @@ type Request struct {
 	Messages []Message
 	// Tools are the tools the model may call. The model is never forced to call one.
 	Tools []Tool
+	// NoToolCalls asks for an answer in text. Set it, and keep Tools, for a turn without
+	// tools in a conversation that used them: the Anthropic API refuses tool results in a
+	// request without tools, and the tools are part of the cached prefix.
+	NoToolCalls bool
 	// MaxTokens bounds the turn's output. Zero means the adapter's default,
 	// DefaultMaxTokens.
 	MaxTokens int
