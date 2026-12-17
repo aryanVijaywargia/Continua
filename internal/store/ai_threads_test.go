@@ -199,6 +199,9 @@ func TestStores_InterruptAIRunsEndsTheRunningRunsOfTheProject(t *testing.T) {
 // neither fails with a deadlock.
 func TestStores_AIRunsAndDeletesOfTheirTracesDoNotDeadlock(t *testing.T) {
 	s, exec := testutil.NewStoreAndExec(t)
+	if _, ok := s.(*pg.Store); !ok {
+		t.Skip("SQLite has one write lock, so two transactions cannot wait for each other")
+	}
 	ctx := context.Background()
 	project := testutil.CreateProject(t, s)
 	for range 60 {

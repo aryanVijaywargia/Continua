@@ -371,7 +371,7 @@ afterEach(() => {
 });
 
 describe('EngineRunsPage', () => {
-  it('shows the next-release notice on a server without the engine (SQLite mode)', async () => {
+  it('shows the journal runs, not this console, on a server without the Go engine (SQLite mode)', async () => {
     fetchMock.mockImplementation((input: RequestInput) => {
       const url = new URL(readRequestUrl(input), 'http://localhost');
       if (url.pathname.startsWith('/v1/engine')) {
@@ -380,16 +380,46 @@ describe('EngineRunsPage', () => {
           501
         );
       }
-      return jsonResponse({ traces: [], total: 0 });
+      return jsonResponse({ runs: [], total: 0 });
     });
 
     renderEngineRunsPage();
 
     expect(
-      await screen.findByRole('heading', { name: 'The engine is available in the next release' })
+      await screen.findByRole('heading', { name: 'No engine runs in this project' })
     ).toBeInTheDocument();
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(requestedUrls().map((url) => url.pathname)).toEqual(['/v1/engine/health', '/v1/runs']);
     expect(screen.queryByRole('button', { name: 'Start run' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the Start run dialog and its input while engine health fails and is polled', async () => {
+    mockEngineRequests();
+    const serve = fetchMock.getMockImplementation()!;
+    let healthRequests = 0;
+    fetchMock.mockImplementation((input: RequestInput, init?: RequestInit) => {
+      if (new URL(readRequestUrl(input), 'http://localhost').pathname !== '/v1/engine/health') {
+        return serve(input, init);
+      }
+      healthRequests += 1;
+      return healthRequests === 1
+        ? jsonResponse({ code: 'internal_error', message: 'Failed to get engine health' }, 500)
+        : new Promise(() => {}); // The next poll is still in flight.
+    });
+    const user = userEvent.setup();
+
+    renderEngineRunsPage();
+    await screen.findByRole('table');
+    await openStartDialog(user);
+    const input = screen.getByLabelText(/^Instance key/);
+    await user.type(input, 'order-1');
+    // The shell polls this query; a window focus starts the same request.
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    await waitFor(() => expect(healthRequests).toBe(2));
+    expect(input).toBeInTheDocument();
+    expect(input).toHaveValue('order-1');
   });
 
   it('requests engine-only traces and renders engine status labels', async () => {

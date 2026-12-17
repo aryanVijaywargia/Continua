@@ -18,6 +18,16 @@ const STATUS_PILLS: Record<string, { label: string; tone: PillTone }> = {
   TERMINATED: { label: 'Terminated', tone: 'stopped' },
   // A step with a live status and no end in a trace that is no longer running.
   NOT_CLOSED: { label: 'Not closed', tone: 'stopped' },
+  // The other states of an engine v2 run and its steps.
+  ARMED: { label: 'Armed', tone: 'waiting' },
+  OPEN: { label: 'Running', tone: 'running' },
+  WAITING_GATE: { label: 'Waiting', tone: 'waiting' },
+  AWAITING_GATE: { label: 'Waiting for approval', tone: 'waiting' },
+  IN_DOUBT: { label: 'In doubt', tone: 'waiting' },
+  REPLAYED: { label: 'Replayed', tone: 'ok' },
+  PENDING: { label: 'Pending', tone: 'waiting' },
+  ABANDONED: { label: 'Abandoned', tone: 'stopped' },
+  SUPERSEDED: { label: 'Superseded', tone: 'stopped' },
 };
 
 const TONE_TEXT: Record<PillTone, string> = {

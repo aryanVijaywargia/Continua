@@ -286,16 +286,20 @@ describe('EngineHealthPage', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('shows the next-release notice on a server without the engine (SQLite mode)', async () => {
+  it('says that the page is for Go workflows on a server without them (SQLite mode)', async () => {
     mockedFetchEngineHealth.mockRejectedValue(
-      new ApiError(501, 'engine_unavailable', 'The engine is available in the next release.')
+      new ApiError(501, 'engine_unavailable', 'No engine.')
     );
 
     renderEngineHealthPage();
 
     expect(
-      await screen.findByRole('heading', { name: 'The engine is available in the next release' })
+      await screen.findByRole('heading', { name: 'This page is for the Go workflow engine' })
     ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Engine runs page' })).toHaveAttribute(
+      'href',
+      '/engine/runs'
+    );
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByText('Projector lag')).not.toBeInTheDocument();
     expect(mockedFetchEngineHealth).toHaveBeenCalledTimes(1);

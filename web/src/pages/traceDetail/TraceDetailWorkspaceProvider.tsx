@@ -189,6 +189,17 @@ export function TraceDetailWorkspaceProvider({
     [setSpanParam]
   );
 
+  // A jump also opens the step's collapsed ancestors: the effect above does
+  // that only when the selection changes, and the step may already be selected.
+  const [revealRequest, setRevealRequest] = useState(0);
+  const requestReveal = useCallback(
+    (spanId: string) => {
+      revealAncestors(getAncestorIds(spanId, spanIndex));
+      setRevealRequest((count) => count + 1);
+    },
+    [revealAncestors, spanIndex]
+  );
+
   const clearSelection = useCallback(() => {
     setSpanParam(null);
   }, [setSpanParam]);
@@ -299,7 +310,9 @@ export function TraceDetailWorkspaceProvider({
       expandAll,
       collapseAll,
       setExact,
+      revealRequest,
       selectSpan,
+      requestReveal,
       clearSelection,
       selectSpanAndShowDetails,
       buildCopyTraceUrl,
@@ -338,7 +351,9 @@ export function TraceDetailWorkspaceProvider({
       expandAll,
       collapseAll,
       setExact,
+      revealRequest,
       selectSpan,
+      requestReveal,
       clearSelection,
       selectSpanAndShowDetails,
       buildCopyTraceUrl,

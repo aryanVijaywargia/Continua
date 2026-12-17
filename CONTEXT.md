@@ -44,6 +44,11 @@ visible in the tree rail) and scrolls the execution waterfall and tree to it.
 > no-op — no re-scroll, no re-center. The old `revealVersion`/`revealKey` counter that
 > re-fired scroll on re-selection is deleted. The selected/highlighted state already
 > shows which span is active; to re-center, select another span and back.
+>
+> Exception (2026-12-17, #657): a jump command (**Jump to failure**, **Open step** from
+> Timeline, Logs or the state panels) is a command, not a selection. It adds a one-time
+> reveal request (`revealRequest` in the trace workspace), so the step lists scroll to
+> the step also when it is already selected. Selecting a row in a list adds none.
 
 **Failed-span auto-select**
 On a FAILED trace with no span selected, the workspace opens the primary failed span

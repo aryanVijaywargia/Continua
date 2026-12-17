@@ -4,9 +4,9 @@ description: "Run Continua locally: install a release build, build the binary fr
 ---
 
 Continua ships as a single Go binary. It stores its data in SQLite at
-`~/.continua/continua.db`, or in Postgres when `DATABASE_URL` is set. The durable engine
-needs Postgres until the next release. There are three supported
-local setups: a **release build** (Homebrew, the install script, pip, or a download), the
+`~/.continua/continua.db`, or in Postgres when `DATABASE_URL` is set. Go workflows
+need Postgres. There are three supported local setups: a **release build** (Homebrew, the
+install script, pip, or a download), the
 **built binary** (built from source, with the UI embedded), and the **native dev console**
 (live Vite reload).
 
@@ -226,7 +226,7 @@ No variable is required. Common optional variables:
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `CONTINUA_HOME` | `~/.continua` | Directory of the SQLite file `continua.db`, which holds the data when `DATABASE_URL` is not set |
-| `DATABASE_URL` | unset | Postgres connection string. When it is set, the server stores its data in Postgres and serves the durable engine, which needs Postgres until the next release |
+| `DATABASE_URL` | unset | Postgres connection string. When it is set, the server stores its data in Postgres and serves the Go workflow engine, which needs Postgres |
 | `HOST` | `127.0.0.1` | Server bind host |
 | `CONTINUA_AUTH_TOKEN` | unset | Bearer token every API request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. The debugger console asks for it |
 | `PORT` | `8080` | Server bind port. When `PORT` is not set and `8080` is in use, the server takes the next free port up to `8090`. When `PORT` is set, the server uses only that port |
@@ -273,9 +273,10 @@ The app is up but no traces appear:
   command in [Send sample traces](#send-sample-traces).
 - SDK traces land in the `default` project. Check that the UI shows that project.
 
-Engine pages say the engine is available in the next release, and `/v1/engine/*` requests
-fail with `501 engine_unavailable`: the server stores its data in SQLite. Start it with
-`DATABASE_URL` set to a Postgres database to use the engine.
+The Engine health page says that it is for the Go workflow engine, and `/v1/engine/*`
+requests fail with `501 engine_unavailable`: the server stores its data in SQLite. Start it
+with `DATABASE_URL` set to a Postgres database to run Go workflows. Without it, the Engine
+runs page shows [engine v2 runs](/debugger/engine-runs#engine-v2-runs).
 
 Native UI cannot load data:
 

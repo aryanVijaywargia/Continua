@@ -137,6 +137,8 @@ export interface Project {
   name: string;
   created_at: string;
   updated_at: string;
+  /** Sort time of the project's newest trace; absent when it has none. */
+  last_trace_at?: string;
 }
 
 export interface ProjectList {
@@ -233,7 +235,8 @@ function buildRequestUrl(path: string): URL {
   // deleted project would make it fail.
   const scoped =
     (url.pathname.startsWith('/api/') && url.pathname !== '/api/projects') ||
-    url.pathname.startsWith('/v1/engine/');
+    url.pathname.startsWith('/v1/engine/') ||
+    url.pathname.startsWith('/v1/runs');
   const pageProjectId = getProjectIdFromSearchParams(
     new URLSearchParams(window.location.search)
   );
@@ -561,6 +564,8 @@ export interface TraceDetail extends Trace {
   output_original_size_bytes?: number;
   output_truncation_reason?: string;
   engine?: EngineRunSummary;
+  /** The engine v2 run (`Run`) whose trace this is. */
+  run_id?: string;
 }
 
 export interface TraceList {
@@ -1090,6 +1095,37 @@ export async function backfillEngineProjections(
     '/v1/engine/projections/backfill',
     withJsonBody(request)
   );
+}
+
+export type Run = components['schemas']['Run'];
+export type RunDetail = components['schemas']['RunDetail'];
+export type RunList = components['schemas']['RunList'];
+export type RunStatus = components['schemas']['RunStatus'];
+export type RunStep = components['schemas']['RunStep'];
+export type PayloadRef = components['schemas']['PayloadRef'];
+
+/** One page of the engine v2 runs of the page's project, newest first. */
+export async function fetchRuns(params: {
+  status?: RunStatus;
+  limit: number;
+  offset: number;
+}): Promise<RunList> {
+  const query = new URLSearchParams({
+    limit: String(params.limit),
+    offset: String(params.offset),
+    ...(params.status ? { status: params.status } : {}),
+  });
+  return fetchAPI<RunList>(`/v1/runs?${query}`);
+}
+
+/** An engine v2 run with its steps in seq order. */
+export async function fetchRun(runId: string): Promise<RunDetail> {
+  return fetchAPI<RunDetail>(`/v1/runs/${encodeURIComponent(runId)}`);
+}
+
+/** The full value of a payload that the engine's journal stores by hash. */
+export async function fetchJournalPayload(sha256: string): Promise<JsonValue> {
+  return fetchAPI<JsonValue>(`/v1/payloads/${encodeURIComponent(sha256)}`);
 }
 
 export type AISettings = components['schemas']['AISettings'];

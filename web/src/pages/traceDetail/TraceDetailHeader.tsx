@@ -10,13 +10,13 @@ import { hasRecordedUsage } from '../../components/trace/traceSteps';
 import { DateTime } from '../../components/ui/DateTime';
 import { PageHeader, PageHeaderStats } from '../../components/ui/PageHeader';
 import { StatusPill } from '../../components/ui/StatusPill';
+import { UnavailableDuration } from '../../components/ui/UnavailableDuration';
 import { SessionName, TraceName } from '../../components/ui/TraceName';
 import {
   formatCost,
   formatDerivedDuration,
   getTraceTiming,
   sessionLabel,
-  UNAVAILABLE_DURATION_TITLE,
 } from '../../utils/format';
 import { shortcutLabel } from '../../utils/platform';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
@@ -107,17 +107,14 @@ export function TraceDetailHeader({
   const stats = [
     {
       label: 'Duration',
-      value: (
-        <span
-          title={
-            durationMs == null
-              ? UNAVAILABLE_DURATION_TITLE
-              : 'Computed from the trace start and end timestamps.'
-          }
-        >
-          {formatDerivedDuration(durationMs)}
-        </span>
-      ),
+      value:
+        durationMs == null ? (
+          <UnavailableDuration />
+        ) : (
+          <span title="Computed from the trace start and end timestamps.">
+            {formatDerivedDuration(durationMs)}
+          </span>
+        ),
     },
     {
       label: 'Steps',
@@ -233,6 +230,14 @@ export function TraceDetailHeader({
             <Chip icon={Zap} className="ml-1">
               {trace.engine.definition_name}
             </Chip>
+          ) : null}
+          {trace.run_id ? (
+            <Link
+              to={appendProjectToPath(`/engine/runs?run=${trace.run_id}`, projectId)}
+              className="ml-1 text-accent hover:underline"
+            >
+              Open run
+            </Link>
           ) : null}
         </span>
       }

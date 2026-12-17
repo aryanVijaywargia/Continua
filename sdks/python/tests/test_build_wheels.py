@@ -56,7 +56,7 @@ def test_refuses_two_versions(tmp_path: Path) -> None:
         build_wheels.find_archives(tmp_path)
 
 
-@pytest.mark.parametrize("version", ["9.9.9", f"{continua.__version__}-rc.1"])
+@pytest.mark.parametrize("version", ["9.9.9", f"{continua.__version__}.dev1"])
 def test_refuses_a_release_that_is_not_the_package_version(tmp_path: Path, version: str) -> None:
     add_archives(tmp_path, version)
 
