@@ -248,7 +248,12 @@ func (r *run) readTool(ctx context.Context, dispatcher *tools.Dispatcher, call *
 	if err != nil {
 		return failedCall(r.redact(err.Error()))
 	}
-	return toolResult{content: string(raw), refs: refs, summary: countRefs(refs)}
+	summary := countRefs(refs)
+	if call.Name == "get_span" {
+		// Its answer is the payload text of one span, without the ids of the span.
+		summary = "1 span"
+	}
+	return toolResult{content: string(raw), refs: refs, summary: summary}
 }
 
 func failedCall(why string) toolResult {

@@ -16,6 +16,9 @@ import (
 type HealthResponse struct {
 	Status  string `json:"status"`
 	Version string `json:"version"`
+	// AI reports that the /api/ai routes exist, so the console asks them nothing on a
+	// server without them.
+	AI bool `json:"ai"`
 }
 
 // HealthCheck implements the health check endpoint.
@@ -24,6 +27,7 @@ func (s *Server) HealthCheck(w http.ResponseWriter, r *http.Request) {
 	resp := HealthResponse{
 		Status:  "ok",
 		Version: string(s.version),
+		AI:      s.aiService != nil,
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

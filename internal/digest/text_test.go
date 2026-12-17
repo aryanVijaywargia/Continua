@@ -92,8 +92,33 @@ func TestWindowOf(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, WindowOf("héllo😀!", tt.offset, tt.maxChars, tt.maxBytes))
+			assert.Equal(t, tt.want, WindowOf("héllo😀!", nil, tt.offset, tt.maxChars, tt.maxBytes))
 		})
+	}
+}
+
+// The length of a placeholder does not change the offsets around it, and no window cuts it.
+func TestWindowOf_CountsAnAtomAsOneCharacter(t *testing.T) {
+	t.Parallel()
+	for _, atom := range []string{"[EMAIL_9]", "[EMAIL_10]"} {
+		text := "é " + atom + atom + " to"
+		second := len("é ") + len(atom)
+		atoms := [][]int{{second - len(atom), second}, {second, second + len(atom)}}
+
+		assert.Equal(t, 7, WindowOf(text, atoms, 0, 100, 1000).TotalChars)
+		for size := 1; size <= 7; size++ {
+			read := ""
+			for offset := new(int); offset != nil; {
+				window := WindowOf(text, atoms, *offset, size, 1000)
+				assert.Equal(t, strings.Count(window.Text, "["), strings.Count(window.Text, "]"), window.Text)
+				read += window.Text
+				offset = window.NextOffset
+			}
+			assert.Equal(t, text, read)
+		}
+		matches, _ := FindMatches(context.Background(), regexp.MustCompile(`AIL|to`), text, atoms, 5)
+		assert.Equal(t, []int{2, 3, 5}, []int{matches[0].Offset, matches[1].Offset, matches[2].Offset})
+		assert.Equal(t, "to", WindowOf(text, atoms, matches[2].Offset, 100, 1000).Text)
 	}
 }
 
@@ -161,7 +186,7 @@ func TestSearch_StopsInsideATextWhenTheContextEnds(t *testing.T) {
 			assert.Equal(t, tt.wantGrep, got)
 			assert.Equal(t, tt.wantComplete, complete)
 
-			matches, complete := FindMatches(&expiringContext{Context: context.Background(), checks: tt.checks}, re, text, 50)
+			matches, complete := FindMatches(&expiringContext{Context: context.Background(), checks: tt.checks}, re, text, nil, 50)
 			assert.Len(t, matches, tt.wantMatches)
 			assert.Equal(t, tt.wantComplete, complete)
 		})
@@ -174,19 +199,19 @@ func TestFindMatches(t *testing.T) {
 
 	ctx := context.Background()
 
-	matches, complete := FindMatches(ctx, regexp.MustCompile("timeout"), text, 1)
+	matches, complete := FindMatches(ctx, regexp.MustCompile("timeout"), text, nil, 1)
 
 	assert.True(t, complete)
 	require.Len(t, matches, 1)
 	assert.Equal(t, strings.Index(text, "timeout")-1, matches[0].Offset, "the offset counts é as one character")
 	assert.Equal(t, "…"+strings.Repeat("x", 80-1)+" timeout after 30s\", \"next\": \"timeout\" }", matches[0].Snippet)
-	matches, _ = FindMatches(ctx, regexp.MustCompile("timeout"), text, 5)
+	matches, _ = FindMatches(ctx, regexp.MustCompile("timeout"), text, nil, 5)
 	assert.Len(t, matches, 2)
-	matches, _ = FindMatches(ctx, regexp.MustCompile("nothing"), text, 5)
+	matches, _ = FindMatches(ctx, regexp.MustCompile("nothing"), text, nil, 5)
 	assert.Empty(t, matches)
 
 	long := strings.Repeat("é", maxSearchBytes) + "timeout"
-	matches, complete = FindMatches(ctx, regexp.MustCompile("timeout"), long, 5)
+	matches, complete = FindMatches(ctx, regexp.MustCompile("timeout"), long, nil, 5)
 	assert.Empty(t, matches)
 	assert.False(t, complete, "a text over the limit is not searched to its end")
 	_, complete = Grep(ctx, regexp.MustCompile("timeout"), long)

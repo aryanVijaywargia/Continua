@@ -1023,7 +1023,10 @@ class TraceSearchHit(BaseModel):
 
 class TraceSearchResponse(BaseModel):
     traces: list[TraceSearchHit]
-    total: int = Field(..., description="The number of matching traces over every page")
+    total: int = Field(
+        ...,
+        description="The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound.",
+    )
     next_cursor: str | None = Field(
         None,
         description="Pass as cursor to read the next page; absent on the last page",
@@ -1186,7 +1189,10 @@ class AnalyticsQueryResponse(BaseModel):
 
 class SessionList(BaseModel):
     sessions: list[Session]
-    total: int
+    total: int = Field(
+        ...,
+        description="The number of matching sessions over every page. In a tool result of a project that redacts, q makes it a lower bound.",
+    )
 
 
 class SessionNarrativeSummary(BaseModel):
@@ -2550,7 +2556,10 @@ class EngineRunResponse(EngineRunSummary):
 
 class TraceList(BaseModel):
     traces: list[Trace]
-    total: int
+    total: int = Field(
+        ...,
+        description="The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound.",
+    )
 
 
 class TraceDigestSpan(BaseModel):

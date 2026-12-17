@@ -407,6 +407,9 @@ func (s *Service) Recheck(ctx context.Context, projectID uuid.UUID, m *Model) er
 	return err
 }
 
+// newProvider builds a model. Only the aifake build tag replaces it (fake_model.go).
+var newProvider = llm.New
+
 // provider builds the model of cfg. It fails with a *ConsentError while the user has not
 // agreed to send data, and the key, to the remote host of cfg.
 func (s *Service) provider(cfg *modelConfig, model string) (llm.Provider, error) {
@@ -427,7 +430,7 @@ func (s *Service) provider(cfg *modelConfig, model string) (llm.Provider, error)
 	if host := remoteHost(cfg.baseURL); host != "" && cfg.stored[consentPrefix+host] == "" {
 		return nil, &ConsentError{Host: host}
 	}
-	return llm.New(&llm.Config{
+	return newProvider(&llm.Config{
 		Provider: cfg.provider,
 		BaseURL:  cfg.baseURL,
 		APIKey:   key,
