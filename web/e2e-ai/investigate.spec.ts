@@ -156,6 +156,16 @@ test('takes a question of the palette into the field, and sends it on Enter', as
   await expect(field).toHaveValue('');
 });
 
+test('opens the palette from the question field, so that its text is not sent', async ({ page }) => {
+  const { chat } = await openInvestigate(page);
+  await expect(page.getByRole('textbox', { name: 'Question' })).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.type('go to sessions');
+  await expect(chat.getByRole('textbox', { name: 'Question' })).toHaveValue('');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/sessions\?/);
+});
+
 test('searches the traces for a question of the palette without a model', async ({
   page,
   request,

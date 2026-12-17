@@ -84,6 +84,14 @@ const PROJECT_BOUND_LIST_PARAMS = [
 ];
 
 /**
+ * What makes a page a new one. The chats of Investigate share one page: a new chat
+ * gets its URL while its first question is on the way, and a remount would stop it.
+ */
+function pageKey(pathname: string): string {
+  return pathname.startsWith(`${INVESTIGATE_NAV.path}/`) ? INVESTIGATE_NAV.path : pathname;
+}
+
+/**
  * The page a project switch opens. A trace, session or chat of the old project does
  * not exist in the new one, so a detail page gives way to its list (#410). A
  * list keeps its filters but drops what only the old project has.
@@ -275,7 +283,7 @@ export function AppShell() {
       message="The server creates the default project when it starts, and a client creates a project when it first names one in X-Continua-Project."
     />
   ) : projectReady ? (
-    <PageErrorBoundary key={location.pathname}>
+    <PageErrorBoundary key={pageKey(location.pathname)}>
       <Outlet />
     </PageErrorBoundary>
   ) : (

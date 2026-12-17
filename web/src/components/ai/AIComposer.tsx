@@ -66,6 +66,7 @@ export function AIComposer({
     >
       <textarea
         ref={fieldRef}
+        data-palette-shortcut
         autoFocus
         aria-label="Question"
         className="max-h-40 min-h-[40px] w-full resize-none bg-transparent px-1 text-[13px] text-fg placeholder:text-fg-3 focus-visible:!outline-none"

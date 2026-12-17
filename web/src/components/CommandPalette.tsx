@@ -230,7 +230,8 @@ export function CommandPalette({ commands, textCommand }: CommandPaletteProps) {
 }
 
 function shouldSuppressShortcut(activeElement: Element | null) {
-  if (!activeElement) {
+  // In the question field of a chat, Enter sends what the user meant for the palette.
+  if (!activeElement || activeElement.matches('[data-palette-shortcut]')) {
     return false;
   }
 
