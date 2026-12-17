@@ -195,7 +195,10 @@ func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
 	defer cancel()
 	away = !c.begun.unsure
 	for n := 0; ; n++ {
-		attempt := s.link.ready(ctx)
+		attempt := errAgentGone // the link learns it a moment after the shim
+		if s.attached.Err() == nil {
+			attempt = s.link.ready(ctx)
+		}
 		if attempt == nil {
 			if answer, attempt = s.client.begin(ctx, s.cfg.RunID, &c.request); attempt == nil {
 				return answer, false, nil
