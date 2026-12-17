@@ -2276,7 +2276,7 @@ paths:
         name: list_traces
         readOnly: true
         maxResultBytes: 24000
-        description: 'List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q is a keyword search over traces and their spans. Returns each trace''s id, name, status, timings, token and cost totals, error count and url. Page with limit and offset; a page cut to fit has next_offset, the offset of the next trace.'
+        description: 'List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q is a keyword search over traces and their spans. Returns each trace''s id, name, status, timings, token and cost totals, error count and url. Page with limit and offset; a page cut to fit has next_offset, the offset of the next trace. With redaction on, total with q is a lower bound.'
       summary: List traces
       tags:
         - Traces
@@ -2302,7 +2302,7 @@ paths:
             format: uuid
         - name: q
           in: query
-          description: Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character.
+          description: Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. With redaction on, all are newest first. No NUL character.
           schema:
             type: string
             maxLength: 1000
@@ -2349,28 +2349,23 @@ paths:
             type: string
         - name: engine_instance_key
           in: query
-          description: Filter by engine instance key
           schema:
             type: string
         - name: engine_run_id
           in: query
-          description: Filter by engine run ID
           schema:
             type: string
             format: uuid
         - name: engine_definition_name
           in: query
-          description: Filter by engine definition name
           schema:
             type: string
         - name: engine_definition_version
           in: query
-          description: Filter by engine definition version
           schema:
             type: string
         - name: engine_run_status
           in: query
-          description: Filter by engine run lifecycle status
           schema:
             type: string
             enum:
@@ -2386,29 +2381,24 @@ paths:
               - continued_as_new
         - name: engine_parent_run_id
           in: query
-          description: Filter by engine parent run ID
           schema:
             type: string
             format: uuid
         - name: engine_root_run_id
           in: query
-          description: Filter by engine root run ID
           schema:
             type: string
             format: uuid
         - name: engine_child_key
           in: query
-          description: Filter by engine child key
           schema:
             type: string
         - name: engine_child_depth
           in: query
-          description: Filter by engine child depth
           schema:
             type: integer
         - name: engine_projection_state
           in: query
-          description: Filter by engine projection state
           schema:
             $ref: '#/components/schemas/EngineProjectionState'
         - name: engine_only
@@ -2466,7 +2456,8 @@ paths:
         trace of its page. With a query, the traces with a field equal to it are first,
         then the traces that match in their own fields, then those that match in a span
         only; the best match is first in each group. New traces change the ranks, so with
-        a query a trace can move between two pages.
+        a query a trace can move between two pages. A tool of a project that redacts
+        gets all matches newest first.
 
         A query matches, without case, as a part of the trace's name, trace_id, user id
         or session external id, or of a span's name, status message or span id. A query
@@ -2481,7 +2472,7 @@ paths:
         name: search_traces
         readOnly: true
         maxResultBytes: 24000
-        description: Find traces with typed filters and an optional keyword query. Returns ids, rollups (duration, spans, errors, cost, tokens) and deep links. One span must pass all the kind, model and provider filters. So ne on one of them keeps a trace that has the value on one span and not on another. With a query, new traces can shift the next page, so a trace can repeat or be missed.
+        description: Find traces with typed filters and an optional keyword query. Returns ids, rollups (duration, spans, errors, cost, tokens) and deep links. One span must pass all the kind, model and provider filters. So ne on one of them keeps a trace that has the value on one span and not on another. With a query, new traces can shift the next page, so a trace can repeat or be missed. With redaction on, total with a query is a lower bound.
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
       requestBody:
@@ -2537,7 +2528,7 @@ paths:
         name: search_spans
         readOnly: true
         maxResultBytes: 24000
-        description: Keyword search over span names, status messages and span ids. The filters status, name, start_time, duration_ms, total_cost, tokens_in and tokens_out test the span; trace_status and the other trace_ fields test its trace. The answer gives duration_ms as latency_ms, and status running as SCHEDULED or STARTED. Returns trace and span ids, a snippet of the match and a deep link. New spans can shift the next page, so a span can repeat or be missed.
+        description: Keyword search over span names, status messages and span ids. Returns trace and span ids, a snippet of the match and a deep link. The answer gives duration_ms as latency_ms, and status running as SCHEDULED or STARTED. New spans can shift the next page, so a span can repeat or be missed.
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
       requestBody:
@@ -2567,6 +2558,77 @@ paths:
                 $ref: '#/components/schemas/Error'
         '422':
           description: The search took longer than 15 seconds; use fewer or rarer words
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/analytics/query:
+    post:
+      operationId: queryAnalytics
+      summary: Count and measure traces or spans in groups
+      description: |
+        Computes measures over the traces or the spans that started in a time range, in
+        one group for each combination of the group_by values. Each group has its count in
+        any case. A trace without a start counts at the time the server received it.
+
+        entity decides what is counted, and each row counts once. With traces, the
+        measures read the totals of each trace, and kind, model and provider are not
+        dimensions, because a trace has many spans and would be in many groups. A filter
+        on them keeps a trace when one of its spans passes, and the trace still counts
+        once, with its whole cost. With spans, the measures read each span, so group the
+        spans for the cost of a model or the speed of a tool.
+
+        A row without a value, such as the duration of a running span or the cost of a
+        span that reports none, is no part of a sum, an average or a percentile; it does
+        not count as zero. The cost and the tokens of a trace are never without a value:
+        they are the sums over its spans, and 0 when no span has any. A trace that ends
+        before it starts has no duration. A span that does has a negative one, which its
+        measures include as it is.
+
+        A percentile is nearest-rank: the smallest duration that at least 50 % or 95 % of
+        the durations do not exceed. So it is the duration of one row and not interpolated.
+        error_rate uses the status of the row itself: a completed trace with a failed span
+        is not a failed trace.
+
+        Costs are rounded to 10 decimals, average durations to 3 and error rates to 4. The
+        stored cost of a trace is already rounded to 6 decimals, so for very small costs
+        the sum over traces can differ from the sum over their spans.
+      tags:
+        - Analytics
+      x-continua-tool:
+        name: aggregate
+        readOnly: true
+        maxResultBytes: 24000
+        description: 'Count and measure traces or spans in groups over a time range. Use traces for the totals of whole traces, and to count the traces that used a model, with a filter on it. Use spans to split cost or duration by kind, model or provider. A group lacks the fields that have no value. If groups_truncated is true, the groups do not add up to the total: ask again without group_by for it.'
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnalyticsQueryRequest'
+      responses:
+        '200':
+          description: The groups, the largest by order_by first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsQueryResponse'
+        '400':
+          description: The time range is missing or empty, the entity, a measure or a dimension is unknown, traces are grouped by a dimension of spans, or order_by is neither count nor one of the measures (code invalid_request); a filter is not valid (code invalid_filter); or a time is not an RFC 3339 time (code invalid_json)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: The query took longer than 15 seconds; use a shorter time range, or leave out the percentiles (code query_too_broad)
           content:
             application/json:
               schema:
@@ -2686,7 +2748,7 @@ paths:
         - $ref: '#/components/parameters/SelectedProjectId'
         - name: offset
           in: query
-          description: Character offset in the payload text where the window starts.
+          description: Character offset in the payload text where the window starts. In redacted text, a placeholder such as [SECRET_1] counts as one character.
           x-continua-payload-free: []
           schema:
             type: integer
@@ -2925,7 +2987,7 @@ paths:
         name: list_sessions
         readOnly: true
         maxResultBytes: 16000
-        description: List the sessions of the project, newest first, with their trace counts; q searches session ids, user ids and names. Page with limit and offset; a page cut to fit has next_offset, the offset of the next session.
+        description: List the sessions of the project, newest first, with their trace counts; q searches session ids, user ids and names. Page with limit and offset; a page cut to fit has next_offset, the offset of the next session. With redaction on, total with q is a lower bound.
       summary: List sessions
       tags:
         - Sessions
@@ -5139,6 +5201,7 @@ components:
             $ref: '#/components/schemas/Trace'
         total:
           type: integer
+          description: The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound.
     Span:
       type: object
       x-continua-entity: span
@@ -5626,17 +5689,13 @@ components:
     SearchFilter:
       type: object
       description: |
-        One condition: field op value. The ops a field takes depend on its type:
-        text fields (name, user_id, environment, release, model, provider,
-        engine_instance_key, engine_definition_name, engine_definition_version,
-        engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-        exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-        take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-        engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-        total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-        gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
-        ne also keeps rows where the field has no value. A filter on an engine field
-        keeps engine runs only.
+        One condition: field op value. start_time takes gte and lte; tags takes contains
+        (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+        engine_projection_state take eq, ne and in; session_id and engine_run_id,
+        engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+        are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
+        ne also keeps rows where the field has no value. A filter on an engine field keeps
+        engine runs only.
       required:
         - field
         - op
@@ -5644,12 +5703,11 @@ components:
         field:
           type: string
           description: |
-            status is running, completed or failed. kind is the span kind: llm, tool,
-            chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-            custom. kind, model and provider test a span; the other
-            fields test the trace. start_time is the trace start, or the time the server
-            received it. session_id is the session's id (a UUID), not its external id.
-            duration_ms has no value while a trace runs.
+            kind, model and provider test a span; the others test the trace. status is
+            running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+            embedding, generation, evaluator, guardrail or custom. start_time is the trace
+            start, or the time the server received it. session_id is the session's id (a
+            UUID), not its external id. duration_ms has no value while a trace runs.
           enum:
             - status
             - name
@@ -5728,15 +5786,11 @@ components:
       type: object
       x-go-type: SearchFilter
       description: |
-        One condition: field op value. The ops a field takes depend on its type:
-        text fields (name, user_id, environment, release, model, provider,
-        engine_instance_key, engine_definition_name, engine_definition_version,
-        engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-        exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-        take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-        engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-        total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-        gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+        One condition: field op value. start_time takes gte and lte; tags takes contains
+        (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+        engine_projection_state take eq, ne and in; session_id and engine_run_id,
+        engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+        are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
         field with the prefix trace_ takes the ops of the field without it. ne also keeps
         rows where the field has no value. A filter on an engine field keeps engine runs
         only.
@@ -5747,16 +5801,12 @@ components:
         field:
           type: string
           description: |
-            status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
-            kind, model and provider test the span. trace_status, trace_name,
-            trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
-            trace_tokens_out test the span's trace, and so do user_id, session_id,
-            environment, release, tags, error_count and the engine fields, which a span
-            does not have. status and trace_status are running, completed or failed. kind
-            is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
-            evaluator, guardrail or custom. session_id is the session's id (a UUID), not
-            its external id. duration_ms and trace_duration_ms have no value before the
-            end of the span or trace.
+            user_id, session_id, environment, release, tags, error_count, the engine fields
+            and the fields with the prefix trace_ test the span's trace; the others test the
+            span. status and trace_status are running, completed or failed. kind is llm,
+            tool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+            custom. session_id is the session's id (a UUID), not its external id.
+            duration_ms and trace_duration_ms have no value before the end.
           enum:
             - status
             - name
@@ -5887,7 +5937,7 @@ components:
             $ref: '#/components/schemas/TraceSearchHit'
         total:
           type: integer
-          description: The number of matching traces over every page
+          description: The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound.
         next_cursor:
           type: string
           description: Pass as cursor to read the next page; absent on the last page
@@ -5986,6 +6036,192 @@ components:
         next_cursor:
           type: string
           description: Pass as cursor to read the next page; absent on the last page
+    AnalyticsMeasure:
+      type: string
+      description: |
+        sum_tokens is input plus output. Rows without a value, such as the duration of a
+        running span, are left out, not counted as 0. Percentiles are nearest-rank.
+        error_rate is failed / (completed + failed), 0 to 1.
+      enum:
+        - count
+        - sum_cost_usd
+        - sum_tokens
+        - avg_duration_ms
+        - p50_duration_ms
+        - p95_duration_ms
+        - error_rate
+      x-enum-varnames:
+        - AnalyticsMeasureCount
+        - AnalyticsMeasureSumCostUsd
+        - AnalyticsMeasureSumTokens
+        - AnalyticsMeasureAvgDurationMs
+        - AnalyticsMeasureP50DurationMs
+        - AnalyticsMeasureP95DurationMs
+        - AnalyticsMeasureErrorRate
+    AnalyticsFilter:
+      type: object
+      x-go-type: SearchFilter
+      required:
+        - field
+        - op
+      properties:
+        field:
+          type: string
+          x-go-type: SearchFilterField
+        op:
+          type: string
+          x-go-type: SearchFilterOp
+        value:
+          description: A string, a number, or a list for in
+    AnalyticsQueryRequest:
+      type: object
+      required:
+        - entity
+        - measures
+        - start_time_from
+        - start_time_to
+      properties:
+        entity:
+          type: string
+          description: What is counted
+          enum:
+            - traces
+            - spans
+          x-enum-varnames:
+            - AnalyticsEntityTraces
+            - AnalyticsEntitySpans
+        measures:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AnalyticsMeasure'
+        group_by:
+          type: array
+          maxItems: 7
+          description: |
+            One group for each combination; without it, one group in all. kind, model and
+            provider need spans. day and hour are in UTC, and hour is a time on one day, not
+            an hour over all days.
+          items:
+            type: string
+            enum:
+              - status
+              - name
+              - kind
+              - model
+              - provider
+              - day
+              - hour
+            x-enum-varnames:
+              - AnalyticsDimensionStatus
+              - AnalyticsDimensionName
+              - AnalyticsDimensionKind
+              - AnalyticsDimensionModel
+              - AnalyticsDimensionProvider
+              - AnalyticsDimensionDay
+              - AnalyticsDimensionHour
+        start_time_from:
+          type: string
+          format: date-time
+          description: Start at or after this time
+        start_time_to:
+          type: string
+          format: date-time
+          description: Start before this time
+        filters:
+          type: array
+          maxItems: 50
+          description: |
+            All must pass. They have the fields, ops and values of the filters of
+            search_spans for spans, and of search_traces for traces.
+          items:
+            $ref: '#/components/schemas/AnalyticsFilter'
+        order_by:
+          type: string
+          description: |
+            count or one of measures, the first of them by default. Largest first, no value
+            last, and ties in the order of the group_by values.
+          x-go-type: AnalyticsMeasure
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+    AnalyticsGroup:
+      type: object
+      required:
+        - count
+      description: |
+        The fields named in group_by, count, and the fields named in measures. A field that
+        was asked for and is not here has no value: the spans of the group have no model,
+        for example, or no row of the group has a duration.
+      properties:
+        status:
+          type: string
+          description: running, completed or failed
+        name:
+          type: string
+        kind:
+          type: string
+          description: The span kind, as the filter on kind takes it, such as llm
+        model:
+          type: string
+        provider:
+          type: string
+        day:
+          type: string
+          format: date
+          description: The UTC day
+        hour:
+          type: string
+          format: date-time
+          description: The start of the hour, in UTC
+        count:
+          type: integer
+          format: int64
+        sum_cost_usd:
+          type: number
+          format: double
+        sum_tokens:
+          type: integer
+          format: int64
+        avg_duration_ms:
+          type: number
+          format: double
+        p50_duration_ms:
+          type: integer
+          format: int64
+        p95_duration_ms:
+          type: integer
+          format: int64
+        error_rate:
+          type: number
+          format: double
+    AnalyticsQueryResponse:
+      type: object
+      required:
+        - start_time_from
+        - start_time_to
+        - groups
+        - groups_truncated
+      properties:
+        start_time_from:
+          type: string
+          format: date-time
+          description: The start of the range that was applied, in UTC; it is in the range
+        start_time_to:
+          type: string
+          format: date-time
+          description: The end of the range that was applied, in UTC; it is not in the range
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnalyticsGroup'
+        groups_truncated:
+          type: boolean
+          description: |
+            More groups exist than these: limit left them out, or a tool result had no room
+            for them
     SessionList:
       type: object
       required:
@@ -5998,6 +6234,7 @@ components:
             $ref: '#/components/schemas/Session'
         total:
           type: integer
+          description: The number of matching sessions over every page. In a tool result of a project that redacts, q makes it a lower bound.
     SessionNarrativeResponse:
       type: object
       required:
@@ -6153,6 +6390,7 @@ components:
         link_kind:
           type: string
           description: Optional metadata-provided lineage classification string.
+          x-continua-untrusted: trace.metadata
     ComparisonTooLargeError:
       type: object
       required:

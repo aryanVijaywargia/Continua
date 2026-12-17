@@ -82,6 +82,34 @@ const (
 	AIScopeKindTrace   AIScopeKind = "trace"
 )
 
+// Defines values for AnalyticsMeasure.
+const (
+	AnalyticsMeasureAvgDurationMs AnalyticsMeasure = "avg_duration_ms"
+	AnalyticsMeasureCount         AnalyticsMeasure = "count"
+	AnalyticsMeasureErrorRate     AnalyticsMeasure = "error_rate"
+	AnalyticsMeasureP50DurationMs AnalyticsMeasure = "p50_duration_ms"
+	AnalyticsMeasureP95DurationMs AnalyticsMeasure = "p95_duration_ms"
+	AnalyticsMeasureSumCostUsd    AnalyticsMeasure = "sum_cost_usd"
+	AnalyticsMeasureSumTokens     AnalyticsMeasure = "sum_tokens"
+)
+
+// Defines values for AnalyticsQueryRequestEntity.
+const (
+	AnalyticsEntitySpans  AnalyticsQueryRequestEntity = "spans"
+	AnalyticsEntityTraces AnalyticsQueryRequestEntity = "traces"
+)
+
+// Defines values for AnalyticsQueryRequestGroupBy.
+const (
+	AnalyticsDimensionDay      AnalyticsQueryRequestGroupBy = "day"
+	AnalyticsDimensionHour     AnalyticsQueryRequestGroupBy = "hour"
+	AnalyticsDimensionKind     AnalyticsQueryRequestGroupBy = "kind"
+	AnalyticsDimensionModel    AnalyticsQueryRequestGroupBy = "model"
+	AnalyticsDimensionName     AnalyticsQueryRequestGroupBy = "name"
+	AnalyticsDimensionProvider AnalyticsQueryRequestGroupBy = "provider"
+	AnalyticsDimensionStatus   AnalyticsQueryRequestGroupBy = "status"
+)
+
 // Defines values for CallAction.
 const (
 	CallActionDeny    CallAction = "deny"
@@ -971,6 +999,90 @@ type AIThreadRun struct {
 	// Events The events so far, in order.
 	Events []AIRunEvent `json:"events"`
 	Run    AIRun        `json:"run"`
+}
+
+// AnalyticsFilter defines model for AnalyticsFilter.
+type AnalyticsFilter = SearchFilter
+
+// AnalyticsGroup The fields named in group_by, count, and the fields named in measures. A field that
+// was asked for and is not here has no value: the spans of the group have no model,
+// for example, or no row of the group has a duration.
+type AnalyticsGroup struct {
+	AvgDurationMs *float64 `json:"avg_duration_ms,omitempty"`
+	Count         int64    `json:"count"`
+
+	// Day The UTC day
+	Day       *openapi_types.Date `json:"day,omitempty"`
+	ErrorRate *float64            `json:"error_rate,omitempty"`
+
+	// Hour The start of the hour, in UTC
+	Hour *time.Time `json:"hour,omitempty"`
+
+	// Kind The span kind, as the filter on kind takes it, such as llm
+	Kind          *string `json:"kind,omitempty"`
+	Model         *string `json:"model,omitempty"`
+	Name          *string `json:"name,omitempty"`
+	P50DurationMs *int64  `json:"p50_duration_ms,omitempty"`
+	P95DurationMs *int64  `json:"p95_duration_ms,omitempty"`
+	Provider      *string `json:"provider,omitempty"`
+
+	// Status running, completed or failed
+	Status     *string  `json:"status,omitempty"`
+	SumCostUsd *float64 `json:"sum_cost_usd,omitempty"`
+	SumTokens  *int64   `json:"sum_tokens,omitempty"`
+}
+
+// AnalyticsMeasure sum_tokens is input plus output. Rows without a value, such as the duration of a
+// running span, are left out, not counted as 0. Percentiles are nearest-rank.
+// error_rate is failed / (completed + failed), 0 to 1.
+type AnalyticsMeasure string
+
+// AnalyticsQueryRequest defines model for AnalyticsQueryRequest.
+type AnalyticsQueryRequest struct {
+	// Entity What is counted
+	Entity AnalyticsQueryRequestEntity `json:"entity"`
+
+	// Filters All must pass. They have the fields, ops and values of the filters of
+	// search_spans for spans, and of search_traces for traces.
+	Filters *[]AnalyticsFilter `json:"filters,omitempty"`
+
+	// GroupBy One group for each combination; without it, one group in all. kind, model and
+	// provider need spans. day and hour are in UTC, and hour is a time on one day, not
+	// an hour over all days.
+	GroupBy  *[]AnalyticsQueryRequestGroupBy `json:"group_by,omitempty"`
+	Limit    *int                            `json:"limit,omitempty"`
+	Measures []AnalyticsMeasure              `json:"measures"`
+
+	// OrderBy count or one of measures, the first of them by default. Largest first, no value
+	// last, and ties in the order of the group_by values.
+	OrderBy *AnalyticsMeasure `json:"order_by,omitempty"`
+
+	// StartTimeFrom Start at or after this time
+	StartTimeFrom time.Time `json:"start_time_from"`
+
+	// StartTimeTo Start before this time
+	StartTimeTo time.Time `json:"start_time_to"`
+}
+
+// AnalyticsQueryRequestEntity What is counted
+type AnalyticsQueryRequestEntity string
+
+// AnalyticsQueryRequestGroupBy defines model for AnalyticsQueryRequest.GroupBy.
+type AnalyticsQueryRequestGroupBy string
+
+// AnalyticsQueryResponse defines model for AnalyticsQueryResponse.
+type AnalyticsQueryResponse struct {
+	Groups []AnalyticsGroup `json:"groups"`
+
+	// GroupsTruncated More groups exist than these: limit left them out, or a tool result had no room
+	// for them
+	GroupsTruncated bool `json:"groups_truncated"`
+
+	// StartTimeFrom The start of the range that was applied, in UTC; it is in the range
+	StartTimeFrom time.Time `json:"start_time_from"`
+
+	// StartTimeTo The end of the range that was applied, in UTC; it is not in the range
+	StartTimeTo time.Time `json:"start_time_to"`
 }
 
 // BindRunRequest defines model for BindRunRequest.
@@ -2470,24 +2582,19 @@ type RunStepCounts struct {
 	Total   int `json:"total"`
 }
 
-// SearchFilter One condition: field op value. The ops a field takes depend on its type:
-// text fields (name, user_id, environment, release, model, provider,
-// engine_instance_key, engine_definition_name, engine_definition_version,
-// engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-// exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-// take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-// engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-// total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-// gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
-// ne also keeps rows where the field has no value. A filter on an engine field
-// keeps engine runs only.
+// SearchFilter One condition: field op value. start_time takes gte and lte; tags takes contains
+// (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+// engine_projection_state take eq, ne and in; session_id and engine_run_id,
+// engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+// are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
+// ne also keeps rows where the field has no value. A filter on an engine field keeps
+// engine runs only.
 type SearchFilter struct {
-	// Field status is running, completed or failed. kind is the span kind: llm, tool,
-	// chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-	// custom. kind, model and provider test a span; the other
-	// fields test the trace. start_time is the trace start, or the time the server
-	// received it. session_id is the session's id (a UUID), not its external id.
-	// duration_ms has no value while a trace runs.
+	// Field kind, model and provider test a span; the others test the trace. status is
+	// running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+	// embedding, generation, evaluator, guardrail or custom. start_time is the trace
+	// start, or the time the server received it. session_id is the session's id (a
+	// UUID), not its external id. duration_ms has no value while a trace runs.
 	Field SearchFilterField `json:"field"`
 	Op    SearchFilterOp    `json:"op"`
 
@@ -2495,12 +2602,11 @@ type SearchFilter struct {
 	Value interface{} `json:"value,omitempty"`
 }
 
-// SearchFilterField status is running, completed or failed. kind is the span kind: llm, tool,
-// chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-// custom. kind, model and provider test a span; the other
-// fields test the trace. start_time is the trace start, or the time the server
-// received it. session_id is the session's id (a UUID), not its external id.
-// duration_ms has no value while a trace runs.
+// SearchFilterField kind, model and provider test a span; the others test the trace. status is
+// running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+// embedding, generation, evaluator, guardrail or custom. start_time is the trace
+// start, or the time the server received it. session_id is the session's id (a
+// UUID), not its external id. duration_ms has no value while a trace runs.
 type SearchFilterField string
 
 // SearchFilterOp defines model for SearchFilter.Op.
@@ -2546,7 +2652,9 @@ type SessionCompareResponse struct {
 // SessionList defines model for SessionList.
 type SessionList struct {
 	Sessions []Session `json:"sessions"`
-	Total    int       `json:"total"`
+
+	// Total The number of matching sessions over every page. In a tool result of a project that redacts, q makes it a lower bound.
+	Total int `json:"total"`
 }
 
 // SessionNarrativeLineage defines model for SessionNarrativeLineage.
@@ -2728,15 +2836,11 @@ type SpanPayload struct {
 	TotalChars *int `json:"total_chars,omitempty"`
 }
 
-// SpanSearchFilter One condition: field op value. The ops a field takes depend on its type:
-// text fields (name, user_id, environment, release, model, provider,
-// engine_instance_key, engine_definition_name, engine_definition_version,
-// engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-// exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-// take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-// engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-// total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-// gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+// SpanSearchFilter One condition: field op value. start_time takes gte and lte; tags takes contains
+// (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+// engine_projection_state take eq, ne and in; session_id and engine_run_id,
+// engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+// are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
 // field with the prefix trace_ takes the ops of the field without it. ne also keeps
 // rows where the field has no value. A filter on an engine field keeps engine runs
 // only.
@@ -3107,6 +3211,7 @@ type TraceFindResult struct {
 
 // TraceList defines model for TraceList.
 type TraceList struct {
+	// Total The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound.
 	Total  int     `json:"total"`
 	Traces []Trace `json:"traces"`
 }
@@ -3151,7 +3256,7 @@ type TraceSearchResponse struct {
 	// NextCursor Pass as cursor to read the next page; absent on the last page
 	NextCursor *string `json:"next_cursor,omitempty"`
 
-	// Total The number of matching traces over every page
+	// Total The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound.
 	Total  int              `json:"total"`
 	Traces []TraceSearchHit `json:"traces"`
 }
@@ -3367,6 +3472,12 @@ type StartAIRunParams struct {
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
+// QueryAnalyticsParams defines parameters for QueryAnalytics.
+type QueryAnalyticsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -3441,7 +3552,7 @@ type ListTracesParams struct {
 	// SessionId Filter by session id (the id field of a session).
 	SessionId *openapi_types.UUID `form:"session_id,omitempty" json:"session_id,omitempty"`
 
-	// Q Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character.
+	// Q Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. With redaction on, all are newest first. No NUL character.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
 	// SortBy Sort traces by started time. Ignored when q is present.
@@ -3460,37 +3571,17 @@ type ListTracesParams struct {
 	StartTimeTo *time.Time `form:"start_time_to,omitempty" json:"start_time_to,omitempty"`
 
 	// UserId Filter by user ID
-	UserId *string `form:"user_id,omitempty" json:"user_id,omitempty"`
-
-	// EngineInstanceKey Filter by engine instance key
-	EngineInstanceKey *string `form:"engine_instance_key,omitempty" json:"engine_instance_key,omitempty"`
-
-	// EngineRunId Filter by engine run ID
-	EngineRunId *openapi_types.UUID `form:"engine_run_id,omitempty" json:"engine_run_id,omitempty"`
-
-	// EngineDefinitionName Filter by engine definition name
-	EngineDefinitionName *string `form:"engine_definition_name,omitempty" json:"engine_definition_name,omitempty"`
-
-	// EngineDefinitionVersion Filter by engine definition version
-	EngineDefinitionVersion *string `form:"engine_definition_version,omitempty" json:"engine_definition_version,omitempty"`
-
-	// EngineRunStatus Filter by engine run lifecycle status
-	EngineRunStatus *ListTracesParamsEngineRunStatus `form:"engine_run_status,omitempty" json:"engine_run_status,omitempty"`
-
-	// EngineParentRunId Filter by engine parent run ID
-	EngineParentRunId *openapi_types.UUID `form:"engine_parent_run_id,omitempty" json:"engine_parent_run_id,omitempty"`
-
-	// EngineRootRunId Filter by engine root run ID
-	EngineRootRunId *openapi_types.UUID `form:"engine_root_run_id,omitempty" json:"engine_root_run_id,omitempty"`
-
-	// EngineChildKey Filter by engine child key
-	EngineChildKey *string `form:"engine_child_key,omitempty" json:"engine_child_key,omitempty"`
-
-	// EngineChildDepth Filter by engine child depth
-	EngineChildDepth *int `form:"engine_child_depth,omitempty" json:"engine_child_depth,omitempty"`
-
-	// EngineProjectionState Filter by engine projection state
-	EngineProjectionState *EngineProjectionState `form:"engine_projection_state,omitempty" json:"engine_projection_state,omitempty"`
+	UserId                  *string                          `form:"user_id,omitempty" json:"user_id,omitempty"`
+	EngineInstanceKey       *string                          `form:"engine_instance_key,omitempty" json:"engine_instance_key,omitempty"`
+	EngineRunId             *openapi_types.UUID              `form:"engine_run_id,omitempty" json:"engine_run_id,omitempty"`
+	EngineDefinitionName    *string                          `form:"engine_definition_name,omitempty" json:"engine_definition_name,omitempty"`
+	EngineDefinitionVersion *string                          `form:"engine_definition_version,omitempty" json:"engine_definition_version,omitempty"`
+	EngineRunStatus         *ListTracesParamsEngineRunStatus `form:"engine_run_status,omitempty" json:"engine_run_status,omitempty"`
+	EngineParentRunId       *openapi_types.UUID              `form:"engine_parent_run_id,omitempty" json:"engine_parent_run_id,omitempty"`
+	EngineRootRunId         *openapi_types.UUID              `form:"engine_root_run_id,omitempty" json:"engine_root_run_id,omitempty"`
+	EngineChildKey          *string                          `form:"engine_child_key,omitempty" json:"engine_child_key,omitempty"`
+	EngineChildDepth        *int                             `form:"engine_child_depth,omitempty" json:"engine_child_depth,omitempty"`
+	EngineProjectionState   *EngineProjectionState           `form:"engine_projection_state,omitempty" json:"engine_projection_state,omitempty"`
 
 	// EngineOnly When true, return only traces backed by an engine run.
 	EngineOnly *bool `form:"engine_only,omitempty" json:"engine_only,omitempty"`
@@ -3570,7 +3661,7 @@ type GetSpanPayloadParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// Offset Character offset in the payload text where the window starts.
+	// Offset Character offset in the payload text where the window starts. In redacted text, a placeholder such as [SECRET_1] counts as one character.
 	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 
 	// MaxChars Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars.
@@ -3657,6 +3748,9 @@ type CreateAIThreadJSONRequestBody = AIThreadCreate
 
 // StartAIRunJSONRequestBody defines body for StartAIRun for application/json ContentType.
 type StartAIRunJSONRequestBody = AIRunRequest
+
+// QueryAnalyticsJSONRequestBody defines body for QueryAnalytics for application/json ContentType.
+type QueryAnalyticsJSONRequestBody = AnalyticsQueryRequest
 
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
@@ -3941,6 +4035,9 @@ type ServerInterface interface {
 	// Ask a question in an AI thread
 	// (POST /api/ai/threads/{id}/runs)
 	StartAIRun(w http.ResponseWriter, r *http.Request, id AIThreadId, params StartAIRunParams)
+	// Count and measure traces or spans in groups
+	// (POST /api/analytics/query)
+	QueryAnalytics(w http.ResponseWriter, r *http.Request, params QueryAnalyticsParams)
 	// List all projects in the deployment
 	// (GET /api/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
@@ -4214,6 +4311,12 @@ func (_ Unimplemented) GetAIThread(w http.ResponseWriter, r *http.Request, id AI
 // Ask a question in an AI thread
 // (POST /api/ai/threads/{id}/runs)
 func (_ Unimplemented) StartAIRun(w http.ResponseWriter, r *http.Request, id AIThreadId, params StartAIRunParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Count and measure traces or spans in groups
+// (POST /api/analytics/query)
+func (_ Unimplemented) QueryAnalytics(w http.ResponseWriter, r *http.Request, params QueryAnalyticsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5039,6 +5142,39 @@ func (siw *ServerInterfaceWrapper) StartAIRun(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StartAIRun(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// QueryAnalytics operation middleware
+func (siw *ServerInterfaceWrapper) QueryAnalytics(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params QueryAnalyticsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.QueryAnalytics(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7860,6 +7996,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/ai/threads/{id}/runs", wrapper.StartAIRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/analytics/query", wrapper.QueryAnalytics)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/projects", wrapper.ListProjects)

@@ -1,4 +1,4 @@
-import type { SpanTreeNode } from './spanTree';
+import { walkPreorder, type SpanTreeNode } from './spanTree';
 
 export const EXPAND_ALL_REVEAL_COUNT_THRESHOLD = 700;
 
@@ -7,36 +7,24 @@ export function estimateExpandAllRevealCount(
   expandedSpanIds: ReadonlySet<string>
 ): number {
   let revealCount = 0;
-
-  const visit = (treeNodes: SpanTreeNode[]) => {
-    for (const node of treeNodes) {
-      if (node.children.length === 0) {
-        continue;
-      }
-
-      if (expandedSpanIds.has(node.span.span_id)) {
-        visit(node.children);
-        continue;
-      }
-
-      revealCount += countTreeRows(node.children);
+  walkPreorder(nodes, (node) => {
+    if (node.children.length === 0) {
+      return false;
     }
-  };
-
-  visit(nodes);
+    if (expandedSpanIds.has(node.span.span_id)) {
+      return true;
+    }
+    revealCount += countTreeRows(node.children);
+    return false;
+  });
   return revealCount;
 }
 
 function countTreeRows(nodes: SpanTreeNode[]): number {
   let rowCount = 0;
-
-  const visit = (treeNodes: SpanTreeNode[]) => {
-    for (const node of treeNodes) {
-      rowCount += 1;
-      visit(node.children);
-    }
-  };
-
-  visit(nodes);
+  walkPreorder(nodes, () => {
+    rowCount += 1;
+    return true;
+  });
   return rowCount;
 }

@@ -1,9 +1,11 @@
 import { useCallback, useEffect } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import {
+  parseCopilotParam,
   parseEventsViewParam,
   parseSectionParam,
   parseSpanParam,
+  serializeCopilotParam,
   serializeEventsViewParam,
   serializeSectionParam,
   serializeSpanParam,
@@ -41,8 +43,9 @@ export function useTraceDetailSearchParams() {
 }
 
 /**
- * The trace detail tab (`tab`) and the Events view (`events_view`). The
- * defaults, Execution and the timeline, add nothing to the URL. Like span
+ * The trace detail tab (`tab`), the Events view (`events_view`) and the copilot
+ * panel (`copilot`). The defaults, Execution, the timeline and a closed panel,
+ * add nothing to the URL. Like span
  * changes, these replace the history entry and keep its state.
  */
 export function useTraceDetailSectionParams() {
@@ -54,14 +57,20 @@ export function useTraceDetailSectionParams() {
   return {
     section: parseSectionParam(searchParams),
     eventsView: parseEventsViewParam(searchParams),
+    copilotOpen: parseCopilotParam(searchParams),
     setSection: (section: TraceDetailSectionId) =>
       replaceSearchParams(serializeSectionParam(searchParams, section)),
     setEventsView: (view: TraceEventsView) =>
       replaceSearchParams(serializeEventsViewParam(searchParams, view)),
-    /** Selects a step and opens Execution in one URL write, so neither change drops the other. */
-    showSpanInExecution: (spanId: string) =>
-      replaceSearchParams(
-        serializeSectionParam(serializeSpanParam(searchParams, spanId), 'execution')
-      ),
+    setCopilotOpen: (open: boolean) =>
+      replaceSearchParams(serializeCopilotParam(searchParams, open)),
+    /**
+     * Selects a step and opens Execution in one URL write, so neither change drops the
+     * other. On a narrow layout the copilot covers the step, so it closes too.
+     */
+    showSpanInExecution: (spanId: string, { closeCopilot = false } = {}) => {
+      const next = serializeSectionParam(serializeSpanParam(searchParams, spanId), 'execution');
+      replaceSearchParams(closeCopilot ? serializeCopilotParam(next, false) : next);
+    },
   };
 }
