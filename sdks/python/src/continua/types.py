@@ -90,6 +90,7 @@ class AISettingsUpdate(BaseModel):
     redact: bool | None = None
     consent_host: str | None = None
     daily_token_cap: int | None = Field(None, ge=0)
+    trace_runs: bool | None = None
 
 
 class AIScopeKind(Enum):
@@ -784,10 +785,16 @@ class TraceDigestTrace(BaseModel):
 
 class TraceDigestTotals(BaseModel):
     span_count: int
-    failed_span_count: int
+    failed_span_count: int = Field(
+        ..., description="Failed spans, without the abandoned calls"
+    )
     error_event_count: int = Field(
         ...,
-        description="Error, exception and span-failed events, and events with level error",
+        description="Error, exception and span-failed events, and events with level error, without the span-failed events of the abandoned calls",
+    )
+    abandoned_call_count: int = Field(
+        ...,
+        description='Spans of engine-run steps whose call was abandoned before it went upstream. Such a span shows as failed with the message "The call did not go upstream.", but nothing failed, so the digest does not count it as a failure or a root cause.',
     )
     tokens_in: int
     tokens_out: int
@@ -2493,6 +2500,10 @@ class AISettings(BaseModel):
     daily_token_cap: int = Field(
         ...,
         description="The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.",
+    )
+    trace_runs: bool = Field(
+        ...,
+        description="Whether each AI run of any project leaves a trace in the project `continua-ai`: its model turns and tool calls with their times, tokens and sizes. The trace holds no question, answer, argument or result. A run about `continua-ai` leaves none. It is off unless the user turns it on.",
     )
     providers: list[AIProviderInfo] = Field(
         ..., description="The providers that the server supports."

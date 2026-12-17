@@ -31,6 +31,7 @@ const READY: AISettings = {
   remote_host: 'api.openai.com',
   consent_required: false,
   daily_token_cap: 2_000_000,
+  trace_runs: false,
   providers: [{ name: 'openai', base_url: 'https://api.openai.com/v1', needs_key: true }],
   capabilities: { tools: true, parallel_tools: true, context_window: 128_000, cache: true },
 };

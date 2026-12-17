@@ -1045,6 +1045,9 @@ type AISettings struct {
 
 	// RemoteHost The host of the provider when it is not this machine; empty for a local model.
 	RemoteHost string `json:"remote_host"`
+
+	// TraceRuns Whether each AI run of any project leaves a trace in the project `continua-ai`: its model turns and tool calls with their times, tokens and sizes. The trace holds no question, answer, argument or result. A run about `continua-ai` leaves none. It is off unless the user turns it on.
+	TraceRuns bool `json:"trace_runs"`
 }
 
 // AISettingsTest defines model for AISettingsTest.
@@ -1076,6 +1079,7 @@ type AISettingsUpdate struct {
 	Model         *string `json:"model,omitempty"`
 	Provider      *string `json:"provider,omitempty"`
 	Redact        *bool   `json:"redact,omitempty"`
+	TraceRuns     *bool   `json:"trace_runs,omitempty"`
 }
 
 // AIStepResult defines model for AIStepResult.
@@ -3478,10 +3482,14 @@ type TraceDigestSpanStatus string
 
 // TraceDigestTotals defines model for TraceDigestTotals.
 type TraceDigestTotals struct {
-	CostUsd *float32 `json:"cost_usd,omitempty"`
+	// AbandonedCallCount Spans of engine-run steps whose call was abandoned before it went upstream. Such a span shows as failed with the message "The call did not go upstream.", but nothing failed, so the digest does not count it as a failure or a root cause.
+	AbandonedCallCount int      `json:"abandoned_call_count"`
+	CostUsd            *float32 `json:"cost_usd,omitempty"`
 
-	// ErrorEventCount Error, exception and span-failed events, and events with level error
-	ErrorEventCount int   `json:"error_event_count"`
+	// ErrorEventCount Error, exception and span-failed events, and events with level error, without the span-failed events of the abandoned calls
+	ErrorEventCount int `json:"error_event_count"`
+
+	// FailedSpanCount Failed spans, without the abandoned calls
 	FailedSpanCount int   `json:"failed_span_count"`
 	SpanCount       int   `json:"span_count"`
 	TokensIn        int64 `json:"tokens_in"`

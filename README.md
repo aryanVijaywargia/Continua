@@ -40,10 +40,7 @@ Two pillars. The **observability** path (REST ingest, SQLite or Postgres storage
 
 Two commands install and start Continua. There is no API key, no database server and no migration step.
 
-> [!IMPORTANT]
-> Continua has no published release yet. Until the first release, the install command below stops with `found no release`. [Build from source](#build-from-source) instead: that works now.
-
-On macOS or Linux (amd64 or arm64), from the first release on:
+On macOS or Linux (amd64 or arm64):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/aryanVijaywargia/Continua/main/install.sh | sh
@@ -78,14 +75,14 @@ make build   # builds the web UI, then bin/continua with the UI embedded
 
 ### Homebrew and downloads
 
-From the first release on, Homebrew installs the same binary. This repository is the tap, and it needs Homebrew 7.0.11 or later, so run `brew update` first:
+Homebrew installs the same binary. This repository is the tap, and it needs Homebrew 7.0.11 or later, so run `brew update` first:
 
 ```bash
 brew tap aryanvijaywargia/continua https://github.com/aryanVijaywargia/Continua
 brew install aryanvijaywargia/continua/continua
 ```
 
-The [releases page](https://github.com/aryanVijaywargia/Continua/releases) will have the archives for macOS, Linux and Windows, and the checksum file. The [installation guide](./docs-site/guides/installation.mdx) has the options and the manual steps.
+The [releases page](https://github.com/aryanVijaywargia/Continua/releases) has the archives for macOS, Linux and Windows, and the checksum file. The [installation guide](./docs-site/guides/installation.mdx) has the options and the manual steps.
 
 ### Commands and settings
 
@@ -158,14 +155,14 @@ See the [architecture overview](./docs-site/concepts/overview.mdx) for the full 
 
 ## Python SDK
 
-Install it from the repository (PyPI still has only 0.1.0, which takes an API key):
+Install it from PyPI:
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install "git+https://github.com/aryanVijaywargia/Continua.git#subdirectory=sdks/python"
+pip install continua-sdk
 ```
 
-From the first release with platform wheels on, `pip install continua-sdk` gives the SDK and the `continua` command in one install.
+On macOS, Linux and Windows (amd64 or arm64), this one install gives the SDK and the `continua` command. On other platforms it gives the SDK only.
 
 Create a trace:
 

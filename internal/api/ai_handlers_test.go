@@ -187,6 +187,14 @@ func TestAISettingsEndpoints(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, int64(50_000), decodeJSONBody[AISettings](t, rec).DailyTokenCap)
 
+	// The settings of a shared database outlive a test.
+	rec = serveAI(t, router, http.MethodPut, settingsURL, `{"trace_runs":false}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.False(t, decodeJSONBody[AISettings](t, rec).TraceRuns)
+	rec = serveAI(t, router, http.MethodPut, settingsURL, `{"trace_runs":true}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.True(t, decodeJSONBody[AISettings](t, rec).TraceRuns)
+
 	rec = serveAI(t, router, http.MethodPut, settingsURL, `{"base_url":"`+srv.URL+`/wrong"}`)
 	require.Equal(t, http.StatusOK, rec.Code)
 	rec = serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "")

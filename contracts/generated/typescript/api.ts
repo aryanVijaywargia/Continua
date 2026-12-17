@@ -1918,6 +1918,8 @@ export interface components {
              * @description The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.
              */
             daily_token_cap: number;
+            /** @description Whether each AI run of any project leaves a trace in the project `continua-ai`: its model turns and tool calls with their times, tokens and sizes. The trace holds no question, answer, argument or result. A run about `continua-ai` leaves none. It is off unless the user turns it on. */
+            trace_runs: boolean;
             /** @description The providers that the server supports. */
             providers: components["schemas"]["AIProviderInfo"][];
         };
@@ -2029,6 +2031,7 @@ export interface components {
             consent_host?: string;
             /** Format: int64 */
             daily_token_cap?: number;
+            trace_runs?: boolean;
         };
         /**
          * @description What a thread is about.
@@ -2806,9 +2809,12 @@ export interface components {
         };
         TraceDigestTotals: {
             span_count: number;
+            /** @description Failed spans, without the abandoned calls */
             failed_span_count: number;
-            /** @description Error, exception and span-failed events, and events with level error */
+            /** @description Error, exception and span-failed events, and events with level error, without the span-failed events of the abandoned calls */
             error_event_count: number;
+            /** @description Spans of engine-run steps whose call was abandoned before it went upstream. Such a span shows as failed with the message "The call did not go upstream.", but nothing failed, so the digest does not count it as a failure or a root cause. */
+            abandoned_call_count: number;
             /** Format: int64 */
             tokens_in: number;
             /** Format: int64 */
