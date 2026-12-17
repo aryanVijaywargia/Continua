@@ -1,21 +1,27 @@
 import { Check, LoaderCircle, X } from 'lucide-react';
+import { memo, useMemo } from 'react';
+import type { AIRunEvent } from '../../api/client';
 import { formatDuration } from '../../utils/format';
 import { Btn } from '../DebuggerKit';
 import { AIAnswer } from './AIAnswer';
-import type { AIRunView, AIToolCall } from './aiRunView';
+import { describeRun, type AIToolCall } from './aiRunView';
 import type { OpenTrace } from './EvidenceChip';
 
-/** One question with the work of the run, its answer, and how it ended. */
-export function AIRun({
+/**
+ * One question with the work of the run, its answer, and how it ended. It
+ * renders again only for its own events, not for those of a later run.
+ */
+export const AIRun = memo(function AIRun({
+  events,
   onAskAgain,
   openTrace,
-  view,
 }: {
+  events: AIRunEvent[];
   /** Set on the last run of a chat, when it did not give a complete answer. */
   onAskAgain?: () => void;
-  openTrace: OpenTrace;
-  view: AIRunView;
+  openTrace?: OpenTrace;
 }) {
+  const view = useMemo(() => describeRun(events), [events]);
   return (
     <article className="flex min-w-0 flex-col gap-2.5" aria-label={view.question}>
       <AIQuestion text={view.question} />
@@ -66,7 +72,7 @@ export function AIRun({
       )}
     </article>
   );
-}
+});
 
 export function AIQuestion({ text }: { text: string }) {
   return (
@@ -102,9 +108,9 @@ function ToolRow({ call, stopped }: { call: AIToolCall; stopped: boolean }) {
         />
       )}
       <span className="shrink-0 font-mono text-[11px] text-fg">{call.tool}</span>
-      <span className={`min-w-0 flex-1 truncate ${call.failed ? 'text-err' : ''}`} title={call.summary}>
+      <bdi className={`min-w-0 flex-1 truncate ${call.failed ? 'text-err' : ''}`} title={call.summary}>
         {call.summary}
-      </span>
+      </bdi>
       {call.durationMs === undefined ? null : (
         <span className="shrink-0 font-mono text-[11px] text-fg-3">
           {formatDuration(call.durationMs)}

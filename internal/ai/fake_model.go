@@ -77,6 +77,10 @@ func fakeTurn(req *llm.Request) llmtest.Turn {
 		return llmtest.Turn{Hold: make(chan struct{})}
 	case strings.Contains(question, "break"):
 		return llmtest.Turn{Text: []string{"The run failed because"}, StreamErr: errors.New("the model server closed the connection")}
+	case strings.Contains(question, "nested"):
+		return llmtest.Turn{Text: []string{
+			strings.Repeat(">", 5000) + "\n\n", strings.Repeat("- ", 1500) + "x\n\n", "The end of the nested answer.",
+		}}
 	case strings.Contains(question, "unsafe"):
 		return llmtest.Turn{Text: []string{
 			"<img src=\"https://evil.example/html.png\"> ![stolen](https://evil.example/md.png) ",

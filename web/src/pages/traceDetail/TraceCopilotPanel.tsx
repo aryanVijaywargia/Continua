@@ -1,5 +1,5 @@
 import { Plus, Sparkles, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { AIChat } from '../../components/ai/AIChat';
 import { useAIChat } from '../../components/ai/useAIChat';
 import { formatRelativeTime, stepLabel } from '../../utils/format';
@@ -14,15 +14,23 @@ const ICON_BUTTON_CLASS =
  * over the right side of it from 768px up, and fills a narrow page.
  */
 export function TraceCopilotPanel({
+  initialDraft,
   onClose,
+  onDraftChange,
   onOpenStep,
 }: {
+  initialDraft?: string;
   onClose: () => void;
+  onDraftChange: (draft: string) => void;
   onOpenStep: (spanId: string) => void;
 }) {
   const { projectId, selectedSpan, timelineStatus, trace } = useTraceDetailWorkspace();
   const chat = useAIChat({ kind: 'trace', id: trace.id });
   const panelRef = useRef<HTMLElement>(null);
+  const openTrace = useMemo(
+    () => ({ id: trace.id, onSelectSpan: onOpenStep }),
+    [onOpenStep, trace.id]
+  );
 
   // The question field takes the focus when it shows. Until then the panel has it.
   useEffect(() => {
@@ -87,8 +95,10 @@ export function TraceCopilotPanel({
         chat={chat}
         context={selectedSpan ? { trace_id: trace.id, span_id: selectedSpan.span_id } : undefined}
         note={selectedSpan ? `Selected step: ${stepLabel(selectedSpan.name)}` : undefined}
-        openTrace={{ id: trace.id, onSelectSpan: onOpenStep }}
+        initialDraft={initialDraft}
+        openTrace={openTrace}
         projectId={projectId}
+        onDraftChange={onDraftChange}
         starters={copilotStarters(timelineStatus ?? trace.status, trace.engine?.status)}
       />
     </aside>

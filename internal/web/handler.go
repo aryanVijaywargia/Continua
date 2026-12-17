@@ -8,7 +8,7 @@ import (
 
 // contentSecurityPolicy keeps a page from sending recorded data to another host: text that
 // a trace or a model wrote can name an image or an address there.
-const contentSecurityPolicy = "img-src 'self' data:; connect-src 'self'"
+const contentSecurityPolicy = "img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'"
 
 // Handler returns an http.Handler that serves the embedded SPA.
 func Handler() http.Handler {

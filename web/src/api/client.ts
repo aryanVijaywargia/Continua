@@ -1126,7 +1126,8 @@ export type AIThreadDetail = components['schemas']['AIThreadDetail'];
 /** What a thread is about: a trace, a session or an engine run. */
 export interface AIScope {
   kind: components['schemas']['AIScopeKind'];
-  id: string;
+  /** The trace, session or engine run. A chat about the project has none. */
+  id?: string;
 }
 
 export interface ServerHealth {
@@ -1142,7 +1143,10 @@ export async function fetchServerHealth(): Promise<ServerHealth> {
 
 /** The threads about scope, the last used first. */
 export async function fetchAIThreads(scope: AIScope): Promise<AIThread[]> {
-  const query = new URLSearchParams({ scope_kind: scope.kind, scope_id: scope.id });
+  const query = new URLSearchParams({ scope_kind: scope.kind });
+  if (scope.id) {
+    query.set('scope_id', scope.id);
+  }
   const list = await fetchAPI<components['schemas']['AIThreadList']>(`/api/ai/threads?${query}`);
   return list.threads;
 }

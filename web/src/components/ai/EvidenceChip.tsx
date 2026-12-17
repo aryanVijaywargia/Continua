@@ -23,18 +23,18 @@ const ACTIVE_CHIP_CLASS = `${CHIP_CLASS} cursor-pointer text-accent hover:bg-acc
  * A citation that the server checked. A step of the open trace is selected in
  * place, the open trace itself needs no link, and the rest link to their page.
  */
-export function EvidenceChip({ entity, openTrace }: { entity: AIEntity; openTrace: OpenTrace }) {
+export function EvidenceChip({ entity, openTrace }: { entity: AIEntity; openTrace?: OpenTrace }) {
   const content = (
     <>
       <span className="shrink-0 text-[11px] text-fg-3">{KIND_LABELS[entity.kind]}</span>
-      <span className="truncate font-medium">{entity.name || shortId(entity.id)}</span>
+      <bdi className="truncate font-medium">{entity.name || shortId(entity.id)}</bdi>
       {entity.status?.toLowerCase() === 'failed' ? (
         <span className="shrink-0 text-[11px] text-err">failed</span>
       ) : null}
     </>
   );
 
-  if (entity.kind === 'span' && entity.trace_id === openTrace.id) {
+  if (openTrace && entity.kind === 'span' && entity.trace_id === openTrace.id) {
     return (
       <button
         type="button"
@@ -46,7 +46,10 @@ export function EvidenceChip({ entity, openTrace }: { entity: AIEntity; openTrac
       </button>
     );
   }
-  if (entity.id === openTrace.id || (entity.kind === 'run' && entity.trace_id === openTrace.id)) {
+  if (
+    openTrace &&
+    (entity.id === openTrace.id || (entity.kind === 'run' && entity.trace_id === openTrace.id))
+  ) {
     return (
       <span className={CHIP_CLASS} title={entity.id}>
         {content}

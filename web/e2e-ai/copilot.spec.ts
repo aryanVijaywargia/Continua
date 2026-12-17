@@ -154,6 +154,8 @@ test('opens from the keyboard and the palette, and gives the focus back', async 
   await expect(button).toBeFocused();
 
   await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.press('ControlOrMeta+i');
+  await expect(copilot).toHaveCount(0);
   await page.keyboard.type('copilot');
   await page.keyboard.press('Enter');
   await expect(copilot.getByRole('textbox', { name: 'Question' })).toBeFocused();
@@ -166,7 +168,16 @@ test('fills a narrow page and gives way to the step of a chip', async ({ page })
   await copilot.getByRole('button', { name: 'Why did this fail?' }).click();
   await copilot.getByRole('button', { name: FAILED_STEP }).first().click();
   await expect(copilot).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: FAILED_STEP })).toBeVisible();
+  await expect(page.getByRole('heading', { name: FAILED_STEP })).toBeFocused();
+});
+
+test('keeps the page when an answer nests without end', async ({ page }) => {
+  const copilot = await openCopilot(page);
+  await copilot.getByRole('textbox', { name: 'Question' }).fill('Write deeply nested Markdown');
+  await page.keyboard.press('Enter');
+  await expect(copilot.getByRole('status')).toHaveText('The answer is ready.');
+  await page.reload();
+  await expect(copilot.getByText('The end of the nested answer.')).toBeVisible();
 });
 
 test('the console pages keep to their content security policy', async ({ page }) => {

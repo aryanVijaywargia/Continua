@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -11,6 +19,8 @@ import {
 import { SegmentedToggle } from '../components/trace/SegmentedToggle';
 import { useStepDurations } from '../components/trace/useStepDurations';
 import { ReasoningTab } from '../components/ReasoningTab';
+import { Btn } from '../components/DebuggerKit';
+import { ErrorBoundary } from '../components/ui/ErrorBoundary';
 import { LoadErrorState, NotFoundState } from '../components/ui/PageState';
 import { TabPanel } from '../components/ui/Tabs';
 import { useAIEnabled } from '../hooks/useAIEnabled';
@@ -35,7 +45,6 @@ import {
 import { TraceDetailHeader } from './traceDetail/TraceDetailHeader';
 import { TraceDetailWorkspaceProvider } from './traceDetail/TraceDetailWorkspaceProvider';
 import { TraceContextDrawer, TraceContextSheet } from './traceDetail/TraceContextPanels';
-import { TraceCopilotPanel } from './traceDetail/TraceCopilotPanel';
 import { TraceEngineSection } from './traceDetail/TraceEngineSection';
 import { TraceExecutionView } from './traceDetail/TraceExecutionView';
 import { TraceFailureBanner } from './traceDetail/TraceFailureBanner';
@@ -58,6 +67,11 @@ import {
   type PendingWorkState,
   type TimelineLoadState,
 } from './traceDetail/traceDetailWorkspaceContext';
+
+// Only a server with the AI features needs the panel and its Markdown parser.
+const TraceCopilotPanel = lazy(async () => ({
+  default: (await import('./traceDetail/TraceCopilotPanel')).TraceCopilotPanel,
+}));
 
 const EMPTY_SPANS: Span[] = [];
 const EMPTY_TRACES: Trace[] = [];
@@ -305,7 +319,9 @@ function TraceDetailBody({
   const [isTraceContextOpen, setIsTraceContextOpen] = useState(false);
   const aiEnabled = useAIEnabled();
   const copilotOpen = aiEnabled && copilotRequested;
-  const copilotButtonRef = useCopilotKeys(aiEnabled, copilotOpen, setCopilotOpen);
+  const copilotKeys = useCopilotKeys(aiEnabled, copilotOpen, setCopilotOpen);
+  const copilotDrafts = useRef(new Map<string, string>());
+  const stepHeadingRef = useRef<HTMLHeadingElement>(null);
   const replayPreviewEnabled = isReplayPreviewEnabled();
   // A step left open in a finished trace ends with the trace, not at the clock (#669).
   const durations = useStepDurations(spans, traceEndMs, getTraceTiming(trace).running);
@@ -322,11 +338,22 @@ function TraceDetailBody({
     setIsNarrowStepOpen(true);
   };
 
+  const openStepFromCopilot = (spanId: string) => {
+    if (isNarrow) {
+      copilotKeys.returnFocusTo.current = stepHeadingRef;
+    }
+    jumpToSpan(spanId);
+  };
+
   const executionTable = <TraceExecutionView durations={durations} />;
 
   const executionContent = isNarrow ? (
     isNarrowStepOpen && selectedSpanId ? (
-      <TraceInspector durations={durations} onBack={() => setIsNarrowStepOpen(false)} />
+      <TraceInspector
+        durations={durations}
+        headingRef={stepHeadingRef}
+        onBack={() => setIsNarrowStepOpen(false)}
+      />
     ) : (
       <MobileStepList
         durations={durations}
@@ -450,7 +477,7 @@ function TraceDetailBody({
           copilot={
             aiEnabled
               ? {
-                  buttonRef: copilotButtonRef,
+                  buttonRef: copilotKeys.buttonRef,
                   isOpen: copilotOpen,
                   onToggle: () => setCopilotOpen(!copilotOpen),
                 }
@@ -490,11 +517,19 @@ function TraceDetailBody({
       </div>
 
       {copilotOpen ? (
-        <TraceCopilotPanel
+        <ErrorBoundary
           key={trace.id}
-          onClose={() => setCopilotOpen(false)}
-          onOpenStep={jumpToSpan}
-        />
+          fallback={<CopilotLoadError onClose={() => setCopilotOpen(false)} />}
+        >
+          <Suspense fallback={null}>
+            <TraceCopilotPanel
+              initialDraft={copilotDrafts.current.get(trace.id)}
+              onClose={() => setCopilotOpen(false)}
+              onDraftChange={(draft) => copilotDrafts.current.set(trace.id, draft)}
+              onOpenStep={openStepFromCopilot}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : null}
 
       {isMediumUp && isTraceContextOpen ? (
@@ -520,15 +555,17 @@ function TraceDetailBody({
 
 /**
  * Cmd+I (Ctrl+I) opens and closes the copilot. When it closes, the focus goes to
- * its button, which has the returned ref.
+ * returnFocusTo, which is the button unless the close names another element.
  */
 function useCopilotKeys(enabled: boolean, isOpen: boolean, setOpen: (open: boolean) => void) {
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const returnFocusTo = useRef<RefObject<HTMLElement>>(buttonRef);
   const wasOpen = useRef(isOpen);
 
   useEffect(() => {
     if (wasOpen.current && !isOpen) {
-      buttonRef.current?.focus({ preventScroll: true });
+      returnFocusTo.current.current?.focus({ preventScroll: true });
+      returnFocusTo.current = buttonRef;
     }
     wasOpen.current = isOpen;
   }, [isOpen]);
@@ -538,7 +575,13 @@ function useCopilotKeys(enabled: boolean, isOpen: boolean, setOpen: (open: boole
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'i') {
+      const pressed =
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'i';
+      // A dialog, such as the command palette, has the keyboard while it is open.
+      if (pressed && !document.querySelector('[aria-modal="true"]')) {
         event.preventDefault();
         setOpen(!isOpen);
       }
@@ -547,5 +590,22 @@ function useCopilotKeys(enabled: boolean, isOpen: boolean, setOpen: (open: boole
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [enabled, isOpen, setOpen]);
 
-  return buttonRef;
+  return { buttonRef, returnFocusTo };
+}
+
+/** Takes the place of the panel when its code did not load, such as after an upgrade of the server. */
+function CopilotLoadError({ onClose }: { onClose: () => void }) {
+  return (
+    <aside
+      aria-label="Copilot"
+      className="flex w-full flex-col items-start gap-3 p-4 text-xs text-err md:w-[25rem] md:shrink-0 md:border-l md:border-line-strong"
+    >
+      <p role="alert" className="m-0">
+        The copilot stopped because of an error. Load the page again.
+      </p>
+      <Btn kind="secondary" size="sm" type="button" onClick={onClose}>
+        Close
+      </Btn>
+    </aside>
+  );
 }

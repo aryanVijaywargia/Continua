@@ -255,7 +255,7 @@ describe('the copilot of a trace', () => {
     await waitFor(() =>
       expect(panel.getByRole('status')).toHaveTextContent('The answer is ready.')
     );
-    expect(panel.getByText('span:x/y (not verified)')).toBeVisible();
+    expect(await panel.findByText('span:x/y')).toBeVisible();
     expect(panel.queryByRole('button', { name: /not verified/ })).not.toBeInTheDocument();
 
     await userEvent.click(panel.getByRole('button', { name: /health_probe/ }));
@@ -268,6 +268,17 @@ describe('the copilot of a trace', () => {
     const { panel } = await openPanel();
     expect(await panel.findByText(/\(not verified\)/)).toBeVisible();
     expect(panel.queryByRole('button', { name: /health_probe/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps the text of a hostile answer, and of double brackets that are no citation', async () => {
+    const hostile = '>'.repeat(5_000);
+    const text = `The output was [[1, 2, 3]].\n\n${hostile}`;
+    serve({ threads: { a: [events('run-1', [STARTED, { type: 'text.delta', text }, DONE])] } });
+    const { panel } = await openPanel();
+    const answer = await panel.findByRole('article');
+    expect(answer).toHaveTextContent('The output was [[1, 2, 3]].');
+    expect(answer).not.toHaveTextContent('not verified');
+    expect(answer.textContent).toContain('>'.repeat(4_900));
   });
 
   it('keeps HTML, images and links of an answer as text', async () => {
@@ -302,15 +313,79 @@ describe('the copilot of a trace', () => {
     expect(follows[0]).toContain('after=2');
   });
 
-  it('stops a run', async () => {
+  it('stops a run, and does not send the draft with a second click', async () => {
     const stream = openStream();
     serve({ threads: { a: [events('run-1', [STARTED])] }, onFollow: () => stream.response });
     const { panel } = await openPanel();
-    await userEvent.click(await panel.findByRole('button', { name: 'Stop' }));
+    const stop = await panel.findByRole('button', { name: 'Stop' });
+    const question = panel.getByRole('textbox', { name: 'Question' });
+    await userEvent.type(question, 'Next question');
+    await userEvent.dblClick(stop);
+    expect(question).toHaveFocus();
     expect(aiRequests().at(-1)).toContain('/api/ai/runs/run-1/cancel');
     stream.send(events('run-1', [{ type: 'run.finished', status: 'cancelled' }], 2));
     stream.close();
     expect(await within(panel.getByRole('article')).findByText('You stopped this answer.')).toBeVisible();
+    expect(stop).not.toBeInTheDocument();
+    expect(question).toHaveValue('Next question');
+    expect(asked).toEqual([]);
+  });
+
+  it('keeps the draft when the panel closes', async () => {
+    serve();
+    const { panel } = await openPanel();
+    await userEvent.type(await panel.findByRole('textbox', { name: 'Question' }), 'Half a quest');
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: 'Copilot' }));
+    expect(await screen.findByRole('textbox', { name: 'Question' })).toHaveValue('Half a quest');
+  });
+
+  it('leaves Ctrl+Alt+I to other programs', async () => {
+    serve();
+    const { panel } = await openPanel();
+    await userEvent.keyboard('{Control>}{Alt>}i{/Alt}{/Control}');
+    expect(panel.getByRole('button', { name: 'Close the copilot' })).toBeVisible();
+  });
+
+  it('asks in a new chat when the open one was deleted elsewhere', async () => {
+    const stream = openStream();
+    const answers = [
+      jsonResponse({ code: 'not_found', message: 'gone' }, 404),
+      stream.response,
+    ];
+    serve({
+      threads: { a: [events('run-1', [STARTED, { type: 'text.delta', text: 'Old answer' }, DONE])] },
+      onAsk: () => answers.shift()!,
+    });
+    const { panel } = await openPanel();
+    await panel.findByText('Old answer');
+    await userEvent.type(panel.getByRole('textbox', { name: 'Question' }), 'And now?{Enter}');
+    expect(await panel.findByRole('alert')).toHaveTextContent('This chat was deleted.');
+    expect(panel.queryByText('Old answer')).not.toBeInTheDocument();
+
+    await userEvent.click(panel.getByRole('button', { name: 'Ask in a new chat' }));
+    stream.send(events('run-2', [{ ...STARTED, text: 'And now?' }, DONE]));
+    stream.close();
+    expect(await panel.findByRole('article', { name: 'And now?' })).toBeVisible();
+    expect(panel.queryByRole('alert')).not.toBeInTheDocument();
+    expect(aiRequests().filter((url) => url.endsWith('/runs')).at(-1)).toContain('thread-1');
+  });
+
+  it('offers a new chat when the chat to open was deleted elsewhere', async () => {
+    serve({ threads: { a: [] } });
+    const { panel } = await openPanel();
+    await panel.findByRole('textbox', { name: 'Question' });
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input: RequestInput, init?: RequestInit) =>
+      readRequestUrl(input).includes('/api/ai/threads/a')
+        ? Promise.resolve(jsonResponse({ code: 'not_found', message: 'gone' }, 404))
+        : answer(input, init)
+    );
+    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Chat' }), '');
+    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Chat' }), 'a');
+    await userEvent.click(await panel.findByRole('button', { name: 'Start a new chat' }));
+    expect(panel.queryByRole('alert')).not.toBeInTheDocument();
+    expect(panel.getByRole('button', { name: 'Where did the time go?' })).toBeVisible();
   });
 
   it('keeps a question that the server refused, and sends it again', async () => {

@@ -30,17 +30,19 @@ interface ChatState {
   busy: boolean;
   reconnecting: boolean;
   error: string | null;
+  /** The chat was deleted elsewhere. The next question starts a new one. */
+  deleted: boolean;
 }
 
 type ChatAction =
   | { type: 'reset' }
   | { type: 'loading' }
-  | { type: 'loaded'; threadId: string; runs: AIChatRun[] }
+  | { type: 'loaded'; runs: AIChatRun[] }
   | { type: 'asked'; request: AIRunRequest }
-  | { type: 'created'; threadId: string }
+  | { type: 'opened'; threadId: string }
   | { type: 'event'; event: AIRunEvent }
   | { type: 'reconnecting' }
-  | { type: 'failed'; error: string }
+  | { type: 'failed'; error: unknown }
   | { type: 'idle' };
 
 const NEW_CHAT: ChatState = {
@@ -50,6 +52,7 @@ const NEW_CHAT: ChatState = {
   busy: false,
   reconnecting: false,
   error: null,
+  deleted: false,
 };
 
 const EMPTY_THREADS: AIThread[] = [];
@@ -61,10 +64,10 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'loading':
       return { ...state, busy: true, error: null };
     case 'loaded':
-      return { ...state, threadId: action.threadId, runs: action.runs };
+      return { ...state, runs: action.runs };
     case 'asked':
-      return { ...state, pending: action.request, busy: true, error: null };
-    case 'created':
+      return { ...state, pending: action.request, busy: true, error: null, deleted: false };
+    case 'opened':
       return { ...state, threadId: action.threadId };
     case 'event':
       return {
@@ -76,7 +79,14 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'reconnecting':
       return { ...state, reconnecting: true };
     case 'failed':
-      return { ...state, error: action.error };
+      return isNotFound(action.error) && state.threadId
+        ? {
+            ...NEW_CHAT,
+            pending: state.pending,
+            error: 'This chat was deleted.',
+            deleted: true,
+          }
+        : { ...state, error: describeAIError(action.error) };
     case 'idle':
       return { ...state, busy: false, reconnecting: false };
   }
@@ -94,6 +104,10 @@ function addEvent(runs: AIChatRun[], event: AIRunEvent): AIChatRun[] {
   return runs.map((other) =>
     other === run ? { ...run, events: [...run.events, event] } : other
   );
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
 }
 
 export type AIChat = ReturnType<typeof useAIChat>;
@@ -126,11 +140,14 @@ export function useAIChat({ kind, id }: AIScope) {
       try {
         await task(send, signal);
       } catch (error) {
-        send({ type: 'failed', error: describeAIError(error) });
+        send({ type: 'failed', error });
+        if (isNotFound(error)) {
+          void queryClient.invalidateQueries({ queryKey: threadsKey });
+        }
       }
       send({ type: 'idle' });
     },
-    []
+    [queryClient, threadsKey]
   );
 
   const openLatest = useCallback(
@@ -166,7 +183,7 @@ export function useAIChat({ kind, id }: AIScope) {
       let { threadId } = state;
       if (!threadId) {
         threadId = (await createAIThread({ kind, id })).id;
-        send({ type: 'created', threadId });
+        send({ type: 'opened', threadId });
       }
       let events: AsyncGenerator<AIRunEvent>;
       try {
@@ -176,7 +193,7 @@ export function useAIChat({ kind, id }: AIScope) {
           // The model setup changed, or another window asked in this chat.
           void queryClient.invalidateQueries({ queryKey: AI_SETTINGS_KEY });
           if (error.code === 'run_active') {
-            send({ type: 'failed', error: describeAIError(error) });
+            send({ type: 'failed', error });
             return load(threadId, send, signal);
           }
         }
@@ -205,7 +222,7 @@ export function useAIChat({ kind, id }: AIScope) {
     try {
       await cancelAIRun(runId);
     } catch (error) {
-      dispatch({ type: 'failed', error: describeAIError(error) });
+      dispatch({ type: 'failed', error });
     }
   };
 
@@ -225,10 +242,10 @@ export function useAIChat({ kind, id }: AIScope) {
 }
 
 async function load(threadId: string, send: Send, signal: AbortSignal): Promise<void> {
+  send({ type: 'opened', threadId });
   const { runs } = await fetchAIThread(threadId, signal);
   send({
     type: 'loaded',
-    threadId,
     runs: runs.map(({ run, events }) => ({ id: run.id, events })),
   });
   const last = runs.at(-1);

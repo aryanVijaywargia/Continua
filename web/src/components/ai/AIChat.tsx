@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import {
   fetchAISettings,
@@ -27,7 +27,9 @@ const FOLLOW_DISTANCE = 48;
 export function AIChat({
   chat,
   context,
+  initialDraft,
   note,
+  onDraftChange,
   openTrace,
   projectId,
   starters,
@@ -35,9 +37,13 @@ export function AIChat({
   chat: Chat;
   /** What the user looks at. It goes with each question. */
   context?: AIRunContext;
+  /** The question that the user did not send before the chat closed. */
+  initialDraft?: string;
   /** Names the context under the question field. */
   note?: string;
-  openTrace: OpenTrace;
+  onDraftChange?: (draft: string) => void;
+  /** Set on the page of a trace. */
+  openTrace?: OpenTrace;
   projectId?: string;
   /** The questions that an empty chat offers. */
   starters: string[];
@@ -47,17 +53,14 @@ export function AIChat({
   const settingsQuery = useQuery({ queryKey: settingsKey, queryFn: fetchAISettings });
   const settings = settingsQuery.data;
   const [pickedMode, setPickedMode] = useState<AIRunMode>('fast');
-  const runs = useMemo(
-    () => chat.runs.map(({ id, events }) => ({ id, view: describeRun(events) })),
-    [chat.runs]
-  );
-  const lastRun = runs.at(-1);
-  const running = lastRun?.view.running ?? false;
+  const lastRun = chat.runs.at(-1);
+  const lastView = useMemo(() => lastRun && describeRun(lastRun.events), [lastRun]);
+  const running = lastView?.running ?? false;
   const missing = settings && missingSetup(settings);
   const canPlan = settings?.capabilities?.tools ?? false;
   const mode = canPlan ? pickedMode : 'fast';
   const canAsk = settings !== undefined && !missing && !chat.busy;
-  const listRef = useFollowedList([chat.runs, chat.pending, chat.error, missing]);
+  const { contentRef, listRef } = useFollowedList();
 
   const ask = (message: string, askedMode: AIRunMode) =>
     void chat.ask({ message, mode: askedMode, context });
@@ -76,70 +79,84 @@ export function AIChat({
         aria-label="Conversation"
         // A keyboard user scrolls it with the arrow keys.
         tabIndex={0}
-        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4"
+        className="min-h-0 flex-1 overflow-y-auto px-4 py-4"
       >
-        {runs.map(({ id, view }) => (
-          <AIRun
-            key={id}
-            openTrace={openTrace}
-            view={view}
-            onAskAgain={
-              id === lastRun?.id && canAsk && !pending
-                ? () => askFromList(view.question, view.mode)
-                : undefined
-            }
-          />
-        ))}
-        {pending ? <AIQuestion text={pending.message} /> : null}
-        {chat.busy && !running ? <Working /> : null}
-        {chat.reconnecting ? (
-          <p className="m-0 text-xs text-warn">The connection is lost. Connecting again…</p>
-        ) : null}
-        {chat.error && !missing ? (
-          <ErrorBox
-            message={chat.error}
-            onRetry={
-              chat.busy
-                ? undefined
-                : () => (pending ? askFromList(pending.message, pending.mode) : void chat.reload())
-            }
-          />
-        ) : null}
-        {settings && missing ? (
-          <AISetupCard
-            missing={missing}
-            projectId={projectId}
-            settings={settings}
-            onChange={(next) => queryClient.setQueryData<AISettings>(settingsKey, next)}
-          />
-        ) : null}
-        {settingsQuery.error && !settings ? (
-          <ErrorBox
-            message={`The AI settings did not load. ${describeAIError(settingsQuery.error)}`}
-            onRetry={() => void settingsQuery.refetch()}
-          />
-        ) : null}
-        {canAsk && !lastRun && !pending && !chat.error ? (
-          <div className="flex flex-col items-start gap-2">
-            <p className="m-0 text-xs text-fg-2">
-              Ask about this data. Each answer links to its evidence.
-            </p>
-            {starters.map((starter) => (
-              <button
-                key={starter}
-                type="button"
-                className="rounded-[3px] border border-line-strong bg-panel px-3 py-1.5 text-left text-[13px] text-fg hover:bg-hover"
-                onClick={() => askFromList(starter, mode)}
-              >
-                {starter}
-              </button>
-            ))}
-          </div>
-        ) : null}
+        <div ref={contentRef} className="flex flex-col gap-5">
+          {chat.runs.map(({ id, events }) => (
+            <AIRun
+              key={id}
+              events={events}
+              openTrace={openTrace}
+              onAskAgain={
+                id === lastRun?.id && lastView && canAsk && !pending
+                  ? () => askFromList(lastView.question, lastView.mode)
+                  : undefined
+              }
+            />
+          ))}
+          {pending ? <AIQuestion text={pending.message} /> : null}
+          {chat.busy && !running ? <Working /> : null}
+          {chat.reconnecting ? (
+            <p className="m-0 text-xs text-warn">The connection is lost. Connecting again…</p>
+          ) : null}
+          {chat.error && !missing ? (
+            <ErrorBox
+              action={
+                !chat.deleted ? 'Try again' : pending ? 'Ask in a new chat' : 'Start a new chat'
+              }
+              message={chat.error}
+              onAction={
+                chat.busy
+                  ? undefined
+                  : () => {
+                      if (pending) {
+                        askFromList(pending.message, pending.mode);
+                      } else if (chat.deleted) {
+                        chat.newChat();
+                      } else {
+                        void chat.reload();
+                      }
+                    }
+              }
+            />
+          ) : null}
+          {settings && missing ? (
+            <AISetupCard
+              missing={missing}
+              projectId={projectId}
+              settings={settings}
+              onChange={(next) => queryClient.setQueryData<AISettings>(settingsKey, next)}
+            />
+          ) : null}
+          {settingsQuery.error && !settings ? (
+            <ErrorBox
+              action="Try again"
+              message={`The AI settings did not load. ${describeAIError(settingsQuery.error)}`}
+              onAction={() => void settingsQuery.refetch()}
+            />
+          ) : null}
+          {canAsk && !lastRun && !pending && !chat.error ? (
+            <div className="flex flex-col items-start gap-2">
+              <p className="m-0 text-xs text-fg-2">
+                Ask about this data. Each answer links to its evidence.
+              </p>
+              {starters.map((starter) => (
+                <button
+                  key={starter}
+                  type="button"
+                  className="rounded-[3px] border border-line-strong bg-panel px-3 py-1.5 text-left text-[13px] text-fg hover:bg-hover"
+                  onClick={() => askFromList(starter, mode)}
+                >
+                  {starter}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
       </div>
       <Announcer
         // The box of chat.error is an alert, which the screen reader reads by itself.
-        outcome={chat.error ? '' : (lastRun?.view.end?.text ?? 'The answer is ready.')}
+        outcome={chat.error || !lastView ? '' : (lastView.end?.text ?? 'The answer is ready.')}
         reconnecting={chat.reconnecting}
         working={running || (pending !== null && chat.busy)}
       />
@@ -149,8 +166,10 @@ export function AIChat({
           <AIComposer
             canPlan={canPlan}
             disabled={!canAsk}
+            initialDraft={initialDraft}
             mode={mode}
             note={note}
+            onDraftChange={onDraftChange}
             onModeChange={setPickedMode}
             onSend={(message) => ask(message, mode)}
             onStop={running && lastRun ? () => void chat.stop(lastRun.id) : undefined}
@@ -162,28 +181,31 @@ export function AIChat({
 }
 
 /** Keeps the end of the list in view while it grows, unless the user scrolled up. */
-function useFollowedList(contents: unknown[]): RefObject<HTMLDivElement> {
-  const ref = useRef<HTMLDivElement>(null);
-  const follows = useRef(true);
+function useFollowedList(): Record<'contentRef' | 'listRef', RefObject<HTMLDivElement>> {
+  const listRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const list = ref.current!;
+    const list = listRef.current!;
+    let follows = true;
     const onScroll = () => {
-      follows.current =
-        list.scrollHeight - list.scrollTop - list.clientHeight < FOLLOW_DISTANCE;
+      follows = list.scrollHeight - list.scrollTop - list.clientHeight < FOLLOW_DISTANCE;
     };
+    const observer = new ResizeObserver(() => {
+      if (follows) {
+        list.scrollTop = list.scrollHeight;
+      }
+    });
     list.addEventListener('scroll', onScroll, { passive: true });
-    return () => list.removeEventListener('scroll', onScroll);
+    observer.observe(list);
+    observer.observe(contentRef.current!);
+    return () => {
+      list.removeEventListener('scroll', onScroll);
+      observer.disconnect();
+    };
   }, []);
 
-  useLayoutEffect(() => {
-    if (follows.current) {
-      ref.current!.scrollTop = ref.current!.scrollHeight;
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, contents);
-
-  return ref;
+  return { contentRef, listRef };
 }
 
 /**
@@ -239,16 +261,24 @@ function DigestOnlyNote({ projectId, settings }: { projectId?: string; settings:
   );
 }
 
-function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
+function ErrorBox({
+  action,
+  message,
+  onAction,
+}: {
+  action: string;
+  message: string;
+  onAction?: () => void;
+}) {
   return (
     <div
       role="alert"
       className="flex flex-wrap items-center gap-2 rounded-[3px] border border-err-line bg-err-bg px-3 py-2 text-xs text-err"
     >
       <span className="min-w-0 flex-1 basis-40 [overflow-wrap:anywhere]">{message}</span>
-      {onRetry ? (
-        <Btn kind="secondary" size="sm" type="button" onClick={onRetry}>
-          Try again
+      {onAction ? (
+        <Btn kind="secondary" size="sm" type="button" onClick={onAction}>
+          {action}
         </Btn>
       ) : null}
     </div>
