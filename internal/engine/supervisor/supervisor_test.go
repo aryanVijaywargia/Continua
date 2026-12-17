@@ -3,10 +3,13 @@ package supervisor_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -646,4 +649,53 @@ func TestWritesThatWaitForAStartFailWithIt(t *testing.T) {
 
 	release()
 	require.NoError(t, s.WithTx(ctx, func(context.Context, *journal.Tx) error { return nil }))
+}
+
+// putPayload stores a payload that no row references. Payloads of other names have other
+// hashes.
+func (f *fixture) putPayload(t *testing.T, name string) {
+	t.Helper()
+	value := fmt.Sprintf(`{%q:%q}`, name, strings.Repeat("x", journal.InlineLimit))
+	prepared, err := journal.PreparePayload(json.RawMessage(value))
+	require.NoError(t, err)
+	f.write(t, func(tx *journal.Tx) {
+		_, err := tx.PutPayload(context.Background(), prepared)
+		require.NoError(t, err)
+	})
+}
+
+// payloads counts the payloads in the file.
+func (f *fixture) payloads(t *testing.T) int {
+	t.Helper()
+	var n int
+	require.NoError(t, f.db.ReadDB().QueryRow("SELECT count(*) FROM engine_payloads").Scan(&n))
+	return n
+}
+
+// The owner deletes the payloads that no row references when the engine starts, and then
+// every 24 hours (#684). A server that only reads deletes none.
+func TestOwnerDeletesUnreferencedPayloads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		f := newFixture(t)
+		f.putPayload(t, "before the start")
+		s := supervise(t, f.db)
+		_, err := s.Journal(ctx)
+		require.NoError(t, err)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		assert.Equal(t, 1, f.payloads(t))
+
+		require.NoError(t, s.Start(ctx))
+		synctest.Wait()
+		assert.Zero(t, f.payloads(t))
+
+		f.putPayload(t, "after the start")
+		time.Sleep(23 * time.Hour)
+		synctest.Wait()
+		assert.Equal(t, 1, f.payloads(t))
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		assert.Zero(t, f.payloads(t))
+	})
 }
