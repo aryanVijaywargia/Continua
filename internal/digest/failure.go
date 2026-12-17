@@ -90,15 +90,15 @@ func breadcrumbPath(span *Span, index map[string]*Span) []breadcrumbSegment {
 
 // inlineErrorPreview is the first line of the span's error message or, when it has
 // none, of its first error or exception event with a message.
-func inlineErrorPreview(span *Span, events []*Event) string {
-	if preview := errorPreview(span.ErrorMessage); preview != "" {
+func (in *Input) inlineErrorPreview(span *Span, events []*Event) string {
+	if preview := errorPreview(in.redact(span.ErrorMessage)); preview != "" {
 		return preview
 	}
 	for _, ev := range events {
 		if ev.EventType != "error" && ev.EventType != "exception" {
 			continue
 		}
-		if preview := errorPreview(ev.Message); preview != "" {
+		if preview := errorPreview(in.redact(ev.Message)); preview != "" {
 			return preview
 		}
 	}
@@ -118,7 +118,7 @@ func analyzeFailures(in *Input, index map[string]*Span, bySpan map[string][]*Eve
 		}
 	}
 	for _, span := range failed {
-		if preview := inlineErrorPreview(span, bySpan[span.SpanID]); preview != "" {
+		if preview := in.inlineErrorPreview(span, bySpan[span.SpanID]); preview != "" {
 			analysis.InlineErrorPreviews[span.SpanID] = preview
 		}
 	}

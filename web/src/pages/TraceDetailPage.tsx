@@ -1,4 +1,12 @@
-import { useMemo, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -11,8 +19,11 @@ import {
 import { SegmentedToggle } from '../components/trace/SegmentedToggle';
 import { useStepDurations } from '../components/trace/useStepDurations';
 import { ReasoningTab } from '../components/ReasoningTab';
+import { Btn } from '../components/DebuggerKit';
+import { ErrorBoundary } from '../components/ui/ErrorBoundary';
 import { LoadErrorState, NotFoundState } from '../components/ui/PageState';
 import { TabPanel } from '../components/ui/Tabs';
+import { useAIEnabled } from '../hooks/useAIEnabled';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTraceDetailSectionParams } from '../hooks/useTraceDetailSearchParams';
@@ -57,10 +68,18 @@ import {
   type TimelineLoadState,
 } from './traceDetail/traceDetailWorkspaceContext';
 
+// Only a server with the AI features needs the panel and its Markdown parser.
+const TraceCopilotPanel = lazy(async () => ({
+  default: (await import('./traceDetail/TraceCopilotPanel')).TraceCopilotPanel,
+}));
+
 const EMPTY_SPANS: Span[] = [];
 const EMPTY_TRACES: Trace[] = [];
 const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)';
 const MEDIUM_MEDIA_QUERY = '(min-width: 768px)';
+// Below this width the open copilot leaves no room for the inspector beside the step list, or
+// covers it, so the inspector goes under the list.
+const COPILOT_STACK_MEDIA_QUERY = '(max-width: 1535.98px)';
 
 function isReplayPreviewEnabled(): boolean {
   return import.meta.env.VITE_CONTINUA_REPLAY_PREVIEW === '1';
@@ -287,15 +306,23 @@ function TraceDetailBody({
   const isDesktop = useMediaQuery(DESKTOP_MEDIA_QUERY);
   const isMediumUp = useMediaQuery(MEDIUM_MEDIA_QUERY);
   const isNarrow = !isMediumUp;
+  const copilotStacks = useMediaQuery(COPILOT_STACK_MEDIA_QUERY);
   const {
     section,
     eventsView,
+    copilotOpen: copilotRequested,
+    setCopilotOpen,
     setSection: setActiveSection,
     setEventsView,
     showSpanInExecution,
   } = useTraceDetailSectionParams();
   const [isNarrowStepOpen, setIsNarrowStepOpen] = useState(false);
   const [isTraceContextOpen, setIsTraceContextOpen] = useState(false);
+  const aiEnabled = useAIEnabled();
+  const copilotOpen = aiEnabled && copilotRequested;
+  const copilotKeys = useCopilotKeys(aiEnabled, copilotOpen, setCopilotOpen);
+  const copilotDrafts = useRef(new Map<string, string>());
+  const stepHeadingRef = useRef<HTMLHeadingElement>(null);
   const replayPreviewEnabled = isReplayPreviewEnabled();
   // A step left open in a finished trace ends with the trace, not at the clock (#669).
   const durations = useStepDurations(spans, traceEndMs, getTraceTiming(trace).running);
@@ -310,16 +337,27 @@ function TraceDetailBody({
   // A jump is a command: it scrolls to the step also when it is already
   // selected (#657).
   const jumpToSpan = (spanId: string) => {
-    showSpanInExecution(spanId);
+    showSpanInExecution(spanId, { closeCopilot: isNarrow });
     requestReveal(spanId);
     setIsNarrowStepOpen(true);
+  };
+
+  const openStepFromCopilot = (spanId: string) => {
+    if (isNarrow) {
+      copilotKeys.returnFocusTo.current = stepHeadingRef;
+    }
+    jumpToSpan(spanId);
   };
 
   const executionTable = <TraceExecutionView durations={durations} />;
 
   const executionContent = isNarrow ? (
     isNarrowStepOpen && selectedSpanId ? (
-      <TraceInspector durations={durations} onBack={() => setIsNarrowStepOpen(false)} />
+      <TraceInspector
+        durations={durations}
+        headingRef={stepHeadingRef}
+        onBack={() => setIsNarrowStepOpen(false)}
+      />
     ) : (
       <MobileStepList
         durations={durations}
@@ -329,7 +367,7 @@ function TraceDetailBody({
         }}
       />
     )
-  ) : isDesktop ? (
+  ) : isDesktop && !(copilotOpen && copilotStacks) ? (
     <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(22rem,25rem)]">
       <div className="min-h-0 min-w-0">{executionTable}</div>
       <div className="min-h-0 border-l border-line">
@@ -432,42 +470,71 @@ function TraceDetailBody({
   // scrolls, so the step list keeps about 10 rows. Narrow layouts scroll the page.
   return (
     <div
-      className={`relative flex flex-col ${
+      className={`relative flex ${
         isMediumUp ? 'h-screen min-h-[40rem] supports-[height:100dvh]:h-dvh' : 'min-h-0 flex-1'
       }`}
     >
-      <TraceDetailHeader
-        isDesktop={isDesktop}
-        isNarrow={isNarrow}
-        isTraceContextOpen={isTraceContextOpen}
-        lineageChain={lineageChain}
-        lineageLoading={lineageLoading}
-        onShowReplay={() => setActiveSection('replay')}
-        onToggleTraceContext={() => setIsTraceContextOpen((open) => !open)}
-        replayPreviewEnabled={replayPreviewEnabled}
-      />
-
-      {timelineStatus === 'FAILED' ? <TraceFailureBanner onJumpToSpan={jumpToSpan} /> : null}
-
-      <TraceDetailTabs
-        activeSection={activeSection}
-        eventCount={timelineLoad.hasSnapshot ? events.length : undefined}
-        hasEngine={Boolean(trace.engine)}
-        isNarrow={isNarrow}
-        onChange={setActiveSection}
-        replayPreviewEnabled={replayPreviewEnabled}
-      />
-
-      {trace.engine?.failure?.error_code === 'definition_version_mismatch' ? (
-        <DefinitionVersionMismatchBanner />
-      ) : null}
-      <TabPanel
-        className="flex min-h-0 flex-1 flex-col"
-        id={activeSection}
-        idPrefix={TRACE_SECTION_TABS_ID}
+      <div
+        className={`min-h-0 min-w-0 flex-1 flex-col ${copilotOpen && isNarrow ? 'hidden' : 'flex'}`}
       >
-        {sectionContent}
-      </TabPanel>
+        <TraceDetailHeader
+          copilot={
+            aiEnabled
+              ? {
+                  buttonRef: copilotKeys.buttonRef,
+                  isOpen: copilotOpen,
+                  onToggle: () => setCopilotOpen(!copilotOpen),
+                }
+              : undefined
+          }
+          isDesktop={isDesktop}
+          isNarrow={isNarrow}
+          isTraceContextOpen={isTraceContextOpen}
+          lineageChain={lineageChain}
+          lineageLoading={lineageLoading}
+          onShowReplay={() => setActiveSection('replay')}
+          onToggleTraceContext={() => setIsTraceContextOpen((open) => !open)}
+          replayPreviewEnabled={replayPreviewEnabled}
+        />
+
+        {timelineStatus === 'FAILED' ? <TraceFailureBanner onJumpToSpan={jumpToSpan} /> : null}
+
+        <TraceDetailTabs
+          activeSection={activeSection}
+          eventCount={timelineLoad.hasSnapshot ? events.length : undefined}
+          hasEngine={Boolean(trace.engine)}
+          isNarrow={isNarrow}
+          onChange={setActiveSection}
+          replayPreviewEnabled={replayPreviewEnabled}
+        />
+
+        {trace.engine?.failure?.error_code === 'definition_version_mismatch' ? (
+          <DefinitionVersionMismatchBanner />
+        ) : null}
+        <TabPanel
+          className="flex min-h-0 flex-1 flex-col"
+          id={activeSection}
+          idPrefix={TRACE_SECTION_TABS_ID}
+        >
+          {sectionContent}
+        </TabPanel>
+      </div>
+
+      {copilotOpen ? (
+        <ErrorBoundary
+          key={trace.id}
+          fallback={<CopilotLoadError onClose={() => setCopilotOpen(false)} />}
+        >
+          <Suspense fallback={null}>
+            <TraceCopilotPanel
+              initialDraft={copilotDrafts.current.get(trace.id)}
+              onClose={() => setCopilotOpen(false)}
+              onDraftChange={(draft) => copilotDrafts.current.set(trace.id, draft)}
+              onOpenStep={openStepFromCopilot}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      ) : null}
 
       {isMediumUp && isTraceContextOpen ? (
         <TraceContextDrawer
@@ -487,5 +554,62 @@ function TraceDetailBody({
         />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Cmd+I (Ctrl+I) opens and closes the copilot. When it closes, the focus goes to
+ * returnFocusTo, which is the button unless the close names another element.
+ */
+function useCopilotKeys(enabled: boolean, isOpen: boolean, setOpen: (open: boolean) => void) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const returnFocusTo = useRef<RefObject<HTMLElement>>(buttonRef);
+  const wasOpen = useRef(isOpen);
+
+  useEffect(() => {
+    if (wasOpen.current && !isOpen) {
+      returnFocusTo.current.current?.focus({ preventScroll: true });
+      returnFocusTo.current = buttonRef;
+    }
+    wasOpen.current = isOpen;
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      const pressed =
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'i';
+      // A dialog, such as the command palette, has the keyboard while it is open.
+      if (pressed && !document.querySelector('[aria-modal="true"]')) {
+        event.preventDefault();
+        setOpen(!isOpen);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [enabled, isOpen, setOpen]);
+
+  return { buttonRef, returnFocusTo };
+}
+
+/** Takes the place of the panel when its code did not load, such as after an upgrade of the server. */
+function CopilotLoadError({ onClose }: { onClose: () => void }) {
+  return (
+    <aside
+      aria-label="Copilot"
+      className="flex w-full flex-col items-start gap-3 p-4 text-xs text-err md:w-[25rem] md:shrink-0 md:border-l md:border-line-strong"
+    >
+      <p role="alert" className="m-0">
+        The copilot stopped because of an error. Load the page again.
+      </p>
+      <Btn kind="secondary" size="sm" type="button" onClick={onClose}>
+        Close
+      </Btn>
+    </aside>
   );
 }

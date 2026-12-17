@@ -142,4 +142,4 @@ also have `continua-engine migrate up` applied and `continua-engine serve` runni
 
 `scripts/build_wheels.py` builds the release wheels from the binaries that GoReleaser made.
 See [Python package](https://github.com/aryanVijaywargia/Continua/blob/main/CONTRIBUTING.md#python-package)
-in CONTRIBUTING.md for the version rule and the steps before the first upload to PyPI.
+in CONTRIBUTING.md for the version rule and the upload to PyPI.
