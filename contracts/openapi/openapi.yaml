@@ -1314,10 +1314,11 @@ paths:
   /v1/runs/{id}/tool-catalogs/{server}:
     put:
       operationId: putRunToolCatalog
-      summary: Store a server's tool catalog for a run (not implemented yet)
+      summary: Store a server's tool catalog for a run
       description: |
         Stores the upstream's `tools/list` result as the run's snapshot for this server,
-        in `tool_catalog_ref`. A later snapshot of the same server replaces it.
+        in `tool_catalog_ref`. A later snapshot of the same server replaces it. The
+        snapshots of a run can have 8 MiB together.
       tags: [Runs]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -1339,11 +1340,15 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/EngineConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
     get:
       operationId: getRunToolCatalog
-      summary: Get a server's tool catalog for a run (not implemented yet)
+      summary: Get a server's tool catalog for a run
       description: A replay answers `tools/list` from it while the upstream is stopped.
       tags: [Runs]
       parameters:
@@ -1359,8 +1364,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
 
   /v1/runs/{id}/calls:begin:
     post:
@@ -1388,9 +1395,9 @@ paths:
 
         1. The pass was denied for an equal call whose outcome arrived since then, with
            completeCall. The call gets that outcome, and does not run.
-        2. The pass got `execute` for a new step with this call before. It is past the
-           history of the call and on its own, and gets no outcome of another pass for it
-           any more. Rule 6 is next.
+        2. The pass got `execute` for a new step with this call before, and did not abandon
+           it. It is past the history of the call and on its own, and gets no outcome of
+           another pass for it any more. Rule 6 is next.
         3. A gone pass left a step with the same arguments and `occurrence`. A recorded
            result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
            read that has neither runs again.
@@ -1408,7 +1415,9 @@ paths:
         7. The call gets `execute`, as a new step.
 
         Calls are equal when they have the same call key and arguments. For rule 6, two
-        calls with one `step_name` are equal with any arguments.
+        calls with one `step_name` are equal with any arguments. A pass that completed a
+        write with `outcome_unknown` counts as denied for it. An abandoned step did not run,
+        so no rule gives it to a call.
 
         A denied call stays denied when it is repeated. A write without an outcome stays
         `in_doubt` in each later pass too, so a new pass does not help before the outcome
@@ -1509,6 +1518,13 @@ paths:
         closes its span. An executor also reports a compensation with it. It takes either
         `result`, or `error` when the call has no result.
 
+        An `error` says that the upstream refused the call, and the step becomes `failed`.
+        A caller that lost the answer, because the upstream died or the connection broke,
+        sends `outcome_unknown` with the `error`: the call may have run, so a write becomes
+        `in_doubt`. While it is, the server denies each equal call of the run. A result that
+        comes later still settles it, and then the next equal call of the pass gets that
+        result. A read becomes `failed`.
+
         Only the caller that holds the step can complete it, named by `client_call_id`;
         another one gets `409` with code `call_not_held`. A repeated request changes
         nothing and returns the step. The executor needs no attachment, so it can still
@@ -1557,13 +1573,17 @@ paths:
   /v1/runs/{id}/calls/{seq}:abandon:
     post:
       operationId: abandonCall
-      summary: Abandon a call before it goes upstream (not implemented yet)
+      summary: Abandon a call before it goes upstream
       description: |
         The caller did not send the call upstream, for example because the agent closed
         its stream after the caller claimed an approval. Only the claimant can abandon:
         the caller whose `client_call_id` got `execute` for the step from beginCall or
-        claimCall. The step must be `running`. It becomes `abandoned`, which a retry
-        treats as not run, and a `consumed` gate becomes `approved` again.
+        claimCall. The step must be `running`, or `in_doubt` because the caller lost its
+        attachment. It becomes `abandoned`, which a retry treats as not run: the same call
+        gets a new step, or what an earlier pass left for it. A `consumed` gate becomes
+        `approved` again. A repeated request changes nothing and returns the step. A step
+        that the caller completed with `outcome_unknown` went upstream, so it stays
+        `in_doubt` and the request gets `409 call_not_held`.
       tags: [Calls]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -1590,7 +1610,9 @@ paths:
         '409':
           $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/calls:resolve:
     post:
@@ -1990,8 +2012,10 @@ paths:
       operationId: getExecutor
       summary: Get an executor
       description: |
-        `continua engine undo` reads the original executor's `upstream_argv` (or
-        `upstream_url`) and `cwd` here, to start the upstream for a compensation.
+        `continua engine undo` reads the original executor's upstream and `cwd` here, to
+        start the upstream for a compensation. When `upstream_sha256` is not the hash of
+        `upstream_argv` (or `upstream_url`), a part of it is missing there: the user
+        gives the exact command or URL then, and the hash shows that it is the same.
       tags: [Executors]
       parameters:
         - $ref: '#/components/parameters/ExecutorId'
@@ -2062,8 +2086,8 @@ paths:
       description: |
         Long poll. It returns `200` with the next compensation for one of the
         executor's servers, or `204` when `wait_ms` passes first. A compensation goes
-        only to an executor whose `upstream_argv` (or `upstream_url`) and `cwd` equal
-        those of the original step's executor.
+        only to an executor whose `upstream_sha256` and `cwd` equal those of the original
+        step's executor.
       tags: [Executors]
       requestBody:
         required: true
@@ -7861,6 +7885,11 @@ components:
         error:
           type: string
           description: A transport or protocol error, when there is no result
+        outcome_unknown:
+          type: boolean
+          default: false
+          description: |
+            With `error`: the call went upstream and may have run, but its answer is lost.
 
     CallAbandonRequest:
       type: object
@@ -8061,12 +8090,24 @@ components:
           description: The MCP server name. A shim sends it.
         upstream_argv:
           type: array
-          description: The command of a stdio upstream
+          description: |
+            The command of a stdio upstream, for people to read. An argument can hold a
+            secret, so a shim sends only the program, the names of the flags and plain
+            words, such as paths and versions, and `[HIDDEN]` in place of the rest.
           items:
             type: string
         upstream_url:
           type: string
-          description: The URL of an HTTP upstream (`continua mcp wrap --url`)
+          description: |
+            The scheme and the host of an HTTP upstream (`continua mcp wrap --url`), for
+            people to read. The rest of the URL can hold a secret.
+        upstream_sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: |
+            The SHA-256, in lowercase hex, of the exact upstream: of the arguments of its
+            command with a NUL byte between them, or of its URL. Two executors with the same
+            hash and `cwd` run the same upstream.
         cwd:
           type: string
         pid_chain:
@@ -8098,6 +8139,8 @@ components:
           items:
             type: string
         upstream_url:
+          type: string
+        upstream_sha256:
           type: string
         cwd:
           type: string
@@ -8318,9 +8361,8 @@ components:
         executor_live:
           type: boolean
           description: |
-            True when a live executor has the same `upstream_argv` (or `upstream_url`)
-            and `cwd` as the original step's executor. When false, `cli_command` runs
-            the compensation.
+            True when a live executor has the same `upstream_sha256` and `cwd` as the
+            original step's executor. When false, `cli_command` runs the compensation.
         instruction:
           type: string
           description: For a `manual` item, what the user must do

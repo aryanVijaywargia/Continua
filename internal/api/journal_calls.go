@@ -254,12 +254,63 @@ func (s *Server) CompleteCall(w http.ResponseWriter, r *http.Request, id RunId, 
 	}
 	step, err := calls.Complete(r.Context(), engine, projectID, id, seq, &calls.Completion{
 		ClientCallID: req.ClientCallId, Result: req.Result, IsError: req.IsError != nil && *req.IsError, Error: req.Error,
+		OutcomeUnknown: req.OutcomeUnknown != nil && *req.OutcomeUnknown,
 	})
 	if err != nil {
 		writeEngineV2Error(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, stepToAPI(&step))
+}
+
+// AbandonCall implements ServerInterface.
+func (s *Server) AbandonCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
+	engine, projectID, ok := s.engineV2Project(w, r)
+	if !ok {
+		return
+	}
+	var req CallAbandonRequest
+	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	step, err := calls.Abandon(r.Context(), engine, projectID, id, seq, req.ClientCallId)
+	if err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stepToAPI(&step))
+}
+
+// PutRunToolCatalog implements ServerInterface.
+func (s *Server) PutRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName) {
+	engine, projectID, ok := s.engineV2Project(w, r)
+	if !ok {
+		return
+	}
+	var catalog json.RawMessage
+	if !decodeEngineRequest(w, r, &catalog) {
+		return
+	}
+	if err := calls.PutToolCatalog(r.Context(), engine, projectID, id, server, catalog); err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// GetRunToolCatalog implements ServerInterface.
+func (s *Server) GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName) {
+	engine, projectID, ok := s.engineV2Project(w, r)
+	if !ok {
+		return
+	}
+	catalog, err := calls.ToolCatalog(r.Context(), engine, projectID, id, server)
+	if err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(catalog)
 }
 
 // GetPayload implements ServerInterface.
