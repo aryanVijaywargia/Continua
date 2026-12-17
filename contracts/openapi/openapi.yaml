@@ -3487,6 +3487,34 @@ paths:
         '404':
           $ref: '#/components/responses/AINotFound'
 
+  /api/ai/runs/{id}/steps/{seq}/result:
+    get:
+      operationId: getAIStepResult
+      summary: Read the result of a tool call of an AI run
+      description: |
+        Returns what the tool gave the model, as the run stored it: cut to the size that
+        the model got, and redacted when the project redacts. `seq` is that of the
+        `tool.finished` event. The events leave the results out, because those of one run
+        can take megabytes.
+      tags: [AI]
+      parameters:
+        - $ref: '#/components/parameters/AIRunId'
+        - $ref: '#/components/parameters/StepSeq'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: The result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIStepResult'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/AINotFound'
+
   /api/ai/runs/{id}/cancel:
     post:
       operationId: cancelAIRun
@@ -4077,6 +4105,13 @@ components:
         reason:
           type: string
           enum: [turns, tool_calls, input_tokens, output_tokens, context_window, time, daily_tokens]
+
+    AIStepResult:
+      type: object
+      required: [result]
+      properties:
+        result:
+          description: The JSON value that the tool returned, or an object with `error` when it failed.
 
     AIEntity:
       type: object

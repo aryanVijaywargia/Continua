@@ -59,6 +59,12 @@ FROM ai_steps
 WHERE thread_id = $1
 ORDER BY run_id, seq;
 
+-- name: GetAIStepResult :one
+SELECT s.result_json FROM ai_steps s
+JOIN ai_threads t ON t.id = s.thread_id
+WHERE s.run_id = sqlc.arg(run_id) AND s.seq = sqlc.arg(seq) AND t.project_id = sqlc.arg(project_id)
+  AND s.result_json IS NOT NULL;
+
 -- name: InsertInterruptedAISteps :exec
 INSERT INTO ai_steps (run_id, seq, thread_id, kind, data_json, created_at)
 SELECT r.id, COALESCE((SELECT MAX(s.seq) FROM ai_steps s WHERE s.run_id = r.id), 0) + 1, r.thread_id, 'finish',

@@ -18,9 +18,11 @@ export interface CommandPaletteCommand {
 
 interface CommandPaletteProps {
   commands: CommandPaletteCommand[];
+  /** A command for the text that the user typed. It comes after the ones that match. */
+  textCommand?: (text: string) => CommandPaletteCommand;
 }
 
-export function CommandPalette({ commands }: CommandPaletteProps) {
+export function CommandPalette({ commands, textCommand }: CommandPaletteProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -33,7 +35,7 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
       return commands;
     }
 
-    return commands.filter((command) => {
+    const matches = commands.filter((command) => {
       const haystack = [
         command.title,
         ...(command.keywords ?? []),
@@ -43,7 +45,8 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
 
       return haystack.includes(normalizedQuery);
     });
-  }, [commands, query]);
+    return textCommand ? [...matches, textCommand(query.trim())] : matches;
+  }, [commands, query, textCommand]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -204,13 +207,13 @@ export function CommandPalette({ commands }: CommandPaletteProps) {
                           type="button"
                           role="option"
                           aria-selected={isActive}
-                          className={`flex w-full items-center justify-between rounded-[3px] px-4 py-2.5 text-left text-sm ${
+                          className={`flex w-full items-center justify-between gap-3 rounded-[3px] px-4 py-2.5 text-left text-sm ${
                             isActive ? 'bg-sel text-fg' : 'text-fg-2 hover:bg-hover'
                           }`}
                           onMouseEnter={() => setActiveIndex(index)}
                           onClick={() => executeCommand(command)}
                         >
-                          <span className="font-medium">{command.title}</span>
+                          <span className="min-w-0 truncate font-medium">{command.title}</span>
                           <span className="font-mono text-[11px] text-fg-3">Enter</span>
                         </button>
                       </li>

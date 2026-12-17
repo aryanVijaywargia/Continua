@@ -191,6 +191,20 @@ func (s *Server) StreamAIRunEvents(w http.ResponseWriter, r *http.Request, id AI
 	s.streamAIRun(w, r, projectID, id, after)
 }
 
+// GetAIStepResult implements ServerInterface.
+func (s *Server) GetAIStepResult(w http.ResponseWriter, r *http.Request, id AIRunId, seq StepSeq, _ GetAIStepResultParams) {
+	scope, ok := scopeFromRequest(w, r)
+	if !ok {
+		return
+	}
+	result, err := s.store.GetAIStepResult(r.Context(), scope, id, seq)
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, AIStepResult{Result: result})
+}
+
 // CancelAIRun implements ServerInterface.
 func (s *Server) CancelAIRun(w http.ResponseWriter, r *http.Request, id AIRunId, _ CancelAIRunParams) {
 	runner, projectID, ok := s.aiRunnerFor(w, r)

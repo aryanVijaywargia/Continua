@@ -1636,6 +1636,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/runs/{id}/steps/{seq}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the result of a tool call of an AI run
+         * @description Returns what the tool gave the model, as the run stored it: cut to the size that
+         *     the model got, and redacted when the project redacts. `seq` is that of the
+         *     `tool.finished` event. The events leave the results out, because those of one run
+         *     can take megabytes.
+         *
+         */
+        get: operations["getAIStepResult"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/runs/{id}/cancel": {
         parameters: {
             query?: never;
@@ -1900,6 +1924,10 @@ export interface components {
             status?: components["schemas"]["AIRunStatus"];
             /** @enum {string} */
             reason?: "turns" | "tool_calls" | "input_tokens" | "output_tokens" | "context_window" | "time" | "daily_tokens";
+        };
+        AIStepResult: {
+            /** @description The JSON value that the tool returned, or an object with `error` when it failed. */
+            result: unknown | null;
         };
         AIEntity: {
             /** @enum {string} */
@@ -2309,7 +2337,7 @@ export interface components {
             /** @description Terminal workflow result payload when available. `summary_only` and
              *     `journal_expired` runs continue to return the retained terminal shell.
              *      */
-            result: unknown | null;
+            result: unknown;
             failure?: components["schemas"]["EngineFailureSummary"];
         };
         EngineHistoryEvent: {
@@ -7422,6 +7450,37 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["AIEventStream"];
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["AINotFound"];
+        };
+    };
+    getAIStepResult: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The id of the AI run */
+                id: components["parameters"]["AIRunId"];
+                /** @description The step's `seq` in the run */
+                seq: components["parameters"]["StepSeq"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIStepResult"];
+                };
+            };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["AINotFound"];

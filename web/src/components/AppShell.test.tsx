@@ -37,6 +37,7 @@ const HEALTHY_ENGINE = {
 let fetchMock: ReturnType<typeof vi.fn>;
 let engineHealthMock: ReturnType<typeof vi.fn>;
 let pageRenders: string[];
+let aiPreview: boolean;
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -64,6 +65,7 @@ function Page({ label }: { label: string }) {
         {location.search}
         {location.hash}
       </div>
+      <div data-testid="state-probe">{JSON.stringify(location.state)}</div>
     </>
   );
 }
@@ -90,6 +92,7 @@ function renderShell(initialEntry = `/dashboard?project_id=${PRIMARY_PROJECT_ID}
                 element={<Page label="Session compare content" />}
               />
               <Route path="/settings" element={<Page label="Settings content" />} />
+              <Route path="/investigate/:threadId?" element={<Page label="Investigate content" />} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -111,13 +114,20 @@ beforeEach(() => {
     throw new Error(`Unhandled request: ${requestPath(input)}`);
   });
   engineHealthMock = vi.fn(async () => jsonResponse(HEALTHY_ENGINE));
-  // The shell's engine status pill polls /v1/engine/health; keep those
-  // requests out of fetchMock so project-request assertions stay exact.
-  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
-    requestPath(input) === '/v1/engine/health'
-      ? engineHealthMock(input, init)
-      : fetchMock(input, init)
-  );
+  aiPreview = false;
+  // The shell's engine status pill polls /v1/engine/health, and the shell reads
+  // /api/health once; keep those requests out of fetchMock so project-request
+  // assertions stay exact.
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    switch (requestPath(input)) {
+      case '/v1/engine/health':
+        return engineHealthMock(input, init);
+      case '/api/health':
+        return jsonResponse({ status: 'ok', version: 'test', ai: aiPreview });
+      default:
+        return fetchMock(input, init);
+    }
+  });
 });
 
 afterEach(() => {
@@ -204,6 +214,7 @@ describe('AppShell', () => {
       '/sessions',
       'Session list content',
     ],
+    [`/investigate/chat-1?project_id=${PRIMARY_PROJECT_ID}`, '/investigate', 'Investigate content'],
   ])('switching project on %s opens %s of the new project (#410)', async (from, to, content) => {
     const user = userEvent.setup();
     renderShell(from);
@@ -301,6 +312,43 @@ describe('AppShell', () => {
     expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
     expect(screen.getByRole('combobox', { name: 'Search commands' })).toBeInTheDocument();
+  });
+
+  it('has no way to Investigate on a server without the AI features', async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await screen.findByText('Overview content');
+    expect(screen.queryByRole('link', { name: 'Investigate' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
+    await user.type(screen.getByRole('combobox', { name: 'Search commands' }), 'investigate why');
+    expect(screen.getByText('No commands match your search.')).toBeInTheDocument();
+  });
+
+  it('takes the typed question to Investigate, after the commands that match', async () => {
+    aiPreview = true;
+    const user = userEvent.setup();
+    renderShell();
+    expect(await screen.findByRole('link', { name: 'Investigate' })).toHaveAttribute(
+      'href',
+      `/investigate?project_id=${PRIMARY_PROJECT_ID}`
+    );
+
+    await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
+    expect(screen.queryByRole('option', { name: /Ask Continua/ })).not.toBeInTheDocument();
+    const input = screen.getByRole('combobox', { name: 'Search commands' });
+    await user.type(input, 'traces');
+    const matches = within(screen.getByRole('listbox')).getAllByRole('option');
+    expect(matches.map((option) => option.textContent)).toEqual([
+      expect.stringContaining('Go to Traces'),
+      expect.stringContaining('Ask Continua: traces'),
+    ]);
+    await user.clear(input);
+    await user.type(input, 'Why is checkout slow?{Enter}');
+    expect(currentLocation()).toBe(`/investigate?project_id=${PRIMARY_PROJECT_ID}`);
+    expect(screen.getByTestId('state-probe')).toHaveTextContent(
+      '{"question":"Why is checkout slow?"}'
+    );
   });
 
   it('keeps primary navigation available in the fixed sidebar on wide screens', async () => {

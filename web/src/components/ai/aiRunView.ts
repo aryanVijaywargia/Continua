@@ -12,6 +12,11 @@ export interface AIToolCall {
   done: boolean;
   failed: boolean;
   summary: string;
+  args: AIRunEvent['args'];
+  /** The records that the result names. */
+  entities: AIEntity[];
+  /** The seq that the result has in the run. */
+  resultSeq?: number;
   durationMs?: number;
 }
 
@@ -80,6 +85,8 @@ export function describeRun(events: AIRunEvent[]): AIRunView {
           done: false,
           failed: false,
           summary: '',
+          args: event.args,
+          entities: [],
         };
         calls.set(event.seq, call);
         if (last?.kind === 'tools') {
@@ -95,6 +102,8 @@ export function describeRun(events: AIRunEvent[]): AIRunView {
           call.done = true;
           call.failed = event.failed ?? false;
           call.summary = event.text ?? '';
+          call.entities = event.entities ?? [];
+          call.resultSeq = event.seq;
           call.durationMs = event.duration_ms;
         }
         break;

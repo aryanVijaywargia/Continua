@@ -1,5 +1,5 @@
 import { ArrowUp, Square } from 'lucide-react';
-import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from 'react';
 import type { AIRunMode } from '../../api/client';
 import { SegmentedToggle } from '../trace/SegmentedToggle';
 
@@ -18,6 +18,7 @@ export function AIComposer({
   canPlan,
   disabled,
   initialDraft = '',
+  inputRef,
   mode,
   note,
   onDraftChange,
@@ -30,6 +31,7 @@ export function AIComposer({
   disabled: boolean;
   /** The question that the user did not send before the field went away. */
   initialDraft?: string;
+  inputRef?: RefObject<HTMLTextAreaElement>;
   mode: AIRunMode;
   /** What goes with the question, such as the selected step. */
   note?: string;
@@ -40,7 +42,8 @@ export function AIComposer({
   onStop?: () => void;
 }) {
   const [draft, setDraft] = useState(initialDraft);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const ownRef = useRef<HTMLTextAreaElement>(null);
+  const fieldRef = inputRef ?? ownRef;
   const message = draft.trim();
 
   const changeDraft = (next: string) => {
@@ -62,7 +65,7 @@ export function AIComposer({
       onSubmit={send}
     >
       <textarea
-        ref={inputRef}
+        ref={fieldRef}
         autoFocus
         aria-label="Question"
         className="max-h-40 min-h-[40px] w-full resize-none bg-transparent px-1 text-[13px] text-fg placeholder:text-fg-3 focus-visible:!outline-none"
@@ -98,7 +101,7 @@ export function AIComposer({
             onClick={() => {
               onStop();
               // The button goes away when the run ends.
-              inputRef.current?.focus();
+              fieldRef.current?.focus();
             }}
           >
             <Square aria-hidden="true" className="h-3 w-3 fill-current" />

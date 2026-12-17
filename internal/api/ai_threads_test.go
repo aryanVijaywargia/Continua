@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -264,6 +265,14 @@ func TestAISearchResultsCanBeCited(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{"span s1", "trace " + trace.ID.String()}, cited)
+
+	// The events name what a search found, and its whole result is one request away.
+	searched := slices.IndexFunc(events, func(event AIRunEvent) bool {
+		return event.Type == AIRunEventTypeToolFinished && *event.Tool == "search_spans"
+	})
+	result := callAI[AIStepResult](t, w, http.MethodGet,
+		fmt.Sprintf("/api/ai/runs/%s/steps/%d/result", events[searched].RunId, events[searched].Seq), "", http.StatusOK).Result
+	assert.Contains(t, fmt.Sprint(result), "card declined")
 	assert.Zero(t, events[len(events)-1].Usage.BadCitations)
 }
 
@@ -475,6 +484,7 @@ func TestAIThreadsStayInTheirProject(t *testing.T) {
 		{http.MethodPost, "/api/ai/threads/" + thread.Id.String() + "/runs", askFast},
 		{http.MethodDelete, "/api/ai/threads/" + thread.Id.String(), ""},
 		{http.MethodGet, "/api/ai/runs/" + run.String() + "/events", ""},
+		{http.MethodGet, fmt.Sprintf("/api/ai/runs/%s/steps/%d/result", run, events[2].Seq), ""},
 		{http.MethodPost, "/api/ai/runs/" + run.String() + "/cancel", ""},
 	} {
 		resp := w.request(context.Background(), t, request.method, request.path, request.body, other.ID)
@@ -498,6 +508,7 @@ func TestAIThreadRoutesAreGated(t *testing.T) {
 		{http.MethodDelete, thread, ""},
 		{http.MethodPost, thread + "/runs", askFast},
 		{http.MethodGet, run + "/events", ""},
+		{http.MethodGet, run + "/steps/2/result", ""},
 		{http.MethodPost, run + "/cancel", ""},
 	}
 	off := newAIRouter(t, s, config.AIConfig{}, "")

@@ -953,6 +953,12 @@ type AISettingsUpdate struct {
 	Redact        *bool   `json:"redact,omitempty"`
 }
 
+// AIStepResult defines model for AIStepResult.
+type AIStepResult struct {
+	// Result The JSON value that the tool returned, or an object with `error` when it failed.
+	Result interface{} `json:"result"`
+}
+
 // AIThread defines model for AIThread.
 type AIThread struct {
 	CreatedAt time.Time          `json:"created_at"`
@@ -3307,6 +3313,12 @@ type StreamAIRunEventsParams struct {
 	After *int64 `form:"after,omitempty" json:"after,omitempty"`
 }
 
+// GetAIStepResultParams defines parameters for GetAIStepResult.
+type GetAIStepResultParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
 // GetAISettingsParams defines parameters for GetAISettings.
 type GetAISettingsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -3900,6 +3912,9 @@ type ServerInterface interface {
 	// Follow an AI run
 	// (GET /api/ai/runs/{id}/events)
 	StreamAIRunEvents(w http.ResponseWriter, r *http.Request, id AIRunId, params StreamAIRunEventsParams)
+	// Read the result of a tool call of an AI run
+	// (GET /api/ai/runs/{id}/steps/{seq}/result)
+	GetAIStepResult(w http.ResponseWriter, r *http.Request, id AIRunId, seq StepSeq, params GetAIStepResultParams)
 	// Read the AI settings
 	// (GET /api/ai/settings)
 	GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams)
@@ -4152,6 +4167,12 @@ func (_ Unimplemented) CancelAIRun(w http.ResponseWriter, r *http.Request, id AI
 // Follow an AI run
 // (GET /api/ai/runs/{id}/events)
 func (_ Unimplemented) StreamAIRunEvents(w http.ResponseWriter, r *http.Request, id AIRunId, params StreamAIRunEventsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read the result of a tool call of an AI run
+// (GET /api/ai/runs/{id}/steps/{seq}/result)
+func (_ Unimplemented) GetAIStepResult(w http.ResponseWriter, r *http.Request, id AIRunId, seq StepSeq, params GetAIStepResultParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4721,6 +4742,57 @@ func (siw *ServerInterfaceWrapper) StreamAIRunEvents(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StreamAIRunEvents(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAIStepResult operation middleware
+func (siw *ServerInterfaceWrapper) GetAIStepResult(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id AIRunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "seq" -------------
+	var seq StepSeq
+
+	err = runtime.BindStyledParameterWithOptions("simple", "seq", chi.URLParam(r, "seq"), &seq, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "seq", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAIStepResultParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAIStepResult(w, r, id, seq, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7861,6 +7933,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/ai/runs/{id}/events", wrapper.StreamAIRunEvents)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/runs/{id}/steps/{seq}/result", wrapper.GetAIStepResult)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/ai/settings", wrapper.GetAISettings)

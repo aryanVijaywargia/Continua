@@ -1,8 +1,9 @@
 import { Plus, Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import { AIChat } from '../../components/ai/AIChat';
+import { AIThreadSelect } from '../../components/ai/AIThreadSelect';
 import { useAIChat } from '../../components/ai/useAIChat';
-import { formatRelativeTime, stepLabel } from '../../utils/format';
+import { stepLabel } from '../../utils/format';
 import { copilotStarters } from './copilotStarters';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
@@ -25,7 +26,7 @@ export function TraceCopilotPanel({
   onOpenStep: (spanId: string) => void;
 }) {
   const { projectId, selectedSpan, timelineStatus, trace } = useTraceDetailWorkspace();
-  const chat = useAIChat({ kind: 'trace', id: trace.id });
+  const chat = useAIChat({ kind: 'trace', id: trace.id }, projectId);
   const panelRef = useRef<HTMLElement>(null);
   const openTrace = useMemo(
     () => ({ id: trace.id, onSelectSpan: onOpenStep }),
@@ -55,21 +56,7 @@ export function TraceCopilotPanel({
         <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-fg-3" />
         <h2 className="m-0 shrink-0 text-[13px] font-semibold text-fg">Copilot</h2>
         {chat.threads.length > 0 ? (
-          <select
-            aria-label="Chat"
-            className="h-7 min-w-0 flex-1 truncate rounded-[3px] border border-line-strong bg-panel px-1.5 text-xs text-fg"
-            value={chat.threadId ?? ''}
-            onChange={(event) =>
-              event.target.value ? void chat.openThread(event.target.value) : chat.newChat()
-            }
-          >
-            <option value="">New chat</option>
-            {chat.threads.map((thread) => (
-              <option key={thread.id} value={thread.id}>
-                {thread.title || 'Untitled chat'} · {formatRelativeTime(thread.updated_at)}
-              </option>
-            ))}
-          </select>
+          <AIThreadSelect chat={chat} />
         ) : (
           <span className="flex-1" />
         )}

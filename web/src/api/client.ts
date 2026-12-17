@@ -1162,6 +1162,19 @@ export async function fetchAIThread(threadId: string, signal: AbortSignal): Prom
   return fetchAPI<AIThreadDetail>(`/api/ai/threads/${threadId}`, { signal });
 }
 
+/** What a tool gave the model: seq is that of the tool.finished event. */
+export async function fetchAIStepResult(
+  runId: string,
+  seq: number,
+  signal: AbortSignal
+): Promise<unknown> {
+  const { result } = await fetchAPI<components['schemas']['AIStepResult']>(
+    `/api/ai/runs/${runId}/steps/${seq}/result`,
+    { signal }
+  );
+  return result;
+}
+
 /** Stops the run. It resolves after the end of the run. */
 export async function cancelAIRun(runId: string): Promise<AIRun> {
   return fetchAPI<AIRun>(`/api/ai/runs/${runId}/cancel`, withJsonBody());

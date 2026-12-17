@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, Menu, Moon, Sun, X } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { fetchProjects, type Project } from '../api/client';
 import { useAIEnabled } from '../hooks/useAIEnabled';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTheme } from '../hooks/useTheme';
+import type { InvestigateState } from '../pages/InvestigatePage';
 import { BrandMark } from './BrandMark';
 import { CommandPalette, type CommandPaletteCommand } from './CommandPalette';
 import {
@@ -40,6 +41,16 @@ const OBSERVABILITY_NAV: NavItem[] = [
   { path: '/traces', label: 'Traces', icon: <path d="M2.5 4h8M5 8h8.5M5 12h6" /> },
   { path: '/sessions', label: 'Sessions', icon: <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" /> },
 ];
+const INVESTIGATE_NAV: NavItem = {
+  path: '/investigate',
+  label: 'Investigate',
+  icon: (
+    <>
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.5 10.5l3 3" />
+    </>
+  ),
+};
 const ENGINE_RUNS_NAV: NavItem = {
   path: '/engine/runs',
   label: 'Runs',
@@ -72,12 +83,12 @@ const PROJECT_BOUND_LIST_PARAMS = [
 ];
 
 /**
- * The page a project switch opens. A trace or session of the old project does
+ * The page a project switch opens. A trace, session or chat of the old project does
  * not exist in the new one, so a detail page gives way to its list (#410). A
  * list keeps its filters but drops what only the old project has.
  */
 function projectSwitchPath(pathname: string, search: string, projectId: string): string {
-  const detail = /^\/(traces|sessions)\//.exec(pathname);
+  const detail = /^\/(traces|sessions|investigate)\//.exec(pathname);
   if (detail) {
     return buildProjectPath(`/${detail[1]}`, projectId);
   }
@@ -150,7 +161,8 @@ export function AppShell() {
   ]);
 
   const onTracePage = useMatch('/traces/:id') !== null;
-  const canAskAboutTrace = useAIEnabled(onTracePage) && onTracePage;
+  const aiEnabled = useAIEnabled();
+  const canAskAboutTrace = aiEnabled && onTracePage;
 
   const commands = useMemo<CommandPaletteCommand[]>(() => {
     const go = (id: string, title: string, path: string, keywords: string[]) => ({
@@ -183,6 +195,16 @@ export function AppShell() {
       go('go-overview', 'Go to Overview', '/dashboard', ['home', 'overview', 'dashboard']),
       go('go-traces', 'Go to Traces', '/traces', ['navigate', 'traces']),
       go('go-sessions', 'Go to Sessions', '/sessions', ['navigate', 'sessions']),
+      ...(aiEnabled
+        ? [
+            go('go-investigate', 'Go to Investigate', INVESTIGATE_NAV.path, [
+              'ai',
+              'ask',
+              'chat',
+              'investigate',
+            ]),
+          ]
+        : []),
       go('go-engine-runs', 'Go to Engine runs', '/engine/runs', ['navigate', 'engine', 'runs']),
       go('go-engine-health', 'Go to Engine health', '/tools/engine-health', [
         'navigate',
@@ -198,7 +220,27 @@ export function AppShell() {
         action: () => setMode(mode),
       })),
     ];
-  }, [canAskAboutTrace, location.search, location.state, navigate, selectedProjectId, setMode]);
+  }, [
+    aiEnabled,
+    canAskAboutTrace,
+    location.search,
+    location.state,
+    navigate,
+    selectedProjectId,
+    setMode,
+  ]);
+  // The question goes into the field of the page, and the user sends it there.
+  const askCommand = useCallback(
+    (question: string): CommandPaletteCommand => ({
+      id: 'ask-continua',
+      title: `Ask Continua: ${question}`,
+      action: () =>
+        navigate(buildProjectPath(INVESTIGATE_NAV.path, selectedProjectId), {
+          state: { question } satisfies InvestigateState,
+        }),
+    }),
+    [navigate, selectedProjectId]
+  );
 
   const engineHealthQuery = useQuery({
     ...engineHealthQueryOptions(currentProjectId, ENGINE_STATUS_POLL_MS),
@@ -258,7 +300,12 @@ export function AppShell() {
     </button>
   );
   const railNav = (label: string) => (
-    <RailNav engineStatus={engineStatus} label={label} projectId={selectedProjectId} />
+    <RailNav
+      aiEnabled={aiEnabled}
+      engineStatus={engineStatus}
+      label={label}
+      projectId={selectedProjectId}
+    />
   );
 
   return (
@@ -271,7 +318,7 @@ export function AppShell() {
             {themeToggle}
           </div>
           {projectSwitcher('Active project')}
-          <CommandPalette commands={commands} />
+          <CommandPalette commands={commands} textCommand={aiEnabled ? askCommand : undefined} />
           {railNav('Primary')}
         </aside>
       ) : (
@@ -287,7 +334,7 @@ export function AppShell() {
           <BrandLink projectId={selectedProjectId} />
           <div className="ml-auto flex min-w-0 items-center gap-1">
             <div className="w-36 min-w-0">
-              <CommandPalette commands={commands} />
+              <CommandPalette commands={commands} textCommand={aiEnabled ? askCommand : undefined} />
             </div>
             {themeToggle}
           </div>
@@ -399,10 +446,12 @@ function RailLink({ item, projectId }: { item: NavItem; projectId?: string }) {
 }
 
 function RailNav({
+  aiEnabled,
   engineStatus,
   label,
   projectId,
 }: {
+  aiEnabled: boolean;
   engineStatus: EngineStatus;
   label: string;
   projectId?: string;
@@ -414,6 +463,7 @@ function RailNav({
         {OBSERVABILITY_NAV.map((item) => (
           <RailLink key={item.path} item={item} projectId={projectId} />
         ))}
+        {aiEnabled ? <RailLink item={INVESTIGATE_NAV} projectId={projectId} /> : null}
       </div>
       <div className="flex flex-col gap-px">
         <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] uppercase tracking-[0.06em] text-fg-3">

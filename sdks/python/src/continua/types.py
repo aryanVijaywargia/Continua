@@ -182,6 +182,13 @@ class Reason(Enum):
     daily_tokens = "daily_tokens"
 
 
+class AIStepResult(BaseModel):
+    result: Any = Field(
+        ...,
+        description="The JSON value that the tool returned, or an object with `error` when it failed.",
+    )
+
+
 class Kind(Enum):
     trace = "trace"
     span = "span"

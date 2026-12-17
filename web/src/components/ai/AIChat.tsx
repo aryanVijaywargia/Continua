@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import {
   fetchAISettings,
@@ -27,23 +27,35 @@ const FOLLOW_DISTANCE = 48;
 export function AIChat({
   chat,
   context,
+  controls,
   initialDraft,
+  inputRef,
+  needsTools = false,
   note,
   onDraftChange,
   openTrace,
+  prepareQuestion = (question) => question,
   projectId,
   starters,
 }: {
   chat: Chat;
   /** What the user looks at. It goes with each question. */
   context?: AIRunContext;
+  /** What the user can set for the next question, above the question field. */
+  controls?: ReactNode;
   /** The question that the user did not send before the chat closed. */
   initialDraft?: string;
+  /** Gets the question field. */
+  inputRef?: RefObject<HTMLTextAreaElement>;
+  /** Whether a model without tool calls is of no use here. */
+  needsTools?: boolean;
   /** Names the context under the question field. */
   note?: string;
   onDraftChange?: (draft: string) => void;
   /** Set on the page of a trace. */
   openTrace?: OpenTrace;
+  /** Completes a new question before it goes out. A question that is asked again stays as it is. */
+  prepareQuestion?: (question: string) => string;
   projectId?: string;
   /** The questions that an empty chat offers. */
   starters: string[];
@@ -56,8 +68,8 @@ export function AIChat({
   const lastRun = chat.runs.at(-1);
   const lastView = useMemo(() => lastRun && describeRun(lastRun.events), [lastRun]);
   const running = lastView?.running ?? false;
-  const missing = settings && missingSetup(settings);
   const canPlan = settings?.capabilities?.tools ?? false;
+  const missing = settings && (missingSetup(settings) ?? (needsTools && !canPlan ? 'tools' : null));
   const mode = canPlan ? pickedMode : 'fast';
   const canAsk = settings !== undefined && !missing && !chat.busy;
   const { contentRef, listRef } = useFollowedList();
@@ -138,14 +150,15 @@ export function AIChat({
           {canAsk && !lastRun && !pending && !chat.error ? (
             <div className="flex flex-col items-start gap-2">
               <p className="m-0 text-xs text-fg-2">
-                Ask about this data. Each answer links to its evidence.
+                Ask about this data. Each answer links to its evidence. A question that you select
+                here is sent at once.
               </p>
               {starters.map((starter) => (
                 <button
                   key={starter}
                   type="button"
                   className="rounded-[3px] border border-line-strong bg-panel px-3 py-1.5 text-left text-[13px] text-fg hover:bg-hover"
-                  onClick={() => askFromList(starter, mode)}
+                  onClick={() => askFromList(prepareQuestion(starter), mode)}
                 >
                   {starter}
                 </button>
@@ -163,15 +176,17 @@ export function AIChat({
       {settings && !missing ? (
         <div className="flex flex-col gap-2 border-t border-line px-4 py-3">
           {canPlan ? null : <DigestOnlyNote projectId={projectId} settings={settings} />}
+          {controls}
           <AIComposer
             canPlan={canPlan}
             disabled={!canAsk}
             initialDraft={initialDraft}
+            inputRef={inputRef}
             mode={mode}
-            note={note}
+            note={note ?? (settings.remote_host ? `Send goes to ${settings.remote_host}` : undefined)}
             onDraftChange={onDraftChange}
             onModeChange={setPickedMode}
-            onSend={(message) => ask(message, mode)}
+            onSend={(question) => ask(prepareQuestion(question), mode)}
             onStop={running && lastRun ? () => void chat.stop(lastRun.id) : undefined}
           />
         </div>
