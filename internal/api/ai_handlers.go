@@ -85,6 +85,7 @@ func (s *Server) UpdateAISettings(w http.ResponseWriter, r *http.Request, _ Upda
 		Redact:        body.Redact,
 		ConsentHost:   body.ConsentHost,
 		DailyTokenCap: body.DailyTokenCap,
+		TraceRuns:     body.TraceRuns,
 	})
 	if err != nil {
 		writeAIError(w, r, err)
@@ -195,6 +196,7 @@ func apiAISettings(settings *ai.Settings) AISettings {
 		RemoteHost:      settings.RemoteHost,
 		ConsentRequired: settings.ConsentRequired,
 		DailyTokenCap:   settings.DailyTokenCap,
+		TraceRuns:       settings.TraceRuns,
 	}
 	if out.ApiKey.Set {
 		source := AIKeySource(settings.KeySource)

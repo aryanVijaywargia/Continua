@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { parseCopilotParam, serializeCopilotParam } from '../../utils/traceDetailSearchParams';
 import {
   parseTracesParams,
   serializeTracesParams,
@@ -73,11 +74,15 @@ function getSessionCompareState(searchParams: URLSearchParams): SessionDetailCom
   });
 }
 
-/** The canonical session detail query: table state, then `view` (omitted for Thread), then the compare pair. */
+/**
+ * The canonical session detail query: table state, then `view` (omitted for Thread), then
+ * the compare pair, then `copilot` (omitted for a closed panel).
+ */
 export function serializeSessionDetailSearchParams(
   filters: SessionTraceTableState,
   view: SessionDetailView,
-  compare: SessionDetailCompareState
+  compare: SessionDetailCompareState,
+  copilotOpen: boolean
 ): URLSearchParams {
   const params = serializeTracesParams(filters);
   if (view !== 'thread') {
@@ -90,7 +95,7 @@ export function serializeSessionDetailSearchParams(
   ).forEach((value, key) => {
     params.set(key, value);
   });
-  return params;
+  return serializeCopilotParam(params, copilotOpen);
 }
 
 export function useSessionDetailSearchParams() {
@@ -98,7 +103,14 @@ export function useSessionDetailSearchParams() {
   const filters = getSessionTraceTableState(searchParams);
   const view = getSessionDetailView(searchParams);
   const compare = getSessionCompareState(searchParams);
-  const canonicalSearch = serializeSessionDetailSearchParams(filters, view, compare).toString();
+  const copilotOpen = parseCopilotParam(searchParams);
+  const { state } = useLocation();
+  const canonicalSearch = serializeSessionDetailSearchParams(
+    filters,
+    view,
+    compare,
+    copilotOpen
+  ).toString();
 
   useEffect(() => {
     if (searchParams.toString() === canonicalSearch) {
@@ -117,30 +129,46 @@ export function useSessionDetailSearchParams() {
 
       const normalizedNext = shouldResetOffset(filters, updates) ? { ...next, offset: 0 } : next;
 
-      setSearchParams(serializeSessionDetailSearchParams(normalizedNext, view, compare), {
+      setSearchParams(serializeSessionDetailSearchParams(normalizedNext, view, compare, copilotOpen), {
         replace: mode === 'replace',
       });
     },
-    [compare, filters, setSearchParams, view]
+    [compare, copilotOpen, filters, setSearchParams, view]
   );
 
   const setView = useCallback(
     (nextView: SessionDetailView) => {
-      setSearchParams(serializeSessionDetailSearchParams(filters, nextView, compare));
+      setSearchParams(serializeSessionDetailSearchParams(filters, nextView, compare, copilotOpen));
     },
-    [compare, filters, setSearchParams]
+    [compare, copilotOpen, filters, setSearchParams]
   );
 
   const replaceCompare = useCallback(
     (nextCompare: SessionDetailCompareState, mode: HistoryMode = 'push') => {
       setSearchParams(
-        serializeSessionDetailSearchParams(filters, view, canonicalizeCompareState(nextCompare)),
+        serializeSessionDetailSearchParams(
+          filters,
+          view,
+          canonicalizeCompareState(nextCompare),
+          copilotOpen
+        ),
         {
           replace: mode === 'replace',
         }
       );
     },
-    [filters, setSearchParams, view]
+    [copilotOpen, filters, setSearchParams, view]
+  );
+
+  /** Like on a trace, this replaces the history entry and keeps its state, the Back destination. */
+  const setCopilotOpen = useCallback(
+    (open: boolean) => {
+      setSearchParams(serializeSessionDetailSearchParams(filters, view, compare, open), {
+        replace: true,
+        state,
+      });
+    },
+    [compare, filters, setSearchParams, state, view]
   );
 
   const assignCompareRole = useCallback(
@@ -214,8 +242,10 @@ export function useSessionDetailSearchParams() {
     filters,
     view,
     compare,
+    copilotOpen,
     setFilters,
     setView,
+    setCopilotOpen,
     assignCompareRole,
     setComparePair,
     clearCompareRole,

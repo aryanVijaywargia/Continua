@@ -21,6 +21,7 @@ import (
 	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/ai/llm"
 	"github.com/continua-ai/continua/internal/ai/llm/llmtest"
+	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/internal/tools"
@@ -94,7 +95,7 @@ func newWorld(t *testing.T, turns ...llmtest.Turn) *world {
 	}
 	// The name keeps the usage of one test apart from the others on a shared database.
 	w.models = &models{model: ai.Model{Provider: w.script, ProviderName: "fake", Name: t.Name(), RemoteHost: "api.example.com"}}
-	w.Runner = NewRunner(s, w.models, w.api)
+	w.Runner = NewRunner(s, w.models, w.api, ingest.NewService(s, ingest.NewProcessor(s)))
 	t.Cleanup(w.Stop)
 	trace := map[string]any{"id": traceID, "name": "checkout", "status": "failed"}
 	for route, body := range map[string]any{
@@ -1230,7 +1231,7 @@ func TestTheSearchModeNeedsTheSemanticSearch(t *testing.T) {
 // A run can end while a client starts to watch it. The channel of a run that was active
 // must still close, or the client's stream stays open after the last event.
 func TestWatchSeesTheEndOfARun(t *testing.T) {
-	runner := NewRunner(nil, nil, nil)
+	runner := NewRunner(nil, nil, nil, nil)
 	for range 20_000 {
 		job := &run{record: store.AIRun{ID: uuid.New(), ThreadID: uuid.New()}, changed: make(chan struct{}), done: make(chan struct{})}
 		require.NoError(t, runner.admit(job))

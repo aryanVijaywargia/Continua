@@ -54,7 +54,7 @@ func newAIWorld(t *testing.T, turns ...llmtest.Turn) *aiWorld {
 	s := testutil.NewStore(t)
 	w := &aiWorld{server: NewServer(s, nil), store: s, script: llmtest.New(turns...), project: testutil.CreateProject(t, s)}
 	w.models = &scriptedModels{model: ai.Model{Provider: w.script, ProviderName: "fake", Name: t.Name()}}
-	runner := agent.NewRunner(s, w.models, NewInProcessRouter(NewServer(s, nil), middleware.NewLocalProjectResolver(s)))
+	runner := agent.NewRunner(s, w.models, NewInProcessRouter(NewServer(s, nil), middleware.NewLocalProjectResolver(s)), nil)
 	w.server.aiService = func() *ai.Service { return nil }
 	w.server.aiRunner = func() *agent.Runner { return runner }
 	w.http = httptest.NewUnstartedServer(newProjectRouter(w.server, s))

@@ -17,6 +17,7 @@ const AI_SETTINGS: AISettings = {
   remote_host: '',
   consent_required: false,
   daily_token_cap: 2000000,
+  trace_runs: false,
   providers: [],
 };
 

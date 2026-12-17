@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- AI preview: the session page has a copilot panel, as the trace page has. A chat in the panel can be deleted, and a cited trace or step opens its page, whose Back link returns to the chat. The setting **Trace AI runs**, off by default, makes each AI run a trace in the project `continua-ai`, with the times, tokens and sizes of its model turns and tool calls but no question, answer or recorded data (#624)
+
 ## [0.2.0] - 2026-12-18
 
 ### Changed

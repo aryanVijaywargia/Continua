@@ -3,11 +3,20 @@ import { Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { deleteAIThread } from '../../api/client';
-import { describeAIError } from '../../components/ai/aiRunView';
-import { Btn } from '../../components/DebuggerKit';
+import { describeAIError } from './aiRunView';
+import { Btn } from '../DebuggerKit';
 
 /** Deletes the open chat after a confirmation. Give it the thread as its key. */
-export function DeleteChat({ threadId, onDeleted }: { threadId: string; onDeleted: () => void }) {
+export function DeleteChat({
+  confirmClassName = '',
+  threadId,
+  onDeleted,
+}: {
+  /** Places the confirmation, which takes more room than the button. */
+  confirmClassName?: string;
+  threadId: string;
+  onDeleted: () => void;
+}) {
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState(false);
   const openerRef = useRef<HTMLButtonElement>(null);
@@ -15,6 +24,12 @@ export function DeleteChat({ threadId, onDeleted }: { threadId: string; onDelete
     mutationFn: () => deleteAIThread(threadId),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['ai-threads'] }),
   });
+
+  const cancel = () => {
+    deletion.reset();
+    flushSync(() => setAsking(false));
+    openerRef.current?.focus();
+  };
 
   if (!asking) {
     return (
@@ -34,7 +49,14 @@ export function DeleteChat({ threadId, onDeleted }: { threadId: string; onDelete
     <div
       role="group"
       aria-label="Delete chat"
-      className="flex flex-wrap items-center gap-2 text-xs text-fg-2 max-md:w-full"
+      className={`flex flex-wrap items-center gap-2 text-xs text-fg-2 ${confirmClassName}`}
+      onKeyDown={(event) => {
+        // The panel around it closes on Escape too.
+        if (event.key === 'Escape' && !deletion.isPending) {
+          event.stopPropagation();
+          cancel();
+        }
+      }}
     >
       {deletion.error ? (
         <span role="alert" className="text-err">
@@ -59,11 +81,7 @@ export function DeleteChat({ threadId, onDeleted }: { threadId: string; onDelete
         kind="ghost"
         size="sm"
         type="button"
-        onClick={() => {
-          deletion.reset();
-          flushSync(() => setAsking(false));
-          openerRef.current?.focus();
-        }}
+        onClick={cancel}
       >
         Cancel
       </Btn>

@@ -6,7 +6,7 @@ import { Btn } from '../DebuggerKit';
 import { AIAnswer } from './AIAnswer';
 import { describeRun, type AIToolCall } from './aiRunView';
 import { splitScope } from './aiScope';
-import type { OpenTrace } from './EvidenceChip';
+import type { OpenRecord } from './EvidenceChip';
 
 /**
  * One question with the work of the run, its answer, and how it ended. It
@@ -15,12 +15,12 @@ import type { OpenTrace } from './EvidenceChip';
 export const AIRun = memo(function AIRun({
   events,
   onAskAgain,
-  openTrace,
+  openRecord,
 }: {
   events: AIRunEvent[];
   /** Set on the last run of a chat, when it did not give a complete answer. */
   onAskAgain?: () => void;
-  openTrace?: OpenTrace;
+  openRecord?: OpenRecord;
 }) {
   const view = useMemo(() => describeRun(events), [events]);
   return (
@@ -29,7 +29,7 @@ export const AIRun = memo(function AIRun({
       {view.plan ? (
         <section className="rounded-[3px] border border-line bg-panel px-3 py-2">
           <h3 className="m-0 mb-1.5 text-[11px] uppercase tracking-[0.06em] text-fg-3">Plan</h3>
-          <AIAnswer evidence={view.evidence} openTrace={openTrace} text={view.plan} />
+          <AIAnswer evidence={view.evidence} openRecord={openRecord} text={view.plan} />
         </section>
       ) : null}
       {view.parts.map((part) =>
@@ -43,7 +43,7 @@ export const AIRun = memo(function AIRun({
           <AIAnswer
             key={part.seq}
             evidence={view.evidence}
-            openTrace={openTrace}
+            openRecord={openRecord}
             text={part.text}
           />
         )

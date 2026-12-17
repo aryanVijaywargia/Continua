@@ -20,6 +20,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/ai/redact"
+	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/tools"
 )
@@ -112,6 +113,8 @@ type Runner struct {
 	models Models
 	// router serves the tool calls (tools.NewDispatcher).
 	router http.Handler
+	// ingest stores the traces of the runs.
+	ingest *ingest.Service
 	limits map[string]limits
 	// toolTimeout bounds one tool call, and grace is the time that a run has for its last
 	// turn after limits.Seconds.
@@ -130,11 +133,12 @@ type Runner struct {
 
 // NewRunner returns a Runner. router is the API without auth, which the tools call
 // in-process (api.NewInProcessRouter).
-func NewRunner(s store.Store, models Models, router http.Handler) *Runner {
+func NewRunner(s store.Store, models Models, router http.Handler, ingestService *ingest.Service) *Runner {
 	return &Runner{
 		store:       s,
 		models:      models,
 		router:      router,
+		ingest:      ingestService,
 		limits:      defaultLimits(),
 		toolTimeout: 20 * time.Second, // A search gives up after 15 s, with advice for the model.
 		grace:       45 * time.Second,
@@ -224,6 +228,9 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 	if model.Redact {
 		job.redactor = redact.New()
 	}
+	if model.TraceRuns {
+		job.trace = &runTrace{}
+	}
 	// The run has the server's lifetime, not the request's.
 	runCtx, cancel := context.WithCancelCause(context.Background())
 	job.cancel = cancel
@@ -235,9 +242,13 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 	if err := job.create(ctx); err != nil {
 		cancel(nil)
 		r.release(job)
+		r.wg.Done()
 		return store.AIRun{}, fmt.Errorf("store the run: %w", err)
 	}
 	go func() {
+		defer r.wg.Done()
+		// Nobody waits for the trace: the run has ended by then.
+		defer r.storeTrace(job)
 		defer r.release(job)
 		defer cancel(nil)
 		timed, stop := context.WithTimeout(runCtx, time.Duration(budget.Seconds)*time.Second+r.grace)
@@ -305,7 +316,6 @@ func (r *Runner) release(job *run) {
 	r.mu.Unlock()
 	job.notify()
 	close(job.done)
-	r.wg.Done()
 }
 
 // Watch returns a channel that closes when the run stores its next step or ends, and

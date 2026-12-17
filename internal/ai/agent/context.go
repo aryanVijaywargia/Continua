@@ -62,6 +62,10 @@ func (r *run) begin(ctx context.Context) error {
 		b.Write(encode(map[string]any{"untrusted": true, "source": "evidence", "entities": known}))
 		b.WriteString("\n\n")
 	}
+	if r.focus.SessionID != uuid.Nil {
+		// The narrative names the turns of the session, not the session itself.
+		r.ledger.add([]tools.Ref{{Kind: "session", ID: r.focus.SessionID.String()}})
+	}
 	if err := r.loadFocus(ctx, &b); err != nil {
 		return err
 	}
@@ -169,7 +173,8 @@ type exchange struct {
 }
 
 // loadHistory puts the text of the thread's earlier runs, the latest first while they
-// fit, into the conversation, and the entities that their tools read into the ledger.
+// fit, into the conversation, and the entities that their tools read into the ledger. The
+// ones that an answer cited count as named again there, so they stay among the latest.
 func (r *run) loadHistory(ctx context.Context) error {
 	steps, err := r.store.ListAIThreadSteps(ctx, r.record.ThreadID)
 	if err != nil {
@@ -187,7 +192,7 @@ func (r *run) loadHistory(ctx context.Context) error {
 			past = append(past, &exchange{question: step.Summary})
 		case KindUsage:
 			newTurn = true
-		case KindTool:
+		case KindTool, KindEvidence:
 			var refs []tools.Ref
 			if err := json.Unmarshal(step.EntityIDs, &refs); err != nil {
 				return fmt.Errorf("read the entities of step %d: %w", step.Seq, err)

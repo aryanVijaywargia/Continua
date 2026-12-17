@@ -1,7 +1,8 @@
 import { useRef, useState, type ButtonHTMLAttributes, type Ref } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, PanelRight, RotateCcw, Sparkles, Zap } from 'lucide-react';
+import { Download, PanelRight, RotateCcw, Zap } from 'lucide-react';
 import type { Trace } from '../../api/client';
+import { CopilotButton } from '../../components/ai/CopilotDock';
 import { UnverifiedPill } from '../../components/DataState';
 import { Chip } from '../../components/DebuggerKit';
 import { CopyIconButton } from '../../components/trace/CopyIconButton';
@@ -18,7 +19,6 @@ import {
   getTraceTiming,
   sessionLabel,
 } from '../../utils/format';
-import { shortcutLabel } from '../../utils/platform';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import { EngineWaitStateSummary } from './TraceDetailChrome';
 import { TraceLineageBreadcrumb } from './TraceLineagePanels';
@@ -31,14 +31,12 @@ function returnLabel(returnTo: string): string {
 }
 
 function HeaderButton({
-  buttonRef,
   children,
   className = '',
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { buttonRef?: Ref<HTMLButtonElement> }) {
+}: ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button
-      ref={buttonRef}
       type="button"
       {...props}
       className={`inline-flex h-7 items-center gap-1.5 rounded-[3px] border border-line-strong px-2.5 text-xs text-fg-2 hover:bg-hover hover:text-fg aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${className}`}
@@ -180,16 +178,7 @@ export function TraceDetailHeader({
       actions={
         <>
           {copilot ? (
-            <HeaderButton
-              aria-expanded={copilot.isOpen}
-              aria-keyshortcuts="Meta+I Control+I"
-              buttonRef={copilot.buttonRef}
-              title={`Ask about this trace (${shortcutLabel('I')})`}
-              onClick={copilot.onToggle}
-            >
-              <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
-              Copilot
-            </HeaderButton>
+            <CopilotButton {...copilot} subject="trace" />
           ) : null}
           {replayPreviewEnabled ? (
             <HeaderButton onClick={onShowReplay}>

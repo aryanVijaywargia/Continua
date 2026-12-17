@@ -105,7 +105,7 @@ func newConfiguredServer(p serverParams) *Server {
 		server.aiService = sync.OnceValue(func() *ai.Service { return ai.NewService(p.Store, &p.Config.AI) })
 		server.aiRunner = sync.OnceValue(func() *agent.Runner {
 			router := NewInProcessRouter(server, middleware.NewLocalProjectResolver(p.Store))
-			return agent.NewRunner(p.Store, server.aiService(), router)
+			return agent.NewRunner(p.Store, server.aiService(), router, p.Ingest)
 		})
 		if vectors, ok := p.Store.(store.VecStore); ok {
 			server.semanticIndex = sync.OnceValue(func() *semantic.Index { return semantic.New(vectors, server.aiService()) })

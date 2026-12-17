@@ -100,6 +100,8 @@ type run struct {
 	redactor *redact.Redactor
 	ledger   *ledger
 	prompt   prompt
+	// trace is nil when the run leaves no trace.
+	trace *runTrace
 	// only is the limit that leaves the run one turn, the first, or "".
 	only string
 
@@ -351,12 +353,16 @@ func (r *run) timeIsUp() bool {
 
 // turn sends the conversation to the model, stores its text as steps of the kind while
 // it streams, and adds its message to the conversation.
-func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (llm.Turn, error) {
+func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (_ llm.Turn, err error) {
 	maxTokens := r.outputRoom()
 	if maxTokens <= 0 {
 		return llm.Turn{}, fmt.Errorf("the conversation does not fit in the context window of the model, %d tokens", r.model.Capabilities().ContextWindow)
 	}
 	r.turns++
+	if r.trace != nil {
+		start, input, output := time.Now(), r.record.InputTokens, r.record.OutputTokens
+		defer func() { r.traceTurn(kind, start, input, output, err) }()
+	}
 	request := &llm.Request{
 		System: r.prompt.system, Messages: r.messages, Tools: r.prompt.tools, NoToolCalls: noToolCalls, MaxTokens: maxTokens,
 	}

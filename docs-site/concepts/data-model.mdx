@@ -146,8 +146,8 @@ Other notes:
 
 `ai_settings` holds the model settings of the AI preview (`CONTINUA_AI_PREVIEW=1`) as one
 key and one text value per row: the provider, endpoint and models, the capabilities that a
-connection test measured for the model and for the fast model, the hosts the user agreed to send data to, and the projects that
-turned redaction off. API keys are never in the database: they come from the environment,
+connection test measured for the model and for the fast model, the hosts the user agreed to send data to, the projects that
+turned redaction off, and whether AI runs leave traces. API keys are never in the database: they come from the environment,
 the OS keychain, or `$CONTINUA_HOME/credentials.json` (mode 0600).
 
 ### AI threads (preview)
@@ -171,6 +171,14 @@ row. For a thread that is older than this table, only the trace or session that 
 is known. Nothing deletes
 threads or `ai_usage_daily` rows by age. A thread stays until you delete it or its project,
 and a usage row stays with the database.
+
+With the setting **Trace AI runs** on, each run also becomes a trace in the project
+`continua-ai`, through the normal ingest path: a span for each model turn and tool call, with
+its times, tokens and the sizes of the arguments and the result. These traces hold ids, names
+and numbers, but no question, answer, tool argument, tool result or error text. So they
+follow no redaction setting, and a deleted trace or chat leaves no text of its own in them.
+A run about `continua-ai` leaves no trace. The model APIs report no prices, so the spans have
+no cost.
 
 Use one server for each database. At its first AI request for a project, a server marks the
 project's running runs as `interrupted`, because an earlier process can have left them. A

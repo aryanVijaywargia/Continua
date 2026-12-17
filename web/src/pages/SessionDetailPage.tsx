@@ -1,7 +1,9 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useRef } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { Download } from 'lucide-react';
+import { CopilotButton, CopilotDock } from '../components/ai/CopilotDock';
+import { useCopilotKeys } from '../components/ai/useCopilotKeys';
 import { HonestyNote, TruncatedNotice } from '../components/DataState';
 import { Btn } from '../components/DebuggerKit';
 import { DateTime } from '../components/ui/DateTime';
@@ -20,6 +22,7 @@ import {
   type SessionNarrativeSummary,
   type SessionNarrativeTrace,
 } from '../api/client';
+import { useAIEnabled } from '../hooks/useAIEnabled';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { DEFAULT_PAGE_SIZE, getLastValidOffset } from '../utils/pagination';
 import { buildProjectPath } from '../utils/projectSearchParams';
@@ -49,6 +52,11 @@ import {
   useSessionDetailSearchParams,
   type SessionDetailView,
 } from './session/useSessionDetailSearchParams';
+
+// Only a server with the AI features needs the panel and its Markdown parser.
+const CopilotPanel = lazy(async () => ({
+  default: (await import('../components/ai/CopilotPanel')).CopilotPanel,
+}));
 
 const VIEW_TABS_ID = 'session-view';
 const VIEW_TABS: ReadonlyArray<TabItem<SessionDetailView>> = [
@@ -141,6 +149,15 @@ const LAST_TURN_PILLS: Record<SessionNarrativeTrace['status'], string> = {
   RUNNING: 'Last turn running',
 };
 
+/** The questions that the copilot offers for a session with these turns. */
+function copilotStarters(summary: SessionNarrativeSummary | undefined): string[] {
+  return [
+    ...(summary?.failed_trace_count ? ['Why did turns of this session fail?'] : []),
+    'What happened in this session?',
+    'Which turn took the longest, and why?',
+  ];
+}
+
 const STATUS_FILTERS: ReadonlyArray<{
   id: TraceStatusFilter | undefined;
   label: string;
@@ -172,8 +189,10 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
     filters,
     view,
     compare,
+    copilotOpen: copilotRequested,
     setFilters,
     setView,
+    setCopilotOpen,
     assignCompareRole,
     setComparePair,
     clearCompareRole,
@@ -184,7 +203,8 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
   const currentSessionDetailSearch = serializeSessionDetailSearchParams(
     filters,
     view,
-    compare
+    compare,
+    copilotRequested
   ).toString();
   const currentSessionDetailUrl = `${location.pathname}${currentSessionDetailSearch ? `?${currentSessionDetailSearch}` : ''}`;
   const projectQueryKey = filters.project_id ?? null;
@@ -198,6 +218,11 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
       ? `${sessionLabel(sessionQuery.data.name, sessionQuery.data.external_id)} · Session`
       : 'Session'
   );
+  const copilotEnabled = useAIEnabled() && sessionQuery.data !== undefined;
+  const copilotOpen = copilotEnabled && copilotRequested;
+  const copilotKeys = useCopilotKeys(copilotEnabled, copilotOpen, setCopilotOpen);
+  const copilotDrafts = useRef(new Map<string, string>());
+  const openRecord = useMemo(() => ({ id: sessionId }), [sessionId]);
   const narrativeQuery = useQuery({
     queryKey: ['session-narrative', sessionId, projectQueryKey],
     queryFn: () => fetchSessionNarrative(sessionId, filters.project_id),
@@ -465,257 +490,285 @@ function SessionDetailContent({ sessionId }: { sessionId: string }) {
       : '';
   const externalId = recordedName(session.external_id);
 
+  // On a narrow page the copilot takes the place of the session, as on a trace.
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader
-        breadcrumbs={[
-          { label: 'Sessions', to: returnTo },
-          { label: <SessionName externalId={session.external_id} />, mono: Boolean(externalId) },
-        ]}
-        actions={
-          <Btn kind="secondary" leadingIcon={Download} size="sm" onClick={handleExportSession}>
-            Export
-          </Btn>
-        }
-        status={
-          lastTurnStatus ? (
-            <StatusPill boxed label={LAST_TURN_PILLS[lastTurnStatus]} status={lastTurnStatus} />
-          ) : null
-        }
-        title={
-          recordedName(session.name) || !externalId ? (
-            <SessionName name={session.name} externalId={session.external_id} />
-          ) : (
-            <span className="font-mono text-lg font-medium">{externalId}</span>
-          )
-        }
-        description={
-          <span className="flex flex-wrap items-center gap-x-1.5 text-[13px]">
-            {session.user_id ? (
-              <>
-                <span>
-                  User <span className="font-mono">{session.user_id}</span>
-                </span>
-                <span aria-hidden="true">·</span>
-              </>
-            ) : null}
-            {range ? (
-              <span>
-                <DateTime value={range.startedAt} /> to <DateTime value={range.lastActivityAt} />
-              </span>
-            ) : (
-              <span>{narrative ? 'No turns yet' : 'Loading turns…'}</span>
-            )}
-          </span>
-        }
-      >
-        <PageHeaderStats
-          items={[
-            {
-              label: 'Turns',
-              value: (
-                <>
-                  {totalTraceCount}
-                  {summary && summary.failed_trace_count > 0 ? (
-                    <span className="text-err"> · {summary.failed_trace_count} failed</span>
-                  ) : null}
-                  {summary && summary.running_trace_count > 0 ? (
-                    <span className="text-accent"> · {summary.running_trace_count} running</span>
-                  ) : null}
-                </>
-              ),
-            },
-            {
-              label: 'Elapsed',
-              value: formatDerivedDuration(
-                range ? Date.parse(range.lastActivityAt) - Date.parse(range.startedAt) : null
-              ),
-            },
-            {
-              label: 'Agent time',
-              value: (
-                <span
-                  title={
-                    summary?.truncated
-                      ? `Summed over the first ${summary.returned_trace_count} of ${summary.total_trace_count} turns.`
-                      : 'Summed run time of the finished turns.'
-                  }
-                >
-                  {formatDerivedDuration(agentTimeMs)}
-                  {summary?.truncated ? (
-                    <span className="text-fg-3"> · first {summary.returned_trace_count}</span>
-                  ) : null}
-                </span>
-              ),
-            },
-            {
-              label: 'Tokens',
-              value: usageUnverified ? (
-                <span title={usageTitle}>—</span>
-              ) : (
-                formatTokens((summary?.total_tokens_in ?? 0) + (summary?.total_tokens_out ?? 0))
-              ),
-            },
-            {
-              label: 'Cost',
-              value: usageUnverified ? (
-                <span title={usageTitle}>—</span>
-              ) : (
-                formatCost(summary?.total_cost_usd)
-              ),
-            },
+    <div className="relative flex min-h-0 flex-1">
+      <div className={`flex min-w-0 flex-1 flex-col ${copilotOpen ? 'max-md:hidden' : ''}`}>
+        <PageHeader
+          breadcrumbs={[
+            { label: 'Sessions', to: returnTo },
+            { label: <SessionName externalId={session.external_id} />, mono: Boolean(externalId) },
           ]}
-        />
-      </PageHeader>
-
-      <div className="flex flex-wrap items-end justify-between gap-x-4 border-b border-line px-3.5">
-        <div className="flex flex-wrap items-end gap-x-0.5">
-          <Tabs
-            idPrefix={VIEW_TABS_ID}
-            label="Session views"
-            tabs={VIEW_TABS}
-            value={view}
-            onChange={setView}
+          actions={
+            <>
+              {copilotEnabled ? (
+                <CopilotButton
+                  buttonRef={copilotKeys.buttonRef}
+                  isOpen={copilotOpen}
+                  subject="session"
+                  onToggle={() => setCopilotOpen(!copilotOpen)}
+                />
+              ) : null}
+              <Btn kind="secondary" leadingIcon={Download} size="sm" onClick={handleExportSession}>
+                Export
+              </Btn>
+            </>
+          }
+          status={
+            lastTurnStatus ? (
+              <StatusPill boxed label={LAST_TURN_PILLS[lastTurnStatus]} status={lastTurnStatus} />
+            ) : null
+          }
+          title={
+            recordedName(session.name) || !externalId ? (
+              <SessionName name={session.name} externalId={session.external_id} />
+            ) : (
+              <span className="font-mono text-lg font-medium">{externalId}</span>
+            )
+          }
+          description={
+            <span className="flex flex-wrap items-center gap-x-1.5 text-[13px]">
+              {session.user_id ? (
+                <>
+                  <span>
+                    User <span className="font-mono">{session.user_id}</span>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                </>
+              ) : null}
+              {range ? (
+                <span>
+                  <DateTime value={range.startedAt} /> to <DateTime value={range.lastActivityAt} />
+                </span>
+              ) : (
+                <span>{narrative ? 'No turns yet' : 'Loading turns…'}</span>
+              )}
+            </span>
+          }
+        >
+          <PageHeaderStats
+            items={[
+              {
+                label: 'Turns',
+                value: (
+                  <>
+                    {totalTraceCount}
+                    {summary && summary.failed_trace_count > 0 ? (
+                      <span className="text-err"> · {summary.failed_trace_count} failed</span>
+                    ) : null}
+                    {summary && summary.running_trace_count > 0 ? (
+                      <span className="text-accent"> · {summary.running_trace_count} running</span>
+                    ) : null}
+                  </>
+                ),
+              },
+              {
+                label: 'Elapsed',
+                value: formatDerivedDuration(
+                  range ? Date.parse(range.lastActivityAt) - Date.parse(range.startedAt) : null
+                ),
+              },
+              {
+                label: 'Agent time',
+                value: (
+                  <span
+                    title={
+                      summary?.truncated
+                        ? `Summed over the first ${summary.returned_trace_count} of ${summary.total_trace_count} turns.`
+                        : 'Summed run time of the finished turns.'
+                    }
+                  >
+                    {formatDerivedDuration(agentTimeMs)}
+                    {summary?.truncated ? (
+                      <span className="text-fg-3"> · first {summary.returned_trace_count}</span>
+                    ) : null}
+                  </span>
+                ),
+              },
+              {
+                label: 'Tokens',
+                value: usageUnverified ? (
+                  <span title={usageTitle}>—</span>
+                ) : (
+                  formatTokens((summary?.total_tokens_in ?? 0) + (summary?.total_tokens_out ?? 0))
+                ),
+              },
+              {
+                label: 'Cost',
+                value: usageUnverified ? (
+                  <span title={usageTitle}>—</span>
+                ) : (
+                  formatCost(summary?.total_cost_usd)
+                ),
+              },
+            ]}
           />
-          {headerCompare.kind === 'link' ? (
-            <Link
-              to={`/sessions/${sessionId}/compare${headerCompareSearch ? `?${headerCompareSearch}` : ''}`}
-              state={{ returnTo: currentSessionDetailUrl }}
-              title={headerCompare.title}
-              className="border-b-2 border-transparent px-2 pb-2 pt-2.5 text-[13px] text-fg-2 hover:text-fg"
-            >
-              Compare
-            </Link>
-          ) : (
-            <span className="flex items-baseline gap-2">
-              <button
-                type="button"
-                disabled
-                title={headerCompare.reason}
-                className="cursor-not-allowed border-b-2 border-transparent px-2 pb-2 pt-2.5 text-[13px] text-fg-3"
+        </PageHeader>
+
+        <div className="flex flex-wrap items-end justify-between gap-x-4 border-b border-line px-3.5">
+          <div className="flex flex-wrap items-end gap-x-0.5">
+            <Tabs
+              idPrefix={VIEW_TABS_ID}
+              label="Session views"
+              tabs={VIEW_TABS}
+              value={view}
+              onChange={setView}
+            />
+            {headerCompare.kind === 'link' ? (
+              <Link
+                to={`/sessions/${sessionId}/compare${headerCompareSearch ? `?${headerCompareSearch}` : ''}`}
+                state={{ returnTo: currentSessionDetailUrl }}
+                title={headerCompare.title}
+                className="border-b-2 border-transparent px-2 pb-2 pt-2.5 text-[13px] text-fg-2 hover:text-fg"
               >
                 Compare
-              </button>
-              <span className="text-[11px] text-fg-3">{headerCompare.reason}</span>
-            </span>
-          )}
-        </div>
-        {summary ? (
-          <div
-            role="group"
-            aria-label="Filter turns by status"
-            className="my-1.5 flex overflow-hidden rounded-[3px] border border-line-strong text-xs"
-          >
-            {STATUS_FILTERS.filter(
-              (option) =>
-                option.id !== 'running' ||
-                summary.running_trace_count > 0 ||
-                filters.status === 'running'
-            ).map((option) => {
-              const active = filters.status === option.id;
-              return (
+              </Link>
+            ) : (
+              <span className="flex items-baseline gap-2">
                 <button
-                  key={option.label}
                   type="button"
-                  aria-pressed={active}
-                  onClick={() => setFilters({ status: option.id })}
-                  className={`border-l border-line-strong px-2.5 py-1 first:border-l-0 ${
-                    active ? 'bg-sel font-semibold text-fg' : 'text-fg-2 hover:bg-hover'
-                  }`}
+                  disabled
+                  title={headerCompare.reason}
+                  className="cursor-not-allowed border-b-2 border-transparent px-2 pb-2 pt-2.5 text-[13px] text-fg-3"
                 >
-                  {option.label}{' '}
-                  <span className="ml-0.5 font-mono text-[11px] font-normal text-fg-3">
-                    {option.count(summary)}
-                  </span>
+                  Compare
                 </button>
-              );
-            })}
+                <span className="text-[11px] text-fg-3">{headerCompare.reason}</span>
+              </span>
+            )}
           </div>
-        ) : null}
-      </div>
-
-      {compareSelectionVisible ? (
-        <SessionCompareBar
-          baseline={selectedBaseline}
-          candidate={selectedCandidate}
-          canOpenComparison={canOpenComparison}
-          clearCompare={clearCompare}
-          currentSessionDetailUrl={currentSessionDetailUrl}
-          isBaselineLookupPending={isBaselineLookupPending}
-          isCandidateLookupPending={isCandidateLookupPending}
-          projectId={filters.project_id}
-          sessionId={sessionId}
-          swapCompare={swapCompare}
-        />
-      ) : null}
-
-      <div className="flex flex-1 flex-col lg:flex-row">
-        <TabPanel
-          id={view}
-          idPrefix={VIEW_TABS_ID}
-          className={`min-w-0 flex-1 ${view === 'thread' ? 'px-5 pb-7 pt-4' : 'pt-0'}`}
-        >
-          {narrativeQuery.error ? (
+          {summary ? (
             <div
-              className={`mb-3 rounded-[3px] border border-err-line bg-err-bg px-3 py-2 text-sm text-err ${
-                view === 'thread' ? '' : 'mx-5 mt-4'
-              }`}
+              role="group"
+              aria-label="Filter turns by status"
+              className="my-1.5 flex overflow-hidden rounded-[3px] border border-line-strong text-xs"
             >
-              Error loading narrative: {queryErrorMessage(narrativeQuery.error)}
+              {STATUS_FILTERS.filter(
+                (option) =>
+                  option.id !== 'running' ||
+                  summary.running_trace_count > 0 ||
+                  filters.status === 'running'
+              ).map((option) => {
+                const active = filters.status === option.id;
+                return (
+                  <button
+                    key={option.label}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setFilters({ status: option.id })}
+                    className={`border-l border-line-strong px-2.5 py-1 first:border-l-0 ${
+                      active ? 'bg-sel font-semibold text-fg' : 'text-fg-2 hover:bg-hover'
+                    }`}
+                  >
+                    {option.label}{' '}
+                    <span className="ml-0.5 font-mono text-[11px] font-normal text-fg-3">
+                      {option.count(summary)}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           ) : null}
+        </div>
 
-          {view === 'thread' ? (
-            <section aria-label="Conversation thread">
-              {summary?.truncated ? (
-                <p className="mb-3">
-                  <TruncatedNotice>
-                    Showing the first {summary.returned_trace_count} of {summary.total_trace_count}{' '}
-                    turns. The Timeline lists every trace.
-                  </TruncatedNotice>
-                </p>
-              ) : null}
-              {narrativeQuery.isPending && !narrative ? (
-                <div className="app-empty-state">Loading session thread...</div>
-              ) : visibleTurns.length === 0 ? (
-                <div className="app-empty-state">
-                  {turns.length === 0 ? 'No turns in this session yet.' : 'No turns match this filter.'}
-                </div>
-              ) : (
-                <SessionThread
-                  allTurns={turns}
-                  assignCompareRole={assignCompareRole}
-                  compare={compare}
-                  projectId={filters.project_id}
-                  returnTo={currentSessionDetailUrl}
-                  setComparePair={setComparePair}
-                  turns={visibleTurns}
-                />
-              )}
-              {narrative ? <LineageNote summary={narrative.summary} /> : null}
-            </section>
-          ) : (
-            <SessionTracesTable
-              assignCompareRole={assignCompareRole}
-              compare={compare}
-              error={tracesQuery.error}
-              filters={filters}
-              isPending={tracesQuery.isPending && !tracesQuery.data}
-              returnTo={currentSessionDetailUrl}
-              setFilters={setFilters}
-              total={total}
-              traces={traces}
-            />
-          )}
-        </TabPanel>
+        {compareSelectionVisible ? (
+          <SessionCompareBar
+            baseline={selectedBaseline}
+            candidate={selectedCandidate}
+            canOpenComparison={canOpenComparison}
+            clearCompare={clearCompare}
+            currentSessionDetailUrl={currentSessionDetailUrl}
+            isBaselineLookupPending={isBaselineLookupPending}
+            isCandidateLookupPending={isCandidateLookupPending}
+            projectId={filters.project_id}
+            sessionId={sessionId}
+            swapCompare={swapCompare}
+          />
+        ) : null}
 
-        <SessionSummaryPanel
-          range={range}
-          session={session}
-          totalTraceCount={totalTraceCount}
-          traces={narrativeTraces}
-        />
+        <div className={`flex flex-1 flex-col ${copilotOpen ? '2xl:flex-row' : 'lg:flex-row'}`}>
+          <TabPanel
+            id={view}
+            idPrefix={VIEW_TABS_ID}
+            className={`min-w-0 flex-1 ${view === 'thread' ? 'px-5 pb-7 pt-4' : 'pt-0'}`}
+          >
+            {narrativeQuery.error ? (
+              <div
+                className={`mb-3 rounded-[3px] border border-err-line bg-err-bg px-3 py-2 text-sm text-err ${
+                  view === 'thread' ? '' : 'mx-5 mt-4'
+                }`}
+              >
+                Error loading narrative: {queryErrorMessage(narrativeQuery.error)}
+              </div>
+            ) : null}
+
+            {view === 'thread' ? (
+              <section aria-label="Conversation thread">
+                {summary?.truncated ? (
+                  <p className="mb-3">
+                    <TruncatedNotice>
+                      Showing the first {summary.returned_trace_count} of {summary.total_trace_count}{' '}
+                      turns. The Timeline lists every trace.
+                    </TruncatedNotice>
+                  </p>
+                ) : null}
+                {narrativeQuery.isPending && !narrative ? (
+                  <div className="app-empty-state">Loading session thread...</div>
+                ) : visibleTurns.length === 0 ? (
+                  <div className="app-empty-state">
+                    {turns.length === 0 ? 'No turns in this session yet.' : 'No turns match this filter.'}
+                  </div>
+                ) : (
+                  <SessionThread
+                    allTurns={turns}
+                    assignCompareRole={assignCompareRole}
+                    compare={compare}
+                    projectId={filters.project_id}
+                    returnTo={currentSessionDetailUrl}
+                    setComparePair={setComparePair}
+                    turns={visibleTurns}
+                  />
+                )}
+                {narrative ? <LineageNote summary={narrative.summary} /> : null}
+              </section>
+            ) : (
+              <SessionTracesTable
+                assignCompareRole={assignCompareRole}
+                compare={compare}
+                error={tracesQuery.error}
+                filters={filters}
+                isPending={tracesQuery.isPending && !tracesQuery.data}
+                returnTo={currentSessionDetailUrl}
+                setFilters={setFilters}
+                total={total}
+                traces={traces}
+              />
+            )}
+          </TabPanel>
+
+          <SessionSummaryPanel
+            range={range}
+            session={session}
+            stacked={copilotOpen}
+            totalTraceCount={totalTraceCount}
+            traces={narrativeTraces}
+          />
+        </div>
       </div>
+
+      {copilotOpen ? (
+        <CopilotDock key={sessionId} onClose={() => setCopilotOpen(false)}>
+          <CopilotPanel
+            initialDraft={copilotDrafts.current.get(sessionId)}
+            openRecord={openRecord}
+            projectId={filters.project_id}
+            scope={{ kind: 'session', id: sessionId }}
+            starters={copilotStarters(summary)}
+            onClose={() => setCopilotOpen(false)}
+            onDraftChange={(draft) => copilotDrafts.current.set(sessionId, draft)}
+          />
+        </CopilotDock>
+      ) : null}
     </div>
   );
 }
