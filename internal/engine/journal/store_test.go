@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -50,7 +53,7 @@ func openStore(t *testing.T, path string) *sqlite.Store {
 func (f fixture) write(t *testing.T, fn func(context.Context, *journal.Tx)) {
 	t.Helper()
 	ctx := context.Background()
-	require.NoError(t, f.j.WithTx(ctx, func(tx *journal.Tx) error {
+	require.NoError(t, f.j.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 		fn(ctx, tx)
 		return nil
 	}))
@@ -215,7 +218,7 @@ func TestRacingFirstWritesCreateTheTablesOnce(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					<-start
-					errs[i] = journals[i%len(journals)].WithTx(ctx, func(tx *journal.Tx) error {
+					errs[i] = journals[i%len(journals)].WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 						_, _, err := tx.CreateRun(ctx, newRun(f.project), newTrace(ctx, tx, f.project))
 						return err
 					})
@@ -228,7 +231,8 @@ func TestRacingFirstWritesCreateTheTablesOnce(t *testing.T) {
 			}
 
 			assert.Equal(t, []string{
-				"engine_executors", "engine_gates", "engine_payloads", "engine_policy", "engine_runs", "engine_steps",
+				"engine_denied_calls", "engine_executors", "engine_gates", "engine_pass_calls", "engine_payloads", "engine_policy", "engine_runs",
+				"engine_steps", "engine_taken_calls",
 			}, engineTables(t, f.db))
 			migrations, err := fs.Glob(engineschema.Migrations, "*.sql")
 			require.NoError(t, err)
@@ -305,7 +309,7 @@ func TestFirstReadDoesNotWaitForAWriter(t *testing.T) {
 				assert.Equal(t, *tt.version, version, "a read must not migrate")
 			}
 
-			require.ErrorIs(t, restarted.WithTx(ctx, func(*journal.Tx) error { return nil }), tt.wantWriteErr)
+			require.ErrorIs(t, restarted.WithTx(ctx, func(context.Context, *journal.Tx) error { return nil }), tt.wantWriteErr)
 			if tt.wantWriteErr == nil {
 				version, _ := engineVersion(t, f.path)
 				assert.Equal(t, known, version)
@@ -321,7 +325,7 @@ func TestAStepAndItsSpanCommitTogether(t *testing.T) {
 	f := newFixture(t)
 	run := f.createRun(t, nil)
 	write := func(key string, result error) error {
-		return f.j.WithTx(ctx, func(tx *journal.Tx) error {
+		return f.j.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 			step, err := tx.InsertStep(ctx, newStep(run.ID, key))
 			require.NoError(t, err)
 			require.NoError(t, tx.Platform.UpsertSpan(ctx, &store.UpsertSpanParams{
@@ -409,6 +413,76 @@ func TestOpenStepQueriesSearchTheStatusIndex(t *testing.T) {
 		return err
 	}))
 	check("with statistics")
+}
+
+// Each begin looks for the steps that it resumes or that hold it up. An agent can make one
+// call thousands of times in a run, so these queries do not read every step with its key.
+func TestBeginQueriesSearchAnIndex(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	require.NoError(t, f.db.WithEngineTx(ctx, func(tx *sql.Tx, _ store.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			WITH RECURSIVE n (seq) AS (SELECT 1 UNION ALL SELECT seq + 1 FROM n WHERE seq < 2000)
+			INSERT INTO engine_steps (run_id, seq, step_key, pass_id, occurrence, kind, effect, status, executor_id, span_id)
+			SELECT ?, seq, 'poll#' || seq, 'pass', seq, 'mcp', 'write', 'completed', 'shim', seq FROM n`, run.ID.String())
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "ANALYZE")
+		return err
+	}))
+	source, err := os.ReadFile("../../../db/platform/queries/engine/steps.sql")
+	require.NoError(t, err)
+	const (
+		steps    = "SEARCH engine_steps USING INDEX "
+		bySeq    = steps + "sqlite_autoindex_engine_steps_1 (run_id=? AND seq=?)"
+		keyRange = "step_key>? AND step_key<?)"
+
+		passCalls = "SEARCH engine_pass_calls USING PRIMARY KEY (run_id=? AND pass_id=? AND called=? AND began=?"
+	)
+	for _, tt := range []struct {
+		query string
+		want  []string
+	}{
+		{"ListStepsByOccurrence :many", []string{steps + "idx_engine_steps_occurrence (run_id=? AND occurrence=? AND " + keyRange}},
+		{"ListOpenWrites :many", []string{steps + "idx_engine_steps_open (run_id=? AND " + keyRange}},
+		{"ListStepsDenied :many", []string{bySeq, "idx_engine_denied_calls_pass (run_id=? AND pass_id=?)"}},
+		{"ListStepsOwed :many", []string{bySeq, "idx_engine_denied_calls_pass (run_id=? AND pass_id=?)"}},
+		{"NextExecutorWithOutcomes :one", []string{steps + "idx_engine_steps_outcome (run_id=? AND executor_id>?)"}},
+		{"GetOldestOutcome :one", []string{
+			steps + "idx_engine_steps_outcome (run_id=? AND executor_id=? AND args_hash=? AND tool=? AND step_name=?)",
+		}},
+		{"GetPassCall :one", []string{passCalls + " AND args_hash=?)"}},
+		{"GetPassCallWithAnyArgs :one", []string{passCalls + ")"}},
+	} {
+		t.Run(tt.query, func(t *testing.T) {
+			_, query, found := strings.Cut(string(source), "-- name: "+tt.query+"\n")
+			require.True(t, found)
+			query, _, _ = strings.Cut(query, ";\n")
+			arg := regexp.MustCompile(`sqlc\.n?arg\(\w+\)`)
+			args := make([]any, len(arg.FindAllString(query, -1)))
+			rows, err := f.db.ReadDB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+arg.ReplaceAllString(query, "?"), args...)
+			require.NoError(t, err)
+			defer rows.Close()
+			var plan []string
+			for rows.Next() {
+				var id, parent, notUsed int
+				var detail string
+				require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
+				plan = append(plan, detail)
+			}
+			require.NoError(t, rows.Err())
+			for _, want := range tt.want {
+				assert.Contains(t, strings.Join(plan, "\n"), want)
+			}
+			assert.NotContains(t, strings.Join(plan, "\n"), "SCAN")
+			if strings.HasPrefix(tt.query, "GetOldestOutcome") {
+				assert.NotContains(t, strings.Join(plan, "\n"), "TEMP B-TREE", "the index has the order")
+			}
+		})
+	}
 }
 
 // Deleting a project deletes its runs, steps and gates. An executor that was bound to

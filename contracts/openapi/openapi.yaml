@@ -1037,10 +1037,15 @@ paths:
   /v1/runs:
     post:
       operationId: createRun
-      summary: Create a run (not implemented yet)
+      summary: Create a run
       description: |
-        Creates a journal run. A second request with the same `name` and `run_key`
-        returns the run that the first created.
+        Creates a journal run and its trace. With a `trace_context`, the run joins the
+        trace of the `traceparent`, whose spans another exporter can send; a trace has at
+        most one run, and a second one gets `409`. From then on the run owns the status
+        of the trace: an ingested record does not change it.
+
+        A second request with the same `name` and `run_key` returns the run that the
+        first created.
       tags: [Runs]
       requestBody:
         required: true
@@ -1062,10 +1067,12 @@ paths:
         '409':
           $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
     get:
       operationId: listRuns
-      summary: List runs (not implemented yet)
+      summary: List runs
       description: Lists runs, newest first. Without the engine schema the list is empty.
       tags: [Runs]
       parameters:
@@ -1106,13 +1113,17 @@ paths:
           $ref: '#/components/responses/InvalidRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}:
     get:
       operationId: getRun
-      summary: Get a run with its steps and gates (not implemented yet)
+      summary: Get a run with its steps and gates
       tags: [Runs]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -1128,14 +1139,22 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}/finish:
     post:
       operationId: finishRun
-      summary: Finish a run (not implemented yet)
-      description: Marks the run `completed` or `failed`. `continua run` calls it when its command exits.
+      summary: Finish a run
+      description: |
+        Marks the run and its trace `completed` or `failed`. `continua run` calls it when
+        its command exits. No call can begin on the run afterwards, but the result of a
+        call that still runs is recorded. A run that has this status already stays as it
+        is; one with another end gets `409`.
       tags: [Runs]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -1160,14 +1179,22 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/EngineConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}/cancel:
     post:
       operationId: cancelRun
-      summary: Cancel a run (not implemented yet)
-      description: Marks the run `cancelled` and cancels its pending gates.
+      summary: Cancel a run
+      description: |
+        Marks the run and its trace `cancelled`, and cancels the run's pending gates. No
+        call can begin on the run afterwards, but the result of a call that still runs is
+        recorded. A run that is `cancelled` already stays as it is; a finished one gets
+        `409`.
       tags: [Runs]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -1185,7 +1212,9 @@ paths:
         '409':
           $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}/fork:
     post:
@@ -1336,16 +1365,62 @@ paths:
   /v1/runs/{id}/calls:begin:
     post:
       operationId: beginCall
-      summary: Begin a call (not implemented yet)
+      summary: Begin a call
       description: |
         Journals one tool, model or step call before it runs, and tells the caller what
         to do: `execute` it upstream, use the `replay` result, `wait` on a gate, or
         `deny` it. The step and its span commit in one transaction.
 
+        The executor must hold its attachment. The server waits for it during the start
+        grace, and then answers `409` with code `executor_not_attached`.
+
         A repeated begin with the same `client_call_id` makes no new step and changes
         nothing. It answers for the step as it is: `execute` while the step runs,
-        `replay` once it has a result, and `wait` while it waits on a gate. Only
-        claimCall takes a gate's decision.
+        `replay` once it has a result, `wait` while it waits on a gate, and `deny` for a
+        call that was denied, failed without a result, was abandoned or superseded, is
+        `in_doubt`, or was taken over by a later pass. Only claimCall takes a gate's
+        decision.
+
+        A new pass of the run replays the history of each pass whose executor is gone. It
+        gets each recorded outcome at most once. A write is never dropped and never
+        repeated in silence: when the server can be sure of neither, it answers `deny`.
+        The first rule that applies to a new call decides:
+
+        1. The pass was denied for an equal call whose outcome arrived since then, with
+           completeCall. The call gets that outcome, and does not run.
+        2. The pass got `execute` for a new step with this call before. It is past the
+           history of the call and on its own, and gets no outcome of another pass for it
+           any more. Rule 6 is next.
+        3. A gone pass left a step with the same arguments and `occurrence`. A recorded
+           result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
+           read that has neither runs again.
+        4. A gone pass left an outcome for the same arguments at another `occurrence`. The
+           call gets the oldest one.
+        5. The call has a `step_name`, and a gone pass left a step with this name and
+           `occurrence`, and with other arguments. The call gets that step as in rule 3,
+           with `diverged`. A read that runs again runs with the new arguments. This rule
+           ends for a name when the pass gets `execute` for a new step with it, or `deny`
+           by rule 6.
+        6. The call is a write that may have run. It gets `deny`: while an equal write of
+           the run is `in_doubt`, also when the executor of that one is attached again;
+           when another call of the pass got the outcome of this one by rule 5; and after
+           the pass was denied for the same `step_name`.
+        7. The call gets `execute`, as a new step.
+
+        Calls are equal when they have the same call key and arguments. For rule 6, two
+        calls with one `step_name` are equal with any arguments.
+
+        A denied call stays denied when it is repeated. A write without an outcome stays
+        `in_doubt` in each later pass too, so a new pass does not help before the outcome
+        arrives.
+
+        The server can see the end of an executor a little late. So a write that another
+        pass made too, and whose executor still holds its attachment, waits up to 250 ms
+        for the end of that attachment before rule 7. If the server does not see the end
+        in that time, the write runs, and by rule 2 the next equal calls of the pass do.
+
+        The server answers `400` for arguments that are nested deeper than 9,999 levels,
+        and the call does not run.
       tags: [Calls]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -1370,8 +1445,12 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/EngineConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}/calls/{seq}:claim:
     post:
@@ -1424,10 +1503,25 @@ paths:
   /v1/runs/{id}/calls/{seq}:complete:
     post:
       operationId: completeCall
-      summary: Record the result of a call (not implemented yet)
+      summary: Record the result of a call
       description: |
         Records the full result of a step that `beginCall` answered with `execute`, and
-        closes its span. An executor also reports a compensation with it.
+        closes its span. An executor also reports a compensation with it. It takes either
+        `result`, or `error` when the call has no result.
+
+        Only the caller that holds the step can complete it, named by `client_call_id`;
+        another one gets `409` with code `call_not_held`. A repeated request changes
+        nothing and returns the step. The executor needs no attachment, so it can still
+        report a result after it closed the attachment or lost it. Such a late result
+        settles a step that is `in_doubt`. The server records it also when the run has
+        ended.
+
+        A result over 8 MiB does not fail the call. The step completes, and the journal
+        keeps the start of the result in its place: `output.truncated` is true. The
+        server reads at most 64 MiB, and a result has at most 9,999 levels of nesting. It
+        answers `413` for a larger request and `400` for a deeper result, and leaves the
+        step as it is; complete the step with `error` then, and do not send the call
+        again.
       tags: [Calls]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -1453,8 +1547,12 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/EngineConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}/calls/{seq}:abandon:
     post:
@@ -1497,13 +1595,18 @@ paths:
   /v1/calls:resolve:
     post:
       operationId: resolveCall
-      summary: Resolve the run of a call, then begin it (not implemented yet)
+      summary: Resolve the run of a call, then begin it
       description: |
         For a caller with no run id. The server picks the run from, in order: the trace
         context (`traceparent`, or baggage `continua.run`); the executor's process chain,
         when it matches a `continua run` process; then the executor's own connection,
         where a gap of 10 minutes between calls starts a new run. It creates the run when
-        none matches, then answers as `beginCall` does.
+        none matches, then answers as `beginCall` does. The run and the step commit in one
+        transaction.
+
+        The process chain and the 10-minute gap are not implemented yet: without a trace
+        context, an executor's calls join the run that it is bound to until that run
+        ends.
       tags: [Calls]
       requestBody:
         required: true
@@ -1524,8 +1627,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/EngineConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}/undo:
     get:
@@ -1624,7 +1731,7 @@ paths:
   /v1/payloads/{sha256}:
     get:
       operationId: getPayload
-      summary: Get a full journal payload by hash (not implemented yet)
+      summary: Get a full journal payload by hash
       description: |
         Returns the stored bytes of a payload that a `PayloadRef` names by `sha256`:
         the full value, never truncated. Spans keep only a truncated copy.
@@ -1647,8 +1754,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/gates:
     get:
@@ -1905,9 +2016,15 @@ paths:
       operationId: attachExecutor
       summary: Hold an executor's attachment open
       description: |
-        The executor keeps this request open for its whole life. The server answers
-        `200` at once, then writes a newline every 10 s. It ends the body only when it
-        stops; the executor then attaches again to the next server.
+        The executor keeps this request open while the caller that it works for, such as
+        the agent of a shim, is alive. It closes the request as soon as that caller is
+        gone, also when it still waits for the results of calls, and does not attach
+        again. While the attachment is open, the caller counts as alive, and a new pass
+        runs its own calls instead of resuming those of this executor. The executor can
+        still report late results with completeCall after it closed the request.
+
+        The server answers `200` at once, then writes a newline every 10 s. It ends the
+        body only when it stops; the executor then attaches again to the next server.
 
         When the connection drops, the server marks the executor's `running` write steps
         `in_doubt` at once. It marks none during the start grace (`ENGINE_START_GRACE`,
@@ -3579,8 +3696,10 @@ components:
     EngineConflict:
       description: |
         The request conflicts with the engine's state, for example a call on a finished
-        run, or a claim or abandon by a caller that does not hold the step. Code
-        `engine_owned_elsewhere` means that another `continua` process owns the engine of
+        run (code `run_ended`), or a claim or abandon by a caller that does not hold the
+        step. Code `executor_not_attached` means that the executor of a call holds no
+        attachment. Code `client_call_id_reused` means that another call has this
+        `client_call_id`. Code `engine_owned_elsewhere` means that another `continua` process owns the engine of
         this home: only that process writes, and every process reads. Do not delete its
         lock files to get past this answer. Code
         `engine_schema_outdated` means that the engine tables are older than this server,
@@ -3595,6 +3714,15 @@ components:
         This server has no engine v2: it stores its data in Postgres (`DATABASE_URL` is
         set), and engine v2 stores its journal in the SQLite file. Code
         `engine_unavailable`. Start the server without `DATABASE_URL` to use engine v2.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PayloadTooLarge:
+      description: |
+        A value is over the journal's limit, and nothing was stored. The arguments of a
+        call can have 8 MiB (code `payload_too_large`): the call has no step, so do not
+        send it upstream. A request can have 64 MiB (code `request_too_large`).
       content:
         application/json:
           schema:
@@ -6706,6 +6834,11 @@ components:
         A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
         in `value`. A larger value is stored once by content hash: `sha256` names it, and
         getPayload returns it. A span keeps only a truncated copy.
+
+        The journal stores at most 8 MiB of one value. A result or a run output over it
+        has `truncated`, and its value is an object in place of the original:
+        `_truncated` is true, `original_size_bytes` is the size of the original, and
+        `preview` is the start of its JSON text.
       required: [size_bytes]
       properties:
         value:
@@ -6718,6 +6851,9 @@ components:
           type: integer
           format: int64
           description: The size of the value's JSON bytes
+        truncated:
+          type: boolean
+          description: True when the original was over 8 MiB, and the value has only its start
 
     ProcessIdentity:
       type: object
@@ -6789,6 +6925,7 @@ components:
           minLength: 1
         run_key:
           type: string
+          minLength: 1
           description: With `name`, makes the create idempotent. The same name and key return the same run.
         capture_group:
           type: string
@@ -6933,7 +7070,7 @@ components:
         status:
           $ref: '#/components/schemas/FinishRunStatus'
         output:
-          description: The run output (any valid JSON)
+          description: The run output (any valid JSON). The journal truncates one over 8 MiB.
         error:
           type: string
 
@@ -7039,7 +7176,12 @@ components:
           description: The order of begin in the run, for display and for "fork through step N"
         step_key:
           type: string
-          description: '`{server}/{tool}:{args_hash[0:16]}#{occurrence}`, or `{step_name}#{occurrence}`'
+          description: |
+            The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and
+            a number that the server counts in the run, from 1. It differs from
+            `occurrence`, which the caller counts in its pass, when two passes of the run
+            make the same call at the same time. A caller takes the key from the server's
+            answers and does not compute it.
         kind:
           $ref: '#/components/schemas/StepKind'
         server:
@@ -7050,7 +7192,12 @@ components:
           type: string
         args_hash:
           type: string
-          description: SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores
+          description: |
+            SHA-256 of the canonical JSON of the arguments, without the paths that policy
+            ignores. The canonical JSON is RFC 8785 with two differences: an integer that a
+            double cannot hold keeps all its digits, so two large ids are two calls, and
+            `null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library
+            can therefore differ: use the hash in the server's answers.
         effect:
           $ref: '#/components/schemas/StepEffect'
         status:
@@ -7083,10 +7230,12 @@ components:
           description: The recorded step whose result a `replayed` step served
         resumed:
           type: boolean
-          description: True when a new pass of the run got this step's recorded result
+          description: True when a new pass of the run got this step's recorded result or error
         diverged:
           type: boolean
-          description: True for a model step whose call differed from the recorded one
+          description: |
+            True for a model step whose call differed from the recorded one, and for a step
+            with a `step_name` that a new pass called with other arguments
         gate_id:
           type: string
         compensates_seq:
@@ -7121,7 +7270,9 @@ components:
         client_call_id:
           type: string
           minLength: 1
-          description: The caller's id for this call. A repeated begin with the same id returns the first answer.
+          description: |
+            The caller's id for this call, unique in the run. A repeated begin with the same
+            id makes no new step.
         executor_id:
           type: string
           minLength: 1
@@ -7129,15 +7280,26 @@ components:
         pass_id:
           type: string
           minLength: 1
-          description: One pass of a caller over the run, such as one shim process or one SDK attempt
+          description: |
+            One pass of a caller over the run, such as one shim process or one SDK attempt.
+            Each pass has its own executor: the server resumes the steps of a pass only
+            after the attachment of its executor ended, so a new pass with the executor of
+            the earlier one runs all its calls again. A program that starts its next pass
+            itself closes the attachment of the last one first. beginCall then waits up to
+            250 ms for the server to see that; an explicit detach is future work.
         occurrence:
           type: integer
           format: int32
           minimum: 1
           description: |
             The caller counts it: the number of earlier calls in this pass with the same
-            call key, plus one. It starts again at 1 in a new run. The server does not
-            count it.
+            call key, plus one. It starts again at 1 in a new pass. The server does not
+            count it. A denied call counts too. A call that the caller abandoned does not:
+            an agent makes it again, and a later pass makes the two once.
+
+            A caller that compares arguments in its own way, such as by their text, can
+            count other numbers than by the `args_hash` of the server. A new pass still gets
+            each recorded result once.
         jsonrpc_id:
           type: string
           description: The JSON-RPC id of the agent's request, as text
@@ -7151,14 +7313,20 @@ components:
           description: The tool name. Required for kinds `mcp` and `tool`.
         step_name:
           type: string
-          description: An SDK step name. The step key is then `{step_name}#{occurrence}`.
+          description: |
+            An SDK step name, which is then the call key. Required for kind `step`. Give
+            each logical step of the program its own name. The server tells steps with one
+            name apart by their arguments, or else by their `occurrence`. When both change
+            in a new pass, it cannot: a step can then get the outcome of another one, with
+            `diverged`, or run again.
         args:
-          description: The call's arguments (any valid JSON)
+          description: The call's arguments (any valid JSON), at most 8 MiB
         effect_hint:
           $ref: '#/components/schemas/StepEffect'
           description: |
             The effect that the caller knows, from the tool's `readOnlyHint` or the SDK
-            decorator. A policy rule wins over it.
+            decorator. A policy rule wins over it. Without it the call counts as a write.
+            So does a call of kind `mcp` whose server no policy trusts for `readOnlyHint`.
         trace_context:
           $ref: '#/components/schemas/TraceContext'
 
@@ -7197,6 +7365,11 @@ components:
         resumed:
           type: boolean
           description: For `replay`. True when the result comes from an earlier pass of this run, not from a source run.
+        truncated:
+          type: boolean
+          description: |
+            For `replay`. True when the original result was over 8 MiB. `result` is then the
+            object that PayloadRef describes, with the start of the original.
         source:
           $ref: '#/components/schemas/StepRef'
           description: For `replay`. The recorded step.
@@ -7236,7 +7409,9 @@ components:
           type: string
           minLength: 1
         result:
-          description: The full upstream result (any valid JSON)
+          description: |
+            The full upstream result (any valid JSON). The journal keeps the start of one
+            over 8 MiB. `null` is a result too, but with an `error` it counts as no result.
         is_error:
           type: boolean
           default: false
