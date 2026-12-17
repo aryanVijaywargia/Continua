@@ -20,6 +20,11 @@
 // (additionalProperties), an object in the path or the query string, or a header or
 // cookie parameter.
 //
+// x-continua-payload-free on a parameter or a body property marks an input that reads
+// payload text. It lists the values that read none: some of the enum of an array, or []
+// for an input that a caller without payloads cannot use, which cannot be a required one.
+// Generation cannot tell which inputs read payload text: mark those by hand.
+//
 // A tool that takes limit and offset pages by offset; one that takes limit and after or
 // cursor pages by cursor. The dispatcher continues a cut page with them.
 //
@@ -90,7 +95,14 @@ type tool struct {
 	bodyParams          []string
 	inputSchema         []byte
 	paging              string
+	payloadInputs       []payloadInput
 	entities, untrusted []located
+}
+
+// payloadInput is an input that reads payload text, with the values that read none.
+type payloadInput struct {
+	name string
+	free []string
 }
 
 // located is an entity kind or an untrusted source, and where the answer holds it.
@@ -244,7 +256,7 @@ func parseExtension(v any) (tool, error) {
 func (d *doc) input(t *tool, item, op node) error {
 	properties := node{}
 	var required []string
-	add := func(name string, schema node, isRequired bool) error {
+	add := func(name string, schema node, isRequired bool, payloadFree any) error {
 		if name == "project_id" {
 			return errors.New("an input cannot be named project_id: the dispatcher sets the project")
 		}
@@ -258,6 +270,14 @@ func (d *doc) input(t *tool, item, op node) error {
 		if isRequired {
 			required = append(required, name)
 		}
+		if payloadFree == nil {
+			return nil
+		}
+		free, err := freeValues(payloadFree, schema, isRequired)
+		if err != nil {
+			return fmt.Errorf("input %s: x-continua-payload-free: %w", name, err)
+		}
+		t.payloadInputs = append(t.payloadInputs, payloadInput{name: name, free: free})
 		return nil
 	}
 
@@ -289,7 +309,7 @@ func (d *doc) input(t *tool, item, op node) error {
 			return fmt.Errorf("parameter %s: a %s parameter cannot be a tool input", name, in)
 		}
 		isRequired, _ := p["required"].(bool)
-		if err := add(name, schema, isRequired || in == "path"); err != nil {
+		if err := add(name, schema, isRequired || in == "path", p["x-continua-payload-free"]); err != nil {
 			return err
 		}
 	}
@@ -305,7 +325,7 @@ func (d *doc) input(t *tool, item, op node) error {
 			return fmt.Errorf("body property %s: %w", name, err)
 		}
 		t.bodyParams = append(t.bodyParams, name)
-		if err := add(name, schema, slices.Contains(bodyRequired, any(name))); err != nil {
+		if err := add(name, schema, slices.Contains(bodyRequired, any(name)), raw["x-continua-payload-free"]); err != nil {
 			return err
 		}
 	}
@@ -313,12 +333,34 @@ func (d *doc) input(t *tool, item, op node) error {
 	slices.Sort(t.pathParams)
 	slices.Sort(t.queryParams)
 	slices.Sort(required)
+	slices.SortFunc(t.payloadInputs, func(a, b payloadInput) int { return strings.Compare(a.name, b.name) })
 	schema := node{"type": "object", "properties": properties, "additionalProperties": false}
 	if len(required) > 0 {
 		schema["required"] = required
 	}
 	t.inputSchema, err = json.Marshal(schema)
 	return err
+}
+
+// freeValues reads x-continua-payload-free of the input with the given schema.
+func freeValues(v any, schema node, isRequired bool) ([]string, error) {
+	list, ok := v.([]any)
+	if !ok {
+		return nil, errors.New("want a list of values")
+	}
+	if len(list) == 0 && isRequired {
+		return nil, errors.New("a required input needs a value that reads no payload text")
+	}
+	items, _ := schema["items"].(node)
+	free := make([]string, len(list))
+	for i, value := range list {
+		name, isString := value.(string)
+		if !isString || !hasType(schema, "array") || !slices.Contains(asList(items["enum"]), value) {
+			return nil, fmt.Errorf("%v is not a string in the enum of an array input", value)
+		}
+		free[i] = name
+	}
+	return free, nil
 }
 
 // parameters returns the operation's parameters and those of its path item that the
@@ -724,6 +766,17 @@ var Registry = []Tool{
 			}
 		}
 		fmt.Fprintf(&b, "InputSchema: json.RawMessage(%q),\n", t.inputSchema)
+		if len(t.payloadInputs) > 0 {
+			b.WriteString("PayloadInputs: []PayloadInput{\n")
+			for _, in := range t.payloadInputs {
+				if len(in.free) == 0 {
+					fmt.Fprintf(&b, "{Name: %q},\n", in.name)
+				} else {
+					fmt.Fprintf(&b, "{Name: %q, Free: %s},\n", in.name, goStrings(in.free))
+				}
+			}
+			b.WriteString("},\n")
+		}
 		renderLocated(&b, "Entities", "Entity", "Kind", t.entities)
 		renderLocated(&b, "Untrusted", "UntrustedField", "Source", t.untrusted)
 		b.WriteString("},\n")

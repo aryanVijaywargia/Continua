@@ -40,10 +40,23 @@ type Tool struct {
 	// offset, "cursor" when it takes limit and after or cursor, else empty.
 	Paging string
 
+	// PayloadInputs are the arguments that read payload text.
+	PayloadInputs []PayloadInput
+
 	// Entities are the traces, spans and sessions of an answer, which get a url.
 	Entities []Entity
 	// Untrusted are the fields of an answer that hold ingested payloads.
 	Untrusted []UntrustedField
+}
+
+// PayloadInput is an argument that reads payload text, such as a pattern to search for
+// (x-continua-payload-free). A caller that may not read payloads could work out the text
+// from the answers, so it may use the values in Free only.
+type PayloadInput struct {
+	Name string
+	// Free are the values of the argument, an array, that read no payload text. With none,
+	// such a caller cannot use the argument.
+	Free []string
 }
 
 // Entity locates the objects of one kind in an answer.

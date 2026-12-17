@@ -30,9 +30,11 @@ import (
 
 const (
 	consoleURL = "http://console.test:8080"
-	// payloadText is in every payload of the seeded traces, and past character 160 of
-	// each error message. It is one word, because a search snippet marks each word.
+	// payloadText is in every payload of the seeded traces. It is one word, because a
+	// search snippet marks each word.
 	payloadText = "PAYLOADTEXT"
+	// errorEnd is past character 160 of each error message.
+	errorEnd = "ERROREND"
 	// userEmail is in the plain fields and the payloads of the seeded traces.
 	userEmail = "ann@example.com"
 )
@@ -66,7 +68,7 @@ func newWorld(t *testing.T) *world {
 		batch.Spans = append(batch.Spans, ingest.SpanInput{
 			TraceID: id, SpanID: id + "-span", Name: "send", Type: testutil.StrPtr("tool"), Status: testutil.StrPtr("failed"),
 			StartTime: t0, EndTime: testutil.Ptr(t0.Add(time.Second)),
-			StatusMessage: testutil.StrPtr("connection refused " + strings.Repeat(".", 160) + payloadText + " " + userEmail),
+			StatusMessage: testutil.StrPtr("connection refused " + strings.Repeat(".", 160) + errorEnd + " " + userEmail),
 			Input:         data, Output: payloadText, Metadata: data,
 		})
 		batch.Events = append(batch.Events, ingest.EventInput{
@@ -90,7 +92,7 @@ func newWorld(t *testing.T) *world {
 		args: map[string]any{
 			"/api/traces/": first.ID, "/api/sessions/": *first.SessionID, "span_uuid": spans[0].ID,
 			"baseline_trace_id": first.ID, "candidate_trace_id": second.ID,
-			"pattern": payloadText, // find_in_trace (#615)
+			"pattern": payloadText,
 			"query":   payloadText, // search_spans (#614)
 		},
 		trace: first,
@@ -148,6 +150,7 @@ func TestToolsReturnPayloadTextOnlyOnRequest(t *testing.T) {
 			text, isError := call(t, client, tool.Name, w.argsFor(t, tool))
 			require.False(t, isError, text)
 			assert.NotContains(t, text, payloadText)
+			assert.NotContains(t, text, errorEnd)
 			assert.LessOrEqual(t, len(text), tool.MaxResultBytes)
 			var result map[string]any
 			require.NoError(t, json.Unmarshal([]byte(text), &result))
@@ -197,7 +200,11 @@ func TestResultWithoutPayloads(t *testing.T) {
 
 	text, isError = call(t, client, "list_spans", map[string]any{"id": w.trace.ID, "include_payload": true})
 	require.False(t, isError, text)
-	assert.Contains(t, text, payloadText, "include_payload returns the whole error")
+	assert.Contains(t, text, errorEnd, "include_payload returns the whole error")
+
+	text, isError = call(t, client, "get_span", map[string]any{"id": w.trace.ID, "span_uuid": w.args["span_uuid"], "include_payload": true})
+	require.False(t, isError, text)
+	assert.Contains(t, text, `"source":"span.payload"`, "get_span returns a window of the text")
 }
 
 // NoPayloads removes the argument, so no call gets payload text.
@@ -217,8 +224,37 @@ func TestNoPayloads(t *testing.T) {
 	}
 }
 
+// With NoPayloads, no free-text argument tells whether payload text matches it: a call
+// with text of the payloads and one with other text get the same answer. A client could
+// otherwise work out the text, one guess at a time. A new argument runs here without a
+// change; one that reads payload text needs x-continua-payload-free in openapi.yaml.
+func TestNoPayloadsAnswersNoGuess(t *testing.T) {
+	w := newWorld(t)
+	client := w.connect(t, mcpserver.Options{NoPayloads: true})
+	list, err := client.ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	guesses := 0
+	for i := range tools.Registry {
+		tool := &tools.Registry[i]
+		for name, schema := range list.Tools[i].InputSchema.(map[string]any)["properties"].(map[string]any) {
+			property := schema.(map[string]any)
+			if property["type"] != "string" || property["format"] != nil || property["enum"] != nil {
+				continue
+			}
+			guesses++
+			const wrong = "WRONGGUESS"
+			hit, hitIsError := call(t, client, tool.Name, with(w.argsFor(t, tool), name, payloadText))
+			miss, missIsError := call(t, client, tool.Name, with(w.argsFor(t, tool), name, wrong))
+			assert.Equal(t, missIsError, hitIsError, "%s %s", tool.Name, name)
+			assert.Equal(t, strings.ReplaceAll(miss, wrong, payloadText), hit, "%s %s", tool.Name, name)
+		}
+	}
+	assert.Positive(t, guesses)
+}
+
 // The tool list is the registry: names, descriptions, schemas and the read-only hint.
-// Each tool with payloads also takes include_payload.
+// Each tool with payloads also takes include_payload. With NoPayloads, a schema has no
+// value that reads payload text, and the description says so.
 func TestToolList(t *testing.T) {
 	w := newWorld(t)
 	for _, noPayloads := range []bool{false, true} {
@@ -228,7 +264,7 @@ func TestToolList(t *testing.T) {
 		for i, got := range list.Tools {
 			want := &tools.Registry[i]
 			assert.Equal(t, want.Name, got.Name)
-			assert.Equal(t, want.Description, got.Description)
+			assert.True(t, strings.HasPrefix(got.Description, want.Description))
 			assert.Equal(t, want.ReadOnly, got.Annotations.ReadOnlyHint)
 
 			var schema map[string]any
@@ -239,6 +275,22 @@ func TestToolList(t *testing.T) {
 			if offered {
 				assert.Equal(t, "boolean", include["type"])
 				delete(properties, "include_payload")
+			}
+			limited := noPayloads && len(want.PayloadInputs) > 0
+			assert.Equal(t, !limited, got.Description == want.Description, want.Name)
+			if limited {
+				wantProperties := schema["properties"].(map[string]any)
+				for _, input := range want.PayloadInputs {
+					if len(input.Free) == 0 {
+						delete(wantProperties, input.Name)
+						continue
+					}
+					free := make([]any, len(input.Free))
+					for i, value := range input.Free {
+						free[i] = value
+					}
+					wantProperties[input.Name].(map[string]any)["items"].(map[string]any)["enum"] = free
+				}
 			}
 			assert.Equal(t, schema, got.InputSchema)
 		}
@@ -345,6 +397,7 @@ func TestDebugTracePrompt(t *testing.T) {
 		require.NoError(t, err)
 		text := prompt.Messages[0].Content.(*mcp.TextContent).Text
 		assert.Contains(t, text, w.trace.ID.String())
+		assert.Contains(t, text, "1. Call get_trace_digest")
 		assert.Equal(t, !noPayloads, strings.Contains(text, "include_payload"))
 		var named []string
 		for _, word := range strings.FieldsFunc(text, func(r rune) bool { return r != '_' && (r < 'a' || r > 'z') }) {

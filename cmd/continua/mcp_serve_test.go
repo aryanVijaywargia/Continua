@@ -93,7 +93,7 @@ func demoToolArgs(t *testing.T, c *mcpClient, candidateID string) map[string]any
 	return map[string]any{
 		"/api/traces/": trace.ID, "/api/sessions/": trace.SessionID, "span_uuid": spans.Spans[0].ID,
 		"baseline_trace_id": trace.ID, "candidate_trace_id": candidateID,
-		"pattern": "stalled", // find_in_trace (#615)
+		"pattern": "stalled",
 		"query":   "stalled", // search_spans (#614)
 	}
 }
@@ -169,6 +169,83 @@ func TestMCPServeFlags(t *testing.T) {
 	require.Len(t, traces.Traces, 3)
 	assert.True(t, strings.HasPrefix(traces.Traces[0].URL, "https://traces.example.com/traces/"), traces.Traces[0].URL)
 	client.stop(t)
+}
+
+// With --no-payloads, find_in_trace and get_span give no sign of whether payload text
+// matches a guess. QA read an API key from a span's input, one guess at a time, when they
+// did (#697). find_in_trace still searches the span names.
+func TestMCPServeWithoutPayloadsAnswersNoGuess(t *testing.T) {
+	setMCPTestEnv(t)
+	// The sample span plan_first_check has this in its input, and this key in its output.
+	const right, wrong = "Plan the first dependency", "Plan the last dependency"
+	const rightKey, wrongKey = "output.first_check", "output.last_check"
+
+	ask := func(c *mcpClient, tool string, args map[string]any) (text string, isError bool) {
+		t.Helper()
+		result, err := c.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		require.NoError(t, err)
+		return result.Content[0].(*mcp.TextContent).Text, result.IsError
+	}
+	type guess struct {
+		tool        string
+		right, miss map[string]any
+	}
+	guesses := func(c *mcpClient) []guess {
+		values := demoToolArgs(t, c, "")
+		id, span := values["/api/traces/"], values["span_uuid"]
+		find := func(pattern string, fields ...any) map[string]any {
+			args := map[string]any{"id": id, "pattern": pattern}
+			if len(fields) > 0 {
+				args["fields"] = fields[0]
+			}
+			return args
+		}
+		read := func(name string, value any) map[string]any {
+			return map[string]any{"id": id, "span_uuid": span, name: value}
+		}
+		return []guess{
+			{"find_in_trace", find(right), find(wrong)},
+			{"get_span", read("grep", right), read("grep", wrong)},
+			{"get_span", read("json_path", rightKey), read("json_path", wrongKey)},
+			{"get_span", read("max_chars", 10), read("max_chars", 10000)},
+			{"get_span", read("offset", 10), read("offset", 10000)},
+			{"find_in_trace", find(right, nil), find(wrong, nil)},
+			{"find_in_trace", find(right, []string{}), find(wrong, []string{})},
+			{"find_in_trace", find(right, "input"), find(wrong, "input")},
+			{"find_in_trace", find(right, []string{"input"}), find(wrong, []string{"input"})},
+			{"find_in_trace", find(right, []string{"name", "input"}), find(wrong, []string{"name", "input"})},
+			{"find_in_trace", find(right, []any{nil}), find(wrong, []any{nil})},
+			{"find_in_trace", find(right, "name,input"), find(wrong, "name,input")},
+		}
+	}
+
+	open := startMCP(t, "--project", "demo")
+	for _, g := range guesses(open)[:5] {
+		right, _ := ask(open, g.tool, g.right)
+		miss, _ := ask(open, g.tool, g.miss)
+		assert.NotEqual(t, miss, right, "%s %v must tell a right guess without --no-payloads, or this test checks nothing", g.tool, g.right)
+	}
+	open.stop(t)
+
+	closed := startMCP(t, "--project", "demo", "--no-payloads")
+	for _, g := range guesses(closed) {
+		right, rightIsError := ask(closed, g.tool, g.right)
+		miss, missIsError := ask(closed, g.tool, g.miss)
+		assert.Equal(t, missIsError, rightIsError, "%s %v", g.tool, g.right)
+		assert.Equal(t, miss, right, "%s %v", g.tool, g.right)
+		if g.tool == "get_span" {
+			assert.True(t, rightIsError, "%v", g.right)
+		}
+	}
+	for _, fields := range []any{nil, []string{"name"}, []string{"name", "status_message"}} {
+		var found struct{ Matches []struct{ Field string } }
+		closed.result(t, "find_in_trace", map[string]any{
+			"id": demoToolArgs(t, closed, "")["/api/traces/"], "pattern": "plan_first", "fields": fields,
+		}, &found)
+		require.Len(t, found.Matches, 1, "%v", fields)
+		assert.Equal(t, "name", found.Matches[0].Field)
+	}
+	closed.stop(t)
 }
 
 // The process redacts with the project's setting, which it reads at each call. An idle

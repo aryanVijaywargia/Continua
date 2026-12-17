@@ -181,6 +181,25 @@ func TestParse_Paging(t *testing.T) {
 	}
 }
 
+// x-continua-payload-free names the values of an input that read no payload text.
+func TestParse_PayloadInputs(t *testing.T) {
+	t.Parallel()
+	spec := strings.Replace(string(specWith(filters)), "          schema: {type: string, enum: [a, b], examples: [a]}\n", `          x-continua-payload-free: []
+          schema: {type: string}
+        - name: fields
+          in: query
+          x-continua-payload-free: [a]
+          schema: {type: array, items: {type: string, enum: [a, b]}}
+`, 1)
+	tools, err := parse([]byte(spec))
+	require.NoError(t, err)
+	assert.Equal(t, []payloadInput{{name: "fields", free: []string{"a"}}, {name: "kind", free: []string{}}}, tools[0].payloadInputs)
+	code, err := render(tools)
+	require.NoError(t, err)
+	assert.Contains(t, string(code), `{Name: "fields", Free: []string{"a"}},`)
+	assert.Contains(t, string(code), `{Name: "kind"},`)
+}
+
 // A tool input must be flat and name no project, and the extension complete. An entity
 // must carry the ids of its link, free-form answer data must be marked untrusted, and
 // an answer must leave the dispatcher's own fields free.
@@ -210,6 +229,10 @@ func TestParse_Rejects(t *testing.T) {
 		{name: "project_id in the body", old: "                filter:\n", new: "                project_id: {type: string}\n                filter:\n", wantErr: "an input cannot be named project_id"},
 		{name: "project_id in the path", old: "- name: id\n", new: "- name: project_id\n", wantErr: "an input cannot be named project_id"},
 		{name: "include_payload", old: "- name: id\n", new: "- name: include_payload\n", wantErr: "an input cannot be named include_payload"},
+		{name: "payload-free values that are no list", old: kind, new: kind + "\n          x-continua-payload-free: true", wantErr: "input kind: x-continua-payload-free: want a list of values"},
+		{name: "payload-free values of a scalar", old: kind, new: kind + "\n          x-continua-payload-free: [a]", wantErr: "a is not a string in the enum of an array input"},
+		{name: "a payload-free value outside the enum", old: kind, new: "schema: {type: array, items: {type: string, enum: [a, b]}}\n          x-continua-payload-free: [a, c]", wantErr: "c is not a string in the enum of an array input"},
+		{name: "a required input without a payload-free value", old: "                filter:\n", new: "                filter:\n                  x-continua-payload-free: []\n", wantErr: "input filter: x-continua-payload-free: a required input needs a value"},
 		{name: "two inputs of one name", old: "filter:\n", new: "kind:\n", wantErr: `two inputs are named "kind"`},
 		{name: "a missing field", old: "        readOnly: true\n", wantErr: "needs name, description, readOnly and maxResultBytes"},
 		{name: "an unknown field", old: "readOnly: true\n", new: "readOnly: true\n        hidden: true\n", wantErr: `unknown field "hidden"`},

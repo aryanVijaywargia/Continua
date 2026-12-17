@@ -71,7 +71,7 @@ the `default` project.
 | Flag | Default | Purpose |
 | --- | --- | --- |
 | `--project` | `default` | The name of the project to read. It must exist |
-| `--no-payloads` | off | Never return the text of prompts, outputs, metadata and events |
+| `--no-payloads` | off | Never return or search the text of prompts, outputs, metadata and events |
 | `--console-url` | From `HOST` and `PORT`: `http://127.0.0.1:8080` | The address that the links in the results start with. Set it when your server uses another address or port. It takes no query and no fragment |
 
 If you set `CONTINUA_HOME` or `DATABASE_URL` for the server, set the same value in the
@@ -143,15 +143,26 @@ console, and the first 160 characters of error messages. It leaves out prompts, 
 metadata objects, and event messages and data. `omitted_payloads` in the result names what
 it left out.
 
-An agent gets that text when it sets `include_payload` to `true` on a call. With
-`--no-payloads` the argument does not exist, and no call returns the text. Names, ids, tags
-and the start of error messages always stay, so do not put private data in them.
+An agent gets that text when it sets `include_payload` to `true` on a call. `get_span`
+returns it in windows of 4,000 characters, with `next_offset` for the next one.
+
+With `--no-payloads`, the argument does not exist and no call returns the text. No call
+searches it either, because an agent could work out the text from the matches, one guess at
+a time. `find_in_trace` searches only span names and error messages, and `get_span` takes
+no `grep`, `json_path`, `offset` or `max_chars`.
+
+Names, ids, tags and the start of error messages always stay, so do not put private data in
+them. A search reads the whole error message, so an agent can also work out the part after
+the first 160 characters.
 
 The project setting **Redact secrets and PII** is on by default and applies to every result,
 with or without payloads. The agent sees a placeholder such as `[SECRET_1]` or `[EMAIL_1]`.
 Over stdio, a value keeps its placeholder until the process ends. Over `/v1/mcp`, the
-numbers start again in each result. Redaction is best effort: a secret that matches no known
-pattern goes through.
+numbers start again in each result.
+
+Redaction is best effort. A secret that matches no known pattern goes through. A search
+matches the original text, so an agent that makes many guesses with `find_in_trace` or
+`grep` can work out a value behind a placeholder.
 
 ## Traces can hold hostile text
 

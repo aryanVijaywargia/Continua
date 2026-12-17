@@ -16,6 +16,8 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -41,7 +43,9 @@ type Options struct {
 	// ConsoleURL is the address of the Continua console, such as http://localhost:8080.
 	// The links of the results start with it.
 	ConsoleURL string
-	// NoPayloads removes the argument include_payload and all payload text.
+	// NoPayloads removes the argument include_payload, all payload text, and each argument
+	// value that reads payload text: from the answers to it, a client could work out the
+	// text.
 	NoPayloads bool
 	// OneRequest says that the server answers one request only, as NewHandler's do. The
 	// placeholders of redacted values then start again in each result.
@@ -87,7 +91,7 @@ func New(opts *Options) (*mcp.Server, error) {
 		}
 		m.AddTool(&mcp.Tool{
 			Name:        tool.Name,
-			Description: tool.Description,
+			Description: s.description(tool),
 			InputSchema: schema,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: tool.ReadOnly},
 		}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -151,11 +155,17 @@ func (s *server) offersPayloads(tool *tools.Tool) bool {
 	return !s.NoPayloads && len(tool.Untrusted) > 0
 }
 
-// inputSchema returns the tool's input schema, with include_payload when the tool offers it.
-func (s *server) inputSchema(tool *tools.Tool) (any, error) {
-	if !s.offersPayloads(tool) {
-		return tool.InputSchema, nil
+// description returns the tool's description, and says so when NoPayloads limits the tool.
+func (s *server) description(tool *tools.Tool) string {
+	if s.NoPayloads && len(tool.PayloadInputs) > 0 {
+		return tool.Description + " On this server, the tool does not read, search or return payload text."
 	}
+	return tool.Description
+}
+
+// inputSchema returns the tool's input schema, with include_payload when the tool offers
+// it. With NoPayloads, it has only the values that read no payload text.
+func (s *server) inputSchema(tool *tools.Tool) (any, error) {
 	var schema map[string]any
 	if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
 		return nil, err
@@ -164,7 +174,23 @@ func (s *server) inputSchema(tool *tools.Tool) (any, error) {
 	if !ok {
 		return nil, errors.New("no properties")
 	}
-	properties[includePayload] = json.RawMessage(includePayloadSchema)
+	if s.offersPayloads(tool) {
+		properties[includePayload] = json.RawMessage(includePayloadSchema)
+	}
+	if s.NoPayloads {
+		for _, input := range tool.PayloadInputs {
+			if len(input.Free) == 0 {
+				delete(properties, input.Name)
+				continue
+			}
+			property, _ := properties[input.Name].(map[string]any)
+			items, ok := property["items"].(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("%s is not an array", input.Name)
+			}
+			items["enum"] = input.Free
+		}
+	}
 	return schema, nil
 }
 
@@ -180,6 +206,11 @@ func (s *server) call(ctx context.Context, tool *tools.Tool, args json.RawMessag
 	if !withPayloads {
 		opts = append(opts, tools.OmitPayloads())
 	}
+	if s.NoPayloads {
+		if args, err = payloadFree(tool, args); err != nil {
+			return nil, err
+		}
+	}
 
 	source, closeSource, err := s.Open(ctx)
 	if err != nil {
@@ -194,14 +225,12 @@ func (s *server) call(ctx context.Context, tool *tools.Tool, args json.RawMessag
 
 // takeIncludePayload returns the value of include_payload and the other arguments. When
 // it is true and the tool reads payload text in windows of max_chars characters, as
-// get_span does with #615, the default window applies, so that a client pages through a
+// get_span does, the default window applies, so that a client pages through a
 // long payload.
 func takeIncludePayload(tool *tools.Tool, args json.RawMessage) (bool, json.RawMessage, error) {
-	var fields map[string]json.RawMessage
-	if len(args) > 0 {
-		if err := json.Unmarshal(args, &fields); err != nil {
-			return false, nil, fmt.Errorf("%w: the arguments are not a JSON object: %w", tools.ErrInvalidArguments, err)
-		}
+	fields, err := decodeArgs(args)
+	if err != nil {
+		return false, nil, err
 	}
 	raw, ok := fields[includePayload]
 	if !ok {
@@ -227,4 +256,52 @@ func takeIncludePayload(tool *tools.Tool, args json.RawMessage) (bool, json.RawM
 	}
 	rest, err := json.Marshal(fields)
 	return include, rest, err
+}
+
+// payloadFree checks that the arguments read no payload text, and returns them with the
+// values that read none where the tool would otherwise read every field.
+func payloadFree(tool *tools.Tool, args json.RawMessage) (json.RawMessage, error) {
+	if len(tool.PayloadInputs) == 0 {
+		return args, nil
+	}
+	fields, err := decodeArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	for _, input := range tool.PayloadInputs {
+		raw, set := fields[input.Name]
+		if len(input.Free) == 0 {
+			if set {
+				return nil, fmt.Errorf("%w: %s takes no argument %q on this server, which gives no payload text", tools.ErrInvalidArguments, tool.Name, input.Name)
+			}
+			continue
+		}
+		// An absent, null or empty list makes the tool read every field.
+		values := []string{}
+		if set && json.Unmarshal(raw, &values) != nil || slices.ContainsFunc(values, func(v string) bool { return !slices.Contains(input.Free, v) }) {
+			return nil, fmt.Errorf("%w: %s must be a list of %s on this server, which gives no payload text",
+				tools.ErrInvalidArguments, input.Name, strings.Join(input.Free, ", "))
+		}
+		if len(values) == 0 {
+			values = input.Free
+		}
+		if fields[input.Name], err = json.Marshal(values); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(fields)
+}
+
+// decodeArgs returns the arguments of a call by name. A call without arguments has none.
+func decodeArgs(args json.RawMessage) (map[string]json.RawMessage, error) {
+	fields := map[string]json.RawMessage{}
+	if len(args) > 0 {
+		if err := json.Unmarshal(args, &fields); err != nil {
+			return nil, fmt.Errorf("%w: the arguments are not a JSON object: %w", tools.ErrInvalidArguments, err)
+		}
+	}
+	if fields == nil { // The arguments are null.
+		fields = map[string]json.RawMessage{}
+	}
+	return fields, nil
 }
