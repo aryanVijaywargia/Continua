@@ -255,7 +255,8 @@ func ftsQuery(query string) string {
 // SearchesPlainWords implements store.Store.
 func (s *Store) SearchesPlainWords() bool { return true }
 
-// SearchSpans implements store.Store. fts_meta finds the query's words in a span's name,
+// SearchSpans implements store.Store. With search.InPayloads, fts_payload finds the query's
+// words in the payload text, and ranks the spans by bm25. Else fts_meta finds them in a span's name,
 // status message or span_id, and ranks the spans by bm25. The query also matches one of
 // the three as a substring whose ASCII letters fold case: "timeout" matches
 // "ReadTimeoutError", and a pasted part of an id finds its span. Such a span has no
@@ -285,6 +286,23 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 			CROSS JOIN traces t ON t.id = s.trace_id
 			CROSS JOIN span_vec v ON v.doc_id = d.doc_id`
 		snippet, orderBy = "NULL", "vec_distance_cosine(v.embedding, @near), s.start_time DESC, s.id DESC"
+	} else if search.InPayloads {
+		args = append(args, sql.Named("match", ftsQuery(query)), sql.Named("redacted", search.PayloadsRedacted))
+		// The index holds no text, so the caller makes the snippets. A document past the
+		// cursor can be one of an index of the other form, which a delete left behind.
+		with = `WITH found AS MATERIALIZED (
+				SELECT d.span_rowid, f.rank FROM fts_payload f
+				CROSS JOIN fts_payload_docs d ON d.span_rowid = f.rowid
+				WHERE fts_payload MATCH @match AND d.project_id = @project_id AND d.stale = 0
+				  AND d.span_rowid <= (SELECT spans_through FROM fts_payload_state WHERE project_id = @project_id AND redacted = @redacted)
+			) `
+		from = `found
+			CROSS JOIN spans s ON s.rowid = found.span_rowid
+			CROSS JOIN traces t ON t.id = s.trace_id`
+		snippet, orderBy = "NULL", "s.start_time DESC, s.id DESC"
+		if !search.Unranked {
+			orderBy = "found.rank, " + orderBy
+		}
 	} else {
 		args = append(args, sql.Named("match", ftsQuery(query)), sql.Named("pattern", containsPattern(query)))
 		// found holds each matching span once: the spans whose words match, then those that

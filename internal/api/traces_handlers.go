@@ -197,7 +197,8 @@ func (s *Server) SearchTraces(w http.ResponseWriter, r *http.Request, _ SearchTr
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// SearchSpans finds spans by keyword or by meaning, with the filters of SearchTraces.
+// SearchSpans finds spans by keyword or by meaning, with the filters of SearchTraces, or
+// by keyword in their payload text.
 //
 //nolint:gocritic // Signature is generated from the OpenAPI contract.
 func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpansParams) {
@@ -213,7 +214,12 @@ func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpa
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	inPayloads := req.InPayloads != nil && *req.InPayloads
 	if req.Mode != nil && *req.Mode != Keyword {
+		if inPayloads {
+			writeError(w, http.StatusBadRequest, "invalid_request", errPayloadMode.Error())
+			return
+		}
 		s.searchSpansRanked(w, r, scope, &req)
 		return
 	}
@@ -233,22 +239,33 @@ func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpa
 	defer cancel()
 	// One span past the page tells whether another page follows.
 	search := store.SpanSearch{
-		Scope:   scope,
-		Query:   query,
-		Filters: storeFilters(req.Filters),
-		Limit:   limit + 1,
-		Offset:  offset,
+		Scope:      scope,
+		Query:      query,
+		Filters:    storeFilters(req.Filters),
+		Limit:      limit + 1,
+		Offset:     offset,
+		InPayloads: inPayloads,
+	}
+	var resp SpanSearchResponse
+	if inPayloads {
+		coverage, err := s.preparePayloadSearch(ctx, &search)
+		if err != nil {
+			writeSearchError(w, err, "Failed to search spans")
+			return
+		}
+		resp.IndexCoverage = &coverage
 	}
 	matches, err := s.searchSpans(ctx, &search)
-	if err != nil {
-		writeSearchError(w, err, "Failed to search spans")
-		return
-	}
-
-	var resp SpanSearchResponse
 	if len(matches) > int(limit) {
 		matches = matches[:limit]
 		resp.NextCursor = offsetCursor(offset + limit)
+	}
+	if err == nil && inPayloads {
+		err = s.setPayloadSnippets(ctx, &search, matches)
+	}
+	if err != nil {
+		writeSearchError(w, err, "Failed to search spans")
+		return
 	}
 	resp.Spans = make([]SpanSearchHit, len(matches))
 	for i := range matches {
@@ -278,6 +295,8 @@ func writeSearchError(w http.ResponseWriter, err error, message string) {
 	case errors.As(err, &traceFilterErr), errors.Is(err, store.ErrInvalidQuery), errors.Is(err, store.ErrInvalidAggregation),
 		errors.Is(err, errRedactedValue), errors.Is(err, errRedactedContains):
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	case errors.Is(err, store.ErrNoPayloadStore):
+		writeError(w, http.StatusNotImplemented, "payload_search_unsupported", err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		writeError(w, http.StatusUnprocessableEntity, "search_too_broad", fmt.Sprintf(
 			"The search took longer than %s. Narrow it: use fewer or rarer words, such as an error name or an id.", queryTimeout))

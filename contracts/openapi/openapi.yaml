@@ -2629,8 +2629,9 @@ paths:
         readOnly: true
         maxResultBytes: 24000
         description: >-
-          Keyword search over span names, status messages and span ids. Returns trace and
-          span ids, a snippet of the match and a deep link. The answer gives duration_ms as
+          Keyword search over span names, status messages and span ids, or with in_payloads
+          over the input and output text. Returns trace and span ids, a snippet of the match
+          and a deep link. The answer gives duration_ms as
           latency_ms, and status running as SCHEDULED or STARTED. New spans can shift the
           next page, so a span can repeat or be missed.
       parameters:
@@ -6136,8 +6137,9 @@ components:
       minimum: 0
       maximum: 1
       description: >-
-        The part of the project's spans and traces that the semantic index has read. Under
-        1, semantic matches can be missing.
+        The part of the project's spans and traces that the semantic index has read, or of
+        its spans that the payload index has read (in_payloads). Under 1, matches can be
+        missing.
 
     TraceSearchRequest:
       type: object
@@ -6240,6 +6242,16 @@ components:
             Keywords or a part of a name, status message or span id; no NUL character
         mode:
           $ref: '#/components/schemas/SearchMode'
+        in_payloads:
+          type: boolean
+          default: false
+          x-continua-payload-free: []
+          description: >-
+            Match whole words of the query in the first 16 KiB of each span's input and
+            output, ranked, instead of in names, status messages and ids. Keyword mode only,
+            on the SQLite store. A search first indexes unread spans for up to 2 seconds;
+            index_coverage gives the part read. When the project redacts secrets and
+            personal data, the index holds the redacted text.
         filters:
           type: array
           maxItems: 50

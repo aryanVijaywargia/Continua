@@ -946,7 +946,7 @@ type AIScopeKind string
 
 // AISemanticIndex The semantic index of the selected project.
 type AISemanticIndex struct {
-	// Coverage The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+	// Coverage The part of the project's spans and traces that the semantic index has read, or of its spans that the payload index has read (in_payloads). Under 1, matches can be missing.
 	Coverage  SearchIndexCoverage `json:"coverage"`
 	Documents int64               `json:"documents"`
 
@@ -2756,7 +2756,7 @@ type SearchFilterField string
 // SearchFilterOp defines model for SearchFilter.Op.
 type SearchFilterOp string
 
-// SearchIndexCoverage The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+// SearchIndexCoverage The part of the project's spans and traces that the semantic index has read, or of its spans that the payload index has read (in_payloads). Under 1, matches can be missing.
 type SearchIndexCoverage = float64
 
 // SearchMode Match words, meaning or both. The last two need semantic search on in Settings.
@@ -3027,7 +3027,10 @@ type SpanSearchRequest struct {
 	// Cursor The next_cursor of the previous page
 	Cursor  *string             `json:"cursor,omitempty"`
 	Filters *[]SpanSearchFilter `json:"filters,omitempty"`
-	Limit   *int                `json:"limit,omitempty"`
+
+	// InPayloads Match whole words of the query in the first 16 KiB of each span's input and output, ranked, instead of in names, status messages and ids. Keyword mode only, on the SQLite store. A search first indexes unread spans for up to 2 seconds; index_coverage gives the part read. When the project redacts secrets and personal data, the index holds the redacted text.
+	InPayloads *bool `json:"in_payloads,omitempty"`
+	Limit      *int  `json:"limit,omitempty"`
 
 	// Mode Match words, meaning or both. The last two need semantic search on in Settings.
 	Mode *SearchMode `json:"mode,omitempty"`
@@ -3038,7 +3041,7 @@ type SpanSearchRequest struct {
 
 // SpanSearchResponse defines model for SpanSearchResponse.
 type SpanSearchResponse struct {
-	// IndexCoverage The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+	// IndexCoverage The part of the project's spans and traces that the semantic index has read, or of its spans that the payload index has read (in_payloads). Under 1, matches can be missing.
 	IndexCoverage *SearchIndexCoverage `json:"index_coverage,omitempty"`
 
 	// NextCursor Pass as cursor to read the next page; absent on the last page
@@ -3412,7 +3415,7 @@ type TraceSearchRequest struct {
 
 // TraceSearchResponse defines model for TraceSearchResponse.
 type TraceSearchResponse struct {
-	// IndexCoverage The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+	// IndexCoverage The part of the project's spans and traces that the semantic index has read, or of its spans that the payload index has read (in_payloads). Under 1, matches can be missing.
 	IndexCoverage *SearchIndexCoverage `json:"index_coverage,omitempty"`
 
 	// NextCursor Pass as cursor to read the next page; absent on the last page

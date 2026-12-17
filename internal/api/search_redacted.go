@@ -75,16 +75,23 @@ func newRedactedSearch(query string, conditions []store.Condition, equal ...stri
 	if slices.ContainsFunc(values, func(value string) bool { return rs.redactor.Redact(value) != value }) {
 		return nil, errRedactedValue
 	}
+	rs.words = queryWords(query)
+	return rs, nil
+}
+
+// queryWords returns the tokens of each word of query.
+func queryWords(query string) [][]string {
+	var words [][]string
 	for _, word := range strings.Fields(query) {
 		if tokens := tokensOf(word); len(tokens) > 0 {
-			words := make([]string, len(tokens))
+			texts := make([]string, len(tokens))
 			for i := range tokens {
-				words[i] = tokens[i].text
+				texts[i] = tokens[i].text
 			}
-			rs.words = append(rs.words, words)
+			words = append(words, texts)
 		}
 	}
-	return rs, nil
+	return words
 }
 
 // checksRows reports whether the search must check the rows that the store finds.
@@ -212,7 +219,8 @@ func (s *Server) searchSpans(ctx context.Context, search *store.SpanSearch) ([]s
 	rs.byWords = s.store.SearchesPlainWords()
 	fetch := func(limit, offset int32) ([]store.SpanMatch, error) {
 		batch := *search
-		batch.Limit, batch.Offset, batch.Unranked = limit, offset, true
+		// The payload index holds redacted text only, so its rank tells nothing hidden.
+		batch.Limit, batch.Offset, batch.Unranked = limit, offset, !search.InPayloads
 		return s.store.SearchSpans(ctx, batch)
 	}
 	traces := map[uuid.UUID]*store.TraceRead{}
@@ -234,10 +242,12 @@ func (s *Server) searchSpans(ctx context.Context, search *store.SpanSearch) ([]s
 				return false, nil
 			}
 		}
-		return rs.showsMatch([]string{m.SpanID, m.Name, deref(m.StatusMessage)}), nil
+		return search.InPayloads || rs.showsMatch([]string{m.SpanID, m.Name, deref(m.StatusMessage)}), nil
 	})
 	for i := range matches {
-		matches[i].Snippet = rs.snippet(clean(matches[i].Name), clean(deref(matches[i].StatusMessage)), clean(matches[i].SpanID))
+		if !search.InPayloads {
+			matches[i].Snippet = snippet(rs.words, clean(matches[i].Name), clean(deref(matches[i].StatusMessage)), clean(matches[i].SpanID))
+		}
 	}
 	return matches, err
 }
@@ -347,13 +357,13 @@ func blankPlaceholders(text string) string {
 	return string(b)
 }
 
-// snippet returns the part of the first text that has a word of the query, with each such
-// word between « and », or nil when none has one. The texts are redacted.
-func (rs *redactedSearch) snippet(texts ...string) *string {
+// snippet returns the part of the first text that has one of words, with each such word
+// between « and », or nil when none has one. No placeholder of redaction is a match.
+func snippet(words [][]string, texts ...string) *string {
 	for _, text := range texts {
 		tokens := tokensOf(blankPlaceholders(text))
 		marked := make([]bool, len(tokens))
-		for _, word := range rs.words {
+		for _, word := range words {
 			for _, start := range findWord(tokens, word) {
 				for i := range word {
 					marked[start+i] = true

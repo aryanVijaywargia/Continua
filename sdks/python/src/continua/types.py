@@ -1043,7 +1043,7 @@ class SearchMode(Enum):
 class SearchIndexCoverage(RootModel[float]):
     root: float = Field(
         ...,
-        description="The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.",
+        description="The part of the project's spans and traces that the semantic index has read, or of its spans that the payload index has read (in_payloads). Under 1, matches can be missing.",
         ge=0.0,
         le=1.0,
     )
@@ -1106,6 +1106,10 @@ class SpanSearchRequest(BaseModel):
         min_length=1,
     )
     mode: SearchMode | None = SearchMode.keyword
+    in_payloads: bool | None = Field(
+        False,
+        description="Match whole words of the query in the first 16 KiB of each span's input and output, ranked, instead of in names, status messages and ids. Keyword mode only, on the SQLite store. A search first indexes unread spans for up to 2 seconds; index_coverage gives the part read. When the project redacts secrets and personal data, the index holds the redacted text.",
+    )
     filters: list[SpanSearchFilter] | None = Field(None, max_length=50)
     limit: int | None = Field(20, ge=1, le=100)
     cursor: str | None = Field(None, description="The next_cursor of the previous page")
