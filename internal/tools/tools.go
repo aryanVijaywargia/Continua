@@ -7,11 +7,13 @@
 // and serves it with the API router, for one project, with no listener. The answer
 // is then shaped for a model: capped at the tool's MaxResultBytes, with a url deep
 // link on each trace, span and session, and payload text in an untrusted envelope.
+// content_trust says of the whole result that a traced program wrote it.
 package tools
 
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 )
 
 // Tool is one tagged API operation.
@@ -59,6 +61,11 @@ type UntrustedField struct {
 	Source string
 	// Path leads to the field, as Entity.Path does.
 	Path []string
+}
+
+// isError reports error text, such as span.error_message, and not a payload.
+func (u *UntrustedField) isError() bool {
+	return strings.HasSuffix(u.Source, ".error") || strings.HasSuffix(u.Source, ".error_message")
 }
 
 // Lookup returns the tool named name.

@@ -13,11 +13,12 @@
 //
 // The tool's input is one object: the operation's path and query parameters, and the
 // properties of its JSON request body. The project_id query parameter is no input,
-// because the dispatcher sets the project, and no other input may be named project_id.
-// Generation fails when the input is not flat: a composition (oneOf, anyOf, allOf,
-// not, if) or a pattern keyword anywhere in it, an object inside an object, an object
-// without properties, a map (additionalProperties), an object in the path or the query
-// string, or a header or cookie parameter.
+// because the dispatcher sets the project, and no other input may be named project_id or
+// include_payload, which the MCP server adds. Generation fails when the input is not
+// flat: a composition (oneOf, anyOf, allOf, not, if) or a pattern keyword anywhere in
+// it, an object inside an object, an object without properties, a map
+// (additionalProperties), an object in the path or the query string, or a header or
+// cookie parameter.
 //
 // A tool that takes limit and offset pages by offset; one that takes limit and after or
 // cursor pages by cursor. The dispatcher continues a cut page with them.
@@ -26,13 +27,15 @@
 // on a schema marks the objects that get a url deep link: a trace or a session needs an
 // id property, a span trace_id and span_id. x-continua-untrusted on a property names the
 // source of ingested data, such as span.output, which reaches a model in an envelope
-// that marks it untrusted. Generation checks every 2xx answer, and fails when one is
-// not application/json; when it is recursive, because a path cannot name every level
-// of it; when it holds free-form data (an object without properties or with additional
-// ones, or a value of any type) that is not marked untrusted; or when it has a field
-// that the dispatcher adds: truncated at the root, next_offset at the root of a tool
-// that pages by offset, url on an entity. It cannot tell which plain strings hold free
-// text, such as an error message: mark those by hand.
+// that marks it untrusted. A source that ends in .error or .error_message is error text:
+// MCP returns the start of it, and leaves every other marked field out until a client
+// asks for payloads. Generation checks every 2xx answer, and fails when one is not
+// application/json; when it is recursive, because a path cannot name every level of it;
+// when it holds free-form data (an object without properties or with additional ones, or
+// a value of any type) that is not marked untrusted; or when it has a field that the
+// dispatcher adds: truncated, content_trust and omitted_payloads at the root, next_offset
+// at the root of a tool that pages by offset, url on an entity. It cannot tell which
+// plain strings hold free text, such as an error message: mark those by hand.
 package main
 
 import (
@@ -244,6 +247,9 @@ func (d *doc) input(t *tool, item, op node) error {
 	add := func(name string, schema node, isRequired bool) error {
 		if name == "project_id" {
 			return errors.New("an input cannot be named project_id: the dispatcher sets the project")
+		}
+		if name == "include_payload" {
+			return errors.New("an input cannot be named include_payload: the MCP server adds it")
 		}
 		if _, ok := properties[name]; ok {
 			return fmt.Errorf("two inputs are named %q", name)
@@ -575,7 +581,7 @@ func (w *walker) checkRoot(schema node, paging string) error {
 	if !isObject(root) && len(props) == 0 {
 		return errors.New("the answer must be an object")
 	}
-	added := []string{"truncated"}
+	added := []string{"truncated", "content_trust", "omitted_payloads"}
 	if paging == "offset" {
 		added = append(added, "next_offset")
 	}

@@ -209,6 +209,7 @@ func TestParse_Rejects(t *testing.T) {
 		{name: "objects in the query string", old: kind, new: "schema: {type: array, items: {type: object, properties: {a: {type: string}}}}", wantErr: "a query parameter must be a scalar"},
 		{name: "project_id in the body", old: "                filter:\n", new: "                project_id: {type: string}\n                filter:\n", wantErr: "an input cannot be named project_id"},
 		{name: "project_id in the path", old: "- name: id\n", new: "- name: project_id\n", wantErr: "an input cannot be named project_id"},
+		{name: "include_payload", old: "- name: id\n", new: "- name: include_payload\n", wantErr: "an input cannot be named include_payload"},
 		{name: "two inputs of one name", old: "filter:\n", new: "kind:\n", wantErr: `two inputs are named "kind"`},
 		{name: "a missing field", old: "        readOnly: true\n", wantErr: "needs name, description, readOnly and maxResultBytes"},
 		{name: "an unknown field", old: "readOnly: true\n", new: "readOnly: true\n        hidden: true\n", wantErr: `unknown field "hidden"`},
@@ -233,6 +234,7 @@ func TestParse_Rejects(t *testing.T) {
 		{name: "a read-only DELETE", old: "    post:\n", new: "    delete:\n", wantErr: "a DELETE operation cannot be readOnly"},
 		{name: "a recursive answer", old: metadata, new: "children: {type: array, items: {$ref: '#/components/schemas/Thing'}}", wantErr: "things.*.children.* is recursive"},
 		{name: "truncated in the answer", old: things, new: "truncated: {type: boolean}\n        " + things, wantErr: "the answer has the property truncated"},
+		{name: "content_trust in the answer", old: things, new: "content_trust: {type: string}\n        " + things, wantErr: "the answer has the property content_trust"},
 		{name: "url on an entity", old: metadata, new: "url: {type: string}", wantErr: "a trace entity has the property url"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

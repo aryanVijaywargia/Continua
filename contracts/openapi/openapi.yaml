@@ -25,14 +25,15 @@ security:
 # internal/tools/registry_gen.go from it at `make generate`. Its fields are name
 # (snake_case), description (written for a model), readOnly and maxResultBytes (the cap
 # on a result). The inputs are the path and query parameters and the properties of the
-# JSON body; none is named project_id. They must be flat: no composition, no object
-# inside an object, no object without properties. On answer schemas, x-continua-entity
-# (trace, span or session) gives each such object a url deep link, and
-# x-continua-untrusted names the source of ingested data, such as span.output, that
-# reaches a model marked untrusted. Every free-form answer field (an object without
+# JSON body; none is named project_id or include_payload. They must be flat: no
+# composition, no object inside an object, no object without properties. On answer
+# schemas, x-continua-entity (trace, span or session) gives each such object a url deep
+# link, and x-continua-untrusted names the source of ingested data, such as span.output,
+# that reaches a model marked untrusted. Every free-form answer field (an object without
 # properties or with additional ones, or a value of any type) needs it, and so does a
-# string of free text, such as an error message. The package comment of tools/toolgen
-# has all the rules.
+# string of free text, such as an error message. MCP returns a marked field only when the
+# client asks for payloads; of a source named .error or .error_message it returns the
+# first 160 characters. The package comment of tools/toolgen has all the rules.
 
 paths:
   # Note: /api/health is routed directly in Chi router (public, no auth)
