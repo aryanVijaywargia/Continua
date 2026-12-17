@@ -204,9 +204,15 @@ Searches look at the text with its placeholders, not at the values behind them:
 - A search for a whole redacted value, such as an email address in `user_id`, fails and says
   why. To search for such values, turn the setting off.
 
+The name of a key also counts. The value of a key such as `password`, `DB_PASS` or
+`access_token` is a secret, and so is each text in an object below it. The value of `token`
+is a secret only when it looks random, because the word also names a piece of text. A long
+number below a key that ends in `id` is not a card number.
+
 Redaction is best effort. A secret that matches no known pattern goes through, and so can a
-secret that the 64 KB limit on stored payloads cut. A search that leaves out many matches
-takes longer, so its time can tell an agent that such matches exist.
+secret that the 64 KB limit on stored payloads cut, when no rule knows its first part. A
+search that leaves out many matches takes longer, so its time can tell an agent that such
+matches exist.
 
 ## Search by meaning
 

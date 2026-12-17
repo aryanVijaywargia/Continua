@@ -21,6 +21,9 @@ const (
 	MaxPayloadBytes = 8 << 20
 	// previewBytes is how much of a larger value PrepareTruncated keeps.
 	previewBytes = 1 << 20
+	// payloadBatch is the most payloads that one transaction of DeleteUnreferencedPayloads
+	// checks.
+	payloadBatch = 100
 )
 
 // ErrPayloadTooLarge reports a value over MaxPayloadBytes.
@@ -137,6 +140,44 @@ func (t *Tx) PutPayload(ctx context.Context, p *PreparedPayload) (PayloadRef, er
 		return PayloadRef{}, fmt.Errorf("store payload %s: %w", p.ref.SHA256, err)
 	}
 	return p.ref, nil
+}
+
+// DeleteUnreferencedPayloads deletes the payloads that no run, step or gate references,
+// and returns how many it deleted. It checks them in the order of their hashes, at most
+// payloadBatch in each transaction, so that the journal's other writes wait only for a
+// few index lookups. A payload that a write adds behind the checked hashes waits for the
+// next call. On a file without the engine tables it deletes nothing and creates no table.
+//
+// Each transaction reads the references and deletes in one step, so it keeps a payload
+// that another write puts and references in its own transaction. A write that stores a
+// reference must therefore put the payload in that transaction (PutPayload), also in a
+// fork or a replay.
+func (s *Store) DeleteUnreferencedPayloads(ctx context.Context) (deleted int64, err error) {
+	exists, err := s.schemaExists(ctx)
+	if !exists {
+		return 0, err
+	}
+	for after, last := "", false; !last; {
+		var n int64
+		err := s.WithTx(ctx, func(ctx context.Context, tx *Tx) error {
+			page, err := tx.q.PayloadPage(ctx, enginesqlite.PayloadPageParams{After: after, Batch: payloadBatch})
+			if err != nil || len(page) == 0 {
+				last = true
+				return err
+			}
+			through := page[len(page)-1]
+			n, err = tx.q.DeleteUnreferencedPayloads(ctx, enginesqlite.DeleteUnreferencedPayloadsParams{
+				After: after, Through: through,
+			})
+			after, last = through, len(page) < payloadBatch
+			return err
+		})
+		if err != nil {
+			return deleted, fmt.Errorf("delete the unreferenced payloads: %w", err)
+		}
+		deleted += n
+	}
+	return deleted, nil
 }
 
 // Payload returns the bytes of the payload whose SHA-256, in lowercase hex, is hash.

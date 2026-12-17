@@ -2,6 +2,7 @@ package tools_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -138,6 +139,65 @@ func TestCall_RedactedSearchHidesWhereItMatched(t *testing.T) {
 			assert.Equal(t, []any{"older"}, found(older[24:]), name)
 		}
 	}
+}
+
+// One span must pass all the span filters of a trace search, with its visible text: a trace
+// does not stay because one span shows the text and another one hides it and passes the rest.
+func TestCall_RedactedSearchTestsAllFiltersOfOneSpan(t *testing.T) {
+	w := newWorld(t)
+	span := func(trace, id, kind, model string, provider *string) ingest.SpanInput {
+		return ingest.SpanInput{TraceID: trace, SpanID: id, Name: "call", Type: &kind, Model: &model, Provider: provider, StartTime: t0}
+	}
+	acme := testutil.StrPtr("acme")
+	w.seed(t, w.project.ID, &ingest.IngestRequest{BatchKey: "span filters", Traces: []ingest.TraceInput{{TraceID: "split"}, {TraceID: "whole"}}, Spans: []ingest.SpanInput{
+		span("split", "shown", "tool", "zed-large", nil),
+		span("split", "hidden", "llm", "zed@example.com", acme),
+		span("whole", "both", "llm", "zed-large", acme),
+	}})
+	for name, filter := range map[string]map[string]any{
+		"eq":     {"field": "kind", "op": "eq", "value": "llm"},
+		"ne":     {"field": "kind", "op": "ne", "value": "tool"},
+		"in":     {"field": "provider", "op": "in", "value": []string{"other", "acme"}},
+		"exists": {"field": "provider", "op": "exists"},
+	} {
+		args := map[string]any{"filters": []any{filter, map[string]any{"field": "model", "op": "contains", "value": "zed"}}}
+		assert.Len(t, w.call(t, "search_traces", args)["traces"], 2, name)
+		found := w.callRedacted(t, "search_traces", args)["traces"].([]any)
+		if assert.Len(t, found, 1, name) {
+			assert.Equal(t, "whole", found[0].(map[string]any)["trace_id"], name)
+		}
+	}
+	args := map[string]any{"filters": []any{
+		map[string]any{"field": "provider", "op": "exists", "value": false}, map[string]any{"field": "model", "op": "contains", "value": "zed"},
+	}}
+	assert.Len(t, w.callRedacted(t, "search_traces", args)["traces"], 1)
+}
+
+// The cursors of the events show no id that the producer sent, and lead through all pages.
+func TestCall_EventsCursorHasNoSpanID(t *testing.T) {
+	w := newWorld(t)
+	end := t0.Add(time.Second)
+	w.seed(t, w.project.ID, &ingest.IngestRequest{BatchKey: "cursor", Traces: []ingest.TraceInput{{TraceID: "cursor"}}, Spans: []ingest.SpanInput{
+		{TraceID: "cursor", SpanID: "a " + apiKey, Name: "a", StartTime: t0, EndTime: &end, Status: testutil.StrPtr("completed")},
+		{TraceID: "cursor", SpanID: "b " + apiKey, Name: "b", StartTime: t0, EndTime: &end, Status: testutil.StrPtr("completed")},
+	}})
+	args := map[string]any{"id": testutil.TraceByExternalID(t, w.store, w.project.ID, "cursor").ID, "limit": 1}
+	seen := map[any]bool{}
+	for {
+		page := w.callRedacted(t, "get_trace_events", args)
+		for _, event := range page["events"].([]any) {
+			item := event.(map[string]any)
+			seen[fmt.Sprint(item["span_name"], item["event_type"])] = true
+		}
+		if page["next_cursor"] == nil {
+			break
+		}
+		args["after"] = page["next_cursor"]
+		cursor, err := base64.RawURLEncoding.DecodeString(page["next_cursor"].(string))
+		require.NoError(t, err)
+		assert.NotContains(t, string(cursor), apiKey)
+	}
+	assert.Len(t, seen, 4)
 }
 
 // A search finds what its result shows, page by page: a row that matches only in a secret
@@ -385,4 +445,19 @@ func TestCall_RedactsByAKeyOutsideTheCut(t *testing.T) {
 		got := w.callRedacted(t, "get_span", map[string]any{"id": w.baseline.ID, "span_uuid": spanUUID, "json_path": path})
 		assert.Regexp(t, `^(\[\s*")?\[SECRET_\d\]("\s*\])?$`, got["text"].(map[string]any)["text"], path)
 	}
+}
+
+// A payload that is one number has no quotes for a placeholder, and its result is still
+// valid JSON.
+func TestCall_RedactsAPayloadThatIsANumber(t *testing.T) {
+	w := newWorld(t)
+	w.seed(t, w.project.ID, &ingest.IngestRequest{BatchKey: "number", Spans: []ingest.SpanInput{{
+		TraceID: "t-baseline", SpanID: "s-number", Name: "pay", StartTime: t0, Output: 4111111111111111,
+	}}})
+	matches := w.callRedacted(t, "find_in_trace", map[string]any{"id": w.baseline.ID, "pattern": "CARD_1"})["matches"].([]any)
+	require.Len(t, matches, 1)
+	got := w.callRedacted(t, "get_span", map[string]any{
+		"id": w.baseline.ID, "span_uuid": matches[0].(map[string]any)["span_uuid"], "json_path": "output",
+	})
+	assert.Equal(t, "[CARD_1]", got["text"].(map[string]any)["text"])
 }

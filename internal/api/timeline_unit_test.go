@@ -196,7 +196,6 @@ func unitTimelineEntry(
 	entry := timelineEntry{
 		event:           event,
 		cursorTimestamp: cursorTimestamp,
-		spanID:          id,
 	}
 	if source == Explicit {
 		entry.explicitSequence = sequence
