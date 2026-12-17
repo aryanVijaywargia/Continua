@@ -70,6 +70,17 @@ var testPrograms = map[string]func(){
 		main()
 	},
 	"toy": toyMCPServer,
+	// The real `continua run`. The first argument of the process is the program that its
+	// command runs, when the command is this program again.
+	"run": func() {
+		if err := os.Setenv(testProgramEnv, os.Args[1]); err != nil {
+			panic(err)
+		}
+		os.Args = append([]string{"continua", "run"}, os.Args[2:]...)
+		main()
+	},
+	"agent":   toyAgent,
+	"command": toyCommand,
 }
 
 // testProcess is a running program of testPrograms.
@@ -89,10 +100,17 @@ func startProcess(t *testing.T, program string, args ...string) *testProcess {
 	require.NoError(t, err)
 	cmd := exec.Command(self, args...)
 	cmd.Env = append(os.Environ(), testProgramEnv+"="+program)
+	return startCommand(t, cmd)
+}
+
+// startCommand starts cmd. It is killed when the test ends.
+func startCommand(t *testing.T, cmd *exec.Cmd) *testProcess {
+	t.Helper()
 	// A process that this one started can live longer, with the same standard error.
 	cmd.WaitDelay = time.Second
 	p := &testProcess{cmd: cmd}
 	cmd.Stderr = io.MultiWriter(t.Output(), &p.stderr)
+	var err error
 	p.stdin, err = cmd.StdinPipe()
 	require.NoError(t, err)
 	p.stdout, err = cmd.StdoutPipe()

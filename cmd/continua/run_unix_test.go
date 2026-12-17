@@ -1,0 +1,183 @@
+//go:build !windows
+
+package main
+
+import (
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/api"
+)
+
+// The signals for `continua run` reach the command. When one of them ends the command, it
+// ends `continua run` in the same way, and the run is cancelled (#584).
+func TestRunPassesSignalsOn(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	a, _ := startRun(t, server, "signals")
+	for _, sent := range printedSignals {
+		require.NoError(t, a.cmd.Process.Signal(sent))
+		assert.Equal(t, "signal: "+sent.String()+"\n", a.next())
+	}
+	assert.Equal(t, api.RunStatusOpen, onlyRun(t, server).Status)
+	a.send("exit 0")
+	assert.Zero(t, a.exit())
+	assert.Equal(t, api.RunStatusCompleted, onlyRun(t, server).Status)
+
+	for _, sent := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		a, id := startRun(t, server)
+		require.NoError(t, a.cmd.Process.Signal(sent))
+		_ = a.cmd.Wait()
+		assert.Equal(t, sent, a.cmd.ProcessState.Sys().(syscall.WaitStatus).Signal())
+		var run api.RunDetail
+		require.Equal(t, http.StatusOK, engineRequest(t, http.MethodGet, server+"/v1/runs/"+id, "", &run))
+		assert.Equal(t, api.RunStatusCancelled, run.Status, sent)
+	}
+}
+
+// A signal that does not ask the command to end is a failure.
+func TestRunOfACommandThatCrashes(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	t.Setenv("CONTINUA_ENDPOINT", server)
+	a := startAgent(t, "run", "command", "--", "sh", "-c", "kill -KILL $$")
+	assert.Equal(t, 128+int(syscall.SIGKILL), a.exit())
+	run := onlyRun(t, server)
+	assert.Equal(t, api.RunStatusFailed, run.Status)
+	assert.Equal(t, "A signal ended the command: killed.", *run.Error)
+}
+
+// A command can stop itself, as an agent does for Ctrl-Z. `continua run` stops too, because
+// the shell waits for it, and SIGCONT wakes both.
+func TestRunStopsWithItsCommand(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	t.Setenv("CONTINUA_ENDPOINT", server)
+	a := startAgent(t, "run", "command", "--", "sh", "-c", "kill -STOP $$; echo awake; kill -STOP $$; exit 4")
+	wake := func() {
+		t.Helper()
+		var status syscall.WaitStatus
+		_, err := syscall.Wait4(a.cmd.Process.Pid, &status, syscall.WUNTRACED, nil)
+		require.NoError(t, err)
+		require.EqualValues(t, 0x7f, status&0xff, "it stopped. Stopped() is false for SIGSTOP on macOS")
+		require.NoError(t, a.cmd.Process.Signal(syscall.SIGCONT))
+	}
+	wake()
+	assert.Equal(t, "awake\n", a.next())
+	wake()
+	assert.Equal(t, 4, a.exit())
+	assert.Equal(t, api.RunStatusFailed, onlyRun(t, server).Status)
+}
+
+// A user can end the wait for a continua that does not come back.
+func TestRunEndsWithoutContinua(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	process, server := startServerProcess(t)
+	proxy := newContinuaProxy(t, server)
+	a, id := startRun(t, proxy.URL)
+	proxy.setTarget(t, "")
+	process.kill()
+	a.send("exit 6")
+	require.Eventually(t, func() bool { return strings.Contains(proxy.bodies(), "exit code 6") }, 30*time.Second, time.Millisecond)
+	started := time.Now()
+	require.Eventually(t, func() bool {
+		select {
+		case <-a.lines: // closed at the end
+			return true
+		default:
+			return a.cmd.Process.Signal(syscall.SIGINT) != nil
+		}
+	}, 30*time.Second, 50*time.Millisecond)
+	assert.Equal(t, 6, a.exit())
+	assert.Less(t, time.Since(started), 4*time.Second)
+	assert.Contains(t, a.stderr.String(), "continua run: run "+id+" stays open in Continua: ")
+}
+
+// startInTerminal runs argv on a terminal of its own, with the program for this binary in
+// it. The output has what the user types, and then what argv prints.
+func startInTerminal(t *testing.T, server, program string, argv ...string) *testAgent {
+	t.Helper()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("the terminal needs python3")
+	}
+	t.Setenv("CONTINUA_ENDPOINT", server)
+	t.Setenv(testProgramEnv, program)
+	const spawn = "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))"
+	return newAgent(t, startCommand(t, exec.Command(python, append([]string{"-c", spawn}, argv...)...)))
+}
+
+// until returns the output up to a line with this text.
+func (a *testAgent) until(text string) string {
+	a.t.Helper()
+	var got strings.Builder
+	for !strings.Contains(got.String(), text) {
+		got.WriteString(a.next())
+	}
+	return got.String()
+}
+
+// press presses a key with Ctrl.
+func (a *testAgent) press(key byte) {
+	a.t.Helper()
+	_, err := a.stdin.Write([]byte{key - 'A' + 1})
+	require.NoError(a.t, err)
+}
+
+// On a terminal the command reads the keyboard, and gets Ctrl-C once: from the terminal.
+func TestRunOnATerminal(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	self, err := os.Executable()
+	require.NoError(t, err)
+	a := startInTerminal(t, server, "run", self, "command", "--", self, "signals")
+	a.until("run: ")
+	a.send("hello")
+	a.until("line: hello")
+	a.send("parent")
+	_, text, _ := strings.Cut(strings.TrimSpace(a.until("parent: ")), "parent: ")
+	parent, err := strconv.Atoi(text)
+	require.NoError(t, err)
+	// Two signals at the same time are one for the command, so its parent gets its Ctrl-C later.
+	require.NoError(t, syscall.Kill(parent, syscall.SIGSTOP))
+	a.press('C')
+	a.until("signal: interrupt")
+	require.NoError(t, syscall.Kill(parent, syscall.SIGTERM))
+	require.NoError(t, syscall.Kill(parent, syscall.SIGCONT))
+	assert.NotContains(t, a.until("signal: terminated"), "signal: interrupt")
+	a.send("exit 0")
+	assert.Zero(t, a.exit())
+	assert.Equal(t, api.RunStatusCompleted, onlyRun(t, server).Status)
+}
+
+// A shell with job control sees the command and `continua run` as one job: Ctrl-Z stops it,
+// and it goes on in the foreground.
+func TestRunIsAJob(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	self, err := os.Executable()
+	require.NoError(t, err)
+	a := startInTerminal(t, server, "run", "bash", "--norc", "--noprofile", "--noediting", "-i")
+	a.send("'" + self + "' command -- '" + self + "'")
+	a.until("run: ")
+	for range 2 {
+		a.press('Z')
+		a.until("Stopped")
+		a.send("fg")
+		a.send("hello")
+		a.until("line: hello")
+	}
+	a.send("exit 0")
+	a.send("echo code $?; exit")
+	a.until("code 0")
+	assert.Equal(t, api.RunStatusCompleted, onlyRun(t, server).Status)
+}

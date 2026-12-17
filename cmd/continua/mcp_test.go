@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,7 +36,12 @@ type testAgent struct {
 
 func startAgent(t *testing.T, program string, args ...string) *testAgent {
 	t.Helper()
-	a := &testAgent{testProcess: startProcess(t, program, args...), t: t, lines: make(chan string, 100)}
+	return newAgent(t, startProcess(t, program, args...))
+}
+
+func newAgent(t *testing.T, p *testProcess) *testAgent {
+	t.Helper()
+	a := &testAgent{testProcess: p, t: t, lines: make(chan string, 100)}
 	go func() {
 		defer close(a.lines)
 		lines := bufio.NewReader(a.stdout)
@@ -622,29 +628,111 @@ func TestWrapAttachesAgain(t *testing.T) {
 	assert.NotContains(t, next.stderr.String(), "engine_steps_in_doubt")
 }
 
-// The MCP client of the Python SDK works through the shim. The test needs uv, and the
-// network for the first run, so it runs only with CONTINUA_TEST_MCP_PYTHON=1.
+// The MCP client of the Python SDK works through the shim. It gives the shim no
+// CONTINUA_RUN_ID, and the calls still join the run of `continua run` (#584). The test needs
+// uv, and the network for the first run, so it runs only with CONTINUA_TEST_MCP_PYTHON=1.
 func TestWrapWithThePythonClient(t *testing.T) {
 	if os.Getenv("CONTINUA_TEST_MCP_PYTHON") == "" {
 		t.Skip("set CONTINUA_TEST_MCP_PYTHON=1 to run it")
 	}
-	setSQLiteServeTestEnv(t)
-	_, server := startServerProcess(t)
-	path := filepath.Join(t.TempDir(), "counter")
-	calls := fmt.Sprintf(`[["append_line",%[1]s],["append_line",%[1]s],["read_file",{"path":%[2]q}]]`, appendArgs(path, "one"), path)
 	self, err := os.Executable()
 	require.NoError(t, err)
-	cmd := exec.Command("uv", append([]string{"run", "--no-project", "--with", "mcp==1.26.0", "python",
-		filepath.Join("testdata", "mcp_agent.py"), calls, self}, wrapArgs(t)...)...)
-	cmd.Env = append(os.Environ(), testProgramEnv+"=wrap", "CONTINUA_ENDPOINT="+server)
-	cmd.Stderr = t.Output()
-	out, err := cmd.Output()
+	for _, tt := range []struct {
+		// name is also the name of the run.
+		name string
+		// launch starts the agent as the test program.
+		launch  []string
+		program string
+		status  api.RunStatus
+	}{
+		{name: "mcp", program: "wrap", status: api.RunStatusOpen},
+		{
+			name: "python agent", launch: []string{self, "wrap", "--name", "python agent", "--"}, program: "run",
+			status: api.RunStatusCompleted,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setSQLiteServeTestEnv(t)
+			_, server := startServerProcess(t)
+			path := filepath.Join(t.TempDir(), "counter")
+			calls := fmt.Sprintf(`[["append_line",%[1]s],["append_line",%[1]s],["read_file",{"path":%[2]q}]]`, appendArgs(path, "one"), path)
+			argv := slices.Concat(tt.launch, []string{"uv", "run", "--no-project", "--with", "mcp==1.26.0", "python",
+				filepath.Join("testdata", "mcp_agent.py"), calls, self}, wrapArgs(t))
+			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd.Env = append(os.Environ(), testProgramEnv+"="+tt.program, "CONTINUA_ENDPOINT="+server)
+			cmd.Stderr = t.Output()
+			out, err := cmd.Output()
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"tools":["read_file","append_line","ask"],"results":[{"error":false,"text":"appended one"},
+				{"error":false,"text":"appended one"},{"error":false,"text":"one\none\n"}]}`, string(out))
+			run := onlyRun(t, server)
+			assert.Equal(t, tt.name, run.Name)
+			assert.Equal(t, tt.status, run.Status)
+			requireSteps(t, server, run.Id, "completed", "completed", "completed")
+		})
+	}
+}
+
+// With 10 minutes between two calls, one connection starts a new run, in which the calls
+// count from 1 again (#584).
+func TestWrapStartsANewRunAfterAnIdleTime(t *testing.T) {
+	home := setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	path := filepath.Join(t.TempDir(), "counter")
+	a := startWrapped(t, server, "", wrapArgs(t)...)
+	for id := 1; id <= 2; id++ {
+		a.call(id, "append_line", appendArgs(path, "one"))
+		a.nextResult(id, false)
+	}
+	first := onlyRun(t, server)
+	requireSteps(t, server, first.Id, "completed", "completed")
+
+	// Now the calls were 10 minutes ago.
+	db, err := sql.Open("sqlite", filepath.Join(home, "continua.db")+"?_pragma=busy_timeout(5000)")
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"tools":["read_file","append_line","ask"],"results":[{"error":false,"text":"appended one"},
-		{"error":false,"text":"appended one"},{"error":false,"text":"one\none\n"}]}`, string(out))
-	run := onlyRun(t, server)
-	assert.Equal(t, "mcp", run.Name, "the name of the client")
-	requireSteps(t, server, run.Id, "completed", "completed", "completed")
+	defer func() { require.NoError(t, db.Close()) }()
+	for _, column := range [][2]string{
+		{"engine_runs", "created_at"}, {"engine_runs", "last_call_at"}, {"engine_steps", "ended_at"},
+	} {
+		_, err := db.Exec(fmt.Sprintf("UPDATE %[1]s SET %[2]s = %[2]s - 600000000", column[0], column[1]))
+		require.NoError(t, err)
+	}
+
+	for id := 3; id <= 4; id++ {
+		a.call(id, "append_line", appendArgs(path, "one"))
+		a.nextResult(id, false)
+	}
+	var runs api.RunList
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodGet, server+"/v1/runs", "", &runs))
+	require.Len(t, runs.Runs, 2)
+	assert.NotNil(t, runs.Runs[0].CaptureGroup)
+	assert.Equal(t, runs.Runs[1].CaptureGroup, runs.Runs[0].CaptureGroup)
+	var executors []string
+	for i := range runs.Runs {
+		steps := requireSteps(t, server, runs.Runs[i].Id, "completed", "completed")
+		assert.Equal(t, []int32{1, 2}, []int32{*steps[0].Occurrence, *steps[1].Occurrence})
+		executors = append(executors, *steps[0].ExecutorId)
+	}
+	assert.Equal(t, executors[0], executors[1], "the same connection")
+	assert.Len(t, linesOf(path), 4)
+	assert.Zero(t, a.exit())
+}
+
+// A shim can live longer than the `continua run` that started it. Then its calls do not run.
+func TestWrapAfterTheEndOfItsRun(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	run := createRun(t, server)
+	path := filepath.Join(t.TempDir(), "counter")
+	a := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+	var ended api.Run
+	require.Equal(t, http.StatusOK,
+		engineRequest(t, http.MethodPost, server+"/v1/runs/"+run.Id.String()+"/finish", `{"status":"completed"}`, &ended))
+	a.call(1, "append_line", appendArgs(path, "one"))
+	text := a.nextResult(1, true)
+	assert.Contains(t, text, "This call did not run, because Continua did not record it: ")
+	assert.Contains(t, text, "Start the agent again for a new run, for example with `continua run`.")
+	assert.Empty(t, linesOf(path))
 }
 
 // Calls run at the same time and end in any order. The cancellation of one reaches the

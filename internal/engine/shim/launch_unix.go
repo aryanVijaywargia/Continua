@@ -1,0 +1,64 @@
+//go:build !windows
+
+package shim
+
+import (
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+var (
+	// launchSignals are the signals that Launch passes on.
+	launchSignals = []os.Signal{
+		syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGCONT,
+	}
+	// changeSignals come when the command stops or ends.
+	changeSignals = []os.Signal{syscall.SIGCHLD}
+)
+
+// sentToGroup reports whether the command got the signal too. The terminal sends the signal
+// of Ctrl-C and of Ctrl-\ to each process of the group in the foreground.
+func sentToGroup(sig syscall.Signal) bool {
+	if sig != syscall.SIGINT && sig != syscall.SIGQUIT {
+		return false
+	}
+	terminal, err := unix.Open("/dev/tty", unix.O_RDONLY|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false // no terminal controls this process
+	}
+	defer func() { _ = unix.Close(terminal) }()
+	group, err := unix.IoctlGetInt(terminal, unix.TIOCGPGRP)
+	return err == nil && group == unix.Getpgrp()
+}
+
+// stopWith stops this process when the command has stopped itself, as an editor or an agent
+// does for Ctrl-Z. A shell waits for this process, and would not see otherwise that the job
+// stopped. When the job goes on, so does this process, and passes the SIGCONT on.
+//
+// Ctrl-Z can also stop both. Then this process goes on with the command, and finds only the
+// old news that the command stopped.
+func stopWith(pid int) {
+	for range 2 {
+		if p, err := readProcess(pid); err != nil || !p.stopped {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = unix.Kill(unix.Getpid(), unix.SIGSTOP)
+}
+
+// endWith returns the exit code after a signal ended the command. When the signal asked it to
+// end, this process ends by it too: a shell ends a script after Ctrl-C only when the program
+// that it waits for died of it.
+func endWith(sig syscall.Signal) int {
+	if sig == syscall.SIGINT || sig == syscall.SIGTERM || sig == syscall.SIGHUP { // Go writes a crash report for SIGQUIT
+		signal.Reset(sig)
+		_ = unix.Kill(unix.Getpid(), sig)
+		time.Sleep(time.Second) // the signal ends the process before that, unless it is blocked
+	}
+	return 128 + int(sig)
+}

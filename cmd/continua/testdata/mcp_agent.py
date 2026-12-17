@@ -17,8 +17,9 @@ from mcp.client.stdio import stdio_client
 
 async def main():
     calls, command, *args = sys.argv[1:]
-    # By default the SDK gives the server only a few variables, and no CONTINUA_ENDPOINT.
-    server = StdioServerParameters(command=command, args=args, env=dict(os.environ))
+    # The SDK adds only a few variables of this process, so the server gets no CONTINUA_RUN_ID.
+    env = {name: os.environ[name] for name in ("CONTINUA_ENDPOINT", "CONTINUA_TEST_PROGRAM")}
+    server = StdioServerParameters(command=command, args=args, env=env)
     async with stdio_client(server) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
         tools = await session.list_tools()
