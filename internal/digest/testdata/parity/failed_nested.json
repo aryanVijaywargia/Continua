@@ -1,0 +1,227 @@
+{
+  "input": {
+    "trace_status": "FAILED",
+    "trace_started_at": "2026-03-14T10:00:00Z",
+    "now": "2026-03-14T10:30:00Z",
+    "spans": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "root",
+        "name": "root",
+        "kind": "AGENT",
+        "status": "FAILED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:00:00Z",
+        "ended_at": "2026-03-14T10:03:30Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "plan",
+        "name": "plan",
+        "kind": "LLM",
+        "status": "COMPLETED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:00:05Z",
+        "ended_at": "2026-03-14T10:00:40Z",
+        "parent_span_id": "root"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "charge-card",
+        "name": "Charge card",
+        "kind": "TOOL",
+        "status": "FAILED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:01:00Z",
+        "ended_at": "2026-03-14T10:02:00Z",
+        "parent_span_id": "root"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "send-receipt",
+        "name": "Send receipt",
+        "kind": "TOOL",
+        "status": "FAILED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:02:30Z",
+        "ended_at": "2026-03-14T10:03:00Z",
+        "parent_span_id": "root",
+        "error_message": "  \n  SMTP 550: mailbox unavailable  \nretry later"
+      }
+    ],
+    "events": [
+      {
+        "id": "started",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "span_started",
+        "timestamp": "2026-03-14T10:01:00Z",
+        "source": "synthetic",
+        "span_id": "charge-card"
+      },
+      {
+        "id": "card-log",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "log",
+        "timestamp": "2026-03-14T10:01:30Z",
+        "source": "explicit",
+        "span_id": "charge-card",
+        "message": "calling gateway"
+      },
+      {
+        "id": "card-error",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "error",
+        "timestamp": "2026-03-14T10:02:00Z",
+        "source": "explicit",
+        "span_id": "charge-card",
+        "message": "\n  Card declined: insufficient funds  \nTraceback..."
+      },
+      {
+        "id": "card-failed",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "span_failed",
+        "timestamp": "2026-03-14T10:02:00Z",
+        "source": "synthetic",
+        "span_id": "charge-card",
+        "message": "Synthetic failure event"
+      },
+      {
+        "id": "top-level",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "log",
+        "timestamp": "2026-03-14T10:02:10Z",
+        "source": "explicit",
+        "level": "error",
+        "message": "Top-level error log"
+      },
+      {
+        "id": "charge",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "effect",
+        "timestamp": "2026-03-14T10:01:20Z",
+        "source": "explicit",
+        "span_id": "charge-card",
+        "sequence": 2,
+        "payload": {
+          "effect_kind": "payment",
+          "has_external_side_effect": true,
+          "idempotent": false
+        }
+      },
+      {
+        "id": "lookup",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "effect",
+        "timestamp": "2026-03-14T10:01:10Z",
+        "source": "explicit",
+        "span_id": "charge-card",
+        "sequence": 1,
+        "payload": {
+          "effect_kind": "db_read",
+          "has_external_side_effect": false
+        }
+      },
+      {
+        "id": "receipt",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "effect",
+        "timestamp": "2026-03-14T10:02:40Z",
+        "source": "explicit",
+        "span_id": "send-receipt",
+        "payload": {
+          "effect_kind": "email",
+          "has_external_side_effect": true,
+          "idempotent": true,
+          "idempotency_key": "receipt-42"
+        }
+      },
+      {
+        "id": "receipt-failed",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "span_failed",
+        "timestamp": "2026-03-14T10:03:00Z",
+        "source": "synthetic",
+        "span_id": "send-receipt"
+      }
+    ]
+  },
+  "expected": {
+    "failure": {
+      "failed_span_count": 3,
+      "error_event_count": 4,
+      "error_preview": "Card declined: insufficient funds",
+      "failure_timestamp": "2026-03-14T10:02:00Z",
+      "breadcrumb_path": [
+        {
+          "span_id": "root",
+          "name": "root"
+        },
+        {
+          "span_id": "charge-card",
+          "name": "Charge card"
+        }
+      ],
+      "primary_failed_span_id": "charge-card",
+      "inline_error_previews": {
+        "charge-card": "Card declined: insufficient funds",
+        "send-receipt": "SMTP 550: mailbox unavailable"
+      }
+    },
+    "stale": {
+      "should_display": false,
+      "latest_activity_at": "2026-03-14T10:03:00Z",
+      "runtime_ms": 1800000,
+      "inactivity_ms": 1620000
+    },
+    "retry_safety": {
+      "spans": {
+        "root": {
+          "classification": "unknown",
+          "reason": "no_effect_events",
+          "decisive_span_id": "root",
+          "decisive_span_name": "root"
+        },
+        "charge-card": {
+          "classification": "unsafe",
+          "reason": "mutating_non_idempotent",
+          "decisive_event_id": "charge",
+          "decisive_span_id": "charge-card",
+          "decisive_span_name": "Charge card",
+          "effect_kind": "payment",
+          "has_external_side_effect": true,
+          "idempotent": false
+        },
+        "send-receipt": {
+          "classification": "retryable",
+          "reason": "mutating_idempotent_with_key",
+          "decisive_event_id": "receipt",
+          "decisive_span_id": "send-receipt",
+          "decisive_span_name": "Send receipt",
+          "effect_kind": "email",
+          "has_external_side_effect": true,
+          "idempotent": true,
+          "idempotency_key": "receipt-42"
+        }
+      },
+      "trace": {
+        "classification": "unsafe",
+        "reason": "mutating_non_idempotent",
+        "decisive_event_id": "charge",
+        "decisive_span_id": "charge-card",
+        "decisive_span_name": "Charge card",
+        "effect_kind": "payment",
+        "has_external_side_effect": true,
+        "idempotent": false
+      }
+    },
+    "open_waits": []
+  }
+}
