@@ -2,7 +2,8 @@
 // model. It backs the "Redact secrets and PII" setting, which is on by default.
 //
 // Secrets: API keys (sk-, sk-ant-, Stripe sk_live_ and sk_test_, AKIA and ASIA, ghp_ and
-// the other GitHub token prefixes, AIza, xox), JWTs, PEM blocks, bearer and basic
+// the other GitHub token prefixes, AIza, xox, and the keys of GitLab, npm, Hugging Face,
+// SendGrid, DigitalOcean, Shopify and Google OAuth), Slack webhooks, JWTs, PEM blocks, bearer and basic
 // credentials, cookies, URL passwords, and the values of keys named like password, secret,
 // token or api_key, in JSON, in Python dicts, and in key=value and key: value pairs. Personal
 // data: email addresses, phone numbers, and card numbers that pass the Luhn check.
@@ -94,8 +95,15 @@ var compiled = sync.OnceValue(func() *patterns {
 		network: regexp.MustCompile(`^(?:4(?:\d{12}|\d{15}|\d{18})|(?:5\d|2[2-7]|35)\d{14}|3[47]\d{13}|3[0689]\d{12}|6\d{15,18})$`),
 		first: []rule{
 			{kind: secret, words: []string{"cookie"}, re: regexp.MustCompile(`(?i)cookie\\*["']?\s*[:=]\s*\\*["']?([^\s=;,"'\\]+=[^\r\n\f"'\\]*)`), group: 1},
+			// Any scheme, such as Bearer, Bot or AWS4-HMAC-SHA256, before the characters of a
+			// token, so <token> and ${TOKEN} stay. The first part of Digest is a name such as
+			// username=, and its secret is the hex of response=.
 			{kind: secret, words: []string{"authorization"}, re: regexp.MustCompile(
-				`(?i)authorization\\*["']?\s*[:=]\s*\\*["']?(?:basic|bearer|token|apikey)\s+([a-z0-9\-._~+/]{8,}=*)`), group: 1},
+				`(?i)authorization\\*["']?\s*[:=]\s*\\*["']?[a-z][\w-]*\s+([a-z0-9\-._~+/=:%]{8,})`), group: 1,
+				valid: func(_ *patterns, _, value string) bool {
+					return !strings.HasSuffix(value, "=") || strings.Count(value, "=") > 1
+				}},
+			{kind: secret, words: []string{"signature=", "response="}, re: regexp.MustCompile(`(?i)\b(?:signature|response)=\\*"?([0-9a-f]{32,})\b`), group: 1},
 		},
 		rest: []rule{
 			// No body holds --, so a BEGIN without an END stops at the next BEGIN.
@@ -108,9 +116,15 @@ var compiled = sync.OnceValue(func() *patterns {
 			{kind: secret, words: []string{"://"}, re: regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s/:@"\\]+:([^\s/@"\\]+?)(?:@|\.\.\.\[truncated\])`), group: 1},
 			{kind: secret, words: []string{"bearer"}, re: regexp.MustCompile(`(?i)\bbearer\s+([A-Za-z0-9\-._~+/]{16,}=*)`), group: 1},
 			{kind: secret, words: []string{"sk-"}, re: regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{16,}`), valid: notWords},
-			{kind: secret, words: []string{"sk_", "rk_", "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "aiza", "xox"},
+			{kind: secret, words: []string{"sk_", "rk_", "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "aiza", "xox",
+				"glpat-", "npm_", "hf_", "whsec_", "sg.", "dop_v1_", "shpat_", "shpca_", "shppa_", "shpss_", "ya29.", "hooks.slack.com/"},
 				re: regexp.MustCompile(`\b(?:[sr]k_(?:live|test)_[0-9A-Za-z]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}\b|` +
-					`gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AIza[0-9A-Za-z_\-]{35}|xox[abprs]-[A-Za-z0-9\-]{10,})`)},
+					`gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AIza[0-9A-Za-z_\-]{35}|` +
+					`xox[abprs]-[A-Za-z0-9\-]{10,}|glpat-[A-Za-z0-9_\-]{20,}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|whsec_[A-Za-z0-9+/=]{24,}|` +
+					`SG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}|dop_v1_[a-f0-9]{64}|shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}|ya29\.[A-Za-z0-9_\-]{20,}|` +
+					`hooks\.slack\.com/services/[A-Za-z0-9/]{20,})`)},
+			// A GitHub token that ingest cut short.
+			{kind: secret, words: []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_"}, re: regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9]{16,})\.{3}\[truncated\]`), group: 1},
 			{kind: email, words: []string{"@"}, re: regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}\b`), valid: mailbox},
 			{kind: card, digits: true, re: regexp.MustCompile(`\b(?:\d{13,19}|\d{4}(?:[ \-]\d{4}){3}|\d{4}[ \-]\d{6}[ \-]\d{4,5})\b`), valid: cardNumber},
 			// With a country code or an area code in brackets; as 415-555-0132; and with spaces

@@ -151,11 +151,10 @@ func TestKeysSetChangesNothingWhenTheFileStays(t *testing.T) {
 	}
 }
 
-// A locked keychain can still hold the key.
-func TestKeysDeleteReportsAKeychainThatFails(t *testing.T) {
-	locked := errors.New("the keychain is locked")
-	keyring.MockInitWithError(locked)
+// Without a keychain, delete works also when no key is stored anywhere.
+func TestKeysDeleteNothingWithoutAKeychain(t *testing.T) {
+	keyring.MockInitWithError(errors.New("no secret service"))
 	t.Cleanup(keyring.MockInit)
 	clearKeyEnv(t)
-	require.ErrorIs(t, (&keyStore{file: filepath.Join(t.TempDir(), "credentials.json")}).delete("anthropic"), locked)
+	require.NoError(t, (&keyStore{file: filepath.Join(t.TempDir(), "credentials.json")}).delete("anthropic"))
 }

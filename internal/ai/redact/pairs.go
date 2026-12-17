@@ -40,6 +40,9 @@ func findPairs(p *patterns, text string) [][2]int {
 		}
 		start, end, quoted := s.value(at)
 		at = start
+		if end < len(text) && text[end] == ' ' && p.startsRedacted(text[end+1:]) {
+			continue // The scheme of an Authorization header.
+		}
 		isCode := !quoted && (strings.HasPrefix(sign, "==") || p.isCode(key, text[start:end]))
 		if p.isSecret(c, text[start:end]) && !isCode {
 			s.found = append(s.found, [2]int{start, end})

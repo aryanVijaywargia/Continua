@@ -86,29 +86,30 @@ func (k *keyStore) set(provider, key string) (KeySource, error) {
 	if fileErr == nil {
 		return KeyFromKeychain, nil
 	}
-	restore := func() error { return keyring.Set(keyringService, provider, old) }
-	if oldErr != nil {
-		restore = func() error { return keyring.Delete(keyringService, provider) }
+	var restoreErr error
+	switch {
+	case oldErr == nil:
+		restoreErr = keyring.Set(keyringService, provider, old)
+	case errors.Is(oldErr, keyring.ErrNotFound):
+		restoreErr = keyring.Delete(keyringService, provider)
+	default:
+		restoreErr = fmt.Errorf("read the old key: %w", oldErr)
 	}
-	if err := restore(); err != nil {
-		return "", errors.Join(fileErr, fmt.Errorf("restore the %s key in the OS keychain: %w", provider, err))
+	if restoreErr != nil {
+		return "", errors.Join(fileErr, fmt.Errorf("restore the %s key in the OS keychain: %w", provider, restoreErr))
 	}
 	return "", fileErr
 }
 
 // delete removes the stored key of provider from the keychain and the file. A key in
-// the environment stays. A keychain that fails, such as a locked one, can still hold the
-// key, so delete fails too, unless the key is in the file: it is there because the keychain
-// fails, for example on a server without one.
+// the environment stays. delete fails when the keychain holds a key that it cannot delete.
+// A keychain that cannot be read at all, as on a server without one, or a locked one, keeps
+// what it holds, and get does not read it either.
 func (k *keyStore) delete(provider string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	keys, err := k.readFile()
-	if err != nil {
-		return err
-	}
-	err = keyring.Delete(keyringService, provider)
-	if err != nil && !errors.Is(err, keyring.ErrNotFound) && keys[provider] == "" {
+	_, getErr := keyring.Get(keyringService, provider)
+	if err := keyring.Delete(keyringService, provider); err != nil && getErr == nil {
 		return fmt.Errorf("delete the %s key from the OS keychain: %w", provider, err)
 	}
 	return k.writeFile(provider, "")

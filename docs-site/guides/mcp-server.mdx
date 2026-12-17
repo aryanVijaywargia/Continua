@@ -180,8 +180,10 @@ The name of a key also counts. The value of a key such as `password`, `DB_PASS` 
 is a secret only when it looks random, because the word also names a piece of text. A long
 number below a key that ends in `id` is not a card number.
 
-Redaction is best effort. A secret that matches no known pattern goes through. A search that leaves out many matches
-takes longer, so its time can tell an agent that such matches exist.
+Redaction is best effort. A secret that matches no known pattern goes through, and so can a
+secret that the 64 KB limit on stored payloads cut, when no rule knows its first part. A
+search that leaves out many matches takes longer, so its time can tell an agent that such
+matches exist.
 
 ## Search by meaning
 

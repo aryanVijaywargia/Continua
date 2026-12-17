@@ -82,6 +82,13 @@ var Corpus = []Case{
 	{"camel case key", "dbPass: hunter2hunter2", "dbPass: [SECRET_1]"},
 	{"Python bytes", "password=b'hunter2hunter2'", "password=b'[SECRET_1]'"},
 	{"phone number with one dash", "call 415 555-0132", "call [PHONE_1]"},
+	{"Authorization with another scheme", "Authorization: Bot MTk4NjIyNDgzNDcxOTI1MjQ4.Cl2FMQ", "Authorization: Bot [SECRET_1]"},
+	{"AWS signature", "X-Amz-Signature=5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7&x=1", "X-Amz-Signature=[SECRET_1]&x=1"},
+	{"Azure SAS signature", "?sv=2020&sig=abcDEF123%2Bxyz&se=1", "?sv=2020&sig=[SECRET_1]&se=1"},
+	{"jwt key", `{"jwt":"abc.def.ghi"}`, `{"jwt":"[SECRET_1]"}`},
+	{"GitLab token", "GITLAB=glpat-" + "Ab3dEf6hIj9kLm2nOp5q", "GITLAB=[SECRET_1]"},
+	{"Slack webhook", "post https://hooks.slack.com/services/" + "T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX", "post https://[SECRET_1]"},
+	{"cut GitHub token", "ghp_Ab3dEf6hIj9kLm2nOp...[truncated]", "[SECRET_1]...[truncated]"},
 }
 
 var placeholder = regexp.MustCompile(`\[[A-Z]+_\d+\]`)

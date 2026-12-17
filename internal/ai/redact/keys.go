@@ -25,7 +25,7 @@ const (
 )
 
 // keyWords are the words of the keys that have a class. Each such key holds one of them.
-var keyWords = []string{"pass", "pwd", "secret", "key", "credential", "authorization", "cookie", "token"}
+var keyWords = []string{"pass", "pwd", "secret", "key", "credential", "authorization", "cookie", "token", "jwt", "sig"}
 
 // keyNames match the names of keys in the form of normalKey.
 type keyNames struct {
@@ -37,7 +37,7 @@ func compileKeyNames() keyNames {
 		// secret and not secretary, db_pass and not bypass.
 		secret: regexp.MustCompile(`pass_?(?:word|wd|phrase|code)|pwd|credential|authorization|secret(?:$|[^a]|a[^r])|` +
 			`(?:api|access|account|private|signing|encryption|master)_?key|(?:_|db|user|smtp|admin|root)pass$`),
-		authToken: regexp.MustCompile(`(?:^|_)(?:access|o?auth|refresh|id|api|session|security|csrf|xsrf|bearer|bot|client)_?tokens?(?:_|$)|(?:^|_)cookies?$`),
+		authToken: regexp.MustCompile(`(?:^|_)(?:access|o?auth|refresh|id|api|session|security|csrf|xsrf|bearer|bot|client)_?tokens?(?:_|$)|(?:^|_)cookies?$|(?:^|_)(?:jwt|sig)(?:_|$)|amz_signature$`),
 		// A caller needs the token of the next page.
 		pageToken: regexp.MustCompile(`(?:page|next|continuation)_?token$`),
 		// token and not tokenizer. pass alone is a password, or a count of tests.
@@ -109,17 +109,16 @@ const digits = "0123456789"
 
 // isSecret reports whether value, under a key of the class c, is a secret. A placeholder, a
 // literal such as true, the name of a type, a mode of fetch credentials and the scheme of an
-// Authorization header never are.
+// Authorization header, also before its placeholder, never are.
 func (p *patterns) isSecret(c class, value string) bool {
-	value = strings.TrimSpace(value)
-	value = value[:min(len(value), maxHead)]
+	value = strings.TrimSpace(value[:min(len(value), maxHead)])
 	switch strings.ToLower(value) {
 	case "", "true", "false", "null", "nil", "none", "undefined", "bearer", "basic", "token", "apikey",
 		"string", "str", "bytes", "int", "integer", "number", "bool", "boolean", "object", "any",
 		"include", "omit", "same-origin":
 		return false
 	}
-	if p.startsRedacted(value) {
+	if _, rest, _ := strings.Cut(value, " "); p.startsRedacted(value) || p.startsRedacted(rest) {
 		return false
 	}
 	switch c {

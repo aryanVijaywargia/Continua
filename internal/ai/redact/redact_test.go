@@ -63,6 +63,9 @@ var negatives = []struct {
 	{"token details", "prompt_tokens_details: {cached: 1}"},
 	{"tokens of a model", "tokens: [PAD] [CLS]"},
 	{"secretary", "secretary: Ann"},
+	{"signature of a function", "signature: def f(x)"},
+	{"words with sig", "design: flat, signal: SIGTERM, assign=1"},
+	{"Authorization in a sentence", "invalid authorization header"},
 	{"working directory", "PWD=/home/ann OLDPWD=/tmp"},
 	{"result of a Go test", "--- PASS: TestRedact2Corpus (0.00s)"},
 	{"schema of a password", `{"password":{"type":"string","description":"The password of the user","minLength":12}}`},
@@ -174,18 +177,27 @@ func TestRedactTakesLinearTime(t *testing.T) {
 		redact.New().Redact(text)
 		return time.Since(start)
 	}
-	for _, part := range []string{
-		"token:~~~~~~~~~~~~~~~~~~~~~~~~", "password ", `token:"token:\"token:\\\"`, `"secret":{"a":`, `token:["a",`, "secret:[[[",
-		"cookie:", "cookie:a=", "-----BEGIN A-----\n", "eyJaaaaaaaa.", "http://a:", "a@a.a.", "4111 ", "id=4111111111111111 ", "+1 2 3 ", "0.12345678", `\n`, `\`,
+	fill := func(part string, size int) string { return strings.Repeat(part, size/len(part)) }
+	// A text of size bytes: part, or part and then tail, half and half.
+	text := func(part, tail string, size int) string {
+		if tail == "" {
+			return fill(part, size)
+		}
+		return fill(part, size/2) + fill(tail, size/2)
+	}
+	for _, shape := range [][2]string{
+		{"token:~~~~~~~~~~~~~~~~~~~~~~~~"}, {"password "}, {`token:"token:\"token:\\\"`}, {`"secret":{"a":`}, {`token:["a",`}, {"secret:[[["},
+		{"cookie:"}, {"cookie:a="}, {"-----BEGIN A-----\n"}, {"eyJaaaaaaaa."}, {"http://a:"}, {"a@a.a."}, {"4111 "}, {"id=4111111111111111 "},
+		{"+1 2 3 "}, {"0.12345678"}, {`\n`}, {`\`}, {"token=a", "\v"}, {"token=a", "\u00a0"}, {`token="`, "\v"},
 	} {
-		short := strings.Repeat(part, 16<<10/len(part))
+		part := shape[0] + shape[1]
 		var ratio float64
 		for range 3 {
-			ratio = float64(duration(strings.Repeat(short, 16))) / float64(duration(short))
+			ratio = float64(duration(text(shape[0], shape[1], 256<<10))) / float64(duration(text(shape[0], shape[1], 16<<10)))
 			if ratio < 32 {
 				break
 			}
 		}
-		assert.Less(t, ratio, 32.0, part)
+		assert.Less(t, ratio, 32.0, "%q", part)
 	}
 }
