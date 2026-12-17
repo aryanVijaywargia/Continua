@@ -254,7 +254,7 @@ func TestRequestsKeepTheRulesOfTheAPI(t *testing.T) {
 		"a plan with only thinking, then elision": {ModePro, 16_000, []wireTurn{
 			{thinks: true, stop: "max_tokens"}, sessions("a"), sessions("b"), sessions("c"), sessions("d"), {text: "Answer."},
 		}, true},
-		"a full window": {ModePro, smallWindow(), []wireTurn{
+		"a full window": {ModePro, 5000, []wireTurn{
 			{thinks: true, text: "1. Read."}, {thinks: true, text: "So far.", calls: []wireCall{{"a", "list_sessions", `{}`}}},
 		}, true},
 		"a plan that calls a tool": {ModePro, 200_000, []wireTurn{

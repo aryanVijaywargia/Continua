@@ -208,9 +208,9 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 		focus:               focus,
 		limits:              budget,
 		ledger:              newLedger(),
-		promptBytes:         len(systemPrompt),
+		prompt:              promptFor(caps, focus),
 		tokensPerByte:       1.0 / bytesPerToken,
-		resultTokensPerByte: 1.0 / bytesPerToken,
+		resultTokensPerByte: 1.0 / denseBytesPerToken,
 		past:                map[string]pastCall{},
 		changed:             make(chan struct{}),
 		done:                make(chan struct{}),
@@ -221,10 +221,6 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 	}
 	if model.Redact {
 		job.redactor = redact.New()
-	}
-	if caps.Tools {
-		job.toolset = toolset()
-		job.promptBytes = promptBytes()
 	}
 	// The run has the server's lifetime, not the request's.
 	runCtx, cancel := context.WithCancelCause(context.Background())

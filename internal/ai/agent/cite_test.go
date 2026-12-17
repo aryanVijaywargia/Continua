@@ -18,6 +18,7 @@ func testLedger() *ledger {
 		{Kind: "span", TraceID: "t2", ID: "shared"},
 		{Kind: "session", ID: "ses1"},
 		{Kind: "run", TraceID: "t1", ID: "r1"},
+		{Kind: "span", TraceID: "t1", ID: "to-[EMAIL_1]-x"},
 	})
 	return l
 }
@@ -43,6 +44,8 @@ func TestCheckCitations(t *testing.T) {
 		{name: "a list of ids", text: "[[trace:t1, trace:t2]]", want: "[[unverified:trace:t1, trace:t2]]", bad: 1},
 		{name: "a citation that never closes", text: "[[trace:t1 and more", want: "[[unverified:trace:t1 and more", bad: 1},
 		{name: "a forged mark", text: "[[unverified:trace:t1]]", want: "[[unverified:trace:t1]]"},
+		{name: "an id that redaction changed", text: "[[span:t1/[EMAIL_1]]] failed", want: "[[unverified:span:t1/[EMAIL_1]]] failed"},
+		{name: "an id that redaction changed inside", text: "[[span:t1/to-[EMAIL_1]-x]]", want: "[[unverified:span:t1/to-[EMAIL_1]-x]]"},
 		{name: "a JSON array", text: "[[1, 2], [3]] and a[[i]]", want: "[[1, 2], [3]] and a[[i]]"},
 		{name: "a citation after an open bracket", text: "[[[trace:t1]]", want: "[[[trace:t1]]", cited: 1},
 	} {
@@ -61,7 +64,7 @@ func TestCheckCitations(t *testing.T) {
 // citation.
 func TestCheckCitationsAcrossDeltas(t *testing.T) {
 	t.Parallel()
-	const text = "It failed [[span:t1/s1]] twice [[trace:t9]], see a[0][[trace:t1]] [x] [[span:t1/s1]]"
+	const text = "It failed [[span:t1/s1]] twice [[trace:t9]], see a[0][[trace:t1]] [x] [[span:t1/s1]] [[span:t1/[EMAIL_1]]]."
 	whole := testLedger().check(text, true)
 	assert.Equal(t, int64(1), whole.bad)
 	assert.Len(t, whole.cited, 2)

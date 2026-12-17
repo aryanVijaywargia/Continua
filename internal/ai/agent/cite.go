@@ -17,6 +17,10 @@ const unverified = "unverified:"
 
 var citationStart = regexp.MustCompile(`(?i)^\s*(trace|span|session|run)\s*:\s*`)
 
+// placeholder matches what redaction put into an id, such as [EMAIL_1]. The end is not
+// certain: the "]" can belong to the end of the citation.
+var placeholder = regexp.MustCompile(`\[[A-Z][A-Z_]*_\d+`)
+
 // entityKey names an entity: trace is empty except for a span, whose id is unique only in
 // its trace.
 type entityKey struct {
@@ -75,7 +79,8 @@ type checked struct {
 	rest string
 	// cited are the entities that the text cites for the first time in the run.
 	cited []tools.Ref
-	// bad counts the citations that the ledger does not hold.
+	// bad counts the citations that the ledger does not hold. One of an id that redaction
+	// changed is not bad: the model copied what it read, and nobody can look it up.
 	bad int64
 }
 
@@ -97,12 +102,13 @@ func (l *ledger) check(text string, final bool) checked {
 		b.WriteString(text[:start])
 		text = text[start:]
 		body, after, closed := strings.Cut(text[2:], "]]")
-		broken := len(body) > maxCitation || strings.ContainsAny(body, "[\n")
+		broken := len(body) > maxCitation || strings.Contains(body, "[[") || strings.Contains(body, "\n")
 		if !closed && !broken && !final {
 			out.text, out.rest = b.String(), text
 			return out
 		}
-		if closed && !broken {
+		redacted := placeholder.MatchString(body)
+		if closed && !broken && !redacted {
 			if key, ok := l.find(body); ok {
 				b.WriteString(citation(key))
 				if !l.cited[key] {
@@ -114,7 +120,9 @@ func (l *ledger) check(text string, final bool) checked {
 			}
 		}
 		if citationStart.MatchString(body) {
-			out.bad++
+			if !redacted {
+				out.bad++
+			}
 			b.WriteString("[[" + unverified)
 			text = text[2:]
 			continue

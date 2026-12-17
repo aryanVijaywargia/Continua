@@ -21,13 +21,19 @@ const (
 	// resultBytesPerToken is the careful estimate for the tool results when a provider
 	// reports no tokens: results that are mostly ids and numbers have about 2.
 	resultBytesPerToken = 2
+	// denseBytesPerToken is the fewest bytes to a token of recorded data: hashes, numbers
+	// and base64 have 1.6 or more.
+	denseBytesPerToken = 1.5
+	// lastTurnTokens is the room, in input tokens, for what the last turn adds to the
+	// conversation beside tool results.
+	lastTurnTokens = 200
 	// maxLedger bounds the entities of earlier runs that a follow-up shows the model.
 	maxLedger = 100
 	// maxStubRefs bounds the entities in the stub of an elided result.
 	maxStubRefs = 30
-	// minFocus is the room, in bytes, that each result about what the user looks at gets at
-	// least. The smallest digest of a trace needs 2.9 KB in the worst case.
-	minFocus = 3 << 10
+	// minOutline is the room, in bytes, that a digest or a session narrative in the first
+	// message gets at least. The smallest digest of a trace needs 2.9 KB in the worst case.
+	minOutline = 3 << 10
 )
 
 // begin builds the first request: the earlier conversation, the data of what the user
@@ -53,16 +59,13 @@ func (r *run) begin(ctx context.Context) error {
 	if err := r.loadFocus(ctx, &b); err != nil {
 		return err
 	}
-	if r.toolset == nil {
+	if r.prompt.tools == nil {
 		b.WriteString(noToolsNotice + "\n\n")
 	}
 	if r.redactor != nil && len(r.messages) > 0 {
 		b.WriteString(oldPlaceholders + "\n\n")
 	}
 	b.WriteString("The developer's question:\n" + r.question)
-	if r.record.Mode == ModePro {
-		b.WriteString("\n\n" + planRequest)
-	}
 	r.tell(b.String())
 	return nil
 }
@@ -74,19 +77,32 @@ func scopeNoun(scopeKind string) string {
 	return scopeKind
 }
 
-// loadFocus writes the data of what the user looks at to b, with the tools that the
-// model has.
+// loadFocus writes the data of what the user looks at to b, as the tools return it. When
+// the window has no room for the least of it and one more result, it drops the tools.
 func (r *run) loadFocus(ctx context.Context, b *strings.Builder) error {
 	calls, err := r.focusCalls(ctx)
-	if err != nil || len(calls) == 0 {
-		return err
-	}
-	room := r.room() - b.Len() - len(r.question)
-	results, err := r.runTools(ctx, calls, max(room/len(calls), minFocus))
 	if err != nil {
 		return err
 	}
-	b.WriteString("What the developer looks at now, as the tools return it:\n\n")
+	known := b.Len() + len(r.question)
+	least := known + 2*minResult
+	for i := range calls {
+		least += calls[i].room
+	}
+	if r.prompt.tools != nil && r.windowTokens()*bytesPerToken < least {
+		r.dropTools(reasonContextWindow)
+	}
+	share := (r.room() - known) / max(len(calls), 1)
+	for i := range calls {
+		calls[i].room = max(calls[i].room, share)
+	}
+	results, err := r.runTools(ctx, calls)
+	if err != nil {
+		return err
+	}
+	if len(calls) > 0 {
+		b.WriteString("What the developer looks at now, as the tools return it:\n\n")
+	}
 	for i := range results {
 		if results[i].failed {
 			return fmt.Errorf("load what the question is about: %s", results[i].summary)
@@ -101,17 +117,18 @@ func (r *run) loadFocus(ctx context.Context, b *strings.Builder) error {
 	return nil
 }
 
-// focusCalls returns the tool calls that load the focus.
+// focusCalls returns the tool calls that load the focus, each with the least room that it
+// needs.
 func (r *run) focusCalls(ctx context.Context) ([]toolCall, error) {
 	var calls []toolCall
-	add := func(name string, args map[string]any, about ...tools.Ref) {
-		calls = append(calls, toolCall{ToolCall: llm.ToolCall{Name: name, Input: encode(args)}, context: true, about: about})
+	add := func(name string, room int, args map[string]any, about ...tools.Ref) {
+		calls = append(calls, toolCall{ToolCall: llm.ToolCall{Name: name, Input: encode(args)}, room: room, context: true, about: about})
 	}
 	if r.focus.SessionID != uuid.Nil {
-		add("get_session_narrative", map[string]any{"id": r.focus.SessionID})
+		add("get_session_narrative", minOutline, map[string]any{"id": r.focus.SessionID})
 	}
 	if r.focus.TraceID != uuid.Nil {
-		add("get_trace_digest", map[string]any{"id": r.focus.TraceID})
+		add("get_trace_digest", minOutline, map[string]any{"id": r.focus.TraceID})
 	}
 	if r.focus.SpanID == "" {
 		return calls, nil
@@ -122,7 +139,7 @@ func (r *run) focusCalls(ctx context.Context) ([]toolCall, error) {
 	}
 	// A span that the trace lacks is one that has not arrived yet.
 	if i := slices.IndexFunc(spans, func(span store.SpanSummary) bool { return span.SpanID == r.focus.SpanID }); i >= 0 {
-		add("get_span", map[string]any{"id": r.focus.TraceID, "span_uuid": spans[i].ID},
+		add("get_span", minResult, map[string]any{"id": r.focus.TraceID, "span_uuid": spans[i].ID},
 			tools.Ref{Kind: "span", TraceID: r.focus.TraceID.String(), ID: r.focus.SpanID, Name: r.redact(spans[i].Name)})
 	}
 	return calls, nil
@@ -168,7 +185,8 @@ func (r *run) loadHistory(ctx context.Context) error {
 			answer.WriteString(step.Summary)
 		}
 	}
-	room := r.room() / 4
+	// The room is for dense data, and prose needs half as many tokens.
+	room := r.room() / 2
 	var history []llm.Message
 	for _, e := range slices.Backward(past) {
 		answer := e.answer.String()
@@ -189,10 +207,11 @@ func (r *run) loadHistory(ctx context.Context) error {
 	return nil
 }
 
-// tell adds text to the user message that goes out next.
+// tell adds text to the user message that goes out next, as a paragraph of its own.
 func (r *run) tell(text string) {
 	part := llm.Text{Text: r.redact(text)}
 	if last := len(r.messages) - 1; last >= r.sent && r.messages[last].Role == llm.RoleUser {
+		part.Text = "\n\n" + part.Text
 		r.messages[last].Parts = append(r.messages[last].Parts, part)
 		return
 	}
@@ -250,17 +269,24 @@ func (r *run) maxOutput() int {
 	return min(llm.DefaultMaxTokens, r.model.Capabilities().ContextWindow/4)
 }
 
+// windowTokens returns the input tokens that the context window can still take.
+func (r *run) windowTokens() int {
+	return max(r.model.Capabilities().ContextWindow-r.maxOutput()-int(r.estimate()), 0)
+}
+
 // room returns the bytes that the next request can still take. With tools it leaves half
 // of the rest of the context window to the later turns, and to an estimate that is too
-// low. It can use up the input token limit: the next request is then the last one.
+// low. It can use up the input token limit, also with dense results: the next request is
+// then the last one. The first request with tools leaves as much for a second one.
 func (r *run) room() int {
-	used := r.estimate()
-	window := int64(r.model.Capabilities().ContextWindow-r.maxOutput()) - used
-	if r.toolset != nil {
+	window, limit := r.windowTokens(), r.limits.InputTokens-lastTurnTokens-r.record.InputTokens
+	if r.prompt.tools != nil {
 		window /= 2
+		if r.turns == 0 {
+			limit /= 2
+		}
 	}
-	left := max(min(window, r.limits.InputTokens-r.record.InputTokens-used), 0)
-	return int(float64(left) / r.resultTokensPerByte)
+	return int(max(min(float64(window)/r.resultTokensPerByte, float64(limit-r.mostTokens())*denseBytesPerToken), 0))
 }
 
 // outputRoom returns the output tokens that the next turn can have. It leaves 5% of the
@@ -279,8 +305,15 @@ func (r *run) estimate() int64 {
 			}
 		}
 	}
-	rest := r.promptBytes + sizeOf(r.messages) - results
+	rest := r.prompt.size() + sizeOf(r.messages) - results
 	return int64(float64(rest)*r.tokensPerByte + float64(results)*r.resultTokensPerByte)
+}
+
+// mostTokens returns the most input tokens of the next request: estimate, which counts a
+// token for bytesPerToken or fewer, with what the provider has not counted yet as dense.
+func (r *run) mostTokens() int64 {
+	uncounted := float64(sizeOf(r.messages[r.sent:]))
+	return r.estimate() + int64(uncounted*(1/denseBytesPerToken-1.0/bytesPerToken))
 }
 
 // sizeOf returns the bytes of text in messages.
