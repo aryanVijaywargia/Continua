@@ -105,6 +105,17 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 			))`, sql.Named("query", query), sql.Named("pattern", containsPattern(query)), sql.Named("match", ftsQuery(query)))
 	}
 
+	if filter.Near != nil {
+		// Each trace counts once, by the nearest of its own document and its spans' ones.
+		with = `WITH near AS MATERIALIZED (
+				SELECT d.trace_rowid, min(vec_distance_cosine(v.embedding, @near)) AS distance
+				FROM span_vec_docs d CROSS JOIN span_vec v ON v.doc_id = d.doc_id
+				WHERE d.project_id = @project_id GROUP BY d.trace_rowid
+			) `
+		from = "FROM near CROSS JOIN traces t ON t.rowid = near.trace_rowid LEFT JOIN sessions sess ON sess.id = t.session_id AND sess.project_id = t.project_id"
+		args = append(args, sql.Named("near", vecBlob(filter.Near)))
+	}
+
 	// A session's traces are few, so with a session the session index drives the read.
 	// The unary + keeps the status off the status index: with the statistics that Open
 	// samples (analysis_limit), the traces without a session look like one session, the
@@ -162,7 +173,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	// status reads idx_traces_status alone and no trace row: 6 ms for 90,000 traces in
 	// place of 27 ms.
 	countFrom := "FROM traces t"
-	if query != "" {
+	if query != "" || filter.Near != nil {
 		countFrom = from
 	}
 	if err := s.read.QueryRowContext(ctx, with+"SELECT COUNT(*) "+countFrom+" WHERE "+whereClause, args...).Scan(&result.Total); err != nil {
@@ -175,6 +186,9 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 		direction = "ASC"
 	}
 	orderBy := fmt.Sprintf("%[1]s %[2]s, t.id %[2]s", traceSortTime, direction)
+	if filter.Near != nil {
+		orderBy = "near.distance, " + orderBy
+	}
 	if ranked {
 		if filter.ByRank {
 			orderBy = "h.rank NULLS LAST, " + orderBy
@@ -246,49 +260,62 @@ func (s *Store) SearchesPlainWords() bool { return true }
 // the three as a substring whose ASCII letters fold case: "timeout" matches
 // "ReadTimeoutError", and a pasted part of an id finds its span. Such a span has no
 // snippet and ranks after the spans whose words match. Ties go to the newest span.
+//
+//nolint:gocritic // hugeParam: store.Store takes SpanSearch by value.
 func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]store.SpanMatch, error) {
 	conditions, err := search.Validate()
 	if err != nil {
 		return nil, err
 	}
 	query := strings.TrimSpace(search.Query)
-	if query == "" {
+	if query == "" && search.Near == nil {
 		return nil, nil
 	}
 	args := []any{
 		sql.Named("project_id", search.Scope.ProjectID()),
-		sql.Named("match", ftsQuery(query)),
-		sql.Named("pattern", containsPattern(query)),
 		sql.Named("limit", search.Limit),
 		sql.Named("offset", search.Offset),
 	}
+	var with, from, snippet, orderBy string
+	if search.Near != nil {
+		args = append(args, sql.Named("near", vecBlob(search.Near)))
+		// The vectors are the inner loop, so a filter drops a span before its vector is read.
+		from = `(SELECT doc_id FROM span_vec_docs WHERE project_id = @project_id) AS d
+			CROSS JOIN spans s ON s.rowid = d.doc_id
+			CROSS JOIN traces t ON t.id = s.trace_id
+			CROSS JOIN span_vec v ON v.doc_id = d.doc_id`
+		snippet, orderBy = "NULL", "vec_distance_cosine(v.embedding, @near), s.start_time DESC, s.id DESC"
+	} else {
+		args = append(args, sql.Named("match", ftsQuery(query)), sql.Named("pattern", containsPattern(query)))
+		// found holds each matching span once: the spans whose words match, then those that
+		// only contain the query. The CROSS JOINs keep it the outer loop. With 43 filters or
+		// more, SQLite expected so few rows from spans that it read all of the hits for each
+		// span, and the search did not end. The LIKE reads fts_meta, because its rows are
+		// smaller than those of spans, which hold the payloads.
+		with = `WITH hits AS MATERIALIZED (
+				SELECT CAST(span_rowid AS INTEGER) AS span_rowid, rank, snippet(fts_meta, -1, '«', '»', '…', 12) AS snippet
+				FROM fts_meta WHERE fts_meta MATCH @match AND kind = 'span'
+			), found AS MATERIALIZED (
+				SELECT span_rowid, rank, snippet FROM hits
+				UNION ALL
+				SELECT CAST(span_rowid AS INTEGER), NULL, NULL FROM fts_meta
+				WHERE kind = 'span' AND rowid NOT IN (SELECT span_rowid FROM hits)
+				  AND (name LIKE @pattern ESCAPE '\' OR status_message LIKE @pattern ESCAPE '\' OR ids LIKE @pattern ESCAPE '\')
+			) `
+		from = `found
+			CROSS JOIN spans s ON s.rowid = found.span_rowid
+			CROSS JOIN traces t ON t.id = s.trace_id`
+		snippet, orderBy = "found.snippet", "s.start_time DESC, s.id DESC"
+		if !search.Unranked {
+			orderBy = "found.rank NULLS LAST, " + orderBy
+		}
+	}
 	onTrace, onSpan := conditionsSQL(conditions, &args)
 	where := append(append([]string{"s.project_id = @project_id"}, onTrace...), onSpan...)
-	orderBy := "s.start_time DESC, s.id DESC"
-	if !search.Unranked {
-		orderBy = "found.rank NULLS LAST, " + orderBy
-	}
-	// found holds each matching span once: the spans whose words match, then those that
-	// only contain the query. The CROSS JOINs keep it the outer loop. With 43 filters or
-	// more, SQLite expected so few rows from spans that it read all of the hits for each
-	// span, and the search did not end. The LIKE reads fts_meta, because its rows are
-	// smaller than those of spans, which hold the payloads.
-	rows, err := s.read.QueryContext(ctx, `
-		WITH hits AS MATERIALIZED (
-			SELECT CAST(span_rowid AS INTEGER) AS span_rowid, rank, snippet(fts_meta, -1, '«', '»', '…', 12) AS snippet
-			FROM fts_meta WHERE fts_meta MATCH @match AND kind = 'span'
-		), found AS MATERIALIZED (
-			SELECT span_rowid, rank, snippet FROM hits
-			UNION ALL
-			SELECT CAST(span_rowid AS INTEGER), NULL, NULL FROM fts_meta
-			WHERE kind = 'span' AND rowid NOT IN (SELECT span_rowid FROM hits)
-			  AND (name LIKE @pattern ESCAPE '\' OR status_message LIKE @pattern ESCAPE '\' OR ids LIKE @pattern ESCAPE '\')
-		)
+	rows, err := s.read.QueryContext(ctx, with+`
 		SELECT s.id, s.trace_id, s.span_id, s.name, s.type, s.status, s.status_message, s.model, s.provider,
-		       s.start_time, s.duration_ms, found.snippet
-		FROM found
-		CROSS JOIN spans s ON s.rowid = found.span_rowid
-		CROSS JOIN traces t ON t.id = s.trace_id
+		       s.start_time, s.duration_ms, `+snippet+`
+		FROM `+from+`
 		WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY `+orderBy+`
 		LIMIT @limit OFFSET @offset`, args...)

@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Redesign operator console with M3 editorial design language: top-nav layout replacing sidebar, Inter 900 bold headlines, landing page replica of ux_design.html, full M3 color token system, and Material Symbols icons
 
 ### Added
+- Semantic search in the AI preview (`CONTINUA_AI_PREVIEW=1`), off until you turn it on in Settings: `mode` `semantic` or `hybrid` on `POST /api/traces/search` and `POST /api/spans/search`, and so on the tools `search_traces` and `search_spans`, finds traces and spans by meaning with an embedding model of OpenAI, OpenRouter, Ollama or another OpenAI-compatible server. It needs the SQLite store (#618)
+- AI preview: runs in the small context window of a local model make tool calls, with a shorter prompt and fewer tools. The connection test also measures the fast model, and reads the context window from Ollama, LM Studio and the llama.cpp server. An AI thread is deleted with each trace or session that it read (#702)
 - The Engine runs page lists engine v2 runs with their steps, and the trace page loads the full payload of a step from the journal (#586)
 - `POST /api/analytics/query` counts and measures traces or spans in groups: cost, tokens, duration percentiles and error rate by status, name, kind, model, provider, day or hour, over a required time range. It is also the tool `aggregate` (#616)
 - AI threads and runs in the AI preview (`CONTINUA_AI_PREVIEW=1`): `/api/ai/threads` and `/api/ai/runs` answer questions about the recorded data with read-only tools, stream their events with a `seq` to resume from, check each citation, and stop at limits for turns, tool calls, tokens and time and at a daily token cap (#621)

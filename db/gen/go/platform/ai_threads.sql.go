@@ -25,6 +25,20 @@ func (q *Queries) AITokensOn(ctx context.Context, day string) (int64, error) {
 	return tokens, err
 }
 
+const addAIThreadSource = `-- name: AddAIThreadSource :exec
+INSERT INTO ai_thread_sources (source_id, thread_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
+`
+
+type AddAIThreadSourceParams struct {
+	SourceID string    `json:"source_id"`
+	ThreadID uuid.UUID `json:"thread_id"`
+}
+
+func (q *Queries) AddAIThreadSource(ctx context.Context, arg AddAIThreadSourceParams) error {
+	_, err := q.db.Exec(ctx, addAIThreadSource, arg.SourceID, arg.ThreadID)
+	return err
+}
+
 const addAIUsage = `-- name: AddAIUsage :exec
 INSERT INTO ai_usage_daily (day, provider, model, input_tokens, output_tokens)
 VALUES ($1, $2, $3, $4, $5)

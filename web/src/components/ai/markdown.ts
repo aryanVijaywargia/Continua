@@ -1,12 +1,12 @@
 import { Lexer, Marked, type Token, type TokensList } from 'marked';
 
 /**
- * A citation in the form that the server writes after its check (cite.go). An
- * unverified one can hold brackets, and its end can be missing. Other text in
+ * A citation in the form that the server writes after its check (cite.go). Its id
+ * can hold brackets, and the end of an unverified one can be missing. Other text in
  * double brackets, such as a nested array, is no citation.
  */
 const CITATION =
-  /^\[\[(?:((?:trace|span|session|run):[^[\n]*?)\]\]|unverified:(?:((?:\[[^[\]\n]*\]|(?!\]\])[^[\n])*)\]\]|([^\s[\]]*)))/;
+  /^\[\[(?:((?:trace|span|session|run):(?:\[[^[\]\n]*\]|(?!\]\])[^[\n])*)\]\]|unverified:(?:((?:\[[^[\]\n]*\]|(?!\]\])[^[\n])*)\]\]|([^\s[\]]*)))/;
 
 const { defaults } = new Marked({
   extensions: [

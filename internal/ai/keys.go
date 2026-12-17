@@ -42,8 +42,11 @@ type keyStore struct {
 // keychain. The file comes first because it holds a key only when the keychain refused
 // the last set, so a key there is newer than one in the keychain. With no key, the
 // source is empty.
-func (k *keyStore) get(provider string) (string, KeySource, error) {
-	if key := strings.TrimSpace(os.Getenv("CONTINUA_AI_API_KEY")); key != "" {
+//
+// CONTINUA_AI_API_KEY names no provider: it is the key of the chat model. shared tells that
+// the key is for the server of that model, so that no other server gets it.
+func (k *keyStore) get(provider string, shared bool) (string, KeySource, error) {
+	if key := strings.TrimSpace(os.Getenv("CONTINUA_AI_API_KEY")); shared && key != "" {
 		return key, KeyFromEnv, nil
 	}
 	if spec, err := llm.LookupSpec(provider); err == nil && spec.KeyEnv != "" {

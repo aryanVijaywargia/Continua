@@ -55,8 +55,6 @@ var (
 	ErrRunActive = errors.New("a run of this thread is active: wait for it or cancel it")
 	// ErrTooManyRuns reports that the server is at its limit of active runs.
 	ErrTooManyRuns = fmt.Errorf("the server works on %d runs already: wait for one or cancel it", maxActive)
-	// ErrDailyCap reports that today's runs used the daily token cap.
-	ErrDailyCap = errors.New("the daily token cap is used up: raise it in the AI settings, or wait until 00:00 UTC")
 	// ErrNeedsTools reports a run that the configured model cannot do without tool calls.
 	ErrNeedsTools = errors.New("the model does not call tools, so it can only answer in fast mode about an open trace or session")
 	// ErrStopping reports that the server is shutting down.
@@ -83,7 +81,7 @@ type limits struct {
 
 func defaultLimits() map[string]limits {
 	return map[string]limits{
-		ModeFast: {Turns: 4, ToolCalls: 6, InputTokens: 40_000, Seconds: 60},
+		ModeFast: {Turns: 4, ToolCalls: 6, InputTokens: 60_000, Seconds: 60},
 		ModePro:  {Turns: 25, ToolCalls: 60, InputTokens: 400_000, Seconds: 600},
 	}
 }
@@ -186,10 +184,10 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 	if !caps.Tools && (req.Mode == ModePro || focus.TraceID == uuid.Nil && focus.SessionID == uuid.Nil) {
 		return store.AIRun{}, ErrNeedsTools
 	}
-	if over, err := overDailyCap(ctx, r.store, &model); err != nil {
+	if over, err := ai.OverDailyCap(ctx, r.store, model.DailyTokenCap, 1); err != nil {
 		return store.AIRun{}, err
 	} else if over {
-		return store.AIRun{}, ErrDailyCap
+		return store.AIRun{}, ai.ErrDailyCap
 	}
 
 	id, err := uuid.NewV7()
@@ -208,9 +206,9 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 		focus:               focus,
 		limits:              budget,
 		ledger:              newLedger(),
-		promptBytes:         len(systemPrompt),
+		prompt:              promptFor(caps, focus, model.Semantic),
 		tokensPerByte:       1.0 / bytesPerToken,
-		resultTokensPerByte: 1.0 / bytesPerToken,
+		resultTokensPerByte: 1.0 / denseBytesPerToken,
 		past:                map[string]pastCall{},
 		changed:             make(chan struct{}),
 		done:                make(chan struct{}),
@@ -221,10 +219,6 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 	}
 	if model.Redact {
 		job.redactor = redact.New()
-	}
-	if caps.Tools {
-		job.toolset = toolset()
-		job.promptBytes = promptBytes()
 	}
 	// The run has the server's lifetime, not the request's.
 	runCtx, cancel := context.WithCancelCause(context.Background())
@@ -327,17 +321,14 @@ func (r *Runner) Watch(runID uuid.UUID) (<-chan struct{}, bool) {
 
 // Cancel stops the run, when it is active, and returns it as stored after its end.
 func (r *Runner) Cancel(ctx context.Context, projectID, runID uuid.UUID) (store.AIRun, error) {
-	scope := store.BoundScope(projectID)
-	if _, err := r.store.GetAIRun(ctx, scope, runID); err != nil {
-		return store.AIRun{}, fmt.Errorf("read the run: %w", err)
-	}
+	// An active run comes first: the store has none when the thread went with a trace.
 	r.mu.Lock()
 	job := r.active[runID]
 	r.mu.Unlock()
-	if err := cancelRun(ctx, job); err != nil {
+	if err := cancelRun(ctx, projectID, job); err != nil {
 		return store.AIRun{}, err
 	}
-	run, err := r.store.GetAIRun(ctx, scope, runID)
+	run, err := r.store.GetAIRun(ctx, store.BoundScope(projectID), runID)
 	if err != nil {
 		return store.AIRun{}, fmt.Errorf("read the run: %w", err)
 	}
@@ -346,25 +337,22 @@ func (r *Runner) Cancel(ctx context.Context, projectID, runID uuid.UUID) (store.
 
 // DeleteThread deletes the thread with its runs. It cancels an active one first.
 func (r *Runner) DeleteThread(ctx context.Context, projectID, threadID uuid.UUID) error {
-	scope := store.BoundScope(projectID)
-	if _, err := r.store.GetAIThread(ctx, scope, threadID); err != nil {
-		return fmt.Errorf("read the thread: %w", err)
-	}
 	r.mu.Lock()
 	job := r.activeIn(threadID)
 	r.mu.Unlock()
-	if err := cancelRun(ctx, job); err != nil {
+	if err := cancelRun(ctx, projectID, job); err != nil {
 		return err
 	}
-	if err := r.store.DeleteAIThread(ctx, scope, threadID); err != nil {
+	if err := r.store.DeleteAIThread(ctx, store.BoundScope(projectID), threadID); err != nil {
 		return fmt.Errorf("delete the thread: %w", err)
 	}
 	return nil
 }
 
-// cancelRun cancels job and waits for its end. A nil job is no active run.
-func cancelRun(ctx context.Context, job *run) error {
-	if job == nil {
+// cancelRun cancels job, when it is a run of the project, and waits for its end. A nil job
+// is no active run.
+func cancelRun(ctx context.Context, projectID uuid.UUID, job *run) error {
+	if job == nil || job.projectID != projectID {
 		return nil
 	}
 	job.cancel(errCancelled)
@@ -385,23 +373,6 @@ func (r *Runner) Stop() {
 	}
 	r.mu.Unlock()
 	r.wg.Wait()
-}
-
-// overDailyCap reports that the runs of all projects used the model's daily token cap.
-func overDailyCap(ctx context.Context, s store.Store, model *ai.Model) (bool, error) {
-	if model.DailyTokenCap == 0 {
-		return false, nil
-	}
-	used, err := s.AITokensOn(ctx, today())
-	if err != nil {
-		return false, fmt.Errorf("read today's token usage: %w", err)
-	}
-	return used >= model.DailyTokenCap, nil
-}
-
-// today returns the UTC day of store.AIUsage.
-func today() string {
-	return time.Now().UTC().Format(time.DateOnly)
 }
 
 // validText replaces what Postgres refuses in a text: the NUL character and invalid UTF-8.

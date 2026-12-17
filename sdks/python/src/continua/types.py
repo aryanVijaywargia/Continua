@@ -39,14 +39,25 @@ class AICapabilities(BaseModel):
     parallel_tools: bool = Field(
         ..., description="Whether the model calls more than one tool in one turn."
     )
-    context_window: int = Field(..., description="The tokens that a request can hold.")
+    context_window: int = Field(
+        ...,
+        description="The tokens that a request and its answer can hold. A connection test reads it from a local server; without one, it is the provider's default.",
+    )
     cache: bool = Field(
         ..., description="Whether the provider caches the start of a request."
     )
     tested_at: AwareDatetime | None = Field(
         None,
-        description="When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.",
+        description="When a connection test measured this model at this endpoint. Without it, the values are the provider's defaults.",
     )
+
+
+class AISettingsTest(AICapabilities):
+    """
+    What the model can do, and the fast model when it is another one.
+    """
+
+    fast_capabilities: AICapabilities | None = None
 
 
 class AIProviderInfo(BaseModel):
@@ -55,6 +66,19 @@ class AIProviderInfo(BaseModel):
         ..., description="The endpoint that the provider uses when none is configured."
     )
     needs_key: bool
+    embedding_model: str | None = Field(
+        None,
+        description="The embedding model that the semantic search uses when none is configured.",
+    )
+
+
+class AISemanticSettingsUpdate(BaseModel):
+    enabled: bool | None = None
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    consent_host: str | None = None
 
 
 class AISettingsUpdate(BaseModel):
@@ -986,12 +1010,32 @@ class SpanSearchFilter(BaseModel):
     )
 
 
+class SearchMode(Enum):
+    """
+    Match words, meaning or both. The last two need semantic search on in Settings.
+    """
+
+    keyword = "keyword"
+    semantic = "semantic"
+    hybrid = "hybrid"
+
+
+class SearchIndexCoverage(RootModel[float]):
+    root: float = Field(
+        ...,
+        description="The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.",
+        ge=0.0,
+        le=1.0,
+    )
+
+
 class TraceSearchRequest(BaseModel):
     query: str | None = Field(
         None,
         description="Keywords or a part of a name, message or id; no NUL character",
         max_length=1000,
     )
+    mode: SearchMode | None = SearchMode.keyword
     filters: list[SearchFilter] | None = Field(None, max_length=50)
     limit: int | None = Field(20, ge=1, le=100)
     cursor: str | None = Field(None, description="The next_cursor of the previous page")
@@ -1025,12 +1069,13 @@ class TraceSearchResponse(BaseModel):
     traces: list[TraceSearchHit]
     total: int = Field(
         ...,
-        description="The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound.",
+        description="The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound. Mode semantic and hybrid count only the traces that they rank.",
     )
     next_cursor: str | None = Field(
         None,
         description="Pass as cursor to read the next page; absent on the last page",
     )
+    index_coverage: SearchIndexCoverage | None = None
 
 
 class SpanSearchRequest(BaseModel):
@@ -1040,6 +1085,7 @@ class SpanSearchRequest(BaseModel):
         max_length=1000,
         min_length=1,
     )
+    mode: SearchMode | None = SearchMode.keyword
     filters: list[SpanSearchFilter] | None = Field(None, max_length=50)
     limit: int | None = Field(20, ge=1, le=100)
     cursor: str | None = Field(None, description="The next_cursor of the previous page")
@@ -1075,6 +1121,7 @@ class SpanSearchResponse(BaseModel):
         None,
         description="Pass as cursor to read the next page; absent on the last page",
     )
+    index_coverage: SearchIndexCoverage | None = None
 
 
 class AnalyticsMeasure(Enum):
@@ -2351,12 +2398,40 @@ class AISettings(BaseModel):
         description="Whether the user must agree before data goes to `remote_host`.",
     )
     capabilities: AICapabilities | None = None
+    fast_capabilities: AICapabilities | None = None
     daily_token_cap: int = Field(
         ...,
         description="The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.",
     )
     providers: list[AIProviderInfo] = Field(
         ..., description="The providers that the server supports."
+    )
+
+
+class AISemanticIndex(BaseModel):
+    """
+    The semantic index of the selected project.
+    """
+
+    stored: bool = Field(
+        ...,
+        description="Whether the project has an index, also one of an earlier model or redaction setting. The other fields describe only the index of the current settings.",
+    )
+    documents: int
+    skipped_documents: int = Field(
+        ...,
+        description="The documents that the embedding model refused, for example because the text is too long for it. A semantic search does not find them.",
+    )
+    coverage: SearchIndexCoverage
+    remaining_documents: int = Field(
+        ...,
+        description="An estimate, from the newest traces, of the spans and traces that still have to go to the embedding model.",
+    )
+    remaining_tokens: int = Field(
+        ..., description="An estimate of the tokens of those."
+    )
+    error: str | None = Field(
+        None, description="Why the index stopped the last time; absent when it did not."
     )
 
 
@@ -2812,6 +2887,40 @@ class Policy(BaseModel):
     warnings: list[PolicyWarning] | None = Field(
         None,
         description="The linter's warnings on the document, such as a write tool with no undo and\nno approval, or an irreversible tool that the policy allows\n",
+    )
+
+
+class AISemanticSettings(BaseModel):
+    supported: bool = Field(
+        ...,
+        description="Whether the store has a semantic index. The Postgres store has none.",
+    )
+    enabled: bool
+    provider: str = Field(
+        ...,
+        description="The provider of the embedding model, one of the `providers`; empty when none is configured.",
+    )
+    base_url: str
+    model: str
+    key_set: bool = Field(..., description="Whether the provider has an API key.")
+    remote_host: str = Field(
+        ...,
+        description="The host of the provider when it is not this machine; empty for a local model.",
+    )
+    consent_required: bool = Field(
+        ...,
+        description="Whether the user must agree before data goes to `remote_host`.",
+    )
+    providers: list[AIProviderInfo] = Field(
+        ..., description="The providers with embedding models."
+    )
+    index: AISemanticIndex
+    daily_token_cap: int = Field(
+        ...,
+        description="The cap of the AI settings, which the tokens of the index count in. 0 means no cap.",
+    )
+    tokens_today: int = Field(
+        ..., description="The tokens that all AI features used in this UTC day."
     )
 
 

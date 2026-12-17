@@ -50,6 +50,7 @@ func newRouter(server *Server, resolver middleware.ProjectResolver, inProcess bo
 	r.Use(middleware.HostOriginGuard(server.allowedHosts))
 	if !inProcess {
 		r.Use(middleware.BearerToken(server.authToken))
+		r.Use(markRemoteClient(server))
 	}
 	// This runs at the root because the metrics and logs paths it rejects are not
 	// mounted; group middleware would never see them.

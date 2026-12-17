@@ -108,6 +108,9 @@ function fakeServer(
     if (url.pathname === '/api/ai/settings/test' && method === 'POST') {
       return test();
     }
+    if (url.pathname === '/api/ai/semantic') {
+      return jsonResponse({ code: 'internal_error', message: 'Not part of these tests' }, 500);
+    }
     throw new Error(`Unhandled request: ${method} ${url.pathname}`);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -415,6 +418,45 @@ describe('AISettingsSection', () => {
       'Parallel tool callsNo'
     );
     expect(section.queryByText(/does not call tools/)).not.toBeInTheDocument();
+  });
+
+  it('shows what the fast model can do beside the model', async () => {
+    const user = userEvent.setup();
+    const fast = { tools: false, parallel_tools: false, context_window: 4096, cache: false };
+    fakeServer({ ...OPENAI, fast_model: 'gpt-5-mini', fast_capabilities: fast }, () =>
+      jsonResponse({ ...MEASURED, fast_capabilities: { ...fast, tested_at: MEASURED.tested_at } })
+    );
+    const { section } = await renderAISection();
+    expect(section.getAllByText(/^Not tested yet/)).toHaveLength(2);
+
+    await user.click(section.getByRole('button', { name: 'Test connection' }));
+
+    expect(
+      await section.findByText('This model does not call tools. It can only summarize.')
+    ).toBeInTheDocument();
+    expect(section.getByText('Fast model gpt-5-mini')).toBeInTheDocument();
+    expect(section.getAllByText('Context window').map((label) => label.parentElement?.textContent)).toEqual([
+      'Context window128,000 tokens',
+      'Context window4,096 tokens',
+    ]);
+  });
+
+  it('shows what the model can do when only the test of the fast model fails', async () => {
+    const user = userEvent.setup();
+    const settings: AISettings = { ...OPENAI, fast_model: 'gpt-5-mini' };
+    fakeServer(settings, () => {
+      settings.capabilities = MEASURED;
+      return jsonResponse(
+        { code: 'provider_error', message: 'the fast model gpt-5-mini: no such model' },
+        502
+      );
+    });
+    const { section } = await renderAISection();
+
+    await user.click(section.getByRole('button', { name: 'Test connection' }));
+
+    expect(await section.findByText('Tool calls')).toBeInTheDocument();
+    expect(section.getByRole('alert')).toHaveTextContent('the fast model gpt-5-mini');
   });
 
   it('shows the provider error when the test fails', async () => {

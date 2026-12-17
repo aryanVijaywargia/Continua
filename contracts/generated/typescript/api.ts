@@ -1264,6 +1264,16 @@ export interface paths {
          *     case and accents, but not by its stem. On a Postgres store, a word matches by its
          *     English stem, and only in the trace's name and user id, or in a span's name.
          *
+         *     `mode` chooses how the query matches. `keyword`, the default, is described above.
+         *     `semantic` finds the traces whose text has the nearest meaning: it compares the
+         *     vector of the query with the vectors of the project's LLM, tool, agent and failed
+         *     spans (name, status message, start of the input and output) and traces (name, first
+         *     error). `hybrid` merges both lists by reciprocal rank. Both need a query and the
+         *     semantic search of the AI settings, send the query to the embedding model, and rank
+         *     the best 200 traces of each list: later ones are on no page. They wait up to 2
+         *     seconds for the index to read new spans. `index_coverage`, which only these modes
+         *     answer, tells how far it is.
+         *
          */
         post: operations["searchTraces"];
         delete?: never;
@@ -1294,6 +1304,16 @@ export interface paths {
          *     The filters test the span, except those on a field that only a trace has, such as
          *     user_id, and those with the prefix trace_, such as trace_status: they test the
          *     span's trace.
+         *
+         *     `mode` chooses how the query matches. `keyword`, the default, is described above.
+         *     `semantic` finds the spans whose text has the nearest meaning: it compares the
+         *     vector of the query with the vectors of the project's LLM, tool, agent and failed
+         *     spans (name, status message, start of the input and output) and traces (name, first
+         *     error). `hybrid` merges both lists by reciprocal rank. Both need a query and the
+         *     semantic search of the AI settings, send the query to the embedding model, and rank
+         *     the best 200 spans of each list: later ones are on no page. They wait up to 2
+         *     seconds for the index to read new spans. `index_coverage`, which only these modes
+         *     answer, tells how far it is.
          *
          */
         post: operations["searchSpans"];
@@ -1592,6 +1612,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/semantic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the settings and the index of the semantic search
+         * @description Returns the embedding model of the semantic search, and how much of the selected
+         *     project its index has read. The index starts with the first semantic or hybrid
+         *     search of a project.
+         *
+         */
+        get: operations["getAISemantic"];
+        /**
+         * Change the settings of the semantic search
+         * @description Changes the fields that the body names, for every project. A field left out stays as
+         *     it is, and an empty `base_url` or `model` sets the default of the provider. A new
+         *     `provider` resets both. Another provider or model starts the index again at the next
+         *     semantic search.
+         *
+         *     `api_key` and `consent_host` are as in `PUT /api/ai/settings`, and both settings
+         *     share them: a provider has one key, and a host one consent. The variable
+         *     `CONTINUA_AI_API_KEY` counts here only when the chat model has the same provider and
+         *     endpoint.
+         *
+         */
+        put: operations["updateAISemantic"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/semantic/index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete the semantic index of the project
+         * @description Deletes the vectors of the selected project. While the semantic search is on, the
+         *     next semantic or hybrid search starts a new index.
+         *
+         */
+        delete: operations["deleteAISemanticIndex"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/settings/test": {
         parameters: {
             query?: never;
@@ -1605,8 +1683,10 @@ export interface paths {
          * Test the connection to the configured model
          * @description Sends one small request, which holds no user data, to the configured model and
          *     asks for two tool calls in one turn. The answer shows whether the model calls
-         *     tools, and in parallel. The server stores the result for this provider, endpoint
-         *     and model, and the settings return it in `capabilities`.
+         *     tools, and in parallel. A local server also reports the context window with which
+         *     it runs the model. A fast model that is another model gets a request of its own.
+         *     The server stores the result for this provider, endpoint and model, and the settings
+         *     return it in `capabilities` and `fast_capabilities`.
          *
          *     The request carries the API key, so a remote host needs the user's consent first,
          *     and on a server without a bearer token only a client on the same machine can run
@@ -1792,6 +1872,7 @@ export interface components {
             /** @description Whether the user must agree before data goes to `remote_host`. */
             consent_required: boolean;
             capabilities?: components["schemas"]["AICapabilities"];
+            fast_capabilities?: components["schemas"]["AICapabilities"];
             /**
              * Format: int64
              * @description The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.
@@ -1815,21 +1896,88 @@ export interface components {
             tools: boolean;
             /** @description Whether the model calls more than one tool in one turn. */
             parallel_tools: boolean;
-            /** @description The tokens that a request can hold. */
+            /** @description The tokens that a request and its answer can hold. A connection test reads it from a local server; without one, it is the provider's default. */
             context_window: number;
             /** @description Whether the provider caches the start of a request. */
             cache: boolean;
             /**
              * Format: date-time
-             * @description When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.
+             * @description When a connection test measured this model at this endpoint. Without it, the values are the provider's defaults.
              */
             tested_at?: string;
+        };
+        /** @description What the model can do, and the fast model when it is another one. */
+        AISettingsTest: components["schemas"]["AICapabilities"] & {
+            fast_capabilities?: components["schemas"]["AICapabilities"];
         };
         AIProviderInfo: {
             name: string;
             /** @description The endpoint that the provider uses when none is configured. */
             base_url: string;
             needs_key: boolean;
+            /** @description The embedding model that the semantic search uses when none is configured. */
+            embedding_model?: string;
+        };
+        AISemanticSettings: {
+            /** @description Whether the store has a semantic index. The Postgres store has none. */
+            supported: boolean;
+            enabled: boolean;
+            /** @description The provider of the embedding model, one of the `providers`; empty when none is configured. */
+            provider: string;
+            base_url: string;
+            model: string;
+            /** @description Whether the provider has an API key. */
+            key_set: boolean;
+            /** @description The host of the provider when it is not this machine; empty for a local model. */
+            remote_host: string;
+            /** @description Whether the user must agree before data goes to `remote_host`. */
+            consent_required: boolean;
+            /** @description The providers with embedding models. */
+            providers: components["schemas"]["AIProviderInfo"][];
+            index: components["schemas"]["AISemanticIndex"];
+            /**
+             * Format: int64
+             * @description The cap of the AI settings, which the tokens of the index count in. 0 means no cap.
+             */
+            daily_token_cap: number;
+            /**
+             * Format: int64
+             * @description The tokens that all AI features used in this UTC day.
+             */
+            tokens_today: number;
+        };
+        /** @description The semantic index of the selected project. */
+        AISemanticIndex: {
+            /** @description Whether the project has an index, also one of an earlier model or redaction setting. The other fields describe only the index of the current settings. */
+            stored: boolean;
+            /** Format: int64 */
+            documents: number;
+            /**
+             * Format: int64
+             * @description The documents that the embedding model refused, for example because the text is too long for it. A semantic search does not find them.
+             */
+            skipped_documents: number;
+            coverage: components["schemas"]["SearchIndexCoverage"];
+            /**
+             * Format: int64
+             * @description An estimate, from the newest traces, of the spans and traces that still have to go to the embedding model.
+             */
+            remaining_documents: number;
+            /**
+             * Format: int64
+             * @description An estimate of the tokens of those.
+             */
+            remaining_tokens: number;
+            /** @description Why the index stopped the last time; absent when it did not. */
+            error?: string;
+        };
+        AISemanticSettingsUpdate: {
+            enabled?: boolean;
+            provider?: string;
+            base_url?: string;
+            model?: string;
+            api_key?: string;
+            consent_host?: string;
         };
         AISettingsUpdate: {
             provider?: string;
@@ -2766,9 +2914,21 @@ export interface components {
             /** @description A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive. */
             value?: unknown;
         };
+        /**
+         * @description Match words, meaning or both. The last two need semantic search on in Settings.
+         * @default keyword
+         * @enum {string}
+         */
+        SearchMode: "keyword" | "semantic" | "hybrid";
+        /**
+         * Format: double
+         * @description The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+         */
+        SearchIndexCoverage: number;
         TraceSearchRequest: {
             /** @description Keywords or a part of a name, message or id; no NUL character */
             query?: string;
+            mode?: components["schemas"]["SearchMode"];
             filters?: components["schemas"]["SearchFilter"][];
             /** @default 20 */
             limit: number;
@@ -2803,14 +2963,16 @@ export interface components {
         };
         TraceSearchResponse: {
             traces: components["schemas"]["TraceSearchHit"][];
-            /** @description The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound. */
+            /** @description The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound. Mode semantic and hybrid count only the traces that they rank. */
             total: number;
             /** @description Pass as cursor to read the next page; absent on the last page */
             next_cursor?: string;
+            index_coverage?: components["schemas"]["SearchIndexCoverage"];
         };
         SpanSearchRequest: {
             /** @description Keywords or a part of a name, status message or span id; no NUL character */
             query: string;
+            mode?: components["schemas"]["SearchMode"];
             filters?: components["schemas"]["SpanSearchFilter"][];
             /** @default 20 */
             limit: number;
@@ -2843,6 +3005,7 @@ export interface components {
             spans: components["schemas"]["SpanSearchHit"][];
             /** @description Pass as cursor to read the next page; absent on the last page */
             next_cursor?: string;
+            index_coverage?: components["schemas"]["SearchIndexCoverage"];
         };
         /**
          * @description sum_tokens is input plus output. Rows without a value, such as the duration of a
@@ -6643,8 +6806,53 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description A semantic or hybrid search from a client that is not on this machine, on a server without a bearer token, with code `remote_client` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A semantic or hybrid search that the settings do not allow: semantic search is off (code `semantic_off`), the user has not agreed to send data to the provider (code `consent_required`), or the API key is missing (code `ai_not_configured`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The search took longer than 15 seconds; use fewer or rarer words */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The daily token cap has no room for the query of a semantic or hybrid search, with code `daily_token_cap` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A semantic or hybrid search on a Postgres store, with code `semantic_unsupported` */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The embedding model failed, with code `provider_error` */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6697,8 +6905,53 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description A semantic or hybrid search from a client that is not on this machine, on a server without a bearer token, with code `remote_client` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A semantic or hybrid search that the settings do not allow: semantic search is off (code `semantic_off`), the user has not agreed to send data to the provider (code `consent_required`), or the API key is missing (code `ai_not_configured`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The search took longer than 15 seconds; use fewer or rarer words */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The daily token cap has no room for the query of a semantic or hybrid search, with code `daily_token_cap` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A semantic or hybrid search on a Postgres store, with code `semantic_unsupported` */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The embedding model failed, with code `provider_error` */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7376,6 +7629,160 @@ export interface operations {
             413: components["responses"]["AIBodyTooLarge"];
         };
     };
+    getAISemantic: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings and the state of the index */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISemanticSettings"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateAISemantic: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AISemanticSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The settings and the state of the index */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISemanticSettings"];
+                };
+            };
+            /** @description A value that cannot be used, with code `invalid_setting` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A change from a client that is not on this machine, on a server without a bearer token, with code `remote_change` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A key for a provider whose key the environment sets, with code `set_by_env` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A Postgres store, with code `semantic_unsupported` */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteAISemanticIndex: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings and the state of the index */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISemanticSettings"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A request from a client that is not on this machine, on a server without a bearer token, with code `remote_change` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A Postgres store, with code `semantic_unsupported` */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     testAISettings: {
         parameters: {
             query?: never;
@@ -7391,7 +7798,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AICapabilities"];
+                    "application/json": components["schemas"]["AISettingsTest"];
                 };
             };
             /** @description Unauthorized - missing or invalid credentials */
