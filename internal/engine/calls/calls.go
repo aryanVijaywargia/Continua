@@ -201,7 +201,7 @@ func (e undecidedError) Error() string {
 
 // leaveWait is how long a write waits for another pass that made the same call and looks
 // alive. The server sees the end of an attachment a little after the executor is gone: in
-// less than 1 ms on a free machine, and in up to 166 ms in a crash test on one CPU.
+// less than 1 ms on a free machine, and in up to 211 ms in crash tests on one CPU.
 const leaveWait = 250 * time.Millisecond
 
 // leavingError reports that a write would run beside an equal call of another pass whose
