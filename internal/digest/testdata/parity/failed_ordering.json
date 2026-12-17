@@ -1,0 +1,230 @@
+{
+  "input": {
+    "trace_status": "FAILED",
+    "trace_started_at": "2026-03-14T10:00:00Z",
+    "now": "2026-03-14T10:10:00Z",
+    "spans": [
+      {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "late-missing-end",
+        "name": "late-missing-end",
+        "kind": "CHAIN",
+        "status": "FAILED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:04:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "same-end-later-start",
+        "name": "same-end-later-start",
+        "kind": "CHAIN",
+        "status": "FAILED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:03:00Z",
+        "ended_at": "2026-03-14T10:05:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000007",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "same-end-earlier-start",
+        "name": "same-end-earlier-start",
+        "kind": "CHAIN",
+        "status": "FAILED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:02:00Z",
+        "ended_at": "2026-03-14T10:05:00Z",
+        "error_message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "earliest-end",
+        "name": "Earliest end",
+        "kind": "CHAIN",
+        "status": "FAILED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:01:00Z",
+        "ended_at": "2026-03-14T10:04:00Z",
+        "parent_span_id": "missing-parent"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "cycle-a",
+        "name": "cycle-a",
+        "kind": "CHAIN",
+        "status": "FAILED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:01:00Z",
+        "ended_at": "2026-03-14T10:06:00Z",
+        "parent_span_id": "cycle-b"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000010",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "cycle-b",
+        "name": "cycle-b",
+        "kind": "CHAIN",
+        "status": "COMPLETED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:00:30Z",
+        "ended_at": "2026-03-14T10:06:30Z",
+        "parent_span_id": "cycle-a"
+      }
+    ],
+    "events": [
+      {
+        "id": "exception",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "exception",
+        "timestamp": "2026-03-14T10:04:00Z",
+        "source": "explicit",
+        "span_id": "earliest-end",
+        "message": "   "
+      },
+      {
+        "id": "error",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "error",
+        "timestamp": "2026-03-14T10:04:00Z",
+        "source": "explicit",
+        "span_id": "earliest-end",
+        "message": "ValueError: bad state"
+      },
+      {
+        "id": "malformed",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "effect",
+        "timestamp": "2026-03-14T10:03:30Z",
+        "source": "explicit",
+        "span_id": "earliest-end",
+        "payload": {
+          "effect_kind": "api_call"
+        }
+      },
+      {
+        "id": "missing-idempotent",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "effect",
+        "timestamp": "2026-03-14T10:04:30Z",
+        "source": "explicit",
+        "span_id": "same-end-later-start",
+        "payload": {
+          "effect_kind": "tool_call",
+          "has_external_side_effect": true
+        }
+      },
+      {
+        "id": "missing-key",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "effect",
+        "timestamp": "2026-03-14T10:04:40Z",
+        "source": "explicit",
+        "span_id": "same-end-earlier-start",
+        "payload": {
+          "effect_kind": "tool_call",
+          "has_external_side_effect": true,
+          "idempotent": true
+        }
+      },
+      {
+        "id": "bad-key",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "effect",
+        "timestamp": "2026-03-14T10:05:30Z",
+        "source": "explicit",
+        "span_id": "cycle-a",
+        "payload": {
+          "effect_kind": "tool_call",
+          "has_external_side_effect": true,
+          "idempotent": true,
+          "idempotency_key": ""
+        }
+      }
+    ]
+  },
+  "expected": {
+    "failure": {
+      "failed_span_count": 5,
+      "error_event_count": 2,
+      "error_preview": "ValueError: bad state",
+      "failure_timestamp": "2026-03-14T10:04:00Z",
+      "breadcrumb_path": [
+        {
+          "span_id": "earliest-end",
+          "name": "Earliest end"
+        }
+      ],
+      "primary_failed_span_id": "earliest-end",
+      "inline_error_previews": {
+        "same-end-earlier-start": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...",
+        "earliest-end": "ValueError: bad state"
+      }
+    },
+    "stale": {
+      "should_display": false,
+      "latest_activity_at": "2026-03-14T10:05:30Z",
+      "runtime_ms": 600000,
+      "inactivity_ms": 270000
+    },
+    "retry_safety": {
+      "spans": {
+        "late-missing-end": {
+          "classification": "unknown",
+          "reason": "no_effect_events",
+          "decisive_span_id": "late-missing-end",
+          "decisive_span_name": "late-missing-end"
+        },
+        "same-end-later-start": {
+          "classification": "unknown",
+          "reason": "mutating_missing_idempotent",
+          "decisive_event_id": "missing-idempotent",
+          "decisive_span_id": "same-end-later-start",
+          "decisive_span_name": "same-end-later-start",
+          "effect_kind": "tool_call",
+          "has_external_side_effect": true
+        },
+        "same-end-earlier-start": {
+          "classification": "unknown",
+          "reason": "mutating_idempotent_missing_key",
+          "decisive_event_id": "missing-key",
+          "decisive_span_id": "same-end-earlier-start",
+          "decisive_span_name": "same-end-earlier-start",
+          "effect_kind": "tool_call",
+          "has_external_side_effect": true,
+          "idempotent": true
+        },
+        "earliest-end": {
+          "classification": "unknown",
+          "reason": "malformed_effect_payload",
+          "decisive_event_id": "malformed",
+          "decisive_span_id": "earliest-end",
+          "decisive_span_name": "Earliest end"
+        },
+        "cycle-a": {
+          "classification": "unknown",
+          "reason": "malformed_effect_payload",
+          "decisive_event_id": "bad-key",
+          "decisive_span_id": "cycle-a",
+          "decisive_span_name": "cycle-a"
+        }
+      },
+      "trace": {
+        "classification": "unknown",
+        "reason": "malformed_effect_payload",
+        "decisive_event_id": "bad-key",
+        "decisive_span_id": "cycle-a",
+        "decisive_span_name": "cycle-a"
+      }
+    },
+    "open_waits": []
+  }
+}

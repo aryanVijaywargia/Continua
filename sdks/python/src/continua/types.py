@@ -539,13 +539,151 @@ class Span(BaseModel):
 
 
 class SpanPayload(BaseModel):
+    """
+    The payloads of one span. A request with window parameters gets text,
+    offset, total_chars and next_offset instead of input, output and
+    metadata.
+
+    """
+
     input: Any | None = Field(None, description="Span input payload (any valid JSON)")
     output: Any | None = Field(None, description="Span output payload (any valid JSON)")
     metadata: dict[str, Any] | None = None
+    text: str | None = Field(None, description="The window of the payload text")
+    offset: int | None = Field(
+        None, description="Character offset of the window in the payload text"
+    )
+    total_chars: int | None = Field(
+        None, description="Length of the whole payload text in characters"
+    )
+    next_offset: int | None = Field(
+        None,
+        description="Offset of the next window. Absent when the window reaches the end.",
+    )
+    incomplete: bool | None = Field(
+        None,
+        description="Present with grep. True when grep did not search all the text, so matching lines can be missing, even when text is empty. Use a simpler pattern, or json_path to search less text.",
+    )
 
 
 class SpanList(BaseModel):
     spans: list[Span]
+
+
+class Status3(Enum):
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class TraceDigestTrace(BaseModel):
+    id: UUID
+    trace_id: str | None = Field(
+        None, description="External trace identifier the producer sent"
+    )
+    name: str
+    status: Status3
+    started_at: AwareDatetime | None = None
+    ended_at: AwareDatetime | None = None
+    duration_ms: int | None = None
+
+
+class TraceDigestTotals(BaseModel):
+    span_count: int
+    failed_span_count: int
+    error_event_count: int = Field(
+        ...,
+        description="Error, exception and span-failed events, and events with level error",
+    )
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float | None = None
+
+
+class Kind1(Enum):
+    LLM = "LLM"
+    TOOL = "TOOL"
+    CHAIN = "CHAIN"
+    AGENT = "AGENT"
+    RETRIEVAL = "RETRIEVAL"
+    EMBEDDING = "EMBEDDING"
+    GENERATION = "GENERATION"
+    EVALUATOR = "EVALUATOR"
+    GUARDRAIL = "GUARDRAIL"
+    CUSTOM = "CUSTOM"
+
+
+class Status4(Enum):
+    SCHEDULED = "SCHEDULED"
+    STARTED = "STARTED"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class RetrySafetyClassification(Enum):
+    retryable = "retryable"
+    unsafe = "unsafe"
+    unknown = "unknown"
+
+
+class Reason(Enum):
+    read_only_effect = "read_only_effect"
+    mutating_non_idempotent = "mutating_non_idempotent"
+    mutating_idempotent_with_key = "mutating_idempotent_with_key"
+    no_effect_events = "no_effect_events"
+    malformed_effect_payload = "malformed_effect_payload"
+    mutating_missing_idempotent = "mutating_missing_idempotent"
+    mutating_idempotent_missing_key = "mutating_idempotent_missing_key"
+
+
+class Classification(Enum):
+    declared_wait = "declared_wait"
+    waiting_on_model = "waiting_on_model"
+    waiting_on_tool = "waiting_on_tool"
+    actively_executing = "actively_executing"
+    possibly_stalled = "possibly_stalled"
+    unknown = "unknown"
+
+
+class Basis(Enum):
+    declared = "declared"
+    inferred = "inferred"
+    heuristic = "heuristic"
+
+
+class Reason1(Enum):
+    open_declared_wait = "open_declared_wait"
+    open_model_span = "open_model_span"
+    open_tool_span = "open_tool_span"
+    open_generic_span = "open_generic_span"
+    recent_activity_without_open_span = "recent_activity_without_open_span"
+    stale_without_stronger_signal = "stale_without_stronger_signal"
+    insufficient_running_evidence = "insufficient_running_evidence"
+
+
+class TraceFindField(Enum):
+    name = "name"
+    status_message = "status_message"
+    input = "input"
+    output = "output"
+    metadata = "metadata"
+
+
+class TraceFindMatch(BaseModel):
+    trace_id: UUID = Field(..., description="Internal trace UUID")
+    span_id: str = Field(..., description="External span identifier")
+    span_uuid: UUID = Field(
+        ..., description="Internal span UUID, the span_uuid that getSpanPayload takes"
+    )
+    span_name: str
+    field: TraceFindField
+    offset: int = Field(
+        ...,
+        description="Character offset of the match in the field's text. For input, output and metadata, this is an offset that getSpanPayload takes with json_path set to the field.",
+    )
+    snippet: str = Field(
+        ..., description="The match with the text around it, whitespace collapsed"
+    )
 
 
 class Session(BaseModel):
@@ -727,7 +865,7 @@ class TraceSearchRequest(BaseModel):
     cursor: str | None = Field(None, description="The next_cursor of the previous page")
 
 
-class Status3(Enum):
+class Status5(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -737,7 +875,7 @@ class TraceSearchHit(BaseModel):
     id: UUID
     trace_id: str = Field(..., description="External trace identifier")
     name: str
-    status: Status3
+    status: Status5
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     duration_ms: int | None = None
@@ -772,20 +910,7 @@ class SpanSearchRequest(BaseModel):
     cursor: str | None = Field(None, description="The next_cursor of the previous page")
 
 
-class Kind1(Enum):
-    LLM = "LLM"
-    TOOL = "TOOL"
-    CHAIN = "CHAIN"
-    AGENT = "AGENT"
-    RETRIEVAL = "RETRIEVAL"
-    EMBEDDING = "EMBEDDING"
-    GENERATION = "GENERATION"
-    EVALUATOR = "EVALUATOR"
-    GUARDRAIL = "GUARDRAIL"
-    CUSTOM = "CUSTOM"
-
-
-class Status4(Enum):
+class Status6(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -798,7 +923,7 @@ class SpanSearchHit(BaseModel):
     span_id: str = Field(..., description="External span identifier")
     name: str
     kind: Kind1
-    status: Status4
+    status: Status6
     error_message: str | None = None
     model: str | None = None
     provider: str | None = None
@@ -857,7 +982,7 @@ class SessionNarrativeSummary(BaseModel):
     )
 
 
-class Status5(Enum):
+class Status7(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -932,7 +1057,7 @@ class CompareSemanticEventType(Enum):
     wait = "wait"
 
 
-class Kind2(Enum):
+class Kind3(Enum):
     """
     The span's ingest type in upper case; the default type is CUSTOM
     """
@@ -949,7 +1074,7 @@ class Kind2(Enum):
     CUSTOM = "CUSTOM"
 
 
-class Status7(Enum):
+class Status9(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -961,11 +1086,11 @@ class CompareSpanSummary(BaseModel):
     span_id: str
     parent_span_id: str | None = None
     name: str
-    kind: Kind2 = Field(
+    kind: Kind3 = Field(
         ...,
         description="The span's ingest type in upper case; the default type is CUSTOM",
     )
-    status: Status7
+    status: Status9
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     tokens_in: int | None = None
@@ -986,7 +1111,7 @@ class CompareSemanticSummary(BaseModel):
     payload: dict[str, Any] | None = None
 
 
-class Status8(Enum):
+class Status10(Enum):
     running = "running"
     completed = "completed"
     failed = "failed"
@@ -1031,7 +1156,7 @@ class IngestSpanInput(BaseModel):
     )
     name: str
     type: Type1 | None = Type1.default
-    status: Status8 | None = Status8.running
+    status: Status10 | None = Status10.running
     status_message: str | None = None
     level: Level | None = Level.default
     start_time: AwareDatetime
@@ -1177,7 +1302,7 @@ class TimelineResponse(BaseModel):
     engine: Engine | None = None
 
 
-class Status10(Enum):
+class Status12(Enum):
     """
     `ok` when this request stored the batch. `duplicate` when the same batch with
     the same `batch_key` is already stored; this request stored nothing.
@@ -1189,7 +1314,7 @@ class Status10(Enum):
 
 
 class IngestResponse(BaseModel):
-    status: Status10 = Field(
+    status: Status12 = Field(
         ...,
         description="`ok` when this request stored the batch. `duplicate` when the same batch with\nthe same `batch_key` is already stored; this request stored nothing.\n",
     )
@@ -2114,13 +2239,92 @@ class TraceList(BaseModel):
     total: int
 
 
+class TraceDigestSpan(BaseModel):
+    trace_id: UUID = Field(..., description="Internal trace UUID")
+    span_id: str = Field(..., description="External span identifier")
+    span_uuid: UUID = Field(
+        ..., description="Internal span UUID, the span_uuid that getSpanPayload takes"
+    )
+    name: str = Field(..., description="The span's name, at most 100 characters of it")
+    kind: Kind1
+    status: Status4
+    duration_ms: int | None = Field(
+        None,
+        description="For an open span of a running trace, the time since it started. Absent for an open span of a trace that has ended.",
+    )
+    error_preview: str | None = Field(
+        None, description="First line of the span's error, at most 120 characters"
+    )
+    retry_safety: RetrySafetyClassification | None = None
+
+
+class TraceDigestFailure(BaseModel):
+    """
+    The earliest failed span. Present when a span failed.
+    """
+
+    span: TraceDigestSpan
+    failed_at: AwareDatetime | None = None
+    breadcrumb: list[TraceDigestSpan] = Field(
+        ...,
+        description="The failed span's ancestors from the root, then the failed span, without error previews. A long one keeps the root and the last five spans.",
+    )
+    breadcrumb_omitted: int = Field(
+        ..., description="Number of spans left out of breadcrumb after the root"
+    )
+
+
+class TraceDigestRetrySafety(BaseModel):
+    """
+    Whether a retry of the failed trace could repeat an external side effect, from the recorded effect events. Present when the trace failed.
+    """
+
+    classification: RetrySafetyClassification
+    reason: Reason
+    explanation: str
+    span: TraceDigestSpan | None = None
+    event_id: str | None = Field(
+        None, description="The effect event that decided the classification"
+    )
+    effect_kind: str | None = None
+
+
+class TraceDigestWaitStall(BaseModel):
+    """
+    What a running trace waits on. Present when the trace is running.
+    """
+
+    classification: Classification
+    basis: Basis
+    reason: Reason1
+    wait_kind: str | None = Field(None, description="The kind of the declared wait")
+    span: TraceDigestSpan | None = None
+    event_id: str | None = Field(
+        None, description="The wait event that decided the classification"
+    )
+    latest_activity_at: AwareDatetime | None = None
+    runtime_ms: int | None = None
+    inactivity_ms: int | None = None
+
+
+class TraceFindResult(BaseModel):
+    matches: list[TraceFindMatch]
+    has_more: bool = Field(
+        ..., description="True when the trace has more matches than limit"
+    )
+    incomplete: bool = Field(
+        ...,
+        description="True when the search did not read all the text, so matches can be missing. Use a simpler pattern or fewer fields.",
+    )
+
+
 class SessionNarrativeTrace(BaseModel):
     id: UUID
     trace_id: str = Field(
         ..., description="External trace identifier for the narrative trace."
     )
     name: str
-    status: Status5
+    status: Status7
     user_id: str | None = None
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -2147,7 +2351,7 @@ class CompareTraceHeader(BaseModel):
     id: UUID
     trace_id: str
     name: str
-    status: Status5
+    status: Status7
     user_id: str | None = None
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -2192,7 +2396,7 @@ class IngestTraceInput(BaseModel):
         None,
         description="Trace output data (any JSON-serializable value), truncated past 64 KB",
     )
-    status: Status8 | None = Status8.running
+    status: Status10 | None = Status10.running
     start_time: AwareDatetime | None = None
     end_time: AwareDatetime | None = Field(
         None, description="Must not be before start_time when the record sets both."
@@ -2251,6 +2455,33 @@ class Policy(BaseModel):
     warnings: list[PolicyWarning] | None = Field(
         None,
         description="The linter's warnings on the document, such as a write tool with no undo and\nno approval, or an irreversible tool that the policy allows\n",
+    )
+
+
+class TraceDigest(BaseModel):
+    """
+    Compact outline of one trace. It carries no payload text.
+    """
+
+    trace: TraceDigestTrace
+    totals: TraceDigestTotals
+    failure: TraceDigestFailure | None = None
+    root_cause_candidates: list[TraceDigestSpan] = Field(
+        ...,
+        description="Failed spans with no failed child span, earliest failure first. When the failed spans are all in a parent cycle, the earliest one.",
+    )
+    failing_spans: list[TraceDigestSpan] = Field(
+        ...,
+        description="Failed spans, earliest failure first. totals.failed_span_count counts all of them.",
+    )
+    retry_safety: TraceDigestRetrySafety | None = None
+    wait_stall: TraceDigestWaitStall | None = None
+    slowest_path: list[TraceDigestSpan] = Field(
+        ...,
+        description="The slowest root span, then the slowest child at each level, without error previews. A long path keeps the root and its last five spans.",
+    )
+    slowest_path_omitted: int = Field(
+        ..., description="Number of spans left out of slowest_path after the root"
     )
 
 
