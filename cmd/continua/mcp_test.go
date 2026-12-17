@@ -442,6 +442,33 @@ func TestWrapRecordsAfterTheAgentEnded(t *testing.T) {
 	assert.NotNil(t, steps[0].Output)
 }
 
+// An agent dies during a write, and the next one makes the same write on the same run. While
+// the write is in doubt, the second agent learns to ask the user. The first shim still
+// records the late result (#150).
+func TestWrapTheNextAgentDoesNotRepeatAWrite(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	t.Setenv("ENGINE_START_GRACE", "0")
+	_, server := startServerProcess(t)
+	run := createRun(t, server)
+	path := filepath.Join(t.TempDir(), "counter")
+	write := fmt.Sprintf(`{"path":%q,"line":"one","sleep_ms":3000}`, path)
+	first := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+	first.call(1, "append_line", write)
+	require.Eventually(t, func() bool { return len(linesOf(path)) == 1 }, 30*time.Second, time.Millisecond)
+	// The death of the agent closes both ends that it had.
+	require.NoError(t, first.stdin.Close())
+	require.NoError(t, first.stdout.Close())
+	requireSteps(t, server, run.Id, "in_doubt")
+
+	second := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+	second.call(1, "append_line", write)
+	assert.Contains(t, second.nextResult(1, true), "Ask the user")
+	requireSteps(t, server, run.Id, "completed")
+	require.NoError(t, first.cmd.Wait(), "the shim of the dead agent ends by itself")
+	assert.Zero(t, second.exit())
+	assert.Equal(t, []string{"one"}, linesOf(path))
+}
+
 // The death of the shim marks its running write in_doubt at once (#150).
 func TestWrapDropsItsAttachment(t *testing.T) {
 	setSQLiteServeTestEnv(t)

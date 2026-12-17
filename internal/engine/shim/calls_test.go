@@ -72,7 +72,7 @@ func TestOccurrences(t *testing.T) {
 	assert.Equal(t, doneLine(1), s.next())
 	made()
 	s.call(2)
-	assert.Equal(t, "No.", s.nextToolError(2))
+	assert.Equal(t, "No. Do not call the tool again. Ask the user what to do.", s.nextToolError(2))
 	made()
 	s.call(3)
 	assert.Equal(t, `{"jsonrpc":"2.0","id":3,"result":{"content":[],"n":1e400,"s":"é <"}}`, s.next(), "the recorded result as it is")
