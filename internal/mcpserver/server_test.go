@@ -227,7 +227,8 @@ func TestNoPayloads(t *testing.T) {
 // With NoPayloads, no free-text argument tells whether payload text matches it: a call
 // with text of the payloads and one with other text get the same answer. A client could
 // otherwise work out the text, one guess at a time. A new argument runs here without a
-// change; one that reads payload text needs x-continua-payload-free in openapi.yaml.
+// change; one that searches payload text needs x-continua-payload-free in openapi.yaml.
+// An argument that reads it in another way, as json_path does, needs its own test.
 func TestNoPayloadsAnswersNoGuess(t *testing.T) {
 	w := newWorld(t)
 	client := w.connect(t, mcpserver.Options{NoPayloads: true})
