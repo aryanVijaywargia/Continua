@@ -250,6 +250,11 @@ then every 24 hours. A run purges, in batches of 100, every engine run that comp
 before a retention window. A run that stops partway keeps what it purged, and the next run
 purges the rest. A Postgres advisory lock lets only one server on a database purge at a time.
 
+With the AI preview (`CONTINUA_AI_PREVIEW=1`), a purge also deletes each AI thread that is
+about a purged trace or that read it, because the answers can quote its payloads. The delete
+of a trace or a session does the same on every database. Nothing else deletes AI threads by
+age. See [AI threads](/concepts/data-model#ai-threads-preview).
+
 Ingest needs no queue. Trace totals (span and error counts, duration, cost, token counts)
 are written in the same transaction as the spans.
 

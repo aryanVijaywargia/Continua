@@ -6,17 +6,32 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 )
 
-// maxWindowBody bounds how much of the answer LoadedWindow reads.
-const maxWindowBody = 4 << 20
+const (
+	// maxWindowBody bounds how much of the answer loadedWindow reads.
+	maxWindowBody = 4 << 20
+	// minWindow and maxWindow bound a context window that can be true.
+	minWindow = 1 << 10
+	maxWindow = 1 << 24
+)
 
 // LoadedWindow returns the context window, in tokens, with which a local server runs the
 // model, or 0 when the server does not say. Call it after a turn, which loads the model.
-// The Chat Completions API has no field for the window, so each server has its own path.
 func (p *openAIProvider) LoadedWindow(ctx context.Context) (int, error) {
+	window, err := p.loadedWindow(ctx)
+	if err != nil || window < minWindow || window > maxWindow {
+		return 0, err
+	}
+	return window, nil
+}
+
+// loadedWindow returns what the server says. The Chat Completions API has no field for the
+// window, so each server has its own path.
+func (p *openAIProvider) loadedWindow(ctx context.Context) (int, error) {
 	switch p.cfg.Provider {
 	case "ollama":
 		var loaded struct {
@@ -69,7 +84,8 @@ func (p *openAIProvider) LoadedWindow(ctx context.Context) (int, error) {
 				ContextLength int `json:"n_ctx"`
 			} `json:"default_generation_settings"`
 		}
-		err := p.getJSON(ctx, "/props", &props)
+		// A server with several models needs the name, and one with one model ignores it.
+		err := p.getJSON(ctx, "/props?"+url.Values{"model": {p.cfg.Model}}.Encode(), &props)
 		return props.Settings.ContextLength, err
 	}
 	return 0, nil

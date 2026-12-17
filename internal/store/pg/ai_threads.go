@@ -123,6 +123,17 @@ func (s *Store) ListAIRuns(ctx context.Context, threadID uuid.UUID) ([]store.AIR
 // SaveAIRun implements store.Store.
 func (s *Store) SaveAIRun(ctx context.Context, run *store.AIRun, usage *store.AIUsage, steps ...store.AIStep) error {
 	return s.inTx(ctx, func(tx *Tx) error {
+		// A source locks the thread and the update locks the run. The delete of a trace
+		// locks them in this order too, so neither waits for the other.
+		for i := range steps {
+			for _, source := range steps[i].SourceIDs {
+				if err := tx.addAIThreadSource(ctx, run.ThreadID, source.String()); sqlState(err) == sqlStateForeignKeyViolation {
+					return store.ErrNotFound
+				} else if err != nil {
+					return err
+				}
+			}
+		}
 		updated, err := tx.q.UpdateAIRun(ctx, platform.UpdateAIRunParams{
 			ID:           run.ID,
 			Status:       run.Status,
@@ -155,7 +166,7 @@ func (s *Store) SaveAIRun(ctx context.Context, run *store.AIRun, usage *store.AI
 }
 
 func (t *Tx) insertAIStep(ctx context.Context, step *store.AIStep) error {
-	if err := t.q.InsertAIStep(ctx, platform.InsertAIStepParams{
+	return t.q.InsertAIStep(ctx, platform.InsertAIStepParams{
 		RunID:         step.RunID,
 		Seq:           step.Seq,
 		ThreadID:      step.ThreadID,
@@ -168,15 +179,7 @@ func (t *Tx) insertAIStep(ctx context.Context, step *store.AIStep) error {
 		DataJson:      step.Data,
 		DurationMs:    step.DurationMS,
 		CreatedAt:     step.CreatedAt,
-	}); err != nil {
-		return err
-	}
-	for _, source := range step.SourceIDs {
-		if err := t.addAIThreadSource(ctx, step.ThreadID, source.String()); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 func (t *Tx) addAIThreadSource(ctx context.Context, threadID uuid.UUID, source string) error {

@@ -7,6 +7,10 @@ CREATE TABLE ai_thread_sources (
     PRIMARY KEY (source_id, thread_id)
 );
 
+-- What the tool calls of an older thread read is not known here.
+INSERT INTO ai_thread_sources (source_id, thread_id)
+SELECT scope_id, id FROM ai_threads WHERE scope_id <> '';
+
 CREATE INDEX idx_ai_thread_sources_thread ON ai_thread_sources (thread_id);
 
 CREATE FUNCTION delete_ai_threads_of_source() RETURNS trigger LANGUAGE plpgsql AS $$

@@ -438,6 +438,24 @@ describe('AISettingsSection', () => {
     ]);
   });
 
+  it('shows what the model can do when only the test of the fast model fails', async () => {
+    const user = userEvent.setup();
+    const settings: AISettings = { ...OPENAI, fast_model: 'gpt-5-mini' };
+    fakeServer(settings, () => {
+      settings.capabilities = MEASURED;
+      return jsonResponse(
+        { code: 'provider_error', message: 'the fast model gpt-5-mini: no such model' },
+        502
+      );
+    });
+    const { section } = await renderAISection();
+
+    await user.click(section.getByRole('button', { name: 'Test connection' }));
+
+    expect(await section.findByText('Tool calls')).toBeInTheDocument();
+    expect(section.getByRole('alert')).toHaveTextContent('the fast model gpt-5-mini');
+  });
+
   it('shows the provider error when the test fails', async () => {
     const user = userEvent.setup();
     fakeServer(OPENAI, () =>

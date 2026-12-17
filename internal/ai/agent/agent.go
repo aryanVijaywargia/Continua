@@ -83,7 +83,7 @@ type limits struct {
 
 func defaultLimits() map[string]limits {
 	return map[string]limits{
-		ModeFast: {Turns: 4, ToolCalls: 6, InputTokens: 40_000, Seconds: 60},
+		ModeFast: {Turns: 4, ToolCalls: 6, InputTokens: 60_000, Seconds: 60},
 		ModePro:  {Turns: 25, ToolCalls: 60, InputTokens: 400_000, Seconds: 600},
 	}
 }
@@ -323,17 +323,14 @@ func (r *Runner) Watch(runID uuid.UUID) (<-chan struct{}, bool) {
 
 // Cancel stops the run, when it is active, and returns it as stored after its end.
 func (r *Runner) Cancel(ctx context.Context, projectID, runID uuid.UUID) (store.AIRun, error) {
-	scope := store.BoundScope(projectID)
-	if _, err := r.store.GetAIRun(ctx, scope, runID); err != nil {
-		return store.AIRun{}, fmt.Errorf("read the run: %w", err)
-	}
+	// An active run comes first: the store has none when the thread went with a trace.
 	r.mu.Lock()
 	job := r.active[runID]
 	r.mu.Unlock()
-	if err := cancelRun(ctx, job); err != nil {
+	if err := cancelRun(ctx, projectID, job); err != nil {
 		return store.AIRun{}, err
 	}
-	run, err := r.store.GetAIRun(ctx, scope, runID)
+	run, err := r.store.GetAIRun(ctx, store.BoundScope(projectID), runID)
 	if err != nil {
 		return store.AIRun{}, fmt.Errorf("read the run: %w", err)
 	}
@@ -342,25 +339,22 @@ func (r *Runner) Cancel(ctx context.Context, projectID, runID uuid.UUID) (store.
 
 // DeleteThread deletes the thread with its runs. It cancels an active one first.
 func (r *Runner) DeleteThread(ctx context.Context, projectID, threadID uuid.UUID) error {
-	scope := store.BoundScope(projectID)
-	if _, err := r.store.GetAIThread(ctx, scope, threadID); err != nil {
-		return fmt.Errorf("read the thread: %w", err)
-	}
 	r.mu.Lock()
 	job := r.activeIn(threadID)
 	r.mu.Unlock()
-	if err := cancelRun(ctx, job); err != nil {
+	if err := cancelRun(ctx, projectID, job); err != nil {
 		return err
 	}
-	if err := r.store.DeleteAIThread(ctx, scope, threadID); err != nil {
+	if err := r.store.DeleteAIThread(ctx, store.BoundScope(projectID), threadID); err != nil {
 		return fmt.Errorf("delete the thread: %w", err)
 	}
 	return nil
 }
 
-// cancelRun cancels job and waits for its end. A nil job is no active run.
-func cancelRun(ctx context.Context, job *run) error {
-	if job == nil {
+// cancelRun cancels job, when it is a run of the project, and waits for its end. A nil job
+// is no active run.
+func cancelRun(ctx context.Context, projectID uuid.UUID, job *run) error {
+	if job == nil || job.projectID != projectID {
 		return nil
 	}
 	job.cancel(errCancelled)

@@ -443,6 +443,13 @@ func (s *Service) provider(cfg *modelConfig, model string) (llm.Provider, error)
 // can take a minute on a laptop.
 const testTimeout = 2 * time.Minute
 
+// windowTimeout bounds the question for the context window, which a server answers from
+// its memory.
+const windowTimeout = 5 * time.Second
+
+// MaxTestTime is the longest time that Test takes: two models, each with its window.
+const MaxTestTime = 2 * (testTimeout + windowTimeout)
+
 // testRequest asks for two calls of the ping tool in one turn: one call shows that the
 // model uses tools, two that it calls them in parallel.
 var testRequest = llm.Request{
@@ -485,20 +492,8 @@ func (s *Service) measure(ctx context.Context, cfg *modelConfig, model, setting 
 	if err != nil {
 		return Capabilities{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, testTimeout)
-	defer cancel()
-	stream, err := provider.Stream(ctx, &testRequest)
+	calls, err := pings(ctx, provider)
 	if err != nil {
-		return Capabilities{}, fmt.Errorf("%w: %w", ErrProvider, err)
-	}
-	defer stream.Close()
-	calls := 0
-	for stream.Next() {
-		if event := stream.Event(); event.Type == llm.EventToolCall && event.ToolCall.Name == "ping" {
-			calls++
-		}
-	}
-	if err := stream.Err(); err != nil {
 		return Capabilities{}, fmt.Errorf("%w: %w", ErrProvider, err)
 	}
 
@@ -514,7 +509,9 @@ func (s *Service) measure(ctx context.Context, cfg *modelConfig, model, setting 
 		LoadedWindow(ctx context.Context) (int, error)
 	}); ok {
 		// An older server lacks the path. The default window stays then.
-		if tested.ContextWindow, err = server.LoadedWindow(ctx); err != nil {
+		windowCtx, cancel := context.WithTimeout(ctx, windowTimeout)
+		defer cancel()
+		if tested.ContextWindow, err = server.LoadedWindow(windowCtx); err != nil {
 			slog.WarnContext(ctx, "read the context window of the model", "provider", cfg.provider, "model", model, "err", err)
 		}
 	}
@@ -527,6 +524,24 @@ func (s *Service) measure(ctx context.Context, cfg *modelConfig, model, setting 
 	}
 	cfg.stored[setting] = string(data)
 	return capabilities(cfg, model), nil
+}
+
+// pings sends the test request to the model and returns its calls of the ping tool.
+func pings(ctx context.Context, provider llm.Provider) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	defer cancel()
+	stream, err := provider.Stream(ctx, &testRequest)
+	if err != nil {
+		return 0, err
+	}
+	defer stream.Close()
+	calls := 0
+	for stream.Next() {
+		if event := stream.Event(); event.Type == llm.EventToolCall && event.ToolCall.Name == "ping" {
+			calls++
+		}
+	}
+	return calls, stream.Err()
 }
 
 // measured is what Test stored, for the provider, base URL and model it tested.

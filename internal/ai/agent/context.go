@@ -24,6 +24,9 @@ const (
 	// denseBytesPerToken is the fewest bytes to a token of recorded data: hashes, numbers
 	// and base64 have 1.6 or more.
 	denseBytesPerToken = 1.5
+	// minAnswer is the room, in output tokens, that a turn gets when only a careful count of
+	// the conversation leaves it less.
+	minAnswer = 1000
 	// lastTurnTokens is the room, in input tokens, for what the last turn adds to the
 	// conversation beside tool results.
 	lastTurnTokens = 200
@@ -34,6 +37,9 @@ const (
 	// minOutline is the room, in bytes, that a digest or a session narrative in the first
 	// message gets at least. The smallest digest of a trace needs 2.9 KB in the worst case.
 	minOutline = 3 << 10
+	// framing is the room, in bytes, for the text around those results: the calls, the
+	// selected span, and the notices.
+	framing = 1 << 10
 )
 
 // begin builds the first request: the earlier conversation, the data of what the user
@@ -84,13 +90,15 @@ func (r *run) loadFocus(ctx context.Context, b *strings.Builder) error {
 	if err != nil {
 		return err
 	}
-	known := b.Len() + len(r.question)
-	least := known + 2*minResult
-	for i := range calls {
-		least += calls[i].room
-	}
-	if r.prompt.tools != nil && r.windowTokens()*bytesPerToken < least {
+	known := b.Len() + len(r.question) + framing
+	least := known + 2*minResult + roomOf(calls)
+	if r.prompt.tools != nil && r.windowTokens()*bytesPerToken < int64(least) {
 		r.dropTools(reasonContextWindow)
+	}
+	// A small window has no room for all of them, and the last one says the most.
+	dense := int(float64(r.windowTokens())*denseBytesPerToken) - known
+	for len(calls) > 1 && roomOf(calls) > dense {
+		calls = calls[1:]
 	}
 	share := (r.room() - known) / max(len(calls), 1)
 	for i := range calls {
@@ -117,8 +125,17 @@ func (r *run) loadFocus(ctx context.Context, b *strings.Builder) error {
 	return nil
 }
 
-// focusCalls returns the tool calls that load the focus, each with the least room that it
-// needs.
+// roomOf returns the bytes that the results of calls can have.
+func roomOf(calls []toolCall) int {
+	room := 0
+	for i := range calls {
+		room += calls[i].room
+	}
+	return room
+}
+
+// focusCalls returns the tool calls that load the focus, from the widest to the one of the
+// selected span, each with the least room that it needs.
 func (r *run) focusCalls(ctx context.Context) ([]toolCall, error) {
 	var calls []toolCall
 	add := func(name string, room int, args map[string]any, about ...tools.Ref) {
@@ -270,8 +287,8 @@ func (r *run) maxOutput() int {
 }
 
 // windowTokens returns the input tokens that the context window can still take.
-func (r *run) windowTokens() int {
-	return max(r.model.Capabilities().ContextWindow-r.maxOutput()-int(r.estimate()), 0)
+func (r *run) windowTokens() int64 {
+	return max(int64(r.model.Capabilities().ContextWindow-r.maxOutput())-r.mostTokens(), 0)
 }
 
 // room returns the bytes that the next request can still take. With tools it leaves half
@@ -290,30 +307,37 @@ func (r *run) room() int {
 }
 
 // outputRoom returns the output tokens that the next turn can have. It leaves 5% of the
-// context window to an estimate that is too low.
+// context window to an estimate that is too low. Text that the provider has not counted yet
+// takes the room of dense data, as long as the answer keeps minAnswer.
 func (r *run) outputRoom() int {
-	return min(r.maxOutput(), r.model.Capabilities().ContextWindow*95/100-int(r.estimate()))
+	window := int64(r.model.Capabilities().ContextWindow) * 95 / 100
+	return int(min(int64(r.maxOutput()), max(window-r.mostTokens(), min(window-r.estimate(), minAnswer))))
 }
 
 // estimate returns the input tokens of the next request.
 func (r *run) estimate() int64 {
+	return r.tokensOf(r.messages)
+}
+
+// mostTokens returns the most input tokens of the next request: what the provider has not
+// counted yet is dense.
+func (r *run) mostTokens() int64 {
+	uncounted := sizeOf(r.messages[r.sent:])
+	return r.tokensOf(r.messages[:r.sent]) + int64(float64(uncounted)*max(r.tokensPerByte, 1/denseBytesPerToken))
+}
+
+// tokensOf estimates the tokens of the prompt with messages.
+func (r *run) tokensOf(messages []llm.Message) int64 {
 	results := 0
-	for _, message := range r.messages {
+	for _, message := range messages {
 		for _, part := range message.Parts {
 			if result, ok := part.(llm.ToolResult); ok {
 				results += len(result.Content)
 			}
 		}
 	}
-	rest := r.prompt.size() + sizeOf(r.messages) - results
+	rest := r.prompt.size() + sizeOf(messages) - results
 	return int64(float64(rest)*r.tokensPerByte + float64(results)*r.resultTokensPerByte)
-}
-
-// mostTokens returns the most input tokens of the next request: estimate, which counts a
-// token for bytesPerToken or fewer, with what the provider has not counted yet as dense.
-func (r *run) mostTokens() int64 {
-	uncounted := float64(sizeOf(r.messages[r.sent:]))
-	return r.estimate() + int64(uncounted*(1/denseBytesPerToken-1.0/bytesPerToken))
 }
 
 // sizeOf returns the bytes of text in messages.

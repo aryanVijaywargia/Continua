@@ -164,8 +164,11 @@ the OS keychain, or `$CONTINUA_HOME/credentials.json` (mode 0600).
 
 A thread can quote payload text in its tool results and in its answers. So the database
 deletes a thread, with its runs and steps, together with the first trace or session in
-`ai_thread_sources` that is deleted. This includes a project thread that read the trace. A
-thread that was stored before this table existed has no such rows and stays. Nothing deletes
+`ai_thread_sources` that is deleted. This includes a project thread that read the trace. On
+Postgres, engine retention counts as a delete too: when it purges the detail of a trace, the
+threads that read the trace go with it. An `aggregate` result names no trace, so it adds no
+row. For a thread that is older than this table, only the trace or session that it is about
+is known. Nothing deletes
 threads or `ai_usage_daily` rows by age. A thread stays until you delete it or its project,
 and a usage row stays with the database.
 

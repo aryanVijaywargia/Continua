@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/ai/agent"
@@ -94,6 +95,12 @@ func (s *Server) UpdateAISettings(w http.ResponseWriter, r *http.Request, _ Upda
 
 // TestAISettings implements ServerInterface.
 func (s *Server) TestAISettings(w http.ResponseWriter, r *http.Request) {
+	// A local model can load for longer than the server's WriteTimeout.
+	deadline := time.Now().Add(ai.MaxTestTime + aiWriteTimeout)
+	if err := http.NewResponseController(w).SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeAIError(w, r, err)
+		return
+	}
 	caps, fast, err := s.aiService().Test(r.Context())
 	if err != nil {
 		writeAIError(w, r, err)

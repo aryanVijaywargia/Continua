@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/continua-ai/continua/internal/ai/llm"
 	"github.com/continua-ai/continua/internal/ai/llm/llmtest"
+	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/testutil"
 )
 
 // counted is a scripted model that reports its input tokens as a real one does: one for 4
@@ -115,7 +118,7 @@ func TestARunHasRoomForToolCalls(t *testing.T) {
 					if window < 32_768 || mode == ModePro {
 						assert.GreaterOrEqual(t, useful, 2)
 					} else {
-						assert.Equal(t, 1, useful, "a large first result uses up the input tokens of a fast run")
+						assert.Positive(t, useful, "large results can use up the input tokens of a fast run")
 					}
 					p := prompt{system: last.System, tools: last.Tools}
 					t.Logf("%d tools, prompt %d bytes, %d calls with results of %v bytes, %d input tokens, %d tokens for the answer",
@@ -123,6 +126,38 @@ func TestARunHasRoomForToolCalls(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A small window has no room for everything that the user looks at. The first request fits
+// all the same, with dense data, and keeps the selected span.
+func TestAWideFocusFitsASmallWindow(t *testing.T) {
+	t.Parallel()
+	for _, window := range []int{4096, 6000, smallWindow, 12_000, 16_384} {
+		t.Run(fmt.Sprintf("%d tokens", window), func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, looks(6)...)
+			large(w)
+			w.api.HandleFunc("GET /api/sessions/{id}/narrative", func(rw http.ResponseWriter, _ *http.Request) {
+				answer(rw, http.StatusOK, map[string]any{"session": strings.Repeat("7f", 5000)})
+			})
+			trace := testutil.UpsertTrace(t, w.store, &store.UpsertTraceParams{ProjectID: w.project.ID, TraceID: testutil.UniqueID("trace")})
+			testutil.UpsertSpan(t, w.store, &store.UpsertSpanParams{
+				ProjectID: w.project.ID, TraceID: trace.ID, SpanID: "s1", Name: "charge", Type: "tool", Status: "failed", Level: "default", StartTime: time.Now(),
+			})
+			w.script.Caps.ContextWindow = window
+			model := &counted{w.script, 1.55}
+			w.models.model.Provider = model
+			run, _ := w.ask(t, &Request{
+				Message: strings.Repeat("7f", 200), Mode: ModeFast, Focus: Focus{TraceID: trace.ID, SpanID: "s1", SessionID: uuid.New()},
+			})
+			assert.Empty(t, run.Error)
+			requests := w.script.Requests()
+			for i := range requests {
+				assert.LessOrEqual(t, model.tokens(&requests[i])+requests[i].MaxTokens, window)
+			}
+			assert.Contains(t, allText(&requests[0]), "That is the selected span")
+		})
 	}
 }
 
@@ -165,7 +200,7 @@ func TestPromptFor(t *testing.T) {
 		tools []string
 	}{
 		{"a trace", llm.Caps{Tools: true, ContextWindow: smallWindow}, trace, []string{"find_in_trace", "get_span", "list_spans"}},
-		{"a session", llm.Caps{Tools: true, ContextWindow: smallWindow}, session, []string{"find_in_trace", "get_span", "get_trace_digest", "list_spans"}},
+		{"a session", llm.Caps{Tools: true, ContextWindow: smallWindow}, session, []string{"find_in_trace", "get_span", "get_trace_digest", "list_spans", "list_traces"}},
 		{"the project", llm.Caps{Tools: true, ContextWindow: 16_384}, Focus{}, []string{"find_in_trace", "get_span", "get_trace_digest", "list_spans", "list_traces"}},
 		{"no tools", llm.Caps{ContextWindow: smallWindow}, trace, []string{}},
 		{"a large window", llm.Caps{Tools: true, ContextWindow: 32_768}, trace, names(fullPrompt())},
@@ -174,7 +209,7 @@ func TestPromptFor(t *testing.T) {
 		assert.Equal(t, tc.tools, names(p), tc.name)
 		assert.Equal(t, tc.caps.ContextWindow < 32_768, p.system == compactSystemPrompt, tc.name)
 		if tc.caps.ContextWindow == smallWindow {
-			assert.Less(t, p.size(), 7000, tc.name)
+			assert.Less(t, p.size(), 7500, tc.name)
 		}
 	}
 

@@ -271,7 +271,7 @@ func TestRunAnswersFromEvidence(t *testing.T) {
 	assert.Equal(t, int64(1), run.BadCitations)
 
 	opened := dataOf(t, &steps[0])
-	assert.Equal(t, details{Mode: ModeFast, Provider: "fake", Model: t.Name(), Limits: &limits{4, 6, 40_000, 60}}, opened)
+	assert.Equal(t, details{Mode: ModeFast, Provider: "fake", Model: t.Name(), Limits: &limits{4, 6, 60_000, 60}}, opened)
 	assert.Equal(t, "get_trace_digest", steps[2].Tool)
 	assert.True(t, dataOf(t, &steps[2]).Context)
 	assert.Equal(t, "1 span", steps[6].Summary)
@@ -588,7 +588,7 @@ func TestLimitsEndTheRunWithOneLastTurn(t *testing.T) {
 func TestTheGraceBoundsTheLastTurn(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, llmtest.Turn{Hold: blocked()})
-	w.limits[ModeFast] = limits{4, 6, 40_000, 0}
+	w.limits[ModeFast] = limits{4, 6, 60_000, 0}
 	w.grace = 50 * time.Millisecond
 	run, steps := w.ask(t, fast("Why?"))
 	assert.Equal(t, statusBudget, run.Status)
@@ -1241,6 +1241,36 @@ func TestAThreadGoesWithATraceThatItRead(t *testing.T) {
 	w.exec("DELETE FROM traces WHERE id = $1", trace.ID.String())
 	_, err := w.store.GetAIThread(context.Background(), store.BoundScope(w.project.ID), w.thread.ID)
 	assert.ErrorIs(t, err, store.ErrNotFound)
+}
+
+// A run whose thread went with a trace keeps its place among the active runs. The user can
+// still end it, and nobody can from another project.
+func TestARunWithoutAThreadEnds(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(*world, uuid.UUID, uuid.UUID) error{
+		"cancel": func(w *world, project, run uuid.UUID) error {
+			_, err := w.Cancel(context.Background(), project, run)
+			return err
+		},
+		"delete the thread": func(w *world, project, _ uuid.UUID) error {
+			return w.DeleteThread(context.Background(), project, w.thread.ID)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, llmtest.Turn{Text: []string{"It failed."}, Hold: make(chan struct{})})
+			run := w.start(t, fast("Why?"))
+			require.Eventually(t, func() bool { return len(w.script.Requests()) == 1 }, 10*time.Second, time.Millisecond)
+			w.exec("DELETE FROM ai_threads WHERE id = $1", w.thread.ID.String())
+
+			require.ErrorIs(t, end(w, uuid.New(), run.ID), store.ErrNotFound)
+			_, active := w.Watch(run.ID)
+			assert.True(t, active)
+			require.ErrorIs(t, end(w, w.project.ID, run.ID), store.ErrNotFound)
+			_, active = w.Watch(run.ID)
+			assert.False(t, active)
+		})
+	}
 }
 
 func TestSourcesOf(t *testing.T) {

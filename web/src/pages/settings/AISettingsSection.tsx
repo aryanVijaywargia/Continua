@@ -144,6 +144,7 @@ function AISettingsForm({
   settings: AISettings;
   setSettings: SetSettings;
 }) {
+  const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Draft>({});
   // The new key lives only in this state until Save sends it; the server
   // never returns it.
@@ -224,6 +225,8 @@ function AISettingsForm({
         return;
       }
       setError(`Test failed: ${errorMessage(err)}`);
+      // The server keeps what it measured of the model when only the fast one fails.
+      void queryClient.invalidateQueries({ queryKey: AI_SETTINGS_KEY });
     }
   };
 

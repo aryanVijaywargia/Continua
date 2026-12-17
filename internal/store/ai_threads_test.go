@@ -195,6 +195,33 @@ func TestStores_InterruptAIRunsEndsTheRunningRunsOfTheProject(t *testing.T) {
 	assert.Equal(t, "running", got.Status)
 }
 
+// A run stores what it read while the trace goes. Each waits for the other's end, and
+// neither fails with a deadlock.
+func TestStores_AIRunsAndDeletesOfTheirTracesDoNotDeadlock(t *testing.T) {
+	s, exec := testutil.NewStoreAndExec(t)
+	ctx := context.Background()
+	project := testutil.CreateProject(t, s)
+	for range 60 {
+		trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
+			ProjectID: project.ID, TraceID: testutil.UniqueID("trace"), Status: "completed", StartTime: &t0,
+		}).ID
+		thread := createAIThread(t, s, project.ID, "trace", trace.String())
+		run := createAIRun(t, s, thread.ID, "q")
+		saved := make(chan error)
+		go func() {
+			var err error
+			for seq := int64(2); err == nil; seq++ {
+				err = s.SaveAIRun(ctx, &run, nil, store.AIStep{
+					RunID: run.ID, Seq: seq, ThreadID: thread.ID, Kind: "tool", CreatedAt: aiNow(), SourceIDs: []uuid.UUID{trace, uuid.New()},
+				})
+			}
+			saved <- err
+		}()
+		exec("DELETE FROM traces WHERE id = $1", trace.String())
+		require.ErrorIs(t, <-saved, store.ErrNotFound)
+	}
+}
+
 // The steps and the answers of a thread can quote payload text, so a thread goes with the
 // trace or session that it is about, and with each one that it read.
 func TestStores_AIThreadsGoWithTheTracesAndSessionsTheyRead(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/tools"
 )
 
@@ -16,10 +17,6 @@ const maxCitation = 400
 const unverified = "unverified:"
 
 var citationStart = regexp.MustCompile(`(?i)^\s*(trace|span|session|run)\s*:\s*`)
-
-// placeholder matches what redaction put into an id, such as [EMAIL_1]. The end is not
-// certain: the "]" can belong to the end of the citation.
-var placeholder = regexp.MustCompile(`\[[A-Z][A-Z_]*_\d+`)
 
 // entityKey names an entity: trace is empty except for a span, whose id is unique only in
 // its trace.
@@ -79,13 +76,14 @@ type checked struct {
 	rest string
 	// cited are the entities that the text cites for the first time in the run.
 	cited []tools.Ref
-	// bad counts the citations that the ledger does not hold. One of an id that redaction
-	// changed is not bad: the model copied what it read, and nobody can look it up.
+	// bad counts the citations that the ledger does not hold.
 	bad int64
 }
 
 // check rewrites the citations in text: a known one to its full form, an unknown one to
-// [[unverified:…]]. final reports that no text follows, so nothing is held back.
+// [[unverified:…]]. A known one whose id holds a placeholder of the redaction is
+// unverified too, because nobody can look it up, but it is not bad: the model copied what
+// it read. final reports that no text follows, so nothing is held back.
 func (l *ledger) check(text string, final bool) checked {
 	var out checked
 	var b strings.Builder
@@ -102,27 +100,33 @@ func (l *ledger) check(text string, final bool) checked {
 		b.WriteString(text[:start])
 		text = text[start:]
 		body, after, closed := strings.Cut(text[2:], "]]")
+		// The "]" of an id that ends with one, such as [EMAIL_1], comes before the "]]".
+		open := closed && strings.Count(body, "[") > strings.Count(body, "]")
+		if open && strings.HasPrefix(after, "]") {
+			body, after = body+"]", after[1:]
+		}
 		broken := len(body) > maxCitation || strings.Contains(body, "[[") || strings.Contains(body, "\n")
-		if !closed && !broken && !final {
+		if (!closed || open && after == "") && !broken && !final {
 			out.text, out.rest = b.String(), text
 			return out
 		}
-		redacted := placeholder.MatchString(body)
-		if closed && !broken && !redacted {
+		if closed && !broken {
 			if key, ok := l.find(body); ok {
+				text = after
+				if len(redact.FindPlaceholders(citation(key))) > 0 {
+					b.WriteString("[[" + unverified + strings.TrimSpace(body) + "]]")
+					continue
+				}
 				b.WriteString(citation(key))
 				if !l.cited[key] {
 					l.cited[key] = true
 					out.cited = append(out.cited, l.refs[key])
 				}
-				text = after
 				continue
 			}
 		}
 		if citationStart.MatchString(body) {
-			if !redacted {
-				out.bad++
-			}
+			out.bad++
 			b.WriteString("[[" + unverified)
 			text = text[2:]
 			continue

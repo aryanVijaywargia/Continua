@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -191,6 +192,28 @@ func TestAISettingsEndpoints(t *testing.T) {
 	rec = serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "")
 	assert.Equal(t, http.StatusBadGateway, rec.Code)
 	assert.Contains(t, rec.Body.String(), "no such route")
+}
+
+// A local model can load for longer than the server's WriteTimeout.
+func TestAISettingsTestOutlivesTheWriteTimeout(t *testing.T) {
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(model.Close)
+	env := config.AIConfig{Enabled: true, Provider: "openrouter", BaseURL: model.URL, Model: "m", FastModel: "other"}
+	router := newAIRouter(t, testutil.NewStore(t), env, "")
+	t.Setenv("OPENROUTER_API_KEY", "test")
+	server := httptest.NewUnstartedServer(router)
+	server.Config.WriteTimeout = 100 * time.Millisecond
+	server.Start()
+	t.Cleanup(server.Close)
+
+	resp, err := http.Post(server.URL+"/api/ai/settings/test", "application/json", strings.NewReader("{}"))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
 // A remote provider needs consent, also for a test, and the key goes to the keychain:

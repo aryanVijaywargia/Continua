@@ -301,6 +301,46 @@ func TestFit_UsesTheBudgetForEscapedText(t *testing.T) {
 	}
 }
 
+// A trace that becomes text keeps its ids, so the result still names it. The text of the
+// trace itself adds no entity.
+func TestFit_KeepsTheIDsOfAFlattenedEntity(t *testing.T) {
+	t.Parallel()
+	trace := map[string]any{"id": "t1", "trace_id": "external", "name": "checkout", "engine": map[string]any{"run_id": "r1"}}
+	for i := range 40 {
+		trace[fmt.Sprintf("field_%d", i)] = strings.Repeat("x", 20)
+	}
+	root := map[string]any{"traces": []any{trace}}
+	_, cut, err := fit(root, 600)
+	require.NoError(t, err)
+	assert.True(t, cut)
+	flat := root["traces"].([]any)[0]
+	assertCutText(t, flat)
+	assert.Equal(t, "t1", flat.(map[string]any)["id"])
+
+	result, err := encode(root)
+	require.NoError(t, err)
+	tool, ok := Lookup("list_traces")
+	require.True(t, ok)
+	refs, err := tool.Refs(result)
+	require.NoError(t, err)
+	assert.Equal(t, []Ref{{Kind: "trace", ID: "t1"}}, refs)
+}
+
+// Many strings of a medium length get shorter when nothing else is left to cut.
+func TestFit_ShortensMediumStringsLast(t *testing.T) {
+	t.Parallel()
+	root := map[string]any{"total": 10}
+	for i := range 10 {
+		root[fmt.Sprintf("error_%d", i)] = envelope("span.error_message", strings.Repeat("y", 200))
+	}
+	_, cut, err := fit(root, 1800)
+	require.NoError(t, err)
+	assert.True(t, cut)
+	size, err := encodedLen(root)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, size, 1800-truncationRoom)
+}
+
 // A result that no cut makes small enough is an error, never a result over the cap.
 func TestFit_FailsWhenNothingIsLeftToCut(t *testing.T) {
 	t.Parallel()
