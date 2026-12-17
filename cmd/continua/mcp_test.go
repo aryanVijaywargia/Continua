@@ -689,11 +689,17 @@ func TestWrapWithThePythonClient(t *testing.T) {
 		launch  []string
 		program string
 		status  api.RunStatus
+		// sessions is "each" for a session for each call.
+		sessions string
 	}{
-		{name: "mcp", program: "wrap", status: api.RunStatusOpen},
+		{name: "mcp", program: "wrap", status: api.RunStatusOpen, sessions: "one"},
 		{
 			name: "python agent", launch: []string{self, "wrap", "--name", "python agent", "--"}, program: "run",
-			status: api.RunStatusCompleted,
+			status: api.RunStatusCompleted, sessions: "one",
+		},
+		{
+			name: "python agent with a session for each call", launch: []string{self, "wrap", "--name", "python agent with a session for each call", "--"},
+			program: "run", status: api.RunStatusCompleted, sessions: "each",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -702,7 +708,7 @@ func TestWrapWithThePythonClient(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "counter")
 			calls := fmt.Sprintf(`[["append_line",%[1]s],["append_line",%[1]s],["read_file",{"path":%[2]q}]]`, appendArgs(path, "one"), path)
 			argv := slices.Concat(tt.launch, []string{"uv", "run", "--no-project", "--with", "mcp==1.26.0", "python",
-				filepath.Join("testdata", "mcp_agent.py"), calls, self}, wrapArgs(t))
+				filepath.Join("testdata", "mcp_agent.py"), tt.sessions, calls, self}, wrapArgs(t))
 			cmd := exec.Command(argv[0], argv[1:]...)
 			cmd.Env = append(os.Environ(), testProgramEnv+"="+tt.program, "CONTINUA_ENDPOINT="+server)
 			cmd.Stderr = t.Output()
