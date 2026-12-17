@@ -1,5 +1,11 @@
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { fetchServerHealth } from '../api/client';
+
+export const serverHealthQueryOptions = queryOptions({
+  queryKey: ['server-health'],
+  queryFn: fetchServerHealth,
+  staleTime: Infinity,
+});
 
 /**
  * Whether the server has the AI features (CONTINUA_AI_PREVIEW). The health
@@ -7,11 +13,5 @@ import { fetchServerHealth } from '../api/client';
  * settings, which read the API key, wait until the user opens an AI surface.
  */
 export function useAIEnabled(enabled = true): boolean {
-  const healthQuery = useQuery({
-    queryKey: ['server-health'],
-    queryFn: fetchServerHealth,
-    enabled,
-    staleTime: Infinity,
-  });
-  return healthQuery.data?.ai ?? false;
+  return useQuery({ ...serverHealthQueryOptions, enabled }).data?.ai ?? false;
 }

@@ -10,14 +10,17 @@ import { PROVIDER_LABELS } from './aiSetup';
 
 const SETTINGS_LINK_CLASS = 'w-fit font-medium text-accent hover:underline';
 
-/** What the user has to do before a model can answer: see missingSetup. */
+/**
+ * What the user has to do before a model can answer: see missingSetup. A chat
+ * about the whole project also needs a model with tool calls.
+ */
 export function AISetupCard({
   missing,
   onChange,
   projectId,
   settings,
 }: {
-  missing: 'model' | 'key' | 'consent';
+  missing: 'model' | 'key' | 'consent' | 'tools';
   onChange: (settings: AISettings) => void;
   projectId?: string;
   settings: AISettings;
@@ -40,6 +43,23 @@ export function AISetupCard({
         </p>
         <Link className={SETTINGS_LINK_CLASS} to={settingsPath}>
           Add the key in Settings
+        </Link>
+      </Card>
+    );
+  }
+  if (missing === 'tools') {
+    return (
+      <Card title="This page needs a model that calls tools">
+        <p className="m-0">
+          To answer about the whole project, the model searches its traces with tools.{' '}
+          {settings.capabilities?.tested_at
+            ? `The connection test found no tool calls in ${settings.model}.`
+            : `Continua does not know yet if ${settings.model} calls tools.`}
+        </p>
+        <Link className={SETTINGS_LINK_CLASS} to={settingsPath}>
+          {settings.capabilities?.tested_at
+            ? 'Choose another model in Settings'
+            : 'Test the connection in Settings'}
         </Link>
       </Card>
     );
@@ -96,7 +116,7 @@ function ConsentCard({
   return (
     <Card title={`Send data to ${host}?`}>
       <p className="m-0">
-        To answer, the copilot sends your questions and trace data of{' '}
+        To answer, Continua sends your questions and trace data of{' '}
         <span className="font-semibold text-fg">{projectName}</span> to{' '}
         <span className="font-mono text-fg">{host}</span>. Your consent covers this host for all
         projects.

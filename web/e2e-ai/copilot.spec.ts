@@ -1,24 +1,18 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { MODEL, projectIdOf, saveSettings } from './demo';
 
 // The scripted model (internal/ai/fake_model.go) picks its answer by a word of the question.
-const MODEL = { provider: 'openai', base_url: 'http://127.0.0.1:9/v1', model: 'scripted' };
 const FAILED_TRACE = 'incident_triage_agent';
 const FAILED_STEP = 'dependency_health_probe';
 
 let projectId: string;
 let traceId: string;
 
-async function saveSettings(request: APIRequestContext, data: object) {
-  const response = await request.put(`/api/ai/settings?project_id=${projectId}`, { data });
-  expect(response.status(), await response.text()).toBe(200);
-}
-
 test.beforeEach(async ({ request }) => {
-  const { projects } = await (await request.get('/api/projects')).json();
-  projectId = projects.find(({ name }: { name: string }) => name === 'demo').id;
+  projectId = await projectIdOf(request, 'demo');
   const { traces } = await (await request.get(`/api/traces?project_id=${projectId}`)).json();
   traceId = traces.find(({ name }: { name: string }) => name === FAILED_TRACE).id;
-  await saveSettings(request, MODEL);
+  await saveSettings(request, projectId, MODEL);
 });
 
 async function openTrace(page: Page) {
@@ -126,13 +120,13 @@ test('shows the setup without a model, and asks for consent before a remote one'
   page,
   request,
 }) => {
-  await saveSettings(request, { provider: '' });
+  await saveSettings(request, projectId, { provider: '' });
   const copilot = await openCopilot(page);
   await expect(copilot.getByRole('link', { name: 'Connect a model in Settings' })).toBeVisible();
   await expect(copilot.getByText('continua mcp serve --project demo')).toBeVisible();
   await expect(copilot.getByRole('textbox', { name: 'Question' })).toHaveCount(0);
 
-  await saveSettings(request, { ...MODEL, base_url: 'https://models.example/v1' });
+  await saveSettings(request, projectId, { ...MODEL, base_url: 'https://models.example/v1' });
   await page.reload();
   await expect(
     copilot.getByRole('heading', { name: 'Send data to models.example?' })
@@ -187,7 +181,14 @@ test('the console pages keep to their content security policy', async ({ page })
       violations.push(message.text());
     }
   });
-  for (const path of ['/dashboard', '/traces', `/traces/${traceId}`, '/sessions', '/settings']) {
+  for (const path of [
+    '/dashboard',
+    '/traces',
+    `/traces/${traceId}`,
+    '/sessions',
+    '/investigate',
+    '/settings',
+  ]) {
     await page.goto(`${path}?project_id=${projectId}`);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await page.waitForLoadState('networkidle');

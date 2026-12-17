@@ -58,6 +58,7 @@ type Dispatcher struct {
 	linkBase       string
 	redact         func(string) string
 	omitPayloads   bool
+	only           TraceFilter
 }
 
 // Option configures a Dispatcher.
@@ -132,6 +133,9 @@ func (d *Dispatcher) call(ctx context.Context, tool *Tool, projectID uuid.UUID, 
 	}
 	input, err := tool.arguments(args)
 	if err != nil {
+		return nil, err
+	}
+	if err := d.only.narrow(name, input); err != nil {
 		return nil, err
 	}
 	// asked is the last limit that the call itself set, 0 at first.

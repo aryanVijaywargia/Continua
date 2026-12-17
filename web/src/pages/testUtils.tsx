@@ -34,6 +34,7 @@ import { SessionsPage } from './SessionsPage';
 import { SettingsPage } from './SettingsPage';
 import { TracesPage } from './TracesPage';
 import { OverviewPage } from './OverviewPage';
+import { InvestigateRoute } from './investigate/InvestigateRoute';
 export {
   EMPTY_SESSION_NARRATIVE,
   OTHER_SESSION_EXTERNAL_ID,
@@ -384,6 +385,7 @@ export function renderTraceRoutes(
       { path: '/sessions/:id/compare', element: <SessionComparePage /> },
       { path: '/engine/runs', element: <EngineRunsPage /> },
       { path: '/settings', element: <SettingsPage /> },
+      { path: '/investigate/:threadId?', element: <InvestigateRoute /> },
     ],
     {
       initialEntries,

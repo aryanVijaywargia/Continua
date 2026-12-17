@@ -3744,6 +3744,34 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/AINotFound'
+  /api/ai/runs/{id}/steps/{seq}/result:
+    get:
+      operationId: getAIStepResult
+      summary: Read the result of a tool call of an AI run
+      description: |
+        Returns what the tool gave the model, as the run stored it: cut to the size that
+        the model got, and redacted when the project redacts. `seq` is that of the
+        `tool.finished` event. The events leave the results out, because those of one run
+        can take megabytes.
+      tags:
+        - AI
+      parameters:
+        - $ref: '#/components/parameters/AIRunId'
+        - $ref: '#/components/parameters/StepSeq'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: The result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIStepResult'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/AINotFound'
   /api/ai/runs/{id}/cancel:
     post:
       operationId: cancelAIRun
@@ -4386,6 +4414,25 @@ components:
           $ref: '#/components/schemas/AIRunMode'
         context:
           $ref: '#/components/schemas/AIRunContext'
+        filters:
+          $ref: '#/components/schemas/AIRunFilters'
+    AIRunFilters:
+      type: object
+      description: Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+      properties:
+        start_time_from:
+          type: string
+          format: date-time
+          description: Keeps the traces that started at or after this time.
+        status:
+          type: string
+          enum:
+            - running
+            - completed
+            - failed
+        engine_only:
+          type: boolean
+          description: Keeps the traces of engine runs.
     AIRunContext:
       type: object
       description: What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
@@ -4404,7 +4451,8 @@ components:
       description: |
         One event of a run. Each type has its own fields:
 
-        - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+        - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`,
+          and the `filters` of the request
         - `plan`: `text`, of a `pro` run
         - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
           looks at
@@ -4458,6 +4506,8 @@ components:
           type: string
         limits:
           $ref: '#/components/schemas/AIRunLimits'
+        filters:
+          $ref: '#/components/schemas/AIRunFilters'
         tool:
           type: string
         args:
@@ -4493,6 +4543,13 @@ components:
             - context_window
             - time
             - daily_tokens
+    AIStepResult:
+      type: object
+      required:
+        - result
+      properties:
+        result:
+          description: The JSON value that the tool returned, or an object with `error` when it failed.
     AIEntity:
       type: object
       required:

@@ -5,6 +5,7 @@ import {
   ApiError,
   cancelAIRun,
   createAIThread,
+  deleteAIThread,
   fetchAIThread,
   fetchAIThreads,
   type AIRunEvent,
@@ -110,7 +111,7 @@ function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404;
 }
 
-export type AIChat = ReturnType<typeof useAIChat>;
+export type AIChat = ReturnType<typeof useChat>['chat'];
 
 type Send = (action: ChatAction) => void;
 
@@ -119,9 +120,71 @@ type Send = (action: ChatAction) => void;
  * used one and follows its active run. A run goes on in the server when this
  * unmounts.
  */
-export function useAIChat({ kind, id }: AIScope) {
+export function useAIChat(scope: AIScope, projectId: string | undefined): AIChat {
+  const { chat, openLatest, release } = useChat(scope, projectId);
+
+  useEffect(() => {
+    void openLatest();
+    return release;
+  }, [openLatest, release]);
+
+  return { ...chat, reload: () => (chat.threadId ? chat.reload() : openLatest()) };
+}
+
+/**
+ * The conversations about a project, where the URL names the open one. A change
+ * of threadId opens that thread, and null is a new chat. `go` changes the URL:
+ * it replaces the address when a new chat gets its thread.
+ */
+export function useProjectAIChat(
+  projectId: string | undefined,
+  threadId: string | null,
+  go: (threadId: string | null, options?: { replace: boolean }) => void
+): AIChat {
+  const shown = useRef<string | null>();
+  const { chat, openThread, release, reset } = useChat({ kind: 'project' }, projectId, (created) => {
+    shown.current = created;
+    go(created, { replace: true });
+  });
+
+  useEffect(() => {
+    if (threadId === shown.current) {
+      return;
+    }
+    shown.current = threadId;
+    if (threadId) {
+      void openThread(threadId);
+    } else {
+      reset();
+    }
+  }, [openThread, reset, threadId]);
+
+  useEffect(
+    () => () => {
+      release();
+      shown.current = undefined;
+    },
+    [release]
+  );
+
+  return {
+    ...chat,
+    openThread: async (id) => go(id),
+    newChat: () => {
+      shown.current = null;
+      reset();
+      go(null);
+    },
+  };
+}
+
+function useChat(
+  { kind, id }: AIScope,
+  projectId: string | undefined,
+  onCreated?: (threadId: string) => void
+) {
   const queryClient = useQueryClient();
-  const threadsKey = useMemo(() => ['ai-threads', kind, id], [id, kind]);
+  const threadsKey = useMemo(() => ['ai-threads', projectId, kind, id], [id, kind, projectId]);
   const fetchThreads = useCallback(() => fetchAIThreads({ kind, id }), [id, kind]);
   const threadsQuery = useQuery({ queryKey: threadsKey, queryFn: fetchThreads });
   const [state, dispatch] = useReducer(chatReducer, NEW_CHAT);
@@ -165,30 +228,46 @@ export function useAIChat({ kind, id }: AIScope) {
     [fetchThreads, queryClient, start, threadsKey]
   );
 
-  useEffect(() => {
-    void openLatest();
-    return () => work.current?.abort();
-  }, [openLatest]);
+  const openThread = useCallback(
+    (threadId: string) =>
+      start(async (send, signal) => {
+        send({ type: 'reset' });
+        send({ type: 'loading' });
+        await load(threadId, send, signal);
+      }),
+    [start]
+  );
 
-  const openThread = (threadId: string) =>
-    start(async (send, signal) => {
-      send({ type: 'reset' });
-      send({ type: 'loading' });
-      await load(threadId, send, signal);
-    });
+  /** Leaves the open chat as it is. Its active run goes on in the server. */
+  const release = useCallback(() => work.current?.abort(), []);
+
+  const reset = useCallback(() => {
+    release();
+    dispatch({ type: 'reset' });
+  }, [release]);
 
   const ask = (request: AIRunRequest) =>
     start(async (send, signal) => {
       send({ type: 'asked', request });
-      let { threadId } = state;
-      if (!threadId) {
-        threadId = (await createAIThread({ kind, id })).id;
-        send({ type: 'opened', threadId });
-      }
+      const threadId = state.threadId ?? (await createAIThread({ kind, id })).id;
+      const openCreated = () => {
+        if (!state.threadId && !signal.aborted) {
+          send({ type: 'opened', threadId });
+          onCreated?.(threadId);
+        }
+      };
       let events: AsyncGenerator<AIRunEvent>;
       try {
         events = await startAIRun(threadId, request, signal);
+        openCreated();
       } catch (error) {
+        if (!state.threadId && error instanceof ApiError) {
+          // The server refused the question, so the new chat would stay empty.
+          await deleteAIThread(threadId);
+          throw error;
+        }
+        // Without an answer of the server, the run can exist.
+        openCreated();
         if (error instanceof ApiError && error.status === 409) {
           // The model setup changed, or another window asked in this chat.
           void queryClient.invalidateQueries({ queryKey: AI_SETTINGS_KEY });
@@ -227,16 +306,24 @@ export function useAIChat({ kind, id }: AIScope) {
   };
 
   return {
-    ...state,
-    threads: threadsQuery.data ?? EMPTY_THREADS,
-    ask,
-    stop,
+    openLatest,
     openThread,
-    /** Loads the chat again, after an error. */
-    reload: () => (state.threadId ? openThread(state.threadId) : openLatest()),
-    newChat: () => {
-      work.current?.abort();
-      dispatch({ type: 'reset' });
+    release,
+    reset,
+    chat: {
+      ...state,
+      threads: threadsQuery.data ?? EMPTY_THREADS,
+      threadsQuery,
+      ask,
+      stop,
+      openThread,
+      /** Loads the chat again, after an error. */
+      reload: async () => {
+        if (state.threadId) {
+          await openThread(state.threadId);
+        }
+      },
+      newChat: reset,
     },
   };
 }
