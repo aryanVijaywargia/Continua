@@ -2141,8 +2141,11 @@ type ProcessIdentity struct {
 type Project struct {
 	CreatedAt time.Time          `json:"created_at"`
 	Id        openapi_types.UUID `json:"id"`
-	Name      string             `json:"name"`
-	UpdatedAt time.Time          `json:"updated_at"`
+
+	// LastTraceAt Time of the project's newest trace (its start time, or the time the server received it when it has none). Absent when the project has no trace. The console opens the project with the newest trace when the URL names none.
+	LastTraceAt *time.Time `json:"last_trace_at,omitempty"`
+	Name        string     `json:"name"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 // ProjectList defines model for ProjectList.

@@ -7,6 +7,7 @@ package platform
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -95,8 +96,14 @@ func (q *Queries) GetProjectByName(ctx context.Context, name string) (Project, e
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, name, created_at, updated_at FROM projects
-ORDER BY created_at DESC
+SELECT p.id, p.name, p.created_at, p.updated_at,
+    COALESCE(
+        (SELECT MAX(COALESCE(t.start_time, t.server_received_at)) FROM traces t
+         WHERE t.project_id = p.id),
+        'epoch'::timestamptz
+    )::timestamptz AS last_trace_at
+FROM projects p
+ORDER BY p.created_at DESC
 LIMIT $1 OFFSET $2
 `
 
@@ -105,20 +112,31 @@ type ListProjectsParams struct {
 	Offset int32 `json:"offset"`
 }
 
-func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error) {
+type ListProjectsRow struct {
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	LastTraceAt time.Time `json:"last_trace_at"`
+}
+
+// last_trace_at is the sort key of the project's newest trace, or the Unix epoch when
+// the project has no trace (#704).
+func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]ListProjectsRow, error) {
 	rows, err := q.db.Query(ctx, listProjects, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Project{}
+	items := []ListProjectsRow{}
 	for rows.Next() {
-		var i Project
+		var i ListProjectsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.LastTraceAt,
 		); err != nil {
 			return nil, err
 		}

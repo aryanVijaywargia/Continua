@@ -5,8 +5,16 @@ SELECT * FROM projects WHERE id = $1;
 SELECT * FROM projects WHERE name = $1;
 
 -- name: ListProjects :many
-SELECT * FROM projects
-ORDER BY created_at DESC
+-- last_trace_at is the sort key of the project's newest trace, or the Unix epoch when
+-- the project has no trace (#704).
+SELECT p.id, p.name, p.created_at, p.updated_at,
+    COALESCE(
+        (SELECT MAX(COALESCE(t.start_time, t.server_received_at)) FROM traces t
+         WHERE t.project_id = p.id),
+        'epoch'::timestamptz
+    )::timestamptz AS last_trace_at
+FROM projects p
+ORDER BY p.created_at DESC
 LIMIT $1 OFFSET $2;
 
 -- name: CreateProject :one

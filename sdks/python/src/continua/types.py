@@ -209,6 +209,10 @@ class Project(BaseModel):
     name: str
     created_at: AwareDatetime
     updated_at: AwareDatetime
+    last_trace_at: AwareDatetime | None = Field(
+        None,
+        description="Time of the project's newest trace (its start time, or the time the server received it when it has none). Absent when the project has no trace. The console opens the project with the newest trace when the URL names none.",
+    )
 
 
 class ProjectList(BaseModel):

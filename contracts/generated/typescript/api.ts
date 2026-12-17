@@ -1879,6 +1879,11 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: date-time
+             * @description Time of the project's newest trace (its start time, or the time the server received it when it has none). Absent when the project has no trace. The console opens the project with the newest trace when the URL names none.
+             */
+            last_trace_at?: string;
         };
         ProjectList: {
             projects: components["schemas"]["Project"][];

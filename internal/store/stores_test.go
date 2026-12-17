@@ -500,3 +500,25 @@ func sessionExternalIDs(sessions []store.SessionWithCount) []string {
 	}
 	return ids
 }
+
+// ListProjects sets LastTraceAt to the start time of the project's newest trace, and
+// leaves it nil for a project with no trace (#704).
+func TestStores_ListProjectsReportsLastTraceAt(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	empty := testutil.CreateProject(t, s)
+	withTrace := testutil.CreateProject(t, s)
+	seedTrace(t, s, withTrace.ID)
+
+	projects, err := s.ListProjects(ctx, 500, 0)
+	require.NoError(t, err)
+	byID := make(map[uuid.UUID]store.Project, len(projects))
+	for _, project := range projects {
+		byID[project.ID] = project
+	}
+	require.Contains(t, byID, empty.ID)
+	require.Contains(t, byID, withTrace.ID)
+	assert.Nil(t, byID[empty.ID].LastTraceAt)
+	require.NotNil(t, byID[withTrace.ID].LastTraceAt)
+	assert.True(t, t0.Equal(*byID[withTrace.ID].LastTraceAt), "got %v", byID[withTrace.ID].LastTraceAt)
+}

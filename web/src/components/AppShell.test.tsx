@@ -251,6 +251,19 @@ describe('AppShell', () => {
     expect(engineHealthMock).toHaveBeenCalled();
   });
 
+  it('opens the project with the newest trace when the URL names none (#704)', async () => {
+    const projects = [
+      { ...PROJECTS[1], name: 'default' },
+      { ...PROJECTS[0], last_trace_at: '2026-03-01T10:00:00.000Z' },
+    ];
+    fetchMock.mockImplementation(async () => jsonResponse({ projects }));
+    renderShell('/traces');
+
+    expect(await screen.findByText('Trace list content')).toBeInTheDocument();
+    expect(currentLocation()).toBe(`/traces?project_id=${PRIMARY_PROJECT_ID}`);
+    expect(pageRenders.every((url) => url.includes(PRIMARY_PROJECT_ID))).toBe(true);
+  });
+
   it('replaces a project_id that no listed project has', async () => {
     renderShell('/traces?project_id=33333333-3333-3333-3333-333333333333');
 
