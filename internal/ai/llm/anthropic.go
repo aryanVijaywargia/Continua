@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // anthropicVersion is the API version the adapter speaks (the anthropic-version header).
@@ -17,14 +18,15 @@ type anthropicProvider struct {
 
 func (p *anthropicProvider) Capabilities() Caps { return p.cfg.Caps }
 
-// Stream implements Provider. The request caches the prompt prefix at two breakpoints,
-// after the tools and after the system prompt, and sets no tool_choice, so the model
-// is never forced to call a tool.
-func (p *anthropicProvider) Stream(ctx context.Context, req Request) (Stream, error) {
+// Stream implements Provider. The request caches the prompt prefix at three breakpoints:
+// after the tools, after the system prompt, and at the end of the conversation, so the
+// next turn of a tool loop reads the turns before it from the cache. It never forces the
+// model to call a tool.
+func (p *anthropicProvider) Stream(ctx context.Context, req *Request) (Stream, error) {
 	header := http.Header{}
 	header.Set("x-api-key", p.cfg.APIKey)
 	header.Set("anthropic-version", anthropicVersion)
-	resp, err := postStream(ctx, p.cfg.BaseURL+"/v1/messages", header, anthropicRequest(p.cfg.Model, &req))
+	resp, err := postStream(ctx, p.cfg.BaseURL+"/v1/messages", header, anthropicRequest(p.cfg.Model, req))
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +75,9 @@ func anthropicRequest(model string, req *Request) map[string]any {
 		}
 		tools[len(tools)-1].CacheControl = ephemeral
 		body["tools"] = tools
+		if req.NoToolCalls {
+			body["tool_choice"] = map[string]string{"type": "none"}
+		}
 	}
 	if req.System != "" {
 		body["system"] = []anthropicSystem{{Type: "text", Text: req.System, CacheControl: ephemeral}}
@@ -82,28 +87,48 @@ func anthropicRequest(model string, req *Request) map[string]any {
 
 func anthropicMessages(messages []Message) []anthropicMessage {
 	out := make([]anthropicMessage, 0, len(messages))
+	// last is the block that ends the conversation, a user message.
+	var last map[string]any
+	// end is the length of a message up to its last block that is no reasoning.
+	end := 0
+	add := func(content *[]any, block map[string]any) {
+		last = block
+		*content = append(*content, block)
+		end = len(*content)
+	}
 	for _, message := range messages {
 		content := make([]any, 0, len(message.Parts))
+		end = 0
 		for _, part := range message.Parts {
 			switch part := part.(type) {
 			case Text:
-				// The API rejects an empty text block.
-				if part.Text != "" {
-					content = append(content, map[string]any{"type": "text", "text": part.Text})
+				// The API rejects a blank text block.
+				if strings.TrimSpace(part.Text) != "" {
+					add(&content, map[string]any{"type": "text", "text": part.Text})
 				}
 			case ToolCall:
-				content = append(content, map[string]any{
+				add(&content, map[string]any{
 					"type": "tool_use", "id": part.ID, "name": part.Name, "input": part.Input,
 				})
 			case ToolResult:
-				content = append(content, map[string]any{
+				add(&content, map[string]any{
 					"type": "tool_result", "tool_use_id": part.CallID, "content": part.Content, "is_error": part.IsError,
 				})
 			case Reasoning:
 				content = append(content, part.Data)
 			}
 		}
-		out = append(out, anthropicMessage{Role: message.Role, Content: content})
+		// The API rejects a message that is empty or ends with reasoning. The messages
+		// around one that drops out become one.
+		content = content[:end]
+		if n := len(out); n > 0 && out[n-1].Role == message.Role {
+			out[n-1].Content = append(out[n-1].Content, content...)
+		} else if end > 0 {
+			out = append(out, anthropicMessage{Role: message.Role, Content: content})
+		}
+	}
+	if last != nil {
+		last["cache_control"] = ephemeral
 	}
 	return out
 }

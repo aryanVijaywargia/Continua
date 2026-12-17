@@ -591,6 +591,11 @@ func TestCall_CutsAnOffsetPage(t *testing.T) {
 
 	next := w.call(t, "list_traces", map[string]any{"limit": 1, "offset": first.NextOffset})
 	assert.Equal(t, all[first.NextOffset].ID.String(), next["traces"].([]any)[0].(map[string]any)["id"])
+
+	small := tools.NewDispatcher(w.router, tools.CapResults(3000))
+	raw, err = small.Call(context.Background(), w.project.ID, "list_traces", nil)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(raw), 3000)
 }
 
 // A cursor-paged list over the cap is asked for again with a limit that fits, so its

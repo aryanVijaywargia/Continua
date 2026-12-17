@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,7 @@ const (
 	settingModel        = "model"
 	settingFastModel    = "fast_model"
 	settingCapabilities = "capabilities"
+	settingDailyCap     = "daily_token_cap"
 	// settingAPIKey names the API key in Settings.FromEnv. The key is never stored in
 	// ai_settings.
 	settingAPIKey = "api_key"
@@ -37,6 +39,10 @@ const (
 	// redactPrefix + project ID holds "off" for a project that turned redaction off.
 	redactPrefix = "redact/"
 )
+
+// DefaultDailyTokenCap is the daily token cap until the user sets one: the input of five
+// Pro runs that use their whole budget (internal/ai/agent).
+const DefaultDailyTokenCap = 2_000_000
 
 var (
 	// ErrInvalidSetting is the error of an Update with a value that cannot be used.
@@ -50,7 +56,7 @@ var (
 	ErrProvider = errors.New("the model provider failed")
 )
 
-// ConsentError is the error of Provider and Test while the user has not agreed to send
+// ConsentError is the error of Model and Test while the user has not agreed to send
 // data to the provider's remote host.
 type ConsentError struct {
 	Host string
@@ -86,6 +92,9 @@ type Settings struct {
 	ConsentRequired bool
 	// Capabilities are what the model can do; nil without a provider.
 	Capabilities *Capabilities
+	// DailyTokenCap is the most input and output tokens that the runs of all projects may
+	// use in one UTC day. 0 means no cap.
+	DailyTokenCap int64
 }
 
 // Capabilities are what a model can do: the provider's defaults until Test measures
@@ -110,6 +119,8 @@ type Update struct {
 	// ConsentHost records the user's agreement to send data to this host, which must be
 	// the provider's remote host.
 	ConsentHost *string
+	// DailyTokenCap sets the daily token cap; 0 removes it.
+	DailyTokenCap *int64
 }
 
 // Service reads and changes the AI settings, and builds the configured model.
@@ -158,6 +169,18 @@ func (s *Service) effective(stored map[string]string) modelConfig {
 	return cfg
 }
 
+func (c *modelConfig) dailyTokenCap() (int64, error) {
+	value := c.stored[settingDailyCap]
+	if value == "" {
+		return DefaultDailyTokenCap, nil
+	}
+	tokens, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("the stored %s: %w", settingDailyCap, err)
+	}
+	return tokens, nil
+}
+
 // Redacts reports whether the project redacts secrets and personal data (see
 // Settings.Redact). Unlike Settings, it reads no API key, so it never opens the keychain.
 func (s *Service) Redacts(ctx context.Context, projectID uuid.UUID) (bool, error) {
@@ -178,13 +201,18 @@ func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, 
 	if err != nil {
 		return Settings{}, err
 	}
+	dailyCap, err := cfg.dailyTokenCap()
+	if err != nil {
+		return Settings{}, err
+	}
 	settings := Settings{
-		Provider:  cfg.provider,
-		BaseURL:   cfg.baseURL,
-		Model:     cfg.model,
-		FastModel: cfg.fastModel,
-		FromEnv:   cfg.fromEnv,
-		Redact:    redacts(cfg.stored, projectID),
+		Provider:      cfg.provider,
+		BaseURL:       cfg.baseURL,
+		Model:         cfg.model,
+		FastModel:     cfg.fastModel,
+		FromEnv:       cfg.fromEnv,
+		Redact:        redacts(cfg.stored, projectID),
+		DailyTokenCap: dailyCap,
 	}
 	if cfg.provider == "" {
 		return settings, nil
@@ -267,6 +295,12 @@ func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) err
 			values[redactPrefix+projectID.String()] = "off"
 		}
 	}
+	if u.DailyTokenCap != nil {
+		if *u.DailyTokenCap < 0 {
+			return fmt.Errorf("%w: %s: want 0 or more", ErrInvalidSetting, settingDailyCap)
+		}
+		values[settingDailyCap] = strconv.FormatInt(*u.DailyTokenCap, 10)
+	}
 	if u.APIKey != nil {
 		if err := s.putKey(cfg.provider, strings.TrimSpace(*u.APIKey)); err != nil {
 			return err
@@ -297,19 +331,65 @@ func (s *Service) putKey(provider, key string) error {
 	return err
 }
 
-// Provider returns the configured model, or the fast model when fast is set and one is
-// configured. It fails with a *ConsentError until the user agrees to send data to the
-// provider's remote host.
-func (s *Service) Provider(ctx context.Context, fast bool) (llm.Provider, error) {
+// Model is the configured model, with the settings that a run on it follows.
+type Model struct {
+	llm.Provider
+	// ProviderName and Name are the provider and the model, such as "anthropic".
+	ProviderName string
+	Name         string
+	// RemoteHost is the host of the provider when it is not this machine.
+	RemoteHost string
+	// Redact and DailyTokenCap are as in Settings.
+	Redact        bool
+	DailyTokenCap int64
+}
+
+// Model returns the configured model for a run in the project, or the fast model when
+// fast is set and one is configured. It fails with a *ConsentError until the user agrees
+// to send data to the provider's remote host.
+func (s *Service) Model(ctx context.Context, projectID uuid.UUID, fast bool) (Model, error) {
 	cfg, err := s.load(ctx)
 	if err != nil {
-		return nil, err
+		return Model{}, err
 	}
-	model := cfg.model
+	name := cfg.model
 	if fast && cfg.fastModel != "" {
-		model = cfg.fastModel
+		name = cfg.fastModel
 	}
-	return s.provider(&cfg, model)
+	provider, err := s.provider(&cfg, name)
+	if err != nil {
+		return Model{}, err
+	}
+	dailyCap, err := cfg.dailyTokenCap()
+	if err != nil {
+		return Model{}, err
+	}
+	return Model{
+		Provider:      provider,
+		ProviderName:  cfg.provider,
+		Name:          name,
+		RemoteHost:    remoteHost(cfg.baseURL),
+		Redact:        redacts(cfg.stored, projectID),
+		DailyTokenCap: dailyCap,
+	}, nil
+}
+
+// Recheck reads the settings that can stop a run on m again: it sets DailyTokenCap, and
+// it fails with a *ConsentError when the user no longer agrees to send data to
+// RemoteHost. It also fails when redaction is on now for the project, but off in m.
+func (s *Service) Recheck(ctx context.Context, projectID uuid.UUID, m *Model) error {
+	cfg, err := s.load(ctx)
+	if err != nil {
+		return err
+	}
+	if m.RemoteHost != "" && cfg.stored[consentPrefix+m.RemoteHost] == "" {
+		return &ConsentError{Host: m.RemoteHost}
+	}
+	if !m.Redact && redacts(cfg.stored, projectID) {
+		return errors.New("redaction is on now, and this run sends its data unredacted: ask again")
+	}
+	m.DailyTokenCap, err = cfg.dailyTokenCap()
+	return err
 }
 
 // provider builds the model of cfg. It fails with a *ConsentError while the user has not
@@ -362,7 +442,7 @@ var testRequest = llm.Request{
 
 // Test sends one small request to the configured model and stores what it measured:
 // whether the model calls tools, and in parallel. The request holds no user data, but
-// it carries the API key, so a remote host needs consent as for Provider.
+// it carries the API key, so a remote host needs consent as for Model.
 func (s *Service) Test(ctx context.Context) (Capabilities, error) {
 	cfg, err := s.load(ctx)
 	if err != nil {
@@ -375,7 +455,7 @@ func (s *Service) Test(ctx context.Context) (Capabilities, error) {
 
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
-	stream, err := provider.Stream(ctx, testRequest)
+	stream, err := provider.Stream(ctx, &testRequest)
 	if err != nil {
 		return Capabilities{}, fmt.Errorf("%w: %w", ErrProvider, err)
 	}

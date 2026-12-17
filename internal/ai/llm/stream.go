@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // decoder turns the server-sent events of one API into stream events.
@@ -193,7 +194,11 @@ func errorMessage(body []byte) string {
 	}
 	text := strings.TrimSpace(string(body))
 	if len(text) > 300 {
-		text = text[:300]
+		end := 300
+		for end > 0 && !utf8.RuneStart(text[end]) {
+			end--
+		}
+		text = text[:end]
 	}
 	return text
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,7 +22,7 @@ func TestOpenAIStreamsATurnWithParallelToolCalls(t *testing.T) {
 	srv, got := replayServer(t, http.StatusOK, "openai_tool_calls.sse")
 	p := newProvider(t, "openai", srv.URL+"/v1")
 
-	stream, err := p.Stream(context.Background(), llm.Request{
+	stream, err := p.Stream(context.Background(), &llm.Request{
 		System:    "You debug traces.",
 		Messages:  []llm.Message{userText("Why did trace 4f2a9c fail?")},
 		Tools:     []llm.Tool{digestTool},
@@ -66,7 +68,7 @@ func TestOpenAIReadsAnOllamaToolCall(t *testing.T) {
 	p, err := llm.New(&llm.Config{Provider: "ollama", BaseURL: srv.URL + "/v1", Model: "qwen3:8b"})
 	require.NoError(t, err)
 
-	stream, err := p.Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("Digest 4f2a9c.")}, MaxTokens: 256})
+	stream, err := p.Stream(context.Background(), &llm.Request{Messages: []llm.Message{userText("Digest 4f2a9c.")}, MaxTokens: 256})
 	require.NoError(t, err)
 	events, err := collect(t, stream)
 	require.NoError(t, err)
@@ -95,7 +97,7 @@ func TestOpenAISendsToolResultsAsToolMessages(t *testing.T) {
 	srv, got := replayServer(t, http.StatusOK, "ollama_tool_call.sse")
 	p := newProvider(t, "openrouter", srv.URL+"/api/v1")
 
-	stream, err := p.Stream(context.Background(), llm.Request{Messages: []llm.Message{
+	stream, err := p.Stream(context.Background(), &llm.Request{Messages: []llm.Message{
 		userText("Why did trace 4f2a9c fail?"),
 		{Role: llm.RoleAssistant, Parts: []llm.Part{
 			llm.Reasoning{Data: json.RawMessage(`{"type":"thinking","thinking":"","signature":"x"}`)},
@@ -107,6 +109,8 @@ func TestOpenAISendsToolResultsAsToolMessages(t *testing.T) {
 			llm.ToolResult{CallID: "call_2", Content: "no such trace", IsError: true},
 			llm.Text{Text: "Be brief."},
 		}},
+		{Role: llm.RoleAssistant, Parts: []llm.Part{llm.Text{Text: " \n"}}},
+		userText("Go on."),
 	}})
 	require.NoError(t, err)
 	_, err = collect(t, stream)
@@ -124,13 +128,31 @@ func TestOpenAISendsToolResultsAsToolMessages(t *testing.T) {
 		]},
 		{"role": "tool", "tool_call_id": "call_1", "content": "digest"},
 		{"role": "tool", "tool_call_id": "call_2", "content": "no such trace"},
-		{"role": "user", "content": "Be brief."}
+		{"role": "user", "content": "Be brief.\n\nGo on."}
 	]`, string(body.Messages))
+}
+
+func TestOpenAIForbidsToolCalls(t *testing.T) {
+	t.Parallel()
+	srv, got := replayServer(t, http.StatusOK, "ollama_tool_call.sse")
+	stream, err := newProvider(t, "ollama", srv.URL).Stream(context.Background(), &llm.Request{
+		Messages: []llm.Message{userText("Answer now.")}, Tools: []llm.Tool{digestTool}, NoToolCalls: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, stream.Close())
+
+	var body struct {
+		ToolChoice string            `json:"tool_choice"`
+		Tools      []json.RawMessage `json:"tools"`
+	}
+	require.NoError(t, json.Unmarshal([]byte((<-got).body), &body))
+	assert.Equal(t, "none", body.ToolChoice)
+	assert.Len(t, body.Tools, 1)
 }
 
 func TestOpenAIReportsErrors(t *testing.T) {
 	t.Parallel()
-	request := llm.Request{Messages: []llm.Message{userText("hi")}}
+	request := &llm.Request{Messages: []llm.Message{userText("hi")}}
 
 	t.Run("an unknown model fails the request", func(t *testing.T) {
 		t.Parallel()
@@ -139,6 +161,19 @@ func TestOpenAIReportsErrors(t *testing.T) {
 		var apiErr *llm.APIError
 		require.ErrorAs(t, err, &apiErr)
 		assert.Equal(t, &llm.APIError{StatusCode: http.StatusNotFound, Message: `model "qwen3:32b" not found, try pulling it first`}, apiErr)
+	})
+
+	t.Run("a long page is cut between two characters", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, "x"+strings.Repeat("é", 400))
+		}))
+		t.Cleanup(srv.Close)
+		_, err := newProvider(t, "ollama", srv.URL+"/v1").Stream(context.Background(), request)
+		var apiErr *llm.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, "x"+strings.Repeat("é", 149), apiErr.Message)
 	})
 
 	t.Run("an error chunk ends the stream", func(t *testing.T) {
@@ -158,7 +193,7 @@ func TestOpenAIReportsErrors(t *testing.T) {
 func TestOpenAISplitsCallsByID(t *testing.T) {
 	t.Parallel()
 	srv, _ := replayServer(t, http.StatusOK, "ollama_calls_at_index_0.sse")
-	stream, err := newProvider(t, "ollama", srv.URL+"/v1").Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("ping")}})
+	stream, err := newProvider(t, "ollama", srv.URL+"/v1").Stream(context.Background(), &llm.Request{Messages: []llm.Message{userText("ping")}})
 	require.NoError(t, err)
 	events, err := collect(t, stream)
 	require.NoError(t, err)
@@ -176,7 +211,7 @@ func TestOpenAISplitsCallsByID(t *testing.T) {
 func TestOpenAIStreamAtTheEndOfTheBody(t *testing.T) {
 	t.Parallel()
 	srv, _ := replayServer(t, http.StatusOK, "llamacpp_done_without_blank_line.sse")
-	stream, err := newProvider(t, "llamacpp", srv.URL+"/v1").Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("ping")}})
+	stream, err := newProvider(t, "llamacpp", srv.URL+"/v1").Stream(context.Background(), &llm.Request{Messages: []llm.Message{userText("ping")}})
 	require.NoError(t, err)
 	events, err := collect(t, stream)
 	require.NoError(t, err)
@@ -185,7 +220,7 @@ func TestOpenAIStreamAtTheEndOfTheBody(t *testing.T) {
 	assert.Equal(t, llm.StopEnd, turn.Stop)
 
 	srv, _ = replayServer(t, http.StatusOK, "llamacpp_cut_line.sse")
-	stream, err = newProvider(t, "llamacpp", srv.URL+"/v1").Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("ping")}})
+	stream, err = newProvider(t, "llamacpp", srv.URL+"/v1").Stream(context.Background(), &llm.Request{Messages: []llm.Message{userText("ping")}})
 	require.NoError(t, err)
 	_, err = collect(t, stream)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)

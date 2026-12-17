@@ -7,6 +7,8 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/continua-ai/continua/internal/ai"
+	"github.com/continua-ai/continua/internal/ai/agent"
+	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/enginecontrol"
@@ -49,6 +51,10 @@ type Server struct {
 	// runs at start. It is nil when the /api/ai routes and /v1/mcp are off
 	// (config.AIConfig).
 	aiService func() *ai.Service
+	// aiRunner builds the runner of the AI runs on first use. It is nil with aiService.
+	aiRunner func() *agent.Runner
+	// aiPing is how often an AI event stream sends a comment line.
+	aiPing time.Duration
 }
 
 // BuildVersion is the version that the build sets in cmd/continua, which
@@ -65,6 +71,7 @@ func NewServer(s store.Store, ingestService *ingest.Service) *Server {
 		ingestService:   ingestService,
 		engineSchema:    schema,
 		attachHeartbeat: 10 * time.Second,
+		aiPing:          15 * time.Second,
 	}
 }
 
@@ -92,6 +99,10 @@ func newConfiguredServer(p serverParams) *Server {
 	server.engine = p.Engine
 	if p.Config.AI.Enabled {
 		server.aiService = sync.OnceValue(func() *ai.Service { return ai.NewService(p.Store, &p.Config.AI) })
+		server.aiRunner = sync.OnceValue(func() *agent.Runner {
+			router := NewInProcessRouter(server, middleware.NewLocalProjectResolver(p.Store))
+			return agent.NewRunner(p.Store, server.aiService(), router)
+		})
 	}
 	if p.EngineControl != nil {
 		p.EngineControl.completionGrace = p.Config.Engine.LeaseCompletionGrace
