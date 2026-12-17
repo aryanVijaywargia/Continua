@@ -274,6 +274,7 @@ function TraceDetailBody({
     events,
     projectId,
     reasoningEntries,
+    requestReveal,
     returnTo,
     selectSpan,
     selectedSpanId,
@@ -306,8 +307,11 @@ function TraceDetailBody({
 
   // Shows the step from any tab: Execution and the step in one URL write, and
   // on a narrow layout the step itself, not the step list.
+  // A jump is a command: it scrolls to the step also when it is already
+  // selected (#657).
   const jumpToSpan = (spanId: string) => {
     showSpanInExecution(spanId);
+    requestReveal();
     setIsNarrowStepOpen(true);
   };
 

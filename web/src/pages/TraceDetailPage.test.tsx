@@ -813,7 +813,7 @@ describe('TraceDetailPage', () => {
       within(heading.closest('header') as HTMLElement).getByTitle(
         'No end time recorded, so the duration is unavailable.'
       )
-    ).toHaveTextContent('—');
+    ).toHaveTextContent('No end time');
     const inspector = screen.getByRole('complementary', { name: 'Inspector' });
     expect(within(inspector).queryByText('Still running')).not.toBeInTheDocument();
     expect(within(inspector).getByText('Ended').nextElementSibling).toHaveTextContent('—');
@@ -2595,7 +2595,7 @@ describe('TraceDetailPage running clock (#668)', () => {
         average: '1.50s',
         // The open step is not counted as running.
         running: '0',
-        header: '—',
+        header: 'No end time',
       };
       const read = () => ({
         latency: latencyRows(),

@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Zap } from 'lucide-react';
 import type { Trace } from '../../api/client';
 import { DateTime } from '../../components/ui/DateTime';
 import { StatusPill } from '../../components/ui/StatusPill';
+import { UnavailableDuration } from '../../components/ui/UnavailableDuration';
 import { SessionName, TraceName } from '../../components/ui/TraceName';
 import {
   formatCost,
@@ -13,7 +14,6 @@ import {
   getTraceTiming,
   recordedName,
   shortId,
-  UNAVAILABLE_DURATION_TITLE,
   UNNAMED_TRACE_LABEL,
 } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
@@ -290,11 +290,7 @@ function DurationCell({
 }) {
   const timing = getTraceTiming(trace);
   if (timing.durationMs == null) {
-    return (
-      <span className="font-mono text-xs text-fg-3" title={UNAVAILABLE_DURATION_TITLE}>
-        —
-      </span>
-    );
+    return <UnavailableDuration className="whitespace-nowrap text-xs text-fg-3" />;
   }
 
   const slow = !timing.running && p95DurationMs != null && timing.durationMs > p95DurationMs;

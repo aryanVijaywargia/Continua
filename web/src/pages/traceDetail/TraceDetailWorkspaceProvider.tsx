@@ -189,6 +189,9 @@ export function TraceDetailWorkspaceProvider({
     [setSpanParam]
   );
 
+  const [revealRequest, setRevealRequest] = useState(0);
+  const requestReveal = useCallback(() => setRevealRequest((count) => count + 1), []);
+
   const clearSelection = useCallback(() => {
     setSpanParam(null);
   }, [setSpanParam]);
@@ -299,7 +302,9 @@ export function TraceDetailWorkspaceProvider({
       expandAll,
       collapseAll,
       setExact,
+      revealRequest,
       selectSpan,
+      requestReveal,
       clearSelection,
       selectSpanAndShowDetails,
       buildCopyTraceUrl,
@@ -338,7 +343,9 @@ export function TraceDetailWorkspaceProvider({
       expandAll,
       collapseAll,
       setExact,
+      revealRequest,
       selectSpan,
+      requestReveal,
       clearSelection,
       selectSpanAndShowDetails,
       buildCopyTraceUrl,
