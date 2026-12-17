@@ -8,9 +8,13 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"github.com/continua-ai/continua/internal/ai/redact"
+	"github.com/continua-ai/continua/internal/digest"
 )
 
 const (
@@ -34,14 +38,14 @@ const (
 // payload's JSON (a string payload as it is). With OmitPayloads, the payloads go and
 // omitted_payloads lists their sources.
 func (d *Dispatcher) decorate(t *Tool, projectID uuid.UUID, body []byte) (map[string]any, error) {
-	if d.redact != nil {
-		body = []byte(d.redact(string(body)))
+	root, err := decode(body)
+	if err != nil {
+		return nil, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var root any
-	if err := dec.Decode(&root); err != nil {
-		return nil, fmt.Errorf("decode the answer: %w", err)
+	if d.redact != nil {
+		if root, err = d.redactAnswer(t, root); err != nil {
+			return nil, err
+		}
 	}
 	for _, e := range t.Entities {
 		root = visit(root, e.Path, func(v any) any {
@@ -55,7 +59,6 @@ func (d *Dispatcher) decorate(t *Tool, projectID uuid.UUID, body []byte) (map[st
 	}
 	var omitted []string
 	for _, u := range t.Untrusted {
-		var err error
 		root = visit(root, u.Path, func(v any) any {
 			if v == nil {
 				return nil
@@ -89,6 +92,54 @@ func (d *Dispatcher) decorate(t *Tool, projectID uuid.UUID, body []byte) (map[st
 		obj["omitted_payloads"] = slices.Compact(omitted)
 	}
 	return obj, nil
+}
+
+func decode(body []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var root any
+	if err := dec.Decode(&root); err != nil {
+		return nil, fmt.Errorf("decode the answer: %w", err)
+	}
+	return root, nil
+}
+
+// redactAnswer redacts an answer, except for the text that the API handler cut from
+// redacted text (handlerRedacts). A cut can make that text look like another value, such
+// as a part of a long number like a phone number, and a window must not lose it.
+func (d *Dispatcher) redactAnswer(t *Tool, root any) (any, error) {
+	var kept []any
+	for _, u := range t.Untrusted {
+		if handlerRedacts(u.Source) {
+			root = visit(root, u.Path, func(v any) any {
+				kept = append(kept, v)
+				return nil
+			})
+		}
+	}
+	body, err := encode(root)
+	if err != nil {
+		return nil, err
+	}
+	if root, err = decode([]byte(d.redact(string(body)))); err != nil {
+		return nil, err
+	}
+	for _, u := range t.Untrusted {
+		if handlerRedacts(u.Source) {
+			root = visit(root, u.Path, func(any) any {
+				v := kept[0]
+				kept = kept[1:]
+				return v
+			})
+		}
+	}
+	return root, nil
+}
+
+// handlerRedacts reports a field that its API handler makes from redacted text: a window
+// of a payload, and a snippet around a match.
+func handlerRedacts(source string) bool {
+	return source == "span.payload" || source == "span.snippet"
 }
 
 // cutError cuts error text to maxErrorChars characters.
@@ -193,6 +244,41 @@ func fit(root map[string]any, limit int) (page int, cut bool, err error) {
 		}
 		cut = true
 	}
+}
+
+// windowText returns the text of an answer that is a window of a longer text.
+func windowText(root map[string]any) (string, bool) {
+	text, ok := root["text"].(map[string]any)
+	if _, hasOffset := root["offset"]; !ok || !hasOffset {
+		return "", false
+	}
+	return text["text"].(string), true
+}
+
+// resumeWindow sets next_offset of a window that fit may have cut from window to the first
+// character that it lacks. The cut leaves no part of a placeholder.
+func (d *Dispatcher) resumeWindow(root map[string]any, window string) error {
+	text := root["text"].(map[string]any)
+	if text["text"] == window {
+		return nil
+	}
+	offset, err := root["offset"].(json.Number).Int64()
+	if err != nil {
+		return fmt.Errorf("read the offset: %w", err)
+	}
+	kept := strings.TrimSuffix(text["text"].(string), cutMark)
+	var placeholders [][]int
+	if d.redact != nil {
+		placeholders = redact.FindPlaceholders(window)
+	}
+	for _, at := range placeholders {
+		if at[0] < len(kept) && len(kept) < at[1] {
+			kept = window[:at[0]]
+		}
+	}
+	text["text"] = kept + cutMark
+	root["next_offset"] = int(offset) + digest.CharOffset(window, placeholders, len(kept))
+	return nil
 }
 
 // fairSize returns the size that the largest strings of parts must shrink to so that all

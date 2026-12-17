@@ -22,6 +22,7 @@ import {
   TRUNCATED_SESSION_NARRATIVE,
   createSessionNarrativeTrace,
   createSpan,
+  createSpanChain,
   createTimelineEvent,
   resetTestEntityCounter,
 } from '../test/traceFixtures';
@@ -52,6 +53,7 @@ export {
   TRUNCATED_SESSION_NARRATIVE,
   createSessionNarrativeTrace,
   createSpan,
+  createSpanChain,
   createTimelineEvent,
   resetTestEntityCounter,
 };

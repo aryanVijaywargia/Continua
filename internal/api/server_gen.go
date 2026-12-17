@@ -1110,10 +1110,11 @@ type CallAction string
 
 // CallBeginRequest defines model for CallBeginRequest.
 type CallBeginRequest struct {
-	// Args The call's arguments (any valid JSON)
+	// Args The call's arguments (any valid JSON), at most 8 MiB
 	Args interface{} `json:"args"`
 
-	// ClientCallId The caller's id for this call. A repeated begin with the same id returns the first answer.
+	// ClientCallId The caller's id for this call, unique in the run. A repeated begin with the same
+	// id makes no new step.
 	ClientCallId string      `json:"client_call_id"`
 	EffectHint   *StepEffect `json:"effect_hint,omitempty"`
 
@@ -1125,17 +1126,31 @@ type CallBeginRequest struct {
 	Kind      CallKind `json:"kind"`
 
 	// Occurrence The caller counts it: the number of earlier calls in this pass with the same
-	// call key, plus one. It starts again at 1 in a new run. The server does not
-	// count it.
+	// call key, plus one. It starts again at 1 in a new pass. The server does not
+	// count it. A denied call counts too. A call that the caller abandoned does not:
+	// an agent makes it again, and a later pass makes the two once.
+	//
+	// A caller that compares arguments in its own way, such as by their text, can
+	// count other numbers than by the `args_hash` of the server. A new pass still gets
+	// each recorded result once.
 	Occurrence int32 `json:"occurrence"`
 
-	// PassId One pass of a caller over the run, such as one shim process or one SDK attempt
+	// PassId One pass of a caller over the run, such as one shim process or one SDK attempt.
+	// Each pass has its own executor: the server resumes the steps of a pass only
+	// after the attachment of its executor ended, so a new pass with the executor of
+	// the earlier one runs all its calls again. A program that starts its next pass
+	// itself closes the attachment of the last one first. beginCall then waits up to
+	// 250 ms for the server to see that; an explicit detach is future work.
 	PassId string `json:"pass_id"`
 
 	// Server The MCP server name. Required for kind `mcp`.
 	Server *string `json:"server,omitempty"`
 
-	// StepName An SDK step name. The step key is then `{step_name}#{occurrence}`.
+	// StepName An SDK step name, which is then the call key. Required for kind `step`. Give
+	// each logical step of the program its own name. The server tells steps with one
+	// name apart by their arguments, or else by their `occurrence`. When both change
+	// in a new pass, it cannot: a step can then get the outcome of another one, with
+	// `diverged`, or run again.
 	StepName *string `json:"step_name,omitempty"`
 
 	// Tool The tool name. Required for kinds `mcp` and `tool`.
@@ -1178,6 +1193,10 @@ type CallBeginResponse struct {
 	// SpanId The external id of the step's span
 	SpanId  string `json:"span_id"`
 	StepKey string `json:"step_key"`
+
+	// Truncated For `replay`. True when the original result was over 8 MiB. `result` is then the
+	// object that PayloadRef describes, with the start of the original.
+	Truncated *bool `json:"truncated,omitempty"`
 }
 
 // CallClaimRequest defines model for CallClaimRequest.
@@ -1199,7 +1218,8 @@ type CallCompleteRequest struct {
 	// IsError The result's error flag (MCP `isError`)
 	IsError *bool `json:"is_error,omitempty"`
 
-	// Result The full upstream result (any valid JSON)
+	// Result The full upstream result (any valid JSON). The journal keeps the start of one
+	// over 8 MiB. `null` is a result too, but with an `error` it counts as no result.
 	Result interface{} `json:"result,omitempty"`
 }
 
@@ -1856,7 +1876,7 @@ type ExecutorWork struct {
 type FinishRunRequest struct {
 	Error *string `json:"error,omitempty"`
 
-	// Output The run output (any valid JSON)
+	// Output The run output (any valid JSON). The journal truncates one over 8 MiB.
 	Output interface{}     `json:"output,omitempty"`
 	Status FinishRunStatus `json:"status"`
 }
@@ -1912,6 +1932,11 @@ type Gate struct {
 	// Input A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
+	//
+	// The journal stores at most 8 MiB of one value. A result or a run output over it
+	// has `truncated`, and its value is an object in place of the original:
+	// `_truncated` is true, `original_size_bytes` is the size of the original, and
+	// `preview` is the start of its JSON text.
 	Input *PayloadRef `json:"input,omitempty"`
 	Kind  GateKind    `json:"kind"`
 
@@ -1959,11 +1984,21 @@ type GateDecision struct {
 	// EditedArgs A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
+	//
+	// The journal stores at most 8 MiB of one value. A result or a run output over it
+	// has `truncated`, and its value is an object in place of the original:
+	// `_truncated` is true, `original_size_bytes` is the size of the original, and
+	// `preview` is the start of its JSON text.
 	EditedArgs *PayloadRef `json:"edited_args,omitempty"`
 
 	// Result A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
+	//
+	// The journal stores at most 8 MiB of one value. A result or a run output over it
+	// has `truncated`, and its value is an object in place of the original:
+	// `_truncated` is true, `original_size_bytes` is the size of the original, and
+	// `preview` is the start of its JSON text.
 	Result *PayloadRef `json:"result,omitempty"`
 
 	// Scope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
@@ -2175,12 +2210,20 @@ type IngestTraceInputStatus string
 // PayloadRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 // in `value`. A larger value is stored once by content hash: `sha256` names it, and
 // getPayload returns it. A span keeps only a truncated copy.
+//
+// The journal stores at most 8 MiB of one value. A result or a run output over it
+// has `truncated`, and its value is an object in place of the original:
+// `_truncated` is true, `original_size_bytes` is the size of the original, and
+// `preview` is the start of its JSON text.
 type PayloadRef struct {
 	// Sha256 The SHA-256 of the value's bytes in lowercase hex, when it is stored by hash
 	Sha256 *string `json:"sha256,omitempty"`
 
 	// SizeBytes The size of the value's JSON bytes
 	SizeBytes int64 `json:"size_bytes"`
+
+	// Truncated True when the original was over 8 MiB, and the value has only its start
+	Truncated *bool `json:"truncated,omitempty"`
 
 	// Value The value (any valid JSON), when it is stored inline
 	Value interface{} `json:"value,omitempty"`
@@ -2301,6 +2344,11 @@ type Run struct {
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
+	//
+	// The journal stores at most 8 MiB of one value. A result or a run output over it
+	// has `truncated`, and its value is an object in place of the original:
+	// `_truncated` is true, `original_size_bytes` is the size of the original, and
+	// `preview` is the start of its JSON text.
 	Output        *PayloadRef        `json:"output,omitempty"`
 	Overrides     *[]RunOverride     `json:"overrides,omitempty"`
 	PolicyVersion *int64             `json:"policy_version,omitempty"`
@@ -2324,6 +2372,11 @@ type Run struct {
 	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
+	//
+	// The journal stores at most 8 MiB of one value. A result or a run output over it
+	// has `truncated`, and its value is an object in place of the original:
+	// `_truncated` is true, `original_size_bytes` is the size of the original, and
+	// `preview` is the start of its JSON text.
 	ToolCatalogRef *PayloadRef `json:"tool_catalog_ref,omitempty"`
 
 	// TraceId The run's trace (`traces.id`)
@@ -2353,6 +2406,11 @@ type RunDetail struct {
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
+	//
+	// The journal stores at most 8 MiB of one value. A result or a run output over it
+	// has `truncated`, and its value is an object in place of the original:
+	// `_truncated` is true, `original_size_bytes` is the size of the original, and
+	// `preview` is the start of its JSON text.
 	Output        *PayloadRef        `json:"output,omitempty"`
 	Overrides     *[]RunOverride     `json:"overrides,omitempty"`
 	PolicyVersion *int64             `json:"policy_version,omitempty"`
@@ -2377,6 +2435,11 @@ type RunDetail struct {
 	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
+	//
+	// The journal stores at most 8 MiB of one value. A result or a run output over it
+	// has `truncated`, and its value is an object in place of the original:
+	// `_truncated` is true, `original_size_bytes` is the size of the original, and
+	// `preview` is the start of its JSON text.
 	ToolCatalogRef *PayloadRef `json:"tool_catalog_ref,omitempty"`
 
 	// TraceId The run's trace (`traces.id`)
@@ -2408,6 +2471,11 @@ type RunOverride struct {
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
+	//
+	// The journal stores at most 8 MiB of one value. A result or a run output over it
+	// has `truncated`, and its value is an object in place of the original:
+	// `_truncated` is true, `original_size_bytes` is the size of the original, and
+	// `preview` is the start of its JSON text.
 	Output PayloadRef `json:"output"`
 	Seq    int64      `json:"seq"`
 }
@@ -2418,7 +2486,11 @@ type RunStatus string
 
 // RunStep defines model for RunStep.
 type RunStep struct {
-	// ArgsHash SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores
+	// ArgsHash SHA-256 of the canonical JSON of the arguments, without the paths that policy
+	// ignores. The canonical JSON is RFC 8785 with two differences: an integer that a
+	// double cannot hold keeps all its digits, so two large ids are two calls, and
+	// `null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library
+	// can therefore differ: use the hash in the server's answers.
 	ArgsHash     *string `json:"args_hash,omitempty"`
 	Attempt      int32   `json:"attempt"`
 	ClientCallId *string `json:"client_call_id,omitempty"`
@@ -2429,13 +2501,19 @@ type RunStep struct {
 	// CompletionOrder The order in which the run's steps completed. Undo runs in reverse of it.
 	CompletionOrder *int64 `json:"completion_order,omitempty"`
 
-	// Diverged True for a model step whose call differed from the recorded one
+	// Diverged True for a model step whose call differed from the recorded one, and for a step
+	// with a `step_name` that a new pass called with other arguments
 	Diverged bool       `json:"diverged"`
 	Effect   StepEffect `json:"effect"`
 
 	// EffectiveInput A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
+	//
+	// The journal stores at most 8 MiB of one value. A result or a run output over it
+	// has `truncated`, and its value is an object in place of the original:
+	// `_truncated` is true, `original_size_bytes` is the size of the original, and
+	// `preview` is the start of its JSON text.
 	EffectiveInput *PayloadRef `json:"effective_input,omitempty"`
 	EndedAt        *time.Time  `json:"ended_at,omitempty"`
 	Error          *string     `json:"error,omitempty"`
@@ -2445,6 +2523,11 @@ type RunStep struct {
 	// Input A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
+	//
+	// The journal stores at most 8 MiB of one value. A result or a run output over it
+	// has `truncated`, and its value is an object in place of the original:
+	// `_truncated` is true, `original_size_bytes` is the size of the original, and
+	// `preview` is the start of its JSON text.
 	Input   *PayloadRef `json:"input,omitempty"`
 	IsError bool        `json:"is_error"`
 
@@ -2455,12 +2538,17 @@ type RunStep struct {
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
 	// getPayload returns it. A span keeps only a truncated copy.
+	//
+	// The journal stores at most 8 MiB of one value. A result or a run output over it
+	// has `truncated`, and its value is an object in place of the original:
+	// `_truncated` is true, `original_size_bytes` is the size of the original, and
+	// `preview` is the start of its JSON text.
 	Output        *PayloadRef `json:"output,omitempty"`
 	PassId        *string     `json:"pass_id,omitempty"`
 	PolicyRule    *string     `json:"policy_rule,omitempty"`
 	PolicyVersion *int64      `json:"policy_version,omitempty"`
 
-	// Resumed True when a new pass of the run got this step's recorded result
+	// Resumed True when a new pass of the run got this step's recorded result or error
 	Resumed *bool              `json:"resumed,omitempty"`
 	RunId   openapi_types.UUID `json:"run_id"`
 
@@ -2479,7 +2567,11 @@ type RunStep struct {
 	// a retried call took over the step's gate.
 	Status StepStatus `json:"status"`
 
-	// StepKey `{server}/{tool}:{args_hash[0:16]}#{occurrence}`, or `{step_name}#{occurrence}`
+	// StepKey The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and
+	// a number that the server counts in the run, from 1. It differs from
+	// `occurrence`, which the caller counts in its pass, when two passes of the run
+	// make the same call at the same time. A caller takes the key from the server's
+	// answers and does not compute it.
 	StepKey   string    `json:"step_key"`
 	StepName  *string   `json:"step_name,omitempty"`
 	Tool      *string   `json:"tool,omitempty"`
@@ -2556,7 +2648,9 @@ type SessionCompareResponse struct {
 // SessionList defines model for SessionList.
 type SessionList struct {
 	Sessions []Session `json:"sessions"`
-	Total    int       `json:"total"`
+
+	// Total The number of matching sessions over every page. In a tool result of a project that redacts, q makes it a lower bound.
+	Total int `json:"total"`
 }
 
 // SessionNarrativeLineage defines model for SessionNarrativeLineage.
@@ -3110,6 +3204,7 @@ type TraceFindResult struct {
 
 // TraceList defines model for TraceList.
 type TraceList struct {
+	// Total The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound.
 	Total  int     `json:"total"`
 	Traces []Trace `json:"traces"`
 }
@@ -3154,7 +3249,7 @@ type TraceSearchResponse struct {
 	// NextCursor Pass as cursor to read the next page; absent on the last page
 	NextCursor *string `json:"next_cursor,omitempty"`
 
-	// Total The number of matching traces over every page
+	// Total The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound.
 	Total  int              `json:"total"`
 	Traces []TraceSearchHit `json:"traces"`
 }
@@ -3294,6 +3389,9 @@ type NotFound = Error
 
 // NotImplemented defines model for NotImplemented.
 type NotImplemented = Error
+
+// PayloadTooLarge defines model for PayloadTooLarge.
+type PayloadTooLarge = Error
 
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
@@ -3453,7 +3551,7 @@ type ListTracesParams struct {
 	// SessionId Filter by session id (the id field of a session).
 	SessionId *openapi_types.UUID `form:"session_id,omitempty" json:"session_id,omitempty"`
 
-	// Q Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character.
+	// Q Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. With redaction on, all are newest first. No NUL character.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
 	// SortBy Sort traces by started time. Ignored when q is present.
@@ -3562,7 +3660,7 @@ type GetSpanPayloadParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// Offset Character offset in the payload text where the window starts.
+	// Offset Character offset in the payload text where the window starts. In redacted text, a placeholder such as [SECRET_1] counts as one character.
 	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 
 	// MaxChars Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars.
@@ -3993,7 +4091,7 @@ type ServerInterface interface {
 	// Get the input, output, and metadata payloads of one span
 	// (GET /api/traces/{id}/spans/{span_uuid}/payload)
 	GetSpanPayload(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, spanUuid openapi_types.UUID, params GetSpanPayloadParams)
-	// Resolve the run of a call, then begin it (not implemented yet)
+	// Resolve the run of a call, then begin it
 	// (POST /v1/calls:resolve)
 	ResolveCall(w http.ResponseWriter, r *http.Request)
 	// Claim remote engine activity tasks
@@ -4086,7 +4184,7 @@ type ServerInterface interface {
 	// Ingest traces, spans, and events
 	// (POST /v1/ingest)
 	Ingest(w http.ResponseWriter, r *http.Request)
-	// Get a full journal payload by hash (not implemented yet)
+	// Get a full journal payload by hash
 	// (GET /v1/payloads/{sha256})
 	GetPayload(w http.ResponseWriter, r *http.Request, sha256 string)
 	// Get the active policy (not implemented yet)
@@ -4098,13 +4196,13 @@ type ServerInterface interface {
 	// Evaluate the active policy for one call (not implemented yet)
 	// (POST /v1/policy:test)
 	TestPolicy(w http.ResponseWriter, r *http.Request)
-	// List runs (not implemented yet)
+	// List runs
 	// (GET /v1/runs)
 	ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams)
-	// Create a run (not implemented yet)
+	// Create a run
 	// (POST /v1/runs)
 	CreateRun(w http.ResponseWriter, r *http.Request)
-	// Get a run with its steps and gates (not implemented yet)
+	// Get a run with its steps and gates
 	// (GET /v1/runs/{id})
 	GetRun(w http.ResponseWriter, r *http.Request, id RunId, params GetRunParams)
 	// Bind a `continua run` process to an armed run (not implemented yet)
@@ -4116,16 +4214,16 @@ type ServerInterface interface {
 	// Wait for the decision on a call's gate and claim it (not implemented yet)
 	// (POST /v1/runs/{id}/calls/{seq}:claim)
 	ClaimCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
-	// Record the result of a call (not implemented yet)
+	// Record the result of a call
 	// (POST /v1/runs/{id}/calls/{seq}:complete)
 	CompleteCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
-	// Begin a call (not implemented yet)
+	// Begin a call
 	// (POST /v1/runs/{id}/calls:begin)
 	BeginCall(w http.ResponseWriter, r *http.Request, id RunId)
-	// Cancel a run (not implemented yet)
+	// Cancel a run
 	// (POST /v1/runs/{id}/cancel)
 	CancelRun(w http.ResponseWriter, r *http.Request, id RunId)
-	// Finish a run (not implemented yet)
+	// Finish a run
 	// (POST /v1/runs/{id}/finish)
 	FinishRun(w http.ResponseWriter, r *http.Request, id RunId)
 	// Fork a run from a step (not implemented yet)
@@ -4332,7 +4430,7 @@ func (_ Unimplemented) GetSpanPayload(w http.ResponseWriter, r *http.Request, id
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Resolve the run of a call, then begin it (not implemented yet)
+// Resolve the run of a call, then begin it
 // (POST /v1/calls:resolve)
 func (_ Unimplemented) ResolveCall(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -4518,7 +4616,7 @@ func (_ Unimplemented) Ingest(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Get a full journal payload by hash (not implemented yet)
+// Get a full journal payload by hash
 // (GET /v1/payloads/{sha256})
 func (_ Unimplemented) GetPayload(w http.ResponseWriter, r *http.Request, sha256 string) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -4542,19 +4640,19 @@ func (_ Unimplemented) TestPolicy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// List runs (not implemented yet)
+// List runs
 // (GET /v1/runs)
 func (_ Unimplemented) ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Create a run (not implemented yet)
+// Create a run
 // (POST /v1/runs)
 func (_ Unimplemented) CreateRun(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Get a run with its steps and gates (not implemented yet)
+// Get a run with its steps and gates
 // (GET /v1/runs/{id})
 func (_ Unimplemented) GetRun(w http.ResponseWriter, r *http.Request, id RunId, params GetRunParams) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -4578,25 +4676,25 @@ func (_ Unimplemented) ClaimCall(w http.ResponseWriter, r *http.Request, id RunI
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Record the result of a call (not implemented yet)
+// Record the result of a call
 // (POST /v1/runs/{id}/calls/{seq}:complete)
 func (_ Unimplemented) CompleteCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Begin a call (not implemented yet)
+// Begin a call
 // (POST /v1/runs/{id}/calls:begin)
 func (_ Unimplemented) BeginCall(w http.ResponseWriter, r *http.Request, id RunId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Cancel a run (not implemented yet)
+// Cancel a run
 // (POST /v1/runs/{id}/cancel)
 func (_ Unimplemented) CancelRun(w http.ResponseWriter, r *http.Request, id RunId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Finish a run (not implemented yet)
+// Finish a run
 // (POST /v1/runs/{id}/finish)
 func (_ Unimplemented) FinishRun(w http.ResponseWriter, r *http.Request, id RunId) {
 	w.WriteHeader(http.StatusNotImplemented)

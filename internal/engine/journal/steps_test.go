@@ -94,7 +94,7 @@ func TestStepKeysAreUniqueInTheRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		ctx := context.Background()
-		err := f.j.WithTx(ctx, func(tx *journal.Tx) error {
+		err := f.j.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 			st := newStep(run.ID, tt.stepKey)
 			st.ClientCallID = &tt.clientCallID
 			_, err := tx.InsertStep(ctx, st)

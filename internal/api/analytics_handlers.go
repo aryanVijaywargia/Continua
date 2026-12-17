@@ -49,7 +49,7 @@ func (s *Server) QueryAnalytics(w http.ResponseWriter, r *http.Request, _ QueryA
 
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	groups, err := s.store.Aggregate(ctx, &query)
+	groups, err := s.aggregate(ctx, &query)
 	if errors.Is(err, context.DeadlineExceeded) {
 		writeError(w, http.StatusUnprocessableEntity, "query_too_broad", fmt.Sprintf(
 			"The query took longer than %s. Narrow it: use a shorter time range, or leave out the percentiles.", queryTimeout))

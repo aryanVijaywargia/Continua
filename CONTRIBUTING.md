@@ -33,10 +33,12 @@ arm64: 6 archives and a checksum file. Each binary embeds the web UI.
 - `python3 sdks/python/scripts/build_wheels.py dist dist/wheels` puts the binaries of the
   archives into Python wheels, and `python3 sdks/python/scripts/wheel_smoke.py dist/wheels`
   installs them into temporary environments and runs them. See [Python package](#python-package).
-- `.github/workflows/release.yml` runs the snapshot build and these checks on each pull
-  request. A pushed `v*` tag also publishes the archives as a GitHub release, after the
-  checks pass, opens a pull request that updates the Homebrew cask `Casks/continua.rb`, and
-  uploads the Python packages to PyPI. Merge that pull request to release the cask.
+- `.github/workflows/release.yml` runs the snapshot build and these checks on each push to
+  main, and on a pull request that changes the packaging files in its `paths` list. For
+  another pull request, start it by hand when you need it. A pushed `v*` tag also publishes the
+  archives as a GitHub release, after the checks pass, opens a pull request that updates the
+  Homebrew cask `Casks/continua.rb`, and uploads the Python packages to PyPI. Merge that pull
+  request to release the cask.
 
 **Before the first `v*` tag**, the repository owner does these two steps:
 

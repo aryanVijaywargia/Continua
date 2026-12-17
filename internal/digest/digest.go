@@ -31,6 +31,15 @@ type Input struct {
 	Now            time.Time `json:"now"`
 	Spans          []Span    `json:"spans"`
 	Events         []Event   `json:"events"`
+	// Redact, when set, redacts a name or an error message before the digest cuts it.
+	Redact func(string) string `json:"-"`
+}
+
+func (in *Input) redact(text string) string {
+	if in.Redact == nil {
+		return text
+	}
+	return in.Redact(text)
 }
 
 // Digest is the outline of one trace.
@@ -193,7 +202,7 @@ func (a *analyzer) findings(spans []*Span) []SpanFinding {
 func (a *analyzer) pathFindings(spans []*Span) []SpanFinding {
 	findings := make([]SpanFinding, len(spans))
 	for i, span := range spans {
-		findings[i] = SpanFinding{Span: span, Name: shorten(span.Name, maxNameLength), Duration: a.duration(span)}
+		findings[i] = SpanFinding{Span: span, Name: a.name(span), Duration: a.duration(span)}
 	}
 	return findings
 }
@@ -207,10 +216,14 @@ func (a *analyzer) findingByID(spanID string) *SpanFinding {
 	return &finding
 }
 
+func (a *analyzer) name(span *Span) string {
+	return shorten(a.in.redact(span.Name), maxNameLength)
+}
+
 func (a *analyzer) finding(span *Span) SpanFinding {
 	finding := SpanFinding{
 		Span:         span,
-		Name:         shorten(span.Name, maxNameLength),
+		Name:         a.name(span),
 		Duration:     a.duration(span),
 		ErrorPreview: a.Failure.InlineErrorPreviews[span.SpanID],
 	}

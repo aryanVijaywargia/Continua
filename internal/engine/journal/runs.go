@@ -128,8 +128,9 @@ type RunList struct {
 }
 
 // CreateRun creates r with a new id, and the transaction's time as CreatedAt and
-// UpdatedAt. When r has a RunKey and the project has a run with the same name and key,
-// it returns that run, and created is false.
+// UpdatedAt, and gives it its trace: the trace runs, and ingest no longer changes its
+// status. When r has a RunKey and the project has a run with the same name and key, it
+// returns that run, and created is false.
 //
 // newTrace creates the run's trace in this transaction and returns its id, which
 // replaces r.TraceID. CreateRun calls it only for a new run, so a repeated create leaves
@@ -187,6 +188,11 @@ func (t *Tx) CreateRun(
 	if err != nil {
 		return Run{}, false, fmt.Errorf("create run %q: %w", r.Name, err)
 	}
+	if err := t.q.StartRunTrace(ctx, enginesqlite.StartRunTraceParams{
+		RunID: &row.ID, Now: t.now.UnixMicro(), TraceID: traceID,
+	}); err != nil {
+		return Run{}, false, fmt.Errorf("give trace %s to run %s: %w", traceID, row.ID, err)
+	}
 	run, err = runFromRow(&row)
 	return run, true, err
 }
@@ -222,6 +228,41 @@ func (t *Tx) UpdateRun(ctx context.Context, r *Run) (Run, error) {
 	row, err := t.q.UpdateRun(ctx, params)
 	if err != nil {
 		return Run{}, rowErr(err, "run "+r.ID.String())
+	}
+	return runFromRow(&row)
+}
+
+// TouchRun sets the time of the run's last call to the transaction's time.
+func (t *Tx) TouchRun(ctx context.Context, id uuid.UUID) error {
+	now := t.now.UnixMicro()
+	if err := t.q.SetRunLastCall(ctx, enginesqlite.SetRunLastCallParams{Now: &now, ID: id}); err != nil {
+		return fmt.Errorf("set the last call of run %s: %w", id, err)
+	}
+	return nil
+}
+
+// EndRunTrace gives the trace of a run the run's end status, and an end that is not
+// before the transaction's time, and rolls the trace up.
+func (t *Tx) EndRunTrace(ctx context.Context, r *Run) error {
+	now := t.now.UnixMicro()
+	if err := t.q.EndRunTrace(ctx, enginesqlite.EndRunTraceParams{
+		Status: string(r.Status), EndedAt: now, Now: now, TraceID: r.TraceID,
+	}); err != nil {
+		return fmt.Errorf("end the trace of run %s: %w", r.ID, err)
+	}
+	if err := t.Platform.RollupTrace(ctx, r.TraceID); err != nil {
+		return fmt.Errorf("roll up the trace of run %s: %w", r.ID, err)
+	}
+	return nil
+}
+
+// RunByTrace returns the run of the project's trace with this external id.
+func (r reader) RunByTrace(ctx context.Context, projectID uuid.UUID, externalTraceID string) (Run, error) {
+	row, err := r.q.GetRunByTraceID(ctx, enginesqlite.GetRunByTraceIDParams{
+		ProjectID: projectID, ExternalTraceID: externalTraceID,
+	})
+	if err != nil {
+		return Run{}, rowErr(err, "run of trace "+externalTraceID)
 	}
 	return runFromRow(&row)
 }

@@ -14,7 +14,7 @@ SELECT body FROM engine_payloads WHERE sha256 = ?
 `
 
 func (q *Queries) GetPayload(ctx context.Context, sha256 string) ([]byte, error) {
-	row := q.db.QueryRowContext(ctx, getPayload, sha256)
+	row := q.queryRow(ctx, q.getPayloadStmt, getPayload, sha256)
 	var body []byte
 	err := row.Scan(&body)
 	return body, err
@@ -35,7 +35,7 @@ type PutPayloadParams struct {
 
 // A payload with the same hash has the same bytes: the first one stays.
 func (q *Queries) PutPayload(ctx context.Context, arg PutPayloadParams) error {
-	_, err := q.db.ExecContext(ctx, putPayload,
+	_, err := q.exec(ctx, q.putPayloadStmt, putPayload,
 		arg.Sha256,
 		arg.SizeBytes,
 		arg.Body,

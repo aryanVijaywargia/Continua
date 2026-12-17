@@ -46,7 +46,7 @@ func (s *Store) ListSessionsFiltered(ctx context.Context, filter store.SessionFi
 		       (SELECT COUNT(*) FROM traces t WHERE t.session_id = s.id AND t.project_id = s.project_id) AS trace_count
 		FROM sessions s
 		WHERE `+whereClause+`
-		ORDER BY `+sessionOrderBy(&filter, query != "")+`
+		ORDER BY `+sessionOrderBy(&filter, query != "" && !filter.Unranked)+`
 		LIMIT @limit OFFSET @offset`,
 		append(args, sql.Named("limit", filter.Limit), sql.Named("offset", filter.Offset))...)
 	if err != nil {
@@ -68,8 +68,8 @@ func (s *Store) ListSessionsFiltered(ctx context.Context, filter store.SessionFi
 	return result, nil
 }
 
-func sessionOrderBy(filter *store.SessionFilter, search bool) string {
-	if search {
+func sessionOrderBy(filter *store.SessionFilter, ranked bool) string {
+	if ranked {
 		return `CASE
 			WHEN s.id = @query COLLATE NOCASE THEN 0
 			WHEN s.external_id = @query COLLATE NOCASE THEN 1

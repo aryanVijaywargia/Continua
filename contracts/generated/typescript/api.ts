@@ -450,15 +450,20 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List runs (not implemented yet)
+         * List runs
          * @description Lists runs, newest first. Without the engine schema the list is empty.
          */
         get: operations["listRuns"];
         put?: never;
         /**
-         * Create a run (not implemented yet)
-         * @description Creates a journal run. A second request with the same `name` and `run_key`
-         *     returns the run that the first created.
+         * Create a run
+         * @description Creates a journal run and its trace. With a `trace_context`, the run joins the
+         *     trace of the `traceparent`, whose spans another exporter can send; a trace has at
+         *     most one run, and a second one gets `409`. From then on the run owns the status
+         *     of the trace: an ingested record does not change it.
+         *
+         *     A second request with the same `name` and `run_key` returns the run that the
+         *     first created.
          *
          */
         post: operations["createRun"];
@@ -475,7 +480,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a run with its steps and gates (not implemented yet) */
+        /** Get a run with its steps and gates */
         get: operations["getRun"];
         put?: never;
         post?: never;
@@ -495,8 +500,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Finish a run (not implemented yet)
-         * @description Marks the run `completed` or `failed`. `continua run` calls it when its command exits.
+         * Finish a run
+         * @description Marks the run and its trace `completed` or `failed`. `continua run` calls it when
+         *     its command exits. No call can begin on the run afterwards, but the result of a
+         *     call that still runs is recorded. A run that has this status already stays as it
+         *     is; one with another end gets `409`.
+         *
          */
         post: operations["finishRun"];
         delete?: never;
@@ -515,8 +524,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Cancel a run (not implemented yet)
-         * @description Marks the run `cancelled` and cancels its pending gates.
+         * Cancel a run
+         * @description Marks the run and its trace `cancelled`, and cancels the run's pending gates. No
+         *     call can begin on the run afterwards, but the result of a call that still runs is
+         *     recorded. A run that is `cancelled` already stays as it is; a finished one gets
+         *     `409`.
+         *
          */
         post: operations["cancelRun"];
         delete?: never;
@@ -628,15 +641,61 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Begin a call (not implemented yet)
+         * Begin a call
          * @description Journals one tool, model or step call before it runs, and tells the caller what
          *     to do: `execute` it upstream, use the `replay` result, `wait` on a gate, or
          *     `deny` it. The step and its span commit in one transaction.
          *
+         *     The executor must hold its attachment. The server waits for it during the start
+         *     grace, and then answers `409` with code `executor_not_attached`.
+         *
          *     A repeated begin with the same `client_call_id` makes no new step and changes
          *     nothing. It answers for the step as it is: `execute` while the step runs,
-         *     `replay` once it has a result, and `wait` while it waits on a gate. Only
-         *     claimCall takes a gate's decision.
+         *     `replay` once it has a result, `wait` while it waits on a gate, and `deny` for a
+         *     call that was denied, failed without a result, was abandoned or superseded, is
+         *     `in_doubt`, or was taken over by a later pass. Only claimCall takes a gate's
+         *     decision.
+         *
+         *     A new pass of the run replays the history of each pass whose executor is gone. It
+         *     gets each recorded outcome at most once. A write is never dropped and never
+         *     repeated in silence: when the server can be sure of neither, it answers `deny`.
+         *     The first rule that applies to a new call decides:
+         *
+         *     1. The pass was denied for an equal call whose outcome arrived since then, with
+         *        completeCall. The call gets that outcome, and does not run.
+         *     2. The pass got `execute` for a new step with this call before. It is past the
+         *        history of the call and on its own, and gets no outcome of another pass for it
+         *        any more. Rule 6 is next.
+         *     3. A gone pass left a step with the same arguments and `occurrence`. A recorded
+         *        result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
+         *        read that has neither runs again.
+         *     4. A gone pass left an outcome for the same arguments at another `occurrence`. The
+         *        call gets the oldest one.
+         *     5. The call has a `step_name`, and a gone pass left a step with this name and
+         *        `occurrence`, and with other arguments. The call gets that step as in rule 3,
+         *        with `diverged`. A read that runs again runs with the new arguments. This rule
+         *        ends for a name when the pass gets `execute` for a new step with it, or `deny`
+         *        by rule 6.
+         *     6. The call is a write that may have run. It gets `deny`: while an equal write of
+         *        the run is `in_doubt`, also when the executor of that one is attached again;
+         *        when another call of the pass got the outcome of this one by rule 5; and after
+         *        the pass was denied for the same `step_name`.
+         *     7. The call gets `execute`, as a new step.
+         *
+         *     Calls are equal when they have the same call key and arguments. For rule 6, two
+         *     calls with one `step_name` are equal with any arguments.
+         *
+         *     A denied call stays denied when it is repeated. A write without an outcome stays
+         *     `in_doubt` in each later pass too, so a new pass does not help before the outcome
+         *     arrives.
+         *
+         *     The server can see the end of an executor a little late. So a write that another
+         *     pass made too, and whose executor still holds its attachment, waits up to 250 ms
+         *     for the end of that attachment before rule 7. If the server does not see the end
+         *     in that time, the write runs, and by rule 2 the next equal calls of the pass do.
+         *
+         *     The server answers `400` for arguments that are nested deeper than 9,999 levels,
+         *     and the call does not run.
          *
          */
         post: operations["beginCall"];
@@ -689,9 +748,24 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Record the result of a call (not implemented yet)
+         * Record the result of a call
          * @description Records the full result of a step that `beginCall` answered with `execute`, and
-         *     closes its span. An executor also reports a compensation with it.
+         *     closes its span. An executor also reports a compensation with it. It takes either
+         *     `result`, or `error` when the call has no result.
+         *
+         *     Only the caller that holds the step can complete it, named by `client_call_id`;
+         *     another one gets `409` with code `call_not_held`. A repeated request changes
+         *     nothing and returns the step. The executor needs no attachment, so it can still
+         *     report a result after it closed the attachment or lost it. Such a late result
+         *     settles a step that is `in_doubt`. The server records it also when the run has
+         *     ended.
+         *
+         *     A result over 8 MiB does not fail the call. The step completes, and the journal
+         *     keeps the start of the result in its place: `output.truncated` is true. The
+         *     server reads at most 64 MiB, and a result has at most 9,999 levels of nesting. It
+         *     answers `413` for a larger request and `400` for a deeper result, and leaves the
+         *     step as it is; complete the step with `error` then, and do not send the call
+         *     again.
          *
          */
         post: operations["completeCall"];
@@ -736,12 +810,17 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Resolve the run of a call, then begin it (not implemented yet)
+         * Resolve the run of a call, then begin it
          * @description For a caller with no run id. The server picks the run from, in order: the trace
          *     context (`traceparent`, or baggage `continua.run`); the executor's process chain,
          *     when it matches a `continua run` process; then the executor's own connection,
          *     where a gap of 10 minutes between calls starts a new run. It creates the run when
-         *     none matches, then answers as `beginCall` does.
+         *     none matches, then answers as `beginCall` does. The run and the step commit in one
+         *     transaction.
+         *
+         *     The process chain and the 10-minute gap are not implemented yet: without a trace
+         *     context, an executor's calls join the run that it is bound to until that run
+         *     ends.
          *
          */
         post: operations["resolveCall"];
@@ -811,7 +890,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get a full journal payload by hash (not implemented yet)
+         * Get a full journal payload by hash
          * @description Returns the stored bytes of a payload that a `PayloadRef` names by `sha256`:
          *     the full value, never truncated. Spans keep only a truncated copy.
          *
@@ -990,9 +1069,15 @@ export interface paths {
         };
         /**
          * Hold an executor's attachment open
-         * @description The executor keeps this request open for its whole life. The server answers
-         *     `200` at once, then writes a newline every 10 s. It ends the body only when it
-         *     stops; the executor then attaches again to the next server.
+         * @description The executor keeps this request open while the caller that it works for, such as
+         *     the agent of a shim, is alive. It closes the request as soon as that caller is
+         *     gone, also when it still waits for the results of calls, and does not attach
+         *     again. While the attachment is open, the caller counts as alive, and a new pass
+         *     runs its own calls instead of resuming those of this executor. The executor can
+         *     still report late results with completeCall after it closed the request.
+         *
+         *     The server answers `200` at once, then writes a newline every 10 s. It ends the
+         *     body only when it stops; the executor then attaches again to the next server.
          *
          *     When the connection drops, the server marks the executor's `running` write steps
          *     `in_doubt` at once. It marks none during the start grace (`ENGINE_START_GRACE`,
@@ -1166,7 +1251,8 @@ export interface paths {
          *     trace of its page. With a query, the traces with a field equal to it are first,
          *     then the traces that match in their own fields, then those that match in a span
          *     only; the best match is first in each group. New traces change the ranks, so with
-         *     a query a trace can move between two pages.
+         *     a query a trace can move between two pages. A tool of a project that redacts
+         *     gets all matches newest first.
          *
          *     A query matches, without case, as a part of the trace's name, trace_id, user id
          *     or session external id, or of a span's name, status message or span id. A query
@@ -2391,6 +2477,7 @@ export interface components {
         };
         TraceList: {
             traces: components["schemas"]["Trace"][];
+            /** @description The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound. */
             total: number;
         };
         /** @description A span without its payloads. has_input and has_output tell whether a
@@ -2704,7 +2791,7 @@ export interface components {
         };
         TraceSearchResponse: {
             traces: components["schemas"]["TraceSearchHit"][];
-            /** @description The number of matching traces over every page */
+            /** @description The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound. */
             total: number;
             /** @description Pass as cursor to read the next page; absent on the last page */
             next_cursor?: string;
@@ -2848,6 +2935,7 @@ export interface components {
         };
         SessionList: {
             sessions: components["schemas"]["Session"][];
+            /** @description The number of matching sessions over every page. In a tool result of a project that redacts, q makes it a lower bound. */
             total: number;
         };
         SessionNarrativeResponse: {
@@ -3252,6 +3340,11 @@ export interface components {
         /** @description A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
          *     in `value`. A larger value is stored once by content hash: `sha256` names it, and
          *     getPayload returns it. A span keeps only a truncated copy.
+         *
+         *     The journal stores at most 8 MiB of one value. A result or a run output over it
+         *     has `truncated`, and its value is an object in place of the original:
+         *     `_truncated` is true, `original_size_bytes` is the size of the original, and
+         *     `preview` is the start of its JSON text.
          *      */
         PayloadRef: {
             /** @description The value (any valid JSON), when it is stored inline */
@@ -3263,6 +3356,8 @@ export interface components {
              * @description The size of the value's JSON bytes
              */
             size_bytes: number;
+            /** @description True when the original was over 8 MiB, and the value has only its start */
+            truncated?: boolean;
         };
         /** @description One process. The start time tells a process apart from a later one with the same pid. */
         ProcessIdentity: {
@@ -3388,7 +3483,7 @@ export interface components {
         FinishRunStatus: "completed" | "failed";
         FinishRunRequest: {
             status: components["schemas"]["FinishRunStatus"];
-            /** @description The run output (any valid JSON) */
+            /** @description The run output (any valid JSON). The journal truncates one over 8 MiB. */
             output?: unknown;
             error?: string;
         };
@@ -3458,13 +3553,23 @@ export interface components {
              * @description The order of begin in the run, for display and for "fork through step N"
              */
             seq: number;
-            /** @description `{server}/{tool}:{args_hash[0:16]}#{occurrence}`, or `{step_name}#{occurrence}` */
+            /** @description The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and
+             *     a number that the server counts in the run, from 1. It differs from
+             *     `occurrence`, which the caller counts in its pass, when two passes of the run
+             *     make the same call at the same time. A caller takes the key from the server's
+             *     answers and does not compute it.
+             *      */
             step_key: string;
             kind: components["schemas"]["StepKind"];
             server?: string;
             tool?: string;
             step_name?: string;
-            /** @description SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores */
+            /** @description SHA-256 of the canonical JSON of the arguments, without the paths that policy
+             *     ignores. The canonical JSON is RFC 8785 with two differences: an integer that a
+             *     double cannot hold keeps all its digits, so two large ids are two calls, and
+             *     `null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library
+             *     can therefore differ: use the hash in the server's answers.
+             *      */
             args_hash?: string;
             effect: components["schemas"]["StepEffect"];
             status: components["schemas"]["StepStatus"];
@@ -3483,9 +3588,11 @@ export interface components {
             executor_id?: string;
             /** @description The recorded step whose result a `replayed` step served */
             source?: components["schemas"]["StepRef"];
-            /** @description True when a new pass of the run got this step's recorded result */
+            /** @description True when a new pass of the run got this step's recorded result or error */
             resumed?: boolean;
-            /** @description True for a model step whose call differed from the recorded one */
+            /** @description True for a model step whose call differed from the recorded one, and for a step
+             *     with a `step_name` that a new pass called with other arguments
+             *      */
             diverged: boolean;
             gate_id?: string;
             /**
@@ -3510,17 +3617,30 @@ export interface components {
             ended_at?: string;
         };
         CallBeginRequest: {
-            /** @description The caller's id for this call. A repeated begin with the same id returns the first answer. */
+            /** @description The caller's id for this call, unique in the run. A repeated begin with the same
+             *     id makes no new step.
+             *      */
             client_call_id: string;
             /** @description The registered executor that runs the call */
             executor_id: string;
-            /** @description One pass of a caller over the run, such as one shim process or one SDK attempt */
+            /** @description One pass of a caller over the run, such as one shim process or one SDK attempt.
+             *     Each pass has its own executor: the server resumes the steps of a pass only
+             *     after the attachment of its executor ended, so a new pass with the executor of
+             *     the earlier one runs all its calls again. A program that starts its next pass
+             *     itself closes the attachment of the last one first. beginCall then waits up to
+             *     250 ms for the server to see that; an explicit detach is future work.
+             *      */
             pass_id: string;
             /**
              * Format: int32
              * @description The caller counts it: the number of earlier calls in this pass with the same
-             *     call key, plus one. It starts again at 1 in a new run. The server does not
-             *     count it.
+             *     call key, plus one. It starts again at 1 in a new pass. The server does not
+             *     count it. A denied call counts too. A call that the caller abandoned does not:
+             *     an agent makes it again, and a later pass makes the two once.
+             *
+             *     A caller that compares arguments in its own way, such as by their text, can
+             *     count other numbers than by the `args_hash` of the server. A new pass still gets
+             *     each recorded result once.
              *
              */
             occurrence: number;
@@ -3531,12 +3651,18 @@ export interface components {
             server?: string;
             /** @description The tool name. Required for kinds `mcp` and `tool`. */
             tool?: string;
-            /** @description An SDK step name. The step key is then `{step_name}#{occurrence}`. */
+            /** @description An SDK step name, which is then the call key. Required for kind `step`. Give
+             *     each logical step of the program its own name. The server tells steps with one
+             *     name apart by their arguments, or else by their `occurrence`. When both change
+             *     in a new pass, it cannot: a step can then get the outcome of another one, with
+             *     `diverged`, or run again.
+             *      */
             step_name?: string;
-            /** @description The call's arguments (any valid JSON) */
+            /** @description The call's arguments (any valid JSON), at most 8 MiB */
             args: unknown;
             /** @description The effect that the caller knows, from the tool's `readOnlyHint` or the SDK
-             *     decorator. A policy rule wins over it.
+             *     decorator. A policy rule wins over it. Without it the call counts as a write.
+             *     So does a call of kind `mcp` whose server no policy trusts for `readOnlyHint`.
              *      */
             effect_hint?: components["schemas"]["StepEffect"];
             trace_context?: components["schemas"]["TraceContext"];
@@ -3562,6 +3688,10 @@ export interface components {
             is_error?: boolean;
             /** @description For `replay`. True when the result comes from an earlier pass of this run, not from a source run. */
             resumed?: boolean;
+            /** @description For `replay`. True when the original result was over 8 MiB. `result` is then the
+             *     object that PayloadRef describes, with the start of the original.
+             *      */
+            truncated?: boolean;
             /** @description For `replay`. The recorded step. */
             source?: components["schemas"]["StepRef"];
             /** @description For `wait`. The gate the call waits on. The caller polls claimCall for the decision. */
@@ -3587,7 +3717,9 @@ export interface components {
         };
         CallCompleteRequest: {
             client_call_id: string;
-            /** @description The full upstream result (any valid JSON) */
+            /** @description The full upstream result (any valid JSON). The journal keeps the start of one
+             *     over 8 MiB. `null` is a result too, but with an `error` it counts as no result.
+             *      */
             result?: unknown;
             /**
              * @description The result's error flag (MCP `isError`)
@@ -3984,8 +4116,10 @@ export interface components {
             };
         };
         /** @description The request conflicts with the engine's state, for example a call on a finished
-         *     run, or a claim or abandon by a caller that does not hold the step. Code
-         *     `engine_owned_elsewhere` means that another `continua` process owns the engine of
+         *     run (code `run_ended`), or a claim or abandon by a caller that does not hold the
+         *     step. Code `executor_not_attached` means that the executor of a call holds no
+         *     attachment. Code `client_call_id_reused` means that another call has this
+         *     `client_call_id`. Code `engine_owned_elsewhere` means that another `continua` process owns the engine of
          *     this home: only that process writes, and every process reads. Do not delete its
          *     lock files to get past this answer. Code
          *     `engine_schema_outdated` means that the engine tables are older than this server,
@@ -4005,6 +4139,18 @@ export interface components {
          *     `engine_unavailable`. Start the server without `DATABASE_URL` to use engine v2.
          *      */
         JournalUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description A value is over the journal's limit, and nothing was stored. The arguments of a
+         *     call can have 8 MiB (code `payload_too_large`): the call has no step, so do not
+         *     send it upstream. A request can have 64 MiB (code `request_too_large`).
+         *      */
+        PayloadTooLarge: {
             headers: {
                 [name: string]: unknown;
             };
@@ -5243,7 +5389,9 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     createRun: {
@@ -5271,7 +5419,8 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     getRun: {
@@ -5300,7 +5449,9 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     finishRun: {
@@ -5332,7 +5483,9 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     cancelRun: {
@@ -5359,7 +5512,8 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     forkRun: {
@@ -5542,7 +5696,9 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     claimCall: {
@@ -5617,7 +5773,9 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     abandonCall: {
@@ -5679,7 +5837,9 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     getUndoPlan: {
@@ -5800,7 +5960,9 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     listGates: {
@@ -6343,7 +6505,7 @@ export interface operations {
                 offset?: number;
                 /** @description Filter by session id (the id field of a session). */
                 session_id?: string;
-                /** @description Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character. */
+                /** @description Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. With redaction on, all are newest first. No NUL character. */
                 q?: string;
                 /** @description Sort traces by started time. Ignored when q is present. */
                 sort_by?: "started_at";
@@ -6673,7 +6835,7 @@ export interface operations {
             query?: {
                 /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
-                /** @description Character offset in the payload text where the window starts. */
+                /** @description Character offset in the payload text where the window starts. In redacted text, a placeholder such as [SECRET_1] counts as one character. */
                 offset?: number;
                 /** @description Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars. */
                 max_chars?: number;
