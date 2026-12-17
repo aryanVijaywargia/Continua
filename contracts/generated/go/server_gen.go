@@ -2308,8 +2308,11 @@ type ProcessIdentity struct {
 type Project struct {
 	CreatedAt time.Time          `json:"created_at"`
 	Id        openapi_types.UUID `json:"id"`
-	Name      string             `json:"name"`
-	UpdatedAt time.Time          `json:"updated_at"`
+
+	// LastTraceAt Time of the project's newest trace (its start time, or the time the server received it when it has none). Absent when the project has no trace. The console opens the project with the newest trace when the URL names none.
+	LastTraceAt *time.Time `json:"last_trace_at,omitempty"`
+	Name        string     `json:"name"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 // ProjectList defines model for ProjectList.
@@ -2373,7 +2376,8 @@ type Run struct {
 
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
 	// join it. `waiting_gate`: a call waits on a gate.
-	Status RunStatus `json:"status"`
+	Status     RunStatus      `json:"status"`
+	StepCounts *RunStepCounts `json:"step_counts,omitempty"`
 
 	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
@@ -2435,8 +2439,9 @@ type RunDetail struct {
 
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
 	// join it. `waiting_gate`: a call waits on a gate.
-	Status RunStatus `json:"status"`
-	Steps  []RunStep `json:"steps"`
+	Status     RunStatus      `json:"status"`
+	StepCounts *RunStepCounts `json:"step_counts,omitempty"`
+	Steps      []RunStep      `json:"steps"`
 
 	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
@@ -2582,6 +2587,14 @@ type RunStep struct {
 	StepName  *string   `json:"step_name,omitempty"`
 	Tool      *string   `json:"tool,omitempty"`
 	UndoState UndoState `json:"undo_state"`
+}
+
+// RunStepCounts defines model for RunStepCounts.
+type RunStepCounts struct {
+	// Failed The steps that failed or returned an error result
+	Failed  int `json:"failed"`
+	InDoubt int `json:"in_doubt"`
+	Total   int `json:"total"`
 }
 
 // SearchFilter One condition: field op value. start_time takes gte and lte; tags takes contains
@@ -3020,19 +3033,22 @@ type TraceDetail struct {
 	OutputOriginalSizeBytes *int64 `json:"output_original_size_bytes,omitempty"`
 
 	// OutputTruncated True when the stored output was truncated
-	OutputTruncated        *bool               `json:"output_truncated,omitempty"`
-	OutputTruncationReason *string             `json:"output_truncation_reason,omitempty"`
-	Release                *string             `json:"release,omitempty"`
-	SessionExternalId      *string             `json:"session_external_id,omitempty"`
-	SessionId              *openapi_types.UUID `json:"session_id,omitempty"`
-	StartedAt              time.Time           `json:"started_at"`
-	Status                 TraceDetailStatus   `json:"status"`
-	Tags                   *[]string           `json:"tags,omitempty"`
-	TotalCostUsd           *float32            `json:"total_cost_usd,omitempty"`
-	TotalTokensIn          *int                `json:"total_tokens_in,omitempty"`
-	TotalTokensOut         *int                `json:"total_tokens_out,omitempty"`
-	TraceId                *string             `json:"trace_id,omitempty"`
-	UserId                 *string             `json:"user_id,omitempty"`
+	OutputTruncated        *bool   `json:"output_truncated,omitempty"`
+	OutputTruncationReason *string `json:"output_truncation_reason,omitempty"`
+	Release                *string `json:"release,omitempty"`
+
+	// RunId The engine v2 run whose trace this is (getRun), if it has one
+	RunId             *openapi_types.UUID `json:"run_id,omitempty"`
+	SessionExternalId *string             `json:"session_external_id,omitempty"`
+	SessionId         *openapi_types.UUID `json:"session_id,omitempty"`
+	StartedAt         time.Time           `json:"started_at"`
+	Status            TraceDetailStatus   `json:"status"`
+	Tags              *[]string           `json:"tags,omitempty"`
+	TotalCostUsd      *float32            `json:"total_cost_usd,omitempty"`
+	TotalTokensIn     *int                `json:"total_tokens_in,omitempty"`
+	TotalTokensOut    *int                `json:"total_tokens_out,omitempty"`
+	TraceId           *string             `json:"trace_id,omitempty"`
+	UserId            *string             `json:"user_id,omitempty"`
 }
 
 // TraceDetailStatus defines model for TraceDetail.Status.

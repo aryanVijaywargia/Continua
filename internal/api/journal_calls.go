@@ -113,7 +113,10 @@ func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRun
 	}
 	out := RunList{Runs: make([]Run, len(list.Runs)), Total: list.Total}
 	for i := range list.Runs {
-		out.Runs[i] = runToAPI(&list.Runs[i])
+		run := &list.Runs[i]
+		out.Runs[i] = runToAPI(run)
+		steps := list.Steps[run.ID]
+		out.Runs[i].StepCounts = &RunStepCounts{Total: steps.Total, Failed: steps.Failed, InDoubt: steps.InDoubt}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

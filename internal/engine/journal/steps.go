@@ -545,6 +545,27 @@ func (t *Tx) MarkInDoubt(ctx context.Context, executorID *string) (int64, error)
 	return marked, nil
 }
 
+// StepCounts is the number of a run's steps.
+type StepCounts struct {
+	Total int
+	// Failed counts the steps that failed or returned an error result.
+	Failed  int
+	InDoubt int
+}
+
+// countSteps returns the step counts of each of the runs that has a step.
+func (r reader) countSteps(ctx context.Context, runIDs []uuid.UUID) (map[uuid.UUID]StepCounts, error) {
+	rows, err := r.q.CountRunSteps(ctx, runIDs)
+	if err != nil {
+		return nil, fmt.Errorf("count the steps of %d runs: %w", len(runIDs), err)
+	}
+	counts := make(map[uuid.UUID]StepCounts, len(rows))
+	for _, row := range rows {
+		counts[row.RunID] = StepCounts{Total: int(row.Total), Failed: int(row.Failed), InDoubt: int(row.InDoubt)}
+	}
+	return counts, nil
+}
+
 // runSteps returns the run's steps in seq order.
 func (r reader) runSteps(ctx context.Context, runID uuid.UUID) ([]Step, error) {
 	rows, err := r.q.ListRunSteps(ctx, runID)

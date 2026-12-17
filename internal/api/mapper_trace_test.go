@@ -151,6 +151,7 @@ func TestTraceDetailToAPIWithProjectedEngineSummary_UsesProjectedInstanceKey(t *
 	}, nil)
 
 	require.NotNil(t, detail.Engine)
+	assert.Nil(t, detail.RunId, "run_id is for journal runs")
 	assert.Equal(t, "instance-1", detail.Engine.InstanceKey)
 	assert.Equal(t, EngineRunStatusWAITING, detail.Engine.Status)
 	require.NotNil(t, detail.Engine.CustomStatus)

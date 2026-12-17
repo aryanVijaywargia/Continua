@@ -36,6 +36,15 @@ SELECT * FROM engine_steps WHERE run_id = ? AND step_key = ?;
 -- name: ListRunSteps :many
 SELECT * FROM engine_steps WHERE run_id = ? ORDER BY seq;
 
+-- name: CountRunSteps :many
+-- One row for each of the runs that has a step.
+SELECT run_id, count(*) AS total,
+    count(*) FILTER (WHERE status = 'failed' OR is_error = 1) AS failed,
+    count(*) FILTER (WHERE status = 'in_doubt') AS in_doubt
+FROM engine_steps
+WHERE run_id IN (sqlc.slice(run_ids))
+GROUP BY run_id;
+
 -- name: UpdateStep :one
 -- Writes the columns that change after a step begins.
 UPDATE engine_steps

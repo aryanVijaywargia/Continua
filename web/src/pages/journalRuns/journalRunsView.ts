@@ -1,0 +1,56 @@
+import type { Run, RunDetail, RunStatus, RunStep } from '../../api/client';
+import { calculateDuration } from '../../utils/format';
+import { ENGINE_RUNS_POLL_MS } from '../engineRuns/engineRunsView';
+
+export type RunsTab = 'all' | RunStatus;
+
+export const RUN_TABS: ReadonlyArray<{ id: RunsTab; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'open', label: 'Running' },
+  { id: 'waiting_gate', label: 'Waiting' },
+  { id: 'completed', label: 'Completed' },
+  { id: 'failed', label: 'Failed' },
+  { id: 'cancelled', label: 'Cancelled' },
+];
+
+export const RUN_ORIGIN_LABELS: Record<Run['origin'], string> = {
+  gateway: 'Gateway',
+  sdk: 'SDK',
+};
+
+/** A step in doubt can stay so for days, so a finished run that has one polls less often. */
+const IN_DOUBT_POLL_MS = 15_000;
+
+/** True while the step can still get its result, also after its run ended. */
+export function isStepUnsettled(step: RunStep): boolean {
+  return step.status === 'running' || step.status === 'in_doubt';
+}
+
+/** How often to read the run again, or false when it cannot change any more. */
+export function runPollMs(run: RunDetail): number | false {
+  if (!run.ended_at || run.steps.some((step) => step.status === 'running')) {
+    return ENGINE_RUNS_POLL_MS;
+  }
+  return run.steps.some(isStepUnsettled) ? IN_DOUBT_POLL_MS : false;
+}
+
+/** "github/merge_pull_request" for a tool call, or the name that the program gave the step. */
+export function runStepName(step: RunStep): string {
+  if (step.step_name) {
+    return step.step_name;
+  }
+  if (!step.tool) {
+    return step.step_key;
+  }
+  return step.server ? `${step.server}/${step.tool}` : step.tool;
+}
+
+/**
+ * How long the step ran: up to `nowMs` while it runs. A step in doubt has no duration,
+ * because nobody knows when, or if, its call ended.
+ */
+export function runStepDurationMs(step: RunStep, nowMs: number): number | null {
+  return step.ended_at || step.status === 'running'
+    ? calculateDuration(step.started_at, step.ended_at, nowMs)
+    : null;
+}

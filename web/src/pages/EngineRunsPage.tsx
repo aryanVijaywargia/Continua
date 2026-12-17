@@ -1,14 +1,13 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowUpRight, FilterX, Plus, RefreshCw, Workflow, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, FilterX, Plus, RefreshCw, Workflow } from 'lucide-react';
 import {
   ApiError,
   fetchTraces,
   type Trace,
 } from '../api/client';
 import { Btn } from '../components/DebuggerKit';
-import { EngineUnavailableNotice } from '../components/EngineUnavailableNotice';
 import { PaginationControls } from '../components/PaginationControls';
 import { EngineStatusPill } from '../components/ui/EngineStatusPill';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -26,6 +25,7 @@ import {
   formatEngineRunStatusLabel,
   type EngineRunStatusFilter,
 } from '../utils/tracesSearchParams';
+import { EmptyRunsState } from './engineRuns/EmptyRunsState';
 import { EngineRunPanel } from './engineRuns/EngineRunPanel';
 import { EngineRunsTable } from './engineRuns/EngineRunsTable';
 import { StartEngineRunDialog } from './engineRuns/StartEngineRunDialog';
@@ -36,6 +36,7 @@ import {
   plural,
   type EngineRunsTab,
 } from './engineRuns/engineRunsView';
+import { JournalRuns } from './journalRuns/JournalRuns';
 import { queryErrorMessage } from './traceDetail/queryError';
 
 const EMPTY_TRACES: Trace[] = [];
@@ -65,36 +66,6 @@ function describeFilterNoMatches(status: string, unfilteredTotal: number | undef
     return `This project has no engine runs yet, so none are ${status}.`;
   }
   return `This project has engine runs, but none are ${status} right now.`;
-}
-
-function EmptyRunsState({
-  body,
-  children,
-  icon: Icon,
-  state,
-  title,
-}: {
-  body: string;
-  children?: ReactNode;
-  icon: LucideIcon;
-  state: 'empty-project' | 'filter-no-matches';
-  title: string;
-}) {
-  return (
-    <section
-      data-state={state}
-      className="flex flex-col items-center gap-2.5 px-6 py-14 text-center"
-    >
-      <span className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-full bg-code text-fg-2">
-        <Icon aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.5} />
-      </span>
-      <h2 className="font-condensed text-base font-semibold text-fg">{title}</h2>
-      <p className="max-w-[430px] text-[13px] leading-[1.6] text-fg-2">{body}</p>
-      {children ? (
-        <div className="mt-0.5 flex flex-wrap items-center justify-center gap-3">{children}</div>
-      ) : null}
-    </section>
-  );
 }
 
 function StartRunButton({ onClick }: { onClick: () => void }) {
@@ -133,6 +104,11 @@ function EngineHealthLink({ projectId }: { projectId?: string }) {
   );
 }
 
+/**
+ * The runs of the server's engine. A server has one engine: the journal (engine v2) when
+ * it stores its data in SQLite, and the Go workflow engine, with its console, when it
+ * stores it in Postgres (DATABASE_URL). The engine health answer tells which.
+ */
 export function EngineRunsPage() {
   useDocumentTitle('Engine runs');
   const location = useLocation();
@@ -140,12 +116,12 @@ export function EngineRunsPage() {
   // The shell polls this cache entry; the page only reads it.
   const healthQuery = useQuery({ ...engineHealthQueryOptions(projectId, 0), refetchInterval: false });
   if (isEngineUnavailable(healthQuery.error)) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <PageHeader description="Preview." title="Engine runs" />
-        <EngineUnavailableNotice />
-      </div>
-    );
+    return <JournalRuns />;
+  }
+  // Only before the first answer or failure: a later poll of a failed health request is
+  // pending again, and must not take the console away.
+  if (!healthQuery.isFetched && !healthQuery.failureReason) {
+    return <p className="px-5 py-10 text-center text-[13px] text-fg-3">Loading engine runs...</p>;
   }
   return <EngineRuns />;
 }
