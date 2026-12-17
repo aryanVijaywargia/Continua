@@ -69,10 +69,10 @@ var pgOnly = map[string]string{
 }
 
 // sqliteOnly lists the columns and indexes of the baseline that Postgres does not
-// have, with the reason. pragma_index_xinfo names no column for an expression, so
-// sqliteSchema writes "expression" in its place.
+// have, with the reason. Neither catalog names a column for an expression, so both
+// schemas write "expression" in its place. Postgres has the project index since
+// migration 000033 (#704).
 var sqliteOnly = map[string]string{
-	"index traces (project_id, expression DESC, id DESC)":             "the order of the trace lists of a project (#450)",
 	"index traces (project_id, session_id, expression DESC, id DESC)": "the order of the trace lists of a session (#450)",
 	"index traces (project_id, status, expression DESC, id DESC)":     "the order of the trace lists of a status (#451)",
 	"column traces.span_cost_sum":                                     "the span triggers keep the totals incremental (#522)",
@@ -124,9 +124,9 @@ func postgresSchema(t *testing.T, pool *pgxpool.Pool) map[string]string {
 	rows, err = pool.Query(ctx, `
 		SELECT t.relname, ix.indisunique, ix.indpred IS NOT NULL,
 		       array_to_string(ARRAY(
-		           SELECT a.attname || CASE WHEN ix.indoption[k.ord - 1] & 1 = 1 THEN ' DESC' ELSE '' END
+		           SELECT COALESCE(a.attname, 'expression') || CASE WHEN ix.indoption[k.ord - 1] & 1 = 1 THEN ' DESC' ELSE '' END
 		           FROM unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
-		           JOIN pg_attribute AS a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
+		           LEFT JOIN pg_attribute AS a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
 		           ORDER BY k.ord), ', ')
 		FROM pg_index AS ix
 		JOIN pg_class AS t ON t.oid = ix.indrelid
