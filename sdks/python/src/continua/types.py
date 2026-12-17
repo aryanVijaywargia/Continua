@@ -1438,7 +1438,7 @@ class CallBeginRequest(BaseModel):
     )
     pass_id: str = Field(
         ...,
-        description="One pass of a caller over the run, such as one shim process or one SDK attempt.\nEach pass has its own executor: the server resumes the steps of a pass only\nafter the attachment of its executor ended, so a new pass with the executor of\nthe earlier one runs all its calls again. The server sees the end of an\nattachment a little after the executor closes it. A program that starts its\nnext pass itself waits a moment before its first call.\n",
+        description="One pass of a caller over the run, such as one shim process or one SDK attempt.\nEach pass has its own executor: the server resumes the steps of a pass only\nafter the attachment of its executor ended, so a new pass with the executor of\nthe earlier one runs all its calls again. A program that starts its next pass\nitself closes the attachment of the last one first. beginCall then waits up to\n250 ms for the server to see that; an explicit detach is future work.\n",
         min_length=1,
     )
     occurrence: int = Field(

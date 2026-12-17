@@ -698,9 +698,9 @@ type CallBeginRequest struct {
 	// PassId One pass of a caller over the run, such as one shim process or one SDK attempt.
 	// Each pass has its own executor: the server resumes the steps of a pass only
 	// after the attachment of its executor ended, so a new pass with the executor of
-	// the earlier one runs all its calls again. The server sees the end of an
-	// attachment a little after the executor closes it. A program that starts its
-	// next pass itself waits a moment before its first call.
+	// the earlier one runs all its calls again. A program that starts its next pass
+	// itself closes the attachment of the last one first. beginCall then waits up to
+	// 250 ms for the server to see that; an explicit detach is future work.
 	PassId string `json:"pass_id"`
 
 	// Server The MCP server name. Required for kind `mcp`.
