@@ -1,7 +1,7 @@
 [project]
 name = "continua-sdk"
 # The release tag must name this version: the binary takes its version from the tag (release.yml).
-version = "0.2.0rc1"
+version = "0.2.0"
 description = "Python SDK for Continua — AI-agent observability and durable-engine control"
 readme = "README.md"
 requires-python = ">=3.10"
