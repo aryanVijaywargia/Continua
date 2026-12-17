@@ -93,7 +93,8 @@ func newWorld(t *testing.T) *world {
 			"/api/traces/": first.ID, "/api/sessions/": *first.SessionID, "span_uuid": spans[0].ID,
 			"baseline_trace_id": first.ID, "candidate_trace_id": second.ID,
 			"pattern": payloadText,
-			"query":   payloadText, // search_spans (#614)
+			"query":   payloadText,                                                                                       // search_spans (#614)
+			"entity":  "spans", "measures": []string{"count"}, "start_time_from": t0, "start_time_to": t0.Add(time.Hour), // aggregate (#616)
 		},
 		trace: first,
 	}
