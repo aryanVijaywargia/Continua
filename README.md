@@ -36,50 +36,66 @@ Two pillars. The **observability** path (REST ingest, SQLite or Postgres storage
   <img src="./assets/screenshots/debugger-hero.png" alt="Continua debugger: failure-first trace view with execution waterfall and span detail" />
 </p>
 
-## Install
+## Quickstart
 
-From the first published release on, install a release build for macOS or Linux on amd64 or arm64. It needs nothing else.
+Two commands install and start Continua. There is no API key, no database server and no migration step.
 
-Homebrew. This repository is the tap:
+> [!IMPORTANT]
+> Continua has no published release yet. Until the first release, the install command below stops with `found no release`. [Build from source](#build-from-source) instead: that works now.
 
-```bash
-brew tap aryanvijaywargia/continua https://github.com/aryanVijaywargia/Continua
-brew install aryanvijaywargia/continua/continua
-```
-
-Install script. It picks the archive for your OS and CPU, checks its SHA-256 checksum, and copies `continua` to `~/.local/bin` without sudo:
+On macOS or Linux (amd64 or arm64), from the first release on:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/aryanVijaywargia/Continua/main/install.sh | sh
+continua   # or ~/.local/bin/continua, when ~/.local/bin is not on your PATH
 ```
 
-Or download the archive and the checksum file from the [releases page](https://github.com/aryanVijaywargia/Continua/releases). The [installation guide](./docs-site/guides/installation.mdx) has the options and the manual steps. Then run `continua demo` and `continua` as in the Quickstart below.
+The install script picks the archive for your OS and CPU, checks its SHA-256 checksum, and copies `continua` to `~/.local/bin` without sudo. `continua` creates `~/.continua/continua.db` (SQLite), applies migrations at start, and serves the console and the API at:
 
-## Quickstart
+```text
+http://127.0.0.1:8080
+```
 
-To build from source, you need Go and Node with pnpm. Continua needs no database server: it stores its data in SQLite at `~/.continua/continua.db`. Set `CONTINUA_HOME` to keep the file in another directory. The durable engine still needs Postgres until the next release: set `DATABASE_URL` to use it.
+Then send your first trace:
+
+- **From Python**: [install the SDK and run the example](#python-sdk).
+- **From an app that uses OpenTelemetry**: set `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8080` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` ([guide](./docs-site/guides/opentelemetry.mdx)).
+- **Without an app**: `continua demo` loads three sample agent traces into the `demo` project and prints the link to them. A second run adds nothing.
+
+To give one trace to another person, [share a trace file](./docs-site/guides/share-a-trace.mdx) with `continua export <trace>`.
+
+### Build from source
+
+You need Git, Go 1.25+, Node.js 20+ and pnpm 9+:
 
 ```bash
 git clone https://github.com/aryanVijaywargia/Continua.git
 cd Continua
 pnpm install --frozen-lockfile
 make build   # builds the web UI, then bin/continua with the UI embedded
-
-./bin/continua demo   # loads sample traces into the "demo" project
 ./bin/continua
 ```
 
-`continua demo` loads three sample agent traces into the `demo` project and prints the link to them. A second run adds nothing. `continua` creates `~/.continua/continua.db`, applies migrations at start, and serves the console and the API at:
+### Homebrew and downloads
 
-```text
-http://127.0.0.1:8080
+From the first release on, Homebrew installs the same binary. This repository is the tap, and it needs Homebrew 7.0.11 or later, so run `brew update` first:
+
+```bash
+brew tap aryanvijaywargia/continua https://github.com/aryanVijaywargia/Continua
+brew install aryanvijaywargia/continua/continua
 ```
 
-When port 8080 is in use and `PORT` is not set, `continua` takes the next free port and prints its URL. `continua --open` opens the console in your browser. `continua doctor` checks the setup, `continua export <trace>` writes one trace to its own SQLite file, and `continua reset` deletes the data file. See the [command list](./docs-site/guides/installation.mdx#commands).
+The [releases page](https://github.com/aryanVijaywargia/Continua/releases) will have the archives for macOS, Linux and Windows, and the checksum file. The [installation guide](./docs-site/guides/installation.mdx) has the options and the manual steps.
+
+### Commands and settings
+
+Set `CONTINUA_HOME` to keep the data in another directory than `~/.continua`. The durable engine still needs Postgres until the next release: set `DATABASE_URL` to use it.
+
+When port 8080 is in use and `PORT` is not set, `continua` takes the next free port and prints its URL. `continua --open` opens the console in your browser. `continua doctor` checks the setup, and `continua reset` deletes the data file. See the [command list](./docs-site/guides/installation.mdx#commands).
 
 The server binds `127.0.0.1` by default and needs no credential there: there is no API key. A request picks its project with the `project_id` query parameter (the UUID of an existing project), else the `X-Continua-Project` header (a new name creates the project). A request that names no project goes to the `default` project, which the server creates at start.
 
-Send sample traces (needs Python and uv):
+Send sample traces from a checkout (needs Python and uv):
 
 ```bash
 make e2e
@@ -142,10 +158,11 @@ See the [architecture overview](./docs-site/concepts/overview.mdx) for the full 
 
 ## Python SDK
 
-Install from the checkout (PyPI still has only 0.1.0, which takes an API key):
+Install it from the repository (PyPI still has only 0.1.0, which takes an API key):
 
 ```bash
-pip install ./sdks/python
+python3 -m venv .venv && source .venv/bin/activate
+pip install "git+https://github.com/aryanVijaywargia/Continua.git#subdirectory=sdks/python"
 ```
 
 Create a trace:
@@ -197,7 +214,7 @@ Not implemented: a TypeScript SDK, a live WebSocket runtime, proxy capture, and 
 
 The full documentation site lives under [`docs-site/`](./docs-site/) (Mintlify) and is organised into six tabs:
 
-- **Guides**: quickstart, [instrument your app](./docs-site/guides/instrument-your-app.mdx), [installation](./docs-site/guides/installation.mdx), [self-hosting](./docs-site/guides/self-hosting.mdx), [managing projects](./docs-site/guides/managing-projects.mdx), [run your own workflows](./docs-site/guides/run-your-own-workflows.mdx), and failure-debugging workflows.
+- **Guides**: [quickstart](./docs-site/guides/quickstart.mdx), [instrument your app](./docs-site/guides/instrument-your-app.mdx), [OpenTelemetry](./docs-site/guides/opentelemetry.mdx), [share a trace file](./docs-site/guides/share-a-trace.mdx), [installation](./docs-site/guides/installation.mdx), [self-hosting](./docs-site/guides/self-hosting.mdx), [managing projects](./docs-site/guides/managing-projects.mdx), [run your own workflows](./docs-site/guides/run-your-own-workflows.mdx), and failure-debugging workflows.
 - **Concepts**: [architecture overview](./docs-site/concepts/overview.mdx), [data model](./docs-site/concepts/data-model.mdx), [traces / spans / sessions](./docs-site/concepts/traces-spans-sessions.mdx), [events](./docs-site/concepts/events.mdx), [ingest lifecycle](./docs-site/concepts/ingest-lifecycle.mdx), [cost & tokens](./docs-site/concepts/cost-and-tokens.mdx), [projects & auth](./docs-site/concepts/projects-and-auth.mdx), [engine foundation](./docs-site/concepts/engine-foundation.mdx).
 - **Debugger**: [tour of the UI](./docs-site/debugger/overview.mdx) plus per-page references for traces, trace detail, sessions, session compare, engine runs, command palette, and settings.
 - **Python SDK**: [overview](./docs-site/sdk/python/overview.mdx), tracing, sessions, span events, batching & ingest, exceptions.

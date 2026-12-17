@@ -22,10 +22,12 @@ The package targets Python 3.10+ and depends only on `httpx` and `pydantic`.
 An install from the checkout gives only the SDK. It does not contain the server and adds no
 `continua` command. Get the binary with Homebrew, with the install script, or from the
 releases page: see [Installation](/guides/installation#release-build).
+Until the first release, [build it from source](/guides/installation#built-binary).
 
 From the first release with platform wheels on, the wheels for macOS, Linux and Windows also
-contain the `continua` binary. On Linux, `pip install --user` of such a wheel replaces a
-`continua` that the install script put in `~/.local/bin`, and `pip uninstall` then removes it.
+contain the `continua` binary. On Linux, and with some Python builds on macOS such as conda,
+`pip install --user` of such a wheel replaces a `continua` that the install script put in
+`~/.local/bin`, and `pip uninstall` then removes it.
 
 ## Initialize
 

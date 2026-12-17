@@ -27,7 +27,9 @@ arm64: 6 archives and a checksum file. Each binary embeds the web UI.
   keeps its data in a named volume. It needs a running Docker daemon.
 - `scripts/install-smoke.sh dist script` runs `install.sh` against the archives on a local
   server. Its `brew` mode installs the Homebrew cask and changes the machine's Homebrew, so
-  run it only in CI.
+  run it only in CI. Its `quickstart` mode follows the [quickstart](./docs-site/guides/quickstart.mdx)
+  in an empty home directory, from `install.sh` to the first trace, and fails after 60 s. It
+  needs port 8080, and it downloads the SDK's dependencies from PyPI.
 - `python3 sdks/python/scripts/build_wheels.py dist dist/wheels` puts the binaries of the
   archives into Python wheels, and `python3 sdks/python/scripts/wheel_smoke.py dist/wheels`
   installs them into temporary environments and runs them. See [Python package](#python-package).
@@ -39,9 +41,10 @@ arm64: 6 archives and a checksum file. Each binary embeds the web UI.
 **Before the first `v*` tag**, turn on Settings > Actions > General > "Allow GitHub Actions
 to create and approve pull requests". The rulesets on main take changes only through a pull
 request, and without this setting GitHub Actions cannot open one: the tag still publishes the
-GitHub release and pushes the cask branch, but then the Publish job fails. The alternative is
-a ruleset bypass for GitHub Actions plus `pull_request.enabled: false` in `.goreleaser.yaml`,
-so that the release commits the cask to main.
+GitHub release and pushes the cask branch, but then the Publish job fails.
+
+**After the first release**, remove the notes that say there is no release yet: run
+`git grep -n 'first release'` and check the README, `docs-site/` and `sdks/python/README.md`.
 
 ### Python package
 
