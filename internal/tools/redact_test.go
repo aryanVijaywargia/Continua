@@ -248,11 +248,12 @@ func TestCall_RedactedAggregateOrder(t *testing.T) {
 		}}})
 	}
 	names := func(limit int) []any {
-		var names []any
-		for _, group := range w.callRedacted(t, "aggregate", map[string]any{
+		groups := w.callRedacted(t, "aggregate", map[string]any{
 			"entity": "traces", "measures": []string{"count"}, "group_by": []string{"name"}, "limit": limit,
 			"start_time_from": t0.Add(24 * time.Hour), "start_time_to": t0.Add(25 * time.Hour),
-		})["groups"].([]any) {
+		})["groups"].([]any)
+		names := make([]any, 0, len(groups))
+		for _, group := range groups {
 			names = append(names, group.(map[string]any)["name"])
 		}
 		return names
