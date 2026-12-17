@@ -1,4 +1,4 @@
--- The vector index of the semantic search (0009_span_vec.sql). The search itself is in
+-- The vector index of the semantic search (0010_span_vec.sql). The search itself is in
 -- internal/store/sqlite/search.go.
 
 -- name: GetVecState :one

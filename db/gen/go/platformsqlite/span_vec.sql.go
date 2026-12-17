@@ -188,7 +188,7 @@ const getVecState = `-- name: GetVecState :one
 SELECT project_id, model, dim, redacted, spans_through, traces_through, rows_read, generation FROM span_vec_state WHERE project_id = ?
 `
 
-// The vector index of the semantic search (0009_span_vec.sql). The search itself is in
+// The vector index of the semantic search (0010_span_vec.sql). The search itself is in
 // internal/store/sqlite/search.go.
 func (q *Queries) GetVecState(ctx context.Context, projectID uuid.UUID) (SpanVecState, error) {
 	row := q.queryRow(ctx, q.getVecStateStmt, getVecState, projectID)

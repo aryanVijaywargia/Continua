@@ -76,6 +76,8 @@ sql:
             go_type: "github.com/google/uuid.UUID"
           - column: "ai_steps.thread_id"
             go_type: "github.com/google/uuid.UUID"
+          - column: "ai_thread_sources.thread_id"
+            go_type: "github.com/google/uuid.UUID"
           # engine_run_id, engine_parent_run_id and engine_root_run_id
           - column: "traces.engine_*run_id"
             go_type:

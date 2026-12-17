@@ -7,10 +7,12 @@
 package ai
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strconv"
 	"strings"
@@ -30,7 +32,9 @@ const (
 	settingModel        = "model"
 	settingFastModel    = "fast_model"
 	settingCapabilities = "capabilities"
-	settingDailyCap     = "daily_token_cap"
+	// settingFastCapabilities holds what Test measured for a fast model of its own.
+	settingFastCapabilities = "fast_capabilities"
+	settingDailyCap         = "daily_token_cap"
 	// settingAPIKey names the API key in Settings.FromEnv. The key is never stored in
 	// ai_settings.
 	settingAPIKey = "api_key"
@@ -92,16 +96,18 @@ type Settings struct {
 	ConsentRequired bool
 	// Capabilities are what the model can do; nil without a provider.
 	Capabilities *Capabilities
+	// FastCapabilities are what the fast model can do; nil unless it is another model.
+	FastCapabilities *Capabilities
 	// DailyTokenCap is the most input and output tokens that the runs of all projects may
 	// use in one UTC day. 0 means no cap.
 	DailyTokenCap int64
 }
 
 // Capabilities are what a model can do: the provider's defaults until Test measures
-// tool use for the configured provider, base URL and model.
+// the model at the configured provider and base URL.
 type Capabilities struct {
 	llm.Caps
-	// TestedAt is when Test measured Tools and ParallelTools; zero means never.
+	// TestedAt is when Test measured the model; zero means never.
 	TestedAt time.Time
 }
 
@@ -169,6 +175,11 @@ func (s *Service) effective(stored map[string]string) modelConfig {
 	return cfg
 }
 
+// ownFastModel reports that the fast model is another one than the model.
+func (c *modelConfig) ownFastModel() bool {
+	return c.fastModel != "" && c.fastModel != c.model
+}
+
 func dailyTokenCap(stored map[string]string) (int64, error) {
 	value := stored[settingDailyCap]
 	if value == "" {
@@ -231,8 +242,12 @@ func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, 
 	}
 	settings.RemoteHost = remoteHost(cfg.baseURL)
 	settings.ConsentRequired = settings.RemoteHost != "" && cfg.stored[consentPrefix+settings.RemoteHost] == ""
-	caps := capabilities(&cfg)
+	caps := capabilities(&cfg, cfg.model)
 	settings.Capabilities = &caps
+	if cfg.ownFastModel() {
+		fast := capabilities(&cfg, cfg.fastModel)
+		settings.FastCapabilities = &fast
+	}
 	return settings, nil
 }
 
@@ -433,13 +448,20 @@ func (s *Service) provider(cfg *modelConfig, model string) (llm.Provider, error)
 		BaseURL:  cfg.baseURL,
 		APIKey:   key,
 		Model:    model,
-		Caps:     capabilities(cfg).Caps,
+		Caps:     capabilities(cfg, model).Caps,
 	})
 }
 
 // testTimeout leaves room for a local model that has to load before it answers, which
 // can take a minute on a laptop.
 const testTimeout = 2 * time.Minute
+
+// windowTimeout bounds the question for the context window, which a server answers from
+// its memory.
+const windowTimeout = 5 * time.Second
+
+// MaxTestTime is the longest time that Test takes: two models, each with its window.
+const MaxTestTime = 2 * (testTimeout + windowTimeout)
 
 // testRequest asks for two calls of the ping tool in one turn: one call shows that the
 // model uses tools, two that it calls them in parallel.
@@ -456,24 +478,74 @@ var testRequest = llm.Request{
 	MaxTokens: 4096,
 }
 
-// Test sends one small request to the configured model and stores what it measured:
-// whether the model calls tools, and in parallel. The request holds no user data, but
-// it carries the API key, so a remote host needs consent as for Model.
-func (s *Service) Test(ctx context.Context) (Capabilities, error) {
+// Test sends one small request to the configured model, and one to the fast model when it
+// is another one, and stores what it measured for each: whether the model calls tools, and
+// in parallel, and the context window of a local model. fast is nil without a fast model
+// of its own. The requests hold no user data, but they carry the API key, so a remote host
+// needs consent as for Model.
+func (s *Service) Test(ctx context.Context) (main Capabilities, fast *Capabilities, err error) {
 	cfg, err := s.load(ctx)
 	if err != nil {
-		return Capabilities{}, err
+		return Capabilities{}, nil, err
 	}
-	provider, err := s.provider(&cfg, cfg.model)
+	main, err = s.measure(ctx, &cfg, cfg.model, settingCapabilities)
+	if err != nil || !cfg.ownFastModel() {
+		return main, nil, err
+	}
+	caps, err := s.measure(ctx, &cfg, cfg.fastModel, settingFastCapabilities)
+	if err != nil {
+		return Capabilities{}, nil, fmt.Errorf("the fast model %s: %w", cfg.fastModel, err)
+	}
+	return main, &caps, nil
+}
+
+// measure tests one model of cfg and stores the result as setting.
+func (s *Service) measure(ctx context.Context, cfg *modelConfig, model, setting string) (Capabilities, error) {
+	provider, err := s.provider(cfg, model)
 	if err != nil {
 		return Capabilities{}, err
 	}
+	calls, err := pings(ctx, provider)
+	if err != nil {
+		return Capabilities{}, fmt.Errorf("%w: %w", ErrProvider, err)
+	}
 
+	tested := measured{
+		Provider:      cfg.provider,
+		BaseURL:       cfg.baseURL,
+		Model:         model,
+		Tools:         calls > 0,
+		ParallelTools: calls > 1,
+		TestedAt:      time.Now().UTC(),
+	}
+	if server, ok := provider.(interface {
+		LoadedWindow(ctx context.Context) (int, error)
+	}); ok {
+		// An older server lacks the path. The default window stays then.
+		windowCtx, cancel := context.WithTimeout(ctx, windowTimeout)
+		defer cancel()
+		if tested.ContextWindow, err = server.LoadedWindow(windowCtx); err != nil {
+			slog.WarnContext(ctx, "read the context window of the model", "provider", cfg.provider, "model", model, "err", err)
+		}
+	}
+	data, err := json.Marshal(tested)
+	if err != nil {
+		return Capabilities{}, err
+	}
+	if err := s.store.PutAISettings(ctx, map[string]string{setting: string(data)}); err != nil {
+		return Capabilities{}, fmt.Errorf("store the measured capabilities: %w", err)
+	}
+	cfg.stored[setting] = string(data)
+	return capabilities(cfg, model), nil
+}
+
+// pings sends the test request to the model and returns its calls of the ping tool.
+func pings(ctx context.Context, provider llm.Provider) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
 	stream, err := provider.Stream(ctx, &testRequest)
 	if err != nil {
-		return Capabilities{}, fmt.Errorf("%w: %w", ErrProvider, err)
+		return 0, err
 	}
 	defer stream.Close()
 	calls := 0
@@ -482,52 +554,38 @@ func (s *Service) Test(ctx context.Context) (Capabilities, error) {
 			calls++
 		}
 	}
-	if err := stream.Err(); err != nil {
-		return Capabilities{}, fmt.Errorf("%w: %w", ErrProvider, err)
-	}
-
-	tested := measured{
-		Provider:      cfg.provider,
-		BaseURL:       cfg.baseURL,
-		Model:         cfg.model,
-		Tools:         calls > 0,
-		ParallelTools: calls > 1,
-		TestedAt:      time.Now().UTC(),
-	}
-	data, err := json.Marshal(tested)
-	if err != nil {
-		return Capabilities{}, err
-	}
-	if err := s.store.PutAISettings(ctx, map[string]string{settingCapabilities: string(data)}); err != nil {
-		return Capabilities{}, fmt.Errorf("store the measured capabilities: %w", err)
-	}
-	cfg.stored[settingCapabilities] = string(data)
-	return capabilities(&cfg), nil
+	return calls, stream.Err()
 }
 
 // measured is what Test stored, for the provider, base URL and model it tested.
 type measured struct {
-	Provider      string    `json:"provider"`
-	BaseURL       string    `json:"base_url"`
-	Model         string    `json:"model"`
-	Tools         bool      `json:"tools"`
-	ParallelTools bool      `json:"parallel_tools"`
+	Provider      string `json:"provider"`
+	BaseURL       string `json:"base_url"`
+	Model         string `json:"model"`
+	Tools         bool   `json:"tools"`
+	ParallelTools bool   `json:"parallel_tools"`
+	// ContextWindow is 0 when the server does not report one.
+	ContextWindow int       `json:"context_window,omitempty"`
 	TestedAt      time.Time `json:"tested_at"`
 }
 
-// capabilities returns the provider's defaults, with tool use as Test measured it when
-// it tested this provider, base URL and model.
-func capabilities(cfg *modelConfig) Capabilities {
+// capabilities returns the provider's defaults, with what Test measured when it tested
+// model with this provider and base URL, as the main or as the fast model.
+func capabilities(cfg *modelConfig, model string) Capabilities {
 	spec, err := llm.LookupSpec(cfg.provider)
 	if err != nil {
 		return Capabilities{}
 	}
 	caps := Capabilities{Caps: spec.Caps}
-	var tested measured
-	if json.Unmarshal([]byte(cfg.stored[settingCapabilities]), &tested) == nil &&
-		tested.Provider == cfg.provider && tested.BaseURL == cfg.baseURL && tested.Model == cfg.model {
+	for _, setting := range []string{settingCapabilities, settingFastCapabilities} {
+		var tested measured
+		if json.Unmarshal([]byte(cfg.stored[setting]), &tested) != nil ||
+			tested.Provider != cfg.provider || tested.BaseURL != cfg.baseURL || tested.Model != model || tested.TestedAt.Before(caps.TestedAt) {
+			continue
+		}
 		caps.Tools = tested.Tools
 		caps.ParallelTools = tested.ParallelTools
+		caps.ContextWindow = cmp.Or(tested.ContextWindow, spec.Caps.ContextWindow)
 		caps.TestedAt = tested.TestedAt
 	}
 	return caps

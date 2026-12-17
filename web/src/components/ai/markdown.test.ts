@@ -21,6 +21,7 @@ describe('parseMarkdown', () => {
 
   it.each([
     ['[[span:t/a]]', { verified: 'span:t/a' }],
+    ['[[span:t/task[RETRY_2]]]', { verified: 'span:t/task[RETRY_2]' }],
     ['[see [[run:r]]]', { verified: 'run:r' }],
     ['[[unverified:span:t/a]]', { name: 'span:t/a' }],
     ['[[unverified:span:t/tool[0]]]', { name: 'span:t/tool[0]' }],

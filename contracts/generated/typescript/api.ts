@@ -1681,8 +1681,10 @@ export interface paths {
          * Test the connection to the configured model
          * @description Sends one small request, which holds no user data, to the configured model and
          *     asks for two tool calls in one turn. The answer shows whether the model calls
-         *     tools, and in parallel. The server stores the result for this provider, endpoint
-         *     and model, and the settings return it in `capabilities`.
+         *     tools, and in parallel. A local server also reports the context window with which
+         *     it runs the model. A fast model that is another model gets a request of its own.
+         *     The server stores the result for this provider, endpoint and model, and the settings
+         *     return it in `capabilities` and `fast_capabilities`.
          *
          *     The request carries the API key, so a remote host needs the user's consent first,
          *     and on a server without a bearer token only a client on the same machine can run
@@ -1844,6 +1846,7 @@ export interface components {
             /** @description Whether the user must agree before data goes to `remote_host`. */
             consent_required: boolean;
             capabilities?: components["schemas"]["AICapabilities"];
+            fast_capabilities?: components["schemas"]["AICapabilities"];
             /**
              * Format: int64
              * @description The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.
@@ -1867,15 +1870,19 @@ export interface components {
             tools: boolean;
             /** @description Whether the model calls more than one tool in one turn. */
             parallel_tools: boolean;
-            /** @description The tokens that a request can hold. */
+            /** @description The tokens that a request and its answer can hold. A connection test reads it from a local server; without one, it is the provider's default. */
             context_window: number;
             /** @description Whether the provider caches the start of a request. */
             cache: boolean;
             /**
              * Format: date-time
-             * @description When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.
+             * @description When a connection test measured this model at this endpoint. Without it, the values are the provider's defaults.
              */
             tested_at?: string;
+        };
+        /** @description What the model can do, and the fast model when it is another one. */
+        AISettingsTest: components["schemas"]["AICapabilities"] & {
+            fast_capabilities?: components["schemas"]["AICapabilities"];
         };
         AIProviderInfo: {
             name: string;
@@ -7743,7 +7750,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AICapabilities"];
+                    "application/json": components["schemas"]["AISettingsTest"];
                 };
             };
             /** @description Unauthorized - missing or invalid credentials */

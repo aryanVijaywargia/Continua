@@ -67,7 +67,8 @@ func entityRef(kind string, obj map[string]any) (Ref, bool) {
 
 // Refs returns the entities that result, a result of the tool, names by id: the tool's
 // Entities, the engine run of each trace, and every object with a trace_id and a
-// span_id. It does not look inside an untrusted envelope, so a payload cannot add one.
+// span_id. It does not look inside an untrusted envelope, so a payload cannot add one. The
+// ids that flatten keeps beside the text of an entity do count.
 func (t *Tool) Refs(result json.RawMessage) ([]Ref, error) {
 	dec := json.NewDecoder(bytes.NewReader(result))
 	dec.UseNumber()
@@ -118,7 +119,7 @@ func engineRunRef(traceID string, engine map[string]any) (Ref, bool) {
 func walkSpans(v any, add func(Ref)) {
 	switch x := v.(type) {
 	case map[string]any:
-		if x["untrusted"] == true {
+		if x["untrusted"] == true && x["source"] != flatSource {
 			return
 		}
 		if ref, ok := entityRef("span", x); ok {

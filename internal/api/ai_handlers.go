@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/ai/agent"
@@ -106,12 +107,22 @@ func (s *Server) UpdateAISettings(w http.ResponseWriter, r *http.Request, _ Upda
 
 // TestAISettings implements ServerInterface.
 func (s *Server) TestAISettings(w http.ResponseWriter, r *http.Request) {
-	caps, err := s.aiService().Test(r.Context())
+	// A local model can load for longer than the server's WriteTimeout.
+	deadline := time.Now().Add(ai.MaxTestTime + aiWriteTimeout)
+	if err := http.NewResponseController(w).SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeAIError(w, r, err)
+		return
+	}
+	caps, fast, err := s.aiService().Test(r.Context())
 	if err != nil {
 		writeAIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, apiAICapabilities(caps))
+	main := apiAICapabilities(&caps)
+	writeJSON(w, http.StatusOK, AISettingsTest{
+		Tools: main.Tools, ParallelTools: main.ParallelTools, ContextWindow: main.ContextWindow, Cache: main.Cache, TestedAt: main.TestedAt,
+		FastCapabilities: apiAICapabilities(fast),
+	})
 }
 
 // forwardingHeaders are the headers a proxy adds. chi's RealIP rewrites RemoteAddr from
@@ -192,18 +203,20 @@ func apiAISettings(settings *ai.Settings) AISettings {
 	if settings.KeyLast4 != "" {
 		out.ApiKey.Last4 = &settings.KeyLast4
 	}
-	if settings.Capabilities != nil {
-		caps := apiAICapabilities(*settings.Capabilities)
-		out.Capabilities = &caps
-	}
+	out.Capabilities = apiAICapabilities(settings.Capabilities)
+	out.FastCapabilities = apiAICapabilities(settings.FastCapabilities)
 	for _, spec := range llm.Specs() {
 		out.Providers = append(out.Providers, AIProviderInfo{Name: spec.Name, BaseUrl: spec.BaseURL, NeedsKey: spec.KeyEnv != ""})
 	}
 	return out
 }
 
-func apiAICapabilities(caps ai.Capabilities) AICapabilities {
-	out := AICapabilities{
+// apiAICapabilities returns nil for nil: no such model is configured.
+func apiAICapabilities(caps *ai.Capabilities) *AICapabilities {
+	if caps == nil {
+		return nil
+	}
+	out := &AICapabilities{
 		Tools:         caps.Tools,
 		ParallelTools: caps.ParallelTools,
 		ContextWindow: caps.ContextWindow,
