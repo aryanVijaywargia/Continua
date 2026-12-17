@@ -252,8 +252,9 @@ purges the rest. A Postgres advisory lock lets only one server on a database pur
 
 On SQLite, the server that owns the engine v2 journal deletes each stored payload that no
 run, step or gate uses any more, for example after you delete a trace or a project. It does
-this when the engine starts, at the first engine request, and then every 24 hours, in
-batches of 100. A server that never starts the engine does no background work.
+this when the engine starts, at the first engine request, and then every 24 hours. Each
+transaction checks at most 100 payloads. A server that never starts the engine does no
+background work.
 
 With the AI preview (`CONTINUA_AI_PREVIEW=1`), a purge also deletes each AI thread that is
 about a purged trace or that read it, because the answers can quote its payloads. The delete
