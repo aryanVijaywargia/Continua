@@ -101,6 +101,9 @@ function finishedRun(lateResult: boolean): RunDetail {
   });
 }
 
+const conflict = () =>
+  jsonResponse({ code: 'engine_conflict', message: 'Another server has the file.' }, 409);
+
 let fetchMock: ReturnType<typeof vi.fn>;
 
 /** A server in SQLite mode, whose trace TRACE_DETAIL is the trace of RUN. */
@@ -263,7 +266,9 @@ describe('journal runs on the runs page', () => {
     expect(notice).toHaveTextContent('1 step in doubt');
     expect(notice).toHaveTextContent('2 github/merge_pull_request');
     expect(notice).toHaveTextContent('This write may have run');
-    expect(notice).toHaveTextContent('will not run it again by itself');
+    expect(notice).toHaveTextContent(
+      'Continua denies the same call in this run until the result arrives'
+    );
   });
 
   it.each([true, false])('opens the span of a step from its row (wide screen: %s)', async (wide) => {
@@ -312,15 +317,11 @@ describe('the panel of the selected run', () => {
     expect(getRequests(fetchMock, runPath)).toHaveLength(requests);
   });
 
-  it('offers a retry when the run does not load', async () => {
+  it('offers a retry when the run does not load, and keeps its button during the retry', async () => {
     const user = userEvent.setup();
+    const retried = createDeferredResponse();
     let fail = true;
-    serve({
-      run: () =>
-        fail
-          ? jsonResponse({ code: 'engine_conflict', message: 'Another server has the file.' }, 409)
-          : jsonResponse(runDetail()),
-    });
+    serve({ run: () => (fail ? conflict() : retried.promise) });
 
     renderTraceRoutes([`/engine/runs?run=${RUN_ID}`]);
 
@@ -328,7 +329,13 @@ describe('the panel of the selected run', () => {
     const alert = await panel.findByRole('alert');
     expect(alert).toHaveTextContent('Could not load the run: Another server has the file.');
     fail = false;
-    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+    const retry = within(alert).getByRole('button', { name: 'Retry' });
+    await user.click(retry);
+    expect(await within(alert).findByText('Loading the run…')).toBeInTheDocument();
+    expect(retry).toBeEnabled();
+    expect(retry).toHaveFocus();
+
+    retried.resolve(jsonResponse(runDetail()));
     expect(await panel.findByRole('list', { name: 'Run steps' })).toBeInTheDocument();
   });
 
@@ -371,6 +378,18 @@ describe('the panel of the selected run', () => {
 
     expect(screen.queryByRole('complementary', { name: 'Selected run' })).not.toBeInTheDocument();
     expect(row).toHaveFocus();
+  });
+
+  it('moves the focus to the selected tab when the list does not show the closed run', async () => {
+    const user = userEvent.setup();
+    serve({ runs: () => jsonResponse({ runs: [LISTED_RUNS[1]], total: 1 }) });
+
+    renderTraceRoutes([`/engine/runs?run=${RUN_ID}`]);
+    const tab = await screen.findByRole('tab', { name: 'All 1' });
+    await user.click(await screen.findByRole('button', { name: 'Close panel' }));
+
+    expect(screen.queryByRole('complementary', { name: 'Selected run' })).not.toBeInTheDocument();
+    expect(tab).toHaveFocus();
   });
 
   describe('below the list, on a narrow screen', () => {
@@ -420,6 +439,24 @@ describe('the panel of the selected run', () => {
       list.resolve(jsonResponse({ runs: LISTED_RUNS, total: 2 }));
       await screen.findByRole('table');
       expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    });
+
+    it('scrolls into view when a retry loads the run', async () => {
+      const user = userEvent.setup();
+      const retried = createDeferredResponse();
+      let fail = true;
+      serve({ run: () => (fail ? conflict() : retried.promise) });
+
+      renderTraceRoutes([`/engine/runs?run=${RUN_ID}`]);
+      await screen.findByRole('table');
+      fail = false;
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      await screen.findByText('Loading the run…');
+      scrollIntoView.mockClear();
+
+      retried.resolve(jsonResponse(runDetail()));
+      await screen.findByRole('list', { name: 'Run steps' });
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
     });
 
     it('stays where the user scrolled while the run loaded', async () => {
@@ -494,12 +531,7 @@ describe('a journal run on its trace page', () => {
   it('says that a step in doubt is not marked when the run does not load', async () => {
     const user = userEvent.setup();
     let fail = true;
-    serve({
-      run: () =>
-        fail
-          ? jsonResponse({ code: 'engine_conflict', message: 'Another server has the file.' }, 409)
-          : jsonResponse(runDetail()),
-    });
+    serve({ run: () => (fail ? conflict() : jsonResponse(runDetail())) });
 
     renderTraceRoutes([`/traces/${TRACE_DETAIL.id}`]);
 

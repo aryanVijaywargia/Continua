@@ -481,12 +481,9 @@ function TraceDetailBody({
           onOpenStep={jumpToSpan}
         />
       ) : runQuery.errorUpdateCount > 0 ? (
-        // Not isError: a new try clears it, and this line would come and go.
-        <LoadErrorState
-          className="px-5 py-2.5"
-          retrying={runQuery.isFetching}
-          onRetry={() => void runQuery.refetch()}
-        >
+        // Not isError: a new try clears it, and this line would come and go. The button is
+        // not disabled during a try, because that takes its focus away.
+        <LoadErrorState className="px-5 py-2.5" onRetry={() => void runQuery.refetch()}>
           Could not load the run of this trace. A step in doubt is not marked.
         </LoadErrorState>
       ) : null}

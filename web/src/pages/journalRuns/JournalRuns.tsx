@@ -27,6 +27,7 @@ const RUNS_GUIDE_URL = 'https://www.continua.in/docs/debugger/engine-runs';
 export function JournalRuns() {
   const location = useLocation();
   const navigate = useNavigate();
+  const listRef = useRef<HTMLDivElement>(null);
   const selectedLinkRef = useRef<HTMLAnchorElement>(null);
   const searchParams = new URLSearchParams(location.search);
   const projectId = getProjectIdFromSearchParams(searchParams);
@@ -62,7 +63,7 @@ export function JournalRuns() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div ref={listRef} className="flex min-w-0 flex-1 flex-col">
         <PageHeader
           bordered={false}
           description={`Preview. Runs refresh every ${ENGINE_RUNS_POLL_MS / 1000}s.`}
@@ -162,8 +163,12 @@ export function JournalRuns() {
           returnTo={`${location.pathname}${location.search}`}
           runId={selectedRunId}
           onClose={() => {
-            // The Close button goes away with the panel, so the focus returns to the row.
-            selectedLinkRef.current?.focus();
+            // The Close button goes away with the panel, so the focus returns to the row, or
+            // to the tab when the list does not show the run.
+            const target =
+              selectedLinkRef.current ??
+              listRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+            target?.focus();
             navigate(pageWith({ run: undefined }));
           }}
         />

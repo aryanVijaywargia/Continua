@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isRecordNotFoundError, type RunDetail, type RunStep } from '../../api/client';
 import { ClampedContent } from '../../components/trace/ClampedContent';
@@ -29,9 +30,20 @@ export function JournalRunPanel({
   runId: string;
 }) {
   const runQuery = useJournalRun(runId);
+  const [retries, setRetries] = useState(0);
+  // A new try clears the error of the query. The panel keeps it until the run is there, so
+  // the Retry button stays and keeps the focus.
+  const [error, setError] = useState(runQuery.error);
+  if (runQuery.error && runQuery.error !== error) {
+    setError(runQuery.error);
+  }
 
   return (
-    <SelectedRunFrame ready={listReady && !runQuery.isPending} selectedId={runId}>
+    <SelectedRunFrame
+      ready={listReady && !runQuery.isPending}
+      // A retry brings the run into view like a new selection.
+      selectedId={`${runId} ${retries}`}
+    >
       {runQuery.data ? (
         <RunDetails
           nowMs={runQuery.dataUpdatedAt}
@@ -42,9 +54,9 @@ export function JournalRunPanel({
         />
       ) : (
         <div className="flex items-start gap-2 px-4 py-3.5">
-          {runQuery.isPending ? (
+          {!error ? (
             <p className="m-0 flex-1 text-sm text-fg-2">Loading the run…</p>
-          ) : isRecordNotFoundError(runQuery.error) ? (
+          ) : isRecordNotFoundError(error) ? (
             <div className="flex-1 text-sm">
               <h2 className="m-0 font-medium text-fg">Run not found</h2>
               <p className="m-0 text-fg-2">
@@ -54,10 +66,14 @@ export function JournalRunPanel({
           ) : (
             <LoadErrorState
               className="min-w-0 flex-1"
-              retrying={runQuery.isFetching}
-              onRetry={() => void runQuery.refetch()}
+              onRetry={() => {
+                void runQuery.refetch();
+                setRetries((count) => count + 1);
+              }}
             >
-              Could not load the run: {queryErrorMessage(runQuery.error)}
+              {runQuery.isFetching
+                ? 'Loading the run…'
+                : `Could not load the run: ${queryErrorMessage(error)}`}
             </LoadErrorState>
           )}
           <CloseButton onClick={onClose} />

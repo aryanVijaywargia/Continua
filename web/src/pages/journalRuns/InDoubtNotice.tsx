@@ -55,8 +55,8 @@ export function InDoubtNotice({
       </ul>
       <p className="m-0">
         {one
-          ? 'This write may have run, but Continua did not get its result. Continua will not run it again by itself. Look in the system that the tool writes to, and see if the change is there.'
-          : 'These writes may have run, but Continua did not get their results. Continua will not run them again by itself. Look in the systems that the tools write to, and see if the changes are there.'}
+          ? 'This write may have run, but Continua did not get its result. It does not run again: Continua denies the same call in this run until the result arrives. Look in the system that the tool writes to, and see if the change is there.'
+          : 'These writes may have run, but Continua did not get their results. They do not run again: Continua denies the same calls in this run until the results arrive. Look in the systems that the tools write to, and see if the changes are there.'}
       </p>
     </section>
   );

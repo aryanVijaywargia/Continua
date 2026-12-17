@@ -21,6 +21,7 @@ export function SelectedRunFrame({
 }: {
   children: ReactNode;
   ready?: boolean;
+  /** Names what the pane shows. A new value brings the pane into view. */
   selectedId: string;
 }) {
   const panelRef = useRef<HTMLElement>(null);
