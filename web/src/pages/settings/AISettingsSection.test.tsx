@@ -79,6 +79,9 @@ function fakeServer(
         projects: [{ id: PROJECT_ID, name: 'Checkout agents', created_at: '', updated_at: '' }],
       });
     }
+    if (url.pathname === '/api/health') {
+      return jsonResponse({ status: 'ok', version: 'test', ai: current !== null });
+    }
     if (!current) {
       return jsonResponse({ code: 'not_found', message: 'Resource not found' }, 404);
     }
@@ -135,12 +138,12 @@ afterEach(() => {
 
 describe('AISettingsSection', () => {
   it('does not show on a server without the AI routes', async () => {
-    const { sent } = fakeServer(null);
+    const { requests } = fakeServer(null);
     const { queryClient } = renderTraceRoutes([`/settings?project_id=${PROJECT_ID}`]);
 
     await screen.findByRole('heading', { name: 'Appearance' });
-    await waitFor(() => expect(sent('GET', '/api/ai/settings')).toHaveLength(1));
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(requests.filter(({ url }) => url.pathname.startsWith('/api/ai/'))).toEqual([]);
 
     expect(screen.queryByRole('heading', { name: 'AI' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Provider')).not.toBeInTheDocument();
@@ -151,6 +154,9 @@ describe('AISettingsSection', () => {
     let fail = true;
     const fetchMock = vi.fn(async (input: RequestInput) => {
       const url = new URL(readRequestUrl(input), 'http://localhost');
+      if (url.pathname === '/api/health') {
+        return jsonResponse({ status: 'ok', version: 'test', ai: true });
+      }
       if (url.pathname === '/api/ai/settings') {
         return fail
           ? jsonResponse({ code: 'internal_error', message: 'Failed to handle the AI settings' }, 500)

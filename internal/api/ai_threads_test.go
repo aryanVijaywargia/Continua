@@ -217,6 +217,7 @@ func TestAIRunOnTheProductionWiring(t *testing.T) {
 		Kind: AIEntityKindSpan, TraceId: testutil.StrPtr(trace.ID.String()), Id: "s1", Name: testutil.StrPtr("charge"), Url: page + "&span=s1",
 	}
 	assert.Equal(t, []AIEntity{span}, *byTool["get_span"].Entities)
+	assert.Equal(t, "1 span", *byTool["get_span"].Text)
 	span.Status = testutil.StrPtr("FAILED")
 	assert.Equal(t, []AIEntity{span, {
 		Kind: AIEntityKindTrace, Id: trace.ID.String(), Name: testutil.StrPtr("checkout"), Status: testutil.StrPtr("RUNNING"), Url: page,

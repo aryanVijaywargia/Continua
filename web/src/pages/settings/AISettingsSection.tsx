@@ -10,8 +10,10 @@ import {
   type AISettings,
   type AISettingsUpdate,
 } from '../../api/client';
+import { AI_SETTINGS_KEY } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
 import { DateTime } from '../../components/ui/DateTime';
+import { useAIEnabled } from '../../hooks/useAIEnabled';
 import { ConsentDialog, Fact, Field, ProviderOptions } from './AIControls';
 import { SettingsSection } from './SettingsSection';
 
@@ -39,18 +41,18 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * The model, key, connection test and redaction flag of the AI features. A
- * server without the ai flag (CONTINUA_AI_PREVIEW) answers 404 on /api/ai, and
- * then the section does not show.
+ * The model, key, connection test and redaction flag of the AI features. It
+ * does not show on a server without the ai flag (CONTINUA_AI_PREVIEW).
  */
 export function AISettingsSection({ projectId }: { projectId?: string }) {
   const queryClient = useQueryClient();
   // The redaction flag belongs to the project.
-  const queryKey = ['ai-settings', projectId ?? null];
-  const settingsQuery = useQuery({ queryKey, queryFn: fetchAISettings });
+  const queryKey = [...AI_SETTINGS_KEY, projectId ?? null];
+  const enabled = useAIEnabled();
+  const settingsQuery = useQuery({ queryKey, queryFn: fetchAISettings, enabled });
   const { data, error } = settingsQuery;
 
-  if ((error instanceof ApiError && error.status === 404) || (!data && !error)) {
+  if (!data && !error) {
     return null;
   }
 

@@ -2,16 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, type ReactNode } from 'react';
 import { Lock, ShieldAlert, X } from 'lucide-react';
 import { fetchProjects, type AISettings } from '../../api/client';
+import { PROVIDER_LABELS } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
-
-const PROVIDER_LABELS: Record<string, string> = {
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-  openrouter: 'OpenRouter',
-  ollama: 'Ollama',
-  lmstudio: 'LM Studio',
-  llamacpp: 'llama.cpp server',
-};
 
 function fieldClass(readOnly: boolean): string {
   return `h-8 w-full min-w-0 rounded-[3px] border border-line-strong px-2 font-mono text-[13px] outline-none focus-visible:border-accent ${

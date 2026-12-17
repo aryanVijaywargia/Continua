@@ -115,7 +115,8 @@ func NewDispatcher(router http.Handler, opts ...Option) *Dispatcher {
 // cut page of an offset-paged tool lost items, next_offset is the offset of the first
 // one, counted in items. A cursor cannot resume inside a page, so a cursor-paged tool is
 // called again with a smaller limit until its page fits, and the API's own next_cursor
-// resumes after that page.
+// resumes after that page. The next_offset of a window of text is the first character
+// that the cut window lacks.
 func (d *Dispatcher) Call(ctx context.Context, projectID uuid.UUID, name string, args json.RawMessage) (json.RawMessage, error) {
 	tool, ok := Lookup(name)
 	if !ok {
@@ -152,9 +153,15 @@ func (d *Dispatcher) call(ctx context.Context, tool *Tool, projectID uuid.UUID, 
 			// This page may fit the cap, but its result adds "truncated".
 			limit -= truncationRoom
 		}
+		window, isWindow := windowText(root)
 		page, cut, err := fit(root, limit)
 		if err != nil {
 			return nil, fmt.Errorf("tool %s: %w", name, err)
+		}
+		if cut && isWindow {
+			if err := d.resumeWindow(root, window); err != nil {
+				return nil, fmt.Errorf("tool %s: %w", name, err)
+			}
 		}
 		if page >= 0 && tool.Paging == pagingCursor {
 			if asked == 1 {

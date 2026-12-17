@@ -34,7 +34,7 @@ var Corpus = []Case{
 	{"URL password", "dsn postgres://continua:hunter2@db.internal:5432/app", "dsn postgres://continua:[SECRET_1]@db.internal:5432/app"},
 	{"JSON password", `{"user":"ann","password":"hunter2"}`, `{"user":"ann","password":"[SECRET_1]"}`},
 	{"JSON key with an escaped quote", `{"api_key": "a\"b"}`, `{"api_key": "[SECRET_1]"}`},
-	{"JSON header name", `{"X-Api-Key":"k1","Authorization":"Bearer eyJ"}`, `{"X-Api-Key":"[SECRET_1]","Authorization":"[SECRET_2]"}`},
+	{"JSON header name", `{"X-Api-Key":"k1-b7Qz","Authorization":"Bearer eyJ"}`, `{"X-Api-Key":"[SECRET_1]","Authorization":"[SECRET_2]"}`},
 	{"JSON inside a JSON string", `{"input":"{\"access_token\":\"ya29.a0AfH6\",\"n\":1}"}`,
 		`{"input":"{\"access_token\":\"[SECRET_1]\",\"n\":1}"}`},
 	{"token in a query string", "GET /cb?code=1&access_token=ya29a0AfH6SMB&state=x", "GET /cb?code=1&access_token=[SECRET_1]&state=x"},

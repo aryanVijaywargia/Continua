@@ -16,7 +16,8 @@ import (
 // The store searches the text as it is stored. For a request whose answer is redacted,
 // that search would tell whether a secret holds the words of a query, one guess at a time.
 // So a redactedSearch looks at each row that the store finds, and drops one that matches
-// only in its redacted parts.
+// only in its redacted parts. The order of the rows would tell the same, so it is the order
+// of a list without a query.
 
 const (
 	// A redacted search reads minRedactedBatch rows, then twice as many each time, up to
@@ -33,6 +34,11 @@ const (
 var errRedactedValue = errors.New("the search has a secret or personal data in it, such as a key or an email address, " +
 	"and this project redacts them (the setting \"Redact secrets and PII\"): search for another text")
 
+// errRedactedContains refuses an aggregation that tests a part of a text. Its counts would
+// tell whether a redacted value holds that part, and it returns no rows to check.
+var errRedactedContains = errors.New("this project redacts secrets and personal data (the setting \"Redact secrets and PII\"), " +
+	"so an aggregation takes the op contains for tags only: use eq or in with whole values, or find the rows with a search")
+
 // redactedSearch checks the rows of one search.
 type redactedSearch struct {
 	// redactor is not the one of the answer: a placeholder that only a dropped row used
@@ -41,14 +47,17 @@ type redactedSearch struct {
 	query    string
 	// words are the tokens of each word of the query.
 	words [][]string
+	// byWords reports that the store also finds a row that has each of the words.
+	byWords bool
 	// contains are the conditions on a part of a text. Each of their values is a string.
 	contains []store.Condition
 }
 
-// newRedactedSearch returns the check of a search with the query and the conditions. ctx has
-// a redactor. It fails with errRedactedValue when the query, a value of a condition or one of
-// equal, the values that a field must equal, holds a value that redaction replaces. After that, a condition that compares whole values needs no check: a
-// field with a redacted part equals no value that the caller may use.
+// newRedactedSearch returns the check of a search with the query and the conditions. It
+// fails with errRedactedValue when the query, a value of a condition or one of
+// equal, the values that a field must equal, holds a value that redaction replaces. After
+// that, a condition that compares whole values needs no check: a field with a redacted part
+// equals no value that the caller may use.
 func newRedactedSearch(query string, conditions []store.Condition, equal ...string) (*redactedSearch, error) {
 	rs := &redactedSearch{redactor: redact.New(), query: strings.ToLower(strings.TrimSpace(query))}
 	values := slices.Concat(equal, []string{query})
@@ -135,9 +144,10 @@ func (s *Server) searchTraces(ctx context.Context, filter *store.TraceFilter) (s
 	if !rs.checksRows() {
 		return s.store.ListTracesFiltered(ctx, *filter)
 	}
+	rs.byWords = s.store.SearchesPlainWords()
 	fetch := func(limit, offset int32) ([]store.TraceRead, error) {
 		batch := *filter
-		batch.Limit, batch.Offset = limit, offset
+		batch.Limit, batch.Offset, batch.Unranked = limit, offset, true
 		result, err := s.store.ListTracesFiltered(ctx, batch)
 		return result.Traces, err
 	}
@@ -156,8 +166,10 @@ func (rs *redactedSearch) showsTrace(ctx context.Context, s store.Store, scope s
 			return false, nil
 		}
 	}
-	row := []string{t.ID.String(), t.TraceID, deref(t.Name), deref(t.UserID), deref(t.SessionExternalID)}
-	queryShown := rs.query == "" || rs.queryMatchesShown(row)
+	row := []string{t.TraceID, deref(t.Name), deref(t.UserID), deref(t.SessionExternalID)}
+	// The store reads the id for such a query only.
+	onID := store.CanBePartOfID(rs.query) && strings.Contains(t.ID.String(), rs.query)
+	queryShown := rs.query == "" || onID || rs.queryMatchesShown(row)
 	if queryShown && len(onSpan) == 0 {
 		return true, nil
 	}
@@ -197,9 +209,10 @@ func (s *Server) searchSpans(ctx context.Context, search *store.SpanSearch) ([]s
 	if err != nil {
 		return nil, err
 	}
+	rs.byWords = s.store.SearchesPlainWords()
 	fetch := func(limit, offset int32) ([]store.SpanMatch, error) {
 		batch := *search
-		batch.Limit, batch.Offset = limit, offset
+		batch.Limit, batch.Offset, batch.Unranked = limit, offset, true
 		return s.store.SearchSpans(ctx, batch)
 	}
 	traces := map[uuid.UUID]*store.TraceRead{}
@@ -246,7 +259,7 @@ func (s *Server) searchSessions(ctx context.Context, filter *store.SessionFilter
 	defer cancel()
 	fetch := func(limit, offset int32) ([]store.SessionWithCount, error) {
 		batch := *filter
-		batch.Limit, batch.Offset = limit, offset
+		batch.Limit, batch.Offset, batch.Unranked = limit, offset, true
 		result, err := s.store.ListSessionsFiltered(ctx, batch)
 		return result.Sessions, err
 	}
@@ -254,6 +267,26 @@ func (s *Server) searchSessions(ctx context.Context, filter *store.SessionFilter
 		return rs.showsMatch([]string{session.ID.String(), session.ExternalID, deref(session.Name), deref(session.UserID)}), nil
 	})
 	return store.SessionSearchResult{Sessions: sessions[:min(len(sessions), int(filter.Limit))], Total: int64(kept)}, err
+}
+
+// aggregate is store.Aggregate, with the checks of newRedactedSearch when ctx has a
+// redactor. The order of two groups then does not compare a redacted name with another one.
+func (s *Server) aggregate(ctx context.Context, query *store.Aggregation) ([]store.AggregateGroup, error) {
+	if redact.FromContext(ctx) != nil {
+		conditions, err := query.Validate()
+		if err != nil {
+			return nil, err
+		}
+		rs, err := newRedactedSearch("", conditions)
+		if err != nil {
+			return nil, err
+		}
+		if len(rs.contains) > 0 {
+			return nil, errRedactedContains
+		}
+		query.TiesByID = true
+	}
+	return s.store.Aggregate(ctx, query)
 }
 
 // showsMatch reports whether the text that the answer shows explains why the query matched
@@ -279,8 +312,8 @@ func (rs *redactedSearch) queryMatchesShown(row []string) bool {
 	return rs.queryMatches(shown)
 }
 
-// queryMatches reports whether a text of row contains the query, or the texts together have
-// each of its words.
+// queryMatches reports whether a text of row contains the query or, with byWords, the texts
+// together have each of its words.
 func (rs *redactedSearch) queryMatches(row []string) bool {
 	tokens := make([][]token, len(row))
 	for i, text := range row {
@@ -289,7 +322,7 @@ func (rs *redactedSearch) queryMatches(row []string) bool {
 		}
 		tokens[i] = tokensOf(text)
 	}
-	return len(rs.words) > 0 && !slices.ContainsFunc(rs.words, func(word []string) bool {
+	return rs.byWords && len(rs.words) > 0 && !slices.ContainsFunc(rs.words, func(word []string) bool {
 		return !slices.ContainsFunc(tokens, func(tokens []token) bool { return len(findWord(tokens, word)) > 0 })
 	})
 }
