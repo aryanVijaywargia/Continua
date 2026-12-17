@@ -179,18 +179,29 @@ func TestTwoSessionsOfOneAgent(t *testing.T) {
 // one by one.
 func TestAnAgentLivesInItsOtherSession(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t, shortGrace)
-		first := f.agentLife("first")
-		other := first.connect(t)
-		one := first.connect(t)
-		one.write(t)
-		one.die()
-		assert.Equal(t, calls.ActionExecute, f.agentLife("second").connect(t).write(t).Action)
-
-		time.AfterFunc(100*time.Millisecond, other.die)
-		assert.Equal(t, calls.ActionReplay, f.agentLife("third").connect(t).write(t).Action)
-	})
+	for _, tt := range []struct {
+		name string
+		ends time.Duration
+		want calls.Action
+	}{
+		{"lives", time.Hour, calls.ActionExecute},
+		{"ends", 100 * time.Millisecond, calls.ActionReplay},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				first := f.agentLife("first")
+				other := first.connect(t)
+				one := first.connect(t)
+				one.write(t)
+				one.die()
+				timer := time.AfterFunc(tt.ends, other.die)
+				defer timer.Stop()
+				assert.Equal(t, tt.want, f.agentLife("second").connect(t).write(t).Action)
+			})
+		})
+	}
 }
 
 // When a shim cannot tell whether the agent before it is its own, no result comes in silence:
