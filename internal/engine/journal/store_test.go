@@ -231,7 +231,7 @@ func TestRacingFirstWritesCreateTheTablesOnce(t *testing.T) {
 			}
 
 			assert.Equal(t, []string{
-				"engine_denied_calls", "engine_executors", "engine_gates", "engine_payloads", "engine_policy", "engine_runs",
+				"engine_denied_calls", "engine_executors", "engine_gates", "engine_pass_calls", "engine_payloads", "engine_policy", "engine_runs",
 				"engine_steps", "engine_taken_calls",
 			}, engineTables(t, f.db))
 			migrations, err := fs.Glob(engineschema.Migrations, "*.sql")
@@ -439,6 +439,8 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 		steps    = "SEARCH engine_steps USING INDEX "
 		bySeq    = steps + "sqlite_autoindex_engine_steps_1 (run_id=? AND seq=?)"
 		keyRange = "step_key>? AND step_key<?)"
+
+		passCalls = "SEARCH engine_pass_calls USING PRIMARY KEY (run_id=? AND pass_id=? AND called=? AND began=?"
 	)
 	for _, tt := range []struct {
 		query string
@@ -448,10 +450,12 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 		{"ListOpenWrites :many", []string{steps + "idx_engine_steps_open (run_id=? AND " + keyRange}},
 		{"ListStepsDenied :many", []string{bySeq, "idx_engine_denied_calls_pass (run_id=? AND pass_id=?)"}},
 		{"ListStepsOwed :many", []string{bySeq, "idx_engine_denied_calls_pass (run_id=? AND pass_id=?)"}},
-		{"NextExecutorWithResults :one", []string{steps + "idx_engine_steps_result (run_id=? AND executor_id>?)"}},
-		{"GetOldestResult :one", []string{
-			bySeq, "SEARCH result USING INDEX idx_engine_steps_result (run_id=? AND executor_id=? AND " + keyRange,
+		{"NextExecutorWithOutcomes :one", []string{steps + "idx_engine_steps_outcome (run_id=? AND executor_id>?)"}},
+		{"GetOldestOutcome :one", []string{
+			steps + "idx_engine_steps_outcome (run_id=? AND executor_id=? AND args_hash=? AND tool=? AND step_name=?)",
 		}},
+		{"GetPassCall :one", []string{passCalls + " AND args_hash=?)"}},
+		{"GetPassCallWithAnyArgs :one", []string{passCalls + ")"}},
 	} {
 		t.Run(tt.query, func(t *testing.T) {
 			_, query, found := strings.Cut(string(source), "-- name: "+tt.query+"\n")
@@ -474,6 +478,9 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 				assert.Contains(t, strings.Join(plan, "\n"), want)
 			}
 			assert.NotContains(t, strings.Join(plan, "\n"), "SCAN")
+			if strings.HasPrefix(tt.query, "GetOldestOutcome") {
+				assert.NotContains(t, strings.Join(plan, "\n"), "TEMP B-TREE", "the index has the order")
+			}
 		})
 	}
 }

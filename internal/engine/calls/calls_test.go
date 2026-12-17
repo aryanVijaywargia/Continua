@@ -430,6 +430,60 @@ func TestTwoLivePassesBothRunTheirCalls(t *testing.T) {
 	assert.Equal(t, 2, up.calls)
 }
 
+// A pass that ran a call itself is past what the passes before it left, so a result that a
+// parallel pass leaves later is not its own: each further call of the pass runs.
+func TestAPassThatRanACallGetsNoResultOfAParallelPass(t *testing.T) {
+	t.Parallel()
+	merge := func(a *agent) *calls.Call { return a.mergeCall(`{"msg":"ping"}`) }
+	users := func(a *agent) *calls.Call {
+		return a.stepCall("charge", fmt.Sprintf(`{"user":"%s-%d"}`, a.id, a.calls))
+	}
+	for _, tt := range []struct {
+		name string
+		call func(*agent) *calls.Call
+		// parallel is how many calls the other pass makes before it ends.
+		parallel int
+	}{
+		{"a write", merge, 1},
+		{"a write with the same number", merge, 3},
+		{"a read", func(a *agent) *calls.Call { return a.readCall(`{"status":"ci"}`) }, 3},
+		{"steps with one name and other arguments", users, 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				var up upstream
+				first, second := f.attach(t, "shim-1"), f.attach(t, "shim-2")
+				for range tt.parallel {
+					require.Equal(t, calls.ActionExecute, up.run(t, f, tt.call(first)).Action)
+				}
+				require.Equal(t, calls.ActionExecute, up.run(t, f, tt.call(second)).Action)
+				first.die()
+				for range 3 {
+					assert.Equal(t, calls.ActionExecute, up.run(t, f, tt.call(second)).Action)
+				}
+				assert.Equal(t, tt.parallel+4, up.calls)
+			})
+		})
+	}
+
+	t.Run("a later pass took its step over", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, shortGrace)
+		var up upstream
+		first := f.attach(t, "shim-1")
+		up.run(t, f, merge(first))
+		first.die() // the connection broke, the process did not die
+		second := f.attach(t, "shim-2")
+		require.Equal(t, calls.ActionReplay, up.run(t, f, merge(second)).Action)
+		require.Equal(t, calls.ActionExecute, up.run(t, f, merge(second)).Action)
+		second.die()
+		f.attach(t, "shim-1")
+		assert.Equal(t, calls.ActionExecute, up.run(t, f, merge(first)).Action)
+	})
+}
+
 // The server learns that a pass died when its attachment ends, and the next pass can begin
 // a call before that. A write that would run beside an equal one of the other pass waits for
 // it a moment, and then gets what that pass left. Every other call is answered at once.
@@ -847,6 +901,18 @@ func TestAbandonedCalls(t *testing.T) {
 		})
 	}
 
+	t.Run("its pass lives", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newFixture(t, shortGrace)
+			f.begin(t, f.attach(t, "shim-1").mergeCall(`{}`))
+			f.exec(t, abandon)
+			start := time.Now()
+			assert.Equal(t, calls.ActionExecute, f.begin(t, f.attach(t, "shim-2").mergeCall(`{}`)).Action)
+			assert.Zero(t, time.Since(start), "no wait for a pass that did not make the call")
+		})
+	})
+
 	t.Run("a pass was denied for it", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, shortGrace)
@@ -920,6 +986,101 @@ func TestANamedStepWithOtherArguments(t *testing.T) {
 		}
 		pass.die()
 	}
+	assert.Equal(t, 1, up.calls)
+}
+
+// A new pass can call steps with one name in another order, as a program does that starts
+// them at the same time. Each call gets the outcome for its own arguments. A call whose
+// outcome another one got does not run again: nothing else tells its caller that it ran.
+func TestNamedStepsInAnotherOrder(t *testing.T) {
+	t.Parallel()
+	const refused = "refused" // the outcome of a user whose name starts with it
+	for _, tt := range []struct {
+		name          string
+		first, second []string
+		want          []string
+	}{
+		{"one is done", []string{"anna"}, []string{"bob", "anna", "anna"}, []string{"anna, diverged", "deny", "deny"}},
+		{"both are done", []string{"anna", "bob"}, []string{"bob", "anna", "carol"}, []string{"bob", "anna", "execute"}},
+		{"a new one in between", []string{"anna", "bob"}, []string{"bob", "carol", "anna"}, []string{"bob", "execute", "anna"}},
+		{"one failed", []string{"anna", "refused-bob"}, []string{"refused-bob", "anna"}, []string{refused, "anna"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			f := newFixture(t, shortGrace)
+			sent := make(map[string]int)
+			charge := func(pass *agent, user string) string {
+				c := pass.stepCall("charge", fmt.Sprintf(`{"user":%q}`, user))
+				answer := f.begin(t, c)
+				again := f.begin(t, c)
+				assert.Equal(t, []any{answer.Action, answer.Reason}, []any{again.Action, again.Reason}, "the begin, sent again")
+				switch answer.Action {
+				case calls.ActionExecute:
+					sent[user]++
+					done := &calls.Completion{ClientCallID: c.ClientCallID, Result: json.RawMessage(fmt.Sprintf("%q", user))}
+					if reason, failed := refused, strings.HasPrefix(user, refused); failed {
+						done.Result, done.Error = nil, &reason
+					}
+					_, err := calls.Complete(ctx, f.engine, f.project, f.run.ID, answer.Step.Seq, done)
+					require.NoError(t, err)
+				case calls.ActionReplay:
+					got := strings.Trim(string(answer.Value), `"`)
+					if answer.Step.Diverged {
+						got += ", diverged"
+					}
+					return got
+				case calls.ActionDeny:
+					if answer.Reason == refused {
+						return refused
+					}
+					assert.Contains(t, answer.Reason, "does not run")
+				case calls.ActionWait:
+				}
+				return string(answer.Action)
+			}
+			first := f.attach(t, "sdk-1")
+			for _, user := range tt.first {
+				require.Equal(t, "execute", charge(first, user))
+			}
+			first.die()
+			second := f.attach(t, "sdk-2")
+			var got []string
+			for _, user := range tt.second {
+				got = append(got, charge(second, user))
+			}
+			assert.Equal(t, tt.want, got)
+			second.die()
+
+			// In the first order again, every step has its own outcome, or runs now.
+			third := f.attach(t, "sdk-3")
+			for _, user := range tt.first {
+				assert.Contains(t, []string{user, refused}, charge(third, user))
+			}
+			for _, user := range tt.second {
+				if sent[user] == 0 {
+					assert.Equal(t, "execute", charge(third, user))
+				}
+				assert.Equal(t, 1, sent[user], user)
+			}
+		})
+	}
+}
+
+// A live pass that got the outcome of a step for a call with other arguments does not keep
+// it from the call that ran.
+func TestANamedStepWhoseOutcomeALivePassGot(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	var up upstream
+	first := f.attach(t, "sdk-1")
+	up.run(t, f, first.stepCall("charge", `{"user":"anna"}`))
+	first.die()
+	require.True(t, up.run(t, f, f.attach(t, "sdk-2").stepCall("charge", `{"user":"bob"}`)).Step.Diverged)
+
+	answer := up.run(t, f, f.attach(t, "sdk-3").stepCall("charge", `{"user":"anna"}`))
+	assert.Equal(t, calls.ActionReplay, answer.Action)
+	assert.False(t, answer.Step.Diverged)
 	assert.Equal(t, 1, up.calls)
 }
 

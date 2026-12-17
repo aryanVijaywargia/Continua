@@ -34,7 +34,25 @@ func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Ru
 	}}
 }
 
-// answer finds or makes the step of the call, and answers for it.
+// answer finds or makes the step of the call, and answers for it. A new pass replays the
+// history of the passes that are gone. It gets each recorded outcome at most once. A write
+// is never dropped and never repeated in silence: when the server can be sure of neither,
+// it denies the call. The first rule that applies decides:
+//
+//  1. repeated: a begin that the caller sends again gets the answer for its step.
+//  2. owed: the pass was denied for an equal call, whose outcome is known now. It gets it.
+//  3. Began: the pass began a step for this call itself, so it is past the history of the
+//     call and on its own. It gets no outcome of another pass any more: go on with rule 7.
+//  4. sameOccurrence: the step of a gone pass with the arguments and the number of the call.
+//  5. leftOver: the oldest outcome of a gone pass for these arguments at any other number.
+//  6. otherArguments: for a step with a name, the one of a gone pass with the same number
+//     and other arguments, unless the pass is on its own for the name or was denied for it.
+//  7. heldUp: a write that may have run, in another pass or for another call of this one,
+//     is denied. One that a live pass made too waits for that pass a moment.
+//  8. begun: the call runs, as a new step.
+//
+// Rule 3 has a price. A write that runs beside a pass that died unseen (leaveWait) puts the
+// new pass on its own, and its next equal calls run too.
 func (b *beginning) answer(ctx context.Context) (Answer, error) {
 	if a, found, err := b.repeated(ctx); found || err != nil {
 		return a, err
@@ -42,9 +60,15 @@ func (b *beginning) answer(ctx context.Context) (Answer, error) {
 	if err := b.tx.TouchRun(ctx, b.run.ID); err != nil {
 		return Answer{}, err
 	}
-	for _, find := range []func(context.Context) (Answer, bool, error){
-		b.sameOccurrence, b.owed, b.leftOver, b.heldUp,
-	} {
+	onItsOwn, err := b.tx.Began(ctx, b.lookup, false)
+	if err != nil {
+		return Answer{}, err
+	}
+	rules := []func(context.Context) (Answer, bool, error){b.owed}
+	if !onItsOwn {
+		rules = append(rules, b.sameOccurrence, b.leftOver, b.otherArguments)
+	}
+	for _, find := range append(rules, b.heldUp) {
 		if a, found, err := find(ctx); found || err != nil {
 			return a, err
 		}
@@ -107,61 +131,92 @@ func (b *beginning) answerDenied(ctx context.Context, st *journal.Step) (Answer,
 	case !b.sameArgs(st):
 		return deny(st, notToldApart), nil
 	}
+	if _, err := b.tx.GivenAway(ctx, b.lookup); err == nil {
+		return deny(st, givenAway), nil
+	} else if !errors.Is(err, journal.ErrNotFound) {
+		return Answer{}, err
+	}
 	return deny(st, "The same call was in doubt when this one began, so this one was denied. "+
 		"Its outcome is known now. Make the call again."), nil
 }
 
-// notToldApart denies a write with a name in a pass that was denied for that name.
-const notToldApart = "A step with this name was in doubt when this pass called it, so the calls of that name can no " +
-	"longer be told apart. This call may have run before, so it does not run in this pass. Start the program again."
+// The reasons to deny a write with a name.
+const (
+	// givenAway is for a call whose outcome another call of the pass got.
+	givenAway = "Another call of this pass with the same step name got the recorded outcome of this call, because " +
+		"their order changed. This call ran before, so it does not run again. Give each step its own name."
+	// notToldApart is for a pass that was denied for the name.
+	notToldApart = "This pass was denied for a step with this name, so the calls of that name can no longer be told " +
+		"apart. This call may have run before, so it does not run in this pass. A new pass can make it again when the " +
+		"outcome of that step is known."
+)
 
 // sameOccurrence gives the call the step that an earlier pass left for it: the first one
-// with its call key and occurrence whose executor is gone. A step with a name is the same
-// with other arguments too, unless the pass was denied for that name: it then counted the
-// denied calls, so its numbers are no longer those of the earlier pass.
-func (b *beginning) sameOccurrence(ctx context.Context) (a Answer, found bool, err error) {
+// with its arguments and occurrence whose executor is gone.
+func (b *beginning) sameOccurrence(ctx context.Context) (Answer, bool, error) {
+	return b.atOccurrence(ctx, true)
+}
+
+// otherArguments is sameOccurrence for a step with a name: with other arguments it is the
+// same step too, while the numbers of the pass can be those of the earlier one. They no
+// longer are after the pass began a step of the name itself, or was denied for the name and
+// counted that call.
+func (b *beginning) otherArguments(ctx context.Context) (Answer, bool, error) {
+	if b.call.StepName == nil {
+		return Answer{}, false, nil
+	}
+	if onItsOwn, err := b.tx.Began(ctx, b.lookup, true); onItsOwn || err != nil {
+		return Answer{}, false, err
+	}
+	if denied, err := b.tx.StepsDenied(ctx, b.lookup); len(denied) > 0 || err != nil {
+		return Answer{}, false, err
+	}
+	return b.atOccurrence(ctx, false)
+}
+
+func (b *beginning) atOccurrence(ctx context.Context, sameArgs bool) (a Answer, found bool, err error) {
 	steps, err := b.tx.StepsByOccurrence(ctx, b.lookup, b.call.Occurrence)
 	if err != nil {
 		return Answer{}, false, err
 	}
 	for i := range steps {
 		st := &steps[i]
-		if st.ExecutorID == nil || !b.sameCall(st) {
+		// A step that did not go upstream leaves nothing. A call that takes its gate over
+		// is #588.
+		open := st.Status == journal.StepStatusRunning || st.Status == journal.StepStatusInDoubt
+		if st.ExecutorID == nil || !b.sameCall(st) || b.sameArgs(st) != sameArgs || !open && !hasOutcome(st) {
 			continue
 		}
-		if !b.sameArgs(st) {
-			if denied, err := b.tx.StepsDenied(ctx, b.lookup); err != nil {
-				return Answer{}, false, err
-			} else if len(denied) > 0 {
-				continue
-			}
-		}
-		if gone, err := b.gone(*st.ExecutorID); err != nil {
+		if left, err := b.left(st); err != nil {
 			return Answer{}, false, err
-		} else if !gone {
+		} else if !left {
 			continue
 		}
-		switch st.Status {
-		case journal.StepStatusCompleted, journal.StepStatusReplayed, journal.StepStatusFailed:
-			a, err := b.resume(ctx, st)
-			return a, true, err
-		case journal.StepStatusRunning:
-			// The call can be a write for this pass.
+		switch {
+		case hasOutcome(st):
+			a, err = b.resume(ctx, st)
+		case st.Status == journal.StepStatusInDoubt:
+			// The step stays with its call, whose late result can still settle it.
+			a, err = b.deny(ctx, st, inDoubt)
+		default:
+			// A read runs again. The call can be a write for this pass.
 			if a, found, err := b.heldUp(ctx); found || err != nil {
 				return a, found, err
 			}
-			a, err := b.runAgain(ctx, st)
-			return a, true, err
-		case journal.StepStatusInDoubt:
-			// The step stays with its call, whose late result can still settle it.
-			a, err := b.deny(ctx, st, inDoubt)
-			return a, true, err
-		case journal.StepStatusAwaitingGate, journal.StepStatusPending, journal.StepStatusAbandoned,
-			journal.StepStatusSuperseded:
-			// The call did not go upstream. A call that takes its gate over is #588.
+			a, err = b.runAgain(ctx, st)
 		}
+		return a, true, err
 	}
 	return Answer{}, false, nil
+}
+
+// left reports whether the step of another pass is left for the call: its executor is gone,
+// or only used its outcome for a call with other arguments than those that ran.
+func (b *beginning) left(st *journal.Step) (bool, error) {
+	if st.Resumed && st.Diverged && b.sameArgs(st) {
+		return true, nil
+	}
+	return b.gone(*st.ExecutorID)
 }
 
 // gone reports whether the executor, which has the same call, is gone. It fails while
@@ -204,13 +259,14 @@ func (b *beginning) owed(ctx context.Context) (a Answer, found bool, err error) 
 	return Answer{}, false, nil
 }
 
-// leftOver gives the call the oldest result that a dead pass left for it at any other
+// leftOver gives the call the oldest outcome that a dead pass left for it at any other
 // occurrence. Passes do not count the same: a pass that was denied made its call more
-// often, and two passes that lived at the same time had the same numbers.
+// often, two passes that lived at the same time had the same numbers, and the calls of one
+// step name can change their order.
 func (b *beginning) leftOver(ctx context.Context) (a Answer, found bool, err error) {
 	var oldest *journal.Step
 	for executorID := ""; ; {
-		executorID, err = b.tx.NextExecutorWithResults(ctx, b.run.ID, executorID)
+		executorID, err = b.tx.NextExecutorWithOutcomes(ctx, b.run.ID, executorID)
 		if errors.Is(err, journal.ErrNotFound) {
 			break
 		}
@@ -220,16 +276,16 @@ func (b *beginning) leftOver(ctx context.Context) (a Answer, found bool, err err
 		if executorID == b.call.ExecutorID {
 			continue
 		}
-		st, err := b.tx.OldestResult(ctx, b.lookup, executorID)
+		st, err := b.tx.OldestOutcome(ctx, b.lookup, executorID)
 		if errors.Is(err, journal.ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			return Answer{}, false, err
 		}
-		if gone, err := b.gone(executorID); err != nil {
+		if left, err := b.left(&st); err != nil {
 			return Answer{}, false, err
-		} else if gone && (oldest == nil || st.Seq < oldest.Seq) {
+		} else if left && (oldest == nil || st.Seq < oldest.Seq) {
 			oldest = &st
 		}
 	}
@@ -243,6 +299,11 @@ func (b *beginning) leftOver(ctx context.Context) (a Answer, found bool, err err
 // resume gives the call the outcome of a step of an earlier pass.
 func (b *beginning) resume(ctx context.Context, st *journal.Step) (Answer, error) {
 	st.Resumed, st.Diverged = true, !b.sameArgs(st)
+	if st.Diverged {
+		if err := b.tx.KeepPassCall(ctx, b.lookup, st, false); err != nil {
+			return Answer{}, err
+		}
+	}
 	return b.take(ctx, st)
 }
 
@@ -286,9 +347,9 @@ func (b *beginning) take(ctx context.Context, st *journal.Step) (Answer, error) 
 // heldUp is the last check before a call runs. It denies a write while an equal write of
 // the run is in doubt, also when the executor of that one is live again: its result is
 // still not known. It fails while nobody knows whether an equal write that runs is in
-// doubt. A step with a name is equal with any arguments, and after a denial nothing tells
-// the calls of that name in the pass apart: those that found no outcome with their
-// arguments stay denied until the next pass.
+// doubt. A step with a name is equal with any arguments. It is denied too when another call
+// of the pass got its outcome, and when the pass was denied for its name: then nothing
+// tells whether a call that found no outcome with its arguments ran before.
 func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error) {
 	if b.call.effect() != journal.StepEffectWrite {
 		return Answer{}, false, nil
@@ -312,6 +373,12 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 	}
 	if b.call.StepName == nil {
 		return Answer{}, false, b.leaving()
+	}
+	if st, err := b.tx.GivenAway(ctx, b.lookup); err == nil {
+		a, err := b.deny(ctx, &st, givenAway)
+		return a, true, err
+	} else if !errors.Is(err, journal.ErrNotFound) {
+		return Answer{}, false, err
 	}
 	denied, err := b.tx.StepsDenied(ctx, b.lookup)
 	if err != nil {
@@ -382,6 +449,9 @@ func (b *beginning) begun(ctx context.Context) (Answer, error) {
 		UndoState: journal.UndoStateNone, SpanID: newSpanID(), StartedAt: &now,
 	})
 	if err != nil {
+		return Answer{}, err
+	}
+	if err := b.tx.KeepPassCall(ctx, b.lookup, &st, true); err != nil {
 		return Answer{}, err
 	}
 	if err := b.openSpan(ctx, &st, now); err != nil {

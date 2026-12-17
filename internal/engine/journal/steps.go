@@ -2,7 +2,9 @@ package journal
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -318,28 +320,96 @@ func (r reader) StepsByOccurrence(ctx context.Context, c *PassCall, occurrence i
 	return stepsWithCallKey(rows, c.Key)
 }
 
-// NextExecutorWithResults returns the first executor after this one, in the order of their
-// ids, that holds a step of the run with a result. It returns ErrNotFound after the last.
-func (r reader) NextExecutorWithResults(ctx context.Context, runID uuid.UUID, after string) (string, error) {
-	id, err := r.q.NextExecutorWithResults(ctx, enginesqlite.NextExecutorWithResultsParams{RunID: runID, AfterExecutorID: &after})
+// NextExecutorWithOutcomes returns the first executor after this one, in the order of their
+// ids, that holds a step of the run with a result or an error. It returns ErrNotFound after
+// the last.
+func (r reader) NextExecutorWithOutcomes(ctx context.Context, runID uuid.UUID, after string) (string, error) {
+	id, err := r.q.NextExecutorWithOutcomes(ctx, enginesqlite.NextExecutorWithOutcomesParams{RunID: runID, AfterExecutorID: &after})
 	if err != nil {
-		return "", rowErr(err, fmt.Sprintf("executor with results of run %s after %q", runID, after))
+		return "", rowErr(err, fmt.Sprintf("executor with outcomes of run %s after %q", runID, after))
 	}
 	return id, nil
 }
 
-// OldestResult returns the executor's oldest step with a result for the call, at any
-// occurrence and with the same arguments. It leaves out the steps that the pass had before.
-func (r reader) OldestResult(ctx context.Context, c *PassCall, executorID string) (Step, error) {
-	from, to := stepKeys(c.Key)
-	row, err := r.q.GetOldestResult(ctx, enginesqlite.GetOldestResultParams{
-		RunID: c.RunID, ExecutorID: &executorID, FromKey: from, ToKey: to, Kind: string(c.Kind),
+// OldestOutcome returns the executor's oldest step with a result or an error for the call,
+// at any occurrence and with the same arguments. It leaves out the steps that the pass had
+// before.
+func (r reader) OldestOutcome(ctx context.Context, c *PassCall, executorID string) (Step, error) {
+	row, err := r.q.GetOldestOutcome(ctx, enginesqlite.GetOldestOutcomeParams{
+		RunID: c.RunID, ExecutorID: &executorID, Kind: string(c.Kind),
 		Server: c.Server, Tool: c.Tool, StepName: c.StepName, ArgsHash: &c.ArgsHash, PassID: &c.PassID,
 	})
 	if err != nil {
-		return Step{}, rowErr(err, fmt.Sprintf("result for %q of executor %q in run %s", c.Key, executorID, c.RunID))
+		return Step{}, rowErr(err, fmt.Sprintf("outcome for %q of executor %q in run %s", c.Key, executorID, c.RunID))
 	}
 	return stepFromRow(&row)
+}
+
+// called is what the call names, without its arguments. Unlike a call key, no two calls
+// share it.
+func (c *PassCall) called() (string, error) {
+	called, err := json.Marshal([]any{c.Kind, c.Server, c.Tool, c.StepName})
+	if err != nil {
+		return "", fmt.Errorf("encode what %q calls: %w", c.Key, err)
+	}
+	return string(called), nil
+}
+
+// KeepPassCall records for Began that the pass began the step itself, or for GivenAway that
+// its call got the outcome of the step, which has other arguments.
+func (t *Tx) KeepPassCall(ctx context.Context, c *PassCall, st *Step, began bool) error {
+	called, err := c.called()
+	if err != nil {
+		return err
+	}
+	err = t.q.InsertPassCall(ctx, enginesqlite.InsertPassCallParams{
+		RunID: c.RunID, PassID: c.PassID, Called: called, Began: flag(began), ArgsHash: *st.ArgsHash, Seq: st.Seq,
+	})
+	if err != nil {
+		return fmt.Errorf("keep %s for pass %q: %w", stepName(st.RunID, st.Seq), c.PassID, err)
+	}
+	return nil
+}
+
+// Began reports whether the pass began a step for the call itself, or with anyArgs for the
+// call with any arguments.
+func (r reader) Began(ctx context.Context, c *PassCall, anyArgs bool) (bool, error) {
+	called, err := c.called()
+	if err != nil {
+		return false, err
+	}
+	if anyArgs {
+		_, err = r.q.GetPassCallWithAnyArgs(ctx, enginesqlite.GetPassCallWithAnyArgsParams{
+			RunID: c.RunID, PassID: c.PassID, Called: called, Began: 1,
+		})
+	} else {
+		_, err = r.q.GetPassCall(ctx, enginesqlite.GetPassCallParams{
+			RunID: c.RunID, PassID: c.PassID, Called: called, Began: 1, ArgsHash: c.ArgsHash,
+		})
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("whether pass %q of run %s began %q: %w", c.PassID, c.RunID, c.Key, err)
+	}
+	return true, nil
+}
+
+// GivenAway returns the step with the arguments of the call whose outcome the pass got for
+// a call with other arguments.
+func (r reader) GivenAway(ctx context.Context, c *PassCall) (Step, error) {
+	called, err := c.called()
+	if err != nil {
+		return Step{}, err
+	}
+	seq, err := r.q.GetPassCall(ctx, enginesqlite.GetPassCallParams{
+		RunID: c.RunID, PassID: c.PassID, Called: called, Began: 0, ArgsHash: c.ArgsHash,
+	})
+	if err != nil {
+		return Step{}, rowErr(err, fmt.Sprintf("step for %q of run %s that pass %q gave away", c.Key, c.RunID, c.PassID))
+	}
+	return r.Step(ctx, c.RunID, seq)
 }
 
 // OpenWrites returns the run's write steps with the key of the call that run or are in

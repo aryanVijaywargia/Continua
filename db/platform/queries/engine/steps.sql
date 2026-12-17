@@ -132,29 +132,45 @@ WHERE engine_steps.run_id = sqlc.arg(run_id)
          AND engine_taken_calls.pass_id = sqlc.arg(pass_id)) = 0
 ORDER BY seq;
 
--- name: NextExecutorWithResults :one
+-- name: NextExecutorWithOutcomes :one
 -- The executors of a run one by one, each with one search: a run has few of them, and
 -- each can have thousands of steps.
 SELECT CAST(executor_id AS TEXT) FROM engine_steps
 WHERE run_id = sqlc.arg(run_id) AND executor_id > sqlc.arg(after_executor_id)
-  AND status IN ('completed', 'replayed')
+  AND status IN ('completed', 'replayed', 'failed')
 ORDER BY executor_id
 LIMIT 1;
 
--- name: GetOldestResult :one
--- The executor's oldest step with a result for a call, that the pass never had.
+-- name: GetOldestOutcome :one
+-- The executor's oldest step with an outcome for a call, that the pass never had. The index
+-- has the steps of a call in seq order, so the search ends at the first one.
 SELECT * FROM engine_steps
-WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.seq = (
-    SELECT min(result.seq) FROM engine_steps AS result
-    WHERE result.run_id = sqlc.arg(run_id) AND result.executor_id = sqlc.arg(executor_id)
-      AND result.status IN ('completed', 'replayed')
-      AND result.step_key >= sqlc.arg(from_key) AND result.step_key < sqlc.arg(to_key)
-      AND result.kind = sqlc.arg(kind) AND result.server IS sqlc.narg(server)
-      AND result.tool IS sqlc.narg(tool) AND result.step_name IS sqlc.narg(step_name)
-      AND result.args_hash = sqlc.arg(args_hash) AND result.pass_id <> sqlc.arg(pass_id)
-      AND (SELECT count(*) FROM engine_taken_calls
-           WHERE engine_taken_calls.run_id = result.run_id AND engine_taken_calls.seq = result.seq
-             AND engine_taken_calls.pass_id = sqlc.arg(pass_id)) = 0);
+WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.executor_id = sqlc.arg(executor_id)
+  AND engine_steps.status IN ('completed', 'replayed', 'failed')
+  AND engine_steps.args_hash = sqlc.arg(args_hash) AND engine_steps.tool IS sqlc.narg(tool)
+  AND engine_steps.step_name IS sqlc.narg(step_name) AND engine_steps.server IS sqlc.narg(server)
+  AND engine_steps.kind = sqlc.arg(kind) AND engine_steps.pass_id <> sqlc.arg(pass_id)
+  AND (SELECT count(*) FROM engine_taken_calls
+       WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
+         AND engine_taken_calls.pass_id = sqlc.arg(pass_id)) = 0
+ORDER BY engine_steps.seq
+LIMIT 1;
+
+-- name: InsertPassCall :exec
+INSERT INTO engine_pass_calls (run_id, pass_id, called, began, args_hash, seq)
+VALUES (sqlc.arg(run_id), sqlc.arg(pass_id), sqlc.arg(called), sqlc.arg(began), sqlc.arg(args_hash), sqlc.arg(seq))
+ON CONFLICT DO NOTHING;
+
+-- name: GetPassCall :one
+SELECT seq FROM engine_pass_calls
+WHERE run_id = sqlc.arg(run_id) AND pass_id = sqlc.arg(pass_id) AND called = sqlc.arg(called)
+  AND began = sqlc.arg(began) AND args_hash = sqlc.arg(args_hash);
+
+-- name: GetPassCallWithAnyArgs :one
+SELECT seq FROM engine_pass_calls
+WHERE run_id = sqlc.arg(run_id) AND pass_id = sqlc.arg(pass_id) AND called = sqlc.arg(called)
+  AND began = sqlc.arg(began)
+LIMIT 1;
 
 -- name: InsertTakenCall :exec
 INSERT INTO engine_taken_calls (run_id, client_call_id, pass_id, seq)

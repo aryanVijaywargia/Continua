@@ -33,6 +33,10 @@ type modelMode struct {
 	restart bool
 	// slow lets the server see the death of a pass only when the next one is at work.
 	slow bool
+	// shuffle puts the program into another order in each pass.
+	shuffle bool
+	// beside lets another agent work in the run at the same time, with the same calls.
+	beside bool
 }
 
 // modelItem is one call of the program. id names its effect on the upstream.
@@ -64,20 +68,55 @@ type model struct {
 	// volatile puts the number of the pass into the arguments of the SDK steps, as a
 	// program does that sends the time.
 	volatile bool
-	// ran counts the calls that went upstream, and want is how many the program has.
+	// ran counts the calls that went upstream, and want is how many the program has. The
+	// agent beside it adds its own.
 	ran, want map[string]int
 	made      []*modelCall
 	// lost are the calls of dead passes that ran, and whose result did not arrive yet.
 	lost []*modelCall
 	log  []string
 
-	// The pass that lives now: how many more things it does before it dies, the steps
-	// that denied it, the steps it got an outcome of, and the executors of dead passes
-	// that attached again while it lives.
-	pass        *agent
-	life        int
+	// The pass that is at work, the one of the agent beside it, which can be nil, and the
+	// executors of dead passes that attached again while the pass lives.
+	pass, beside *modelPass
+	back         map[string]func()
+}
+
+// modelPass is a pass that lives.
+type modelPass struct {
+	*agent
+	life int // how many more things it does before it dies
+	// denied are the steps that denied it, and got those whose outcome it got.
 	denied, got map[int64]bool
-	back        map[string]func()
+	// told counts the calls whose caller knows that they did not run: they were denied, or
+	// got the outcome of a step with other arguments.
+	told map[string]int
+	// wanted counts the calls since the pass first ran one like it, with that one, and
+	// done how many of them ran or were denied. A step counts under its name too.
+	wanted, done map[string]int
+}
+
+func (m *model) attach(id string, life int) *modelPass {
+	return &modelPass{
+		agent: m.f.attach(m.t, id), life: life, denied: map[int64]bool{}, got: map[int64]bool{},
+		told: map[string]int{}, wanted: map[string]int{}, done: map[string]int{},
+	}
+}
+
+// count counts a call of the pass that ran, was denied, or got a recorded outcome. After a
+// pass ran a call, each further one that it wants must run or be denied: none is dropped.
+func (p *modelPass) count(keys []string, ran, denied bool) (dropped bool) {
+	for _, key := range keys {
+		if key == "" || p.wanted[key] == 0 && !ran {
+			continue
+		}
+		p.wanted[key]++
+		if ran || denied {
+			p.done[key]++
+		}
+		dropped = dropped || p.done[key] < p.wanted[key]
+	}
+	return dropped
 }
 
 func (m *model) logf(format string, args ...any) { m.log = append(m.log, fmt.Sprintf(format, args...)) }
@@ -93,8 +132,8 @@ func (m *model) chance(oneIn int) bool { return m.random.IntN(oneIn) == 0 }
 
 // TestRandomProgramsRunEachWriteOnce checks the promise of the call protocol from the side
 // of the upstream (#455): however the passes of a program die, and whatever arrives late or
-// twice, no write runs more often than the program makes it. A pass that finds nothing in
-// doubt also finishes the program, so nothing that should run is missing.
+// twice, no write runs more often than the program makes it, and none is missing unless its
+// caller was told. A pass that finds nothing in doubt is not denied.
 func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 	t.Parallel()
 	const seeds = 60
@@ -106,6 +145,9 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 		{name: "old requests", retries: 1, resend: true, restart: true},
 		{name: "everything", retries: 3, late: true, back: true, resend: true, restart: true},
 		{name: "the server sees deaths late", retries: 2, late: true, slow: true},
+		{name: "steps in another order", retries: 1, late: true, restart: true, shuffle: true},
+		{name: "two agents", retries: 1, late: true, restart: true, beside: true},
+		{name: "two agents, steps in another order", retries: 2, late: true, restart: true, shuffle: true, beside: true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			t.Parallel()
@@ -132,7 +174,8 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 
 // write makes the program.
 func (m *model) write() {
-	m.volatile = m.chance(2)
+	// When the order or the agent changes too, only equal arguments tell the steps apart.
+	m.volatile = m.chance(2) && !m.mode.shuffle && !m.mode.beside
 	for i := range 1 + m.random.IntN(6) {
 		key := m.random.IntN(2)
 		item := modelItem{id: fmt.Sprintf("write %d", key), args: fmt.Sprintf(`{"key":%d}`, key)}
@@ -150,24 +193,36 @@ func (m *model) write() {
 
 // live runs one pass. The last one does not die.
 func (m *model) live(id string, number int, last bool) {
-	m.pass, m.denied, m.got, m.back = m.f.attach(m.t, id), map[int64]bool{}, map[int64]bool{}, map[string]func(){}
-	m.life = m.random.IntN(4*len(m.program) + 1)
+	m.pass, m.back = m.attach(id, m.random.IntN(4*len(m.program)+1)), map[string]func(){}
 	if last {
-		m.life = 1 << 30
+		m.pass.life = 1 << 30
 	}
 	m.logf("pass %d", number)
+	if m.mode.shuffle {
+		m.random.Shuffle(len(m.program), func(i, j int) { m.program[i], m.program[j] = m.program[j], m.program[i] })
+	}
 	inDoubt := slices.ContainsFunc(m.f.detail(m.t).Steps, func(st journal.Step) bool {
 		// After a restart, a write of a dead pass still runs until the start grace ends.
 		return st.Status == journal.StepStatusInDoubt || st.Status == journal.StepStatusRunning && st.Effect == journal.StepEffectWrite
 	})
 	m.runProgram(number)
-	if last && !inDoubt {
-		m.require(len(m.denied) == 0, "the last pass was denied, and nothing was in doubt")
-		for id, want := range m.want {
-			m.require(m.ran[id] >= want, "%s ran %d times, and the program makes it %d times", id, m.ran[id], want)
+	if last {
+		m.require(inDoubt || m.mode.shuffle || m.mode.beside || len(m.pass.denied) == 0, "the last pass was denied, and nothing was in doubt")
+		for _, item := range m.program {
+			want := 0
+			for _, other := range m.program {
+				if other.id == item.id {
+					want++
+				}
+			}
+			m.require(m.ran[item.id]+m.pass.told[item.id] >= want, "%s ran %d times, and the program makes it %d times", item.id, m.ran[item.id], want)
 		}
 	}
 	restart := m.mode.restart && m.chance(3)
+	if m.beside != nil && (restart || last) {
+		m.beside.die()
+		m.beside = nil
+	}
 	if restart && m.chance(2) {
 		m.f.engine.Close() // the server dies first, and marks nothing
 	}
@@ -208,8 +263,8 @@ func (m *model) runProgram(pass int) {
 
 // survives reports whether the pass does one more thing.
 func (m *model) survives() bool {
-	m.life--
-	return m.life >= 0
+	m.pass.life--
+	return m.pass.life >= 0
 }
 
 // call does what a shim does with one call of the agent. The pass can die before and after
@@ -244,6 +299,9 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 		m.logf("%s goes upstream, run %d", item.id, m.ran[item.id])
 		m.require(item.read || m.ran[item.id] <= m.want[item.id], "%s ran too often", item.id)
 		c.value = fmt.Sprintf("%q", fmt.Sprintf("%s, run %d", item.id, m.ran[item.id]))
+		if answer.Step.Attempt == 1 { // not a read of a dead pass
+			m.pass.count([]string{item.id, item.step}, true, false)
+		}
 		if !m.survives() {
 			m.lost = append(m.lost, c)
 			return "", false
@@ -252,8 +310,16 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 		m.receive(c, c.value)
 	case calls.ActionReplay:
 		m.receive(c, string(answer.Value))
+		keys := []string{item.id}
+		if answer.Step.Diverged {
+			keys = []string{item.step}
+		}
+		// The outcome of a call that was denied is for that call, which is counted.
+		m.require(m.pass.denied[c.seq] || !m.pass.count(keys, false, false), "%s is dropped: it got the outcome of another pass", item.id)
 	case calls.ActionDeny:
-		m.denied[c.seq] = true
+		m.pass.denied[c.seq] = true
+		m.pass.told[item.id]++
+		m.pass.count([]string{item.id, item.step}, false, true)
 	case calls.ActionWait:
 		m.require(false, "no call waits")
 	}
@@ -262,9 +328,33 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 
 // receive checks a result that the pass gets.
 func (m *model) receive(c *modelCall, value string) {
-	m.require(strings.HasPrefix(value, fmt.Sprintf(`"%s,`, c.item.id)), "%s got the result %s", c.item.id, value)
-	m.require(!m.got[c.seq], "the pass got step %d twice", c.seq)
-	m.got[c.seq] = true
+	if !strings.HasPrefix(value, fmt.Sprintf(`"%s,`, c.item.id)) {
+		diverged := m.f.detail(m.t).Steps[c.seq-1].Diverged
+		m.require(diverged && (m.mode.shuffle || m.mode.beside), "%s got the result %s", c.item.id, value)
+		m.pass.told[c.item.id]++
+	}
+	m.require(!m.pass.got[c.seq], "the pass got step %d twice", c.seq)
+	m.pass.got[c.seq] = true
+}
+
+// workBeside lets the other agent make some calls of the program, each of which it wants.
+// It dies as the program does, and another one comes.
+func (m *model) workBeside() {
+	if m.beside == nil {
+		m.beside = m.attach(fmt.Sprintf("beside-%d", len(m.log)), m.random.IntN(16))
+	}
+	m.pass, m.beside = m.beside, m.pass
+	for range 1 + m.random.IntN(3) {
+		item := m.program[m.random.IntN(len(m.program))]
+		m.want[item.id]++
+		if _, alive := m.call(item); !alive {
+			m.logf("%s dies", m.pass.id)
+			m.pass.die()
+			m.pass = nil
+			break
+		}
+	}
+	m.pass, m.beside = m.beside, m.pass
 }
 
 // arrivals delivers what dead passes and the network still had.
@@ -277,6 +367,9 @@ func (m *model) arrivals() {
 	}
 	if m.mode.resend && len(m.made) > 0 && m.chance(3) {
 		m.resend(m.made[m.random.IntN(len(m.made))])
+	}
+	if m.mode.beside && m.chance(3) {
+		m.workBeside()
 	}
 }
 
@@ -291,7 +384,7 @@ func (m *model) deliver(c *modelCall) bool {
 		m.logf("%s attaches again", c.ExecutorID)
 		m.back[c.ExecutorID] = m.f.attach(m.t, c.ExecutorID).die
 	}
-	if m.back[c.ExecutorID] != nil && !m.denied[c.seq] {
+	if m.back[c.ExecutorID] != nil && !m.pass.denied[c.seq] {
 		return false
 	}
 	m.complete(c)
