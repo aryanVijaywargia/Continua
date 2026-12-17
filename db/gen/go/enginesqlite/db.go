@@ -7,6 +7,7 @@ package enginesqlite
 import (
 	"context"
 	"database/sql"
+	"fmt"
 )
 
 type DBTX interface {
@@ -20,12 +21,568 @@ func New(db DBTX) *Queries {
 	return &Queries{db: db}
 }
 
+func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
+	q := Queries{db: db}
+	var err error
+	if q.cancelRunGatesStmt, err = db.PrepareContext(ctx, cancelRunGates); err != nil {
+		return nil, fmt.Errorf("error preparing query CancelRunGates: %w", err)
+	}
+	if q.countGatesStmt, err = db.PrepareContext(ctx, countGates); err != nil {
+		return nil, fmt.Errorf("error preparing query CountGates: %w", err)
+	}
+	if q.countRunsStmt, err = db.PrepareContext(ctx, countRuns); err != nil {
+		return nil, fmt.Errorf("error preparing query CountRuns: %w", err)
+	}
+	if q.countStepsInKeyRangeStmt, err = db.PrepareContext(ctx, countStepsInKeyRange); err != nil {
+		return nil, fmt.Errorf("error preparing query CountStepsInKeyRange: %w", err)
+	}
+	if q.createRunStmt, err = db.PrepareContext(ctx, createRun); err != nil {
+		return nil, fmt.Errorf("error preparing query CreateRun: %w", err)
+	}
+	if q.endRunTraceStmt, err = db.PrepareContext(ctx, endRunTrace); err != nil {
+		return nil, fmt.Errorf("error preparing query EndRunTrace: %w", err)
+	}
+	if q.getActivePolicyStmt, err = db.PrepareContext(ctx, getActivePolicy); err != nil {
+		return nil, fmt.Errorf("error preparing query GetActivePolicy: %w", err)
+	}
+	if q.getDeniedCallStmt, err = db.PrepareContext(ctx, getDeniedCall); err != nil {
+		return nil, fmt.Errorf("error preparing query GetDeniedCall: %w", err)
+	}
+	if q.getExecutorStmt, err = db.PrepareContext(ctx, getExecutor); err != nil {
+		return nil, fmt.Errorf("error preparing query GetExecutor: %w", err)
+	}
+	if q.getGateStmt, err = db.PrepareContext(ctx, getGate); err != nil {
+		return nil, fmt.Errorf("error preparing query GetGate: %w", err)
+	}
+	if q.getOldestOutcomeStmt, err = db.PrepareContext(ctx, getOldestOutcome); err != nil {
+		return nil, fmt.Errorf("error preparing query GetOldestOutcome: %w", err)
+	}
+	if q.getPassCallStmt, err = db.PrepareContext(ctx, getPassCall); err != nil {
+		return nil, fmt.Errorf("error preparing query GetPassCall: %w", err)
+	}
+	if q.getPassCallWithAnyArgsStmt, err = db.PrepareContext(ctx, getPassCallWithAnyArgs); err != nil {
+		return nil, fmt.Errorf("error preparing query GetPassCallWithAnyArgs: %w", err)
+	}
+	if q.getPayloadStmt, err = db.PrepareContext(ctx, getPayload); err != nil {
+		return nil, fmt.Errorf("error preparing query GetPayload: %w", err)
+	}
+	if q.getProjectGateStmt, err = db.PrepareContext(ctx, getProjectGate); err != nil {
+		return nil, fmt.Errorf("error preparing query GetProjectGate: %w", err)
+	}
+	if q.getProjectRunStmt, err = db.PrepareContext(ctx, getProjectRun); err != nil {
+		return nil, fmt.Errorf("error preparing query GetProjectRun: %w", err)
+	}
+	if q.getRunStmt, err = db.PrepareContext(ctx, getRun); err != nil {
+		return nil, fmt.Errorf("error preparing query GetRun: %w", err)
+	}
+	if q.getRunByKeyStmt, err = db.PrepareContext(ctx, getRunByKey); err != nil {
+		return nil, fmt.Errorf("error preparing query GetRunByKey: %w", err)
+	}
+	if q.getRunByTraceIDStmt, err = db.PrepareContext(ctx, getRunByTraceID); err != nil {
+		return nil, fmt.Errorf("error preparing query GetRunByTraceID: %w", err)
+	}
+	if q.getStepStmt, err = db.PrepareContext(ctx, getStep); err != nil {
+		return nil, fmt.Errorf("error preparing query GetStep: %w", err)
+	}
+	if q.getStepByClientCallIDStmt, err = db.PrepareContext(ctx, getStepByClientCallID); err != nil {
+		return nil, fmt.Errorf("error preparing query GetStepByClientCallID: %w", err)
+	}
+	if q.getStepByKeyStmt, err = db.PrepareContext(ctx, getStepByKey); err != nil {
+		return nil, fmt.Errorf("error preparing query GetStepByKey: %w", err)
+	}
+	if q.getTakenCallStmt, err = db.PrepareContext(ctx, getTakenCall); err != nil {
+		return nil, fmt.Errorf("error preparing query GetTakenCall: %w", err)
+	}
+	if q.insertDeniedCallStmt, err = db.PrepareContext(ctx, insertDeniedCall); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertDeniedCall: %w", err)
+	}
+	if q.insertGateStmt, err = db.PrepareContext(ctx, insertGate); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertGate: %w", err)
+	}
+	if q.insertPassCallStmt, err = db.PrepareContext(ctx, insertPassCall); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertPassCall: %w", err)
+	}
+	if q.insertPolicyStmt, err = db.PrepareContext(ctx, insertPolicy); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertPolicy: %w", err)
+	}
+	if q.insertStepStmt, err = db.PrepareContext(ctx, insertStep); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertStep: %w", err)
+	}
+	if q.insertTakenCallStmt, err = db.PrepareContext(ctx, insertTakenCall); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertTakenCall: %w", err)
+	}
+	if q.listGatesStmt, err = db.PrepareContext(ctx, listGates); err != nil {
+		return nil, fmt.Errorf("error preparing query ListGates: %w", err)
+	}
+	if q.listOpenWritesStmt, err = db.PrepareContext(ctx, listOpenWrites); err != nil {
+		return nil, fmt.Errorf("error preparing query ListOpenWrites: %w", err)
+	}
+	if q.listRunGatesStmt, err = db.PrepareContext(ctx, listRunGates); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRunGates: %w", err)
+	}
+	if q.listRunStepsStmt, err = db.PrepareContext(ctx, listRunSteps); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRunSteps: %w", err)
+	}
+	if q.listRunningExecutorsStmt, err = db.PrepareContext(ctx, listRunningExecutors); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRunningExecutors: %w", err)
+	}
+	if q.listRunsStmt, err = db.PrepareContext(ctx, listRuns); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRuns: %w", err)
+	}
+	if q.listStepsByOccurrenceStmt, err = db.PrepareContext(ctx, listStepsByOccurrence); err != nil {
+		return nil, fmt.Errorf("error preparing query ListStepsByOccurrence: %w", err)
+	}
+	if q.listStepsDeniedStmt, err = db.PrepareContext(ctx, listStepsDenied); err != nil {
+		return nil, fmt.Errorf("error preparing query ListStepsDenied: %w", err)
+	}
+	if q.listStepsOwedStmt, err = db.PrepareContext(ctx, listStepsOwed); err != nil {
+		return nil, fmt.Errorf("error preparing query ListStepsOwed: %w", err)
+	}
+	if q.markStepsInDoubtStmt, err = db.PrepareContext(ctx, markStepsInDoubt); err != nil {
+		return nil, fmt.Errorf("error preparing query MarkStepsInDoubt: %w", err)
+	}
+	if q.nextCompletionOrderStmt, err = db.PrepareContext(ctx, nextCompletionOrder); err != nil {
+		return nil, fmt.Errorf("error preparing query NextCompletionOrder: %w", err)
+	}
+	if q.nextExecutorWithOutcomesStmt, err = db.PrepareContext(ctx, nextExecutorWithOutcomes); err != nil {
+		return nil, fmt.Errorf("error preparing query NextExecutorWithOutcomes: %w", err)
+	}
+	if q.nextStepSeqStmt, err = db.PrepareContext(ctx, nextStepSeq); err != nil {
+		return nil, fmt.Errorf("error preparing query NextStepSeq: %w", err)
+	}
+	if q.openStepSpanStmt, err = db.PrepareContext(ctx, openStepSpan); err != nil {
+		return nil, fmt.Errorf("error preparing query OpenStepSpan: %w", err)
+	}
+	if q.putPayloadStmt, err = db.PrepareContext(ctx, putPayload); err != nil {
+		return nil, fmt.Errorf("error preparing query PutPayload: %w", err)
+	}
+	if q.registerExecutorStmt, err = db.PrepareContext(ctx, registerExecutor); err != nil {
+		return nil, fmt.Errorf("error preparing query RegisterExecutor: %w", err)
+	}
+	if q.setRunLastCallStmt, err = db.PrepareContext(ctx, setRunLastCall); err != nil {
+		return nil, fmt.Errorf("error preparing query SetRunLastCall: %w", err)
+	}
+	if q.startRunTraceStmt, err = db.PrepareContext(ctx, startRunTrace); err != nil {
+		return nil, fmt.Errorf("error preparing query StartRunTrace: %w", err)
+	}
+	if q.updateGateStmt, err = db.PrepareContext(ctx, updateGate); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateGate: %w", err)
+	}
+	if q.updateRunStmt, err = db.PrepareContext(ctx, updateRun); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateRun: %w", err)
+	}
+	if q.updateStepStmt, err = db.PrepareContext(ctx, updateStep); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateStep: %w", err)
+	}
+	if q.updateStepSpanStmt, err = db.PrepareContext(ctx, updateStepSpan); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateStepSpan: %w", err)
+	}
+	return &q, nil
+}
+
+func (q *Queries) Close() error {
+	var err error
+	if q.cancelRunGatesStmt != nil {
+		if cerr := q.cancelRunGatesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing cancelRunGatesStmt: %w", cerr)
+		}
+	}
+	if q.countGatesStmt != nil {
+		if cerr := q.countGatesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countGatesStmt: %w", cerr)
+		}
+	}
+	if q.countRunsStmt != nil {
+		if cerr := q.countRunsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countRunsStmt: %w", cerr)
+		}
+	}
+	if q.countStepsInKeyRangeStmt != nil {
+		if cerr := q.countStepsInKeyRangeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countStepsInKeyRangeStmt: %w", cerr)
+		}
+	}
+	if q.createRunStmt != nil {
+		if cerr := q.createRunStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing createRunStmt: %w", cerr)
+		}
+	}
+	if q.endRunTraceStmt != nil {
+		if cerr := q.endRunTraceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing endRunTraceStmt: %w", cerr)
+		}
+	}
+	if q.getActivePolicyStmt != nil {
+		if cerr := q.getActivePolicyStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getActivePolicyStmt: %w", cerr)
+		}
+	}
+	if q.getDeniedCallStmt != nil {
+		if cerr := q.getDeniedCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getDeniedCallStmt: %w", cerr)
+		}
+	}
+	if q.getExecutorStmt != nil {
+		if cerr := q.getExecutorStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getExecutorStmt: %w", cerr)
+		}
+	}
+	if q.getGateStmt != nil {
+		if cerr := q.getGateStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getGateStmt: %w", cerr)
+		}
+	}
+	if q.getOldestOutcomeStmt != nil {
+		if cerr := q.getOldestOutcomeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getOldestOutcomeStmt: %w", cerr)
+		}
+	}
+	if q.getPassCallStmt != nil {
+		if cerr := q.getPassCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getPassCallStmt: %w", cerr)
+		}
+	}
+	if q.getPassCallWithAnyArgsStmt != nil {
+		if cerr := q.getPassCallWithAnyArgsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getPassCallWithAnyArgsStmt: %w", cerr)
+		}
+	}
+	if q.getPayloadStmt != nil {
+		if cerr := q.getPayloadStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getPayloadStmt: %w", cerr)
+		}
+	}
+	if q.getProjectGateStmt != nil {
+		if cerr := q.getProjectGateStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getProjectGateStmt: %w", cerr)
+		}
+	}
+	if q.getProjectRunStmt != nil {
+		if cerr := q.getProjectRunStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getProjectRunStmt: %w", cerr)
+		}
+	}
+	if q.getRunStmt != nil {
+		if cerr := q.getRunStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getRunStmt: %w", cerr)
+		}
+	}
+	if q.getRunByKeyStmt != nil {
+		if cerr := q.getRunByKeyStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getRunByKeyStmt: %w", cerr)
+		}
+	}
+	if q.getRunByTraceIDStmt != nil {
+		if cerr := q.getRunByTraceIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getRunByTraceIDStmt: %w", cerr)
+		}
+	}
+	if q.getStepStmt != nil {
+		if cerr := q.getStepStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getStepStmt: %w", cerr)
+		}
+	}
+	if q.getStepByClientCallIDStmt != nil {
+		if cerr := q.getStepByClientCallIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getStepByClientCallIDStmt: %w", cerr)
+		}
+	}
+	if q.getStepByKeyStmt != nil {
+		if cerr := q.getStepByKeyStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getStepByKeyStmt: %w", cerr)
+		}
+	}
+	if q.getTakenCallStmt != nil {
+		if cerr := q.getTakenCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getTakenCallStmt: %w", cerr)
+		}
+	}
+	if q.insertDeniedCallStmt != nil {
+		if cerr := q.insertDeniedCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertDeniedCallStmt: %w", cerr)
+		}
+	}
+	if q.insertGateStmt != nil {
+		if cerr := q.insertGateStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertGateStmt: %w", cerr)
+		}
+	}
+	if q.insertPassCallStmt != nil {
+		if cerr := q.insertPassCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertPassCallStmt: %w", cerr)
+		}
+	}
+	if q.insertPolicyStmt != nil {
+		if cerr := q.insertPolicyStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertPolicyStmt: %w", cerr)
+		}
+	}
+	if q.insertStepStmt != nil {
+		if cerr := q.insertStepStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertStepStmt: %w", cerr)
+		}
+	}
+	if q.insertTakenCallStmt != nil {
+		if cerr := q.insertTakenCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertTakenCallStmt: %w", cerr)
+		}
+	}
+	if q.listGatesStmt != nil {
+		if cerr := q.listGatesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listGatesStmt: %w", cerr)
+		}
+	}
+	if q.listOpenWritesStmt != nil {
+		if cerr := q.listOpenWritesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listOpenWritesStmt: %w", cerr)
+		}
+	}
+	if q.listRunGatesStmt != nil {
+		if cerr := q.listRunGatesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRunGatesStmt: %w", cerr)
+		}
+	}
+	if q.listRunStepsStmt != nil {
+		if cerr := q.listRunStepsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRunStepsStmt: %w", cerr)
+		}
+	}
+	if q.listRunningExecutorsStmt != nil {
+		if cerr := q.listRunningExecutorsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRunningExecutorsStmt: %w", cerr)
+		}
+	}
+	if q.listRunsStmt != nil {
+		if cerr := q.listRunsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRunsStmt: %w", cerr)
+		}
+	}
+	if q.listStepsByOccurrenceStmt != nil {
+		if cerr := q.listStepsByOccurrenceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listStepsByOccurrenceStmt: %w", cerr)
+		}
+	}
+	if q.listStepsDeniedStmt != nil {
+		if cerr := q.listStepsDeniedStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listStepsDeniedStmt: %w", cerr)
+		}
+	}
+	if q.listStepsOwedStmt != nil {
+		if cerr := q.listStepsOwedStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listStepsOwedStmt: %w", cerr)
+		}
+	}
+	if q.markStepsInDoubtStmt != nil {
+		if cerr := q.markStepsInDoubtStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing markStepsInDoubtStmt: %w", cerr)
+		}
+	}
+	if q.nextCompletionOrderStmt != nil {
+		if cerr := q.nextCompletionOrderStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing nextCompletionOrderStmt: %w", cerr)
+		}
+	}
+	if q.nextExecutorWithOutcomesStmt != nil {
+		if cerr := q.nextExecutorWithOutcomesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing nextExecutorWithOutcomesStmt: %w", cerr)
+		}
+	}
+	if q.nextStepSeqStmt != nil {
+		if cerr := q.nextStepSeqStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing nextStepSeqStmt: %w", cerr)
+		}
+	}
+	if q.openStepSpanStmt != nil {
+		if cerr := q.openStepSpanStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing openStepSpanStmt: %w", cerr)
+		}
+	}
+	if q.putPayloadStmt != nil {
+		if cerr := q.putPayloadStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing putPayloadStmt: %w", cerr)
+		}
+	}
+	if q.registerExecutorStmt != nil {
+		if cerr := q.registerExecutorStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing registerExecutorStmt: %w", cerr)
+		}
+	}
+	if q.setRunLastCallStmt != nil {
+		if cerr := q.setRunLastCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setRunLastCallStmt: %w", cerr)
+		}
+	}
+	if q.startRunTraceStmt != nil {
+		if cerr := q.startRunTraceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing startRunTraceStmt: %w", cerr)
+		}
+	}
+	if q.updateGateStmt != nil {
+		if cerr := q.updateGateStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateGateStmt: %w", cerr)
+		}
+	}
+	if q.updateRunStmt != nil {
+		if cerr := q.updateRunStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateRunStmt: %w", cerr)
+		}
+	}
+	if q.updateStepStmt != nil {
+		if cerr := q.updateStepStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateStepStmt: %w", cerr)
+		}
+	}
+	if q.updateStepSpanStmt != nil {
+		if cerr := q.updateStepSpanStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateStepSpanStmt: %w", cerr)
+		}
+	}
+	return err
+}
+
+func (q *Queries) exec(ctx context.Context, stmt *sql.Stmt, query string, args ...interface{}) (sql.Result, error) {
+	switch {
+	case stmt != nil && q.tx != nil:
+		return q.tx.StmtContext(ctx, stmt).ExecContext(ctx, args...)
+	case stmt != nil:
+		return stmt.ExecContext(ctx, args...)
+	default:
+		return q.db.ExecContext(ctx, query, args...)
+	}
+}
+
+func (q *Queries) query(ctx context.Context, stmt *sql.Stmt, query string, args ...interface{}) (*sql.Rows, error) {
+	switch {
+	case stmt != nil && q.tx != nil:
+		return q.tx.StmtContext(ctx, stmt).QueryContext(ctx, args...)
+	case stmt != nil:
+		return stmt.QueryContext(ctx, args...)
+	default:
+		return q.db.QueryContext(ctx, query, args...)
+	}
+}
+
+func (q *Queries) queryRow(ctx context.Context, stmt *sql.Stmt, query string, args ...interface{}) *sql.Row {
+	switch {
+	case stmt != nil && q.tx != nil:
+		return q.tx.StmtContext(ctx, stmt).QueryRowContext(ctx, args...)
+	case stmt != nil:
+		return stmt.QueryRowContext(ctx, args...)
+	default:
+		return q.db.QueryRowContext(ctx, query, args...)
+	}
+}
+
 type Queries struct {
-	db DBTX
+	db                           DBTX
+	tx                           *sql.Tx
+	cancelRunGatesStmt           *sql.Stmt
+	countGatesStmt               *sql.Stmt
+	countRunsStmt                *sql.Stmt
+	countStepsInKeyRangeStmt     *sql.Stmt
+	createRunStmt                *sql.Stmt
+	endRunTraceStmt              *sql.Stmt
+	getActivePolicyStmt          *sql.Stmt
+	getDeniedCallStmt            *sql.Stmt
+	getExecutorStmt              *sql.Stmt
+	getGateStmt                  *sql.Stmt
+	getOldestOutcomeStmt         *sql.Stmt
+	getPassCallStmt              *sql.Stmt
+	getPassCallWithAnyArgsStmt   *sql.Stmt
+	getPayloadStmt               *sql.Stmt
+	getProjectGateStmt           *sql.Stmt
+	getProjectRunStmt            *sql.Stmt
+	getRunStmt                   *sql.Stmt
+	getRunByKeyStmt              *sql.Stmt
+	getRunByTraceIDStmt          *sql.Stmt
+	getStepStmt                  *sql.Stmt
+	getStepByClientCallIDStmt    *sql.Stmt
+	getStepByKeyStmt             *sql.Stmt
+	getTakenCallStmt             *sql.Stmt
+	insertDeniedCallStmt         *sql.Stmt
+	insertGateStmt               *sql.Stmt
+	insertPassCallStmt           *sql.Stmt
+	insertPolicyStmt             *sql.Stmt
+	insertStepStmt               *sql.Stmt
+	insertTakenCallStmt          *sql.Stmt
+	listGatesStmt                *sql.Stmt
+	listOpenWritesStmt           *sql.Stmt
+	listRunGatesStmt             *sql.Stmt
+	listRunStepsStmt             *sql.Stmt
+	listRunningExecutorsStmt     *sql.Stmt
+	listRunsStmt                 *sql.Stmt
+	listStepsByOccurrenceStmt    *sql.Stmt
+	listStepsDeniedStmt          *sql.Stmt
+	listStepsOwedStmt            *sql.Stmt
+	markStepsInDoubtStmt         *sql.Stmt
+	nextCompletionOrderStmt      *sql.Stmt
+	nextExecutorWithOutcomesStmt *sql.Stmt
+	nextStepSeqStmt              *sql.Stmt
+	openStepSpanStmt             *sql.Stmt
+	putPayloadStmt               *sql.Stmt
+	registerExecutorStmt         *sql.Stmt
+	setRunLastCallStmt           *sql.Stmt
+	startRunTraceStmt            *sql.Stmt
+	updateGateStmt               *sql.Stmt
+	updateRunStmt                *sql.Stmt
+	updateStepStmt               *sql.Stmt
+	updateStepSpanStmt           *sql.Stmt
 }
 
 func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 	return &Queries{
-		db: tx,
+		db:                           tx,
+		tx:                           tx,
+		cancelRunGatesStmt:           q.cancelRunGatesStmt,
+		countGatesStmt:               q.countGatesStmt,
+		countRunsStmt:                q.countRunsStmt,
+		countStepsInKeyRangeStmt:     q.countStepsInKeyRangeStmt,
+		createRunStmt:                q.createRunStmt,
+		endRunTraceStmt:              q.endRunTraceStmt,
+		getActivePolicyStmt:          q.getActivePolicyStmt,
+		getDeniedCallStmt:            q.getDeniedCallStmt,
+		getExecutorStmt:              q.getExecutorStmt,
+		getGateStmt:                  q.getGateStmt,
+		getOldestOutcomeStmt:         q.getOldestOutcomeStmt,
+		getPassCallStmt:              q.getPassCallStmt,
+		getPassCallWithAnyArgsStmt:   q.getPassCallWithAnyArgsStmt,
+		getPayloadStmt:               q.getPayloadStmt,
+		getProjectGateStmt:           q.getProjectGateStmt,
+		getProjectRunStmt:            q.getProjectRunStmt,
+		getRunStmt:                   q.getRunStmt,
+		getRunByKeyStmt:              q.getRunByKeyStmt,
+		getRunByTraceIDStmt:          q.getRunByTraceIDStmt,
+		getStepStmt:                  q.getStepStmt,
+		getStepByClientCallIDStmt:    q.getStepByClientCallIDStmt,
+		getStepByKeyStmt:             q.getStepByKeyStmt,
+		getTakenCallStmt:             q.getTakenCallStmt,
+		insertDeniedCallStmt:         q.insertDeniedCallStmt,
+		insertGateStmt:               q.insertGateStmt,
+		insertPassCallStmt:           q.insertPassCallStmt,
+		insertPolicyStmt:             q.insertPolicyStmt,
+		insertStepStmt:               q.insertStepStmt,
+		insertTakenCallStmt:          q.insertTakenCallStmt,
+		listGatesStmt:                q.listGatesStmt,
+		listOpenWritesStmt:           q.listOpenWritesStmt,
+		listRunGatesStmt:             q.listRunGatesStmt,
+		listRunStepsStmt:             q.listRunStepsStmt,
+		listRunningExecutorsStmt:     q.listRunningExecutorsStmt,
+		listRunsStmt:                 q.listRunsStmt,
+		listStepsByOccurrenceStmt:    q.listStepsByOccurrenceStmt,
+		listStepsDeniedStmt:          q.listStepsDeniedStmt,
+		listStepsOwedStmt:            q.listStepsOwedStmt,
+		markStepsInDoubtStmt:         q.markStepsInDoubtStmt,
+		nextCompletionOrderStmt:      q.nextCompletionOrderStmt,
+		nextExecutorWithOutcomesStmt: q.nextExecutorWithOutcomesStmt,
+		nextStepSeqStmt:              q.nextStepSeqStmt,
+		openStepSpanStmt:             q.openStepSpanStmt,
+		putPayloadStmt:               q.putPayloadStmt,
+		registerExecutorStmt:         q.registerExecutorStmt,
+		setRunLastCallStmt:           q.setRunLastCallStmt,
+		startRunTraceStmt:            q.startRunTraceStmt,
+		updateGateStmt:               q.updateGateStmt,
+		updateRunStmt:                q.updateRunStmt,
+		updateStepStmt:               q.updateStepStmt,
+		updateStepSpanStmt:           q.updateStepSpanStmt,
 	}
 }

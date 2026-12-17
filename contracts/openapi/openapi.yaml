@@ -1037,10 +1037,15 @@ paths:
   /v1/runs:
     post:
       operationId: createRun
-      summary: Create a run (not implemented yet)
+      summary: Create a run
       description: |
-        Creates a journal run. A second request with the same `name` and `run_key`
-        returns the run that the first created.
+        Creates a journal run and its trace. With a `trace_context`, the run joins the
+        trace of the `traceparent`, whose spans another exporter can send; a trace has at
+        most one run, and a second one gets `409`. From then on the run owns the status
+        of the trace: an ingested record does not change it.
+
+        A second request with the same `name` and `run_key` returns the run that the
+        first created.
       tags: [Runs]
       requestBody:
         required: true
@@ -1062,10 +1067,12 @@ paths:
         '409':
           $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
     get:
       operationId: listRuns
-      summary: List runs (not implemented yet)
+      summary: List runs
       description: Lists runs, newest first. Without the engine schema the list is empty.
       tags: [Runs]
       parameters:
@@ -1106,13 +1113,17 @@ paths:
           $ref: '#/components/responses/InvalidRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}:
     get:
       operationId: getRun
-      summary: Get a run with its steps and gates (not implemented yet)
+      summary: Get a run with its steps and gates
       tags: [Runs]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -1128,14 +1139,22 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}/finish:
     post:
       operationId: finishRun
-      summary: Finish a run (not implemented yet)
-      description: Marks the run `completed` or `failed`. `continua run` calls it when its command exits.
+      summary: Finish a run
+      description: |
+        Marks the run and its trace `completed` or `failed`. `continua run` calls it when
+        its command exits. No call can begin on the run afterwards, but the result of a
+        call that still runs is recorded. A run that has this status already stays as it
+        is; one with another end gets `409`.
       tags: [Runs]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -1160,14 +1179,22 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/EngineConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}/cancel:
     post:
       operationId: cancelRun
-      summary: Cancel a run (not implemented yet)
-      description: Marks the run `cancelled` and cancels its pending gates.
+      summary: Cancel a run
+      description: |
+        Marks the run and its trace `cancelled`, and cancels the run's pending gates. No
+        call can begin on the run afterwards, but the result of a call that still runs is
+        recorded. A run that is `cancelled` already stays as it is; a finished one gets
+        `409`.
       tags: [Runs]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -1185,7 +1212,9 @@ paths:
         '409':
           $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}/fork:
     post:
@@ -1336,16 +1365,62 @@ paths:
   /v1/runs/{id}/calls:begin:
     post:
       operationId: beginCall
-      summary: Begin a call (not implemented yet)
+      summary: Begin a call
       description: |
         Journals one tool, model or step call before it runs, and tells the caller what
         to do: `execute` it upstream, use the `replay` result, `wait` on a gate, or
         `deny` it. The step and its span commit in one transaction.
 
+        The executor must hold its attachment. The server waits for it during the start
+        grace, and then answers `409` with code `executor_not_attached`.
+
         A repeated begin with the same `client_call_id` makes no new step and changes
         nothing. It answers for the step as it is: `execute` while the step runs,
-        `replay` once it has a result, and `wait` while it waits on a gate. Only
-        claimCall takes a gate's decision.
+        `replay` once it has a result, `wait` while it waits on a gate, and `deny` for a
+        call that was denied, failed without a result, was abandoned or superseded, is
+        `in_doubt`, or was taken over by a later pass. Only claimCall takes a gate's
+        decision.
+
+        A new pass of the run replays the history of each pass whose executor is gone. It
+        gets each recorded outcome at most once. A write is never dropped and never
+        repeated in silence: when the server can be sure of neither, it answers `deny`.
+        The first rule that applies to a new call decides:
+
+        1. The pass was denied for an equal call whose outcome arrived since then, with
+           completeCall. The call gets that outcome, and does not run.
+        2. The pass got `execute` for a new step with this call before. It is past the
+           history of the call and on its own, and gets no outcome of another pass for it
+           any more. Rule 6 is next.
+        3. A gone pass left a step with the same arguments and `occurrence`. A recorded
+           result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
+           read that has neither runs again.
+        4. A gone pass left an outcome for the same arguments at another `occurrence`. The
+           call gets the oldest one.
+        5. The call has a `step_name`, and a gone pass left a step with this name and
+           `occurrence`, and with other arguments. The call gets that step as in rule 3,
+           with `diverged`. A read that runs again runs with the new arguments. This rule
+           ends for a name when the pass gets `execute` for a new step with it, or `deny`
+           by rule 6.
+        6. The call is a write that may have run. It gets `deny`: while an equal write of
+           the run is `in_doubt`, also when the executor of that one is attached again;
+           when another call of the pass got the outcome of this one by rule 5; and after
+           the pass was denied for the same `step_name`.
+        7. The call gets `execute`, as a new step.
+
+        Calls are equal when they have the same call key and arguments. For rule 6, two
+        calls with one `step_name` are equal with any arguments.
+
+        A denied call stays denied when it is repeated. A write without an outcome stays
+        `in_doubt` in each later pass too, so a new pass does not help before the outcome
+        arrives.
+
+        The server can see the end of an executor a little late. So a write that another
+        pass made too, and whose executor still holds its attachment, waits up to 250 ms
+        for the end of that attachment before rule 7. If the server does not see the end
+        in that time, the write runs, and by rule 2 the next equal calls of the pass do.
+
+        The server answers `400` for arguments that are nested deeper than 9,999 levels,
+        and the call does not run.
       tags: [Calls]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -1370,8 +1445,12 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/EngineConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}/calls/{seq}:claim:
     post:
@@ -1424,10 +1503,25 @@ paths:
   /v1/runs/{id}/calls/{seq}:complete:
     post:
       operationId: completeCall
-      summary: Record the result of a call (not implemented yet)
+      summary: Record the result of a call
       description: |
         Records the full result of a step that `beginCall` answered with `execute`, and
-        closes its span. An executor also reports a compensation with it.
+        closes its span. An executor also reports a compensation with it. It takes either
+        `result`, or `error` when the call has no result.
+
+        Only the caller that holds the step can complete it, named by `client_call_id`;
+        another one gets `409` with code `call_not_held`. A repeated request changes
+        nothing and returns the step. The executor needs no attachment, so it can still
+        report a result after it closed the attachment or lost it. Such a late result
+        settles a step that is `in_doubt`. The server records it also when the run has
+        ended.
+
+        A result over 8 MiB does not fail the call. The step completes, and the journal
+        keeps the start of the result in its place: `output.truncated` is true. The
+        server reads at most 64 MiB, and a result has at most 9,999 levels of nesting. It
+        answers `413` for a larger request and `400` for a deeper result, and leaves the
+        step as it is; complete the step with `error` then, and do not send the call
+        again.
       tags: [Calls]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -1453,8 +1547,12 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/EngineConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}/calls/{seq}:abandon:
     post:
@@ -1497,13 +1595,18 @@ paths:
   /v1/calls:resolve:
     post:
       operationId: resolveCall
-      summary: Resolve the run of a call, then begin it (not implemented yet)
+      summary: Resolve the run of a call, then begin it
       description: |
         For a caller with no run id. The server picks the run from, in order: the trace
         context (`traceparent`, or baggage `continua.run`); the executor's process chain,
         when it matches a `continua run` process; then the executor's own connection,
         where a gap of 10 minutes between calls starts a new run. It creates the run when
-        none matches, then answers as `beginCall` does.
+        none matches, then answers as `beginCall` does. The run and the step commit in one
+        transaction.
+
+        The process chain and the 10-minute gap are not implemented yet: without a trace
+        context, an executor's calls join the run that it is bound to until that run
+        ends.
       tags: [Calls]
       requestBody:
         required: true
@@ -1524,8 +1627,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/EngineConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/runs/{id}/undo:
     get:
@@ -1624,7 +1731,7 @@ paths:
   /v1/payloads/{sha256}:
     get:
       operationId: getPayload
-      summary: Get a full journal payload by hash (not implemented yet)
+      summary: Get a full journal payload by hash
       description: |
         Returns the stored bytes of a payload that a `PayloadRef` names by `sha256`:
         the full value, never truncated. Spans keep only a truncated copy.
@@ -1647,8 +1754,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
 
   /v1/gates:
     get:
@@ -1905,9 +2016,15 @@ paths:
       operationId: attachExecutor
       summary: Hold an executor's attachment open
       description: |
-        The executor keeps this request open for its whole life. The server answers
-        `200` at once, then writes a newline every 10 s. It ends the body only when it
-        stops; the executor then attaches again to the next server.
+        The executor keeps this request open while the caller that it works for, such as
+        the agent of a shim, is alive. It closes the request as soon as that caller is
+        gone, also when it still waits for the results of calls, and does not attach
+        again. While the attachment is open, the caller counts as alive, and a new pass
+        runs its own calls instead of resuming those of this executor. The executor can
+        still report late results with completeCall after it closed the request.
+
+        The server answers `200` at once, then writes a newline every 10 s. It ends the
+        body only when it stops; the executor then attaches again to the next server.
 
         When the connection drops, the server marks the executor's `running` write steps
         `in_doubt` at once. It marks none during the start grace (`ENGINE_START_GRACE`,
@@ -2179,7 +2296,7 @@ paths:
         readOnly: true
         maxResultBytes: 24000
         description: >-
-          List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q is a keyword search over traces and their spans. Returns each trace's id, name, status, timings, token and cost totals, error count and url. Page with limit and offset; a page cut to fit has next_offset, the offset of the next trace.
+          List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q is a keyword search over traces and their spans. Returns each trace's id, name, status, timings, token and cost totals, error count and url. Page with limit and offset; a page cut to fit has next_offset, the offset of the next trace. With redaction on, total with q is a lower bound.
       summary: List traces
       tags: [Traces]
       parameters:
@@ -2209,7 +2326,8 @@ paths:
             messages and ids of its spans. It matches words, or a part of one of these
             fields. Exact matches are first, then matches in the trace, then matches in a
             span only. On the default SQLite store each of these groups is newest first; a
-            Postgres store orders the matches by rank. No NUL character.
+            Postgres store orders the matches by rank. With redaction on, all are newest
+            first. No NUL character.
           schema:
             type: string
             maxLength: 1000
@@ -2250,56 +2368,46 @@ paths:
             type: string
         - name: engine_instance_key
           in: query
-          description: Filter by engine instance key
           schema:
             type: string
         - name: engine_run_id
           in: query
-          description: Filter by engine run ID
           schema:
             type: string
             format: uuid
         - name: engine_definition_name
           in: query
-          description: Filter by engine definition name
           schema:
             type: string
         - name: engine_definition_version
           in: query
-          description: Filter by engine definition version
           schema:
             type: string
         - name: engine_run_status
           in: query
-          description: Filter by engine run lifecycle status
           schema:
             type: string
             enum: [queued, running, waiting, suspended, quarantined, completed, failed, cancelled, terminated, continued_as_new]
         - name: engine_parent_run_id
           in: query
-          description: Filter by engine parent run ID
           schema:
             type: string
             format: uuid
         - name: engine_root_run_id
           in: query
-          description: Filter by engine root run ID
           schema:
             type: string
             format: uuid
         - name: engine_child_key
           in: query
-          description: Filter by engine child key
           schema:
             type: string
         - name: engine_child_depth
           in: query
-          description: Filter by engine child depth
           schema:
             type: integer
         - name: engine_projection_state
           in: query
-          description: Filter by engine projection state
           schema:
             $ref: '#/components/schemas/EngineProjectionState'
         - name: engine_only
@@ -2358,7 +2466,8 @@ paths:
         trace of its page. With a query, the traces with a field equal to it are first,
         then the traces that match in their own fields, then those that match in a span
         only; the best match is first in each group. New traces change the ranks, so with
-        a query a trace can move between two pages.
+        a query a trace can move between two pages. A tool of a project that redacts
+        gets all matches newest first.
 
         A query matches, without case, as a part of the trace's name, trace_id, user id
         or session external id, or of a span's name, status message or span id. A query
@@ -2377,7 +2486,8 @@ paths:
           rollups (duration, spans, errors, cost, tokens) and deep links. One span must
           pass all the kind, model and provider filters. So ne on one of them keeps a
           trace that has the value on one span and not on another. With a query, new
-          traces can shift the next page, so a trace can repeat or be missed.
+          traces can shift the next page, so a trace can repeat or be missed. With
+          redaction on, total with a query is a lower bound.
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
       requestBody:
@@ -2438,12 +2548,10 @@ paths:
         readOnly: true
         maxResultBytes: 24000
         description: >-
-          Keyword search over span names, status messages and span ids. The filters status,
-          name, start_time, duration_ms, total_cost, tokens_in and tokens_out test the
-          span; trace_status and the other trace_ fields test its trace. The answer gives
-          duration_ms as latency_ms, and status running as SCHEDULED or STARTED. Returns
-          trace and span ids, a snippet of the match and a deep link. New spans can shift
-          the next page, so a span can repeat or be missed.
+          Keyword search over span names, status messages and span ids. Returns trace and
+          span ids, a snippet of the match and a deep link. The answer gives duration_ms as
+          latency_ms, and status running as SCHEDULED or STARTED. New spans can shift the
+          next page, so a span can repeat or be missed.
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
       requestBody:
@@ -2476,6 +2584,88 @@ paths:
                 $ref: '#/components/schemas/Error'
         '422':
           description: The search took longer than 15 seconds; use fewer or rarer words
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/analytics/query:
+    post:
+      operationId: queryAnalytics
+      summary: Count and measure traces or spans in groups
+      description: |
+        Computes measures over the traces or the spans that started in a time range, in
+        one group for each combination of the group_by values. Each group has its count in
+        any case. A trace without a start counts at the time the server received it.
+
+        entity decides what is counted, and each row counts once. With traces, the
+        measures read the totals of each trace, and kind, model and provider are not
+        dimensions, because a trace has many spans and would be in many groups. A filter
+        on them keeps a trace when one of its spans passes, and the trace still counts
+        once, with its whole cost. With spans, the measures read each span, so group the
+        spans for the cost of a model or the speed of a tool.
+
+        A row without a value, such as the duration of a running span or the cost of a
+        span that reports none, is no part of a sum, an average or a percentile; it does
+        not count as zero. The cost and the tokens of a trace are never without a value:
+        they are the sums over its spans, and 0 when no span has any. A trace that ends
+        before it starts has no duration. A span that does has a negative one, which its
+        measures include as it is.
+
+        A percentile is nearest-rank: the smallest duration that at least 50 % or 95 % of
+        the durations do not exceed. So it is the duration of one row and not interpolated.
+        error_rate uses the status of the row itself: a completed trace with a failed span
+        is not a failed trace.
+
+        Costs are rounded to 10 decimals, average durations to 3 and error rates to 4. The
+        stored cost of a trace is already rounded to 6 decimals, so for very small costs
+        the sum over traces can differ from the sum over their spans.
+      tags: [Analytics]
+      x-continua-tool:
+        name: aggregate
+        readOnly: true
+        maxResultBytes: 24000
+        description: >-
+          Count and measure traces or spans in groups over a time range. Use traces for the
+          totals of whole traces, and to count the traces that used a model, with a filter on
+          it. Use spans to split cost or duration by kind, model or provider. A group lacks
+          the fields that have no value. If groups_truncated is true, the groups do not add up
+          to the total: ask again without group_by for it.
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnalyticsQueryRequest'
+      responses:
+        '200':
+          description: The groups, the largest by order_by first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsQueryResponse'
+        '400':
+          description: >-
+            The time range is missing or empty, the entity, a measure or a dimension is
+            unknown, traces are grouped by a dimension of spans, or order_by is neither
+            count nor one of the measures (code invalid_request); a filter is not valid
+            (code invalid_filter); or a time is not an RFC 3339 time (code invalid_json)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: >-
+            The query took longer than 15 seconds; use a shorter time range, or leave out
+            the percentiles (code query_too_broad)
           content:
             application/json:
               schema:
@@ -2603,7 +2793,10 @@ paths:
         - $ref: '#/components/parameters/SelectedProjectId'
         - name: offset
           in: query
-          description: Character offset in the payload text where the window starts.
+          description: >-
+            Character offset in the payload text where the window starts. In
+            redacted text, a placeholder such as [SECRET_1] counts as one
+            character.
           x-continua-payload-free: []
           schema:
             type: integer
@@ -2867,7 +3060,7 @@ paths:
         readOnly: true
         maxResultBytes: 16000
         description: >-
-          List the sessions of the project, newest first, with their trace counts; q searches session ids, user ids and names. Page with limit and offset; a page cut to fit has next_offset, the offset of the next session.
+          List the sessions of the project, newest first, with their trace counts; q searches session ids, user ids and names. Page with limit and offset; a page cut to fit has next_offset, the offset of the next session. With redaction on, total with q is a lower bound.
       summary: List sessions
       tags: [Sessions]
       parameters:
@@ -3503,8 +3696,10 @@ components:
     EngineConflict:
       description: |
         The request conflicts with the engine's state, for example a call on a finished
-        run, or a claim or abandon by a caller that does not hold the step. Code
-        `engine_owned_elsewhere` means that another `continua` process owns the engine of
+        run (code `run_ended`), or a claim or abandon by a caller that does not hold the
+        step. Code `executor_not_attached` means that the executor of a call holds no
+        attachment. Code `client_call_id_reused` means that another call has this
+        `client_call_id`. Code `engine_owned_elsewhere` means that another `continua` process owns the engine of
         this home: only that process writes, and every process reads. Do not delete its
         lock files to get past this answer. Code
         `engine_schema_outdated` means that the engine tables are older than this server,
@@ -3519,6 +3714,15 @@ components:
         This server has no engine v2: it stores its data in Postgres (`DATABASE_URL` is
         set), and engine v2 stores its journal in the SQLite file. Code
         `engine_unavailable`. Start the server without `DATABASE_URL` to use engine v2.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PayloadTooLarge:
+      description: |
+        A value is over the journal's limit, and nothing was stored. The arguments of a
+        call can have 8 MiB (code `payload_too_large`): the call has no step, so do not
+        send it upstream. A request can have 64 MiB (code `request_too_large`).
       content:
         application/json:
           schema:
@@ -4921,6 +5125,9 @@ components:
             $ref: '#/components/schemas/Trace'
         total:
           type: integer
+          description: >-
+            The number of matching traces over every page. In a tool result of a
+            project that redacts, q makes it a lower bound.
 
     Span:
       type: object
@@ -5359,28 +5566,23 @@ components:
     SearchFilter:
       type: object
       description: |
-        One condition: field op value. The ops a field takes depend on its type:
-        text fields (name, user_id, environment, release, model, provider,
-        engine_instance_key, engine_definition_name, engine_definition_version,
-        engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-        exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-        take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-        engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-        total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-        gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
-        ne also keeps rows where the field has no value. A filter on an engine field
-        keeps engine runs only.
+        One condition: field op value. start_time takes gte and lte; tags takes contains
+        (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+        engine_projection_state take eq, ne and in; session_id and engine_run_id,
+        engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+        are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
+        ne also keeps rows where the field has no value. A filter on an engine field keeps
+        engine runs only.
       required: [field, op]
       properties:
         field:
           type: string
           description: |
-            status is running, completed or failed. kind is the span kind: llm, tool,
-            chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-            custom. kind, model and provider test a span; the other
-            fields test the trace. start_time is the trace start, or the time the server
-            received it. session_id is the session's id (a UUID), not its external id.
-            duration_ms has no value while a trace runs.
+            kind, model and provider test a span; the others test the trace. status is
+            running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+            embedding, generation, evaluator, guardrail or custom. start_time is the trace
+            start, or the time the server received it. session_id is the session's id (a
+            UUID), not its external id. duration_ms has no value while a trace runs.
           enum:
             - status
             - name
@@ -5449,15 +5651,11 @@ components:
       type: object
       x-go-type: SearchFilter
       description: |
-        One condition: field op value. The ops a field takes depend on its type:
-        text fields (name, user_id, environment, release, model, provider,
-        engine_instance_key, engine_definition_name, engine_definition_version,
-        engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-        exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-        take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-        engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-        total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-        gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+        One condition: field op value. start_time takes gte and lte; tags takes contains
+        (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+        engine_projection_state take eq, ne and in; session_id and engine_run_id,
+        engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+        are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
         field with the prefix trace_ takes the ops of the field without it. ne also keeps
         rows where the field has no value. A filter on an engine field keeps engine runs
         only.
@@ -5466,16 +5664,12 @@ components:
         field:
           type: string
           description: |
-            status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
-            kind, model and provider test the span. trace_status, trace_name,
-            trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
-            trace_tokens_out test the span's trace, and so do user_id, session_id,
-            environment, release, tags, error_count and the engine fields, which a span
-            does not have. status and trace_status are running, completed or failed. kind
-            is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
-            evaluator, guardrail or custom. session_id is the session's id (a UUID), not
-            its external id. duration_ms and trace_duration_ms have no value before the
-            end of the span or trace.
+            user_id, session_id, environment, release, tags, error_count, the engine fields
+            and the fields with the prefix trace_ test the span's trace; the others test the
+            span. status and trace_status are running, completed or failed. kind is llm,
+            tool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+            custom. session_id is the session's id (a UUID), not its external id.
+            duration_ms and trace_duration_ms have no value before the end.
           enum:
             - status
             - name
@@ -5595,7 +5789,10 @@ components:
             $ref: '#/components/schemas/TraceSearchHit'
         total:
           type: integer
-          description: The number of matching traces over every page
+          description: >-
+            The number of matching traces over every page. In a tool result of a
+            project that redacts, a query or a contains filter makes it a lower
+            bound.
         next_cursor:
           type: string
           description: Pass as cursor to read the next page; absent on the last page
@@ -5675,6 +5872,168 @@ components:
           type: string
           description: Pass as cursor to read the next page; absent on the last page
 
+    AnalyticsMeasure:
+      type: string
+      description: |
+        sum_tokens is input plus output. Rows without a value, such as the duration of a
+        running span, are left out, not counted as 0. Percentiles are nearest-rank.
+        error_rate is failed / (completed + failed), 0 to 1.
+      enum: [count, sum_cost_usd, sum_tokens, avg_duration_ms, p50_duration_ms, p95_duration_ms, error_rate]
+      x-enum-varnames:
+        - AnalyticsMeasureCount
+        - AnalyticsMeasureSumCostUsd
+        - AnalyticsMeasureSumTokens
+        - AnalyticsMeasureAvgDurationMs
+        - AnalyticsMeasureP50DurationMs
+        - AnalyticsMeasureP95DurationMs
+        - AnalyticsMeasureErrorRate
+
+    AnalyticsFilter:
+      type: object
+      x-go-type: SearchFilter
+      required: [field, op]
+      properties:
+        field:
+          type: string
+          x-go-type: SearchFilterField
+        op:
+          type: string
+          x-go-type: SearchFilterOp
+        value:
+          description: A string, a number, or a list for in
+
+    AnalyticsQueryRequest:
+      type: object
+      required: [entity, measures, start_time_from, start_time_to]
+      properties:
+        entity:
+          type: string
+          description: What is counted
+          enum: [traces, spans]
+          x-enum-varnames: [AnalyticsEntityTraces, AnalyticsEntitySpans]
+        measures:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AnalyticsMeasure'
+        group_by:
+          type: array
+          maxItems: 7
+          description: |
+            One group for each combination; without it, one group in all. kind, model and
+            provider need spans. day and hour are in UTC, and hour is a time on one day, not
+            an hour over all days.
+          items:
+            type: string
+            enum: [status, name, kind, model, provider, day, hour]
+            x-enum-varnames:
+              - AnalyticsDimensionStatus
+              - AnalyticsDimensionName
+              - AnalyticsDimensionKind
+              - AnalyticsDimensionModel
+              - AnalyticsDimensionProvider
+              - AnalyticsDimensionDay
+              - AnalyticsDimensionHour
+        start_time_from:
+          type: string
+          format: date-time
+          description: Start at or after this time
+        start_time_to:
+          type: string
+          format: date-time
+          description: Start before this time
+        filters:
+          type: array
+          maxItems: 50
+          description: |
+            All must pass. They have the fields, ops and values of the filters of
+            search_spans for spans, and of search_traces for traces.
+          items:
+            $ref: '#/components/schemas/AnalyticsFilter'
+        order_by:
+          type: string
+          description: |
+            count or one of measures, the first of them by default. Largest first, no value
+            last, and ties in the order of the group_by values.
+          x-go-type: AnalyticsMeasure
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+
+    AnalyticsGroup:
+      type: object
+      required: [count]
+      description: |
+        The fields named in group_by, count, and the fields named in measures. A field that
+        was asked for and is not here has no value: the spans of the group have no model,
+        for example, or no row of the group has a duration.
+      properties:
+        status:
+          type: string
+          description: running, completed or failed
+        name:
+          type: string
+        kind:
+          type: string
+          description: The span kind, as the filter on kind takes it, such as llm
+        model:
+          type: string
+        provider:
+          type: string
+        day:
+          type: string
+          format: date
+          description: The UTC day
+        hour:
+          type: string
+          format: date-time
+          description: The start of the hour, in UTC
+        count:
+          type: integer
+          format: int64
+        sum_cost_usd:
+          type: number
+          format: double
+        sum_tokens:
+          type: integer
+          format: int64
+        avg_duration_ms:
+          type: number
+          format: double
+        p50_duration_ms:
+          type: integer
+          format: int64
+        p95_duration_ms:
+          type: integer
+          format: int64
+        error_rate:
+          type: number
+          format: double
+
+    AnalyticsQueryResponse:
+      type: object
+      required: [start_time_from, start_time_to, groups, groups_truncated]
+      properties:
+        start_time_from:
+          type: string
+          format: date-time
+          description: The start of the range that was applied, in UTC; it is in the range
+        start_time_to:
+          type: string
+          format: date-time
+          description: The end of the range that was applied, in UTC; it is not in the range
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnalyticsGroup'
+        groups_truncated:
+          type: boolean
+          description: |
+            More groups exist than these: limit left them out, or a tool result had no room
+            for them
+
     SessionList:
       type: object
       required: [sessions, total]
@@ -5685,6 +6044,9 @@ components:
             $ref: '#/components/schemas/Session'
         total:
           type: integer
+          description: >-
+            The number of matching sessions over every page. In a tool result of
+            a project that redacts, q makes it a lower bound.
 
     SessionNarrativeResponse:
       type: object
@@ -5839,6 +6201,7 @@ components:
         link_kind:
           type: string
           description: Optional metadata-provided lineage classification string.
+          x-continua-untrusted: trace.metadata
 
     ComparisonTooLargeError:
       type: object
@@ -6478,6 +6841,11 @@ components:
         A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
         in `value`. A larger value is stored once by content hash: `sha256` names it, and
         getPayload returns it. A span keeps only a truncated copy.
+
+        The journal stores at most 8 MiB of one value. A result or a run output over it
+        has `truncated`, and its value is an object in place of the original:
+        `_truncated` is true, `original_size_bytes` is the size of the original, and
+        `preview` is the start of its JSON text.
       required: [size_bytes]
       properties:
         value:
@@ -6490,6 +6858,9 @@ components:
           type: integer
           format: int64
           description: The size of the value's JSON bytes
+        truncated:
+          type: boolean
+          description: True when the original was over 8 MiB, and the value has only its start
 
     ProcessIdentity:
       type: object
@@ -6561,6 +6932,7 @@ components:
           minLength: 1
         run_key:
           type: string
+          minLength: 1
           description: With `name`, makes the create idempotent. The same name and key return the same run.
         capture_group:
           type: string
@@ -6705,7 +7077,7 @@ components:
         status:
           $ref: '#/components/schemas/FinishRunStatus'
         output:
-          description: The run output (any valid JSON)
+          description: The run output (any valid JSON). The journal truncates one over 8 MiB.
         error:
           type: string
 
@@ -6811,7 +7183,12 @@ components:
           description: The order of begin in the run, for display and for "fork through step N"
         step_key:
           type: string
-          description: '`{server}/{tool}:{args_hash[0:16]}#{occurrence}`, or `{step_name}#{occurrence}`'
+          description: |
+            The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and
+            a number that the server counts in the run, from 1. It differs from
+            `occurrence`, which the caller counts in its pass, when two passes of the run
+            make the same call at the same time. A caller takes the key from the server's
+            answers and does not compute it.
         kind:
           $ref: '#/components/schemas/StepKind'
         server:
@@ -6822,7 +7199,12 @@ components:
           type: string
         args_hash:
           type: string
-          description: SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores
+          description: |
+            SHA-256 of the canonical JSON of the arguments, without the paths that policy
+            ignores. The canonical JSON is RFC 8785 with two differences: an integer that a
+            double cannot hold keeps all its digits, so two large ids are two calls, and
+            `null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library
+            can therefore differ: use the hash in the server's answers.
         effect:
           $ref: '#/components/schemas/StepEffect'
         status:
@@ -6855,10 +7237,12 @@ components:
           description: The recorded step whose result a `replayed` step served
         resumed:
           type: boolean
-          description: True when a new pass of the run got this step's recorded result
+          description: True when a new pass of the run got this step's recorded result or error
         diverged:
           type: boolean
-          description: True for a model step whose call differed from the recorded one
+          description: |
+            True for a model step whose call differed from the recorded one, and for a step
+            with a `step_name` that a new pass called with other arguments
         gate_id:
           type: string
         compensates_seq:
@@ -6893,7 +7277,9 @@ components:
         client_call_id:
           type: string
           minLength: 1
-          description: The caller's id for this call. A repeated begin with the same id returns the first answer.
+          description: |
+            The caller's id for this call, unique in the run. A repeated begin with the same
+            id makes no new step.
         executor_id:
           type: string
           minLength: 1
@@ -6901,15 +7287,26 @@ components:
         pass_id:
           type: string
           minLength: 1
-          description: One pass of a caller over the run, such as one shim process or one SDK attempt
+          description: |
+            One pass of a caller over the run, such as one shim process or one SDK attempt.
+            Each pass has its own executor: the server resumes the steps of a pass only
+            after the attachment of its executor ended, so a new pass with the executor of
+            the earlier one runs all its calls again. A program that starts its next pass
+            itself closes the attachment of the last one first. beginCall then waits up to
+            250 ms for the server to see that; an explicit detach is future work.
         occurrence:
           type: integer
           format: int32
           minimum: 1
           description: |
             The caller counts it: the number of earlier calls in this pass with the same
-            call key, plus one. It starts again at 1 in a new run. The server does not
-            count it.
+            call key, plus one. It starts again at 1 in a new pass. The server does not
+            count it. A denied call counts too. A call that the caller abandoned does not:
+            an agent makes it again, and a later pass makes the two once.
+
+            A caller that compares arguments in its own way, such as by their text, can
+            count other numbers than by the `args_hash` of the server. A new pass still gets
+            each recorded result once.
         jsonrpc_id:
           type: string
           description: The JSON-RPC id of the agent's request, as text
@@ -6923,14 +7320,20 @@ components:
           description: The tool name. Required for kinds `mcp` and `tool`.
         step_name:
           type: string
-          description: An SDK step name. The step key is then `{step_name}#{occurrence}`.
+          description: |
+            An SDK step name, which is then the call key. Required for kind `step`. Give
+            each logical step of the program its own name. The server tells steps with one
+            name apart by their arguments, or else by their `occurrence`. When both change
+            in a new pass, it cannot: a step can then get the outcome of another one, with
+            `diverged`, or run again.
         args:
-          description: The call's arguments (any valid JSON)
+          description: The call's arguments (any valid JSON), at most 8 MiB
         effect_hint:
           $ref: '#/components/schemas/StepEffect'
           description: |
             The effect that the caller knows, from the tool's `readOnlyHint` or the SDK
-            decorator. A policy rule wins over it.
+            decorator. A policy rule wins over it. Without it the call counts as a write.
+            So does a call of kind `mcp` whose server no policy trusts for `readOnlyHint`.
         trace_context:
           $ref: '#/components/schemas/TraceContext'
 
@@ -6969,6 +7372,11 @@ components:
         resumed:
           type: boolean
           description: For `replay`. True when the result comes from an earlier pass of this run, not from a source run.
+        truncated:
+          type: boolean
+          description: |
+            For `replay`. True when the original result was over 8 MiB. `result` is then the
+            object that PayloadRef describes, with the start of the original.
         source:
           $ref: '#/components/schemas/StepRef'
           description: For `replay`. The recorded step.
@@ -7008,7 +7416,9 @@ components:
           type: string
           minLength: 1
         result:
-          description: The full upstream result (any valid JSON)
+          description: |
+            The full upstream result (any valid JSON). The journal keeps the start of one
+            over 8 MiB. `null` is a result too, but with an `error` it counts as no result.
         is_error:
           type: boolean
           default: false

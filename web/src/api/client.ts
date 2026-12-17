@@ -146,6 +146,12 @@ export interface ProjectList {
 }
 
 export async function fetchAPI<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await requestAPI(path, options);
+  return response.json();
+}
+
+/** Sends a request and returns its successful response, with the body unread. */
+export async function requestAPI(path: string, options: RequestInit = {}): Promise<Response> {
   const token = getAccessToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -170,7 +176,7 @@ export async function fetchAPI<T>(path: string, options: RequestInit = {}): Prom
     throw await readErrorResponse(response);
   }
 
-  return response.json();
+  return response;
 }
 
 const MAX_ERROR_TEXT_LENGTH = 200;
@@ -1108,4 +1114,57 @@ export async function updateAISettings(update: AISettingsUpdate): Promise<AISett
 /** Sends one small request to the configured model and returns what it can do. */
 export async function testAISettings(): Promise<AICapabilities> {
   return fetchAPI<AICapabilities>('/api/ai/settings/test', withJsonBody());
+}
+
+export type AIEntity = components['schemas']['AIEntity'];
+export type AIRun = components['schemas']['AIRun'];
+export type AIRunContext = components['schemas']['AIRunContext'];
+export type AIRunEvent = components['schemas']['AIRunEvent'];
+export type AIRunRequest = components['schemas']['AIRunRequest'];
+export type AIRunMode = components['schemas']['AIRunMode'];
+export type AIThread = components['schemas']['AIThread'];
+export type AIThreadDetail = components['schemas']['AIThreadDetail'];
+
+/** What a thread is about: a trace, a session or an engine run. */
+export interface AIScope {
+  kind: components['schemas']['AIScopeKind'];
+  /** The trace, session or engine run. A chat about the project has none. */
+  id?: string;
+}
+
+export interface ServerHealth {
+  status: string;
+  version: string;
+  /** Whether the server has the /api/ai routes. */
+  ai: boolean;
+}
+
+export async function fetchServerHealth(): Promise<ServerHealth> {
+  return fetchAPI<ServerHealth>('/api/health');
+}
+
+/** The threads about scope, the last used first. */
+export async function fetchAIThreads(scope: AIScope): Promise<AIThread[]> {
+  const query = new URLSearchParams({ scope_kind: scope.kind });
+  if (scope.id) {
+    query.set('scope_id', scope.id);
+  }
+  const list = await fetchAPI<components['schemas']['AIThreadList']>(`/api/ai/threads?${query}`);
+  return list.threads;
+}
+
+export async function createAIThread(scope: AIScope): Promise<AIThread> {
+  return fetchAPI<AIThread>(
+    '/api/ai/threads',
+    withJsonBody({ scope_kind: scope.kind, scope_id: scope.id })
+  );
+}
+
+export async function fetchAIThread(threadId: string, signal: AbortSignal): Promise<AIThreadDetail> {
+  return fetchAPI<AIThreadDetail>(`/api/ai/threads/${threadId}`, { signal });
+}
+
+/** Stops the run. It resolves after the end of the run. */
+export async function cancelAIRun(runId: string): Promise<AIRun> {
+  return fetchAPI<AIRun>(`/api/ai/runs/${runId}/cancel`, withJsonBody());
 }

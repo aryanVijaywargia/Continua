@@ -12,11 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Redesign operator console with M3 editorial design language: top-nav layout replacing sidebar, Inter 900 bold headlines, landing page replica of ux_design.html, full M3 color token system, and Material Symbols icons
 
 ### Added
+- `POST /api/analytics/query` counts and measures traces or spans in groups: cost, tokens, duration percentiles and error rate by status, name, kind, model, provider, day or hour, over a required time range. It is also the tool `aggregate` (#616)
 - AI threads and runs in the AI preview (`CONTINUA_AI_PREVIEW=1`): `/api/ai/threads` and `/api/ai/runs` answer questions about the recorded data with read-only tools, stream their events with a `seq` to resume from, check each citation, and stop at limits for turns, tool calls, tokens and time and at a daily token cap (#621)
 - `GET /api/traces/{id}/digest` returns a compact outline of a trace, `GET /api/traces/{id}/find` searches one trace with a regular expression, and the span payload endpoint takes `offset`, `max_chars`, `json_path` and `grep` to read a window of the payload text (#615)
 - Release archives for macOS, Linux and Windows on amd64 and arm64, built by GoReleaser with the web UI embedded, and a `FROM scratch` Docker image that runs as user 65532 (#463)
 - Install a release with Homebrew (this repository is the tap, `Casks/continua.rb`) or with `install.sh`, which checks the SHA-256 checksum and installs `continua` to `~/.local/bin` without sudo (#464)
-- Python wheels for macOS, Linux and Windows on amd64 and arm64 that contain the Python SDK and the `continua` binary, built from the release archives. They are not on PyPI yet (#465)
+- Python wheels for macOS, Linux and Windows on amd64 and arm64 that contain the Python SDK and the `continua` binary, built from the release archives. Each release uploads them to PyPI as `continua-sdk` (#465)
 - Add batch ingestion pipeline with idempotency, payload truncation, and trace/span/event processing
 - Initial project scaffold
 - OpenAPI contract-first API design

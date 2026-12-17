@@ -168,4 +168,7 @@ ON CONFLICT (trace_id, span_id) DO UPDATE SET
     depth = COALESCE(excluded.depth, spans.depth),
     updated_at = max(spans.updated_at, excluded.updated_at),
     version = spans.version + 1
+-- The engine journal owns the span of a step (#455). Nothing changes then, and the query
+-- returns no row.
+WHERE spans.engine_owned = 0
 RETURNING *;

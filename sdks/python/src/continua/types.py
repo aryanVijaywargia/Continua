@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from enum import Enum
 from typing import Any
 from uuid import UUID
@@ -839,12 +840,11 @@ class Session(BaseModel):
 
 class FieldModel(Enum):
     """
-    status is running, completed or failed. kind is the span kind: llm, tool,
-    chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-    custom. kind, model and provider test a span; the other
-    fields test the trace. start_time is the trace start, or the time the server
-    received it. session_id is the session's id (a UUID), not its external id.
-    duration_ms has no value while a trace runs.
+    kind, model and provider test a span; the others test the trace. status is
+    running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+    embedding, generation, evaluator, guardrail or custom. start_time is the trace
+    start, or the time the server received it. session_id is the session's id (a
+    UUID), not its external id. duration_ms has no value while a trace runs.
 
     """
 
@@ -888,23 +888,19 @@ class Op(Enum):
 
 class SearchFilter(BaseModel):
     """
-    One condition: field op value. The ops a field takes depend on its type:
-    text fields (name, user_id, environment, release, model, provider,
-    engine_instance_key, engine_definition_name, engine_definition_version,
-    engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-    exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-    take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-    engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-    total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-    gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
-    ne also keeps rows where the field has no value. A filter on an engine field
-    keeps engine runs only.
+    One condition: field op value. start_time takes gte and lte; tags takes contains
+    (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+    engine_projection_state take eq, ne and in; session_id and engine_run_id,
+    engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+    are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
+    ne also keeps rows where the field has no value. A filter on an engine field keeps
+    engine runs only.
 
     """
 
     field: FieldModel = Field(
         ...,
-        description="status is running, completed or failed. kind is the span kind: llm, tool,\nchain, agent, retrieval, embedding, generation, evaluator, guardrail or\ncustom. kind, model and provider test a span; the other\nfields test the trace. start_time is the trace start, or the time the server\nreceived it. session_id is the session's id (a UUID), not its external id.\nduration_ms has no value while a trace runs.\n",
+        description="kind, model and provider test a span; the others test the trace. status is\nrunning, completed or failed. kind is llm, tool, chain, agent, retrieval,\nembedding, generation, evaluator, guardrail or custom. start_time is the trace\nstart, or the time the server received it. session_id is the session's id (a\nUUID), not its external id. duration_ms has no value while a trace runs.\n",
     )
     op: Op
     value: Any | None = Field(
@@ -915,16 +911,12 @@ class SearchFilter(BaseModel):
 
 class Field1(Enum):
     """
-    status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
-    kind, model and provider test the span. trace_status, trace_name,
-    trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
-    trace_tokens_out test the span's trace, and so do user_id, session_id,
-    environment, release, tags, error_count and the engine fields, which a span
-    does not have. status and trace_status are running, completed or failed. kind
-    is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
-    evaluator, guardrail or custom. session_id is the session's id (a UUID), not
-    its external id. duration_ms and trace_duration_ms have no value before the
-    end of the span or trace.
+    user_id, session_id, environment, release, tags, error_count, the engine fields
+    and the fields with the prefix trace_ test the span's trace; the others test the
+    span. status and trace_status are running, completed or failed. kind is llm,
+    tool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+    custom. session_id is the session's id (a UUID), not its external id.
+    duration_ms and trace_duration_ms have no value before the end.
 
     """
 
@@ -965,15 +957,11 @@ class Field1(Enum):
 
 class SpanSearchFilter(BaseModel):
     """
-    One condition: field op value. The ops a field takes depend on its type:
-    text fields (name, user_id, environment, release, model, provider,
-    engine_instance_key, engine_definition_name, engine_definition_version,
-    engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-    exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-    take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-    engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-    total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-    gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+    One condition: field op value. start_time takes gte and lte; tags takes contains
+    (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+    engine_projection_state take eq, ne and in; session_id and engine_run_id,
+    engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+    are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
     field with the prefix trace_ takes the ops of the field without it. ne also keeps
     rows where the field has no value. A filter on an engine field keeps engine runs
     only.
@@ -982,7 +970,7 @@ class SpanSearchFilter(BaseModel):
 
     field: Field1 = Field(
         ...,
-        description="status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,\nkind, model and provider test the span. trace_status, trace_name,\ntrace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and\ntrace_tokens_out test the span's trace, and so do user_id, session_id,\nenvironment, release, tags, error_count and the engine fields, which a span\ndoes not have. status and trace_status are running, completed or failed. kind\nis the span kind: llm, tool, chain, agent, retrieval, embedding, generation,\nevaluator, guardrail or custom. session_id is the session's id (a UUID), not\nits external id. duration_ms and trace_duration_ms have no value before the\nend of the span or trace.\n",
+        description="user_id, session_id, environment, release, tags, error_count, the engine fields\nand the fields with the prefix trace_ test the span's trace; the others test the\nspan. status and trace_status are running, completed or failed. kind is llm,\ntool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or\ncustom. session_id is the session's id (a UUID), not its external id.\nduration_ms and trace_duration_ms have no value before the end.\n",
     )
     op: Op
     value: Any | None = Field(
@@ -1028,7 +1016,10 @@ class TraceSearchHit(BaseModel):
 
 class TraceSearchResponse(BaseModel):
     traces: list[TraceSearchHit]
-    total: int = Field(..., description="The number of matching traces over every page")
+    total: int = Field(
+        ...,
+        description="The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound.",
+    )
     next_cursor: str | None = Field(
         None,
         description="Pass as cursor to read the next page; absent on the last page",
@@ -1079,9 +1070,122 @@ class SpanSearchResponse(BaseModel):
     )
 
 
+class AnalyticsMeasure(Enum):
+    """
+    sum_tokens is input plus output. Rows without a value, such as the duration of a
+    running span, are left out, not counted as 0. Percentiles are nearest-rank.
+    error_rate is failed / (completed + failed), 0 to 1.
+
+    """
+
+    count = "count"
+    sum_cost_usd = "sum_cost_usd"
+    sum_tokens = "sum_tokens"
+    avg_duration_ms = "avg_duration_ms"
+    p50_duration_ms = "p50_duration_ms"
+    p95_duration_ms = "p95_duration_ms"
+    error_rate = "error_rate"
+
+
+class AnalyticsFilter(BaseModel):
+    field: str
+    op: str
+    value: Any | None = Field(None, description="A string, a number, or a list for in")
+
+
+class Entity(Enum):
+    """
+    What is counted
+    """
+
+    traces = "traces"
+    spans = "spans"
+
+
+class GroupByEnum(Enum):
+    status = "status"
+    name = "name"
+    kind = "kind"
+    model = "model"
+    provider = "provider"
+    day = "day"
+    hour = "hour"
+
+
+class AnalyticsQueryRequest(BaseModel):
+    entity: Entity = Field(..., description="What is counted")
+    measures: list[AnalyticsMeasure] = Field(..., min_length=1)
+    group_by: list[GroupByEnum] | None = Field(
+        None,
+        description="One group for each combination; without it, one group in all. kind, model and\nprovider need spans. day and hour are in UTC, and hour is a time on one day, not\nan hour over all days.\n",
+        max_length=7,
+    )
+    start_time_from: AwareDatetime = Field(
+        ..., description="Start at or after this time"
+    )
+    start_time_to: AwareDatetime = Field(..., description="Start before this time")
+    filters: list[AnalyticsFilter] | None = Field(
+        None,
+        description="All must pass. They have the fields, ops and values of the filters of\nsearch_spans for spans, and of search_traces for traces.\n",
+        max_length=50,
+    )
+    order_by: str | None = Field(
+        None,
+        description="count or one of measures, the first of them by default. Largest first, no value\nlast, and ties in the order of the group_by values.\n",
+    )
+    limit: int | None = Field(50, ge=1, le=200)
+
+
+class AnalyticsGroup(BaseModel):
+    """
+    The fields named in group_by, count, and the fields named in measures. A field that
+    was asked for and is not here has no value: the spans of the group have no model,
+    for example, or no row of the group has a duration.
+
+    """
+
+    status: str | None = Field(None, description="running, completed or failed")
+    name: str | None = None
+    kind: str | None = Field(
+        None, description="The span kind, as the filter on kind takes it, such as llm"
+    )
+    model: str | None = None
+    provider: str | None = None
+    day: date | None = Field(None, description="The UTC day")
+    hour: AwareDatetime | None = Field(
+        None, description="The start of the hour, in UTC"
+    )
+    count: int
+    sum_cost_usd: float | None = None
+    sum_tokens: int | None = None
+    avg_duration_ms: float | None = None
+    p50_duration_ms: int | None = None
+    p95_duration_ms: int | None = None
+    error_rate: float | None = None
+
+
+class AnalyticsQueryResponse(BaseModel):
+    start_time_from: AwareDatetime = Field(
+        ...,
+        description="The start of the range that was applied, in UTC; it is in the range",
+    )
+    start_time_to: AwareDatetime = Field(
+        ...,
+        description="The end of the range that was applied, in UTC; it is not in the range",
+    )
+    groups: list[AnalyticsGroup]
+    groups_truncated: bool = Field(
+        ...,
+        description="More groups exist than these: limit left them out, or a tool result had no room\nfor them\n",
+    )
+
+
 class SessionList(BaseModel):
     sessions: list[Session]
-    total: int
+    total: int = Field(
+        ...,
+        description="The number of matching sessions over every page. In a tool result of a project that redacts, q makes it a lower bound.",
+    )
 
 
 class SessionNarrativeSummary(BaseModel):
@@ -1477,6 +1581,11 @@ class PayloadRef(BaseModel):
     in `value`. A larger value is stored once by content hash: `sha256` names it, and
     getPayload returns it. A span keeps only a truncated copy.
 
+    The journal stores at most 8 MiB of one value. A result or a run output over it
+    has `truncated`, and its value is an object in place of the original:
+    `_truncated` is true, `original_size_bytes` is the size of the original, and
+    `preview` is the start of its JSON text.
+
     """
 
     value: Any | None = Field(
@@ -1488,6 +1597,10 @@ class PayloadRef(BaseModel):
         pattern="^[0-9a-f]{64}$",
     )
     size_bytes: int = Field(..., description="The size of the value's JSON bytes")
+    truncated: bool | None = Field(
+        None,
+        description="True when the original was over 8 MiB, and the value has only its start",
+    )
 
 
 class ProcessIdentity(BaseModel):
@@ -1561,6 +1674,7 @@ class CreateRunRequest(BaseModel):
     run_key: str | None = Field(
         None,
         description="With `name`, makes the create idempotent. The same name and key return the same run.",
+        min_length=1,
     )
     capture_group: str | None = Field(
         None, description="Groups the runs of the shims of one agent process"
@@ -1635,7 +1749,10 @@ class FinishRunStatus(Enum):
 
 class FinishRunRequest(BaseModel):
     status: FinishRunStatus
-    output: Any | None = Field(None, description="The run output (any valid JSON)")
+    output: Any | None = Field(
+        None,
+        description="The run output (any valid JSON). The journal truncates one over 8 MiB.",
+    )
     error: str | None = None
 
 
@@ -1741,7 +1858,7 @@ class RunStep(BaseModel):
     )
     step_key: str = Field(
         ...,
-        description="`{server}/{tool}:{args_hash[0:16]}#{occurrence}`, or `{step_name}#{occurrence}`",
+        description="The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and\na number that the server counts in the run, from 1. It differs from\n`occurrence`, which the caller counts in its pass, when two passes of the run\nmake the same call at the same time. A caller takes the key from the server's\nanswers and does not compute it.\n",
     )
     kind: StepKind
     server: str | None = None
@@ -1749,7 +1866,7 @@ class RunStep(BaseModel):
     step_name: str | None = None
     args_hash: str | None = Field(
         None,
-        description="SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores",
+        description="SHA-256 of the canonical JSON of the arguments, without the paths that policy\nignores. The canonical JSON is RFC 8785 with two differences: an integer that a\ndouble cannot hold keeps all its digits, so two large ids are two calls, and\n`null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library\ncan therefore differ: use the hash in the server's answers.\n",
     )
     effect: StepEffect
     status: StepStatus
@@ -1771,11 +1888,11 @@ class RunStep(BaseModel):
     )
     resumed: bool | None = Field(
         None,
-        description="True when a new pass of the run got this step's recorded result",
+        description="True when a new pass of the run got this step's recorded result or error",
     )
     diverged: bool = Field(
         ...,
-        description="True for a model step whose call differed from the recorded one",
+        description="True for a model step whose call differed from the recorded one, and for a step\nwith a `step_name` that a new pass called with other arguments\n",
     )
     gate_id: str | None = None
     compensates_seq: int | None = Field(
@@ -1796,7 +1913,7 @@ class RunStep(BaseModel):
 class CallBeginRequest(BaseModel):
     client_call_id: str = Field(
         ...,
-        description="The caller's id for this call. A repeated begin with the same id returns the first answer.",
+        description="The caller's id for this call, unique in the run. A repeated begin with the same\nid makes no new step.\n",
         min_length=1,
     )
     executor_id: str = Field(
@@ -1804,12 +1921,12 @@ class CallBeginRequest(BaseModel):
     )
     pass_id: str = Field(
         ...,
-        description="One pass of a caller over the run, such as one shim process or one SDK attempt",
+        description="One pass of a caller over the run, such as one shim process or one SDK attempt.\nEach pass has its own executor: the server resumes the steps of a pass only\nafter the attachment of its executor ended, so a new pass with the executor of\nthe earlier one runs all its calls again. A program that starts its next pass\nitself closes the attachment of the last one first. beginCall then waits up to\n250 ms for the server to see that; an explicit detach is future work.\n",
         min_length=1,
     )
     occurrence: int = Field(
         ...,
-        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new run. The server does not\ncount it.\n",
+        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new pass. The server does not\ncount it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once.\n\nA caller that compares arguments in its own way, such as by their text, can\ncount other numbers than by the `args_hash` of the server. A new pass still gets\neach recorded result once.\n",
         ge=1,
     )
     jsonrpc_id: str | None = Field(
@@ -1824,12 +1941,14 @@ class CallBeginRequest(BaseModel):
     )
     step_name: str | None = Field(
         None,
-        description="An SDK step name. The step key is then `{step_name}#{occurrence}`.",
+        description="An SDK step name, which is then the call key. Required for kind `step`. Give\neach logical step of the program its own name. The server tells steps with one\nname apart by their arguments, or else by their `occurrence`. When both change\nin a new pass, it cannot: a step can then get the outcome of another one, with\n`diverged`, or run again.\n",
     )
-    args: Any = Field(..., description="The call's arguments (any valid JSON)")
+    args: Any = Field(
+        ..., description="The call's arguments (any valid JSON), at most 8 MiB"
+    )
     effect_hint: StepEffect | None = Field(
         None,
-        description="The effect that the caller knows, from the tool's `readOnlyHint` or the SDK\ndecorator. A policy rule wins over it.\n",
+        description="The effect that the caller knows, from the tool's `readOnlyHint` or the SDK\ndecorator. A policy rule wins over it. Without it the call counts as a write.\nSo does a call of kind `mcp` whose server no policy trusts for `readOnlyHint`.\n",
     )
     trace_context: TraceContext | None = None
 
@@ -1858,7 +1977,8 @@ class CallClaimRequest(BaseModel):
 class CallCompleteRequest(BaseModel):
     client_call_id: str = Field(..., min_length=1)
     result: Any | None = Field(
-        None, description="The full upstream result (any valid JSON)"
+        None,
+        description="The full upstream result (any valid JSON). The journal keeps the start of one\nover 8 MiB. `null` is a result too, but with an `error` it counts as no result.\n",
     )
     is_error: bool | None = Field(
         False, description="The result's error flag (MCP `isError`)"
@@ -2444,7 +2564,10 @@ class EngineRunResponse(EngineRunSummary):
 
 class TraceList(BaseModel):
     traces: list[Trace]
-    total: int
+    total: int = Field(
+        ...,
+        description="The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound.",
+    )
 
 
 class TraceDigestSpan(BaseModel):
@@ -2638,6 +2761,10 @@ class CallBeginResponse(BaseModel):
     resumed: bool | None = Field(
         None,
         description="For `replay`. True when the result comes from an earlier pass of this run, not from a source run.",
+    )
+    truncated: bool | None = Field(
+        None,
+        description="For `replay`. True when the original result was over 8 MiB. `result` is then the\nobject that PayloadRef describes, with the start of the original.\n",
     )
     source: StepRef | None = Field(None, description="For `replay`. The recorded step.")
     gate: Gate | None = Field(

@@ -76,7 +76,7 @@ func TestPolicyVersions(t *testing.T) {
 		want = journal.Policy{Version: 2, Doc: json.RawMessage(`{"version":1,"defaults":{"verdict":"deny"}}`), CreatedAt: tx.Now()}
 		assert.Equal(t, want, got)
 	})
-	assert.Error(t, f.j.WithTx(ctx, func(tx *journal.Tx) error {
+	assert.Error(t, f.j.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 		_, err := tx.PutPolicy(ctx, json.RawMessage(`{"version":`))
 		return err
 	}))

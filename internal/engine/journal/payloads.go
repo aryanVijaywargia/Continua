@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
 )
@@ -18,6 +19,8 @@ const (
 	InlineLimit = 16 << 10
 	// MaxPayloadBytes is the largest value that the journal stores (design 6.1).
 	MaxPayloadBytes = 8 << 20
+	// previewBytes is how much of a larger value PrepareTruncated keeps.
+	previewBytes = 1 << 20
 )
 
 // ErrPayloadTooLarge reports a value over MaxPayloadBytes.
@@ -35,39 +38,96 @@ type PayloadRef struct {
 	SHA256 string `json:"sha256,omitempty"`
 	// Size is the size of the value's JSON bytes.
 	Size int64 `json:"size_bytes"`
+	// Truncated is true when the value stands for a larger one (PrepareTruncated).
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // PreparedPayload is a value that PreparePayload compacted and hashed.
 type PreparedPayload struct {
-	ref PayloadRef
-	// body is the value's bytes when it is stored by hash.
-	body []byte
+	ref  PayloadRef
+	body json.RawMessage
+	// original is the size of the value before PrepareTruncated cut it.
+	original int64
+}
+
+// Value returns the compacted value.
+func (p *PreparedPayload) Value() json.RawMessage {
+	return p.body
+}
+
+// SHA256 returns the hash of a value that the journal stores by hash, or "".
+func (p *PreparedPayload) SHA256() string {
+	return p.ref.SHA256
 }
 
 // PreparePayload compacts and hashes value for PutPayload. It uses no transaction: a
 // caller prepares a large value before WithTx, so the file's one writer does not wait for
 // the hash.
-func PreparePayload(value json.RawMessage) (PreparedPayload, error) {
+func PreparePayload(value json.RawMessage) (*PreparedPayload, error) {
+	body, err := compactJSON(value)
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > MaxPayloadBytes {
+		return nil, fmt.Errorf("%w: %d bytes, the limit is %d", ErrPayloadTooLarge, len(body), MaxPayloadBytes)
+	}
+	return prepared(body), nil
+}
+
+// PrepareTruncated is PreparePayload for a value that must not be refused: the result of
+// a call that ran. In place of a value over MaxPayloadBytes it prepares an object with
+// the marker _truncated, the size of the value and the start of its JSON text.
+func PrepareTruncated(value json.RawMessage) (*PreparedPayload, error) {
+	body, err := compactJSON(value)
+	if err != nil {
+		return nil, err
+	}
+	if len(body) <= MaxPayloadBytes {
+		return prepared(body), nil
+	}
+	original := int64(len(body))
+	var marker bytes.Buffer
+	enc := json.NewEncoder(&marker)
+	// Escaped HTML would make the preview up to six times as long.
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(struct {
+		Truncated bool   `json:"_truncated"`
+		Original  int64  `json:"original_size_bytes"`
+		Preview   string `json:"preview"`
+	}{true, original, strings.ToValidUTF8(string(body[:previewBytes]), "")}); err != nil {
+		return nil, fmt.Errorf("truncate a payload: %w", err)
+	}
+	p := prepared(bytes.TrimSpace(marker.Bytes()))
+	p.ref.Truncated = true
+	p.original = original
+	return p, nil
+}
+
+func compactJSON(value json.RawMessage) (json.RawMessage, error) {
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, value); err != nil {
-		return PreparedPayload{}, fmt.Errorf("payload is not JSON: %w", err)
+		return nil, fmt.Errorf("payload is not JSON: %w", err)
 	}
-	body := compact.Bytes()
+	return compact.Bytes(), nil
+}
+
+// prepared hashes a compact value that is within the limit.
+func prepared(body json.RawMessage) *PreparedPayload {
 	size := int64(len(body))
-	switch {
-	case size > MaxPayloadBytes:
-		return PreparedPayload{}, fmt.Errorf("%w: %d bytes, the limit is %d", ErrPayloadTooLarge, size, MaxPayloadBytes)
-	case size <= InlineLimit:
-		return PreparedPayload{ref: PayloadRef{Value: body, Size: size}}, nil
+	p := &PreparedPayload{ref: PayloadRef{Size: size}, body: body, original: size}
+	if size <= InlineLimit {
+		p.ref.Value = body
+		return p
 	}
 	sum := sha256.Sum256(body)
-	return PreparedPayload{ref: PayloadRef{SHA256: hex.EncodeToString(sum[:]), Size: size}, body: body}, nil
+	p.ref.SHA256 = hex.EncodeToString(sum[:])
+	return p
 }
 
 // PutPayload stores p and returns its reference: inline up to InlineLimit bytes, else by
 // SHA-256 in engine_payloads. A value that is stored already is not stored again, so a
 // fork or a replay that serves a recorded value costs nothing.
-func (t *Tx) PutPayload(ctx context.Context, p PreparedPayload) (PayloadRef, error) {
+func (t *Tx) PutPayload(ctx context.Context, p *PreparedPayload) (PayloadRef, error) {
 	if p.ref.SHA256 == "" {
 		return p.ref, nil
 	}

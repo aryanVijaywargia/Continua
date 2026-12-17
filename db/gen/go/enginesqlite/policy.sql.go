@@ -14,7 +14,7 @@ SELECT version, doc, created_at FROM engine_policy ORDER BY version DESC LIMIT 1
 `
 
 func (q *Queries) GetActivePolicy(ctx context.Context) (EnginePolicy, error) {
-	row := q.db.QueryRowContext(ctx, getActivePolicy)
+	row := q.queryRow(ctx, q.getActivePolicyStmt, getActivePolicy)
 	var i EnginePolicy
 	err := row.Scan(&i.Version, &i.Doc, &i.CreatedAt)
 	return i, err
@@ -35,7 +35,7 @@ type InsertPolicyParams struct {
 
 // Stores doc as the next version, which makes it the active one.
 func (q *Queries) InsertPolicy(ctx context.Context, arg InsertPolicyParams) (EnginePolicy, error) {
-	row := q.db.QueryRowContext(ctx, insertPolicy, arg.Doc, arg.CreatedAt)
+	row := q.queryRow(ctx, q.insertPolicyStmt, insertPolicy, arg.Doc, arg.CreatedAt)
 	var i EnginePolicy
 	err := row.Scan(&i.Version, &i.Doc, &i.CreatedAt)
 	return i, err

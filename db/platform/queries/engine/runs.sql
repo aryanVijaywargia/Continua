@@ -21,6 +21,12 @@ WHERE project_id = sqlc.arg(project_id) AND name = sqlc.arg(name) AND run_key = 
 -- name: GetRun :one
 SELECT * FROM engine_runs WHERE id = ?;
 
+-- name: GetRunByTraceID :one
+-- The run of the project's trace with this external trace id.
+SELECT * FROM engine_runs
+WHERE trace_id = (SELECT traces.id FROM traces
+                  WHERE traces.project_id = sqlc.arg(project_id) AND traces.trace_id = sqlc.arg(external_trace_id));
+
 -- name: GetProjectRun :one
 SELECT * FROM engine_runs WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id);
 
@@ -61,3 +67,26 @@ SET status = sqlc.arg(status),
     updated_at = sqlc.arg(now)
 WHERE id = sqlc.arg(id)
 RETURNING *;
+
+-- name: SetRunLastCall :exec
+UPDATE engine_runs
+SET last_call_at = sqlc.arg(now), updated_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id);
+
+-- name: StartRunTrace :exec
+-- Gives the trace to the run: from now on ingest does not change its status
+-- (../sqlite/traces.sql, UpsertTrace).
+UPDATE traces
+SET engine_run_id = sqlc.arg(run_id),
+    status = 'running',
+    updated_at = max(updated_at, CAST(sqlc.arg(now) AS INTEGER)),
+    version = version + 1
+WHERE id = sqlc.arg(trace_id);
+
+-- name: EndRunTrace :exec
+UPDATE traces
+SET status = sqlc.arg(status),
+    end_time = max(COALESCE(end_time, CAST(sqlc.arg(ended_at) AS INTEGER)), CAST(sqlc.arg(ended_at) AS INTEGER)),
+    updated_at = max(updated_at, CAST(sqlc.arg(now) AS INTEGER)),
+    version = version + 1
+WHERE id = sqlc.arg(trace_id);

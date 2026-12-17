@@ -17,6 +17,14 @@
 // one transaction (#455). Reads run in a read transaction on the platform store's read
 // pool, so a run and its steps come from one snapshot.
 //
+// Group commit. Writes that wait at the same time commit in one transaction (WithTx,
+// group.go): a burst of calls then needs one commit, and one turn on the write connection
+// that ingest shares, in place of one for each call. A write has its own savepoint, so a
+// write that fails undoes only itself. Its caller gets an answer only when the commit is
+// durable (synchronous=FULL, see package sqlite), and when the commit fails every write
+// of the group fails. One of the waiting callers runs the group, so the journal needs no
+// goroutine of its own. There is no switch to turn it off.
+//
 // The store keeps rows; its caller decides the transitions. The store assigns what
 // must be unique: run and gate ids, a step's seq and completion order, the next policy
 // version, and payload hashes.
@@ -28,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -58,12 +67,21 @@ type Store struct {
 	// ready is true once the file had the engine tables at this binary's version.
 	// Another process can migrate them later: Migrate and CheckSchema look again.
 	ready atomic.Bool
+
+	// writeQ holds the queries prepared on the write connection; nil until the first
+	// write, because they name the engine tables. prepareMu orders their preparation.
+	writeQ    atomic.Pointer[enginesqlite.Queries]
+	prepareMu sync.Mutex
+
+	writes writeQueue
+	// leading holds one value while a caller commits a group.
+	leading chan struct{}
 }
 
 // New returns the journal on db. It touches no table: the first write creates the
 // engine tables.
 func New(db *sqlite.Store) *Store {
-	return &Store{db: db}
+	return &Store{db: db, leading: make(chan struct{}, 1)}
 }
 
 // Tx is one write transaction of the journal. Its reads see its own writes.
@@ -80,19 +98,27 @@ func (t *Tx) Now() time.Time {
 	return t.now
 }
 
-// WithTx runs fn in one write transaction and commits when fn returns nil. It creates
-// the engine tables first, when the file does not have them.
-func (s *Store) WithTx(ctx context.Context, fn func(*Tx) error) error {
+// WithTx runs fn in a write transaction and returns nil once fn's writes are durable. An
+// error of fn undoes them and comes back as it is. WithTx creates the engine tables first,
+// when the file does not have them.
+//
+// The transaction has the writes of other callers too, so fn must be short, and do no I/O
+// beside its queries: it prepares large values before WithTx (PreparePayload). fn must pass
+// the context that it gets to every query. That context does not end with ctx, because a
+// query that is interrupted rolls the whole transaction back. WithTx does not run fn when
+// ctx ends while it waits; from then on it returns the real outcome, also after ctx ended.
+func (s *Store) WithTx(ctx context.Context, fn func(context.Context, *Tx) error) error {
 	if !s.ready.Load() {
 		if err := s.Migrate(ctx); err != nil {
 			return err
 		}
 	}
-	return s.db.WithEngineTx(ctx, func(sqlTx *sql.Tx, platform store.Tx) error {
-		// Microseconds, as the columns store it, so a row reads back as it was written.
-		now := time.UnixMicro(time.Now().UnixMicro()).UTC()
-		return fn(&Tx{reader: reader{q: enginesqlite.New(sqlTx)}, Platform: platform, now: now})
-	})
+	if s.writeQ.Load() == nil {
+		if err := s.prepare(ctx); err != nil {
+			return err
+		}
+	}
+	return s.commit(ctx, fn)
 }
 
 // Migrate creates the engine tables, or brings older ones to this binary's version. It

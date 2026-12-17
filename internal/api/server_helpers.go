@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -66,6 +67,9 @@ func notifyEngineChannel(ctx context.Context, db enginedb.DBTX, channel string) 
 func decodeJSONRequest(w http.ResponseWriter, r *http.Request, dest any) bool {
 	if err := json.NewDecoder(r.Body).Decode(dest); isMaxBytesError(err) {
 		writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", "The request body is too large")
+		return false
+	} else if timeErr := (*time.ParseError)(nil); errors.As(err, &timeErr) {
+		writeError(w, http.StatusBadRequest, "invalid_json", fmt.Sprintf("%q is not an RFC 3339 time, such as 2026-12-01T00:00:00Z", timeErr.Value))
 		return false
 	} else if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", "Failed to parse request body: "+err.Error())

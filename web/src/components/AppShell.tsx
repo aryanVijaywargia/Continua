@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, Menu, Moon, Sun, X } from 'lucide-react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { fetchProjects, type Project } from '../api/client';
+import { useAIEnabled } from '../hooks/useAIEnabled';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTheme } from '../hooks/useTheme';
 import { BrandMark } from './BrandMark';
@@ -13,12 +14,14 @@ import {
   type EngineStatus,
 } from './ui/engineStatus';
 import { EngineStatusPill } from './ui/EngineStatusPill';
+import { PageErrorBoundary } from './ui/PageErrorBoundary';
 import {
   buildProjectPath,
   getProjectIdFromSearchParams,
   mergeProjectIntoSearch,
 } from '../utils/projectSearchParams';
 import { pickStartProject } from '../utils/startProject';
+import { serializeCopilotParam } from '../utils/traceDetailSearchParams';
 
 interface NavItem {
   path: string;
@@ -148,6 +151,9 @@ export function AppShell() {
     selectedProjectId,
   ]);
 
+  const onTracePage = useMatch('/traces/:id') !== null;
+  const canAskAboutTrace = useAIEnabled(onTracePage) && onTracePage;
+
   const commands = useMemo<CommandPaletteCommand[]>(() => {
     const go = (id: string, title: string, path: string, keywords: string[]) => ({
       id,
@@ -157,6 +163,25 @@ export function AppShell() {
     });
 
     return [
+      ...(canAskAboutTrace
+        ? [
+            {
+              id: 'ask-copilot',
+              title: 'Ask the copilot about this trace',
+              keywords: ['ai', 'ask', 'copilot', 'why'],
+              action: () =>
+                navigate(
+                  {
+                    search: serializeCopilotParam(
+                      new URLSearchParams(location.search),
+                      true
+                    ).toString(),
+                  },
+                  { replace: true, state: location.state }
+                ),
+            },
+          ]
+        : []),
       go('go-overview', 'Go to Overview', '/dashboard', ['home', 'overview', 'dashboard']),
       go('go-traces', 'Go to Traces', '/traces', ['navigate', 'traces']),
       go('go-sessions', 'Go to Sessions', '/sessions', ['navigate', 'sessions']),
@@ -175,7 +200,7 @@ export function AppShell() {
         action: () => setMode(mode),
       })),
     ];
-  }, [navigate, selectedProjectId, setMode]);
+  }, [canAskAboutTrace, location.search, location.state, navigate, selectedProjectId, setMode]);
 
   const engineHealthQuery = useQuery({
     ...engineHealthQueryOptions(currentProjectId, ENGINE_STATUS_POLL_MS),
@@ -209,7 +234,9 @@ export function AppShell() {
       message="The server creates the default project when it starts, and a client creates a project when it first names one in X-Continua-Project."
     />
   ) : projectReady ? (
-    <Outlet />
+    <PageErrorBoundary key={location.pathname}>
+      <Outlet />
+    </PageErrorBoundary>
   ) : (
     <ShellStateCard title="Loading projects" message="Loading the project list." />
   );

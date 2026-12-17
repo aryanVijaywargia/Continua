@@ -153,8 +153,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	onTrace, onSpan := conditionsSQL(conditions, &args)
 	where = append(where, onTrace...)
 	if len(onSpan) > 0 {
-		where = append(where, "EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = t.id AND s.project_id = t.project_id AND "+
-			strings.Join(onSpan, " AND ")+")")
+		where = append(where, hasSpan(onSpan))
 	}
 
 	whereClause := strings.Join(where, " AND ")
@@ -170,12 +169,13 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 		return result, fmt.Errorf("count traces: %w", err)
 	}
 
+	ranked := query != "" && !filter.Unranked
 	direction := "DESC"
-	if filter.SortDir == store.SortDirectionAsc && query == "" {
+	if filter.SortDir == store.SortDirectionAsc && !ranked {
 		direction = "ASC"
 	}
 	orderBy := fmt.Sprintf("%[1]s %[2]s, t.id %[2]s", traceSortTime, direction)
-	if query != "" {
+	if ranked {
 		if filter.ByRank {
 			orderBy = "h.rank NULLS LAST, " + orderBy
 		}
@@ -238,6 +238,9 @@ func ftsQuery(query string) string {
 	return `"` + strings.Join(words, `" "`) + `"`
 }
 
+// SearchesPlainWords implements store.Store.
+func (s *Store) SearchesPlainWords() bool { return true }
+
 // SearchSpans implements store.Store. fts_meta finds the query's words in a span's name,
 // status message or span_id, and ranks the spans by bm25. The query also matches one of
 // the three as a substring whose ASCII letters fold case: "timeout" matches
@@ -261,6 +264,10 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 	}
 	onTrace, onSpan := conditionsSQL(conditions, &args)
 	where := append(append([]string{"s.project_id = @project_id"}, onTrace...), onSpan...)
+	orderBy := "s.start_time DESC, s.id DESC"
+	if !search.Unranked {
+		orderBy = "found.rank NULLS LAST, " + orderBy
+	}
 	// found holds each matching span once: the spans whose words match, then those that
 	// only contain the query. The CROSS JOINs keep it the outer loop. With 43 filters or
 	// more, SQLite expected so few rows from spans that it read all of the hits for each
@@ -283,7 +290,7 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 		CROSS JOIN spans s ON s.rowid = found.span_rowid
 		CROSS JOIN traces t ON t.id = s.trace_id
 		WHERE `+strings.Join(where, " AND ")+`
-		ORDER BY found.rank NULLS LAST, s.start_time DESC, s.id DESC
+		ORDER BY `+orderBy+`
 		LIMIT @limit OFFSET @offset`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("search spans: %w", err)
