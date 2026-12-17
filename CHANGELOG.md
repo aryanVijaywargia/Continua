@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `continua run -- COMMAND` records an agent as one run: the calls of each `continua mcp wrap` that the agent starts join it, also when the agent does not pass `CONTINUA_RUN_ID` on. A `continua mcp wrap` outside of it starts a new run after 10 minutes without a call (#584)
 
+### Fixed
+- The trace digest of an engine v2 run does not count a call abandoned before it went upstream as a failed span, an error event or a root cause; `totals.abandoned_call_count` counts such calls. The digest knows them by their status message until #710 marks them (#710)
+
 ## [0.2.0] - 2026-12-18
 
 ### Changed

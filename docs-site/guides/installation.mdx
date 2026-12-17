@@ -207,8 +207,12 @@ Open `http://localhost:3000`. The console needs no key. Data sent without an
 
 ```bash
 cd sdks/python
-uv run python examples/e2e_demo.py
+CONTINUA_APP_URL=http://localhost:3000 uv run python examples/e2e_demo.py
 ```
+
+The demo prints links to the console. By default the links use the server address
+(`http://localhost:8080`). In this setup the console runs on the Vite port, so
+`CONTINUA_APP_URL` points the links to `http://localhost:3000`.
 
 ## Ports
 

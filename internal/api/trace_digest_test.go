@@ -401,3 +401,43 @@ func digestSpanIDs(spans []TraceDigestSpan) []string {
 	}
 	return ids
 }
+
+// A call abandoned through the protocol did not go upstream: the digest of the run's
+// trace counts it apart and finds the failure in the call that failed.
+func TestGetTraceDigestOfAnAbandonedCall(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	runPath, tracePath := "/v1/runs/"+run.Id.String(), "/api/traces/"+run.TraceId.String()
+	abandoned := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", `{"pr":1}`))
+	postOK[RunStep](t, f, runPath+"/calls/1:abandon", `{"client_call_id":"c1"}`)
+	spans := getOK[SpanList](t, f, tracePath+"/spans").Spans
+	require.Len(t, spans, 1)
+	assert.Equal(t, abandoned.SpanId, spans[0].SpanId)
+	assert.Equal(t, SpanStatus("FAILED"), spans[0].Status)
+	assert.Equal(t, "The call did not go upstream.", *spans[0].ErrorMessage)
+
+	d := getOK[TraceDigest](t, f, tracePath+"/digest")
+	assert.Equal(t, 1, d.Totals.AbandonedCallCount)
+	assert.Zero(t, d.Totals.FailedSpanCount)
+	assert.Zero(t, d.Totals.ErrorEventCount)
+	assert.Nil(t, d.Failure)
+	assert.Empty(t, d.RootCauseCandidates)
+	assert.Empty(t, d.FailingSpans)
+
+	failed := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c2", `{"pr":2}`))
+	postOK[RunStep](t, f, runPath+"/calls/2:complete", `{"client_call_id":"c2","error":"boom"}`)
+	postOK[Run](t, f, runPath+"/finish", `{"status":"failed","error":"exit status 1"}`)
+
+	d = getOK[TraceDigest](t, f, tracePath+"/digest")
+	assert.Equal(t, 1, d.Totals.AbandonedCallCount)
+	assert.Equal(t, 1, d.Totals.FailedSpanCount)
+	assert.Equal(t, 1, d.Totals.ErrorEventCount)
+	require.NotNil(t, d.Failure)
+	assert.Equal(t, failed.SpanId, d.Failure.Span.SpanId)
+	require.Len(t, d.RootCauseCandidates, 1)
+	assert.Equal(t, failed.SpanId, d.RootCauseCandidates[0].SpanId)
+	require.Len(t, d.FailingSpans, 1)
+	require.NotNil(t, d.RetrySafety.Span)
+	assert.Equal(t, failed.SpanId, d.RetrySafety.Span.SpanId)
+}

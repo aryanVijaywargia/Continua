@@ -792,10 +792,16 @@ class TraceDigestTrace(BaseModel):
 
 class TraceDigestTotals(BaseModel):
     span_count: int
-    failed_span_count: int
+    failed_span_count: int = Field(
+        ..., description="Failed spans, without the abandoned calls"
+    )
     error_event_count: int = Field(
         ...,
-        description="Error, exception and span-failed events, and events with level error",
+        description="Error, exception and span-failed events, and events with level error, without the span-failed events of the abandoned calls",
+    )
+    abandoned_call_count: int = Field(
+        ...,
+        description='Spans of engine-run steps whose call was abandoned before it went upstream. Such a span shows as failed with the message "The call did not go upstream.", but nothing failed, so the digest does not count it as a failure or a root cause.',
     )
     tokens_in: int
     tokens_out: int
