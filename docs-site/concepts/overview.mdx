@@ -176,6 +176,9 @@ Some clients give an MCP server only a few variables of their environment, so se
 - **A call goes to the MCP server once.** When Continua restarts during a call, the agent gets
   the result, and the command records it when Continua is back. When the MCP server dies during
   a call, the agent gets an error that says that the call may have run.
+- **The end of the agent.** The calls that run are `in_doubt` at once, so the next agent on the
+  same run does not repeat them. The command waits up to 30 seconds for their results and
+  records them.
 - **Without Continua, a tool call fails.** The error says what to do, and the call does not run.
   With `--fail-open` the call runs, and Continua does not have it.
 - **Secrets.** Continua stores the arguments and the results of the tool calls. It stores no

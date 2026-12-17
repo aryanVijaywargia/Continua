@@ -74,7 +74,7 @@ var testPrograms = map[string]func(){
 type testProcess struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
-	stdout io.Reader
+	stdout io.ReadCloser
 	// stderr is what the program wrote to its standard error. Read it after kill.
 	stderr bytes.Buffer
 }

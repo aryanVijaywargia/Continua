@@ -15,9 +15,12 @@
 // sends it again: when continua is away at the end of a call, the agent gets the result
 // and the shim sends it to continua until continua has it. A call that the shim did not
 // send is abandoned. When the upstream dies, or a connection breaks, before the answer, the
-// call may have run: it completes with an unknown outcome and becomes in_doubt. The same
-// happens on the server to every call in flight when the shim dies, because its attachment
-// ends.
+// call may have run: it completes with an unknown outcome and becomes in_doubt.
+//
+// The end of the agent. The shim ends its attachment as soon as the agent is gone, as its
+// own death does, and sends no more calls upstream. The server marks the calls in flight
+// in_doubt, so the shim of the next agent, on the same run, does not repeat them. The shim
+// waits for their results and records them, which settles them.
 //
 // Fail closed. Without continua, a tools/call gets an error that says what to do. With
 // FailOpen it goes upstream, and the journal does not have it.
@@ -104,8 +107,10 @@ type shim struct {
 	catalog  *catalog
 	// executorID is unique to this process, which is one pass over its runs.
 	executorID string
-	// ctx ends with the shim.
-	ctx context.Context
+	// ctx ends with the shim, and attached when the agent is gone, which ends the
+	// attachment.
+	ctx, attached context.Context
+	detach        context.CancelFunc
 
 	// answers counts the calls without an answer, and records what continua does not have.
 	answers, records *tracker
@@ -138,13 +143,12 @@ func Run(ctx context.Context, cfg *Config) (exitCode int, err error) {
 		return 0, fmt.Errorf("start the MCP server %s: %w", cfg.Server, err)
 	}
 	var linked sync.WaitGroup
-	linked.Go(func() { s.link.run(background) })
+	linked.Go(func() { s.link.run(s.attached) })
 	defer linked.Wait()
 	defer stop()
 
-	agentEnded := make(chan struct{})
 	go func() {
-		defer close(agentEnded)
+		defer s.detach()
 		readLines(cfg.Stdin, func(line []byte) {
 			if line[len(line)-1] != '\n' {
 				line = append(line, '\n') // the end of the input ended the message
@@ -152,11 +156,10 @@ func Run(ctx context.Context, cfg *Config) (exitCode int, err error) {
 			s.fromAgent(line)
 		})
 	}()
+	defer context.AfterFunc(ctx, s.detach)()
 	select {
-	case <-agentEnded:
-	case <-s.agent.closed:
+	case <-s.attached.Done():
 	case <-s.upstream.ended():
-	case <-ctx.Done():
 	}
 
 	drain, cancel := context.WithTimeout(context.Background(), drainTimeout)
@@ -179,8 +182,10 @@ func newShim(ctx context.Context, cfg *Config, log *logger, executor *contract.E
 	c := newClient(cfg)
 	first := make(chan struct{})
 	close(first)
+	attached, detach := context.WithCancel(ctx)
 	return &shim{
-		cfg: cfg, log: log, client: c, link: newLink(c, log, cfg.FailOpen, executor), agent: newAgentOutput(cfg.Stdout),
+		cfg: cfg, log: log, client: c, link: newLink(c, log, cfg.FailOpen, executor), agent: newAgentOutput(cfg.Stdout, detach),
+		attached: attached, detach: detach,
 		catalog: newCatalog(), executorID: executor.ExecutorId, ctx: ctx, answers: newTracker(), records: newTracker(),
 		inFlight: map[string]*call{}, turn: first, passes: newPasses(),
 	}

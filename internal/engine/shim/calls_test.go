@@ -47,9 +47,9 @@ func TestACallIsJournaled(t *testing.T) {
 	assert.Equal(t, "/v1/runs/"+f.run.String()+"/calls/1:complete", f.sent("complete")[0].path)
 }
 
-// A call that did not run does not use an occurrence, so a later pass that makes the call
-// once finds the step that ran.
-func TestOccurrencesCountTheCallsThatRan(t *testing.T) {
+// Each begin that continua answered counts, also a denied one, but not the begin of a call
+// that the shim abandoned.
+func TestOccurrences(t *testing.T) {
 	f, server := newFakeContinua(t), newDoneServer(t)
 	f.answer = func(op string, n int, w http.ResponseWriter) bool {
 		switch {
@@ -83,25 +83,23 @@ func TestOccurrencesCountTheCallsThatRan(t *testing.T) {
 	s.send(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"write","arguments":{"n":2}}}`)
 	assert.Equal(t, doneLine(5), s.next())
 	made()
-	assert.Equal(t, []int32{1, 2, 2, 3, 1}, occurrences)
+	assert.Equal(t, []int32{1, 2, 3, 4, 1}, occurrences)
 	assert.Len(t, server.received(methodToolsCall), 3)
 }
 
 func TestPasses(t *testing.T) {
 	p, run := newPasses(), uuid.New()
-	assert.Equal(t, int32(1), p.next("", "k"))
-	p.joined("", run)
 	for want := range int32(3) {
 		require.Equal(t, want+1, p.next("", "k"))
-		p.count(run, "k", want+1)
+		p.count("", run, "k", want+1)
 	}
 	p.uncount(run, "k", 2)
-	assert.Equal(t, int32(2), p.next("", "k"), "the call that did not go upstream")
-	p.count(run, "k", 2)
+	assert.Equal(t, int32(2), p.next("", "k"), "the abandoned call")
+	p.count("", run, "k", 2)
 	assert.Equal(t, int32(4), p.next("", "k"))
 	assert.Equal(t, int32(1), p.next("", "other"))
 	assert.Equal(t, int32(1), p.next("trace t", "k"), "a hint that no call had yet")
-	p.joined("trace t", run)
+	p.count("trace t", run, "other", 1)
 	assert.Equal(t, int32(4), p.next("trace t", "k"), "two hints can be one run")
 }
 
@@ -380,9 +378,18 @@ func TestExecutorHasNoSecrets(t *testing.T) {
 	assert.NotContains(t, err.Error(), "pw")
 }
 
-// The end of the agent does not end the calls in flight: their results are recorded.
+// The end of the agent ends the attachment at once. The shim then waits for the calls in
+// flight and records their results, and sends no other call.
 func TestTheAgentEndsDuringACall(t *testing.T) {
 	f := newFakeContinua(t)
+	begun, answerBegin := make(chan struct{}), make(chan struct{})
+	f.answer = func(op string, n int, _ http.ResponseWriter) bool {
+		if op == "begin" && n == 2 {
+			close(begun)
+			<-answerBegin
+		}
+		return false
+	}
 	release := make(chan struct{})
 	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
 		<-release
@@ -391,8 +398,24 @@ func TestTheAgentEndsDuringACall(t *testing.T) {
 	s := startShim(t, f, server.URL)
 	s.call(1)
 	require.Eventually(t, func() bool { return len(server.received(methodToolsCall)) == 1 }, testTimeout, time.Millisecond)
+	s.call(2)
+	s.call(3)
+	<-begun
 	require.NoError(t, s.in.Close())
+	select {
+	case <-f.detached:
+	case <-time.After(testTimeout):
+		require.FailNow(t, "the shim stays attached after the end of the agent")
+	}
+	close(answerBegin)
+	for id := 2; id <= 3; id++ {
+		assert.Equal(t, "This call did not run, because the agent ended first.", s.nextToolError(id))
+	}
 	close(release)
+	assert.Equal(t, doneLine(1), s.next())
 	<-s.ended
 	assert.NotNil(t, requireSent[completeRequest](t, f, "complete", 1).Result)
+	requireSent[abandonRequest](t, f, "abandon", 1)
+	assert.Len(t, f.sent("begin"), 2, "a call after the end of the attachment has no begin")
+	assert.Len(t, server.received(methodToolsCall), 1)
 }

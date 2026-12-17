@@ -420,16 +420,21 @@ func TestWrapFailOpen(t *testing.T) {
 		"sent a call of toy/append_line unrecorded, because Continua is not reachable"), a.stderr.String())
 }
 
-// When the agent ends, the shim records the results of the calls that are upstream (#150).
+// When the agent ends, the shim detaches at once, so its running write is in doubt. It then
+// records the results of the calls that are upstream, which settles them (#150).
 func TestWrapRecordsAfterTheAgentEnded(t *testing.T) {
 	setSQLiteServeTestEnv(t)
+	t.Setenv("ENGINE_START_GRACE", "0")
 	_, server := startServerProcess(t)
 	run := createRun(t, server)
 	path := filepath.Join(t.TempDir(), "counter")
 	a := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
-	a.call(1, "append_line", fmt.Sprintf(`{"path":%q,"line":"one","sleep_ms":500}`, path))
+	a.call(1, "append_line", fmt.Sprintf(`{"path":%q,"line":"one","sleep_ms":2000}`, path))
 	require.Eventually(t, func() bool { return len(linesOf(path)) == 1 }, 30*time.Second, time.Millisecond)
 	assert.Equal(t, api.StepStatusRunning, runDetail(t, server, run.Id).Steps[0].Status)
+	require.NoError(t, a.stdin.Close())
+	requireSteps(t, server, run.Id, "in_doubt")
+	assert.Equal(t, "appended one", a.nextResult(1, false), "somebody can still read the answer")
 	assert.Zero(t, a.exit())
 	steps := runDetail(t, server, run.Id).Steps
 	require.Len(t, steps, 1)
@@ -463,8 +468,7 @@ func TestWrapWhenTheServerDies(t *testing.T) {
 	a := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
 	a.call(1, "append_line", die)
 	const lost = "The answer of the MCP server toy is lost: the MCP server ended. The call may have run."
-	assert.Equal(t, lost+" Check whether it took effect before you call the tool again. "+
-		"Continua does not run the same call again in this run.", a.nextResult(1, true))
+	assert.Equal(t, lost+" Do not call the tool again. Ask the user to check whether the call took effect.", a.nextResult(1, true))
 	assert.Equal(t, 7, a.exit(), "the exit code of the MCP server")
 	steps := requireSteps(t, server, run.Id, "in_doubt")
 	assert.Equal(t, lost, *steps[0].Error)

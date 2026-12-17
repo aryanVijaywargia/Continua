@@ -292,7 +292,7 @@ func TestRemoteCallWithoutAnswer(t *testing.T) {
 			assert.Contains(t, text, tt.want)
 			assert.NotContains(t, text, "s3cret")
 			if tt.unknown {
-				assert.Contains(t, text, "The call may have run. Check whether it took effect before you call the tool again.")
+				assert.Contains(t, text, "The call may have run. Do not call the tool again. Ask the user to check whether the call took effect.")
 				end := requireSent[completeRequest](t, f, "complete", 1)
 				assert.True(t, *end.OutcomeUnknown)
 				assert.Contains(t, *end.Error, tt.want)

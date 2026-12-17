@@ -11,13 +11,13 @@ import (
 type agentOutput struct {
 	mu sync.Mutex
 	w  io.Writer
-	// closed is closed when the agent no longer reads.
-	closed chan struct{}
+	// gone is called when the agent no longer reads.
+	gone   func()
 	failed bool
 }
 
-func newAgentOutput(w io.Writer) *agentOutput {
-	return &agentOutput{w: w, closed: make(chan struct{})}
+func newAgentOutput(w io.Writer, gone func()) *agentOutput {
+	return &agentOutput{w: w, gone: gone}
 }
 
 // write sends one line. After the agent has closed its end, it drops the line: the results
@@ -30,7 +30,7 @@ func (o *agentOutput) write(line []byte) {
 	}
 	if _, err := o.w.Write(line); err != nil {
 		o.failed = true
-		close(o.closed)
+		o.gone()
 	}
 }
 

@@ -43,6 +43,8 @@ type fakeContinua struct {
 	// answer answers a request in place of the fake when it returns true. n counts the
 	// requests with this op from 1.
 	answer func(op string, n int, w http.ResponseWriter) bool
+	// detached gets a value when an attachment ends.
+	detached chan struct{}
 
 	mu       sync.Mutex
 	requests []continuaRequest
@@ -51,7 +53,7 @@ type fakeContinua struct {
 
 func newFakeContinua(t *testing.T) *fakeContinua {
 	t.Helper()
-	f := &fakeContinua{run: uuid.New(), seqs: map[string]int64{}}
+	f := &fakeContinua{run: uuid.New(), detached: make(chan struct{}, 100), seqs: map[string]int64{}}
 	f.Server = httptest.NewServer(f)
 	t.Cleanup(f.Close)
 	t.Cleanup(f.CloseClientConnections)
@@ -86,6 +88,7 @@ func (f *fakeContinua) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_ = http.NewResponseController(w).Flush()
 		<-r.Context().Done()
+		f.detached <- struct{}{}
 	case "begin":
 		_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":%d,"action":"execute"}`, f.run, seq)
 	default:

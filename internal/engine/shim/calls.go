@@ -151,7 +151,7 @@ func (s *shim) decide(c *call) {
 	if err != nil {
 		var answered *apiError
 		ended := errors.As(err, &answered) && answered.code == codeRunEnded
-		if s.cfg.FailOpen && !ended && c.waiting.Err() == nil {
+		if s.cfg.FailOpen && !ended && c.waiting.Err() == nil && s.attached.Err() == nil {
 			// When continua has the step of an unsure call, the step is in doubt after the end
 			// of the shim. That is right: the call ran, and nothing recorded how it ended.
 			s.log.printf("sent a call of %s/%s unrecorded, because %s", s.cfg.Server, *c.request.Tool, s.cause(err))
@@ -162,22 +162,20 @@ func (s *shim) decide(c *call) {
 			s.abandonUnsure(c)
 		}
 		reason := "This call did not run, because " + s.cause(err) + "."
-		if answered == nil {
+		if answered == nil && !errors.Is(err, errAgentGone) {
 			reason += " Start Continua with `continua serve` and call the tool again. To let calls run without Continua, " +
 				"add --fail-open to `continua mcp wrap`."
 		}
 		s.refuse(c, reason)
 		return
 	}
-	s.passes.joined(trace.RunHint(), answer.RunId)
+	s.passes.count(trace.RunHint(), answer.RunId, c.key, c.request.Occurrence)
 	s.publishCatalog(answer.RunId)
 	switch answer.Action {
 	case contract.CallActionExecute:
-		s.passes.count(answer.RunId, c.key, c.request.Occurrence)
 		// The arguments of the answer are those of the call: only a gate (#588) has others.
 		s.send(c, &step{run: answer.RunId, seq: answer.Seq})
 	case contract.CallActionReplay:
-		s.passes.count(answer.RunId, c.key, c.request.Occurrence)
 		s.replay(c, answer)
 	case contract.CallActionDeny:
 		s.refuse(c, *answer.Reason)
@@ -218,6 +216,9 @@ func lostAnswer(err error) bool {
 
 // cause says why continua did not record a call.
 func (s *shim) cause(err error) string {
+	if errors.Is(err, errAgentGone) {
+		return err.Error()
+	}
 	var answered *apiError
 	if errors.As(err, &answered) {
 		return "Continua did not record it: " + strings.TrimSuffix(answered.message, ".")
@@ -229,14 +230,14 @@ func (s *shim) cause(err error) string {
 	return fmt.Sprintf("Continua is not reachable at %s to record it (%v)", s.client.endpoint, err)
 }
 
-// send sends the call upstream, unless the agent cancelled it. A nil step is a call that
-// continua did not record.
+// send sends the call upstream, unless the agent cancelled it or is gone. A nil step is a
+// call that continua did not record.
 func (s *shim) send(c *call, st *step) {
 	c.mu.Lock()
-	if c.cancelled {
+	if c.cancelled || s.attached.Err() != nil {
 		c.mu.Unlock()
 		s.abandon(c, st)
-		s.drop(c)
+		s.refuse(c, "This call did not run, because "+errAgentGone.Error()+".")
 		return
 	}
 	c.step = st
@@ -334,15 +335,15 @@ func (s *shim) failed(m *message, sent bool, cause error) {
 		return
 	}
 	text := fmt.Sprintf("The answer of the MCP server %s is lost: %v. The call may have run.", s.cfg.Server, cause)
-	advice := " Check whether it took effect before you call the tool again."
+	answer := toolErrorLine(c.id, c.meta.ProtocolVersion,
+		text+" Do not call the tool again. Ask the user to check whether the call took effect.")
 	if st == nil {
-		s.agent.write(toolErrorLine(c.id, c.meta.ProtocolVersion, text+advice))
+		s.agent.write(answer)
 		s.finish(c)
 		return
 	}
 	unknown := true
-	s.settle(c, s.completion(c, st, &contract.CallCompleteRequest{Error: &text, OutcomeUnknown: &unknown}),
-		toolErrorLine(c.id, c.meta.ProtocolVersion, text+advice+" Continua does not run the same call again in this run."))
+	s.settle(c, s.completion(c, st, &contract.CallCompleteRequest{Error: &text, OutcomeUnknown: &unknown}), answer)
 }
 
 // completion returns the request that records the end of a call.
@@ -426,11 +427,10 @@ func (s *shim) persist(name string, record func(context.Context) error, err erro
 	}
 }
 
-// passes counts the calls of the shim in each of its runs.
+// passes counts the begins of the shim in each of its runs, also the denied ones.
 //
-// A call counts when it goes upstream or gets a recorded result. The agent makes one that
-// did not run again, and both are one call for a later pass, which makes it once and has
-// to find the step that ran.
+// Only a call that the shim abandoned does not count. The agent makes it again, and both
+// are one call for a later pass, which makes it once and has to find the step that ran.
 type passes struct {
 	mu sync.Mutex
 	// runs has the last run for each hint (calls.TraceContext.RunHint).
@@ -446,7 +446,7 @@ type callInRun struct {
 // occurrences are the numbers of the identical calls in a run.
 type occurrences struct {
 	last int32
-	// free are the numbers up to last of calls that did not go upstream.
+	// free are the numbers up to last of abandoned calls.
 	free []int32
 }
 
@@ -469,17 +469,12 @@ func (p *passes) next(hint, key string) int32 {
 	}
 }
 
-// joined records the run that continua found for a call with this hint.
-func (p *passes) joined(hint string, run uuid.UUID) {
+// count records that continua answered the begin of the call with this hint and occurrence,
+// in run.
+func (p *passes) count(hint string, run uuid.UUID, key string, occurrence int32) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.runs[hint] = run
-}
-
-// count records that the call with this occurrence goes upstream, or has its result.
-func (p *passes) count(run uuid.UUID, key string, occurrence int32) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	o := p.made[callInRun{run, key}]
 	if o == nil {
 		o = &occurrences{}
@@ -489,7 +484,7 @@ func (p *passes) count(run uuid.UUID, key string, occurrence int32) {
 	o.free = slices.DeleteFunc(o.free, func(n int32) bool { return n == occurrence })
 }
 
-// uncount takes back the count of a call that did not go upstream.
+// uncount takes back the count of an abandoned call.
 func (p *passes) uncount(run uuid.UUID, key string, occurrence int32) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -65,8 +65,14 @@ func (e *apiError) Error() string { return e.message }
 // codeRunEnded is the error of a call on a run that a user cancelled, or that ended.
 const codeRunEnded = "run_ended"
 
+// errAgentGone is why a call without an attachment does not run after the end of the agent.
+var errAgentGone = errors.New("the agent ended first")
+
 // retryable reports whether the same request can succeed later, as it is.
 func retryable(err error) bool {
+	if errors.Is(err, errAgentGone) {
+		return false
+	}
 	var answered *apiError
 	if !errors.As(err, &answered) {
 		return true // continua is down, or the connection broke
@@ -224,8 +230,10 @@ func newLink(c *client, log *logger, failOpen bool, executor *contract.ExecutorR
 	}
 }
 
-// run attaches, and attaches again each time that the attachment ends, until ctx ends.
+// run attaches, and attaches again each time that the attachment ends, until ctx ends. No
+// call is ready after that.
 func (l *link) run(ctx context.Context) {
+	defer l.set(false, errAgentGone)
 	// up is whether the last message said that continua is there.
 	up := true
 	for failures := 0; ; failures++ {
