@@ -41,6 +41,9 @@ type TraceFilter struct {
 	// sqlite.ListTracesFiltered) by rank rather than newest first. The Postgres store
 	// always orders them by rank.
 	ByRank bool
+	// Unranked orders the traces that match the Query as those of a filter without one, so
+	// the order does not tell where the Query matched.
+	Unranked bool
 	// After keeps the traces that follow it when the order is newest first, which needs
 	// no Query and no SortDir. TraceSearchResult.Total counts the others too.
 	After *TracePosition
@@ -106,6 +109,9 @@ type SpanSearch struct {
 	Filters []Filter // the span and its trace must pass every one
 	Limit   int32
 	Offset  int32
+	// Unranked orders the spans newest first, not by rank, so the order does not tell where
+	// the Query matched.
+	Unranked bool
 }
 
 // Validate returns the conditions of s.Filters. It fails with ErrInvalidQuery, and with

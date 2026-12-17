@@ -29,7 +29,10 @@ type Aggregation struct {
 	// first, and the groups without a value are last. Groups with the same value are in
 	// the order of their GroupBy values: text by its bytes, and no value last.
 	OrderBy Measure
-	Limit   int32
+	// TiesByID orders the groups with the same value by the smallest id of their rows, so
+	// the order does not compare the GroupBy values.
+	TiesByID bool
+	Limit    int32
 }
 
 // Entity is what an Aggregation counts.

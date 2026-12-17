@@ -65,7 +65,7 @@ func (s *Store) Aggregate(ctx context.Context, a *store.Aggregation) ([]store.Ag
 	// every dimension and measure, so the others are NULL.
 	picked := []string{
 		columns[store.FieldStatus] + " AS outcome", columns[store.FieldTotalCost] + " AS cost",
-		tokens + " AS tokens", columns[store.FieldDurationMs] + " AS duration_ms",
+		tokens + " AS tokens", columns[store.FieldDurationMs] + " AS duration_ms", alias + ".id AS id",
 	}
 	selected := make([]string, 0, len(store.Dimensions)+len(store.Measures))
 	for _, d := range store.Dimensions {
@@ -94,6 +94,9 @@ func (s *Store) Aggregate(ctx context.Context, a *store.Aggregation) ([]store.Ag
 	if len(a.GroupBy) > 0 {
 		names := store.JoinNames(a.GroupBy)
 		partition, groupBy = "PARTITION BY "+names, "GROUP BY "+names
+	}
+	if a.TiesByID {
+		orderBy += ", min(id)"
 	}
 	for _, d := range a.GroupBy {
 		orderBy += ", " + string(d) + " NULLS LAST"
