@@ -2021,7 +2021,10 @@ class TraceDigestFailure(BaseModel):
     failed_at: AwareDatetime | None = None
     breadcrumb: list[TraceDigestSpan] = Field(
         ...,
-        description="The failed span's ancestors from the root, then the failed span",
+        description="The failed span's ancestors from the root, then the failed span, without error previews. A long one keeps the root and the last five spans.",
+    )
+    breadcrumb_omitted: int = Field(
+        ..., description="Number of spans left out of breadcrumb after the root"
     )
 
 
@@ -2062,6 +2065,10 @@ class TraceFindResult(BaseModel):
     matches: list[TraceFindMatch]
     has_more: bool = Field(
         ..., description="True when the trace has more matches than limit"
+    )
+    incomplete: bool = Field(
+        ...,
+        description="True when the search did not read all the text, so matches can be missing. Use a simpler pattern or fewer fields.",
     )
 
 
@@ -2215,7 +2222,7 @@ class TraceDigest(BaseModel):
     failure: TraceDigestFailure | None = None
     root_cause_candidates: list[TraceDigestSpan] = Field(
         ...,
-        description="Failed spans with no failed child span, earliest failure first",
+        description="Failed spans with no failed child span, earliest failure first. When the failed spans are all in a parent cycle, the earliest one.",
     )
     failing_spans: list[TraceDigestSpan] = Field(
         ...,
@@ -2224,7 +2231,11 @@ class TraceDigest(BaseModel):
     retry_safety: TraceDigestRetrySafety | None = None
     wait_stall: TraceDigestWaitStall | None = None
     slowest_path: list[TraceDigestSpan] = Field(
-        ..., description="The slowest root span, then the slowest child at each level"
+        ...,
+        description="The slowest root span, then the slowest child at each level, without error previews. A long path keeps the root and its last five spans.",
+    )
+    slowest_path_omitted: int = Field(
+        ..., description="Number of spans left out of slowest_path after the root"
     )
 
 

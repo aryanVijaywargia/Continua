@@ -3,8 +3,10 @@ package digest
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -18,8 +20,51 @@ const (
 	maxMatchBytes  = 200
 )
 
+// maxIndentDepth is the nesting up to which PayloadText indents a value. Indentation
+// grows with the square of the depth: 18 KB nested 9,000 deep becomes 162 MB.
+const maxIndentDepth = 50
+
+// maxFindBytes is the length of text that FindMatches searches.
+const maxFindBytes = 256 << 10
+
+// Limits of a pattern. The instruction count bounds the time to search one text, which
+// nothing can interrupt: .{0,1000} twenty times is 180 characters, and searches 64 KB
+// in 11 s.
+const (
+	maxPatternChars        = 500
+	maxPatternInstructions = 2500
+)
+
+// CompilePattern compiles an RE2 pattern, in which ^ and $ match at line starts and
+// ends. It fails for a pattern that is too long or too slow to search with.
+func CompilePattern(pattern string) (*regexp.Regexp, error) {
+	if utf8.RuneCountInString(pattern) > maxPatternChars {
+		return nil, fmt.Errorf("the pattern is longer than %d characters", maxPatternChars)
+	}
+	parsed, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return nil, err
+	}
+	prog, err := syntax.Compile(parsed.Simplify())
+	if err != nil {
+		return nil, err
+	}
+	if len(prog.Inst) > maxPatternInstructions {
+		return nil, errors.New("the pattern is too complex: use smaller repeat counts")
+	}
+	return regexp.Compile("(?m)" + pattern)
+}
+
+// marshalEscapes decodes the escapes that json.Marshal writes for characters that JSON
+// does not need escaped. The first pair keeps an escaped backslash whole.
+var marshalEscapes = strings.NewReplacer(
+	`\\`, `\\`, `\u003c`, "<", `\u003e`, ">", `\u0026`, "&", `\u2028`, "\u2028", `\u2029`, "\u2029",
+)
+
 // PayloadText renders a JSON value as text: a string as its contents, anything else
-// as indented JSON.
+// as indented JSON, or as compact JSON when it is deeply nested. SQLite stores the
+// output of json.Marshal and Postgres normalizes it, so PayloadText decodes the
+// escapes that only the first has.
 func PayloadText(raw json.RawMessage) (string, error) {
 	var text string
 	if len(raw) > 0 && raw[0] == '"' {
@@ -29,38 +74,72 @@ func PayloadText(raw json.RawMessage) (string, error) {
 		return text, nil
 	}
 	var out bytes.Buffer
-	if err := json.Indent(&out, raw, "", "  "); err != nil {
+	if nestingDepth(raw) > maxIndentDepth {
+		if err := json.Compact(&out, raw); err != nil {
+			return "", fmt.Errorf("compact JSON: %w", err)
+		}
+	} else if err := json.Indent(&out, raw, "", "  "); err != nil {
 		return "", fmt.Errorf("indent JSON: %w", err)
 	}
-	return out.String(), nil
+	return marshalEscapes.Replace(out.String()), nil
+}
+
+// nestingDepth returns how deep the objects and arrays of a JSON value nest.
+func nestingDepth(raw json.RawMessage) int {
+	depth, deepest := 0, 0
+	inString := false
+	for i := 0; i < len(raw); i++ {
+		switch c := raw[i]; {
+		case inString && c == '\\':
+			i++
+		case c == '"':
+			inString = !inString
+		case inString:
+		case c == '{' || c == '[':
+			depth++
+			deepest = max(deepest, depth)
+		case c == '}' || c == ']':
+			depth--
+		}
+	}
+	return deepest
 }
 
 // ResolvePath returns the value that a dotted path such as output.choices.0.text
-// names in doc. A segment is an object key or an array index. It fails when the
-// path names no value.
+// names in doc. A part of the path is an array index or an object key. A key can hold
+// dots, as gen_ai.request.model does: the longest key that leads to a value wins.
+// ResolvePath fails when the path names no value.
 func ResolvePath(doc json.RawMessage, path string) (json.RawMessage, error) {
-	current := doc
-	for segment := range strings.SplitSeq(path, ".") {
-		var object map[string]json.RawMessage
-		var array []json.RawMessage
-		if json.Unmarshal(current, &object) == nil {
-			value, ok := object[segment]
-			if !ok {
-				return nil, fmt.Errorf("no key %q", segment)
-			}
-			current = value
-			continue
-		}
-		if json.Unmarshal(current, &array) != nil {
-			return nil, fmt.Errorf("%q is not in an object or array", segment)
-		}
+	var array []json.RawMessage
+	if json.Unmarshal(doc, &array) == nil && array != nil {
+		segment, rest, nested := strings.Cut(path, ".")
 		index, err := strconv.Atoi(segment)
 		if err != nil || index < 0 || index >= len(array) {
 			return nil, fmt.Errorf("no array index %q", segment)
 		}
-		current = array[index]
+		if !nested {
+			return array[index], nil
+		}
+		return ResolvePath(array[index], rest)
 	}
-	return current, nil
+
+	var object map[string]json.RawMessage
+	if json.Unmarshal(doc, &object) != nil {
+		return nil, fmt.Errorf("%q is not in an object or array", path)
+	}
+	for end := len(path); end >= 0; end = strings.LastIndexByte(path[:end], '.') {
+		value, ok := object[path[:end]]
+		if !ok {
+			continue
+		}
+		if end == len(path) {
+			return value, nil
+		}
+		if found, err := ResolvePath(value, path[end+1:]); err == nil {
+			return found, nil
+		}
+	}
+	return nil, fmt.Errorf("no value at %q", path)
 }
 
 // Grep returns the parts of text that match re, one per line: each matching line,
@@ -100,16 +179,34 @@ type Window struct {
 	NextOffset *int
 }
 
-// WindowOf returns at most maxChars characters of text from offset.
-func WindowOf(text string, offset, maxChars int) Window {
+// WindowOf returns the characters of text from offset, at most maxChars of them and at
+// most maxBytes of JSON.
+func WindowOf(text string, offset, maxChars, maxBytes int) Window {
 	runes := []rune(text)
 	start := min(offset, len(runes))
-	end := min(start+maxChars, len(runes))
+	end := start
+	for size := 0; end < len(runes) && end-start < maxChars; end++ {
+		if size += jsonLen(runes[end]); size > maxBytes {
+			break
+		}
+	}
 	window := Window{Text: string(runes[start:end]), Offset: offset, TotalChars: len(runes)}
 	if end < len(runes) {
 		window.NextOffset = &end
 	}
 	return window
+}
+
+// jsonLen is the most bytes that r takes in a JSON string that encoding/json writes
+// without HTML escapes.
+func jsonLen(r rune) int {
+	switch {
+	case r == '"', r == '\\', r == '\n', r == '\r', r == '\t':
+		return 2
+	case r < ' ', r == '\u2028', r == '\u2029':
+		return 6
+	}
+	return utf8.RuneLen(r)
 }
 
 // Match is one match of a pattern in a text.
@@ -120,10 +217,12 @@ type Match struct {
 	Snippet string
 }
 
-// FindMatches returns the first limit matches of re in text.
-func FindMatches(re *regexp.Regexp, text string, limit int) []Match {
-	found := re.FindAllStringIndex(text, limit)
-	matches := make([]Match, len(found))
+// FindMatches returns the first limit matches of re in text. It searches the start of a
+// very long text only, and then reports that the search is not complete.
+func FindMatches(re *regexp.Regexp, text string, limit int) (matches []Match, complete bool) {
+	searched := text[:runeStart(text, maxFindBytes)]
+	found := re.FindAllStringIndex(searched, limit)
+	matches = make([]Match, len(found))
 	for i, match := range found {
 		end := min(match[1], match[0]+maxMatchBytes)
 		from := runeStart(text, match[0]-snippetContext)
@@ -133,7 +232,7 @@ func FindMatches(re *regexp.Regexp, text string, limit int) []Match {
 			Snippet: strings.Join(strings.Fields(clip(text, from, to)), " "),
 		}
 	}
-	return matches
+	return matches, len(searched) == len(text)
 }
 
 // clip returns text[from:to], with "…" at an end that cuts a line of text.

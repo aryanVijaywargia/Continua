@@ -116,3 +116,33 @@ func TestBuild_CapsFailingSpans(t *testing.T) {
 	assert.Len(t, d.RootCauseCandidates, maxRootCauseCandidates)
 	assert.Equal(t, "span-00", d.FailingSpans[0].Span.SpanID)
 }
+
+func TestBuild_CapsPaths(t *testing.T) {
+	t.Parallel()
+	in := &Input{TraceStatus: "FAILED", Now: *at(60)}
+	for i := range 40 {
+		in.Spans = append(in.Spans, Span{SpanID: fmt.Sprintf("span-%02d", i), Status: "COMPLETED", StartedAt: at(0), EndedAt: at(50)})
+		if i > 0 {
+			in.Spans[i].ParentSpanID = in.Spans[i-1].SpanID
+		}
+	}
+	in.Spans[39].Status = "FAILED"
+
+	d := Build(in)
+
+	want := []string{"span-00", "span-35", "span-36", "span-37", "span-38", "span-39"}
+	assert.Equal(t, want, spanIDs(d.Failure.Breadcrumb))
+	assert.Equal(t, 34, d.Failure.BreadcrumbOmitted)
+	assert.Equal(t, want, spanIDs(d.SlowestPath))
+	assert.Equal(t, 34, d.SlowestPathOmitted)
+}
+
+func TestBuild_FailedSpansInAParentCycle(t *testing.T) {
+	t.Parallel()
+	d := Build(&Input{TraceStatus: "FAILED", Now: *at(60), Spans: []Span{
+		{SpanID: "late", ParentSpanID: "early", Status: "FAILED", StartedAt: at(0), EndedAt: at(20)},
+		{SpanID: "early", ParentSpanID: "late", Status: "FAILED", StartedAt: at(0), EndedAt: at(10)},
+	}})
+
+	assert.Equal(t, []string{"early"}, spanIDs(d.RootCauseCandidates))
+}

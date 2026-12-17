@@ -9,14 +9,16 @@ import (
 	"github.com/continua-ai/continua/internal/store"
 )
 
-// digestInput gives the digest the spans and timeline events that the API returns to
-// the trace detail page, in timeline order.
-func digestInput(trace *store.TraceRead, spans []store.SpanSummary, events []store.SpanEvent, now time.Time) *digest.Input {
+// digestInput gives the digest the engine run, spans and timeline events that the API
+// returns to the trace detail page, the events in timeline order.
+func digestInput(
+	trace *store.TraceRead, engine *EngineRunSummary, spans []store.SpanSummary, events []store.SpanEvent, now time.Time,
+) *digest.Input {
 	startedAt := traceStartedAt(trace)
 	in := &digest.Input{
 		TraceStatus:    mapTraceStatus(trace.Status),
 		TraceStartedAt: &startedAt,
-		EngineWaitKind: declaredEngineWaitKind(trace),
+		EngineWaitKind: declaredEngineWaitKind(engine),
 		Now:            now,
 		Spans:          make([]digest.Span, len(spans)),
 	}
@@ -33,10 +35,9 @@ func digestInput(trace *store.TraceRead, spans []store.SpanSummary, events []sto
 	return in
 }
 
-// declaredEngineWaitKind is the kind of wait that the trace's waiting engine run
-// declares, or "" when the trace has no waiting run.
-func declaredEngineWaitKind(trace *store.TraceRead) string {
-	run := projectedEngineRunSummaryFromTrace(trace)
+// declaredEngineWaitKind is the kind of wait that a waiting engine run declares, or ""
+// when run is nil or does not wait.
+func declaredEngineWaitKind(run *EngineRunSummary) string {
 	if run == nil || run.Status != EngineRunStatusWAITING || run.WaitState == nil {
 		return ""
 	}
@@ -104,12 +105,14 @@ func traceDigestToAPI(trace *store.TraceRead, spanCount int, d *digest.Digest) T
 		RootCauseCandidates: digestSpansToAPI(trace.ID, d.RootCauseCandidates),
 		FailingSpans:        digestSpansToAPI(trace.ID, d.FailingSpans),
 		SlowestPath:         digestSpansToAPI(trace.ID, d.SlowestPath),
+		SlowestPathOmitted:  d.SlowestPathOmitted,
 	}
 	if d.Failure != nil {
 		resp.Failure = &TraceDigestFailure{
-			Span:       digestSpanToAPI(trace.ID, &d.Failure.Span),
-			FailedAt:   d.Failure.FailedAt,
-			Breadcrumb: digestSpansToAPI(trace.ID, d.Failure.Breadcrumb),
+			Span:              digestSpanToAPI(trace.ID, &d.Failure.Span),
+			FailedAt:          d.Failure.FailedAt,
+			Breadcrumb:        digestSpansToAPI(trace.ID, d.Failure.Breadcrumb),
+			BreadcrumbOmitted: d.Failure.BreadcrumbOmitted,
 		}
 	}
 	if d.RetrySafety != nil {

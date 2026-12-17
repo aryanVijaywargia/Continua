@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
@@ -21,9 +22,15 @@ import (
 const (
 	defaultPayloadWindowChars = 4000
 	maxPayloadWindowChars     = 10000
+	// maxPayloadWindowBytes keeps a window, with the fields around it, under the 24000
+	// bytes of get_span's maxResultBytes. A tool result over that loses text that
+	// next_offset then skips.
+	maxPayloadWindowBytes = 23000
+	maxJSONPathChars      = 500
 
 	defaultFindLimit = int32(20)
 	maxFindLimit     = int32(50)
+	findTimeout      = 3 * time.Second
 )
 
 // errInvalidPayloadWindow marks a getSpanPayload window parameter that the client
@@ -126,32 +133,32 @@ func (s *Server) GetTrace(w http.ResponseWriter, r *http.Request, id openapi_typ
 		return
 	}
 
-	var engineSummary *EngineRunSummary
-	if s.engineControl != nil {
-		readLiveEngineSummary, err := s.engineControl.shouldReadLiveTraceSummary(r.Context(), &trace)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "Failed to read engine summary")
-			return
-		}
-
-		if readLiveEngineSummary {
-			summary, err := s.engineControl.ReadRunSummary(
-				r.Context(),
-				store.BoundScope(trace.ProjectID),
-				*trace.EngineRunID,
-			)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "internal_error", "Failed to read engine summary")
-				return
-			}
-
-			mapped := engineRunSummaryToAPI(&summary)
-			engineSummary = &mapped
-		}
+	engineSummary, err := s.liveEngineSummary(r.Context(), &trace)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to read engine summary")
+		return
 	}
 
 	resp := traceDetailToAPIWithEngine(&trace, engineSummary)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// liveEngineSummary reads the trace's engine run from the engine when the trace's
+// projected columns are behind it. It returns nil when the projection is enough.
+func (s *Server) liveEngineSummary(ctx context.Context, trace *store.TraceRead) (*EngineRunSummary, error) {
+	if s.engineControl == nil {
+		return nil, nil
+	}
+	readLive, err := s.engineControl.shouldReadLiveTraceSummary(ctx, trace)
+	if err != nil || !readLive {
+		return nil, err
+	}
+	summary, err := s.engineControl.ReadRunSummary(ctx, store.BoundScope(trace.ProjectID), *trace.EngineRunID)
+	if err != nil {
+		return nil, err
+	}
+	mapped := engineRunSummaryToAPI(&summary)
+	return &mapped, nil
 }
 
 // ListSpansByTrace returns spans for a trace.
@@ -243,10 +250,13 @@ func spanPayloadWindow(payload *store.SpanPayload, params *GetSpanPayloadParams)
 	if maxChars < 1 || maxChars > maxPayloadWindowChars {
 		return digest.Window{}, fmt.Errorf("%w: max_chars must be between 1 and %d", errInvalidPayloadWindow, maxPayloadWindowChars)
 	}
+	if utf8.RuneCountInString(deref(params.JsonPath)) > maxJSONPathChars {
+		return digest.Window{}, fmt.Errorf("%w: json_path is longer than %d characters", errInvalidPayloadWindow, maxJSONPathChars)
+	}
 	var grep *regexp.Regexp
 	if params.Grep != nil {
 		var err error
-		if grep, err = regexp.Compile("(?m)" + *params.Grep); err != nil {
+		if grep, err = digest.CompilePattern(*params.Grep); err != nil {
 			return digest.Window{}, fmt.Errorf("%w: grep: %w", errInvalidPayloadWindow, err)
 		}
 	}
@@ -266,7 +276,7 @@ func spanPayloadWindow(payload *store.SpanPayload, params *GetSpanPayloadParams)
 	if grep != nil {
 		text = digest.Grep(text, grep)
 	}
-	return digest.WindowOf(text, offset, maxChars), nil
+	return digest.WindowOf(text, offset, maxChars, maxPayloadWindowBytes), nil
 }
 
 // payloadDocument joins the stored payloads of a span into one JSON object, with the
@@ -307,7 +317,14 @@ func (s *Server) GetTraceDigest(w http.ResponseWriter, r *http.Request, id opena
 		return
 	}
 
-	d := digest.Build(digestInput(&trace, spans, events, time.Now()))
+	engineSummary, err := s.liveEngineSummary(r.Context(), &trace)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to read engine summary")
+		return
+	}
+
+	engine := traceDetailToAPIWithEngine(&trace, engineSummary).Engine
+	d := digest.Build(digestInput(&trace, engine, spans, events, time.Now()))
 	writeJSON(w, http.StatusOK, traceDigestToAPI(&trace, len(spans), d))
 }
 
@@ -319,7 +336,7 @@ func (s *Server) FindInTrace(w http.ResponseWriter, r *http.Request, id openapi_
 		return
 	}
 
-	pattern, err := regexp.Compile(params.Pattern)
+	pattern, err := digest.CompilePattern(params.Pattern)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "Invalid pattern: "+err.Error())
 		return
@@ -345,59 +362,66 @@ func (s *Server) FindInTrace(w http.ResponseWriter, r *http.Request, id openapi_
 		return
 	}
 
-	matches := make([]TraceFindMatch, 0)
-	for i := range spans {
-		found, err := s.findInSpan(r.Context(), scope, &spans[i], pattern, fields, limit+1-len(matches))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "Failed to search span payloads")
-			return
-		}
-		if matches = append(matches, found...); len(matches) > limit {
-			break
-		}
+	ctx, cancel := context.WithTimeout(r.Context(), findTimeout)
+	defer cancel()
+	matches, complete, err := s.findInSpans(ctx, scope, spans, pattern, fields, limit+1)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to search span payloads")
+		return
 	}
 
 	hasMore := len(matches) > limit
 	if hasMore {
 		matches = matches[:limit]
 	}
-	writeJSON(w, http.StatusOK, TraceFindResult{Matches: matches, HasMore: hasMore})
+	writeJSON(w, http.StatusOK, TraceFindResult{Matches: matches, HasMore: hasMore, Incomplete: !complete})
 }
 
-// findInSpan returns the first limit matches of pattern in fields of one span.
-func (s *Server) findInSpan(
-	ctx context.Context, scope store.Scope, span *store.SpanSummary, pattern *regexp.Regexp, fields []TraceFindField, limit int,
-) ([]TraceFindMatch, error) {
-	var payload store.SpanPayload
-	readsPayload := func(field TraceFindField) bool {
+// findInSpans returns the first limit matches of pattern in fields of spans. The search
+// is not complete when ctx ends first or a field is too long to search to its end.
+func (s *Server) findInSpans(
+	ctx context.Context, scope store.Scope, spans []store.SpanSummary, pattern *regexp.Regexp, fields []TraceFindField, limit int,
+) (matches []TraceFindMatch, complete bool, err error) {
+	readsPayload := slices.ContainsFunc(fields, func(field TraceFindField) bool {
 		return field != TraceFindFieldName && field != TraceFindFieldStatusMessage
-	}
-	if slices.ContainsFunc(fields, readsPayload) {
-		var err error
-		if payload, err = s.store.GetSpanPayload(ctx, scope, span.TraceID, span.ID); err != nil {
-			return nil, fmt.Errorf("get payload of span %s: %w", span.ID, err)
+	})
+	matches, complete = []TraceFindMatch{}, true
+	for i := range spans {
+		span := &spans[i]
+		var payload store.SpanPayload
+		if readsPayload {
+			payload, err = s.store.GetSpanPayload(ctx, scope, span.TraceID, span.ID)
+			if err != nil && ctx.Err() == nil {
+				return nil, false, fmt.Errorf("get payload of span %s: %w", span.ID, err)
+			}
+		}
+		for _, field := range fields {
+			if ctx.Err() != nil {
+				return matches, false, nil
+			}
+			text, err := spanFieldText(span, &payload, field)
+			if err != nil {
+				return nil, false, fmt.Errorf("read %s of span %s: %w", field, span.ID, err)
+			}
+			found, searchedAll := digest.FindMatches(pattern, text, limit-len(matches))
+			complete = complete && searchedAll
+			for _, match := range found {
+				matches = append(matches, TraceFindMatch{
+					TraceId:  span.TraceID,
+					SpanId:   span.SpanID,
+					SpanUuid: span.ID,
+					SpanName: span.Name,
+					Field:    field,
+					Offset:   match.Offset,
+					Snippet:  match.Snippet,
+				})
+			}
+			if len(matches) == limit {
+				return matches, complete, nil
+			}
 		}
 	}
-
-	var matches []TraceFindMatch
-	for _, field := range fields {
-		text, err := spanFieldText(span, &payload, field)
-		if err != nil {
-			return nil, fmt.Errorf("read %s of span %s: %w", field, span.ID, err)
-		}
-		for _, match := range digest.FindMatches(pattern, text, limit-len(matches)) {
-			matches = append(matches, TraceFindMatch{
-				TraceId:  span.TraceID,
-				SpanId:   span.SpanID,
-				SpanUuid: span.ID,
-				SpanName: span.Name,
-				Field:    field,
-				Offset:   match.Offset,
-				Snippet:  match.Snippet,
-			})
-		}
-	}
-	return matches, nil
+	return matches, complete, nil
 }
 
 // spanFieldText returns the text of a field that find searches. A payload field's text

@@ -1261,7 +1261,9 @@ export interface paths {
          * Find text in the spans of one trace
          * @description Matches an RE2 regular expression against the span names, status
          *     messages and payload text of one trace. Returns the matching spans
-         *     with a short snippet around each match.
+         *     with a short snippet around each match. The search starts no new field
+         *     after 3 seconds, and reads the first 256 KB of the text of a field;
+         *     `incomplete` reports both.
          *
          */
         get: operations["findInTrace"];
@@ -2004,14 +2006,16 @@ export interface components {
             trace: components["schemas"]["TraceDigestTrace"];
             totals: components["schemas"]["TraceDigestTotals"];
             failure?: components["schemas"]["TraceDigestFailure"];
-            /** @description Failed spans with no failed child span, earliest failure first */
+            /** @description Failed spans with no failed child span, earliest failure first. When the failed spans are all in a parent cycle, the earliest one. */
             root_cause_candidates: components["schemas"]["TraceDigestSpan"][];
             /** @description Failed spans, earliest failure first. totals.failed_span_count counts all of them. */
             failing_spans: components["schemas"]["TraceDigestSpan"][];
             retry_safety?: components["schemas"]["TraceDigestRetrySafety"];
             wait_stall?: components["schemas"]["TraceDigestWaitStall"];
-            /** @description The slowest root span, then the slowest child at each level */
+            /** @description The slowest root span, then the slowest child at each level, without error previews. A long path keeps the root and its last five spans. */
             slowest_path: components["schemas"]["TraceDigestSpan"][];
+            /** @description Number of spans left out of slowest_path after the root */
+            slowest_path_omitted: number;
         };
         TraceDigestTrace: {
             /** Format: uuid */
@@ -2071,8 +2075,10 @@ export interface components {
             span: components["schemas"]["TraceDigestSpan"];
             /** Format: date-time */
             failed_at?: string;
-            /** @description The failed span's ancestors from the root, then the failed span */
+            /** @description The failed span's ancestors from the root, then the failed span, without error previews. A long one keeps the root and the last five spans. */
             breadcrumb: components["schemas"]["TraceDigestSpan"][];
+            /** @description Number of spans left out of breadcrumb after the root */
+            breadcrumb_omitted: number;
         };
         /** @enum {string} */
         RetrySafetyClassification: "retryable" | "unsafe" | "unknown";
@@ -2113,6 +2119,8 @@ export interface components {
             matches: components["schemas"]["TraceFindMatch"][];
             /** @description True when the trace has more matches than limit */
             has_more: boolean;
+            /** @description True when the search did not read all the text, so matches can be missing. Use a simpler pattern or fewer fields. */
+            incomplete: boolean;
         };
         TraceFindMatch: {
             /**
@@ -5767,9 +5775,9 @@ export interface operations {
                 project_id?: components["parameters"]["SelectedProjectId"];
                 /** @description Character offset in the payload text where the window starts. */
                 offset?: number;
-                /** @description Most characters to return in the window. */
+                /** @description Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars. */
                 max_chars?: number;
-                /** @description Dotted path into {input, output, metadata}, for example `output.choices.0.message.content`. A string value is returned as its contents, any other value as indented JSON. */
+                /** @description Dotted path into {input, output, metadata}, for example `output.choices.0.message.content`. Write a key that holds dots as it is, such as `metadata.gen_ai.request.model`: the longest key that leads to a value wins. A string value is returned as its contents, any other value as indented JSON. */
                 json_path?: string;
                 /** @description RE2 regular expression, where ^ and $ match at line starts and ends. Only the matching lines of the payload text are returned; a long line is cut to the text around each match. */
                 grep?: string;
@@ -5926,7 +5934,7 @@ export interface operations {
             query: {
                 /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
-                /** @description RE2 regular expression. Use (?i) for a case-insensitive match. */
+                /** @description RE2 regular expression, where ^ and $ match at line starts and ends. Use (?i) for a case-insensitive match. */
                 pattern: string;
                 /** @description Span fields to search. All fields when not set. */
                 fields?: components["schemas"]["TraceFindField"][];

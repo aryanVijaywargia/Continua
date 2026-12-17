@@ -18,6 +18,16 @@ func TestPayloadText(t *testing.T) {
 		{name: "string", raw: `"line one\nline \"two\""`, want: "line one\nline \"two\""},
 		{name: "object keeps its key order and escapes", raw: `{"role":"user","n":1.50,"text":"a<b"}`, want: "{\n  \"role\": \"user\",\n  \"n\": 1.50,\n  \"text\": \"a<b\"\n}"},
 		{name: "null", raw: `null`, want: "null"},
+		{
+			name: "the escapes of json.Marshal are decoded",
+			raw:  `["\u003cb\u003e \u0026 \u2028\u2029", "kept: \\u003c \u0001"]`,
+			want: "[\n  \"<b> & \u2028\u2029\",\n  \"kept: \\\\u003c \\u0001\"\n]",
+		},
+		{
+			name: "deep nesting is not indented",
+			raw:  strings.Repeat("[", 60) + ` "]" ` + strings.Repeat("]", 60),
+			want: strings.Repeat("[", 60) + `"]"` + strings.Repeat("]", 60),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -31,7 +41,10 @@ func TestPayloadText(t *testing.T) {
 
 func TestResolvePath(t *testing.T) {
 	t.Parallel()
-	doc := json.RawMessage(`{"output":{"choices":[{"message":{"content":"hi"}},{"message":null}]}}`)
+	doc := json.RawMessage(`{
+		"output":{"choices":[{"message":{"content":"hi"}},{"message":null}]},
+		"metadata":{"gen_ai.request.model":"m1","gen_ai":{"system":"s1"},"a.b":{"x":1},"a":{"b":{"y":2}}}
+	}`)
 	tests := []struct {
 		path, want string
 	}{
@@ -42,6 +55,10 @@ func TestResolvePath(t *testing.T) {
 		{path: "output.missing", want: ""},
 		{path: "output.choices.1.message.content", want: ""},
 		{path: "output.choices.0.message.content.0", want: ""},
+		{path: "metadata.gen_ai.request.model", want: `"m1"`},
+		{path: "metadata.gen_ai.system", want: `"s1"`},
+		{path: "metadata.a.b", want: `{"x":1}`},
+		{path: "metadata.a.b.y", want: "2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {
@@ -61,18 +78,19 @@ func TestWindowOf(t *testing.T) {
 	t.Parallel()
 	next := func(n int) *int { return &n }
 	tests := []struct {
-		name             string
-		offset, maxChars int
-		want             Window
+		name                       string
+		offset, maxChars, maxBytes int
+		want                       Window
 	}{
-		{name: "start", offset: 0, maxChars: 4, want: Window{Text: "héll", Offset: 0, TotalChars: 7, NextOffset: next(4)}},
-		{name: "end", offset: 4, maxChars: 4, want: Window{Text: "o😀!", Offset: 4, TotalChars: 7}},
-		{name: "past the end", offset: 9, maxChars: 4, want: Window{Text: "", Offset: 9, TotalChars: 7}},
+		{name: "start", offset: 0, maxChars: 4, maxBytes: 100, want: Window{Text: "héll", Offset: 0, TotalChars: 7, NextOffset: next(4)}},
+		{name: "end", offset: 4, maxChars: 4, maxBytes: 100, want: Window{Text: "o😀!", Offset: 4, TotalChars: 7}},
+		{name: "past the end", offset: 9, maxChars: 4, maxBytes: 100, want: Window{Text: "", Offset: 9, TotalChars: 7}},
+		{name: "byte limit", offset: 1, maxChars: 4, maxBytes: 3, want: Window{Text: "él", Offset: 1, TotalChars: 7, NextOffset: next(3)}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, WindowOf("héllo😀!", tt.offset, tt.maxChars))
+			assert.Equal(t, tt.want, WindowOf("héllo😀!", tt.offset, tt.maxChars, tt.maxBytes))
 		})
 	}
 }
@@ -106,11 +124,37 @@ func TestFindMatches(t *testing.T) {
 	t.Parallel()
 	text := "{\n  \"é\": \"" + strings.Repeat("x", 100) + " timeout after 30s\",\n  \"next\": \"timeout\"\n}"
 
-	matches := FindMatches(regexp.MustCompile("timeout"), text, 1)
+	matches, complete := FindMatches(regexp.MustCompile("timeout"), text, 1)
 
+	assert.True(t, complete)
 	require.Len(t, matches, 1)
 	assert.Equal(t, strings.Index(text, "timeout")-1, matches[0].Offset, "the offset counts é as one character")
 	assert.Equal(t, "…"+strings.Repeat("x", 80-1)+" timeout after 30s\", \"next\": \"timeout\" }", matches[0].Snippet)
-	assert.Len(t, FindMatches(regexp.MustCompile("timeout"), text, 5), 2)
-	assert.Empty(t, FindMatches(regexp.MustCompile("nothing"), text, 5))
+	matches, _ = FindMatches(regexp.MustCompile("timeout"), text, 5)
+	assert.Len(t, matches, 2)
+	matches, _ = FindMatches(regexp.MustCompile("nothing"), text, 5)
+	assert.Empty(t, matches)
+
+	matches, complete = FindMatches(regexp.MustCompile("timeout"), strings.Repeat("é", maxFindBytes)+"timeout", 5)
+	assert.Empty(t, matches)
+	assert.False(t, complete, "a text over the limit is not searched to its end")
+}
+
+func TestCompilePattern(t *testing.T) {
+	t.Parallel()
+	re, err := CompilePattern("^two$")
+	require.NoError(t, err)
+	assert.Equal(t, []int{4, 7}, re.FindStringIndex("one\ntwo\nthree"), "^ and $ match at line starts and ends")
+
+	for name, tt := range map[string]struct{ pattern, wantErr string }{
+		"syntax error": {pattern: "(", wantErr: "error parsing regexp: missing closing ): `(`"},
+		"too long":     {pattern: strings.Repeat("a", 501), wantErr: "the pattern is longer than 500 characters"},
+		"too complex":  {pattern: ".{0,1000}.{0,1000}x", wantErr: "the pattern is too complex: use smaller repeat counts"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := CompilePattern(tt.pattern)
+			assert.EqualError(t, err, tt.wantErr)
+		})
+	}
 }

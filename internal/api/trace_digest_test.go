@@ -1,9 +1,12 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -219,6 +222,37 @@ func TestFindInTrace_CapsMatchesAndSnippets(t *testing.T) {
 	assert.True(t, got.HasMore)
 }
 
+func TestFindInTrace_ReportsAnIncompleteSearch(t *testing.T) {
+	s := testutil.NewStore(t)
+	projectID := testutil.CreateProject(t, s).ID
+	trace := createTimelineTrace(t, s, projectID, "completed", digestBase, digestAt(10))
+	upsertSpanRecord(t, s, &store.UpsertSpanParams{
+		ProjectID: projectID, TraceID: trace.ID, SpanID: "long", Name: "needle", Type: "tool", Status: "error", Level: "error",
+		StatusMessage: testutil.StrPtr(strings.Repeat("x", 300<<10) + "needle"), StartTime: digestBase,
+	})
+
+	t.Run("a very long field is searched in part", func(t *testing.T) {
+		got := decodeJSONBody[TraceFindResult](t, getTraceResource(t, s, projectID, trace.ID, "/find", url.Values{"pattern": {"needle"}}))
+		require.Len(t, got.Matches, 1)
+		assert.Equal(t, TraceFindFieldName, got.Matches[0].Field)
+		assert.False(t, got.HasMore)
+		assert.True(t, got.Incomplete)
+	})
+
+	t.Run("the search stops at the deadline", func(t *testing.T) {
+		scope := store.BoundScope(projectID)
+		spans, err := s.ListSpanSummariesByTrace(context.Background(), scope, trace.ID)
+		require.NoError(t, err)
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+
+		matches, complete, err := NewServer(s, nil).findInSpans(ctx, scope, spans, regexp.MustCompile("needle"), allFindFields, 10)
+		require.NoError(t, err)
+		assert.Empty(t, matches)
+		assert.False(t, complete)
+	})
+}
+
 func TestFindInTrace_InvalidQueryReturns400(t *testing.T) {
 	s := testutil.NewStore(t)
 	projectID := testutil.CreateProject(t, s).ID
@@ -227,6 +261,7 @@ func TestFindInTrace_InvalidQueryReturns400(t *testing.T) {
 	for name, query := range map[string]url.Values{
 		"missing pattern": {},
 		"invalid regex":   {"pattern": {"("}},
+		"slow regex":      {"pattern": {strings.Repeat(".{0,1000}", 3)}},
 		"unknown field":   {"pattern": {"x"}, "fields": {"name", "thinking"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -308,6 +343,7 @@ func TestGetSpanPayload_Window(t *testing.T) {
 
 	for name, query := range map[string]url.Values{
 		"unknown json_path":   {"json_path": {"output.missing"}},
+		"json_path too long":  {"json_path": {strings.Repeat("a", 501)}},
 		"invalid grep":        {"grep": {"("}},
 		"negative offset":     {"offset": {"-1"}},
 		"max_chars too large": {"max_chars": {"10001"}},
@@ -316,6 +352,96 @@ func TestGetSpanPayload_Window(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, getTraceResource(t, s, projectID, trace.ID, path, query).Code)
 		})
 	}
+}
+
+// Ingest stores the output of json.Marshal, which escapes <, > and &. Both stores must
+// give the text that the producer sent.
+func TestTraceSearch_FindsCharactersThatJSONMarshalEscapes(t *testing.T) {
+	server, s, projectID := newIngestServer(t)
+	rec := invokeIngest(t, server, projectID, `{
+		"batch_key":"escapes",
+		"traces":[{"trace_id":"escapes","name":"Escapes","start_time":"2026-03-07T10:00:00Z"}],
+		"spans":[{"trace_id":"escapes","span_id":"page","name":"Page","type":"tool","start_time":"2026-03-07T10:00:00Z",
+			"output":{"html":["<title>Q&A</title>"]}}]
+	}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	trace := testutil.TraceByExternalID(t, s, projectID, "escapes")
+
+	found := decodeJSONBody[TraceFindResult](t, getTraceResource(t, s, projectID, trace.ID, "/find", url.Values{"pattern": {"<title>Q&A</title>"}}))
+	require.Len(t, found.Matches, 1)
+	assert.Equal(t, `{ "html": [ "<title>Q&A</title>" ] }`, found.Matches[0].Snippet)
+
+	window := decodeJSONBody[SpanPayload](t, getTraceResource(t, s, projectID, trace.ID,
+		"/spans/"+found.Matches[0].SpanUuid.String()+"/payload", url.Values{"grep": {"Q&A"}}))
+	assert.Equal(t, `      "<title>Q&A</title>"`, deref(window.Text))
+}
+
+// A tool result over 24000 bytes loses text, so every window must fit with its fields.
+func TestGetSpanPayload_WindowsHoldTheWholeText(t *testing.T) {
+	s := testutil.NewStore(t)
+	projectID := testutil.CreateProject(t, s).ID
+	trace := createTimelineTrace(t, s, projectID, "completed", digestBase, digestAt(10))
+
+	for name, text := range map[string]string{
+		"CJK":                strings.Repeat("漢字", 7500),
+		"emoji":              strings.Repeat("😀", 9000),
+		"control characters": strings.Repeat("\x01\x1b", 4500),
+		"quotes":             strings.Repeat("\"\\\n", 5000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			input, err := json.Marshal(text)
+			require.NoError(t, err)
+			span := upsertSpanRecord(t, s, &store.UpsertSpanParams{
+				ProjectID: projectID, TraceID: trace.ID, SpanID: name, Name: name, Type: "llm", Status: "completed", Level: "default",
+				StartTime: digestBase, Input: input,
+			})
+
+			var read strings.Builder
+			for offset := testutil.IntPtr(0); offset != nil; {
+				rec := getTraceResource(t, s, projectID, trace.ID, "/spans/"+span.ID.String()+"/payload", url.Values{
+					"json_path": {"input"}, "max_chars": {"10000"}, "offset": {strconv.Itoa(*offset)},
+				})
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				window := decodeJSONBody[SpanPayload](t, rec)
+
+				var encoded strings.Builder
+				enc := json.NewEncoder(&encoded)
+				enc.SetEscapeHTML(false)
+				require.NoError(t, enc.Encode(window))
+				assert.Less(t, encoded.Len(), 23_500)
+				require.NotEmpty(t, deref(window.Text))
+				read.WriteString(deref(window.Text))
+				offset = window.NextOffset
+			}
+			assert.Equal(t, text, read.String())
+		})
+	}
+}
+
+func TestGetTraceDigest_DeepTraceStaysSmall(t *testing.T) {
+	s := testutil.NewStore(t)
+	projectID := testutil.CreateProject(t, s).ID
+	trace := createTimelineTrace(t, s, projectID, "failed", digestBase, digestAt(60))
+	var parent *string
+	for i := range 60 {
+		spanID := uuid.NewString()
+		testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
+			ProjectID: projectID, TraceID: trace.ID, SpanID: spanID, ParentSpanID: parent, Name: "execute_tool lookup_customer_orders", Type: "tool",
+			Status: "error", StatusMessage: testutil.StrPtr(strings.Repeat("connection refused ", 20)), Level: "error",
+			StartTime: digestBase, EndTime: digestAt(60 - i/59), // The deepest span fails first.
+		})
+		parent = &spanID
+	}
+
+	rec := getTraceResource(t, s, projectID, trace.ID, "/digest", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Less(t, rec.Body.Len(), 10_000)
+	got := decodeJSONBody[TraceDigest](t, rec)
+	assert.Len(t, got.SlowestPath, 6)
+	assert.Equal(t, 54, got.SlowestPathOmitted)
+	require.NotNil(t, got.Failure)
+	assert.Equal(t, 54, got.Failure.BreadcrumbOmitted)
+	assert.Equal(t, got.Failure.Span.SpanId, got.Failure.Breadcrumb[5].SpanId, "the breadcrumb ends with the failed span")
 }
 
 func digestSpanIDs(spans []TraceDigestSpan) []string {

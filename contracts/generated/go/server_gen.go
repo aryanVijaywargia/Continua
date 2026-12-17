@@ -2422,13 +2422,16 @@ type TraceDigest struct {
 	// RetrySafety Whether a retry of the failed trace could repeat an external side effect, from the recorded effect events. Present when the trace failed.
 	RetrySafety *TraceDigestRetrySafety `json:"retry_safety,omitempty"`
 
-	// RootCauseCandidates Failed spans with no failed child span, earliest failure first
+	// RootCauseCandidates Failed spans with no failed child span, earliest failure first. When the failed spans are all in a parent cycle, the earliest one.
 	RootCauseCandidates []TraceDigestSpan `json:"root_cause_candidates"`
 
-	// SlowestPath The slowest root span, then the slowest child at each level
+	// SlowestPath The slowest root span, then the slowest child at each level, without error previews. A long path keeps the root and its last five spans.
 	SlowestPath []TraceDigestSpan `json:"slowest_path"`
-	Totals      TraceDigestTotals `json:"totals"`
-	Trace       TraceDigestTrace  `json:"trace"`
+
+	// SlowestPathOmitted Number of spans left out of slowest_path after the root
+	SlowestPathOmitted int               `json:"slowest_path_omitted"`
+	Totals             TraceDigestTotals `json:"totals"`
+	Trace              TraceDigestTrace  `json:"trace"`
 
 	// WaitStall What a running trace waits on. Present when the trace is running.
 	WaitStall *TraceDigestWaitStall `json:"wait_stall,omitempty"`
@@ -2436,10 +2439,13 @@ type TraceDigest struct {
 
 // TraceDigestFailure The earliest failed span. Present when a span failed.
 type TraceDigestFailure struct {
-	// Breadcrumb The failed span's ancestors from the root, then the failed span
+	// Breadcrumb The failed span's ancestors from the root, then the failed span, without error previews. A long one keeps the root and the last five spans.
 	Breadcrumb []TraceDigestSpan `json:"breadcrumb"`
-	FailedAt   *time.Time        `json:"failed_at,omitempty"`
-	Span       TraceDigestSpan   `json:"span"`
+
+	// BreadcrumbOmitted Number of spans left out of breadcrumb after the root
+	BreadcrumbOmitted int             `json:"breadcrumb_omitted"`
+	FailedAt          *time.Time      `json:"failed_at,omitempty"`
+	Span              TraceDigestSpan `json:"span"`
 }
 
 // TraceDigestRetrySafety Whether a retry of the failed trace could repeat an external side effect, from the recorded effect events. Present when the trace failed.
@@ -2566,8 +2572,11 @@ type TraceFindMatch struct {
 // TraceFindResult defines model for TraceFindResult.
 type TraceFindResult struct {
 	// HasMore True when the trace has more matches than limit
-	HasMore bool             `json:"has_more"`
-	Matches []TraceFindMatch `json:"matches"`
+	HasMore bool `json:"has_more"`
+
+	// Incomplete True when the search did not read all the text, so matches can be missing. Use a simpler pattern or fewer fields.
+	Incomplete bool             `json:"incomplete"`
+	Matches    []TraceFindMatch `json:"matches"`
 }
 
 // TraceList defines model for TraceList.
@@ -2868,7 +2877,7 @@ type FindInTraceParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// Pattern RE2 regular expression. Use (?i) for a case-insensitive match.
+	// Pattern RE2 regular expression, where ^ and $ match at line starts and ends. Use (?i) for a case-insensitive match.
 	Pattern string `form:"pattern" json:"pattern"`
 
 	// Fields Span fields to search. All fields when not set.
@@ -2892,10 +2901,10 @@ type GetSpanPayloadParams struct {
 	// Offset Character offset in the payload text where the window starts.
 	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 
-	// MaxChars Most characters to return in the window.
+	// MaxChars Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars.
 	MaxChars *int `form:"max_chars,omitempty" json:"max_chars,omitempty"`
 
-	// JsonPath Dotted path into {input, output, metadata}, for example `output.choices.0.message.content`. A string value is returned as its contents, any other value as indented JSON.
+	// JsonPath Dotted path into {input, output, metadata}, for example `output.choices.0.message.content`. Write a key that holds dots as it is, such as `metadata.gen_ai.request.model`: the longest key that leads to a value wins. A string value is returned as its contents, any other value as indented JSON.
 	JsonPath *string `form:"json_path,omitempty" json:"json_path,omitempty"`
 
 	// Grep RE2 regular expression, where ^ and $ match at line starts and ends. Only the matching lines of the payload text are returned; a long line is cut to the text around each match.
