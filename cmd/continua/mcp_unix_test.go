@@ -44,12 +44,12 @@ func TestWrapLeavesNoServerBehind(t *testing.T) {
 		"direct":     nil,
 		"a launcher": {"sh", "-c", `"$0" "$@"; exit $?`},
 	}
-	setSQLiteServeTestEnv(t)
-	t.Setenv("ENGINE_START_GRACE", "0")
-	_, server := startServerProcess(t)
+	// Only the cases run beside each other, and no other test: the shim has 2 seconds.
+	_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
 	for _, tt := range tests {
 		for name, launcher := range launchers {
 			t.Run(tt.name+", "+name, func(t *testing.T) {
+				t.Parallel()
 				run := createRun(t, server)
 				a, pid := startStaying(t, server, run.Id.String(), launcher)
 				tt.end(t, a)
@@ -71,8 +71,8 @@ func TestWrapKilledLeavesNoServerBehind(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("only Linux ends a child with its parent")
 	}
-	setSQLiteServeTestEnv(t)
-	_, server := startServerProcess(t)
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t)...)
 	a, pid := startStaying(t, server, "", nil)
 	require.NoError(t, a.cmd.Process.Kill())
 	assert.Eventually(t, func() bool { return !lives(pid) }, 10*time.Second, 5*time.Millisecond)

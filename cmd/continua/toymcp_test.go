@@ -100,13 +100,14 @@ func (s *toyServer) handle(line []byte) {
 	}
 }
 
-// call runs a tool. Its arguments also say how it ends: after sleep_ms, or with the death
-// of the server.
+// call runs a tool. Its arguments also say how it ends: after sleep_ms, when the file until
+// exists, or with the death of the server.
 func (s *toyServer) call(id json.RawMessage, tool string, arguments json.RawMessage) {
 	var args struct {
 		Path    string `json:"path"`
 		Line    string `json:"line"`
 		SleepMS int    `json:"sleep_ms"`
+		Until   string `json:"until"`
 		Die     bool   `json:"die"`
 	}
 	_ = json.Unmarshal(arguments, &args)
@@ -114,6 +115,12 @@ func (s *toyServer) call(id json.RawMessage, tool string, arguments json.RawMess
 	case "append_line":
 		appendText(args.Path, args.Line+"\n")
 		time.Sleep(time.Duration(args.SleepMS) * time.Millisecond)
+		// Not for ever, in case a test leaves the toy behind.
+		for end := time.Now().Add(time.Minute); args.Until != "" && time.Now().Before(end); time.Sleep(time.Millisecond) {
+			if _, err := os.Stat(args.Until); err == nil {
+				break
+			}
+		}
 		if args.Die {
 			os.Exit(7)
 		}

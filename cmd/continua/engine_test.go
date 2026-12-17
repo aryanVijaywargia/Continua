@@ -81,14 +81,17 @@ type testProcess struct {
 	stderr bytes.Buffer
 }
 
-// startProcess runs a program of testPrograms with the environment of the test. It is
-// killed when the test ends.
-func startProcess(t *testing.T, program string, args ...string) *testProcess {
+// startProcess runs a program of testPrograms with the environment of the test and the
+// variables of env: a test that runs beside others cannot set them for itself. The process
+// is killed when the test ends.
+func startProcess(t *testing.T, env []string, program string, args ...string) *testProcess {
 	t.Helper()
 	self, err := os.Executable()
 	require.NoError(t, err)
 	cmd := exec.Command(self, args...)
-	cmd.Env = append(os.Environ(), testProgramEnv+"="+program)
+	// Without the option in GORACE, each process with the race detector sleeps for a second
+	// when it ends.
+	cmd.Env = append(append(os.Environ(), testProgramEnv+"="+program, "GORACE=atexit_sleep_ms=0 "+os.Getenv("GORACE")), env...)
 	// A process that this one started can live longer, with the same standard error.
 	cmd.WaitDelay = time.Second
 	p := &testProcess{cmd: cmd}
@@ -108,10 +111,11 @@ func (p *testProcess) kill() {
 	_ = p.cmd.Wait()
 }
 
-// startServerProcess starts a server on the home of the test and returns its URL.
-func startServerProcess(t *testing.T) (server *testProcess, url string) {
+// startServerProcess starts a server on the home of the test, or on that of env, and returns
+// its URL.
+func startServerProcess(t *testing.T, env ...string) (server *testProcess, url string) {
 	t.Helper()
-	server = startProcess(t, "server")
+	server = startProcess(t, env, "server")
 	var out strings.Builder
 	lines := bufio.NewReader(server.stdout)
 	for !runningAt.MatchString(out.String()) {
@@ -243,7 +247,7 @@ func TestKilledServerKeepsTheStepsOfLiveShims(t *testing.T) {
 	shims := map[string]*testProcess{}
 	for _, id := range []string{"live", "dead"} {
 		requireRegistered(t, url, id)
-		shims[id] = startProcess(t, "shim")
+		shims[id] = startProcess(t, nil, "shim")
 		shims[id].attach(t, url, id)
 	}
 	stepStatus := seedRunningSteps(t, filepath.Join(home, "continua.db"), "live", "dead")
@@ -279,7 +283,7 @@ func TestStopEndsTheAttachments(t *testing.T) {
 	require.NoError(t, app.Start(context.Background()))
 	url, _ := requireRunningAt(t, out.String())
 	requireRegistered(t, url, "shim-1")
-	startProcess(t, "shim").attach(t, url, "shim-1")
+	startProcess(t, nil, "shim").attach(t, url, "shim-1")
 	stepStatus := seedRunningSteps(t, filepath.Join(home, "continua.db"), "shim-1")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
