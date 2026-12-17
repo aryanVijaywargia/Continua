@@ -24,6 +24,8 @@ export function buildSpanTree(spans: Span[]): SpanTreeNode[] {
     inputOrder.set(span.span_id, index);
   }
 
+  const hasCycleInChain = cycleChecker(spanIndex);
+
   for (const span of spans) {
     const node = spanMap.get(span.span_id);
     if (!node) {
@@ -32,10 +34,7 @@ export function buildSpanTree(spans: Span[]): SpanTreeNode[] {
 
     if (span.parent_span_id) {
       const parent = spanMap.get(span.parent_span_id);
-      if (
-        parent &&
-        !wouldCreateTreeCycle(span.span_id, span.parent_span_id, spanIndex)
-      ) {
+      if (parent && !hasCycleInChain(span.span_id)) {
         parent.children.push(node);
         continue;
       }
@@ -50,19 +49,14 @@ export function buildSpanTree(spans: Span[]): SpanTreeNode[] {
 
 export function flattenPreorder(nodes: SpanTreeNode[]): SpanTreeRow[] {
   const rows: SpanTreeRow[] = [];
-
-  const visit = (treeNodes: SpanTreeNode[], depth: number) => {
-    for (const node of treeNodes) {
-      rows.push({
-        span: node.span,
-        depth,
-        hasChildren: node.children.length > 0,
-      });
-      visit(node.children, depth + 1);
-    }
-  };
-
-  visit(nodes, 0);
+  walkPreorder(nodes, (node, depth) => {
+    rows.push({
+      span: node.span,
+      depth,
+      hasChildren: node.children.length > 0,
+    });
+    return true;
+  });
   return rows;
 }
 
@@ -71,23 +65,15 @@ export function deriveVisibleRows(
   expandedSpanIds: ReadonlySet<string>
 ): SpanTreeRow[] {
   const rows: SpanTreeRow[] = [];
-
-  const visit = (treeNodes: SpanTreeNode[], depth: number) => {
-    for (const node of treeNodes) {
-      const hasChildren = node.children.length > 0;
-      rows.push({
-        span: node.span,
-        depth,
-        hasChildren,
-      });
-
-      if (hasChildren && expandedSpanIds.has(node.span.span_id)) {
-        visit(node.children, depth + 1);
-      }
-    }
-  };
-
-  visit(nodes, 0);
+  walkPreorder(nodes, (node, depth) => {
+    const hasChildren = node.children.length > 0;
+    rows.push({
+      span: node.span,
+      depth,
+      hasChildren,
+    });
+    return hasChildren && expandedSpanIds.has(node.span.span_id);
+  });
   return rows;
 }
 
@@ -115,18 +101,39 @@ export function getAncestorIds(
 
 export function collectExpandableSpanIds(nodes: SpanTreeNode[]): Set<string> {
   const expandableSpanIds = new Set<string>();
-
-  const visit = (treeNodes: SpanTreeNode[]) => {
-    for (const node of treeNodes) {
-      if (node.children.length > 0) {
-        expandableSpanIds.add(node.span.span_id);
-        visit(node.children);
-      }
+  walkPreorder(nodes, (node) => {
+    if (node.children.length === 0) {
+      return false;
     }
-  };
-
-  visit(nodes);
+    expandableSpanIds.add(node.span.span_id);
+    return true;
+  });
   return expandableSpanIds;
+}
+
+/**
+ * Visits nodes in preorder with their depth, with an explicit stack: a trace can
+ * nest spans thousands of levels deep, past the call stack (#320). The visitor
+ * returns whether to descend into the node's children.
+ */
+export function walkPreorder(
+  nodes: readonly SpanTreeNode[],
+  visit: (node: SpanTreeNode, depth: number) => boolean
+) {
+  const stack: { node: SpanTreeNode; depth: number }[] = [];
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    stack.push({ node: nodes[index], depth: 0 });
+  }
+
+  while (stack.length > 0) {
+    const { node, depth } = stack.pop()!;
+    if (!visit(node, depth)) {
+      continue;
+    }
+    for (let index = node.children.length - 1; index >= 0; index -= 1) {
+      stack.push({ node: node.children[index], depth: depth + 1 });
+    }
+  }
 }
 
 function addRoot(node: SpanTreeNode, roots: SpanTreeNode[], rootIds: Set<string>) {
@@ -138,36 +145,45 @@ function addRoot(node: SpanTreeNode, roots: SpanTreeNode[], rootIds: Set<string>
   rootIds.add(node.span.span_id);
 }
 
-function wouldCreateTreeCycle(
-  childSpanId: string,
-  parentSpanId: string,
-  spanIndex: ReadonlyMap<string, Span>
-): boolean {
-  const visited = new Set<string>([childSpanId]);
-  let currentParent = spanIndex.get(parentSpanId);
+/**
+ * Returns a check that tells whether the parent chain of a span, the span
+ * included, comes back to a span it already passed. Such a span is shown as a
+ * root. Each span's answer is computed once, so the whole tree costs linear
+ * time, not one walk per span (#320).
+ */
+function cycleChecker(spanIndex: ReadonlyMap<string, Span>): (spanId: string) => boolean {
+  const known = new Map<string, boolean>();
 
-  while (currentParent) {
-    if (visited.has(currentParent.span_id)) {
-      return true;
+  return (spanId) => {
+    const path: string[] = [];
+    const onPath = new Set<string>();
+    let current = spanIndex.get(spanId);
+    let result = false;
+
+    while (current) {
+      const cached = known.get(current.span_id);
+      if (cached !== undefined) {
+        result = cached;
+        break;
+      }
+      if (onPath.has(current.span_id)) {
+        result = true;
+        break;
+      }
+      path.push(current.span_id);
+      onPath.add(current.span_id);
+      current = current.parent_span_id ? spanIndex.get(current.parent_span_id) : undefined;
     }
 
-    visited.add(currentParent.span_id);
-    if (!currentParent.parent_span_id) {
-      return false;
+    for (const id of path) {
+      known.set(id, result);
     }
-
-    currentParent = spanIndex.get(currentParent.parent_span_id);
-  }
-
-  return false;
+    return result;
+  };
 }
 
-function sortTreeNodes(
-  nodes: SpanTreeNode[],
-  inputOrder: ReadonlyMap<string, number>,
-  visited = new Set<string>()
-) {
-  nodes.sort((left, right) => {
+function sortTreeNodes(nodes: SpanTreeNode[], inputOrder: ReadonlyMap<string, number>) {
+  const compare = (left: SpanTreeNode, right: SpanTreeNode) => {
     const delta =
       new Date(left.span.started_at).getTime() -
       new Date(right.span.started_at).getTime();
@@ -180,14 +196,19 @@ function sortTreeNodes(
       (inputOrder.get(left.span.span_id) ?? Number.MAX_SAFE_INTEGER) -
       (inputOrder.get(right.span.span_id) ?? Number.MAX_SAFE_INTEGER)
     );
-  });
+  };
 
-  for (const node of nodes) {
-    if (visited.has(node.span.span_id)) {
-      continue;
+  const visited = new Set<string>();
+  const pending: SpanTreeNode[][] = [nodes];
+  while (pending.length > 0) {
+    const siblings = pending.pop()!;
+    siblings.sort(compare);
+    for (const node of siblings) {
+      if (visited.has(node.span.span_id)) {
+        continue;
+      }
+      visited.add(node.span.span_id);
+      pending.push(node.children);
     }
-
-    visited.add(node.span.span_id);
-    sortTreeNodes(node.children, inputOrder, visited);
   }
 }

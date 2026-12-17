@@ -68,6 +68,10 @@ function Page({ label }: { label: string }) {
   );
 }
 
+function BrokenPage(): never {
+  throw new Error('tree too deep');
+}
+
 function renderShell(initialEntry = `/dashboard?project_id=${PRIMARY_PROJECT_ID}`) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { gcTime: Infinity, retry: false } },
@@ -90,6 +94,7 @@ function renderShell(initialEntry = `/dashboard?project_id=${PRIMARY_PROJECT_ID}
                 element={<Page label="Session compare content" />}
               />
               <Route path="/settings" element={<Page label="Settings content" />} />
+              <Route path="/broken" element={<BrokenPage />} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -292,6 +297,15 @@ describe('AppShell', () => {
     expect(await screen.findByText('No projects')).toBeInTheDocument();
     expect(screen.queryByText('Overview content')).not.toBeInTheDocument();
     expect(engineHealthMock).not.toHaveBeenCalled();
+  });
+
+  it('shows a page render error inside the shell instead of a blank app (#320)', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderShell(`/broken?project_id=${PRIMARY_PROJECT_ID}`);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('tree too deep');
+    expect(screen.getByRole('navigation', { name: 'Primary' })).toBeInTheDocument();
+    consoleError.mockRestore();
   });
 
   it('opens the command palette from the shell control', async () => {

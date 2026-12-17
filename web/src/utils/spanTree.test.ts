@@ -93,3 +93,45 @@ describe('spanTree utilities', () => {
     expect(getAncestorIds('leaf', buildSpanIndex(spans))).toEqual(['root', 'child']);
   });
 });
+
+describe('spanTree utilities on deep trees (#320)', () => {
+  const DEPTH = 10_000;
+  const chain = () =>
+    Array.from({ length: DEPTH }, (_, index) =>
+      createSpan({
+        span_id: `s${index}`,
+        parent_span_id: index > 0 ? `s${index - 1}` : undefined,
+        started_at: new Date(Date.UTC(2026, 2, 14, 10) + index).toISOString(),
+      })
+    );
+
+  it('builds, flattens and expands a 10,000-level parent chain', () => {
+    const tree = buildSpanTree(chain());
+    expect(tree).toHaveLength(1);
+
+    const rows = flattenPreorder(tree);
+    expect(rows).toHaveLength(DEPTH);
+    expect(rows[DEPTH - 1]).toMatchObject({ depth: DEPTH - 1, hasChildren: false });
+    expect(rows.map((row) => row.span.span_id).slice(0, 3)).toEqual(['s0', 's1', 's2']);
+
+    const expandable = collectExpandableSpanIds(tree);
+    expect(expandable.size).toBe(DEPTH - 1);
+    expect(deriveVisibleRows(tree, expandable)).toHaveLength(DEPTH);
+    expect(deriveVisibleRows(tree, new Set())).toHaveLength(1);
+  });
+
+  it('still turns every span whose parent chain loops into a root', () => {
+    const spans = [
+      createSpan({ span_id: 'a', parent_span_id: 'c' }),
+      createSpan({ span_id: 'b', parent_span_id: 'a' }),
+      createSpan({ span_id: 'c', parent_span_id: 'b' }),
+      createSpan({ span_id: 'tail', parent_span_id: 'a' }),
+      createSpan({ span_id: 'root' }),
+      createSpan({ span_id: 'leaf', parent_span_id: 'root' }),
+    ];
+    const rootIds = buildSpanTree(spans)
+      .map((node) => node.span.span_id)
+      .sort();
+    expect(rootIds).toEqual(['a', 'b', 'c', 'root', 'tail']);
+  });
+});
