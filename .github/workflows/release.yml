@@ -4,13 +4,31 @@ name: Release
 # after the snapshot build of the same commit passes the smoke tests. The tagged commit
 # must be on main: a tag on any other commit fails the publish job. The tag must name the
 # version in sdks/python/pyproject.toml. The Python packages then go to PyPI, built from the
-# published archives. Pull requests and manual runs build the snapshot and run the smoke
-# tests only: they publish nothing.
+# published archives. Pushes to main, pull requests and manual runs build the snapshot and
+# run the smoke tests only: they publish nothing.
+#
+# macOS runners are scarce, so a pull request runs this workflow only when it changes the
+# packaging. A push to main always runs it, and covers all other changes.
 on:
   push:
+    branches: [main]
     tags: ['v*']
   pull_request:
     branches: [main, dev]
+    paths:
+      - .github/workflows/release.yml
+      - .goreleaser.yaml
+      - Casks/**
+      - deploy/docker/**
+      # install-smoke.sh runs the code in this page.
+      - docs-site/guides/quickstart.mdx
+      - install.sh
+      - scripts/docker-smoke.sh
+      - scripts/install-smoke.sh
+      - scripts/release-smoke.sh
+      - sdks/python/hatch_build.py
+      - sdks/python/pyproject.toml
+      - sdks/python/scripts/**
   workflow_dispatch:
 
 permissions:
@@ -41,7 +59,7 @@ jobs:
       # One version for the binary and the Python package. GoReleaser takes it from the tag,
       # the wheels from pyproject.toml. uv writes a tag such as 0.2.0-rc.1 as 0.2.0rc1.
       - name: Check that the tag names the version of the Python package
-        if: github.event_name == 'push'
+        if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
         working-directory: sdks/python
         run: |
           package=$(uv version --short)
