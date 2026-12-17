@@ -190,7 +190,7 @@ func (r *Redactor) apply(p *patterns, rule *rule, text string) string {
 // Redactor twice, and no rule replaces a placeholder.
 func (p *patterns) startsRedacted(value string) bool {
 	at := p.placeholder.FindStringIndex(value[:min(len(value), maxHead)])
-	return at != nil && at[0] == 0
+	return len(at) > 0 && at[0] == 0
 }
 
 // replace puts a placeholder in place of each of the values of text at found.

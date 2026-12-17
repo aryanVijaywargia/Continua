@@ -183,7 +183,7 @@ func (rs *redactedSearch) showsTrace(ctx context.Context, s store.Store, scope s
 	if err != nil {
 		return false, err
 	}
-	if onSpan && !slices.ContainsFunc(spans, rs.spanPasses) {
+	if onSpan && !slices.ContainsFunc(spans, func(span store.SpanSummary) bool { return rs.spanPasses(&span) }) {
 		return false, nil
 	}
 	if queryShown {
@@ -198,7 +198,7 @@ func (rs *redactedSearch) showsTrace(ctx context.Context, s store.Store, scope s
 
 // spanPasses reports whether span passes all the conditions of a trace search on one span,
 // with a contains condition on the visible text.
-func (rs *redactedSearch) spanPasses(span store.SpanSummary) bool {
+func (rs *redactedSearch) spanPasses(span *store.SpanSummary) bool {
 	kind := strings.ToLower(store.SpanKind(span.Type))
 	for i := range rs.onSpan {
 		c := &rs.onSpan[i]
