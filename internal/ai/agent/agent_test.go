@@ -224,7 +224,7 @@ func allText(req *llm.Request) string {
 }
 
 // smallWindow is a context window with 2,100 tokens beside the prompt and the answer.
-func smallWindow() int { return (promptBytes()/bytesPerToken + 2100) * 4 / 3 }
+func smallWindow() int { return (promptBytes(toolset())/bytesPerToken + 2100) * 4 / 3 }
 
 // listSessions returns a turn with text and calls of list_sessions.
 func listSessions(calls int) llmtest.Turn {
@@ -743,7 +743,7 @@ func TestResultsOfATurnShareTheRoom(t *testing.T) {
 			requests := w.script.Requests()
 			require.Len(t, requests, len(turns))
 			for i := range requests {
-				size := (promptBytes() + sizeOf(requests[i].Messages)) / bytesPerToken
+				size := (promptBytes(toolset()) + sizeOf(requests[i].Messages)) / bytesPerToken
 				assert.LessOrEqual(t, size+requests[i].MaxTokens, tc.window)
 				assert.GreaterOrEqual(t, requests[i].MaxTokens, 1000)
 			}
@@ -795,7 +795,7 @@ func TestRequestsFitWithoutGoodUsage(t *testing.T) {
 				})
 				w.ask(t, &Request{Message: "Why?", Mode: ModePro})
 				for i, request := range w.script.Requests() {
-					tokens := promptBytes()/bytesPerToken + sizeOf(request.Messages)/tc.messageBytes
+					tokens := promptBytes(toolset())/bytesPerToken + sizeOf(request.Messages)/tc.messageBytes
 					assert.LessOrEqual(t, tokens+request.MaxTokens, window, "request %d", i)
 				}
 			})
@@ -862,7 +862,7 @@ func TestTheFirstRequestFitsASmallWindow(t *testing.T) {
 			requests := w.script.Requests()
 			require.Len(t, requests, 5)
 			for _, request := range requests[2:] {
-				assert.LessOrEqual(t, (promptBytes()+sizeOf(request.Messages))/bytesPerToken+request.MaxTokens, window)
+				assert.LessOrEqual(t, (promptBytes(toolset())+sizeOf(request.Messages))/bytesPerToken+request.MaxTokens, window)
 				assert.Contains(t, allText(&request), `"failing_spans":[{`)
 			}
 
@@ -989,7 +989,7 @@ func TestElisionReplacesSeenResults(t *testing.T) {
 	w.api.HandleFunc("GET /api/sessions", func(rw http.ResponseWriter, _ *http.Request) {
 		answer(rw, http.StatusOK, map[string]any{"sessions": []any{map[string]any{"id": session, "metadata": strings.Repeat("m", 14_000)}}})
 	})
-	w.script.Caps.ContextWindow = promptBytes()/bytesPerToken + 4000
+	w.script.Caps.ContextWindow = promptBytes(toolset())/bytesPerToken + 4000
 	w.limits[ModeFast] = limits{4, 6, 1 << 40, 60}
 	run, _ := w.ask(t, fast("Why?"))
 
@@ -1198,7 +1198,32 @@ func TestToolsetIsReadOnlyAndStable(t *testing.T) {
 		require.True(t, ok)
 		assert.True(t, known.ReadOnly)
 	}
-	t.Logf("the system prompt and the tools block have %d bytes", promptBytes())
+	t.Logf("the system prompt and the tools block have %d bytes", promptBytes(toolset()))
+}
+
+// The model gets the argument mode only while the semantic search is on: without it, a call
+// with mode fails, and the argument takes room in a small context window.
+func TestTheSearchModeNeedsTheSemanticSearch(t *testing.T) {
+	t.Parallel()
+	for _, on := range []bool{false, true} {
+		w := newWorld(t, llmtest.Turn{Text: []string{"It failed."}})
+		w.models.model.Semantic = on
+		w.ask(t, fast("Why did it fail?"))
+
+		withMode := []string{}
+		for _, tool := range w.script.Requests()[0].Tools {
+			var schema struct{ Properties map[string]any }
+			require.NoError(t, json.Unmarshal(tool.InputSchema, &schema))
+			if _, ok := schema.Properties["mode"]; ok {
+				withMode = append(withMode, tool.Name)
+			}
+		}
+		want := []string{}
+		if on {
+			want = []string{"search_spans", "search_traces"}
+		}
+		assert.ElementsMatch(t, want, withMode)
+	}
 }
 
 // A run can end while a client starts to watch it. The channel of a run that was active

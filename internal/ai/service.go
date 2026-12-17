@@ -352,6 +352,8 @@ type Model struct {
 	// Redact and DailyTokenCap are as in Settings.
 	Redact        bool
 	DailyTokenCap int64
+	// Semantic reports that the semantic search is on.
+	Semantic bool
 }
 
 // Model returns the configured model for a run in the project, or the fast model when
@@ -381,6 +383,7 @@ func (s *Service) Model(ctx context.Context, projectID uuid.UUID, fast bool) (Mo
 		RemoteHost:    remoteHost(cfg.baseURL),
 		Redact:        redacts(cfg.stored, projectID),
 		DailyTokenCap: dailyCap,
+		Semantic:      semanticOn(cfg.stored),
 	}, nil
 }
 

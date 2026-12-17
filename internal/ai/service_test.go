@@ -316,6 +316,12 @@ func TestRecheckFollowsTheSettings(t *testing.T) {
 
 	require.NoError(t, svc.Update(ctx, project, ai.Update{Redact: ptr(false)}))
 	require.NoError(t, svc.Recheck(ctx, project, &model))
+	assert.False(t, model.Semantic)
+	require.NoError(t, svc.UpdateEmbedding(ctx, ai.EmbeddingUpdate{Enabled: ptr(true), Provider: ptr("ollama")}))
+	model, err = svc.Model(ctx, project, false)
+	require.NoError(t, err)
+	assert.True(t, model.Semantic)
+
 	unredacted, err := svc.Model(ctx, project, false)
 	require.NoError(t, err)
 	require.NoError(t, svc.Recheck(ctx, project, &unredacted))

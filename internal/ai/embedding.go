@@ -75,7 +75,7 @@ func (s *Service) loadEmbedding(ctx context.Context) (embeddingConfig, error) {
 
 func effectiveEmbedding(chat *modelConfig) embeddingConfig {
 	cfg := embeddingConfig{
-		enabled:  chat.stored[settingEmbeddingEnabled] == "on",
+		enabled:  semanticOn(chat.stored),
 		provider: chat.stored[settingEmbeddingProvider],
 		baseURL:  chat.stored[settingEmbeddingBaseURL],
 		model:    chat.stored[settingEmbeddingModel],
@@ -92,6 +92,9 @@ func effectiveEmbedding(chat *modelConfig) embeddingConfig {
 	cfg.sharedKey = cfg.provider == chat.provider && cfg.baseURL == chat.baseURL
 	return cfg
 }
+
+// semanticOn reports that the user turned the semantic search on.
+func semanticOn(stored map[string]string) bool { return stored[settingEmbeddingEnabled] == "on" }
 
 func (c *embeddingConfig) consentRequired() bool {
 	host := remoteHost(c.baseURL)

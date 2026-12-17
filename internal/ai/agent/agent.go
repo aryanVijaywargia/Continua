@@ -222,7 +222,10 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 	}
 	if caps.Tools {
 		job.toolset = toolset()
-		job.promptBytes = promptBytes()
+		if model.Semantic {
+			job.toolset = semanticToolset()
+		}
+		job.promptBytes = promptBytes(job.toolset)
 	}
 	// The run has the server's lifetime, not the request's.
 	runCtx, cancel := context.WithCancelCause(context.Background())

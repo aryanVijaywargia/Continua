@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"encoding/json"
+	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/continua-ai/continua/internal/ai/llm"
@@ -8,7 +11,8 @@ import (
 )
 
 // The system prompt and the tools block are the cached prefix of every request. Both are
-// the same bytes for each run, mode and project: what differs goes into the messages.
+// the same bytes for each run, mode and project, until the user turns the semantic search
+// on or off: what differs goes into the messages.
 
 const systemPrompt = `You are the debugging assistant of Continua, which records what AI agents do. A trace is one run of an agent. A span is one step of a trace, such as a model call or a tool call. A session groups traces. An engine run is a durable workflow run that has a trace. You answer a developer's questions about this recorded data.
 
@@ -51,8 +55,8 @@ const (
 	noToolsNotice = "You have no tools in this conversation. Answer only from the context above, and say what it does not show."
 )
 
-// toolset returns the read-only tools of the registry, in its order, which is fixed.
-var toolset = sync.OnceValue(func() []llm.Tool {
+// semanticToolset returns the read-only tools of the registry, in its order, which is fixed.
+var semanticToolset = sync.OnceValue(func() []llm.Tool {
 	var set []llm.Tool
 	for i := range tools.Registry {
 		tool := &tools.Registry[i]
@@ -63,11 +67,29 @@ var toolset = sync.OnceValue(func() []llm.Tool {
 	return set
 })
 
-// promptBytes is the size of the system prompt and the tools block.
-var promptBytes = sync.OnceValue(func() int {
+// toolset returns the tools of a run without the semantic search: the search tools have no
+// argument mode, which would only make their calls fail.
+var toolset = sync.OnceValue(func() []llm.Tool {
+	set := slices.Clone(semanticToolset())
+	for i := range set {
+		if set[i].Name != "search_traces" && set[i].Name != "search_spans" {
+			continue
+		}
+		var schema map[string]any
+		if err := json.Unmarshal(set[i].InputSchema, &schema); err != nil {
+			panic(fmt.Sprintf("agent: the schema of %s: %v", set[i].Name, err))
+		}
+		delete(schema["properties"].(map[string]any), "mode")
+		set[i].InputSchema = encode(schema)
+	}
+	return set
+})
+
+// promptBytes returns the size of the system prompt and the tools block.
+func promptBytes(set []llm.Tool) int {
 	size := len(systemPrompt)
-	for _, tool := range toolset() {
+	for _, tool := range set {
 		size += len(tool.Name) + len(tool.Description) + len(tool.InputSchema)
 	}
 	return size
-})
+}
