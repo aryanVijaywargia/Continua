@@ -46,7 +46,7 @@ arm64: 6 archives and a checksum file. Each binary embeds the web UI.
    pushes the cask branch, but then the `publish` job fails and nothing goes to PyPI.
 2. On PyPI, add a trusted publisher to the project `continua-sdk`: owner `aryanVijaywargia`,
    repository `Continua`, workflow `release.yml`, environment `pypi`. Remove the publisher for
-   `python-sdk-release.yml`, if there is one. That workflow is gone from main, but a
+   `python-sdk-release.yml`, which published 0.1.0. That workflow is gone from main, but a
    `python-sdk-v*` tag on an older commit or on `hosted` still runs it, and it would publish a
    package without the binary.
 
@@ -70,7 +70,10 @@ release workflow stops before it publishes anything when the two differ. For eac
    (it changes `pyproject.toml` and `uv.lock`), and set `__version__` in
    `src/continua/__init__.py` and the changelogs. The version for a tag such as `v0.3.0-rc.1`
    is `0.3.0rc1`.
-2. Push the tag `v<version>` on that commit of main.
+2. Check that the CI workflow passed on that commit of main. The release does not wait for it,
+   and it does not run the Go, web and Python test suites. A later push to main can cancel the
+   CI run: start it again.
+3. Push the tag `v<version>` on that commit.
 
 **PyPI.** The package is `continua-sdk`: `pip install continua-sdk` gives `import continua` and
 the `continua` command. The PyPI project `continua` belongs to another author.
@@ -81,9 +84,13 @@ publishing. Only a `v*` tag pushed to this repository runs these two jobs.
 
 - A pre-release tag such as `v0.3.0-rc.1` also uploads to PyPI. `pip install continua-sdk`
   keeps the latest final version, and `pip install --pre continua-sdk` takes the pre-release.
-- When `release-wheels` or `pypi` fails, use "Re-run failed jobs". PyPI ignores the files that
-  it already has and takes the rest. "Re-run all jobs" does not work: `publish` fails, because
-  the GitHub release already has its archives.
+- When `release-wheels` or `pypi` fails, use "Re-run failed jobs" within 14 days: PyPI takes no
+  new files for an older release. PyPI ignores the files that it already has and takes the
+  rest. "Re-run all jobs" does not work: `publish` fails, because the GitHub release already
+  has its archives.
+- When `publish` fails after it made the GitHub release, for example because it could not open
+  the cask pull request, PyPI has no files yet. Correct the cause, delete the GitHub release but
+  keep the tag, and use "Re-run failed jobs".
 - PyPI never takes other contents for a file name that it has. To fix a published package,
   release a new version.
 
