@@ -10,16 +10,21 @@
 #           dist/homebrew with its URLs pointed at the local server, and installs it with
 #           the documented `brew tap` and `brew install` commands. This changes the
 #           machine's Homebrew: run it only on a CI runner.
+#   quickstart  follows docs-site/guides/quickstart.mdx as a new user: an empty home
+#           directory, no settings, and only the system's programs on PATH. It runs
+#           install.sh, starts `continua`, installs the Python SDK and runs the page's
+#           example, and fails when the example's trace is not in GET /api/traces 60 s
+#           after the install began (#468). It needs port 8080, and Python 3.10 or later.
 #
-# Usage: scripts/install-smoke.sh <dist dir> script|brew
+# Usage: scripts/install-smoke.sh <dist dir> script|brew|quickstart
 # Example: make release-snapshot && scripts/install-smoke.sh dist script
 set -euo pipefail
 
 dist=$(cd "$1" && pwd)
 method=$2
 case $method in
-  script | brew) ;;
-  *) echo "usage: $0 <dist dir> script|brew" >&2; exit 2 ;;
+  script | brew | quickstart) ;;
+  *) echo "usage: $0 <dist dir> script|brew|quickstart" >&2; exit 2 ;;
 esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 port=${SMOKE_PORT:-18090}
@@ -196,6 +201,45 @@ smoke_brew() {
   brew uninstall --cask aryanvijaywargia/continua/continua
   [ ! -e "$prefix/bin/continua" ] || fail "brew uninstall left $prefix/bin/continua"
   echo "install-smoke: brew installs and uninstalls the cask"
+}
+
+smoke_quickstart() {
+  local home=$work/user limit=60 url='' installed serving sdk total
+  # The quickstart's defaults: no CONTINUA_* setting, no DATABASE_URL, no PORT.
+  local user=(env -i "HOME=$home" PATH=/usr/bin:/bin:/usr/sbin:/sbin)
+  mkdir "$home"
+  awk '/^```python$/ { code = 1; next } /^```$/ { code = 0 } code' \
+    "$root/docs-site/guides/quickstart.mdx" > "$home/hello.py"
+  grep -q hello_continua "$home/hello.py" || fail "the quickstart has no hello_continua example"
+
+  SECONDS=0
+  "${user[@]}" "CONTINUA_RELEASES_URL=$releases" sh < "$root/install.sh"
+  installed=$SECONDS
+
+  "${user[@]}" "$home/.local/bin/continua" > "$home/server.log" 2>&1 &
+  local pid=$!
+  pids+=("$pid")
+  while [ -z "$url" ]; do
+    kill -0 "$pid" || { cat "$home/server.log" >&2; fail "continua exited"; }
+    [ "$SECONDS" -le "$limit" ] || { cat "$home/server.log" >&2; fail "continua printed no URL in $limit s"; }
+    sleep 0.2
+    url=$(sed -n 's/^Continua is running at //p' "$home/server.log")
+  done
+  serving=$SECONDS
+  [ "$url" = http://127.0.0.1:8080 ] || fail "continua listens on $url: this test needs port 8080"
+
+  python3 -m venv "$home/.venv"
+  "${user[@]}" "$home/.venv/bin/pip" install --disable-pip-version-check "$root/sdks/python"
+  sdk=$SECONDS
+  "${user[@]}" "$home/.venv/bin/python" "$home/hello.py"
+  curl -fsS -o "$home/traces.json" "$url/api/traces"
+  total=$SECONDS
+  grep -q '"name":"hello_continua"' "$home/traces.json" || fail "no hello_continua trace: $(cat "$home/traces.json")"
+  [ -f "$home/.continua/continua.db" ] || fail "no $home/.continua/continua.db"
+
+  echo "install-smoke: first trace after $total s (installed: $installed s, serving: $serving s, SDK installed: $sdk s)" |
+    tee -a "${GITHUB_STEP_SUMMARY:-$home/summary}"
+  [ "$total" -le "$limit" ] || fail "the first trace took $total s, the limit is $limit s"
 }
 
 "smoke_$method"

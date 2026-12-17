@@ -189,6 +189,36 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"; fi
           scripts/install-smoke.sh dist brew
 
+  # Each target gets a fresh runner with no Continua. The job follows the quickstart from
+  # install.sh to the first trace, and fails when that takes more than 60 s.
+  quickstart:
+    name: Quickstart (${{ matrix.target }})
+    needs: snapshot
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux_amd64
+            runner: ubuntu-latest
+          - target: darwin_arm64
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Follow the quickstart and time the first trace
+        run: scripts/install-smoke.sh dist quickstart
+
   # Installs the snapshot packages with pip. Nothing here or in publish uploads to PyPI.
   wheel:
     name: Python wheel (${{ matrix.target }})
@@ -239,7 +269,7 @@ jobs:
     name: Publish release
     # Only a tag push publishes: a manual run on a tag stays a snapshot.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [smoke, docker, brew, wheel]
+    needs: [smoke, docker, brew, quickstart, wheel]
     runs-on: ubuntu-latest
     permissions:
       contents: write
