@@ -1,0 +1,76 @@
+// Package tools is the registry of API operations that the AI surfaces call as tools:
+// `continua tools`, and later the MCP server and the in-app agent. An operation of
+// contracts/openapi/openapi.yaml becomes a tool when it carries x-continua-tool;
+// tools/toolgen writes Registry from the bundled spec (make generate).
+//
+// A tool call runs in-process: Dispatcher builds an HTTP request from the arguments
+// and serves it with the API router, for one project, with no listener. The answer
+// is then shaped for a model: capped at the tool's MaxResultBytes, with a url deep
+// link on each trace, span and session, and payload text in an untrusted envelope.
+package tools
+
+import (
+	"encoding/json"
+	"slices"
+)
+
+// Tool is one tagged API operation.
+type Tool struct {
+	// Name, Description, ReadOnly and MaxResultBytes come from x-continua-tool.
+	Name        string
+	Description string
+	// ReadOnly reports that a call changes nothing.
+	ReadOnly bool
+	// MaxResultBytes caps the size of a shaped result.
+	MaxResultBytes int
+
+	Method string
+	// Path is the operation's path template, such as /api/traces/{id}.
+	Path string
+	// PathParams, QueryParams and BodyParams name the arguments that go into the path,
+	// the query string and the JSON body. Every argument is one of them.
+	PathParams  []string
+	QueryParams []string
+	BodyParams  []string
+	// InputSchema is the JSON Schema of the arguments: one object.
+	InputSchema json.RawMessage
+	// Paging is how the tool pages through a list: "offset" when it takes limit and
+	// offset, "cursor" when it takes limit and after or cursor, else empty.
+	Paging string
+
+	// Entities are the traces, spans and sessions of an answer, which get a url.
+	Entities []Entity
+	// Untrusted are the fields of an answer that hold ingested payloads.
+	Untrusted []UntrustedField
+}
+
+// Entity locates the objects of one kind in an answer.
+type Entity struct {
+	// Kind is "trace", "span" or "session" (x-continua-entity).
+	Kind string
+	// Path is the property names from the answer's root to the objects; "*" stands for
+	// each item of an array. An empty path is the root.
+	Path []string
+}
+
+// UntrustedField locates a payload field of an answer (x-continua-untrusted).
+type UntrustedField struct {
+	// Source names the payload, such as span.output.
+	Source string
+	// Path leads to the field, as Entity.Path does.
+	Path []string
+}
+
+// Lookup returns the tool named name.
+func Lookup(name string) (*Tool, bool) {
+	i := slices.IndexFunc(Registry, func(t Tool) bool { return t.Name == name })
+	if i < 0 {
+		return nil, false
+	}
+	return &Registry[i], true
+}
+
+// takes reports whether arg is one of the tool's arguments.
+func (t *Tool) takes(arg string) bool {
+	return slices.Contains(t.PathParams, arg) || slices.Contains(t.QueryParams, arg) || slices.Contains(t.BodyParams, arg)
+}

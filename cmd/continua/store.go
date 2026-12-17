@@ -35,6 +35,25 @@ func openStore(ctx context.Context, cfg *config.Config) (s store.Store, closeSto
 	return pg.New(pool), func() error { pool.Close(); return nil }, nil
 }
 
+// openReadOnlyStore opens the platform store that cfg picks for reads only, and applies
+// no migration: SQLite with sqlite.OpenReadOnly, Postgres on a pool whose transactions
+// are read-only. closeStore releases it.
+func openReadOnlyStore(ctx context.Context, cfg *config.Config) (s store.Store, closeStore func() error, err error) {
+	if cfg.Database.URL == "" {
+		sqliteStore, err := sqlite.OpenReadOnly(ctx, cfg.Database.Path)
+		if err != nil {
+			return nil, nil, err
+		}
+		return sqliteStore, sqliteStore.Close, nil
+	}
+
+	pool, err := pg.NewReadOnlyPool(ctx, cfg.Database.URL)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open the database: %w", err)
+	}
+	return pg.New(pool), func() error { pool.Close(); return nil }, nil
+}
+
 func repairTotalsCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "repair-totals",

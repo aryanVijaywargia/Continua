@@ -5528,8 +5528,11 @@ export interface operations {
             query?: {
                 /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
+                /** @description The most traces to return. */
                 limit?: number;
+                /** @description The number of traces to skip. */
                 offset?: number;
+                /** @description Filter by session id (the id field of a session). */
                 session_id?: string;
                 /** @description Full-text search query (searches trace name and user_id) */
                 q?: string;
@@ -5615,6 +5618,7 @@ export interface operations {
             };
             header?: never;
             path: {
+                /** @description The id of the trace, from the id field of a trace. */
                 id: string;
             };
             cookie?: never;
@@ -5658,6 +5662,7 @@ export interface operations {
             };
             header?: never;
             path: {
+                /** @description The id of the trace, from the id field of a trace. */
                 id: string;
             };
             cookie?: never;
@@ -5701,6 +5706,7 @@ export interface operations {
             };
             header?: never;
             path: {
+                /** @description The id of the trace, from the id field of a trace. */
                 id: string;
                 /** @description Internal span UUID (the `id` field of a Span) */
                 span_uuid: string;
@@ -5750,6 +5756,7 @@ export interface operations {
             };
             header?: never;
             path: {
+                /** @description The id of the trace, from the id field of a trace. */
                 id: string;
             };
             cookie?: never;
@@ -5799,7 +5806,9 @@ export interface operations {
             query?: {
                 /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
+                /** @description The most sessions to return. */
                 limit?: number;
+                /** @description The number of sessions to skip. */
                 offset?: number;
                 /** @description Search sessions by internal ID, external ID, user ID, or name */
                 q?: string;
@@ -5853,6 +5862,7 @@ export interface operations {
             };
             header?: never;
             path: {
+                /** @description The id of the session, from the id field of a session. */
                 id: string;
             };
             cookie?: never;
@@ -5896,6 +5906,7 @@ export interface operations {
             };
             header?: never;
             path: {
+                /** @description The id of the session, from the id field of a session. */
                 id: string;
             };
             cookie?: never;
@@ -5936,11 +5947,14 @@ export interface operations {
             query: {
                 /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
+                /** @description The id of the session's trace to compare from. */
                 baseline_trace_id: string;
+                /** @description The id of the session's trace to compare with the baseline. */
                 candidate_trace_id: string;
             };
             header?: never;
             path: {
+                /** @description The id of the session, from the id field of a session. */
                 id: string;
             };
             cookie?: never;
