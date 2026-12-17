@@ -34,7 +34,7 @@ func TestRegisterExecutor(t *testing.T) {
 		UpstreamSHA256: ptr(strings.Repeat("ab", 32)), Cwd: "/other",
 		PIDChain:     []journal.Process{{PID: 41, StartTime: 1_700_000_000_000}, {PID: 1, StartTime: 1_600_000_000_000}},
 		ClientInfo:   &journal.ClientInfo{Name: "claude-code", Version: "2.1"},
-		CaptureGroup: ptr("pid:41"), RunID: &run.ID, RegisteredAt: first.RegisteredAt,
+		CaptureGroup: ptr("pid:41"), RunID: &run.ID, RunBinding: journal.RunBindingFixed, RegisteredAt: first.RegisteredAt,
 	}
 	f.write(t, func(ctx context.Context, tx *journal.Tx) {
 		got, err := tx.RegisterExecutor(ctx, want)
@@ -46,7 +46,7 @@ func TestRegisterExecutor(t *testing.T) {
 	// bound to the run that the server chose.
 	f.write(t, func(ctx context.Context, tx *journal.Tx) {
 		again := *want
-		again.RunID = nil
+		again.RunID, again.RunBinding = nil, ""
 		got, err := tx.RegisterExecutor(ctx, &again)
 		require.NoError(t, err)
 		want.UpdatedAt = tx.Now()

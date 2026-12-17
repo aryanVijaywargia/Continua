@@ -466,18 +466,65 @@ func (r reader) StepsOwed(ctx context.Context, c *PassCall) ([]Step, error) {
 	return stepsWithCallKey(rows, c.Key)
 }
 
+// UnsettledRuns returns the runs, newest first, that have an equal call of the pass whose
+// outcome it does not know: a write of its executor that is in doubt, or a step that StepsOwed
+// returns and that ran or may have run. It does not use the RunID of the call.
+func (r reader) UnsettledRuns(ctx context.Context, c *PassCall, executorID string) ([]uuid.UUID, error) {
+	from, to := stepKeys(c.Key)
+	rows, err := r.q.ListUnsettledCalls(ctx, enginesqlite.ListUnsettledCallsParams{
+		ExecutorID: &executorID, PassID: c.PassID, FromKey: from, ToKey: to,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the unsettled calls %q of pass %q: %w", c.Key, c.PassID, err)
+	}
+	var runs []uuid.UUID
+	for _, row := range rows {
+		if hasCallKey(row.StepKey, c.Key) {
+			runs = append(runs, row.RunID)
+		}
+	}
+	return slices.Compact(runs), nil
+}
+
+// KnowsCall reports whether a begin with this client call id got an answer in the run: its
+// step, or a denial.
+func (r reader) KnowsCall(ctx context.Context, runID uuid.UUID, clientCallID string) (bool, error) {
+	n, err := r.q.CountCallsWithID(ctx, enginesqlite.CountCallsWithIDParams{RunID: runID, ClientCallID: &clientCallID})
+	if err != nil {
+		return false, fmt.Errorf("look for call %q in run %s: %w", clientCallID, runID, err)
+	}
+	return n > 0, nil
+}
+
+// LastStepEnd returns when the last call of the run ended, or the zero time.
+func (r reader) LastStepEnd(ctx context.Context, runID uuid.UUID) (time.Time, error) {
+	end, err := r.q.GetLastStepEnd(ctx, runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("find the last end of a call of run %s: %w", runID, err)
+	}
+	return fromMicros(*end), nil
+}
+
 // stepKeys returns the range [from, to) that holds the step keys of a call key. It also
 // holds those of a longer call key, because the name of an SDK step can have a "#":
-// stepsWithCallKey drops them.
+// hasCallKey tells them apart.
 func stepKeys(callKey string) (from, to string) {
 	return callKey + "#", callKey + "$" // "$" follows "#"
 }
 
 func stepsWithCallKey(rows []enginesqlite.EngineStep, callKey string) ([]Step, error) {
 	rows = slices.DeleteFunc(rows, func(row enginesqlite.EngineStep) bool {
-		return strings.LastIndexByte(row.StepKey, '#') != len(callKey)
+		return !hasCallKey(row.StepKey, callKey)
 	})
 	return stepsFromRows(rows)
+}
+
+// hasCallKey reports whether a step key in the range of stepKeys is the call key with a number.
+func hasCallKey(stepKey, callKey string) bool {
+	return strings.LastIndexByte(stepKey, '#') == len(callKey)
 }
 
 // TakeCall records that a later pass takes the step over from the call that holds it, so

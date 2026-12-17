@@ -448,8 +448,11 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 	}{
 		{"ListStepsByOccurrence :many", []string{steps + "idx_engine_steps_occurrence (run_id=? AND occurrence=? AND " + keyRange}},
 		{"ListOpenWrites :many", []string{steps + "idx_engine_steps_open (run_id=? AND " + keyRange}},
-		{"ListStepsDenied :many", []string{bySeq, "idx_engine_denied_calls_pass (run_id=? AND pass_id=?)"}},
-		{"ListStepsOwed :many", []string{bySeq, "idx_engine_denied_calls_pass (run_id=? AND pass_id=?)"}},
+		{"ListStepsDenied :many", []string{bySeq, "idx_engine_denied_calls_pass (pass_id=? AND run_id=?)"}},
+		{"ListStepsOwed :many", []string{bySeq, "idx_engine_denied_calls_pass (pass_id=? AND run_id=?)"}},
+		{"ListUnsettledCalls :many", []string{
+			steps + "idx_engine_steps_status (status=? AND executor_id=?)", "idx_engine_denied_calls_pass (pass_id=?)", bySeq,
+		}},
 		{"NextExecutorWithOutcomes :one", []string{steps + "idx_engine_steps_outcome (run_id=? AND executor_id>?)"}},
 		{"GetOldestOutcome :one", []string{
 			steps + "idx_engine_steps_outcome (run_id=? AND executor_id=? AND args_hash=? AND tool=? AND step_name=?)",
@@ -497,7 +500,7 @@ func TestDeletingAProjectDeletesItsJournal(t *testing.T) {
 		require.NoError(t, err)
 		_, err = tx.InsertGate(ctx, newGate(f.project, &step))
 		require.NoError(t, err)
-		_, err = tx.RegisterExecutor(ctx, &journal.Executor{ID: "shim-1", Kind: journal.ExecutorKindShim, Cwd: "/w", RunID: &run.ID})
+		_, err = tx.RegisterExecutor(ctx, &journal.Executor{ID: "shim-1", Kind: journal.ExecutorKindShim, Cwd: "/w", RunID: &run.ID, RunBinding: journal.RunBindingFixed})
 		require.NoError(t, err)
 	})
 
@@ -508,4 +511,5 @@ func TestDeletingAProjectDeletesItsJournal(t *testing.T) {
 	executor, err := f.j.Executor(ctx, "shim-1")
 	require.NoError(t, err)
 	assert.Nil(t, executor.RunID)
+	assert.Empty(t, executor.RunBinding)
 }

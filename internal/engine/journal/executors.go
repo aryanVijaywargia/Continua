@@ -21,6 +21,18 @@ const (
 	ExecutorKindSDK  ExecutorKind = "sdk"
 )
 
+// RunBinding is how an executor got its run.
+type RunBinding string
+
+// The run bindings. A fixed run is the one of CONTINUA_RUN_ID or of a `continua run` among the
+// ancestor processes, and no call changes it. The others are the last run that the trace
+// context of a call named, or that the server opened for a call without one.
+const (
+	RunBindingFixed      RunBinding = "fixed"
+	RunBindingContext    RunBinding = "context"
+	RunBindingConnection RunBinding = "connection"
+)
+
 // ClientInfo is the MCP clientInfo that the agent sent in initialize.
 type ClientInfo struct {
 	Name    string `json:"name"`
@@ -46,15 +58,17 @@ type Executor struct {
 	PIDChain     []Process
 	ClientInfo   *ClientInfo
 	CaptureGroup *string
-	// RunID is the run that the executor is bound to.
+	// RunID is the run that the executor is bound to, and RunBinding how it got it. Without a
+	// run it is "".
 	RunID        *uuid.UUID
+	RunBinding   RunBinding
 	RegisteredAt time.Time
 	UpdatedAt    time.Time
 }
 
 // RegisterExecutor stores e, or updates the executor with the same id. RegisteredAt
 // keeps the time of the first registration, and UpdatedAt is the transaction's time. A nil
-// RunID keeps the run that the executor is bound to.
+// RunID keeps the run that the executor is bound to, and its binding.
 func (t *Tx) RegisterExecutor(ctx context.Context, e *Executor) (Executor, error) {
 	// The column is NOT NULL: an executor with no known parent has an empty chain.
 	pidChain, err := json.Marshal(append([]Process{}, e.PIDChain...))
@@ -78,6 +92,9 @@ func (t *Tx) RegisterExecutor(ctx context.Context, e *Executor) (Executor, error
 	}
 	if c.err != nil {
 		return Executor{}, fmt.Errorf("encode executor %q: %w", e.ID, c.err)
+	}
+	if e.RunID != nil {
+		params.RunBinding = optionalText(&e.RunBinding)
 	}
 	row, err := t.q.RegisterExecutor(ctx, params)
 	if err != nil {
@@ -114,6 +131,10 @@ func executorFromRow(row *enginesqlite.EngineExecutor) (Executor, error) {
 		RunID:          row.RunID,
 		RegisteredAt:   fromMicros(row.RegisteredAt),
 		UpdatedAt:      fromMicros(row.UpdatedAt),
+	}
+	// A run that was deleted leaves its binding.
+	if row.RunID != nil && row.RunBinding != nil {
+		e.RunBinding = RunBinding(*row.RunBinding)
 	}
 	var c codec
 	c.decode(row.UpstreamArgv, &e.UpstreamArgv)

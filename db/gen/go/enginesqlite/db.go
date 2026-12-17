@@ -27,6 +27,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.cancelRunGatesStmt, err = db.PrepareContext(ctx, cancelRunGates); err != nil {
 		return nil, fmt.Errorf("error preparing query CancelRunGates: %w", err)
 	}
+	if q.countCallsWithIDStmt, err = db.PrepareContext(ctx, countCallsWithID); err != nil {
+		return nil, fmt.Errorf("error preparing query CountCallsWithID: %w", err)
+	}
 	if q.countGatesStmt, err = db.PrepareContext(ctx, countGates); err != nil {
 		return nil, fmt.Errorf("error preparing query CountGates: %w", err)
 	}
@@ -57,6 +60,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getGateStmt, err = db.PrepareContext(ctx, getGate); err != nil {
 		return nil, fmt.Errorf("error preparing query GetGate: %w", err)
 	}
+	if q.getLastStepEndStmt, err = db.PrepareContext(ctx, getLastStepEnd); err != nil {
+		return nil, fmt.Errorf("error preparing query GetLastStepEnd: %w", err)
+	}
 	if q.getOldestOutcomeStmt, err = db.PrepareContext(ctx, getOldestOutcome); err != nil {
 		return nil, fmt.Errorf("error preparing query GetOldestOutcome: %w", err)
 	}
@@ -80,6 +86,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getRunByKeyStmt, err = db.PrepareContext(ctx, getRunByKey); err != nil {
 		return nil, fmt.Errorf("error preparing query GetRunByKey: %w", err)
+	}
+	if q.getRunByProcessStmt, err = db.PrepareContext(ctx, getRunByProcess); err != nil {
+		return nil, fmt.Errorf("error preparing query GetRunByProcess: %w", err)
 	}
 	if q.getRunByTraceIDStmt, err = db.PrepareContext(ctx, getRunByTraceID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetRunByTraceID: %w", err)
@@ -141,6 +150,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listStepsOwedStmt, err = db.PrepareContext(ctx, listStepsOwed); err != nil {
 		return nil, fmt.Errorf("error preparing query ListStepsOwed: %w", err)
 	}
+	if q.listUnsettledCallsStmt, err = db.PrepareContext(ctx, listUnsettledCalls); err != nil {
+		return nil, fmt.Errorf("error preparing query ListUnsettledCalls: %w", err)
+	}
 	if q.markStepsInDoubtStmt, err = db.PrepareContext(ctx, markStepsInDoubt); err != nil {
 		return nil, fmt.Errorf("error preparing query MarkStepsInDoubt: %w", err)
 	}
@@ -188,6 +200,11 @@ func (q *Queries) Close() error {
 	if q.cancelRunGatesStmt != nil {
 		if cerr := q.cancelRunGatesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing cancelRunGatesStmt: %w", cerr)
+		}
+	}
+	if q.countCallsWithIDStmt != nil {
+		if cerr := q.countCallsWithIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countCallsWithIDStmt: %w", cerr)
 		}
 	}
 	if q.countGatesStmt != nil {
@@ -240,6 +257,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getGateStmt: %w", cerr)
 		}
 	}
+	if q.getLastStepEndStmt != nil {
+		if cerr := q.getLastStepEndStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getLastStepEndStmt: %w", cerr)
+		}
+	}
 	if q.getOldestOutcomeStmt != nil {
 		if cerr := q.getOldestOutcomeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getOldestOutcomeStmt: %w", cerr)
@@ -278,6 +300,11 @@ func (q *Queries) Close() error {
 	if q.getRunByKeyStmt != nil {
 		if cerr := q.getRunByKeyStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getRunByKeyStmt: %w", cerr)
+		}
+	}
+	if q.getRunByProcessStmt != nil {
+		if cerr := q.getRunByProcessStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getRunByProcessStmt: %w", cerr)
 		}
 	}
 	if q.getRunByTraceIDStmt != nil {
@@ -378,6 +405,11 @@ func (q *Queries) Close() error {
 	if q.listStepsOwedStmt != nil {
 		if cerr := q.listStepsOwedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listStepsOwedStmt: %w", cerr)
+		}
+	}
+	if q.listUnsettledCallsStmt != nil {
+		if cerr := q.listUnsettledCallsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listUnsettledCallsStmt: %w", cerr)
 		}
 	}
 	if q.markStepsInDoubtStmt != nil {
@@ -485,6 +517,7 @@ type Queries struct {
 	db                           DBTX
 	tx                           *sql.Tx
 	cancelRunGatesStmt           *sql.Stmt
+	countCallsWithIDStmt         *sql.Stmt
 	countGatesStmt               *sql.Stmt
 	countRunsStmt                *sql.Stmt
 	countStepsInKeyRangeStmt     *sql.Stmt
@@ -495,6 +528,7 @@ type Queries struct {
 	getDeniedCallStmt            *sql.Stmt
 	getExecutorStmt              *sql.Stmt
 	getGateStmt                  *sql.Stmt
+	getLastStepEndStmt           *sql.Stmt
 	getOldestOutcomeStmt         *sql.Stmt
 	getPassCallStmt              *sql.Stmt
 	getPassCallWithAnyArgsStmt   *sql.Stmt
@@ -503,6 +537,7 @@ type Queries struct {
 	getProjectRunStmt            *sql.Stmt
 	getRunStmt                   *sql.Stmt
 	getRunByKeyStmt              *sql.Stmt
+	getRunByProcessStmt          *sql.Stmt
 	getRunByTraceIDStmt          *sql.Stmt
 	getStepStmt                  *sql.Stmt
 	getStepByClientCallIDStmt    *sql.Stmt
@@ -523,6 +558,7 @@ type Queries struct {
 	listStepsByOccurrenceStmt    *sql.Stmt
 	listStepsDeniedStmt          *sql.Stmt
 	listStepsOwedStmt            *sql.Stmt
+	listUnsettledCallsStmt       *sql.Stmt
 	markStepsInDoubtStmt         *sql.Stmt
 	nextCompletionOrderStmt      *sql.Stmt
 	nextExecutorWithOutcomesStmt *sql.Stmt
@@ -543,6 +579,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		db:                           tx,
 		tx:                           tx,
 		cancelRunGatesStmt:           q.cancelRunGatesStmt,
+		countCallsWithIDStmt:         q.countCallsWithIDStmt,
 		countGatesStmt:               q.countGatesStmt,
 		countRunsStmt:                q.countRunsStmt,
 		countStepsInKeyRangeStmt:     q.countStepsInKeyRangeStmt,
@@ -553,6 +590,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getDeniedCallStmt:            q.getDeniedCallStmt,
 		getExecutorStmt:              q.getExecutorStmt,
 		getGateStmt:                  q.getGateStmt,
+		getLastStepEndStmt:           q.getLastStepEndStmt,
 		getOldestOutcomeStmt:         q.getOldestOutcomeStmt,
 		getPassCallStmt:              q.getPassCallStmt,
 		getPassCallWithAnyArgsStmt:   q.getPassCallWithAnyArgsStmt,
@@ -561,6 +599,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getProjectRunStmt:            q.getProjectRunStmt,
 		getRunStmt:                   q.getRunStmt,
 		getRunByKeyStmt:              q.getRunByKeyStmt,
+		getRunByProcessStmt:          q.getRunByProcessStmt,
 		getRunByTraceIDStmt:          q.getRunByTraceIDStmt,
 		getStepStmt:                  q.getStepStmt,
 		getStepByClientCallIDStmt:    q.getStepByClientCallIDStmt,
@@ -581,6 +620,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listStepsByOccurrenceStmt:    q.listStepsByOccurrenceStmt,
 		listStepsDeniedStmt:          q.listStepsDeniedStmt,
 		listStepsOwedStmt:            q.listStepsOwedStmt,
+		listUnsettledCallsStmt:       q.listUnsettledCallsStmt,
 		markStepsInDoubtStmt:         q.markStepsInDoubtStmt,
 		nextCompletionOrderStmt:      q.nextCompletionOrderStmt,
 		nextExecutorWithOutcomesStmt: q.nextExecutorWithOutcomesStmt,

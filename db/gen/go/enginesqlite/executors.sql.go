@@ -12,7 +12,7 @@ import (
 )
 
 const getExecutor = `-- name: GetExecutor :one
-SELECT executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256 FROM engine_executors WHERE executor_id = ?
+SELECT executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256, run_binding FROM engine_executors WHERE executor_id = ?
 `
 
 func (q *Queries) GetExecutor(ctx context.Context, executorID string) (EngineExecutor, error) {
@@ -32,6 +32,7 @@ func (q *Queries) GetExecutor(ctx context.Context, executorID string) (EngineExe
 		&i.RegisteredAt,
 		&i.UpdatedAt,
 		&i.UpstreamSha256,
+		&i.RunBinding,
 	)
 	return i, err
 }
@@ -39,11 +40,12 @@ func (q *Queries) GetExecutor(ctx context.Context, executorID string) (EngineExe
 const registerExecutor = `-- name: RegisterExecutor :one
 INSERT INTO engine_executors (
     executor_id, kind, server, upstream_argv, upstream_url, upstream_sha256, cwd, pid_chain,
-    client_info, capture_group, run_id, registered_at, updated_at
+    client_info, capture_group, run_id, run_binding, registered_at, updated_at
 ) VALUES (
     ?1, ?2, ?3, ?4,
     ?5, ?6, ?7, ?8,
-    ?9, ?10, ?11, ?12, ?12
+    ?9, ?10, ?11, ?12,
+    ?13, ?13
 )
 ON CONFLICT (executor_id) DO UPDATE
 SET kind = excluded.kind,
@@ -56,8 +58,9 @@ SET kind = excluded.kind,
     client_info = excluded.client_info,
     capture_group = excluded.capture_group,
     run_id = coalesce(excluded.run_id, engine_executors.run_id),
+    run_binding = coalesce(excluded.run_binding, engine_executors.run_binding),
     updated_at = excluded.updated_at
-RETURNING executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256
+RETURNING executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256, run_binding
 `
 
 type RegisterExecutorParams struct {
@@ -72,6 +75,7 @@ type RegisterExecutorParams struct {
 	ClientInfo     *string
 	CaptureGroup   *string
 	RunID          *uuid.UUID
+	RunBinding     *string
 	Now            int64
 }
 
@@ -90,6 +94,7 @@ func (q *Queries) RegisterExecutor(ctx context.Context, arg RegisterExecutorPara
 		arg.ClientInfo,
 		arg.CaptureGroup,
 		arg.RunID,
+		arg.RunBinding,
 		arg.Now,
 	)
 	var i EngineExecutor
@@ -107,6 +112,7 @@ func (q *Queries) RegisterExecutor(ctx context.Context, arg RegisterExecutorPara
 		&i.RegisteredAt,
 		&i.UpdatedAt,
 		&i.UpstreamSha256,
+		&i.RunBinding,
 	)
 	return i, err
 }

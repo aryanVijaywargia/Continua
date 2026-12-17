@@ -11,6 +11,27 @@ import (
 	"github.com/google/uuid"
 )
 
+const countCallsWithID = `-- name: CountCallsWithID :one
+SELECT CAST(
+    (SELECT count(*) FROM engine_steps s WHERE s.run_id = ?1 AND s.client_call_id = ?2)
+  + (SELECT count(*) FROM engine_taken_calls t WHERE t.run_id = ?1 AND t.client_call_id = ?2)
+  + (SELECT count(*) FROM engine_denied_calls d WHERE d.run_id = ?1 AND d.client_call_id = ?2)
+AS INTEGER)
+`
+
+type CountCallsWithIDParams struct {
+	RunID        uuid.UUID
+	ClientCallID *string
+}
+
+// 1 when the server answered a begin of this call in the run, and 0 when not.
+func (q *Queries) CountCallsWithID(ctx context.Context, arg CountCallsWithIDParams) (int64, error) {
+	row := q.queryRow(ctx, q.countCallsWithIDStmt, countCallsWithID, arg.RunID, arg.ClientCallID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countStepsInKeyRange = `-- name: CountStepsInKeyRange :one
 SELECT count(*) FROM engine_steps
 WHERE run_id = ?1 AND step_key >= ?2 AND step_key < ?3
@@ -76,6 +97,20 @@ func (q *Queries) GetDeniedCall(ctx context.Context, arg GetDeniedCallParams) (E
 		&i.Seq,
 	)
 	return i, err
+}
+
+const getLastStepEnd = `-- name: GetLastStepEnd :one
+SELECT ended_at FROM engine_steps
+WHERE run_id = ? AND ended_at IS NOT NULL
+ORDER BY ended_at DESC
+LIMIT 1
+`
+
+func (q *Queries) GetLastStepEnd(ctx context.Context, runID uuid.UUID) (*int64, error) {
+	row := q.queryRow(ctx, q.getLastStepEndStmt, getLastStepEnd, runID)
+	var ended_at *int64
+	err := row.Scan(&ended_at)
+	return ended_at, err
 }
 
 const getOldestOutcome = `-- name: GetOldestOutcome :one
@@ -1008,6 +1043,68 @@ func (q *Queries) ListStepsOwed(ctx context.Context, arg ListStepsOwedParams) ([
 			&i.StartedAt,
 			&i.EndedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnsettledCalls = `-- name: ListUnsettledCalls :many
+SELECT engine_steps.run_id, engine_steps.step_key FROM engine_steps
+WHERE engine_steps.status = 'in_doubt' AND engine_steps.executor_id = ?1
+  AND +engine_steps.step_key >= CAST(?2 AS TEXT)
+  AND +engine_steps.step_key < CAST(?3 AS TEXT)
+UNION ALL
+SELECT engine_steps.run_id, engine_steps.step_key FROM engine_denied_calls
+JOIN engine_steps ON engine_steps.run_id = engine_denied_calls.run_id AND engine_steps.seq = engine_denied_calls.seq
+WHERE engine_denied_calls.pass_id = ?4
+  AND +engine_steps.step_key >= CAST(?2 AS TEXT)
+  AND +engine_steps.step_key < CAST(?3 AS TEXT)
+  AND engine_steps.status IN ('running', 'in_doubt', 'completed', 'replayed', 'failed')
+  AND (engine_steps.pass_id <> ?4 OR engine_steps.resumed = 0)
+  AND (SELECT count(*) FROM engine_taken_calls
+       WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
+         AND engine_taken_calls.pass_id = ?4) = 0
+ORDER BY 1 DESC
+`
+
+type ListUnsettledCallsParams struct {
+	ExecutorID *string
+	FromKey    string
+	ToKey      string
+	PassID     string
+}
+
+type ListUnsettledCallsRow struct {
+	RunID   uuid.UUID
+	StepKey string
+}
+
+// The steps of every run that can settle another call of the pass with this call key: the
+// writes of its executor that are in doubt, and ListStepsOwed without those that did not run.
+// The + keeps SQLite from searching each run by the key.
+func (q *Queries) ListUnsettledCalls(ctx context.Context, arg ListUnsettledCallsParams) ([]ListUnsettledCallsRow, error) {
+	rows, err := q.query(ctx, q.listUnsettledCallsStmt, listUnsettledCalls,
+		arg.ExecutorID,
+		arg.FromKey,
+		arg.ToKey,
+		arg.PassID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnsettledCallsRow{}
+	for rows.Next() {
+		var i ListUnsettledCallsRow
+		if err := rows.Scan(&i.RunID, &i.StepKey); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -277,6 +277,15 @@ func (r reader) Run(ctx context.Context, id uuid.UUID) (Run, error) {
 	return runFromRow(&row)
 }
 
+// RunByProcess returns the run of a `continua run` process, in any project.
+func (r reader) RunByProcess(ctx context.Context, p Process) (Run, error) {
+	row, err := r.q.GetRunByProcess(ctx, enginesqlite.GetRunByProcessParams{ProcessPid: &p.PID, ProcessStartTime: &p.StartTime})
+	if err != nil {
+		return Run{}, rowErr(err, fmt.Sprintf("run of process %d", p.PID))
+	}
+	return runFromRow(&row)
+}
+
 // RunByKey returns the project's run with this name and run key.
 func (r reader) RunByKey(ctx context.Context, projectID uuid.UUID, name, runKey string) (Run, error) {
 	row, err := r.q.GetRunByKey(ctx, enginesqlite.GetRunByKeyParams{ProjectID: projectID, Name: name, RunKey: &runKey})
