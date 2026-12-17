@@ -105,6 +105,11 @@ func TestUpdateStoresSettingsKeysConsentAndRedaction(t *testing.T) {
 	otherSettings, err := svc.Settings(ctx, other)
 	require.NoError(t, err)
 	assert.True(t, otherSettings.Redact, "redaction is a per-project flag")
+	for id, want := range map[uuid.UUID]bool{project: false, other: true} {
+		redacts, err := svc.Redacts(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, want, redacts)
+	}
 
 	stored, err := s.AISettings(ctx)
 	require.NoError(t, err)

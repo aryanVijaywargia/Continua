@@ -80,22 +80,11 @@ func runToolCall(ctx context.Context, out io.Writer, name, args, projectName str
 	if err != nil {
 		return err
 	}
-	st, closeStore, err := openReadOnlyStore(ctx, cfg)
+	st, project, closeStore, err := openProjectReadOnly(ctx, cfg, projectName)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, closeStore()) }()
-
-	if projectName, err = store.NormalizeProjectName(projectName); err != nil {
-		return err
-	}
-	project, err := st.GetProjectByName(ctx, projectName)
-	if errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("no project is named %q", projectName)
-	}
-	if err != nil {
-		return err
-	}
 	router := api.NewInProcessRouter(api.NewServer(st, nil), middleware.NewLocalProjectResolver(st))
 	result, err := tools.NewDispatcher(router).Call(ctx, project.ID, name, json.RawMessage(args))
 	if err != nil {
@@ -103,4 +92,25 @@ func runToolCall(ctx context.Context, out io.Writer, name, args, projectName str
 	}
 	_, err = fmt.Fprintf(out, "%s\n", result)
 	return err
+}
+
+// openProjectReadOnly opens the store that cfg picks with openReadOnlyStore and finds the
+// project named name in it. closeStore releases the store.
+func openProjectReadOnly(ctx context.Context, cfg *config.Config, name string) (
+	st store.Store, project store.Project, closeStore func() error, err error,
+) {
+	if name, err = store.NormalizeProjectName(name); err != nil {
+		return nil, store.Project{}, nil, err
+	}
+	if st, closeStore, err = openReadOnlyStore(ctx, cfg); err != nil {
+		return nil, store.Project{}, nil, err
+	}
+	project, err = st.GetProjectByName(ctx, name)
+	if errors.Is(err, store.ErrNotFound) {
+		err = fmt.Errorf("no project is named %q", name)
+	}
+	if err != nil {
+		return nil, store.Project{}, nil, errors.Join(err, closeStore())
+	}
+	return st, project, closeStore, nil
 }

@@ -3,6 +3,7 @@ package testutil
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
@@ -197,4 +198,23 @@ func applyRepoMigrations(ctx context.Context, databaseURL string) error {
 		return err
 	}
 	return pg.MigrateEngine(ctx, databaseURL)
+}
+
+// ToolArgs returns the required arguments of a tool with the JSON schema inputSchema and
+// the API path path. It takes each from values by name, and id by the part of path before
+// {id}. A test that runs every tool fails here when a new tool needs a new value.
+func ToolArgs(t *testing.T, inputSchema []byte, path string, values map[string]any) map[string]any {
+	t.Helper()
+	var schema struct{ Required []string }
+	require.NoError(t, json.Unmarshal(inputSchema, &schema))
+	args := map[string]any{}
+	for _, name := range schema.Required {
+		key := name
+		if name == "id" {
+			key, _, _ = strings.Cut(path, "{id}")
+		}
+		require.Contains(t, values, key, "add a value for the argument %s of %s", name, path)
+		args[name] = values[key]
+	}
+	return args
 }

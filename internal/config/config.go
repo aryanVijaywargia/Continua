@@ -70,8 +70,9 @@ type EngineConfig struct {
 // the one that Settings stores. The API keys stay out of it: internal/ai reads them when
 // it needs them.
 type AIConfig struct {
-	// Enabled reports that the /api/ai routes exist: CONTINUA_AI_PREVIEW is true and
-	// CONTINUA_AI_DISABLED is not (#625 removes the preview flag).
+	// Enabled reports that the /api/ai routes, /v1/mcp and `continua mcp serve` exist:
+	// CONTINUA_AI_PREVIEW is true and CONTINUA_AI_DISABLED is not (#625 removes the
+	// preview flag).
 	Enabled bool
 	// Provider, BaseURL, Model and FastModel come from CONTINUA_AI_PROVIDER,
 	// CONTINUA_AI_BASE_URL, CONTINUA_AI_MODEL and CONTINUA_AI_FAST_MODEL.
