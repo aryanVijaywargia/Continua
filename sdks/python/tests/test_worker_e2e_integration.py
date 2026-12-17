@@ -86,6 +86,7 @@ def running_worker(
     lease_duration: str = "10s",
     heartbeat_interval: float | None = None,
     poll_interval: float = 0.2,
+    concurrency_limit: int = 5,
 ) -> Iterator[ActivityWorker]:
     worker = ActivityWorker(
         endpoint=CONTINUA_ENDPOINT,
@@ -93,6 +94,7 @@ def running_worker(
         lease_duration=lease_duration,
         heartbeat_interval=heartbeat_interval,
         poll_interval=poll_interval,
+        concurrency_limit=concurrency_limit,
     )
     worker.register(REMOTE_ACTIVITY_TYPE, handler)
     stop = threading.Event()
@@ -217,6 +219,9 @@ def test_remote_activity_lease_loss_second_worker_completes() -> None:
             worker_id=f"py-worker-e2e-a-{nonce}",
             lease_duration="10s",
             heartbeat_interval=3600.0,
+            # The blocked handler holds the only slot, so worker A cannot claim the task
+            # again after its lease ends.
+            concurrency_limit=1,
         ):
             assert worker_a_claimed.wait(timeout=30.0), "worker A did not claim the activity"
             with running_worker(
