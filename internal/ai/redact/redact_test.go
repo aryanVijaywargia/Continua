@@ -3,7 +3,9 @@ package redact_test
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,6 +46,40 @@ var negatives = []struct {
 	{"Python annotation", "def login(password: str = None)"},
 	{"fetch credentials", "credentials: include"},
 	{"git remote", "git clone git@github.com:acme/repo.git"},
+	{"log probabilities", `{"content":[{"token":"Hello","logprob":-0.1,"top_logprobs":[{"token":" world","logprob":-1}]}]}`},
+	{"error of a parser", "invalid token: expected ident"},
+	{"token from a call", "const token = getToken()"},
+	{"token from a request", "token=req.headers.token"},
+	{"key from the environment", "api_key = os.getenv('API_KEY')"},
+	{"key from a struct", "client.New(Options{APIKey: cfg.APIKey, Password: password})"},
+	{"password in Go", "password := os.Getenv(name); if password == nil {"},
+	{"password of a shell", `psql "password=$DB_PASSWORD" --token=${TOKEN} --secret=<your-secret>`},
+	{"parameters", "function login(apiKey: string): Session {"},
+	{"YAML map under a key", "credentials:\n  user: ann\nsecrets:\n  - name: db"},
+	{"tokenizer", "tokenizer: cl100k_base"},
+	{"tokenizer of an index", "CREATE VIRTUAL TABLE t USING fts5(x, tokenize=unicode61)"},
+	{"tokenizer in JSON", `{"tokenizer":"cl100k_base","tokenizerVersion":"v2-2024"}`},
+	{"token of the next page", `{"next_page_token":"CAUQAA19x","nextToken":"eyJ2IjoxfQ"}`},
+	{"token details", "prompt_tokens_details: {cached: 1}"},
+	{"tokens of a model", "tokens: [PAD] [CLS]"},
+	{"secretary", "secretary: Ann"},
+	{"signature of a function", "signature: def f(x)"},
+	{"words with sig", "design: flat, signal: SIGTERM, assign=1"},
+	{"Authorization in a sentence", "invalid authorization header"},
+	{"working directory", "PWD=/home/ann OLDPWD=/tmp"},
+	{"result of a Go test", "--- PASS: TestRedact2Corpus (0.00s)"},
+	{"schema of a password", `{"password":{"type":"string","description":"The password of the user","minLength":12}}`},
+	{"package version", "react@18.2.0.tgz"},
+	{"image size", "logo@2x.png"},
+	{"too long for an IP address", "192.168.100.2000"},
+	{"three counts", "call 100 200 3000"},
+	{"decimal fraction and counts", "0.123 456 7890"},
+	{"sum", "x+1000000000"},
+	{"name with sk-", "sk-learn-is-a-python-library-name"},
+	{"numeric ids", `{"order_id":4532015112830366,"spanId":"4532015112830366","ids":[4532015112830366]}`},
+	{"numeric ids in text", "order_id=4532015112830366 \"span_id\": \"4532015112830366\""},
+	{"UUID of digits", "20945334-9714-4835-9186-123976611848"},
+	{"traceparent of digits", "00-047cbca448803e0e5ed829e045487911-3558174113473922-01"},
 }
 
 func TestRedactCorpus(t *testing.T) {
@@ -53,6 +89,7 @@ func TestRedactCorpus(t *testing.T) {
 			t.Parallel()
 			got := redact.New().Redact(tt.In)
 			assert.Equal(t, tt.Want, got)
+			assert.Equal(t, got, redact.New().Redact(got), "a second pass changes nothing")
 			if json.Valid([]byte(tt.In)) {
 				assert.True(t, json.Valid([]byte(got)), "JSON stays JSON")
 			}
@@ -94,6 +131,8 @@ func TestRedactKeepsFractions(t *testing.T) {
 func TestRedactNumberUnderASecretKey(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, `{"password": "[SECRET_1]"}`, redact.New().Redact(`{"password": 12345678}`))
+	assert.Equal(t, `{"secret": {"pins": ["[SECRET_1]"]}, "n": 1}`, redact.New().Redact(`{"secret": {"pins": [123456]}, "n": 1}`))
+	assert.Equal(t, `["[CARD_1]"]`, redact.New().Redact(`[4111111111111111]`))
 }
 
 // A value keeps its placeholder for the life of the Redactor, across calls, and each
@@ -126,4 +165,39 @@ func TestRedactKeepsJSONValid(t *testing.T) {
 	assert.NotContains(t, redacted, "4111111111111111")
 	assert.NotContains(t, redacted, "MHcCAQEE")
 	assert.NotContains(t, redacted, "s3cret")
+}
+
+// Text from a trace must not stop the server: no input takes time that grows faster than its
+// length. A text of 16 times the length takes about 16 times as long, and much longer with a
+// quadratic rule. A busy machine can slow down one run, so one good run of three is enough.
+// The short text has 16 KB because regexp is faster on texts that are shorter still.
+func TestRedactTakesLinearTime(t *testing.T) {
+	duration := func(text string) time.Duration {
+		start := time.Now()
+		redact.New().Redact(text)
+		return time.Since(start)
+	}
+	fill := func(part string, size int) string { return strings.Repeat(part, size/len(part)) }
+	// A text of size bytes: part, or part and then tail, half and half.
+	text := func(part, tail string, size int) string {
+		if tail == "" {
+			return fill(part, size)
+		}
+		return fill(part, size/2) + fill(tail, size/2)
+	}
+	for _, shape := range [][2]string{
+		{"token:~~~~~~~~~~~~~~~~~~~~~~~~"}, {"password "}, {`token:"token:\"token:\\\"`}, {`"secret":{"a":`}, {`token:["a",`}, {"secret:[[["},
+		{"cookie:"}, {"cookie:a="}, {"-----BEGIN A-----\n"}, {"eyJaaaaaaaa."}, {"http://a:"}, {"a@a.a."}, {"4111 "}, {"id=4111111111111111 "},
+		{"+1 2 3 "}, {"0.12345678"}, {`\n`}, {`\`}, {"token=a", "\v"}, {"token=a", "\u00a0"}, {`token="`, "\v"},
+	} {
+		part := shape[0] + shape[1]
+		var ratio float64
+		for range 3 {
+			ratio = float64(duration(text(shape[0], shape[1], 256<<10))) / float64(duration(text(shape[0], shape[1], 16<<10)))
+			if ratio < 32 {
+				break
+			}
+		}
+		assert.Less(t, ratio, 32.0, "%q", part)
+	}
 }

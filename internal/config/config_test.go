@@ -242,6 +242,8 @@ func TestLoadServer_AuthToken(t *testing.T) {
 	}{
 		{name: "default loopback bind needs no token", host: ""},
 		{name: "localhost", host: "localhost"},
+		{name: "localhost in upper case", host: "LOCALHOST"},
+		{name: "host name that folds to localhost", host: "localho\u017ft", wantErr: true},
 		{name: "ipv6 loopback", host: "::1"},
 		{name: "any 127/8 address", host: "127.0.0.2"},
 		{name: "loopback bind with a token", host: "127.0.0.1", token: "s3cret", wantToken: "s3cret"},

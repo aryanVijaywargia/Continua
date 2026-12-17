@@ -139,6 +139,10 @@ The console shows the runs and their steps on the
 Each call is a tool span in the trace of its run. A later ingest batch with the same span ID
 does not change that span.
 
+The journal stores a value over 16 KiB once, by its SHA-256, and runs, steps and gates refer
+to it. When the engine starts, and then every 24 hours, the server deletes each stored
+value that nothing refers to any more, for example after you delete a trace or a project.
+
 Know these limits:
 
 - **A call that may have run does not run again.** When the process that made a write call

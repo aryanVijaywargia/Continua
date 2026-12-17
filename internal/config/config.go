@@ -201,10 +201,11 @@ func LoadServer() (*Config, error) {
 }
 
 // IsLoopbackHost reports whether a host names only the loopback interface: localhost
-// or a loopback address. A wildcard address or any other host name is not loopback.
+// or a loopback address. A wildcard address or any other host name is not loopback. The
+// length check leaves out localhoſt, which strings.EqualFold takes for localhost.
 func IsLoopbackHost(host string) bool {
 	host = strings.Trim(host, "[]")
-	if strings.EqualFold(host, "localhost") {
+	if len(host) == len("localhost") && strings.EqualFold(host, "localhost") {
 		return true
 	}
 	ip := net.ParseIP(host)
