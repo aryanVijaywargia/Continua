@@ -52,10 +52,6 @@ arm64: 6 archives and a checksum file. Each binary embeds the web UI.
    `python-sdk-v*` tag on an older commit or on `hosted` still runs it, and it would publish a
    package without the binary.
 
-**After the first release**, remove the notes that say there is no release yet, or that PyPI has
-only 0.1.0: run `git grep -nE 'first release|on PyPI|PyPI still'` and check the README,
-`docs-site/` and `sdks/python/README.md`.
-
 ### Python package
 
 `build_wheels.py` compiles nothing. It makes 8 files: one wheel for each archive, with the SDK
