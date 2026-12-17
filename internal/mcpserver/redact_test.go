@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/continua-ai/continua/internal/ai/redact/redacttest"
 	"github.com/continua-ai/continua/internal/api"
 	"github.com/continua-ai/continua/internal/api/middleware"
+	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/mcpserver"
 	"github.com/continua-ai/continua/internal/store"
@@ -78,6 +80,23 @@ func seedCuts(c *redacttest.Case, t0 time.Time) *ingest.IngestRequest {
 	return batch
 }
 
+// cutRun returns a failed run of the case, which moves the secret as seedCuts does. The
+// digest shows the last 6 steps and the first ones to fail.
+func cutRun(c *redacttest.Case) (*journal.Run, []journal.Step) {
+	var steps []journal.Step
+	for shown := 0; shown <= len(c.In); shown += cutStep {
+		steps = append(steps, journal.Step{
+			Kind: journal.StepKindTool, Tool: testutil.StrPtr(filler(97-shown, 0) + c.In), Effect: journal.StepEffectRead,
+			Status: journal.StepStatusFailed, Error: testutil.StrPtr(filler(117-shown, 0) + c.In), Attempt: 1,
+			UndoState: journal.UndoStateNone, SpanID: fmt.Sprint("step ", shown),
+		})
+	}
+	return &journal.Run{
+		Origin: journal.RunOriginSDK, Name: filler(90, 0) + c.In, Status: journal.RunStatusFailed, Mode: journal.RunModeLive,
+		Error: testutil.StrPtr(filler(110, 0) + c.In),
+	}, steps
+}
+
 // decoded returns the text of every string in a result, as the model reads it, after the
 // result itself.
 func decoded(t *testing.T, result string) string {
@@ -110,7 +129,8 @@ func decoded(t *testing.T, result string) string {
 func TestNoCutShowsAPartOfASecret(t *testing.T) {
 	s := testutil.NewStore(t)
 	service := ingest.NewService(s, ingest.NewProcessor(s))
-	router := api.NewInProcessRouter(api.NewServer(s, nil), middleware.NewLocalProjectResolver(s))
+	runs := testutil.Journal(s)
+	router := api.NewInProcessRouter(api.NewReadServer(s, runs), middleware.NewLocalProjectResolver(s))
 	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	for i := range redacttest.Corpus {
 		c := &redacttest.Corpus[i]
@@ -126,10 +146,17 @@ func TestNoCutShowsAPartOfASecret(t *testing.T) {
 			first := testutil.TraceByExternalID(t, s, project.ID, "a "+c.Name)
 			spans, err := s.ListSpanSummariesByTrace(ctx, store.BoundScope(project.ID), first.ID)
 			require.NoError(t, err)
+			runID := uuid.Nil
+			if runs != nil {
+				run, steps := cutRun(c)
+				run.ProjectID, run.TraceID = project.ID, first.ID
+				runID = testutil.CreateRun(t, runs, run, steps...).ID
+			}
 			w := &world{
+				runs:   runs,
 				source: mcpserver.Source{Router: router, ProjectID: project.ID, Redact: true},
 				args: map[string]any{
-					"/api/traces/": first.ID, "/api/sessions/": *first.SessionID, "span_uuid": spans[0].ID,
+					"/api/traces/": first.ID, "/api/sessions/": *first.SessionID, "/v1/runs/": runID, "span_uuid": spans[0].ID,
 					"baseline_trace_id": first.ID, "candidate_trace_id": testutil.TraceByExternalID(t, s, project.ID, "b "+c.Name).ID,
 					"pattern": mark, "query": mark,
 					"entity": "spans", "measures": []string{"count"}, "start_time_from": t0, "start_time_to": t0.Add(time.Hour),
@@ -155,8 +182,8 @@ func TestNoCutShowsAPartOfASecret(t *testing.T) {
 				}
 				return text
 			}
-			for i := range tools.Registry {
-				tool := &tools.Registry[i]
+			for _, served := range w.tools() {
+				tool := &served
 				args := w.argsFor(t, tool)
 				if tool.Name == "aggregate" {
 					args["group_by"] = []string{"name"}

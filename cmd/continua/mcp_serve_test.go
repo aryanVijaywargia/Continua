@@ -113,6 +113,10 @@ func TestMCPServeRunsEveryTool(t *testing.T) {
 	var added api.TraceList
 	getJSON(t, handler, "/api/traces?q=second+run&"+demo, &added)
 	require.Len(t, added.Traces, 1)
+	rec = serveLoopback(handler, http.MethodPost, "/v1/runs?"+demo, `{"origin":"sdk","name":"release"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var run api.Run
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &run))
 	stop()
 
 	const alert = "Agent workflow stalled: no step completed in 10 minutes"
@@ -126,6 +130,7 @@ func TestMCPServeRunsEveryTool(t *testing.T) {
 		require.Len(t, list.Tools, len(tools.Registry))
 
 		values := demoToolArgs(t, client, added.Traces[0].Id.String())
+		values["/v1/runs/"] = run.Id
 		for i := range tools.Registry {
 			tool := &tools.Registry[i]
 			args := testutil.ToolArgs(t, tool.InputSchema, tool.Path, values)

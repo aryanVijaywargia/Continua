@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -18,9 +19,9 @@ type TraceFilter struct {
 }
 
 // OnlyTraces makes list_traces, search_traces, search_spans and aggregate see only the
-// traces that pass filter, and their spans. It narrows what a call asks for and never
-// widens it. The tools that read one trace or session by its id, and list_sessions, do not
-// use it.
+// traces that pass filter, and their spans, and list_runs only the engine runs whose trace
+// passes. It narrows what a call asks for and never widens it. The tools that read one
+// trace, session or engine run by its id, and list_sessions, do not use it.
 func OnlyTraces(filter TraceFilter) Option {
 	return func(d *Dispatcher) { d.only = filter }
 }
@@ -34,6 +35,8 @@ func (f *TraceFilter) narrow(tool string, input map[string]json.RawMessage) erro
 	switch tool {
 	case "list_traces":
 		return f.narrowList(input)
+	case "list_runs":
+		return f.narrowRuns(input)
 	case "search_traces":
 	case "search_spans":
 		prefix = "trace_"
@@ -105,6 +108,50 @@ func (f *TraceFilter) narrowList(input map[string]json.RawMessage) error {
 		return setArg(input, "engine_only", true)
 	}
 	return nil
+}
+
+// runStatuses are the statuses of the engine runs whose trace has each status. A run that
+// has not ended has a running trace.
+var runStatuses = map[string][]string{
+	"running":   {"armed", "open", "waiting_gate"},
+	"completed": {"completed"},
+	"failed":    {"failed"},
+}
+
+// narrowRuns adds f to the arguments of list_runs. A run's trace starts when the run is
+// created.
+func (f *TraceFilter) narrowRuns(input map[string]json.RawMessage) error {
+	if !f.StartTimeFrom.IsZero() {
+		from := f.StartTimeFrom
+		if raw, ok := input["created_from"]; ok {
+			var asked time.Time
+			if err := json.Unmarshal(raw, &asked); err != nil {
+				return fmt.Errorf("%w: created_from: %w", ErrInvalidArguments, err)
+			}
+			if asked.After(from) {
+				from = asked
+			}
+		}
+		if err := setArg(input, "created_from", from); err != nil {
+			return err
+		}
+	}
+	if f.Status == "" {
+		return nil
+	}
+	statuses := runStatuses[strings.ToLower(f.Status)]
+	if raw, ok := input["status"]; ok {
+		if asked, err := scalarArg(raw); err != nil || !slices.Contains(statuses, asked) {
+			return fmt.Errorf("%w: the question is limited to runs with the status %s", ErrInvalidArguments, strings.Join(statuses, " or "))
+		}
+	}
+	if len(statuses) == 1 {
+		return setArg(input, "status", statuses[0])
+	}
+	if raw, ok := input["ended"]; ok && string(raw) != "false" {
+		return fmt.Errorf("%w: the question is limited to runs that have not ended", ErrInvalidArguments)
+	}
+	return setArg(input, "ended", false)
 }
 
 func setArg(input map[string]json.RawMessage, name string, value any) error {

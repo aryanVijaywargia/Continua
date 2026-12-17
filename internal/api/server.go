@@ -11,6 +11,7 @@ import (
 	"github.com/continua-ai/continua/internal/ai/semantic"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/config"
+	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
@@ -38,6 +39,8 @@ type Server struct {
 	engineSchema        *engineSchema
 	// engine runs engine v2. It is nil on a server that stores its data in Postgres.
 	engine *supervisor.Supervisor
+	// journal is what NewReadServer got.
+	journal *journal.Store
 	// attachHeartbeat is how often an attach stream writes a newline.
 	attachHeartbeat time.Duration
 	// allowedHosts are the hosts, beyond loopback, that a request may name in its
@@ -77,6 +80,15 @@ func NewServer(s store.Store, ingestService *ingest.Service) *Server {
 		attachHeartbeat: 10 * time.Second,
 		aiPing:          15 * time.Second,
 	}
+}
+
+// NewReadServer creates the server of a process that only reads the store, such as
+// `continua mcp serve`. It has no engine, and reads the engine v2 runs from j, which is nil
+// when the store is Postgres. It cannot migrate older engine tables, so reads of them fail.
+func NewReadServer(s store.Store, j *journal.Store) *Server {
+	server := NewServer(s, nil)
+	server.journal = j
+	return server
 }
 
 // serverParams are what the server that cmd/continua wires takes. The engine
