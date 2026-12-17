@@ -51,10 +51,10 @@ export function DeleteChat({
       aria-label="Delete chat"
       className={`flex flex-wrap items-center gap-2 text-xs text-fg-2 ${confirmClassName}`}
       onKeyDown={(event) => {
-        // The panel around it closes on Escape too.
-        if (event.key === 'Escape' && !deletion.isPending) {
+        // The panel around it closes on Escape too, and a pending delete cannot stop.
+        if (event.key === 'Escape') {
           event.stopPropagation();
-          cancel();
+          if (!deletion.isPending) cancel();
         }
       }}
     >
@@ -66,12 +66,16 @@ export function DeleteChat({
         <span>Delete this chat and its answers?</span>
       )}
       <Btn
-        disabled={deletion.isPending}
+        // aria-disabled, not disabled, keeps the focus on the button while it waits.
+        aria-disabled={deletion.isPending}
+        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         kind="secondary"
         size="sm"
         type="button"
         // The page can show another chat by the time of the answer. Then this does not run.
-        onClick={() => deletion.mutate(undefined, { onSuccess: onDeleted })}
+        onClick={() => {
+          if (!deletion.isPending) deletion.mutate(undefined, { onSuccess: onDeleted });
+        }}
       >
         Delete
       </Btn>

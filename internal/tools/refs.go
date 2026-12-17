@@ -72,6 +72,14 @@ func entityRef(kind string, obj map[string]any) (Ref, bool) {
 	return ref, ref.ID != "" && ref.TraceID != ""
 }
 
+// CutRefName returns name cut to the length of the name of a Ref.
+func CutRefName(name string) string {
+	if len(name) > maxRefName {
+		return strings.ToValidUTF8(name[:maxRefName], "") + "…"
+	}
+	return name
+}
+
 // Refs returns the entities that result, a result of the tool, names by id: the tool's
 // Entities, the engine run of each trace, and every object with a trace_id and a
 // span_id. It does not look inside an untrusted envelope, so a payload cannot add one. The
@@ -86,9 +94,7 @@ func (t *Tool) Refs(result json.RawMessage) ([]Ref, error) {
 	var refs []Ref
 	seen := map[Ref]bool{}
 	add := func(ref Ref) {
-		if len(ref.Name) > maxRefName {
-			ref.Name = strings.ToValidUTF8(ref.Name[:maxRefName], "") + "…"
-		}
+		ref.Name = CutRefName(ref.Name)
 		key := Ref{Kind: ref.Kind, TraceID: ref.TraceID, ID: ref.ID}
 		if !seen[key] {
 			seen[key] = true

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -15,6 +17,8 @@ import (
 	"github.com/continua-ai/continua/internal/ai/llm/llmtest"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/testutil"
+	"github.com/continua-ai/continua/internal/tools"
 )
 
 // tracesOf returns the traces of the project that the runs of the thread left. On a
@@ -73,6 +77,7 @@ func TestATracedRunLeavesATraceWithoutText(t *testing.T) {
 			name: span.Name, kind: span.Type, status: span.Status, parent: deref(span.ParentSpanID),
 			input: deref(span.PromptTokens), output: deref(span.CompletionTokens),
 		})
+		assert.Nil(t, span.TotalCost, "the model APIs report no prices, so the cost is unknown")
 		payload, err := w.store.GetSpanPayload(ctx, store.BoundScope(trace.ProjectID), trace.ID, span.ID)
 		require.NoError(t, err)
 		text, err := json.Marshal([]any{span, string(payload.Input), string(payload.Output), string(payload.Metadata)})
@@ -142,6 +147,30 @@ func TestAFailedRunLeavesAFailedTrace(t *testing.T) {
 	}
 }
 
+// A cancelled run leaves a completed trace, whose cut turn says so.
+func TestACancelledRunLeavesACompletedTrace(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w := newWorld(t, llmtest.Turn{Hold: blocked()})
+	w.models.model.TraceRuns = true
+	started := w.start(t, fast("Why?"))
+	require.Eventually(t, func() bool { return len(w.script.Requests()) == 1 }, 10*time.Second, time.Millisecond)
+	_, err := w.Cancel(ctx, w.project.ID, started.ID)
+	require.NoError(t, err)
+	w.Stop()
+	traces := tracesOf(t, w, &w.thread)
+	require.Len(t, traces, 1)
+	assert.Equal(t, "completed", traces[0].Status)
+	spans, err := w.store.ListSpanSummariesByTrace(ctx, store.BoundScope(traces[0].ProjectID), traces[0].ID)
+	require.NoError(t, err)
+	messages := map[string]string{}
+	for i := range spans {
+		assert.Equal(t, "completed", spans[i].Status, spans[i].Name)
+		messages[spans[i].Name] = deref(spans[i].StatusMessage)
+	}
+	assert.Equal(t, map[string]string{"investigate": "", "turn 1": "The run was cancelled."}, messages)
+}
+
 // brokenProjects is a store that cannot find the project of the traces.
 type brokenProjects struct{ store.Store }
 
@@ -161,12 +190,36 @@ func TestAFailureOfTheTraceIsNotOneOfTheRun(t *testing.T) {
 	assert.Equal(t, statusDone, run.Status)
 }
 
+// hangingProjects is a store that does not answer until the context ends.
+type hangingProjects struct{ store.Store }
+
+func (hangingProjects) GetOrCreateProjectByName(ctx context.Context, _ string) (store.Project, error) {
+	<-ctx.Done()
+	return store.Project{}, ctx.Err()
+}
+
+// A store that hangs holds the stop of the runner for traceStopWait, not saveTimeout.
+func TestAHangingTraceDoesNotHoldTheStop(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, llmtest.Turn{Text: []string{"Done."}})
+	w.models.model.TraceRuns = true
+	s := hangingProjects{w.store}
+	w.Runner = NewRunner(s, w.models, w.api, ingest.NewService(s, ingest.NewProcessor(s)))
+	t.Cleanup(w.Stop)
+	w.ask(t, fast("Why?"))
+	start := time.Now()
+	w.Stop()
+	assert.Less(t, time.Since(start), saveTimeout/2)
+}
+
 // The answer can cite the session of the chat, which its narrative does not name.
 func TestTheSessionOfTheChatIsEvidence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	session := uuid.New()
-	w := newWorld(t, llmtest.Turn{Text: []string{"See [[session:" + session.String() + "]]."}})
+	w := newWorld(t)
+	session := testutil.UpsertSession(t, w.store, w.project.ID, "checkout-42", store.SessionContextParams{}).ID
+	w.script = llmtest.New(llmtest.Turn{Text: []string{"See [[session:" + session.String() + "]]."}})
+	w.models.model.Provider = w.script
 	w.api.HandleFunc("GET /api/sessions/{id}/narrative", func(rw http.ResponseWriter, _ *http.Request) {
 		answer(rw, http.StatusOK, map[string]any{"summary": map[string]any{}, "traces": []any{}})
 	})
@@ -176,6 +229,11 @@ func TestTheSessionOfTheChatIsEvidence(t *testing.T) {
 	run, steps := w.ask(t, fast("What happened?"))
 	assert.Zero(t, run.BadCitations)
 	assert.Equal(t, "See [[session:"+session.String()+"]].", textOf(steps))
+	var cited []tools.Ref
+	evidence := slices.IndexFunc(steps, func(step store.AIStep) bool { return step.Kind == KindEvidence })
+	require.NotEqual(t, -1, evidence)
+	require.NoError(t, json.Unmarshal(steps[evidence].EntityIDs, &cited))
+	assert.Equal(t, []tools.Ref{{Kind: "session", ID: session.String(), Name: "checkout-42"}}, cited)
 }
 
 // The chat keeps the entities that were read or cited last when it has more than a

@@ -43,7 +43,7 @@ type ChatAction =
   | { type: 'opened'; threadId: string }
   | { type: 'event'; event: AIRunEvent }
   | { type: 'reconnecting' }
-  | { type: 'failed'; error: unknown }
+  | { type: 'failed'; error: unknown; deleted?: boolean }
   | { type: 'idle' };
 
 const NEW_CHAT: ChatState = {
@@ -80,7 +80,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'reconnecting':
       return { ...state, reconnecting: true };
     case 'failed':
-      return isNotFound(action.error) && state.threadId
+      return action.deleted
         ? {
             ...NEW_CHAT,
             pending: state.pending,
@@ -189,21 +189,27 @@ function useChat(
   const threadsQuery = useQuery({ queryKey: threadsKey, queryFn: fetchThreads });
   const [state, dispatch] = useReducer(chatReducer, NEW_CHAT);
   const work = useRef<AbortController | null>(null);
+  const shownThread = useRef(state.threadId);
+  shownThread.current = state.threadId;
 
   // One task runs at a time. A new task ends the last one, which then changes nothing more.
   const start = useCallback(
     async (task: (send: Send, signal: AbortSignal) => Promise<void>) => {
       work.current?.abort();
       const { signal } = (work.current = new AbortController());
+      // React can reduce an action of this task before the ones that came first, so the
+      // task, not the state of the reducer, knows whether a chat was open.
+      let open = shownThread.current !== null;
       const send: Send = (action) => {
         if (!signal.aborted) {
+          open = action.type === 'opened' || (open && action.type !== 'reset');
           dispatch(action);
         }
       };
       try {
         await task(send, signal);
       } catch (error) {
-        send({ type: 'failed', error });
+        send({ type: 'failed', error, deleted: isNotFound(error) && open });
         if (isNotFound(error)) {
           void queryClient.invalidateQueries({ queryKey: threadsKey });
         }
@@ -301,7 +307,7 @@ function useChat(
     try {
       await cancelAIRun(runId);
     } catch (error) {
-      dispatch({ type: 'failed', error });
+      dispatch({ type: 'failed', error, deleted: isNotFound(error) && state.threadId !== null });
     }
   };
 

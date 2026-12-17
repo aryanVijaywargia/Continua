@@ -127,6 +127,10 @@ type Runner struct {
 	active   map[uuid.UUID]*run
 	stopping bool
 	wg       sync.WaitGroup
+	// traces is the context of the writes of the traces of the runs. Stop ends it after
+	// traceStopWait, so a slow store does not hold the server's stop.
+	traces     context.Context
+	stopTraces context.CancelFunc
 
 	recoverMu sync.Mutex
 	// recovered are the projects whose runs of an earlier server process are interrupted.
@@ -136,7 +140,10 @@ type Runner struct {
 // NewRunner returns a Runner. router is the API without auth, which the tools call
 // in-process (api.NewInProcessRouter).
 func NewRunner(s store.Store, models Models, router http.Handler, ingestService *ingest.Service) *Runner {
+	traces, stopTraces := context.WithCancel(context.Background())
 	return &Runner{
+		traces:      traces,
+		stopTraces:  stopTraces,
 		store:       s,
 		models:      models,
 		router:      router,
@@ -393,6 +400,8 @@ func (r *Runner) Stop() {
 		job.cancel(ErrStopping)
 	}
 	r.mu.Unlock()
+	late := time.AfterFunc(traceStopWait, r.stopTraces)
+	defer late.Stop()
 	r.wg.Wait()
 }
 

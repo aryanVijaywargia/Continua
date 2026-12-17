@@ -180,7 +180,10 @@ its times, tokens and the sizes of the arguments and the result. These traces ho
 and numbers, but no question, answer, tool argument, tool result or error text. So they
 follow no redaction setting, and a deleted trace or chat leaves no text of its own in them.
 A run about `continua-ai` leaves no trace. The model APIs report no prices, so the spans have
-no cost.
+no cost. A `failed` or `interrupted` run is a `failed` trace. A run that ended `done`, at a
+limit, or `cancelled` is a `completed` trace, and the trace's metadata `run_status` gives the
+run's own status. A turn that a cancel or the time limit cut is `completed`, with a status
+message that says so. A turn fails only when the model failed or the server stopped.
 
 Use one server for each database. At its first AI request for a project, a server marks the
 project's running runs as `interrupted`, because an earlier process can have left them. A

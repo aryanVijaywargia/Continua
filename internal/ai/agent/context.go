@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -65,7 +66,13 @@ func (r *run) begin(ctx context.Context) error {
 	}
 	if r.focus.SessionID != uuid.Nil {
 		// The narrative names the turns of the session, not the session itself.
-		r.ledger.add([]tools.Ref{{Kind: "session", ID: r.focus.SessionID.String()}})
+		ref := tools.Ref{Kind: "session", ID: r.focus.SessionID.String()}
+		session, err := r.store.GetSessionWithTraceCount(ctx, store.BoundScope(r.projectID), r.focus.SessionID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("read the session: %w", err)
+		}
+		ref.Name = tools.CutRefName(r.redact(session.ExternalID))
+		r.ledger.add([]tools.Ref{ref})
 	}
 	if err := r.loadFocus(ctx, &b); err != nil {
 		return err

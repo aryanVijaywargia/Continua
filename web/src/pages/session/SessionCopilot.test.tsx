@@ -63,13 +63,15 @@ const ANSWER = [
 let fetchMock: ReturnType<typeof vi.fn>;
 let deleted: string[];
 
-/** A server with the AI features and one saved chat about the session. */
-function serve() {
+/** A server with the AI features and one saved chat about the session. A delete waits
+ * for held. */
+function serve(held: Promise<void> = Promise.resolve()) {
   deleted = [];
   fetchMock.mockImplementation(
     buildFetchHandler({
-      ai: (url, init) => {
+      ai: async (url, init) => {
         if (init?.method === 'DELETE') {
+          await held;
           deleted.push(url.pathname);
           return new Response(null, { status: 204 });
         }
@@ -178,5 +180,23 @@ describe('the copilot of a session', () => {
     expect(panel.getByRole('textbox', { name: 'Question' })).toHaveFocus();
     expect(panel.queryByRole('button', { name: 'Delete chat' })).not.toBeInTheDocument();
     expect(panel.getByRole('button', { name: 'What happened in this session?' })).toBeVisible();
+  });
+
+  it('keeps the panel and the focus while a delete is pending', async () => {
+    let release = () => {};
+    serve(new Promise((resolve) => (release = resolve)));
+    const { panel } = await openPanel();
+    await panel.findByRole('article');
+    await userEvent.click(panel.getByRole('button', { name: 'Delete chat' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Delete' }));
+    const button = panel.getByRole('button', { name: 'Delete' });
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'));
+    expect(button).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.getByRole('complementary', { name: 'Copilot' })).toBeInTheDocument();
+    expect(button).toHaveFocus();
+    release();
+    await waitFor(() => expect(panel.queryByRole('article')).not.toBeInTheDocument());
+    expect(deleted).toEqual(['/api/ai/threads/chat-1']);
   });
 });

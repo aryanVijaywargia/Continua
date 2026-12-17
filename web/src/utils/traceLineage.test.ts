@@ -60,6 +60,12 @@ describe('getReturnToDestination', () => {
       '/engine/runs?page=2'
     );
     expect(getReturnToDestination({ returnTo: '/sessions/abc' })).toBe('/sessions/abc');
+    expect(getReturnToDestination({ returnTo: '/traces/abc?project_id=p&copilot=1' })).toBe(
+      '/traces/abc?project_id=p&copilot=1'
+    );
+    expect(getReturnToDestination({ returnTo: '/investigate?project_id=p&chat=c' })).toBe(
+      '/investigate?project_id=p&chat=c'
+    );
   });
 
   it('falls back to /traces for anything else', () => {

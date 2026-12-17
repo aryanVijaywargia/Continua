@@ -361,7 +361,7 @@ func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (_ llm.Tu
 	r.turns++
 	if r.trace != nil {
 		start, input, output := time.Now(), r.record.InputTokens, r.record.OutputTokens
-		defer func() { r.traceTurn(kind, start, input, output, err) }()
+		defer func() { r.traceTurn(kind, start, input, output, err, context.Cause(ctx)) }()
 	}
 	request := &llm.Request{
 		System: r.prompt.system, Messages: r.messages, Tools: r.prompt.tools, NoToolCalls: noToolCalls, MaxTokens: maxTokens,

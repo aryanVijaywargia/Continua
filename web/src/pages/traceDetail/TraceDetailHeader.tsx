@@ -27,6 +27,8 @@ import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 function returnLabel(returnTo: string): string {
   if (returnTo.startsWith('/sessions/')) return 'Session';
   if (returnTo.startsWith('/engine/runs')) return 'Engine Runs';
+  if (returnTo.startsWith('/traces/')) return 'Trace';
+  if (returnTo.startsWith('/investigate')) return 'Investigate';
   return 'Traces';
 }
 
