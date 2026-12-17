@@ -1001,6 +1001,9 @@ type AIThreadRun struct {
 	Run    AIRun        `json:"run"`
 }
 
+// AnalyticsFilter defines model for AnalyticsFilter.
+type AnalyticsFilter = SearchFilter
+
 // AnalyticsGroup The fields named in group_by, count, and the fields named in measures. A field that
 // was asked for and is not here has no value: the spans of the group have no model,
 // for example, or no row of the group has a duration.
@@ -1029,58 +1032,39 @@ type AnalyticsGroup struct {
 	SumTokens  *int64   `json:"sum_tokens,omitempty"`
 }
 
-// AnalyticsMeasure count is the number of traces or spans. sum_cost_usd and sum_tokens (input plus
-// output) add up the rows that have a value. avg_duration_ms, p50_duration_ms and
-// p95_duration_ms cover the rows that have ended. A percentile is nearest-rank: the
-// smallest duration that at least 50 % or 95 % of the durations do not exceed, so it
-// is the duration of one row and not interpolated. error_rate is failed / (completed
-// + failed), from 0 to 1, by the status of the row itself; running rows are in
-// neither.
+// AnalyticsMeasure sum_tokens is input plus output. Rows without a value, such as the duration of a
+// running span, are left out, not counted as 0. Percentiles are nearest-rank.
+// error_rate is failed / (completed + failed), 0 to 1.
 type AnalyticsMeasure string
 
 // AnalyticsQueryRequest defines model for AnalyticsQueryRequest.
 type AnalyticsQueryRequest struct {
-	// Entity What is counted, each once. traces: the measures read the totals of each
-	// trace. spans: the measures read each span; a trace with ten spans counts ten
-	// times.
+	// Entity What is counted
 	Entity AnalyticsQueryRequestEntity `json:"entity"`
 
-	// Filters A row must pass all of them. With entity spans, they are those of the span
-	// search. With entity traces, they are those of the trace search: status, name,
-	// start_time, duration_ms, total_cost, tokens_in and tokens_out test the trace,
-	// the fields with the prefix trace_ are not valid, and kind, model and provider
-	// keep a trace when one of its spans passes all of the filters on them.
-	Filters *[]SpanSearchFilter `json:"filters,omitempty"`
+	// Filters All must pass. They have the fields, ops and values of the filters of
+	// search_spans for spans, and of search_traces for traces.
+	Filters *[]AnalyticsFilter `json:"filters,omitempty"`
 
-	// GroupBy One group for each combination of these values; without it, everything is one
-	// group. status is running, completed or failed. name is the name of the trace
-	// with entity traces, and of the span with entity spans. kind, model and
-	// provider need entity spans. day and hour are the UTC day and hour of the
-	// start, on the calendar: hour is not the hour of the day over all days.
-	GroupBy *[]AnalyticsQueryRequestGroupBy `json:"group_by,omitempty"`
+	// GroupBy One group for each combination; without it, one group in all. kind, model and
+	// provider need spans. day and hour are in UTC, and hour is a time on one day, not
+	// an hour over all days.
+	GroupBy  *[]AnalyticsQueryRequestGroupBy `json:"group_by,omitempty"`
+	Limit    *int                            `json:"limit,omitempty"`
+	Measures []AnalyticsMeasure              `json:"measures"`
 
-	// Limit The most groups to return
-	Limit *int `json:"limit,omitempty"`
-
-	// Measures The measures to compute. Each group has its count in any case.
-	Measures []AnalyticsMeasure `json:"measures"`
-
-	// OrderBy One of measures, the first by default. The group with the largest value is
-	// first and groups without a value are last, also when the groups are days or
-	// hours.
+	// OrderBy count or one of measures, the first of them by default. Largest first, no value
+	// last, and ties in the order of the group_by values.
 	OrderBy *AnalyticsMeasure `json:"order_by,omitempty"`
 
-	// StartTimeFrom Count the traces or spans that started at or after this time. A trace without a
-	// start counts at the time the server received it.
+	// StartTimeFrom Start at or after this time
 	StartTimeFrom time.Time `json:"start_time_from"`
 
-	// StartTimeTo Count the traces or spans that started before this time
+	// StartTimeTo Start before this time
 	StartTimeTo time.Time `json:"start_time_to"`
 }
 
-// AnalyticsQueryRequestEntity What is counted, each once. traces: the measures read the totals of each
-// trace. spans: the measures read each span; a trace with ten spans counts ten
-// times.
+// AnalyticsQueryRequestEntity What is counted
 type AnalyticsQueryRequestEntity string
 
 // AnalyticsQueryRequestGroupBy defines model for AnalyticsQueryRequest.GroupBy.
@@ -1090,7 +1074,8 @@ type AnalyticsQueryRequestGroupBy string
 type AnalyticsQueryResponse struct {
 	Groups []AnalyticsGroup `json:"groups"`
 
-	// GroupsTruncated More groups exist than limit let through
+	// GroupsTruncated More groups exist than these: limit left them out, or a tool result had no room
+	// for them
 	GroupsTruncated bool `json:"groups_truncated"`
 
 	// StartTimeFrom The start of the range that was applied, in UTC; it is in the range
@@ -2495,24 +2480,19 @@ type RunStep struct {
 	UndoState UndoState `json:"undo_state"`
 }
 
-// SearchFilter One condition: field op value. The ops a field takes depend on its type:
-// text fields (name, user_id, environment, release, model, provider,
-// engine_instance_key, engine_definition_name, engine_definition_version,
-// engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-// exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-// take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-// engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-// total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-// gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
-// ne also keeps rows where the field has no value. A filter on an engine field
-// keeps engine runs only.
+// SearchFilter One condition: field op value. start_time takes gte and lte; tags takes contains
+// (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+// engine_projection_state take eq, ne and in; session_id and engine_run_id,
+// engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+// are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
+// ne also keeps rows where the field has no value. A filter on an engine field keeps
+// engine runs only.
 type SearchFilter struct {
-	// Field status is running, completed or failed. kind is the span kind: llm, tool,
-	// chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-	// custom. kind, model and provider test a span; the other
-	// fields test the trace. start_time is the trace start, or the time the server
-	// received it. session_id is the session's id (a UUID), not its external id.
-	// duration_ms has no value while a trace runs.
+	// Field kind, model and provider test a span; the others test the trace. status is
+	// running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+	// embedding, generation, evaluator, guardrail or custom. start_time is the trace
+	// start, or the time the server received it. session_id is the session's id (a
+	// UUID), not its external id. duration_ms has no value while a trace runs.
 	Field SearchFilterField `json:"field"`
 	Op    SearchFilterOp    `json:"op"`
 
@@ -2520,12 +2500,11 @@ type SearchFilter struct {
 	Value interface{} `json:"value,omitempty"`
 }
 
-// SearchFilterField status is running, completed or failed. kind is the span kind: llm, tool,
-// chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-// custom. kind, model and provider test a span; the other
-// fields test the trace. start_time is the trace start, or the time the server
-// received it. session_id is the session's id (a UUID), not its external id.
-// duration_ms has no value while a trace runs.
+// SearchFilterField kind, model and provider test a span; the others test the trace. status is
+// running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+// embedding, generation, evaluator, guardrail or custom. start_time is the trace
+// start, or the time the server received it. session_id is the session's id (a
+// UUID), not its external id. duration_ms has no value while a trace runs.
 type SearchFilterField string
 
 // SearchFilterOp defines model for SearchFilter.Op.
@@ -2753,15 +2732,11 @@ type SpanPayload struct {
 	TotalChars *int `json:"total_chars,omitempty"`
 }
 
-// SpanSearchFilter One condition: field op value. The ops a field takes depend on its type:
-// text fields (name, user_id, environment, release, model, provider,
-// engine_instance_key, engine_definition_name, engine_definition_version,
-// engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-// exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-// take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-// engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-// total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-// gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+// SpanSearchFilter One condition: field op value. start_time takes gte and lte; tags takes contains
+// (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+// engine_projection_state take eq, ne and in; session_id and engine_run_id,
+// engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+// are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
 // field with the prefix trace_ takes the ops of the field without it. ne also keeps
 // rows where the field has no value. A filter on an engine field keeps engine runs
 // only.
@@ -3485,37 +3460,17 @@ type ListTracesParams struct {
 	StartTimeTo *time.Time `form:"start_time_to,omitempty" json:"start_time_to,omitempty"`
 
 	// UserId Filter by user ID
-	UserId *string `form:"user_id,omitempty" json:"user_id,omitempty"`
-
-	// EngineInstanceKey Filter by engine instance key
-	EngineInstanceKey *string `form:"engine_instance_key,omitempty" json:"engine_instance_key,omitempty"`
-
-	// EngineRunId Filter by engine run ID
-	EngineRunId *openapi_types.UUID `form:"engine_run_id,omitempty" json:"engine_run_id,omitempty"`
-
-	// EngineDefinitionName Filter by engine definition name
-	EngineDefinitionName *string `form:"engine_definition_name,omitempty" json:"engine_definition_name,omitempty"`
-
-	// EngineDefinitionVersion Filter by engine definition version
-	EngineDefinitionVersion *string `form:"engine_definition_version,omitempty" json:"engine_definition_version,omitempty"`
-
-	// EngineRunStatus Filter by engine run lifecycle status
-	EngineRunStatus *ListTracesParamsEngineRunStatus `form:"engine_run_status,omitempty" json:"engine_run_status,omitempty"`
-
-	// EngineParentRunId Filter by engine parent run ID
-	EngineParentRunId *openapi_types.UUID `form:"engine_parent_run_id,omitempty" json:"engine_parent_run_id,omitempty"`
-
-	// EngineRootRunId Filter by engine root run ID
-	EngineRootRunId *openapi_types.UUID `form:"engine_root_run_id,omitempty" json:"engine_root_run_id,omitempty"`
-
-	// EngineChildKey Filter by engine child key
-	EngineChildKey *string `form:"engine_child_key,omitempty" json:"engine_child_key,omitempty"`
-
-	// EngineChildDepth Filter by engine child depth
-	EngineChildDepth *int `form:"engine_child_depth,omitempty" json:"engine_child_depth,omitempty"`
-
-	// EngineProjectionState Filter by engine projection state
-	EngineProjectionState *EngineProjectionState `form:"engine_projection_state,omitempty" json:"engine_projection_state,omitempty"`
+	UserId                  *string                          `form:"user_id,omitempty" json:"user_id,omitempty"`
+	EngineInstanceKey       *string                          `form:"engine_instance_key,omitempty" json:"engine_instance_key,omitempty"`
+	EngineRunId             *openapi_types.UUID              `form:"engine_run_id,omitempty" json:"engine_run_id,omitempty"`
+	EngineDefinitionName    *string                          `form:"engine_definition_name,omitempty" json:"engine_definition_name,omitempty"`
+	EngineDefinitionVersion *string                          `form:"engine_definition_version,omitempty" json:"engine_definition_version,omitempty"`
+	EngineRunStatus         *ListTracesParamsEngineRunStatus `form:"engine_run_status,omitempty" json:"engine_run_status,omitempty"`
+	EngineParentRunId       *openapi_types.UUID              `form:"engine_parent_run_id,omitempty" json:"engine_parent_run_id,omitempty"`
+	EngineRootRunId         *openapi_types.UUID              `form:"engine_root_run_id,omitempty" json:"engine_root_run_id,omitempty"`
+	EngineChildKey          *string                          `form:"engine_child_key,omitempty" json:"engine_child_key,omitempty"`
+	EngineChildDepth        *int                             `form:"engine_child_depth,omitempty" json:"engine_child_depth,omitempty"`
+	EngineProjectionState   *EngineProjectionState           `form:"engine_projection_state,omitempty" json:"engine_projection_state,omitempty"`
 
 	// EngineOnly When true, return only traces backed by an engine run.
 	EngineOnly *bool `form:"engine_only,omitempty" json:"engine_only,omitempty"`

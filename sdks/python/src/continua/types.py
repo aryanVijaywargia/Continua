@@ -836,12 +836,11 @@ class Session(BaseModel):
 
 class FieldModel(Enum):
     """
-    status is running, completed or failed. kind is the span kind: llm, tool,
-    chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-    custom. kind, model and provider test a span; the other
-    fields test the trace. start_time is the trace start, or the time the server
-    received it. session_id is the session's id (a UUID), not its external id.
-    duration_ms has no value while a trace runs.
+    kind, model and provider test a span; the others test the trace. status is
+    running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+    embedding, generation, evaluator, guardrail or custom. start_time is the trace
+    start, or the time the server received it. session_id is the session's id (a
+    UUID), not its external id. duration_ms has no value while a trace runs.
 
     """
 
@@ -885,23 +884,19 @@ class Op(Enum):
 
 class SearchFilter(BaseModel):
     """
-    One condition: field op value. The ops a field takes depend on its type:
-    text fields (name, user_id, environment, release, model, provider,
-    engine_instance_key, engine_definition_name, engine_definition_version,
-    engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-    exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-    take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-    engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-    total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-    gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
-    ne also keeps rows where the field has no value. A filter on an engine field
-    keeps engine runs only.
+    One condition: field op value. start_time takes gte and lte; tags takes contains
+    (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+    engine_projection_state take eq, ne and in; session_id and engine_run_id,
+    engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+    are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
+    ne also keeps rows where the field has no value. A filter on an engine field keeps
+    engine runs only.
 
     """
 
     field: FieldModel = Field(
         ...,
-        description="status is running, completed or failed. kind is the span kind: llm, tool,\nchain, agent, retrieval, embedding, generation, evaluator, guardrail or\ncustom. kind, model and provider test a span; the other\nfields test the trace. start_time is the trace start, or the time the server\nreceived it. session_id is the session's id (a UUID), not its external id.\nduration_ms has no value while a trace runs.\n",
+        description="kind, model and provider test a span; the others test the trace. status is\nrunning, completed or failed. kind is llm, tool, chain, agent, retrieval,\nembedding, generation, evaluator, guardrail or custom. start_time is the trace\nstart, or the time the server received it. session_id is the session's id (a\nUUID), not its external id. duration_ms has no value while a trace runs.\n",
     )
     op: Op
     value: Any | None = Field(
@@ -912,16 +907,12 @@ class SearchFilter(BaseModel):
 
 class Field1(Enum):
     """
-    status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
-    kind, model and provider test the span. trace_status, trace_name,
-    trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
-    trace_tokens_out test the span's trace, and so do user_id, session_id,
-    environment, release, tags, error_count and the engine fields, which a span
-    does not have. status and trace_status are running, completed or failed. kind
-    is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
-    evaluator, guardrail or custom. session_id is the session's id (a UUID), not
-    its external id. duration_ms and trace_duration_ms have no value before the
-    end of the span or trace.
+    user_id, session_id, environment, release, tags, error_count, the engine fields
+    and the fields with the prefix trace_ test the span's trace; the others test the
+    span. status and trace_status are running, completed or failed. kind is llm,
+    tool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+    custom. session_id is the session's id (a UUID), not its external id.
+    duration_ms and trace_duration_ms have no value before the end.
 
     """
 
@@ -962,15 +953,11 @@ class Field1(Enum):
 
 class SpanSearchFilter(BaseModel):
     """
-    One condition: field op value. The ops a field takes depend on its type:
-    text fields (name, user_id, environment, release, model, provider,
-    engine_instance_key, engine_definition_name, engine_definition_version,
-    engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-    exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-    take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-    engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-    total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-    gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+    One condition: field op value. start_time takes gte and lte; tags takes contains
+    (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+    engine_projection_state take eq, ne and in; session_id and engine_run_id,
+    engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+    are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
     field with the prefix trace_ takes the ops of the field without it. ne also keeps
     rows where the field has no value. A filter on an engine field keeps engine runs
     only.
@@ -979,7 +966,7 @@ class SpanSearchFilter(BaseModel):
 
     field: Field1 = Field(
         ...,
-        description="status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,\nkind, model and provider test the span. trace_status, trace_name,\ntrace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and\ntrace_tokens_out test the span's trace, and so do user_id, session_id,\nenvironment, release, tags, error_count and the engine fields, which a span\ndoes not have. status and trace_status are running, completed or failed. kind\nis the span kind: llm, tool, chain, agent, retrieval, embedding, generation,\nevaluator, guardrail or custom. session_id is the session's id (a UUID), not\nits external id. duration_ms and trace_duration_ms have no value before the\nend of the span or trace.\n",
+        description="user_id, session_id, environment, release, tags, error_count, the engine fields\nand the fields with the prefix trace_ test the span's trace; the others test the\nspan. status and trace_status are running, completed or failed. kind is llm,\ntool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or\ncustom. session_id is the session's id (a UUID), not its external id.\nduration_ms and trace_duration_ms have no value before the end.\n",
     )
     op: Op
     value: Any | None = Field(
@@ -1078,13 +1065,9 @@ class SpanSearchResponse(BaseModel):
 
 class AnalyticsMeasure(Enum):
     """
-    count is the number of traces or spans. sum_cost_usd and sum_tokens (input plus
-    output) add up the rows that have a value. avg_duration_ms, p50_duration_ms and
-    p95_duration_ms cover the rows that have ended. A percentile is nearest-rank: the
-    smallest duration that at least 50 % or 95 % of the durations do not exceed, so it
-    is the duration of one row and not interpolated. error_rate is failed / (completed
-    + failed), from 0 to 1, by the status of the row itself; running rows are in
-    neither.
+    sum_tokens is input plus output. Rows without a value, such as the duration of a
+    running span, are left out, not counted as 0. Percentiles are nearest-rank.
+    error_rate is failed / (completed + failed), 0 to 1.
 
     """
 
@@ -1097,12 +1080,15 @@ class AnalyticsMeasure(Enum):
     error_rate = "error_rate"
 
 
+class AnalyticsFilter(BaseModel):
+    field: str
+    op: str
+    value: Any | None = Field(None, description="A string, a number, or a list for in")
+
+
 class Entity(Enum):
     """
-    What is counted, each once. traces: the measures read the totals of each
-    trace. spans: the measures read each span; a trace with ten spans counts ten
-    times.
-
+    What is counted
     """
 
     traces = "traces"
@@ -1119,54 +1105,28 @@ class GroupByEnum(Enum):
     hour = "hour"
 
 
-class OrderBy(Enum):
-    """
-    One of measures, the first by default. The group with the largest value is
-    first and groups without a value are last, also when the groups are days or
-    hours.
-
-    """
-
-    count = "count"
-    sum_cost_usd = "sum_cost_usd"
-    sum_tokens = "sum_tokens"
-    avg_duration_ms = "avg_duration_ms"
-    p50_duration_ms = "p50_duration_ms"
-    p95_duration_ms = "p95_duration_ms"
-    error_rate = "error_rate"
-
-
 class AnalyticsQueryRequest(BaseModel):
-    entity: Entity = Field(
-        ...,
-        description="What is counted, each once. traces: the measures read the totals of each\ntrace. spans: the measures read each span; a trace with ten spans counts ten\ntimes.\n",
-    )
-    measures: list[AnalyticsMeasure] = Field(
-        ...,
-        description="The measures to compute. Each group has its count in any case.",
-        min_length=1,
-    )
+    entity: Entity = Field(..., description="What is counted")
+    measures: list[AnalyticsMeasure] = Field(..., min_length=1)
     group_by: list[GroupByEnum] | None = Field(
         None,
-        description="One group for each combination of these values; without it, everything is one\ngroup. status is running, completed or failed. name is the name of the trace\nwith entity traces, and of the span with entity spans. kind, model and\nprovider need entity spans. day and hour are the UTC day and hour of the\nstart, on the calendar: hour is not the hour of the day over all days.\n",
+        description="One group for each combination; without it, one group in all. kind, model and\nprovider need spans. day and hour are in UTC, and hour is a time on one day, not\nan hour over all days.\n",
+        max_length=7,
     )
     start_time_from: AwareDatetime = Field(
-        ...,
-        description="Count the traces or spans that started at or after this time. A trace without a\nstart counts at the time the server received it.\n",
+        ..., description="Start at or after this time"
     )
-    start_time_to: AwareDatetime = Field(
-        ..., description="Count the traces or spans that started before this time"
-    )
-    filters: list[SpanSearchFilter] | None = Field(
+    start_time_to: AwareDatetime = Field(..., description="Start before this time")
+    filters: list[AnalyticsFilter] | None = Field(
         None,
-        description="A row must pass all of them. With entity spans, they are those of the span\nsearch. With entity traces, they are those of the trace search: status, name,\nstart_time, duration_ms, total_cost, tokens_in and tokens_out test the trace,\nthe fields with the prefix trace_ are not valid, and kind, model and provider\nkeep a trace when one of its spans passes all of the filters on them.\n",
+        description="All must pass. They have the fields, ops and values of the filters of\nsearch_spans for spans, and of search_traces for traces.\n",
         max_length=50,
     )
-    order_by: OrderBy | None = Field(
+    order_by: str | None = Field(
         None,
-        description="One of measures, the first by default. The group with the largest value is\nfirst and groups without a value are last, also when the groups are days or\nhours.\n",
+        description="count or one of measures, the first of them by default. Largest first, no value\nlast, and ties in the order of the group_by values.\n",
     )
-    limit: int | None = Field(50, description="The most groups to return", ge=1, le=200)
+    limit: int | None = Field(50, ge=1, le=200)
 
 
 class AnalyticsGroup(BaseModel):
@@ -1208,7 +1168,8 @@ class AnalyticsQueryResponse(BaseModel):
     )
     groups: list[AnalyticsGroup]
     groups_truncated: bool = Field(
-        ..., description="More groups exist than limit let through"
+        ...,
+        description="More groups exist than these: limit left them out, or a tool result had no room\nfor them\n",
     )
 
 

@@ -2250,56 +2250,46 @@ paths:
             type: string
         - name: engine_instance_key
           in: query
-          description: Filter by engine instance key
           schema:
             type: string
         - name: engine_run_id
           in: query
-          description: Filter by engine run ID
           schema:
             type: string
             format: uuid
         - name: engine_definition_name
           in: query
-          description: Filter by engine definition name
           schema:
             type: string
         - name: engine_definition_version
           in: query
-          description: Filter by engine definition version
           schema:
             type: string
         - name: engine_run_status
           in: query
-          description: Filter by engine run lifecycle status
           schema:
             type: string
             enum: [queued, running, waiting, suspended, quarantined, completed, failed, cancelled, terminated, continued_as_new]
         - name: engine_parent_run_id
           in: query
-          description: Filter by engine parent run ID
           schema:
             type: string
             format: uuid
         - name: engine_root_run_id
           in: query
-          description: Filter by engine root run ID
           schema:
             type: string
             format: uuid
         - name: engine_child_key
           in: query
-          description: Filter by engine child key
           schema:
             type: string
         - name: engine_child_depth
           in: query
-          description: Filter by engine child depth
           schema:
             type: integer
         - name: engine_projection_state
           in: query
-          description: Filter by engine projection state
           schema:
             $ref: '#/components/schemas/EngineProjectionState'
         - name: engine_only
@@ -2438,12 +2428,10 @@ paths:
         readOnly: true
         maxResultBytes: 24000
         description: >-
-          Keyword search over span names, status messages and span ids. The filters status,
-          name, start_time, duration_ms, total_cost, tokens_in and tokens_out test the
-          span; trace_status and the other trace_ fields test its trace. The answer gives
-          duration_ms as latency_ms, and status running as SCHEDULED or STARTED. Returns
-          trace and span ids, a snippet of the match and a deep link. New spans can shift
-          the next page, so a span can repeat or be missed.
+          Keyword search over span names, status messages and span ids. Returns trace and
+          span ids, a snippet of the match and a deep link. The answer gives duration_ms as
+          latency_ms, and status running as SCHEDULED or STARTED. New spans can shift the
+          next page, so a span can repeat or be missed.
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
       requestBody:
@@ -2487,7 +2475,8 @@ paths:
       summary: Count and measure traces or spans in groups
       description: |
         Computes measures over the traces or the spans that started in a time range, in
-        one group for each combination of the group_by values.
+        one group for each combination of the group_by values. Each group has its count in
+        any case. A trace without a start counts at the time the server received it.
 
         entity decides what is counted, and each row counts once. With traces, the
         measures read the totals of each trace, and kind, model and provider are not
@@ -2499,22 +2488,29 @@ paths:
         A row without a value, such as the duration of a running span or the cost of a
         span that reports none, is no part of a sum, an average or a percentile; it does
         not count as zero. The cost and the tokens of a trace are never without a value:
-        they are the sums over its spans, and 0 when no span has any.
+        they are the sums over its spans, and 0 when no span has any. A trace that ends
+        before it starts has no duration. A span that does has a negative one, which its
+        measures include as it is.
+
+        A percentile is nearest-rank: the smallest duration that at least 50 % or 95 % of
+        the durations do not exceed. So it is the duration of one row and not interpolated.
+        error_rate uses the status of the row itself: a completed trace with a failed span
+        is not a failed trace.
+
+        Costs are rounded to 10 decimals, average durations to 3 and error rates to 4. The
+        stored cost of a trace is already rounded to 6 decimals, so for very small costs
+        the sum over traces can differ from the sum over their spans.
       tags: [Analytics]
       x-continua-tool:
         name: aggregate
         readOnly: true
         maxResultBytes: 24000
         description: >-
-          Count and measure the traces or the spans that started in a time range, in
-          groups: counts, cost, tokens, duration and error rate, by status, name, kind,
-          model, provider, day or hour. entity decides what counts, each once: traces
-          gives the totals of whole traces, spans the values of single spans. To split
-          cost or duration by model, provider or kind, use spans. To count the traces that
-          used a model, use traces with a filter on model. A group without a field that
-          you asked for has no value for it. If groups_truncated is true, more groups
-          exist, so the groups do not add up to the total: ask again without group_by for
-          it.
+          Count and measure traces or spans in groups over a time range. Use traces for the
+          totals of whole traces, and to count the traces that used a model, with a filter on
+          it. Use spans to split cost or duration by kind, model or provider. A group lacks
+          the fields that have no value. If groups_truncated is true, the groups do not add up
+          to the total: ask again without group_by for it.
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
       requestBody:
@@ -2533,9 +2529,9 @@ paths:
         '400':
           description: >-
             The time range is missing or empty, the entity, a measure or a dimension is
-            unknown, traces are grouped by a dimension of spans, or order_by is not one of
-            the measures (code invalid_request); or a filter is not valid (code
-            invalid_filter)
+            unknown, traces are grouped by a dimension of spans, or order_by is neither
+            count nor one of the measures (code invalid_request); a filter is not valid
+            (code invalid_filter); or a time is not an RFC 3339 time (code invalid_json)
           content:
             application/json:
               schema:
@@ -5426,28 +5422,23 @@ components:
     SearchFilter:
       type: object
       description: |
-        One condition: field op value. The ops a field takes depend on its type:
-        text fields (name, user_id, environment, release, model, provider,
-        engine_instance_key, engine_definition_name, engine_definition_version,
-        engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-        exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-        take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-        engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-        total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-        gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
-        ne also keeps rows where the field has no value. A filter on an engine field
-        keeps engine runs only.
+        One condition: field op value. start_time takes gte and lte; tags takes contains
+        (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+        engine_projection_state take eq, ne and in; session_id and engine_run_id,
+        engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+        are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
+        ne also keeps rows where the field has no value. A filter on an engine field keeps
+        engine runs only.
       required: [field, op]
       properties:
         field:
           type: string
           description: |
-            status is running, completed or failed. kind is the span kind: llm, tool,
-            chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-            custom. kind, model and provider test a span; the other
-            fields test the trace. start_time is the trace start, or the time the server
-            received it. session_id is the session's id (a UUID), not its external id.
-            duration_ms has no value while a trace runs.
+            kind, model and provider test a span; the others test the trace. status is
+            running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+            embedding, generation, evaluator, guardrail or custom. start_time is the trace
+            start, or the time the server received it. session_id is the session's id (a
+            UUID), not its external id. duration_ms has no value while a trace runs.
           enum:
             - status
             - name
@@ -5516,15 +5507,11 @@ components:
       type: object
       x-go-type: SearchFilter
       description: |
-        One condition: field op value. The ops a field takes depend on its type:
-        text fields (name, user_id, environment, release, model, provider,
-        engine_instance_key, engine_definition_name, engine_definition_version,
-        engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-        exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-        take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-        engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-        total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-        gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+        One condition: field op value. start_time takes gte and lte; tags takes contains
+        (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+        engine_projection_state take eq, ne and in; session_id and engine_run_id,
+        engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+        are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
         field with the prefix trace_ takes the ops of the field without it. ne also keeps
         rows where the field has no value. A filter on an engine field keeps engine runs
         only.
@@ -5533,16 +5520,12 @@ components:
         field:
           type: string
           description: |
-            status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
-            kind, model and provider test the span. trace_status, trace_name,
-            trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
-            trace_tokens_out test the span's trace, and so do user_id, session_id,
-            environment, release, tags, error_count and the engine fields, which a span
-            does not have. status and trace_status are running, completed or failed. kind
-            is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
-            evaluator, guardrail or custom. session_id is the session's id (a UUID), not
-            its external id. duration_ms and trace_duration_ms have no value before the
-            end of the span or trace.
+            user_id, session_id, environment, release, tags, error_count, the engine fields
+            and the fields with the prefix trace_ test the span's trace; the others test the
+            span. status and trace_status are running, completed or failed. kind is llm,
+            tool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+            custom. session_id is the session's id (a UUID), not its external id.
+            duration_ms and trace_duration_ms have no value before the end.
           enum:
             - status
             - name
@@ -5745,13 +5728,9 @@ components:
     AnalyticsMeasure:
       type: string
       description: |
-        count is the number of traces or spans. sum_cost_usd and sum_tokens (input plus
-        output) add up the rows that have a value. avg_duration_ms, p50_duration_ms and
-        p95_duration_ms cover the rows that have ended. A percentile is nearest-rank: the
-        smallest duration that at least 50 % or 95 % of the durations do not exceed, so it
-        is the duration of one row and not interpolated. error_rate is failed / (completed
-        + failed), from 0 to 1, by the status of the row itself; running rows are in
-        neither.
+        sum_tokens is input plus output. Rows without a value, such as the duration of a
+        running span, are left out, not counted as 0. Percentiles are nearest-rank.
+        error_rate is failed / (completed + failed), 0 to 1.
       enum: [count, sum_cost_usd, sum_tokens, avg_duration_ms, p50_duration_ms, p95_duration_ms, error_rate]
       x-enum-varnames:
         - AnalyticsMeasureCount
@@ -5762,32 +5741,41 @@ components:
         - AnalyticsMeasureP95DurationMs
         - AnalyticsMeasureErrorRate
 
+    AnalyticsFilter:
+      type: object
+      x-go-type: SearchFilter
+      required: [field, op]
+      properties:
+        field:
+          type: string
+          x-go-type: SearchFilterField
+        op:
+          type: string
+          x-go-type: SearchFilterOp
+        value:
+          description: A string, a number, or a list for in
+
     AnalyticsQueryRequest:
       type: object
       required: [entity, measures, start_time_from, start_time_to]
       properties:
         entity:
           type: string
-          description: |
-            What is counted, each once. traces: the measures read the totals of each
-            trace. spans: the measures read each span; a trace with ten spans counts ten
-            times.
+          description: What is counted
           enum: [traces, spans]
           x-enum-varnames: [AnalyticsEntityTraces, AnalyticsEntitySpans]
         measures:
           type: array
           minItems: 1
-          description: The measures to compute. Each group has its count in any case.
           items:
             $ref: '#/components/schemas/AnalyticsMeasure'
         group_by:
           type: array
+          maxItems: 7
           description: |
-            One group for each combination of these values; without it, everything is one
-            group. status is running, completed or failed. name is the name of the trace
-            with entity traces, and of the span with entity spans. kind, model and
-            provider need entity spans. day and hour are the UTC day and hour of the
-            start, on the calendar: hour is not the hour of the day over all days.
+            One group for each combination; without it, one group in all. kind, model and
+            provider need spans. day and hour are in UTC, and hour is a time on one day, not
+            an hour over all days.
           items:
             type: string
             enum: [status, name, kind, model, provider, day, hour]
@@ -5802,38 +5790,30 @@ components:
         start_time_from:
           type: string
           format: date-time
-          description: |
-            Count the traces or spans that started at or after this time. A trace without a
-            start counts at the time the server received it.
+          description: Start at or after this time
         start_time_to:
           type: string
           format: date-time
-          description: Count the traces or spans that started before this time
+          description: Start before this time
         filters:
           type: array
           maxItems: 50
           description: |
-            A row must pass all of them. With entity spans, they are those of the span
-            search. With entity traces, they are those of the trace search: status, name,
-            start_time, duration_ms, total_cost, tokens_in and tokens_out test the trace,
-            the fields with the prefix trace_ are not valid, and kind, model and provider
-            keep a trace when one of its spans passes all of the filters on them.
+            All must pass. They have the fields, ops and values of the filters of
+            search_spans for spans, and of search_traces for traces.
           items:
-            $ref: '#/components/schemas/SpanSearchFilter'
+            $ref: '#/components/schemas/AnalyticsFilter'
         order_by:
           type: string
           description: |
-            One of measures, the first by default. The group with the largest value is
-            first and groups without a value are last, also when the groups are days or
-            hours.
-          enum: [count, sum_cost_usd, sum_tokens, avg_duration_ms, p50_duration_ms, p95_duration_ms, error_rate]
+            count or one of measures, the first of them by default. Largest first, no value
+            last, and ties in the order of the group_by values.
           x-go-type: AnalyticsMeasure
         limit:
           type: integer
           minimum: 1
           maximum: 200
           default: 50
-          description: The most groups to return
 
     AnalyticsGroup:
       type: object
@@ -5903,7 +5883,9 @@ components:
             $ref: '#/components/schemas/AnalyticsGroup'
         groups_truncated:
           type: boolean
-          description: More groups exist than limit let through
+          description: |
+            More groups exist than these: limit left them out, or a tool result had no room
+            for them
 
     SessionList:
       type: object

@@ -26,14 +26,16 @@ func TestAggregationValidate(t *testing.T) {
 	require.NoError(t, err)
 
 	for want, change := range map[string]func(a *store.Aggregation){
+		"entity is required: traces or spans":              func(a *store.Aggregation) { a.Entity = "" },
 		`the entity is traces or spans, not "sessions"`:    func(a *store.Aggregation) { a.Entity = "sessions" },
-		"the time range needs a start and an end":          func(a *store.Aggregation) { a.To = time.Time{} },
+		"start_time_from and start_time_to are required":   func(a *store.Aggregation) { a.To = time.Time{} },
 		"the time range must end after it starts":          func(a *store.Aggregation) { a.To = a.From },
 		"name at least one measure of count, sum_cost_usd": func(a *store.Aggregation) { a.Measures = nil },
 		`unknown measure "max(id)", want one of count`:     func(a *store.Aggregation) { a.Measures = []store.Measure{"max(id)"} },
-		`the order is by one of the measures count, not "error_rate"`: func(a *store.Aggregation) {
+		`the order is by count or one of the measures count, not "error_rate"`: func(a *store.Aggregation) {
 			a.OrderBy = store.MeasureErrorRate
 		},
+		"more than 7 dimensions":                          func(a *store.Aggregation) { a.GroupBy = make([]store.Dimension, 8) },
 		`unknown dimension "user_id", want one of status`: func(a *store.Aggregation) { a.GroupBy = []store.Dimension{"user_id"} },
 		"a trace has no model": func(a *store.Aggregation) {
 			a.Entity, a.GroupBy = store.EntityTraces, []store.Dimension{store.DimensionModel}
@@ -46,8 +48,13 @@ func TestAggregationValidate(t *testing.T) {
 		assert.ErrorContains(t, err, want)
 	}
 
-	// trace_status is a field of a span search only.
 	a := valid()
+	a.Measures = []store.Measure{store.MeasureSumCost}
+	_, err = a.Validate()
+	require.NoError(t, err, "the order by count needs no count in the measures")
+
+	// trace_status is a field of a span search only.
+	a = valid()
 	a.Filters = []store.Filter{{Field: "trace_status", Op: store.OpEq, Value: "failed"}}
 	_, err = a.Validate()
 	require.NoError(t, err)
@@ -329,4 +336,41 @@ func TestStores_AggregateEdges(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []store.AggregateGroup{{Count: 3, SumTokens: testutil.Ptr[int64](math.MaxInt64)}}, groups)
+}
+
+// Both stores round alike, halves up, and order the groups with one value by their
+// dimensions: text by its bytes, and no value last.
+func TestStores_AggregateRoundsAndOrdersTies(t *testing.T) {
+	s := testutil.NewStore(t)
+	projectID := testutil.CreateProject(t, s).ID
+	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{ProjectID: projectID, TraceID: "t"})
+	models := []*string{nil, testutil.Ptr("b"), testutil.Ptr("B"), testutil.Ptr("é"), testutil.Ptr("a_b"), testutil.Ptr("a b"), testutil.Ptr("")}
+	for i, model := range models {
+		// 3 of 160 spans failed: 0.01875. Their durations are 1 ms, and 0 ms for the others.
+		for j := range 160 {
+			span := store.UpsertSpanParams{
+				ProjectID: projectID, TraceID: trace.ID, SpanID: fmt.Sprintf("%d-%d", i, j), Name: "step", Type: "llm", Level: "default",
+				Status: "completed", StartTime: t0, EndTime: &t0, Model: model,
+			}
+			if j < 3 {
+				span.Status, span.EndTime, span.TotalCost = "failed", testutil.Ptr(t0.Add(time.Millisecond)), testutil.Ptr(0.1)
+			}
+			testutil.UpsertSpan(t, s, &span)
+		}
+	}
+	for _, order := range []store.Measure{store.MeasureSumCost, store.MeasureCount} {
+		groups, err := s.Aggregate(context.Background(), &store.Aggregation{
+			Scope: store.BoundScope(projectID), Entity: store.EntitySpans, GroupBy: []store.Dimension{store.DimensionModel},
+			Measures: []store.Measure{store.MeasureSumCost, store.MeasureAvgDuration, store.MeasureErrorRate}, OrderBy: order,
+			From: t0, To: t0.Add(time.Hour), Limit: 10,
+		})
+		require.NoError(t, err)
+		want := make([]store.AggregateGroup, len(models))
+		for i, model := range []*string{testutil.Ptr(""), testutil.Ptr("B"), testutil.Ptr("a b"), testutil.Ptr("a_b"), testutil.Ptr("b"), testutil.Ptr("é"), nil} {
+			want[i] = store.AggregateGroup{
+				Model: model, Count: 160, SumCostUSD: testutil.Ptr(0.3), AvgDurationMs: testutil.Ptr(0.019), ErrorRate: testutil.Ptr(0.0188),
+			}
+		}
+		assert.Equal(t, want, groups, order)
+	}
 }

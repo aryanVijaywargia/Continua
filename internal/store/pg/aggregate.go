@@ -14,12 +14,12 @@ import (
 // percentile_disc is the nearest rank.
 var measureColumns = map[store.Measure]string{
 	store.MeasureCount:       "count(*)",
-	store.MeasureSumCost:     "sum(cost)::float8",
+	store.MeasureSumCost:     "round(sum(cost), 10)::float8",
 	store.MeasureSumTokens:   "CASE WHEN sum(tokens) > 9223372036854775807 THEN 9223372036854775807 ELSE sum(tokens) END::bigint",
-	store.MeasureAvgDuration: "avg(duration_ms)::float8",
+	store.MeasureAvgDuration: "round(avg(duration_ms), 3)::float8",
 	store.MeasureP50Duration: "percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms)",
 	store.MeasureP95Duration: "percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ms)",
-	store.MeasureErrorRate:   "avg(CASE outcome WHEN 'failed' THEN 1.0 WHEN 'completed' THEN 0.0 END)::float8",
+	store.MeasureErrorRate:   "round(avg(CASE outcome WHEN 'failed' THEN 1.0 WHEN 'completed' THEN 0.0 END), 4)::float8",
 }
 
 // Aggregate implements store.Store.
@@ -59,7 +59,7 @@ func (s *Store) Aggregate(ctx context.Context, a *store.Aggregation) ([]store.Ag
 			selected = append(selected, "NULL")
 			continue
 		}
-		column := columns[store.FilterField(d)]
+		column := "(" + columns[store.FilterField(d)] + `) COLLATE "C"`
 		if d == store.DimensionDay || d == store.DimensionHour {
 			column = fmt.Sprintf("date_trunc('%s', %s, 'UTC')", d, start)
 		}
@@ -75,8 +75,10 @@ func (s *Store) Aggregate(ctx context.Context, a *store.Aggregation) ([]store.Ag
 	}
 	groupBy, orderBy := "", string(a.OrderBy)+" DESC NULLS LAST"
 	if len(a.GroupBy) > 0 {
-		names := store.JoinNames(a.GroupBy)
-		groupBy, orderBy = "GROUP BY "+names, orderBy+", "+names
+		groupBy = "GROUP BY " + store.JoinNames(a.GroupBy)
+	}
+	for _, d := range a.GroupBy {
+		orderBy += ", " + string(d) + " NULLS LAST"
 	}
 	rows, err := s.pool.Query(ctx, fmt.Sprintf("SELECT %s FROM (SELECT %s FROM %s WHERE %s) picked %s ORDER BY %s LIMIT $4",
 		strings.Join(selected, ", "), strings.Join(picked, ", "), from, strings.Join(where, " AND "), groupBy, orderBy), args...)

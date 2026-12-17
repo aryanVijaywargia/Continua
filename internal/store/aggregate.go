@@ -25,8 +25,9 @@ type Aggregation struct {
 	Filters []Filter
 	// From and To bound the start of the rows: at or after From, and before To.
 	From, To time.Time
-	// OrderBy is one of Measures. The group with the largest value is first, and the
-	// groups without a value are last.
+	// OrderBy is MeasureCount or one of Measures. The group with the largest value is
+	// first, and the groups without a value are last. Groups with the same value are in
+	// the order of their GroupBy values: text by its bytes, and no value last.
 	OrderBy Measure
 	Limit   int32
 }
@@ -43,6 +44,9 @@ const (
 //
 // A row without a value, such as the duration of a running span, is no part of a sum, an
 // average or a percentile; a group where no row has one has no value.
+//
+// The stores round the cost to 10 decimals, which keeps the cost of one token, the average
+// to 3 and the error rate to 4. So a sum shows no digits that only binary floats have.
 type Measure string
 
 const (
@@ -92,11 +96,14 @@ var ErrInvalidAggregation = errors.New("invalid aggregation")
 // Validate returns the conditions of a.Filters. It fails with ErrInvalidAggregation, and
 // with a *FilterError as ValidateTraceFilters and ValidateSpanFilters do.
 func (a *Aggregation) Validate() ([]Condition, error) {
+	if a.Entity == "" {
+		return nil, fmt.Errorf("%w: entity is required: traces or spans", ErrInvalidAggregation)
+	}
 	if a.Entity != EntityTraces && a.Entity != EntitySpans {
 		return nil, fmt.Errorf("%w: the entity is traces or spans, not %q", ErrInvalidAggregation, a.Entity)
 	}
 	if a.From.IsZero() || a.To.IsZero() {
-		return nil, fmt.Errorf("%w: the time range needs a start and an end", ErrInvalidAggregation)
+		return nil, fmt.Errorf("%w: start_time_from and start_time_to are required, and take no 0001-01-01T00:00:00Z", ErrInvalidAggregation)
 	}
 	if !a.From.Before(a.To) {
 		return nil, fmt.Errorf("%w: the time range must end after it starts", ErrInvalidAggregation)
@@ -109,8 +116,11 @@ func (a *Aggregation) Validate() ([]Condition, error) {
 			return nil, fmt.Errorf("%w: unknown measure %q, want one of %s", ErrInvalidAggregation, m, JoinNames(Measures))
 		}
 	}
-	if !slices.Contains(a.Measures, a.OrderBy) {
-		return nil, fmt.Errorf("%w: the order is by one of the measures %s, not %q", ErrInvalidAggregation, JoinNames(a.Measures), a.OrderBy)
+	if a.OrderBy != MeasureCount && !slices.Contains(a.Measures, a.OrderBy) {
+		return nil, fmt.Errorf("%w: the order is by count or one of the measures %s, not %q", ErrInvalidAggregation, JoinNames(a.Measures), a.OrderBy)
+	}
+	if len(a.GroupBy) > len(Dimensions) {
+		return nil, fmt.Errorf("%w: more than %d dimensions", ErrInvalidAggregation, len(Dimensions))
 	}
 	for _, d := range a.GroupBy {
 		if !slices.Contains(Dimensions, d) {

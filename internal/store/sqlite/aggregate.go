@@ -17,15 +17,16 @@ const startOf = "%[1]s - ((%[1]s %% %[2]d) + %[2]d) %% %[2]d"
 
 // measureColumns maps each measure to its expression over the rows that Aggregate
 // selects. The sum of the tokens is a REAL, because a sum of INTEGERs past the maximum is
-// an error; the CAST stops it at the maximum.
+// an error; the CAST stops it at the maximum. An average is rounded as a whole number of
+// its last decimal: a half such as 0.01875 is exact there, and not as a REAL.
 var measureColumns = map[store.Measure]string{
 	store.MeasureCount:       "count(*)",
-	store.MeasureSumCost:     "sum(cost)",
+	store.MeasureSumCost:     "round(sum(cost), 10)",
 	store.MeasureSumTokens:   "CAST(sum(CAST(tokens AS REAL)) AS INTEGER)",
-	store.MeasureAvgDuration: "avg(duration_ms)",
+	store.MeasureAvgDuration: "round(avg(duration_ms * 1000.0)) / 1000",
 	store.MeasureP50Duration: "max(duration_ms) FILTER (WHERE place = (timed * 50 + 99) / 100)",
 	store.MeasureP95Duration: "max(duration_ms) FILTER (WHERE place = (timed * 95 + 99) / 100)",
-	store.MeasureErrorRate:   "avg(CASE outcome WHEN 'failed' THEN 1.0 WHEN 'completed' THEN 0.0 END)",
+	store.MeasureErrorRate:   "round(avg(CASE outcome WHEN 'failed' THEN 10000.0 WHEN 'completed' THEN 0.0 END)) / 10000",
 }
 
 // Aggregate implements store.Store. SQLite has no percentile function here, so a window
@@ -92,7 +93,10 @@ func (s *Store) Aggregate(ctx context.Context, a *store.Aggregation) ([]store.Ag
 	partition, groupBy, orderBy := "", "", string(a.OrderBy)+" DESC NULLS LAST"
 	if len(a.GroupBy) > 0 {
 		names := store.JoinNames(a.GroupBy)
-		partition, groupBy, orderBy = "PARTITION BY "+names, "GROUP BY "+names, orderBy+", "+names
+		partition, groupBy = "PARTITION BY "+names, "GROUP BY "+names
+	}
+	for _, d := range a.GroupBy {
+		orderBy += ", " + string(d) + " NULLS LAST"
 	}
 	source := fmt.Sprintf("SELECT %s FROM %s WHERE %s", strings.Join(picked, ", "), from, strings.Join(where, " AND "))
 	if slices.Contains(a.Measures, store.MeasureP50Duration) || slices.Contains(a.Measures, store.MeasureP95Duration) {

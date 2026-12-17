@@ -1227,7 +1227,8 @@ export interface paths {
         /**
          * Count and measure traces or spans in groups
          * @description Computes measures over the traces or the spans that started in a time range, in
-         *     one group for each combination of the group_by values.
+         *     one group for each combination of the group_by values. Each group has its count in
+         *     any case. A trace without a start counts at the time the server received it.
          *
          *     entity decides what is counted, and each row counts once. With traces, the
          *     measures read the totals of each trace, and kind, model and provider are not
@@ -1239,7 +1240,18 @@ export interface paths {
          *     A row without a value, such as the duration of a running span or the cost of a
          *     span that reports none, is no part of a sum, an average or a percentile; it does
          *     not count as zero. The cost and the tokens of a trace are never without a value:
-         *     they are the sums over its spans, and 0 when no span has any.
+         *     they are the sums over its spans, and 0 when no span has any. A trace that ends
+         *     before it starts has no duration. A span that does has a negative one, which its
+         *     measures include as it is.
+         *
+         *     A percentile is nearest-rank: the smallest duration that at least 50 % or 95 % of
+         *     the durations do not exceed. So it is the duration of one row and not interpolated.
+         *     error_rate uses the status of the row itself: a completed trace with a failed span
+         *     is not a failed trace.
+         *
+         *     Costs are rounded to 10 decimals, average durations to 3 and error rates to 4. The
+         *     stored cost of a trace is already rounded to 6 decimals, so for very small costs
+         *     the sum over traces can differ from the sum over their spans.
          *
          */
         post: operations["queryAnalytics"];
@@ -2577,26 +2589,21 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
-        /** @description One condition: field op value. The ops a field takes depend on its type:
-         *     text fields (name, user_id, environment, release, model, provider,
-         *     engine_instance_key, engine_definition_name, engine_definition_version,
-         *     engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-         *     exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-         *     take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-         *     engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-         *     total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-         *     gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
-         *     ne also keeps rows where the field has no value. A filter on an engine field
-         *     keeps engine runs only.
+        /** @description One condition: field op value. start_time takes gte and lte; tags takes contains
+         *     (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+         *     engine_projection_state take eq, ne and in; session_id and engine_run_id,
+         *     engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+         *     are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
+         *     ne also keeps rows where the field has no value. A filter on an engine field keeps
+         *     engine runs only.
          *      */
         SearchFilter: {
             /**
-             * @description status is running, completed or failed. kind is the span kind: llm, tool,
-             *     chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-             *     custom. kind, model and provider test a span; the other
-             *     fields test the trace. start_time is the trace start, or the time the server
-             *     received it. session_id is the session's id (a UUID), not its external id.
-             *     duration_ms has no value while a trace runs.
+             * @description kind, model and provider test a span; the others test the trace. status is
+             *     running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+             *     embedding, generation, evaluator, guardrail or custom. start_time is the trace
+             *     start, or the time the server received it. session_id is the session's id (a
+             *     UUID), not its external id. duration_ms has no value while a trace runs.
              *
              * @enum {string}
              */
@@ -2606,31 +2613,23 @@ export interface components {
             /** @description A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive. */
             value?: unknown;
         };
-        /** @description One condition: field op value. The ops a field takes depend on its type:
-         *     text fields (name, user_id, environment, release, model, provider,
-         *     engine_instance_key, engine_definition_name, engine_definition_version,
-         *     engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-         *     exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-         *     take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-         *     engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-         *     total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-         *     gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+        /** @description One condition: field op value. start_time takes gte and lte; tags takes contains
+         *     (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+         *     engine_projection_state take eq, ne and in; session_id and engine_run_id,
+         *     engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+         *     are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
          *     field with the prefix trace_ takes the ops of the field without it. ne also keeps
          *     rows where the field has no value. A filter on an engine field keeps engine runs
          *     only.
          *      */
         SpanSearchFilter: {
             /**
-             * @description status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
-             *     kind, model and provider test the span. trace_status, trace_name,
-             *     trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
-             *     trace_tokens_out test the span's trace, and so do user_id, session_id,
-             *     environment, release, tags, error_count and the engine fields, which a span
-             *     does not have. status and trace_status are running, completed or failed. kind
-             *     is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
-             *     evaluator, guardrail or custom. session_id is the session's id (a UUID), not
-             *     its external id. duration_ms and trace_duration_ms have no value before the
-             *     end of the span or trace.
+             * @description user_id, session_id, environment, release, tags, error_count, the engine fields
+             *     and the fields with the prefix trace_ test the span's trace; the others test the
+             *     span. status and trace_status are running, completed or failed. kind is llm,
+             *     tool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+             *     custom. session_id is the session's id (a UUID), not its external id.
+             *     duration_ms and trace_duration_ms have no value before the end.
              *
              * @enum {string}
              */
@@ -2719,66 +2718,50 @@ export interface components {
             next_cursor?: string;
         };
         /**
-         * @description count is the number of traces or spans. sum_cost_usd and sum_tokens (input plus
-         *     output) add up the rows that have a value. avg_duration_ms, p50_duration_ms and
-         *     p95_duration_ms cover the rows that have ended. A percentile is nearest-rank: the
-         *     smallest duration that at least 50 % or 95 % of the durations do not exceed, so it
-         *     is the duration of one row and not interpolated. error_rate is failed / (completed
-         *     + failed), from 0 to 1, by the status of the row itself; running rows are in
-         *     neither.
+         * @description sum_tokens is input plus output. Rows without a value, such as the duration of a
+         *     running span, are left out, not counted as 0. Percentiles are nearest-rank.
+         *     error_rate is failed / (completed + failed), 0 to 1.
          *
          * @enum {string}
          */
         AnalyticsMeasure: "count" | "sum_cost_usd" | "sum_tokens" | "avg_duration_ms" | "p50_duration_ms" | "p95_duration_ms" | "error_rate";
+        AnalyticsFilter: {
+            field: string;
+            op: string;
+            /** @description A string, a number, or a list for in */
+            value?: unknown;
+        };
         AnalyticsQueryRequest: {
             /**
-             * @description What is counted, each once. traces: the measures read the totals of each
-             *     trace. spans: the measures read each span; a trace with ten spans counts ten
-             *     times.
-             *
+             * @description What is counted
              * @enum {string}
              */
             entity: "traces" | "spans";
-            /** @description The measures to compute. Each group has its count in any case. */
             measures: components["schemas"]["AnalyticsMeasure"][];
-            /** @description One group for each combination of these values; without it, everything is one
-             *     group. status is running, completed or failed. name is the name of the trace
-             *     with entity traces, and of the span with entity spans. kind, model and
-             *     provider need entity spans. day and hour are the UTC day and hour of the
-             *     start, on the calendar: hour is not the hour of the day over all days.
+            /** @description One group for each combination; without it, one group in all. kind, model and
+             *     provider need spans. day and hour are in UTC, and hour is a time on one day, not
+             *     an hour over all days.
              *      */
             group_by?: ("status" | "name" | "kind" | "model" | "provider" | "day" | "hour")[];
             /**
              * Format: date-time
-             * @description Count the traces or spans that started at or after this time. A trace without a
-             *     start counts at the time the server received it.
-             *
+             * @description Start at or after this time
              */
             start_time_from: string;
             /**
              * Format: date-time
-             * @description Count the traces or spans that started before this time
+             * @description Start before this time
              */
             start_time_to: string;
-            /** @description A row must pass all of them. With entity spans, they are those of the span
-             *     search. With entity traces, they are those of the trace search: status, name,
-             *     start_time, duration_ms, total_cost, tokens_in and tokens_out test the trace,
-             *     the fields with the prefix trace_ are not valid, and kind, model and provider
-             *     keep a trace when one of its spans passes all of the filters on them.
+            /** @description All must pass. They have the fields, ops and values of the filters of
+             *     search_spans for spans, and of search_traces for traces.
              *      */
-            filters?: components["schemas"]["SpanSearchFilter"][];
-            /**
-             * @description One of measures, the first by default. The group with the largest value is
-             *     first and groups without a value are last, also when the groups are days or
-             *     hours.
-             *
-             * @enum {string}
-             */
-            order_by?: "count" | "sum_cost_usd" | "sum_tokens" | "avg_duration_ms" | "p50_duration_ms" | "p95_duration_ms" | "error_rate";
-            /**
-             * @description The most groups to return
-             * @default 50
-             */
+            filters?: components["schemas"]["AnalyticsFilter"][];
+            /** @description count or one of measures, the first of them by default. Largest first, no value
+             *     last, and ties in the order of the group_by values.
+             *      */
+            order_by?: string;
+            /** @default 50 */
             limit: number;
         };
         /** @description The fields named in group_by, count, and the fields named in measures. A field that
@@ -2830,7 +2813,9 @@ export interface components {
              */
             start_time_to: string;
             groups: components["schemas"]["AnalyticsGroup"][];
-            /** @description More groups exist than limit let through */
+            /** @description More groups exist than these: limit left them out, or a tool result had no room
+             *     for them
+             *      */
             groups_truncated: boolean;
         };
         SessionList: {
@@ -6344,25 +6329,15 @@ export interface operations {
                 start_time_to?: string;
                 /** @description Filter by user ID */
                 user_id?: string;
-                /** @description Filter by engine instance key */
                 engine_instance_key?: string;
-                /** @description Filter by engine run ID */
                 engine_run_id?: string;
-                /** @description Filter by engine definition name */
                 engine_definition_name?: string;
-                /** @description Filter by engine definition version */
                 engine_definition_version?: string;
-                /** @description Filter by engine run lifecycle status */
                 engine_run_status?: "queued" | "running" | "waiting" | "suspended" | "quarantined" | "completed" | "failed" | "cancelled" | "terminated" | "continued_as_new";
-                /** @description Filter by engine parent run ID */
                 engine_parent_run_id?: string;
-                /** @description Filter by engine root run ID */
                 engine_root_run_id?: string;
-                /** @description Filter by engine child key */
                 engine_child_key?: string;
-                /** @description Filter by engine child depth */
                 engine_child_depth?: number;
-                /** @description Filter by engine projection state */
                 engine_projection_state?: components["schemas"]["EngineProjectionState"];
                 /** @description When true, return only traces backed by an engine run. */
                 engine_only?: boolean;
@@ -6548,7 +6523,7 @@ export interface operations {
                     "application/json": components["schemas"]["AnalyticsQueryResponse"];
                 };
             };
-            /** @description The time range is missing or empty, the entity, a measure or a dimension is unknown, traces are grouped by a dimension of spans, or order_by is not one of the measures (code invalid_request); or a filter is not valid (code invalid_filter) */
+            /** @description The time range is missing or empty, the entity, a measure or a dimension is unknown, traces are grouped by a dimension of spans, or order_by is neither count nor one of the measures (code invalid_request); a filter is not valid (code invalid_filter); or a time is not an RFC 3339 time (code invalid_json) */
             400: {
                 headers: {
                     [name: string]: unknown;

@@ -49,12 +49,15 @@ func TestQueryAnalytics(t *testing.T) {
 		]}`, rec.Body.String())
 
 	const timeRange = `"start_time_from":"2026-12-01T00:00:00Z","start_time_to":"2026-12-02T00:00:00Z"`
-	rec = post(`{"entity":"traces","measures":["sum_cost_usd","count"],"order_by":"count",` + timeRange + `}`)
+	rec = post(`{"entity":"traces","measures":["sum_cost_usd"],"order_by":"count",` + timeRange + `}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	resp := decodeJSONBody[AnalyticsQueryResponse](t, rec)
 	require.Len(t, resp.Groups, 1)
 	assert.EqualValues(t, 1, resp.Groups[0].Count)
 	assert.False(t, resp.GroupsTruncated)
+
+	rec = post(`{"entity":"spans","measures":["count"],"start_time_from":"2026-12-01","start_time_to":"2026-12-02"}`)
+	assert.Equal(t, `"2026-12-01" is not an RFC 3339 time, such as 2026-12-01T00:00:00Z`, decodeJSONBody[Error](t, rec).Message)
 
 	for _, tt := range []struct{ body, code string }{
 		{`{"entity":"spans","measures":["count"]}`, "invalid_request"},

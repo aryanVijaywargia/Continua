@@ -548,6 +548,26 @@ func TestCall_CapsManySmallFields(t *testing.T) {
 	assert.Contains(t, string(raw), `"truncated":true`)
 }
 
+// The groups that the cap cuts are missing from a total, so the field that tells of missing
+// groups says so.
+func TestCall_TellsThatTheCapCutGroups(t *testing.T) {
+	w := newWorld(t)
+	request := &ingest.IngestRequest{BatchKey: "groups", Traces: []ingest.TraceInput{{TraceID: "groups", StartTime: testutil.Ptr(t0)}}}
+	for i := range 150 {
+		request.Spans = append(request.Spans, ingest.SpanInput{
+			TraceID: "groups", SpanID: fmt.Sprintf("g%d", i), Name: fmt.Sprintf("%03d %s", i, strings.Repeat("n", 200)), StartTime: t0,
+		})
+	}
+	w.seed(t, w.project.ID, request)
+	result := w.call(t, "aggregate", map[string]any{
+		"entity": "spans", "measures": []string{"count"}, "group_by": []string{"name"}, "limit": 200,
+		"start_time_from": t0, "start_time_to": t0.Add(time.Hour),
+	})
+	assert.Less(t, len(result["groups"].([]any)), 150)
+	assert.Equal(t, true, result["groups_truncated"])
+	assert.Equal(t, true, result["truncated"])
+}
+
 // Arguments must name the tool's inputs, with every path parameter, and the tool must
 // exist; the API checks the values.
 func TestCall_RejectsArgumentsTheToolDoesNotTake(t *testing.T) {
