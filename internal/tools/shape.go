@@ -134,6 +134,7 @@ func visit(v any, path []string, fn func(any) any) any {
 // Strings share a cut: the longest ones end at about one length, so of a large input
 // and a large output the model reads a part of each.
 // When no part is left, flatten turns an object into text that the next round cuts.
+// A cut top-level array k makes the root field k_truncated true where the answer has one.
 // page is the number of items that a cut top-level array kept, the page of a paged
 // tool, or -1 when no top-level array was cut. fit fails when root still does not fit.
 func fit(root map[string]any, limit int) (page int, cut bool, err error) {
@@ -152,7 +153,13 @@ func fit(root map[string]any, limit int) (page int, cut bool, err error) {
 		}
 		var parts []part
 		for _, k := range slices.Sorted(maps.Keys(root)) {
-			if err := collect(root[k], func(n any) { root[k] = n }, true, &parts); err != nil {
+			set := func(n any) {
+				root[k] = n
+				if _, ok := root[k+"_truncated"].(bool); ok {
+					root[k+"_truncated"] = true
+				}
+			}
+			if err := collect(root[k], set, true, &parts); err != nil {
 				return -1, false, err
 			}
 		}
