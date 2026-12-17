@@ -170,8 +170,12 @@ func (s *shim) decide(c *call) {
 	case contract.CallActionReplay:
 		s.replay(c, answer)
 	case contract.CallActionDeny:
-		// The same call gets the same answer: only a person can find out what is true.
-		s.refuse(c, *answer.Reason+" Do not call the tool again. Ask the user what to do.")
+		reason := *answer.Reason
+		if !strings.HasSuffix(reason, calls.MakeAgain) {
+			// The same call gets the same answer until somebody finds out what is true.
+			reason += " Do not call the tool again. Ask the user what to do."
+		}
+		s.refuse(c, reason)
 	default:
 		// The wait for a gate comes with the gates (#588). Until then no server answers it.
 		s.refuse(c, "This call did not run. It waits for an approval in Continua, and this version of the shim cannot wait for one.")

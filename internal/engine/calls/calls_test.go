@@ -1110,6 +1110,7 @@ func TestAbandonedCalls(t *testing.T) {
 
 		answer := f.begin(t, denied)
 		assert.Equal(t, calls.ActionDeny, answer.Action)
+		assert.Contains(t, answer.Reason, "did not run after all. "+calls.MakeAgain)
 		again := second.mergeCall(`{}`)
 		ran := f.begin(t, again)
 		require.Equal(t, calls.ActionExecute, ran.Action)

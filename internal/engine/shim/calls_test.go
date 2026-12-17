@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	contract "github.com/continua-ai/continua/contracts/generated/go"
+	"github.com/continua-ai/continua/internal/engine/calls"
 )
 
 type (
@@ -62,6 +63,9 @@ func TestOccurrences(t *testing.T) {
 		case op == "begin" && n == 3:
 			_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":3,"action":"replay","result":{"content":[],"n":1e400,"s":"é <"}}`, f.run)
 			return true
+		case op == "begin" && n == 6:
+			_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":2,"action":"deny","reason":"Its outcome is known now. %s"}`, f.run, calls.MakeAgain)
+			return true
 		}
 		return false
 	}
@@ -86,7 +90,10 @@ func TestOccurrences(t *testing.T) {
 	s.send(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"write","arguments":{"n":2}}}`)
 	assert.Equal(t, doneLine(5), s.next())
 	made()
-	assert.Equal(t, []int32{1, 2, 3, 4, 1}, occurrences)
+	s.call(6)
+	assert.Equal(t, "Its outcome is known now. Make the call again.", s.nextToolError(6))
+	made()
+	assert.Equal(t, []int32{1, 2, 3, 4, 1, 5}, occurrences)
 	assert.Len(t, server.received(methodToolsCall), 3)
 }
 

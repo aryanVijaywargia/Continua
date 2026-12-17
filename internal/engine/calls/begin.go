@@ -130,7 +130,10 @@ func (b *beginning) answerFormerHolder(ctx context.Context, st *journal.Step) (A
 }
 
 func (b *beginning) answerDenied(ctx context.Context, st *journal.Step) (Answer, error) {
+	const was = "The same call was in doubt when this one began, so this one was denied. "
 	switch {
+	case st.Status == journal.StepStatusAbandoned && b.call.StepName == nil:
+		return deny(st, was+"It did not run after all. "+MakeAgain), nil
 	case !hasOutcome(st):
 		return b.answerFor(ctx, st)
 	case !b.sameArgs(st):
@@ -141,9 +144,12 @@ func (b *beginning) answerDenied(ctx context.Context, st *journal.Step) (Answer,
 	} else if !errors.Is(err, journal.ErrNotFound) {
 		return Answer{}, err
 	}
-	return deny(st, "The same call was in doubt when this one began, so this one was denied. "+
-		"Its outcome is known now. Make the call again."), nil
+	return deny(st, was+"Its outcome is known now. "+MakeAgain), nil
 }
+
+// MakeAgain ends the reason for a denial that is over: the same call, made again with a new
+// id, gets another answer.
+const MakeAgain = "Make the call again."
 
 // The reasons to deny a write with a name.
 const (
