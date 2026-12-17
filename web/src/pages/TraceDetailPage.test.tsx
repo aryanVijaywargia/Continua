@@ -22,6 +22,7 @@ import {
   buildFetchHandler,
   createDeferredResponse,
   createSpan,
+  createSpanChain,
   createTimelineEvent,
   getRequests,
   jsonResponse,
@@ -339,6 +340,24 @@ describe('TraceDetailPage', () => {
     expect(banner).toHaveTextContent('Unnamed step → StripeError: charge_already_refunded · 2 attempts');
     expect(within(banner).getByText('Unnamed step')).toHaveClass('text-fg-3');
   });
+
+  it('opens a trace whose steps nest 10,000 levels deep (#320)', async () => {
+    const spans = createSpanChain(10_000);
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans }),
+        timeline: () => jsonResponse({ events: [], trace_status: 'COMPLETED', has_more: false }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    expect(await screen.findByRole('heading', { name: 'Checkout Trace' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: `Select step ${spans[0].name}` })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  }, 30_000);
 
   it('opens a failed trace on the failing step under a failure banner, on its Events tab', async () => {
     const user = userEvent.setup();

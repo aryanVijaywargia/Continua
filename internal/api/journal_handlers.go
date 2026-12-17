@@ -1,12 +1,14 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/store"
@@ -14,7 +16,7 @@ import (
 
 // The engine v2 endpoints (#578): runs, the call protocol, gates, executors, policy,
 // undo and payloads. The contract has them all; each answers 501 not_implemented
-// until its story builds it.
+// until its story builds it. Runs, calls and payloads are in journal_calls.go.
 
 // errNotImplemented is the code of the 501 that an engine v2 endpoint answers before
 // it is built.
@@ -25,26 +27,6 @@ const errNotImplemented = "not_implemented"
 func writeNotImplemented(w http.ResponseWriter, operationID string) {
 	writeError(w, http.StatusNotImplemented, errNotImplemented,
 		"Engine v2 does not implement "+operationID+" yet.")
-}
-
-func (*Server) CreateRun(w http.ResponseWriter, _ *http.Request) {
-	writeNotImplemented(w, "createRun")
-}
-
-func (*Server) ListRuns(w http.ResponseWriter, _ *http.Request, _ ListRunsParams) {
-	writeNotImplemented(w, "listRuns")
-}
-
-func (*Server) GetRun(w http.ResponseWriter, _ *http.Request, _ RunId, _ GetRunParams) {
-	writeNotImplemented(w, "getRun")
-}
-
-func (*Server) FinishRun(w http.ResponseWriter, _ *http.Request, _ RunId) {
-	writeNotImplemented(w, "finishRun")
-}
-
-func (*Server) CancelRun(w http.ResponseWriter, _ *http.Request, _ RunId) {
-	writeNotImplemented(w, "cancelRun")
 }
 
 func (*Server) ForkRun(w http.ResponseWriter, _ *http.Request, _ RunId) {
@@ -67,24 +49,12 @@ func (*Server) GetRunToolCatalog(w http.ResponseWriter, _ *http.Request, _ RunId
 	writeNotImplemented(w, "getRunToolCatalog")
 }
 
-func (*Server) BeginCall(w http.ResponseWriter, _ *http.Request, _ RunId) {
-	writeNotImplemented(w, "beginCall")
-}
-
 func (*Server) ClaimCall(w http.ResponseWriter, _ *http.Request, _ RunId, _ StepSeq) {
 	writeNotImplemented(w, "claimCall")
 }
 
-func (*Server) CompleteCall(w http.ResponseWriter, _ *http.Request, _ RunId, _ StepSeq) {
-	writeNotImplemented(w, "completeCall")
-}
-
 func (*Server) AbandonCall(w http.ResponseWriter, _ *http.Request, _ RunId, _ StepSeq) {
 	writeNotImplemented(w, "abandonCall")
-}
-
-func (*Server) ResolveCall(w http.ResponseWriter, _ *http.Request) {
-	writeNotImplemented(w, "resolveCall")
 }
 
 func (*Server) GetUndoPlan(w http.ResponseWriter, _ *http.Request, _ RunId, _ GetUndoPlanParams) {
@@ -97,10 +67,6 @@ func (*Server) UndoRun(w http.ResponseWriter, _ *http.Request, _ RunId) {
 
 func (*Server) MarkUndoDone(w http.ResponseWriter, _ *http.Request, _ RunId, _ StepSeq) {
 	writeNotImplemented(w, "markUndoDone")
-}
-
-func (*Server) GetPayload(w http.ResponseWriter, _ *http.Request, _ string) {
-	writeNotImplemented(w, "getPayload")
 }
 
 func (*Server) ListGates(w http.ResponseWriter, _ *http.Request, _ ListGatesParams) {
@@ -142,13 +108,13 @@ func (s *Server) RegisterExecutor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var executor journal.Executor
-	if err := engine.WithTx(r.Context(), func(tx *journal.Tx) (err error) {
+	if err := engine.WithTx(r.Context(), func(ctx context.Context, tx *journal.Tx) (err error) {
 		if req.RunId != nil {
-			if _, err := tx.Run(r.Context(), *req.RunId); err != nil {
+			if _, err := tx.Run(ctx, *req.RunId); err != nil {
 				return err
 			}
 		}
-		executor, err = tx.RegisterExecutor(r.Context(), executorFromAPI(&req))
+		executor, err = tx.RegisterExecutor(ctx, executorFromAPI(&req))
 		return err
 	}); err != nil {
 		writeEngineV2Error(w, r, err)
@@ -266,11 +232,27 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "gate_conflict", "Another decision or claim on the gate came first.")
 	case errors.Is(err, journal.ErrTraceHasRun):
 		writeError(w, http.StatusConflict, "trace_has_run", "The trace has a run already.")
+	case errors.Is(err, calls.ErrInvalidCall):
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	case errors.Is(err, calls.ErrRunEnded):
+		writeError(w, http.StatusConflict, "run_ended", err.Error())
+	case errors.Is(err, calls.ErrNotAttached):
+		writeError(w, http.StatusConflict, "executor_not_attached", err.Error())
+	case errors.Is(err, calls.ErrCallIDReused):
+		writeError(w, http.StatusConflict, "client_call_id_reused", err.Error())
+	case errors.Is(err, calls.ErrNotHeld):
+		writeError(w, http.StatusConflict, "call_not_held", err.Error())
+	case errors.Is(err, journal.ErrPayloadTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large",
+			"The arguments are over 8 MiB. The call has no step; do not send it upstream.")
 	case errors.Is(err, supervisor.ErrStopping):
 		writeError(w, http.StatusServiceUnavailable, "server_stopping", "The server is stopping.")
 	case errors.As(err, &busy):
 		writeError(w, http.StatusServiceUnavailable, "engine_busy",
 			"Another program holds the write lock of the SQLite file. Nothing was written; try again.")
+	case r.Context().Err() != nil:
+		// The client is gone, and nothing failed.
+		writeError(w, http.StatusServiceUnavailable, "request_cancelled", "The client closed the request.")
 	default:
 		slog.ErrorContext(r.Context(), "engine_request_failed", "path", r.URL.Path, "err", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to handle the engine request")

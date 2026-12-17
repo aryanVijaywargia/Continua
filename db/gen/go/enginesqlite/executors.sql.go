@@ -16,7 +16,7 @@ SELECT executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, c
 `
 
 func (q *Queries) GetExecutor(ctx context.Context, executorID string) (EngineExecutor, error) {
-	row := q.db.QueryRowContext(ctx, getExecutor, executorID)
+	row := q.queryRow(ctx, q.getExecutorStmt, getExecutor, executorID)
 	var i EngineExecutor
 	err := row.Scan(
 		&i.ExecutorID,
@@ -75,7 +75,7 @@ type RegisterExecutorParams struct {
 // Registering an executor again updates it and keeps its first registered_at. Without a
 // run_id it also keeps the run that it is bound to.
 func (q *Queries) RegisterExecutor(ctx context.Context, arg RegisterExecutorParams) (EngineExecutor, error) {
-	row := q.db.QueryRowContext(ctx, registerExecutor,
+	row := q.queryRow(ctx, q.registerExecutorStmt, registerExecutor,
 		arg.ExecutorID,
 		arg.Kind,
 		arg.Server,
