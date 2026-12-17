@@ -204,7 +204,8 @@ Some clients give an MCP server only a few variables of their environment, so se
   that is not there: when the command has a connection to it, and Continua refuses the call or
   does not answer, the call fails, because Continua can know that the call ran before.
 - **Only JSON passes.** A line of the agent that is not valid JSON gets the error -32700, because
-  the command cannot see whether it has a tool call in it. The agent gets each answer of the MCP server, also one that is not valid
+  the command cannot see whether it has a tool call in it. The command also writes this error to
+  its standard error. The agent gets each answer of the MCP server, also one that is not valid
   JSON, for example with `NaN` in it. Continua cannot store such an answer, so the call is
   `in_doubt`.
 - **Secrets.** Continua stores the arguments and the results of the tool calls. It stores no

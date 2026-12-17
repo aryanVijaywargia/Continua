@@ -503,7 +503,7 @@ func TestLinesThatAreNotJSON(t *testing.T) {
 	s.send(" \t\r")
 	s.send(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
 	assert.Equal(t, doneLine(2), s.next())
-	s.end()
+	assert.Equal(t, len(tests), strings.Count(s.log(), "a line of the agent is not valid JSON"), "no request has the id null, so the log has it too")
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	assert.Len(t, server.got, 1, "also an empty line is no message")

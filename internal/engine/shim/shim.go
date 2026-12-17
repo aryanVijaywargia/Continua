@@ -303,7 +303,9 @@ func (s *shim) fromAgent(line []byte) {
 		return
 	}
 	if !json.Valid(line) {
-		// The upstream may read more than JSON, and the line can have a tools/call.
+		// The upstream may read more than JSON, and the line can have a tools/call. No request
+		// of the agent has the id null, so a person must be able to see the error too.
+		s.log.printf("a line of the agent is not valid JSON, so it did not go to the MCP server (error %d)", codeParseError)
 		s.agent.write(errorLine(json.RawMessage("null"), codeParseError,
 			"This line is not valid JSON, so Continua did not pass it on."))
 		return
