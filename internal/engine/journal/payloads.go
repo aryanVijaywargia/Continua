@@ -21,6 +21,9 @@ const (
 	MaxPayloadBytes = 8 << 20
 	// previewBytes is how much of a larger value PrepareTruncated keeps.
 	previewBytes = 1 << 20
+	// payloadBatch is the most payloads that one transaction of DeleteUnreferencedPayloads
+	// deletes.
+	payloadBatch = 100
 )
 
 // ErrPayloadTooLarge reports a value over MaxPayloadBytes.
@@ -137,6 +140,36 @@ func (t *Tx) PutPayload(ctx context.Context, p *PreparedPayload) (PayloadRef, er
 		return PayloadRef{}, fmt.Errorf("store payload %s: %w", p.ref.SHA256, err)
 	}
 	return p.ref, nil
+}
+
+// DeleteUnreferencedPayloads deletes the payloads that no run, step or gate references,
+// and returns how many it deleted. Each of its transactions deletes at most payloadBatch
+// rows, because each reads every reference while the journal's other writes wait. On a
+// file without the engine tables it deletes nothing and creates no table.
+//
+// Each transaction reads the references and deletes in one step, so it keeps a payload
+// that another write puts and references in its own transaction. A write that stores a
+// reference must therefore put the payload in that transaction (PutPayload), also in a
+// fork or a replay.
+func (s *Store) DeleteUnreferencedPayloads(ctx context.Context) (deleted int64, err error) {
+	exists, err := s.schemaExists(ctx)
+	if !exists {
+		return 0, err
+	}
+	for {
+		var n int64
+		err := s.WithTx(ctx, func(ctx context.Context, tx *Tx) (err error) {
+			n, err = tx.q.DeleteUnreferencedPayloads(ctx, payloadBatch)
+			return err
+		})
+		if err != nil {
+			return deleted, fmt.Errorf("delete the unreferenced payloads: %w", err)
+		}
+		deleted += n
+		if n < payloadBatch {
+			return deleted, nil
+		}
+	}
 }
 
 // Payload returns the bytes of the payload whose SHA-256, in lowercase hex, is hash.
