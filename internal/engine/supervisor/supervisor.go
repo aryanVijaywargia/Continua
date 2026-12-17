@@ -38,6 +38,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
@@ -93,9 +94,12 @@ type Supervisor struct {
 
 	// starting holds one value while Start, Close or the migration before a read runs: a
 	// mutex whose wait ends with the request. It guards unlock, which releases the owner
-	// lock and is nil while this process does not own the engine.
+	// lock and is nil while this process does not own the engine, and startErr.
 	starting chan struct{}
 	unlock   func()
+	// failedStarts counts the starts that failed, and startErr is the error of the last.
+	failedStarts atomic.Uint64
+	startErr     error
 
 	// mu guards the fields below. No database call runs under it.
 	mu sync.Mutex
@@ -130,22 +134,34 @@ func New(db *sqlite.Store, grace time.Duration) *Supervisor {
 // engine, and a later call tries again. It fails with journal.ErrSchemaTooNew on engine
 // tables that a newer continua migrated.
 //
-// A wait ends when Stop runs, with ErrStopping.
+// The calls that wait while one call starts the engine fail with it when it fails, at
+// once: while another program locks the file, each waiting request would otherwise wait
+// for the lock in turn (#688). A start that its caller's context ended answers only that
+// caller. A wait ends when Stop runs, with ErrStopping.
 func (s *Supervisor) Start(ctx context.Context) error {
 	return s.untilStop(ctx, s.start)
 }
 
-func (s *Supervisor) start(ctx context.Context) error {
+func (s *Supervisor) start(ctx context.Context) (err error) {
+	failed := s.failedStarts.Load()
 	if err := s.lockStarting(ctx); err != nil {
 		return err
 	}
 	defer s.unlockStarting()
-	if s.unlock != nil {
+	switch {
+	case s.unlock != nil:
 		return nil
-	}
-	if s.stopping.Err() != nil {
+	case s.stopping.Err() != nil:
 		return ErrStopping
+	case s.failedStarts.Load() != failed:
+		return s.startErr
 	}
+	defer func() {
+		if err != nil && ctx.Err() == nil {
+			s.startErr = err
+			s.failedStarts.Add(1)
+		}
+	}()
 	endTurn, err := s.db.Lock(ctx, turnLockKey)
 	if err != nil {
 		return fmt.Errorf("wait to own the engine: %w", err)
