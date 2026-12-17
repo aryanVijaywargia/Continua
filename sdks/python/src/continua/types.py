@@ -700,6 +700,248 @@ class Session(BaseModel):
     created_at: AwareDatetime
 
 
+class FieldModel(Enum):
+    """
+    status is running, completed or failed. kind is the span kind: llm, tool,
+    chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+    custom. kind, model and provider test a span; the other
+    fields test the trace. start_time is the trace start, or the time the server
+    received it. session_id is the session's id (a UUID), not its external id.
+    duration_ms has no value while a trace runs.
+
+    """
+
+    status = "status"
+    name = "name"
+    user_id = "user_id"
+    session_id = "session_id"
+    environment = "environment"
+    release = "release"
+    tags = "tags"
+    start_time = "start_time"
+    duration_ms = "duration_ms"
+    total_cost = "total_cost"
+    tokens_in = "tokens_in"
+    tokens_out = "tokens_out"
+    error_count = "error_count"
+    kind = "kind"
+    model = "model"
+    provider = "provider"
+    engine_run_id = "engine_run_id"
+    engine_parent_run_id = "engine_parent_run_id"
+    engine_root_run_id = "engine_root_run_id"
+    engine_instance_key = "engine_instance_key"
+    engine_definition_name = "engine_definition_name"
+    engine_definition_version = "engine_definition_version"
+    engine_run_status = "engine_run_status"
+    engine_child_key = "engine_child_key"
+    engine_child_depth = "engine_child_depth"
+    engine_projection_state = "engine_projection_state"
+
+
+class Op(Enum):
+    eq = "eq"
+    ne = "ne"
+    in_ = "in"
+    gte = "gte"
+    lte = "lte"
+    contains = "contains"
+    exists = "exists"
+
+
+class SearchFilter(BaseModel):
+    """
+    One condition: field op value. The ops a field takes depend on its type:
+    text fields (name, user_id, environment, release, model, provider,
+    engine_instance_key, engine_definition_name, engine_definition_version,
+    engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+    exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+    take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+    engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+    total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+    gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
+    ne also keeps rows where the field has no value. A filter on an engine field
+    keeps engine runs only.
+
+    """
+
+    field: FieldModel = Field(
+        ...,
+        description="status is running, completed or failed. kind is the span kind: llm, tool,\nchain, agent, retrieval, embedding, generation, evaluator, guardrail or\ncustom. kind, model and provider test a span; the other\nfields test the trace. start_time is the trace start, or the time the server\nreceived it. session_id is the session's id (a UUID), not its external id.\nduration_ms has no value while a trace runs.\n",
+    )
+    op: Op
+    value: Any | None = Field(
+        None,
+        description="A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.",
+    )
+
+
+class Field1(Enum):
+    """
+    status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
+    kind, model and provider test the span. trace_status, trace_name,
+    trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
+    trace_tokens_out test the span's trace, and so do user_id, session_id,
+    environment, release, tags, error_count and the engine fields, which a span
+    does not have. status and trace_status are running, completed or failed. kind
+    is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
+    evaluator, guardrail or custom. session_id is the session's id (a UUID), not
+    its external id. duration_ms and trace_duration_ms have no value before the
+    end of the span or trace.
+
+    """
+
+    status = "status"
+    name = "name"
+    user_id = "user_id"
+    session_id = "session_id"
+    environment = "environment"
+    release = "release"
+    tags = "tags"
+    start_time = "start_time"
+    duration_ms = "duration_ms"
+    total_cost = "total_cost"
+    tokens_in = "tokens_in"
+    tokens_out = "tokens_out"
+    error_count = "error_count"
+    kind = "kind"
+    model = "model"
+    provider = "provider"
+    engine_run_id = "engine_run_id"
+    engine_parent_run_id = "engine_parent_run_id"
+    engine_root_run_id = "engine_root_run_id"
+    engine_instance_key = "engine_instance_key"
+    engine_definition_name = "engine_definition_name"
+    engine_definition_version = "engine_definition_version"
+    engine_run_status = "engine_run_status"
+    engine_child_key = "engine_child_key"
+    engine_child_depth = "engine_child_depth"
+    engine_projection_state = "engine_projection_state"
+    trace_status = "trace_status"
+    trace_name = "trace_name"
+    trace_start_time = "trace_start_time"
+    trace_duration_ms = "trace_duration_ms"
+    trace_total_cost = "trace_total_cost"
+    trace_tokens_in = "trace_tokens_in"
+    trace_tokens_out = "trace_tokens_out"
+
+
+class SpanSearchFilter(BaseModel):
+    """
+    One condition: field op value. The ops a field takes depend on its type:
+    text fields (name, user_id, environment, release, model, provider,
+    engine_instance_key, engine_definition_name, engine_definition_version,
+    engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+    exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+    take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+    engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+    total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+    gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+    field with the prefix trace_ takes the ops of the field without it. ne also keeps
+    rows where the field has no value. A filter on an engine field keeps engine runs
+    only.
+
+    """
+
+    field: Field1 = Field(
+        ...,
+        description="status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,\nkind, model and provider test the span. trace_status, trace_name,\ntrace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and\ntrace_tokens_out test the span's trace, and so do user_id, session_id,\nenvironment, release, tags, error_count and the engine fields, which a span\ndoes not have. status and trace_status are running, completed or failed. kind\nis the span kind: llm, tool, chain, agent, retrieval, embedding, generation,\nevaluator, guardrail or custom. session_id is the session's id (a UUID), not\nits external id. duration_ms and trace_duration_ms have no value before the\nend of the span or trace.\n",
+    )
+    op: Op
+    value: Any | None = Field(
+        None,
+        description="A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.",
+    )
+
+
+class TraceSearchRequest(BaseModel):
+    query: str | None = Field(
+        None,
+        description="Keywords or a part of a name, message or id; no NUL character",
+        max_length=1000,
+    )
+    filters: list[SearchFilter] | None = Field(None, max_length=50)
+    limit: int | None = Field(20, ge=1, le=100)
+    cursor: str | None = Field(None, description="The next_cursor of the previous page")
+
+
+class Status5(Enum):
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class TraceSearchHit(BaseModel):
+    id: UUID
+    trace_id: str = Field(..., description="External trace identifier")
+    name: str
+    status: Status5
+    started_at: AwareDatetime
+    ended_at: AwareDatetime | None = None
+    duration_ms: int | None = None
+    total_spans: int | None = None
+    error_count: int | None = None
+    total_cost_usd: float | None = None
+    total_tokens_in: int | None = None
+    total_tokens_out: int | None = None
+    user_id: str | None = None
+    session_id: UUID | None = None
+    session_external_id: str | None = None
+
+
+class TraceSearchResponse(BaseModel):
+    traces: list[TraceSearchHit]
+    total: int = Field(..., description="The number of matching traces over every page")
+    next_cursor: str | None = Field(
+        None,
+        description="Pass as cursor to read the next page; absent on the last page",
+    )
+
+
+class SpanSearchRequest(BaseModel):
+    query: str = Field(
+        ...,
+        description="Keywords or a part of a name, status message or span id; no NUL character",
+        max_length=1000,
+        min_length=1,
+    )
+    filters: list[SpanSearchFilter] | None = Field(None, max_length=50)
+    limit: int | None = Field(20, ge=1, le=100)
+    cursor: str | None = Field(None, description="The next_cursor of the previous page")
+
+
+class Status6(Enum):
+    SCHEDULED = "SCHEDULED"
+    STARTED = "STARTED"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class SpanSearchHit(BaseModel):
+    id: UUID
+    trace_id: UUID
+    span_id: str = Field(..., description="External span identifier")
+    name: str
+    kind: Kind1
+    status: Status6
+    error_message: str | None = None
+    model: str | None = None
+    provider: str | None = None
+    started_at: AwareDatetime
+    latency_ms: int | None = None
+    snippet: str | None = Field(
+        None, description="The matched text, with each matched word between « and »"
+    )
+
+
+class SpanSearchResponse(BaseModel):
+    spans: list[SpanSearchHit]
+    next_cursor: str | None = Field(
+        None,
+        description="Pass as cursor to read the next page; absent on the last page",
+    )
+
+
 class SessionList(BaseModel):
     sessions: list[Session]
     total: int
@@ -740,7 +982,7 @@ class SessionNarrativeSummary(BaseModel):
     )
 
 
-class Status5(Enum):
+class Status7(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -815,7 +1057,7 @@ class CompareSemanticEventType(Enum):
     wait = "wait"
 
 
-class Kind2(Enum):
+class Kind3(Enum):
     """
     The span's ingest type in upper case; the default type is CUSTOM
     """
@@ -832,7 +1074,7 @@ class Kind2(Enum):
     CUSTOM = "CUSTOM"
 
 
-class Status7(Enum):
+class Status9(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -844,11 +1086,11 @@ class CompareSpanSummary(BaseModel):
     span_id: str
     parent_span_id: str | None = None
     name: str
-    kind: Kind2 = Field(
+    kind: Kind3 = Field(
         ...,
         description="The span's ingest type in upper case; the default type is CUSTOM",
     )
-    status: Status7
+    status: Status9
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     tokens_in: int | None = None
@@ -869,7 +1111,7 @@ class CompareSemanticSummary(BaseModel):
     payload: dict[str, Any] | None = None
 
 
-class Status8(Enum):
+class Status10(Enum):
     running = "running"
     completed = "completed"
     failed = "failed"
@@ -914,7 +1156,7 @@ class IngestSpanInput(BaseModel):
     )
     name: str
     type: Type1 | None = Type1.default
-    status: Status8 | None = Status8.running
+    status: Status10 | None = Status10.running
     status_message: str | None = None
     level: Level | None = Level.default
     start_time: AwareDatetime
@@ -1060,7 +1302,7 @@ class TimelineResponse(BaseModel):
     engine: Engine | None = None
 
 
-class Status10(Enum):
+class Status12(Enum):
     """
     `ok` when this request stored the batch. `duplicate` when the same batch with
     the same `batch_key` is already stored; this request stored nothing.
@@ -1072,7 +1314,7 @@ class Status10(Enum):
 
 
 class IngestResponse(BaseModel):
-    status: Status10 = Field(
+    status: Status12 = Field(
         ...,
         description="`ok` when this request stored the batch. `duplicate` when the same batch with\nthe same `batch_key` is already stored; this request stored nothing.\n",
     )
@@ -2082,7 +2324,7 @@ class SessionNarrativeTrace(BaseModel):
         ..., description="External trace identifier for the narrative trace."
     )
     name: str
-    status: Status5
+    status: Status7
     user_id: str | None = None
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -2109,7 +2351,7 @@ class CompareTraceHeader(BaseModel):
     id: UUID
     trace_id: str
     name: str
-    status: Status5
+    status: Status7
     user_id: str | None = None
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -2154,7 +2396,7 @@ class IngestTraceInput(BaseModel):
         None,
         description="Trace output data (any JSON-serializable value), truncated past 64 KB",
     )
-    status: Status8 | None = Status8.running
+    status: Status10 | None = Status10.running
     start_time: AwareDatetime | None = None
     end_time: AwareDatetime | None = Field(
         None, description="Must not be before start_time when the record sets both."

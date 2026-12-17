@@ -301,6 +301,47 @@ const (
 	RunStatusWaitingGate RunStatus = "waiting_gate"
 )
 
+// Defines values for SearchFilterField.
+const (
+	SearchFieldDurationMs              SearchFilterField = "duration_ms"
+	SearchFieldEngineChildDepth        SearchFilterField = "engine_child_depth"
+	SearchFieldEngineChildKey          SearchFilterField = "engine_child_key"
+	SearchFieldEngineDefinitionName    SearchFilterField = "engine_definition_name"
+	SearchFieldEngineDefinitionVersion SearchFilterField = "engine_definition_version"
+	SearchFieldEngineInstanceKey       SearchFilterField = "engine_instance_key"
+	SearchFieldEngineParentRunID       SearchFilterField = "engine_parent_run_id"
+	SearchFieldEngineProjectionState   SearchFilterField = "engine_projection_state"
+	SearchFieldEngineRootRunID         SearchFilterField = "engine_root_run_id"
+	SearchFieldEngineRunID             SearchFilterField = "engine_run_id"
+	SearchFieldEngineRunStatus         SearchFilterField = "engine_run_status"
+	SearchFieldEnvironment             SearchFilterField = "environment"
+	SearchFieldErrorCount              SearchFilterField = "error_count"
+	SearchFieldKind                    SearchFilterField = "kind"
+	SearchFieldModel                   SearchFilterField = "model"
+	SearchFieldName                    SearchFilterField = "name"
+	SearchFieldProvider                SearchFilterField = "provider"
+	SearchFieldRelease                 SearchFilterField = "release"
+	SearchFieldSessionID               SearchFilterField = "session_id"
+	SearchFieldStartTime               SearchFilterField = "start_time"
+	SearchFieldStatus                  SearchFilterField = "status"
+	SearchFieldTags                    SearchFilterField = "tags"
+	SearchFieldTokensIn                SearchFilterField = "tokens_in"
+	SearchFieldTokensOut               SearchFilterField = "tokens_out"
+	SearchFieldTotalCost               SearchFilterField = "total_cost"
+	SearchFieldUserID                  SearchFilterField = "user_id"
+)
+
+// Defines values for SearchFilterOp.
+const (
+	SearchOpContains SearchFilterOp = "contains"
+	SearchOpEq       SearchFilterOp = "eq"
+	SearchOpExists   SearchFilterOp = "exists"
+	SearchOpGte      SearchFilterOp = "gte"
+	SearchOpIn       SearchFilterOp = "in"
+	SearchOpLte      SearchFilterOp = "lte"
+	SearchOpNe       SearchFilterOp = "ne"
+)
+
 // Defines values for SessionNarrativeLineageType.
 const (
 	SessionNarrativeLineageTypeExplicit SessionNarrativeLineageType = "explicit"
@@ -335,6 +376,28 @@ const (
 	SpanStatusFAILED    SpanStatus = "FAILED"
 	SpanStatusSCHEDULED SpanStatus = "SCHEDULED"
 	SpanStatusSTARTED   SpanStatus = "STARTED"
+)
+
+// Defines values for SpanSearchHitKind.
+const (
+	SpanSearchHitKindAGENT      SpanSearchHitKind = "AGENT"
+	SpanSearchHitKindCHAIN      SpanSearchHitKind = "CHAIN"
+	SpanSearchHitKindCUSTOM     SpanSearchHitKind = "CUSTOM"
+	SpanSearchHitKindEMBEDDING  SpanSearchHitKind = "EMBEDDING"
+	SpanSearchHitKindEVALUATOR  SpanSearchHitKind = "EVALUATOR"
+	SpanSearchHitKindGENERATION SpanSearchHitKind = "GENERATION"
+	SpanSearchHitKindGUARDRAIL  SpanSearchHitKind = "GUARDRAIL"
+	SpanSearchHitKindLLM        SpanSearchHitKind = "LLM"
+	SpanSearchHitKindRETRIEVAL  SpanSearchHitKind = "RETRIEVAL"
+	SpanSearchHitKindTOOL       SpanSearchHitKind = "TOOL"
+)
+
+// Defines values for SpanSearchHitStatus.
+const (
+	SpanSearchHitStatusCOMPLETED SpanSearchHitStatus = "COMPLETED"
+	SpanSearchHitStatusFAILED    SpanSearchHitStatus = "FAILED"
+	SpanSearchHitStatusSCHEDULED SpanSearchHitStatus = "SCHEDULED"
+	SpanSearchHitStatusSTARTED   SpanSearchHitStatus = "STARTED"
 )
 
 // Defines values for StepEffect.
@@ -431,16 +494,16 @@ const (
 
 // Defines values for TraceDigestSpanKind.
 const (
-	AGENT      TraceDigestSpanKind = "AGENT"
-	CHAIN      TraceDigestSpanKind = "CHAIN"
-	CUSTOM     TraceDigestSpanKind = "CUSTOM"
-	EMBEDDING  TraceDigestSpanKind = "EMBEDDING"
-	EVALUATOR  TraceDigestSpanKind = "EVALUATOR"
-	GENERATION TraceDigestSpanKind = "GENERATION"
-	GUARDRAIL  TraceDigestSpanKind = "GUARDRAIL"
-	LLM        TraceDigestSpanKind = "LLM"
-	RETRIEVAL  TraceDigestSpanKind = "RETRIEVAL"
-	TOOL       TraceDigestSpanKind = "TOOL"
+	TraceDigestSpanKindAGENT      TraceDigestSpanKind = "AGENT"
+	TraceDigestSpanKindCHAIN      TraceDigestSpanKind = "CHAIN"
+	TraceDigestSpanKindCUSTOM     TraceDigestSpanKind = "CUSTOM"
+	TraceDigestSpanKindEMBEDDING  TraceDigestSpanKind = "EMBEDDING"
+	TraceDigestSpanKindEVALUATOR  TraceDigestSpanKind = "EVALUATOR"
+	TraceDigestSpanKindGENERATION TraceDigestSpanKind = "GENERATION"
+	TraceDigestSpanKindGUARDRAIL  TraceDigestSpanKind = "GUARDRAIL"
+	TraceDigestSpanKindLLM        TraceDigestSpanKind = "LLM"
+	TraceDigestSpanKindRETRIEVAL  TraceDigestSpanKind = "RETRIEVAL"
+	TraceDigestSpanKindTOOL       TraceDigestSpanKind = "TOOL"
 )
 
 // Defines values for TraceDigestSpanStatus.
@@ -493,6 +556,13 @@ const (
 	TraceFindFieldName          TraceFindField = "name"
 	TraceFindFieldOutput        TraceFindField = "output"
 	TraceFindFieldStatusMessage TraceFindField = "status_message"
+)
+
+// Defines values for TraceSearchHitStatus.
+const (
+	TraceSearchHitStatusCOMPLETED TraceSearchHitStatus = "COMPLETED"
+	TraceSearchHitStatusFAILED    TraceSearchHitStatus = "FAILED"
+	TraceSearchHitStatusRUNNING   TraceSearchHitStatus = "RUNNING"
 )
 
 // Defines values for UndoDoneOutcome.
@@ -2046,6 +2116,42 @@ type RunStep struct {
 	UndoState UndoState `json:"undo_state"`
 }
 
+// SearchFilter One condition: field op value. The ops a field takes depend on its type:
+// text fields (name, user_id, environment, release, model, provider,
+// engine_instance_key, engine_definition_name, engine_definition_version,
+// engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+// exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+// take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+// engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+// total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+// gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
+// ne also keeps rows where the field has no value. A filter on an engine field
+// keeps engine runs only.
+type SearchFilter struct {
+	// Field status is running, completed or failed. kind is the span kind: llm, tool,
+	// chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+	// custom. kind, model and provider test a span; the other
+	// fields test the trace. start_time is the trace start, or the time the server
+	// received it. session_id is the session's id (a UUID), not its external id.
+	// duration_ms has no value while a trace runs.
+	Field SearchFilterField `json:"field"`
+	Op    SearchFilterOp    `json:"op"`
+
+	// Value A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.
+	Value interface{} `json:"value,omitempty"`
+}
+
+// SearchFilterField status is running, completed or failed. kind is the span kind: llm, tool,
+// chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+// custom. kind, model and provider test a span; the other
+// fields test the trace. start_time is the trace start, or the time the server
+// received it. session_id is the session's id (a UUID), not its external id.
+// duration_ms has no value while a trace runs.
+type SearchFilterField string
+
+// SearchFilterOp defines model for SearchFilter.Op.
+type SearchFilterOp string
+
 // SemanticDiffGroup defines model for SemanticDiffGroup.
 type SemanticDiffGroup struct {
 	BaselineEvent  *CompareSemanticSummary   `json:"baseline_event"`
@@ -2266,6 +2372,64 @@ type SpanPayload struct {
 
 	// TotalChars Length of the whole payload text in characters
 	TotalChars *int `json:"total_chars,omitempty"`
+}
+
+// SpanSearchFilter One condition: field op value. The ops a field takes depend on its type:
+// text fields (name, user_id, environment, release, model, provider,
+// engine_instance_key, engine_definition_name, engine_definition_version,
+// engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+// exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+// take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+// engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+// total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+// gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+// field with the prefix trace_ takes the ops of the field without it. ne also keeps
+// rows where the field has no value. A filter on an engine field keeps engine runs
+// only.
+type SpanSearchFilter = SearchFilter
+
+// SpanSearchHit defines model for SpanSearchHit.
+type SpanSearchHit struct {
+	ErrorMessage *string            `json:"error_message,omitempty"`
+	Id           openapi_types.UUID `json:"id"`
+	Kind         SpanSearchHitKind  `json:"kind"`
+	LatencyMs    *int64             `json:"latency_ms,omitempty"`
+	Model        *string            `json:"model,omitempty"`
+	Name         string             `json:"name"`
+	Provider     *string            `json:"provider,omitempty"`
+
+	// Snippet The matched text, with each matched word between « and »
+	Snippet *string `json:"snippet,omitempty"`
+
+	// SpanId External span identifier
+	SpanId    string              `json:"span_id"`
+	StartedAt time.Time           `json:"started_at"`
+	Status    SpanSearchHitStatus `json:"status"`
+	TraceId   openapi_types.UUID  `json:"trace_id"`
+}
+
+// SpanSearchHitKind defines model for SpanSearchHit.Kind.
+type SpanSearchHitKind string
+
+// SpanSearchHitStatus defines model for SpanSearchHit.Status.
+type SpanSearchHitStatus string
+
+// SpanSearchRequest defines model for SpanSearchRequest.
+type SpanSearchRequest struct {
+	// Cursor The next_cursor of the previous page
+	Cursor  *string             `json:"cursor,omitempty"`
+	Filters *[]SpanSearchFilter `json:"filters,omitempty"`
+	Limit   *int                `json:"limit,omitempty"`
+
+	// Query Keywords or a part of a name, status message or span id; no NUL character
+	Query string `json:"query"`
+}
+
+// SpanSearchResponse defines model for SpanSearchResponse.
+type SpanSearchResponse struct {
+	// NextCursor Pass as cursor to read the next page; absent on the last page
+	NextCursor *string         `json:"next_cursor,omitempty"`
+	Spans      []SpanSearchHit `json:"spans"`
 }
 
 // StepEffect defines model for StepEffect.
@@ -2590,6 +2754,51 @@ type TraceList struct {
 	Traces []Trace `json:"traces"`
 }
 
+// TraceSearchHit defines model for TraceSearchHit.
+type TraceSearchHit struct {
+	DurationMs        *int64               `json:"duration_ms,omitempty"`
+	EndedAt           *time.Time           `json:"ended_at,omitempty"`
+	ErrorCount        *int                 `json:"error_count,omitempty"`
+	Id                openapi_types.UUID   `json:"id"`
+	Name              string               `json:"name"`
+	SessionExternalId *string              `json:"session_external_id,omitempty"`
+	SessionId         *openapi_types.UUID  `json:"session_id,omitempty"`
+	StartedAt         time.Time            `json:"started_at"`
+	Status            TraceSearchHitStatus `json:"status"`
+	TotalCostUsd      *float32             `json:"total_cost_usd,omitempty"`
+	TotalSpans        *int                 `json:"total_spans,omitempty"`
+	TotalTokensIn     *int64               `json:"total_tokens_in,omitempty"`
+	TotalTokensOut    *int64               `json:"total_tokens_out,omitempty"`
+
+	// TraceId External trace identifier
+	TraceId string  `json:"trace_id"`
+	UserId  *string `json:"user_id,omitempty"`
+}
+
+// TraceSearchHitStatus defines model for TraceSearchHit.Status.
+type TraceSearchHitStatus string
+
+// TraceSearchRequest defines model for TraceSearchRequest.
+type TraceSearchRequest struct {
+	// Cursor The next_cursor of the previous page
+	Cursor  *string         `json:"cursor,omitempty"`
+	Filters *[]SearchFilter `json:"filters,omitempty"`
+	Limit   *int            `json:"limit,omitempty"`
+
+	// Query Keywords or a part of a name, message or id; no NUL character
+	Query *string `json:"query,omitempty"`
+}
+
+// TraceSearchResponse defines model for TraceSearchResponse.
+type TraceSearchResponse struct {
+	// NextCursor Pass as cursor to read the next page; absent on the last page
+	NextCursor *string `json:"next_cursor,omitempty"`
+
+	// Total The number of matching traces over every page
+	Total  int              `json:"total"`
+	Traces []TraceSearchHit `json:"traces"`
+}
+
 // UndoDoneOutcome `done`: the user did the compensation by hand. `skipped`: leave the step as it
 // is and go on. `retry`: run a failed compensation again.
 type UndoDoneOutcome string
@@ -2780,6 +2989,12 @@ type GetSessionNarrativeParams struct {
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
+// SearchSpansParams defines parameters for SearchSpans.
+type SearchSpansParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
 // ListTracesParams defines parameters for ListTraces.
 type ListTracesParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -2794,7 +3009,7 @@ type ListTracesParams struct {
 	// SessionId Filter by session id (the id field of a session).
 	SessionId *openapi_types.UUID `form:"session_id,omitempty" json:"session_id,omitempty"`
 
-	// Q Full-text search query (searches trace name and user_id)
+	// Q Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
 	// SortBy Sort traces by started time. Ignored when q is present.
@@ -2866,6 +3081,12 @@ type ListTracesParamsStatus string
 
 // ListTracesParamsEngineRunStatus defines parameters for ListTraces.
 type ListTracesParamsEngineRunStatus string
+
+// SearchTracesParams defines parameters for SearchTraces.
+type SearchTracesParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
 
 // GetTraceParams defines parameters for GetTrace.
 type GetTraceParams struct {
@@ -3004,6 +3225,12 @@ type CreateProjectJSONRequestBody = CreateProjectRequest
 
 // UpdateProjectJSONRequestBody defines body for UpdateProject for application/json ContentType.
 type UpdateProjectJSONRequestBody = UpdateProjectRequest
+
+// SearchSpansJSONRequestBody defines body for SearchSpans for application/json ContentType.
+type SearchSpansJSONRequestBody = SpanSearchRequest
+
+// SearchTracesJSONRequestBody defines body for SearchTraces for application/json ContentType.
+type SearchTracesJSONRequestBody = TraceSearchRequest
 
 // ResolveCallJSONRequestBody defines body for ResolveCall for application/json ContentType.
 type ResolveCallJSONRequestBody = CallBeginRequest
@@ -3279,9 +3506,15 @@ type ServerInterface interface {
 	// Get a session narrative by ID
 	// (GET /api/sessions/{id}/narrative)
 	GetSessionNarrative(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetSessionNarrativeParams)
+	// Search spans by keyword
+	// (POST /api/spans/search)
+	SearchSpans(w http.ResponseWriter, r *http.Request, params SearchSpansParams)
 	// List traces
 	// (GET /api/traces)
 	ListTraces(w http.ResponseWriter, r *http.Request, params ListTracesParams)
+	// Search traces
+	// (POST /api/traces/search)
+	SearchTraces(w http.ResponseWriter, r *http.Request, params SearchTracesParams)
 	// Get a trace by ID
 	// (GET /api/traces/{id})
 	GetTrace(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetTraceParams)
@@ -3531,9 +3764,21 @@ func (_ Unimplemented) GetSessionNarrative(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// Search spans by keyword
+// (POST /api/spans/search)
+func (_ Unimplemented) SearchSpans(w http.ResponseWriter, r *http.Request, params SearchSpansParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // List traces
 // (GET /api/traces)
 func (_ Unimplemented) ListTraces(w http.ResponseWriter, r *http.Request, params ListTracesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Search traces
+// (POST /api/traces/search)
+func (_ Unimplemented) SearchTraces(w http.ResponseWriter, r *http.Request, params SearchTracesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4325,6 +4570,39 @@ func (siw *ServerInterfaceWrapper) GetSessionNarrative(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// SearchSpans operation middleware
+func (siw *ServerInterfaceWrapper) SearchSpans(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchSpansParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchSpans(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListTraces operation middleware
 func (siw *ServerInterfaceWrapper) ListTraces(w http.ResponseWriter, r *http.Request) {
 
@@ -4533,6 +4811,39 @@ func (siw *ServerInterfaceWrapper) ListTraces(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListTraces(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SearchTraces operation middleware
+func (siw *ServerInterfaceWrapper) SearchTraces(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchTracesParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchTraces(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6737,7 +7048,13 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/sessions/{id}/narrative", wrapper.GetSessionNarrative)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/spans/search", wrapper.SearchSpans)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/traces", wrapper.ListTraces)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/traces/search", wrapper.SearchTraces)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/traces/{id}", wrapper.GetTrace)

@@ -20,6 +20,10 @@ const MaxBodySize = 5 * 1024 * 1024
 const (
 	defaultPageLimit = int32(50)
 	maxPageLimit     = int32(200)
+	// The search endpoints are tools too: a small page keeps a result within a model's
+	// result budget.
+	defaultSearchLimit = int32(20)
+	maxSearchLimit     = int32(100)
 )
 
 // Server implements the ServerInterface for the Continua API.

@@ -46,9 +46,12 @@
 //     trace's total cost is the sum rounded to 6 decimals.
 //   - The span triggers of the schema keep a trace's span totals, so RollupTrace reads
 //     the trace row only (#522).
-//   - Search matches with LIKE, whose case folding covers ASCII letters only: "É" does
-//     not match "é", where Postgres ILIKE folds every letter. There is no full-text
-//     search, so no word or stem matches (see ListTracesFiltered).
+//   - Search finds words with the FTS5 table fts_meta, which folds case and diacritics
+//     but has no stemmer: "checkouts" does not match "checkout", where Postgres matches
+//     word stems (#614). The substring match is a LIKE, whose case folding covers ASCII
+//     letters only. A trace search is newest first in each group of matches unless
+//     filter.ByRank is set, where Postgres always ranks the matches (see
+//     ListTracesFiltered and SearchSpans).
 //   - A JSON document reads back as the text that was stored. Postgres jsonb reformats
 //     it and reorders its keys.
 //   - TryLock takes an OS file lock in place of an advisory lock.
@@ -352,6 +355,9 @@ func (s *Store) writeTx(ctx context.Context, fn func(*Tx) error) error {
 		tx := &Tx{q: s.writeQ.WithTx(sqlTx), sql: sqlTx, now: time.Now().UnixMicro()}
 		if err := fn(tx); err != nil {
 			return conflictOrErr(err)
+		}
+		if err := tx.q.IndexNewRows(ctx); err != nil {
+			return conflictOrErr(fmt.Errorf("index new rows: %w", err))
 		}
 		if err := sqlTx.Commit(); err != nil {
 			return conflictOrErr(fmt.Errorf("commit transaction: %w", err))

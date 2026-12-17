@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,18 +20,48 @@ import (
 // CONTINUA_TEST_STORE=postgres selects the Postgres store on TEST_DATABASE_URL (#452).
 func NewStore(t *testing.T) store.Store {
 	t.Helper()
+	s, _ := newStore(t)
+	return s
+}
+
+// NewStoreAndExec returns NewStore's store and a function that runs a statement on its
+// database, for the columns that no store.Tx method writes, such as the engine columns
+// of a trace. The statement names its arguments $1, $2 and so on, in order.
+func NewStoreAndExec(t *testing.T) (s store.Store, exec func(query string, args ...any)) {
+	t.Helper()
+	ctx := context.Background()
+	s, path := newStore(t)
+	if pgStore, ok := s.(*pg.Store); ok {
+		return s, func(query string, args ...any) {
+			_, err := pgStore.Pool().Exec(ctx, query, args...)
+			require.NoError(t, err)
+		}
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	return s, func(query string, args ...any) {
+		_, err := db.ExecContext(ctx, query, args...)
+		require.NoError(t, err)
+	}
+}
+
+// newStore returns the store of NewStore, and the path of its file on SQLite.
+func newStore(t *testing.T) (s store.Store, path string) {
+	t.Helper()
 	switch kind := os.Getenv("CONTINUA_TEST_STORE"); kind {
 	case "", "sqlite":
-		s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "continua.db"))
+		path := filepath.Join(t.TempDir(), "continua.db")
+		s, err := sqlite.Open(context.Background(), path)
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, s.Close()) })
-		return s
+		return s, path
 	case "postgres":
 		require.NotEmpty(t, os.Getenv("TEST_DATABASE_URL"), "CONTINUA_TEST_STORE=postgres needs TEST_DATABASE_URL")
-		return pg.New(TestDB(t))
+		return pg.New(TestDB(t)), ""
 	default:
 		t.Fatalf("CONTINUA_TEST_STORE=%q: want sqlite or postgres", kind)
-		return nil
+		return nil, ""
 	}
 }
 

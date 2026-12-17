@@ -2157,7 +2157,7 @@ paths:
         name: list_traces
         readOnly: true
         maxResultBytes: 24000
-        description: 'List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q searches trace names and user ids. Returns each trace''s id, name, status, timings, token and cost totals, error count and url. Page with limit and offset; a page cut to fit has next_offset, the offset of the next trace.'
+        description: 'List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q is a keyword search over traces and their spans. Returns each trace''s id, name, status, timings, token and cost totals, error count and url. Page with limit and offset; a page cut to fit has next_offset, the offset of the next trace.'
       summary: List traces
       tags:
         - Traces
@@ -2183,9 +2183,10 @@ paths:
             format: uuid
         - name: q
           in: query
-          description: Full-text search query (searches trace name and user_id)
+          description: Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character.
           schema:
             type: string
+            maxLength: 1000
         - name: sort_by
           in: query
           description: Sort traces by started time. Ignored when q is present.
@@ -2323,6 +2324,130 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: The search took longer than 15 seconds; use fewer or rarer words
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/traces/search:
+    post:
+      operationId: searchTraces
+      summary: Search traces
+      description: |
+        Finds traces with typed filters and an optional keyword query. Each filter tests
+        one field; a trace must pass all of them. The span fields (kind, model, provider)
+        keep a trace when one of its spans passes all of the filters on them.
+
+        Without a query the newest trace is first, and a cursor continues after the last
+        trace of its page. With a query, the traces with a field equal to it are first,
+        then the traces that match in their own fields, then those that match in a span
+        only; the best match is first in each group. New traces change the ranks, so with
+        a query a trace can move between two pages.
+
+        A query matches, without case, as a part of the trace's name, trace_id, user id
+        or session external id, or of a span's name, status message or span id. A query
+        of 8 to 36 hex digits and dashes also matches as a part of the trace's id. A
+        query also matches word by word, in any order. On the default SQLite store, every
+        word must be in those fields of the trace, or of one span; a word matches without
+        case and accents, but not by its stem. On a Postgres store, a word matches by its
+        English stem, and only in the trace's name and user id, or in a span's name.
+      tags:
+        - Traces
+      x-continua-tool:
+        name: search_traces
+        readOnly: true
+        maxResultBytes: 24000
+        description: Find traces with typed filters and an optional keyword query. Returns ids, rollups (duration, spans, errors, cost, tokens) and deep links. One span must pass all the kind, model and provider filters. So ne on one of them keeps a trace that has the value on one span and not on another. With a query, new traces can shift the next page, so a trace can repeat or be missed.
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TraceSearchRequest'
+      responses:
+        '200':
+          description: The page of matching traces
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TraceSearchResponse'
+        '400':
+          description: The query is too long or has a NUL character (code invalid_request); a filter names an unknown field, an op that its field does not take, or a value of the wrong type, or there are too many filters or values (code invalid_filter); or the cursor is not valid (code invalid_cursor)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: The search took longer than 15 seconds; use fewer or rarer words
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/spans/search:
+    post:
+      operationId: searchSpans
+      summary: Search spans by keyword
+      description: |
+        Finds spans by a keyword query on their name, status message and span id, best
+        match first. The query matches as a part of one of them, or when every one of its
+        words is in them, without case. On the default SQLite store a word also matches
+        without accents, but not by its stem; on a Postgres store it matches by its
+        English stem, in the name and status message only. The snippet shows each matched
+        word between « and ». A span that matched only a part of a word has no snippet on
+        SQLite, and one without marks on Postgres.
+
+        The filters test the span, except those on a field that only a trace has, such as
+        user_id, and those with the prefix trace_, such as trace_status: they test the
+        span's trace.
+      tags:
+        - Spans
+      x-continua-tool:
+        name: search_spans
+        readOnly: true
+        maxResultBytes: 24000
+        description: Keyword search over span names, status messages and span ids. The filters status, name, start_time, duration_ms, total_cost, tokens_in and tokens_out test the span; trace_status and the other trace_ fields test its trace. The answer gives duration_ms as latency_ms, and status running as SCHEDULED or STARTED. Returns trace and span ids, a snippet of the match and a deep link. New spans can shift the next page, so a span can repeat or be missed.
+      parameters:
+        - $ref: '#/components/parameters/SelectedProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SpanSearchRequest'
+      responses:
+        '200':
+          description: The page of matching spans
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpanSearchResponse'
+        '400':
+          description: The query is blank, is too long or has a NUL character (code invalid_request); a filter is not valid (code invalid_filter); or the cursor is not valid (code invalid_cursor)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: The search took longer than 15 seconds; use fewer or rarer words
           content:
             application/json:
               schema:
@@ -4748,6 +4873,369 @@ components:
         created_at:
           type: string
           format: date-time
+    SearchFilter:
+      type: object
+      description: |
+        One condition: field op value. The ops a field takes depend on its type:
+        text fields (name, user_id, environment, release, model, provider,
+        engine_instance_key, engine_definition_name, engine_definition_version,
+        engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+        exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+        take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+        engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+        total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+        gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
+        ne also keeps rows where the field has no value. A filter on an engine field
+        keeps engine runs only.
+      required:
+        - field
+        - op
+      properties:
+        field:
+          type: string
+          description: |
+            status is running, completed or failed. kind is the span kind: llm, tool,
+            chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+            custom. kind, model and provider test a span; the other
+            fields test the trace. start_time is the trace start, or the time the server
+            received it. session_id is the session's id (a UUID), not its external id.
+            duration_ms has no value while a trace runs.
+          enum:
+            - status
+            - name
+            - user_id
+            - session_id
+            - environment
+            - release
+            - tags
+            - start_time
+            - duration_ms
+            - total_cost
+            - tokens_in
+            - tokens_out
+            - error_count
+            - kind
+            - model
+            - provider
+            - engine_run_id
+            - engine_parent_run_id
+            - engine_root_run_id
+            - engine_instance_key
+            - engine_definition_name
+            - engine_definition_version
+            - engine_run_status
+            - engine_child_key
+            - engine_child_depth
+            - engine_projection_state
+          x-enum-varnames:
+            - SearchFieldStatus
+            - SearchFieldName
+            - SearchFieldUserID
+            - SearchFieldSessionID
+            - SearchFieldEnvironment
+            - SearchFieldRelease
+            - SearchFieldTags
+            - SearchFieldStartTime
+            - SearchFieldDurationMs
+            - SearchFieldTotalCost
+            - SearchFieldTokensIn
+            - SearchFieldTokensOut
+            - SearchFieldErrorCount
+            - SearchFieldKind
+            - SearchFieldModel
+            - SearchFieldProvider
+            - SearchFieldEngineRunID
+            - SearchFieldEngineParentRunID
+            - SearchFieldEngineRootRunID
+            - SearchFieldEngineInstanceKey
+            - SearchFieldEngineDefinitionName
+            - SearchFieldEngineDefinitionVersion
+            - SearchFieldEngineRunStatus
+            - SearchFieldEngineChildKey
+            - SearchFieldEngineChildDepth
+            - SearchFieldEngineProjectionState
+        op:
+          type: string
+          enum:
+            - eq
+            - ne
+            - in
+            - gte
+            - lte
+            - contains
+            - exists
+          x-enum-varnames:
+            - SearchOpEq
+            - SearchOpNe
+            - SearchOpIn
+            - SearchOpGte
+            - SearchOpLte
+            - SearchOpContains
+            - SearchOpExists
+        value:
+          description: A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.
+    SpanSearchFilter:
+      type: object
+      x-go-type: SearchFilter
+      description: |
+        One condition: field op value. The ops a field takes depend on its type:
+        text fields (name, user_id, environment, release, model, provider,
+        engine_instance_key, engine_definition_name, engine_definition_version,
+        engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+        exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+        take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+        engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+        total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+        gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+        field with the prefix trace_ takes the ops of the field without it. ne also keeps
+        rows where the field has no value. A filter on an engine field keeps engine runs
+        only.
+      required:
+        - field
+        - op
+      properties:
+        field:
+          type: string
+          description: |
+            status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
+            kind, model and provider test the span. trace_status, trace_name,
+            trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
+            trace_tokens_out test the span's trace, and so do user_id, session_id,
+            environment, release, tags, error_count and the engine fields, which a span
+            does not have. status and trace_status are running, completed or failed. kind
+            is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
+            evaluator, guardrail or custom. session_id is the session's id (a UUID), not
+            its external id. duration_ms and trace_duration_ms have no value before the
+            end of the span or trace.
+          enum:
+            - status
+            - name
+            - user_id
+            - session_id
+            - environment
+            - release
+            - tags
+            - start_time
+            - duration_ms
+            - total_cost
+            - tokens_in
+            - tokens_out
+            - error_count
+            - kind
+            - model
+            - provider
+            - engine_run_id
+            - engine_parent_run_id
+            - engine_root_run_id
+            - engine_instance_key
+            - engine_definition_name
+            - engine_definition_version
+            - engine_run_status
+            - engine_child_key
+            - engine_child_depth
+            - engine_projection_state
+            - trace_status
+            - trace_name
+            - trace_start_time
+            - trace_duration_ms
+            - trace_total_cost
+            - trace_tokens_in
+            - trace_tokens_out
+        op:
+          type: string
+          enum:
+            - eq
+            - ne
+            - in
+            - gte
+            - lte
+            - contains
+            - exists
+        value:
+          description: A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.
+    TraceSearchRequest:
+      type: object
+      properties:
+        query:
+          type: string
+          maxLength: 1000
+          description: Keywords or a part of a name, message or id; no NUL character
+        filters:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SearchFilter'
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+        cursor:
+          type: string
+          description: The next_cursor of the previous page
+    TraceSearchHit:
+      type: object
+      x-continua-entity: trace
+      required:
+        - id
+        - trace_id
+        - name
+        - status
+        - started_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        trace_id:
+          type: string
+          description: External trace identifier
+        name:
+          type: string
+        status:
+          type: string
+          enum:
+            - RUNNING
+            - COMPLETED
+            - FAILED
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        duration_ms:
+          type: integer
+          format: int64
+        total_spans:
+          type: integer
+        error_count:
+          type: integer
+        total_cost_usd:
+          type: number
+        total_tokens_in:
+          type: integer
+          format: int64
+        total_tokens_out:
+          type: integer
+          format: int64
+        user_id:
+          type: string
+        session_id:
+          type: string
+          format: uuid
+        session_external_id:
+          type: string
+    TraceSearchResponse:
+      type: object
+      required:
+        - traces
+        - total
+      properties:
+        traces:
+          type: array
+          items:
+            $ref: '#/components/schemas/TraceSearchHit'
+        total:
+          type: integer
+          description: The number of matching traces over every page
+        next_cursor:
+          type: string
+          description: Pass as cursor to read the next page; absent on the last page
+    SpanSearchRequest:
+      type: object
+      required:
+        - query
+      properties:
+        query:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: Keywords or a part of a name, status message or span id; no NUL character
+        filters:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SpanSearchFilter'
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+        cursor:
+          type: string
+          description: The next_cursor of the previous page
+    SpanSearchHit:
+      type: object
+      x-continua-entity: span
+      required:
+        - id
+        - trace_id
+        - span_id
+        - name
+        - kind
+        - status
+        - started_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        trace_id:
+          type: string
+          format: uuid
+        span_id:
+          type: string
+          description: External span identifier
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+            - LLM
+            - TOOL
+            - CHAIN
+            - AGENT
+            - RETRIEVAL
+            - EMBEDDING
+            - GENERATION
+            - EVALUATOR
+            - GUARDRAIL
+            - CUSTOM
+        status:
+          type: string
+          enum:
+            - SCHEDULED
+            - STARTED
+            - COMPLETED
+            - FAILED
+        error_message:
+          type: string
+          x-continua-untrusted: span.error_message
+        model:
+          type: string
+        provider:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        latency_ms:
+          type: integer
+          format: int64
+        snippet:
+          type: string
+          x-continua-untrusted: span.snippet
+          description: The matched text, with each matched word between « and »
+    SpanSearchResponse:
+      type: object
+      required:
+        - spans
+      properties:
+        spans:
+          type: array
+          items:
+            $ref: '#/components/schemas/SpanSearchHit'
+        next_cursor:
+          type: string
+          description: Pass as cursor to read the next page; absent on the last page
     SessionList:
       type: object
       required:
