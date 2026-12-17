@@ -47,7 +47,7 @@ type message struct {
 }
 
 // parseMessage reads a line. One that is no object has no fields, and an object that is not
-// valid JSON only its method and its id. The fields are in a map because their names are
+// valid JSON only those of looseFields. The fields are in a map because their names are
 // case-sensitive, unlike in a struct.
 func parseMessage(line []byte) message {
 	m := message{line: line}
@@ -91,7 +91,8 @@ func looseFields(line []byte) map[string]json.RawMessage {
 		case '{', '[':
 			depth++
 		case '}', ']':
-			if depth--; depth == 0 {
+			depth--
+			if depth == 0 {
 				return fields // what comes after the object is text
 			}
 		case ':':
