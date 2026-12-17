@@ -55,8 +55,6 @@ var (
 	ErrRunActive = errors.New("a run of this thread is active: wait for it or cancel it")
 	// ErrTooManyRuns reports that the server is at its limit of active runs.
 	ErrTooManyRuns = fmt.Errorf("the server works on %d runs already: wait for one or cancel it", maxActive)
-	// ErrDailyCap reports that today's runs used the daily token cap.
-	ErrDailyCap = errors.New("the daily token cap is used up: raise it in the AI settings, or wait until 00:00 UTC")
 	// ErrNeedsTools reports a run that the configured model cannot do without tool calls.
 	ErrNeedsTools = errors.New("the model does not call tools, so it can only answer in fast mode about an open trace or session")
 	// ErrStopping reports that the server is shutting down.
@@ -186,10 +184,10 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 	if !caps.Tools && (req.Mode == ModePro || focus.TraceID == uuid.Nil && focus.SessionID == uuid.Nil) {
 		return store.AIRun{}, ErrNeedsTools
 	}
-	if over, err := overDailyCap(ctx, r.store, &model); err != nil {
+	if over, err := ai.OverDailyCap(ctx, r.store, model.DailyTokenCap, 1); err != nil {
 		return store.AIRun{}, err
 	} else if over {
-		return store.AIRun{}, ErrDailyCap
+		return store.AIRun{}, ai.ErrDailyCap
 	}
 
 	id, err := uuid.NewV7()
@@ -208,7 +206,7 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 		focus:               focus,
 		limits:              budget,
 		ledger:              newLedger(),
-		prompt:              promptFor(caps, focus),
+		prompt:              promptFor(caps, focus, model.Semantic),
 		tokensPerByte:       1.0 / bytesPerToken,
 		resultTokensPerByte: 1.0 / denseBytesPerToken,
 		past:                map[string]pastCall{},
@@ -375,23 +373,6 @@ func (r *Runner) Stop() {
 	}
 	r.mu.Unlock()
 	r.wg.Wait()
-}
-
-// overDailyCap reports that the runs of all projects used the model's daily token cap.
-func overDailyCap(ctx context.Context, s store.Store, model *ai.Model) (bool, error) {
-	if model.DailyTokenCap == 0 {
-		return false, nil
-	}
-	used, err := s.AITokensOn(ctx, today())
-	if err != nil {
-		return false, fmt.Errorf("read today's token usage: %w", err)
-	}
-	return used >= model.DailyTokenCap, nil
-}
-
-// today returns the UTC day of store.AIUsage.
-func today() string {
-	return time.Now().UTC().Format(time.DateOnly)
 }
 
 // validText replaces what Postgres refuses in a text: the NUL character and invalid UTF-8.

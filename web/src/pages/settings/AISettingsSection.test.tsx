@@ -108,6 +108,9 @@ function fakeServer(
     if (url.pathname === '/api/ai/settings/test' && method === 'POST') {
       return test();
     }
+    if (url.pathname === '/api/ai/semantic') {
+      return jsonResponse({ code: 'internal_error', message: 'Not part of these tests' }, 500);
+    }
     throw new Error(`Unhandled request: ${method} ${url.pathname}`);
   });
   vi.stubGlobal('fetch', fetchMock);

@@ -611,7 +611,7 @@ func TestDailyTokenCap(t *testing.T) {
 		ToolCalls: []llm.ToolCall{llmtest.Call("list_spans", fmt.Sprintf(`{"id":%q}`, uuid.New()))},
 		Usage:     llm.Usage{InputTokens: 900_000, OutputTokens: 200_000},
 	})
-	used, err := w.store.AITokensOn(context.Background(), today())
+	used, err := w.store.AITokensOn(context.Background(), ai.Today())
 	require.NoError(t, err)
 	w.models.model.DailyTokenCap = used + 1_000_000
 
@@ -621,7 +621,7 @@ func TestDailyTokenCap(t *testing.T) {
 	assert.Len(t, w.script.Requests(), 1)
 
 	_, err = w.Start(context.Background(), w.project.ID, w.thread.ID, fast("And now?"))
-	require.ErrorIs(t, err, ErrDailyCap)
+	require.ErrorIs(t, err, ai.ErrDailyCap)
 }
 
 func TestCancelStopsARun(t *testing.T) {
@@ -1200,6 +1200,31 @@ func TestToolsetIsReadOnlyAndStable(t *testing.T) {
 	}
 	p := fullPrompt()
 	t.Logf("the system prompt and the tools block have %d bytes", p.size())
+}
+
+// The model gets the argument mode only while the semantic search is on: without it, a call
+// with mode fails, and the argument takes room in a small context window.
+func TestTheSearchModeNeedsTheSemanticSearch(t *testing.T) {
+	t.Parallel()
+	for _, on := range []bool{false, true} {
+		w := newWorld(t, llmtest.Turn{Text: []string{"It failed."}})
+		w.models.model.Semantic = on
+		w.ask(t, fast("Why did it fail?"))
+
+		withMode := []string{}
+		for _, tool := range w.script.Requests()[0].Tools {
+			var schema struct{ Properties map[string]any }
+			require.NoError(t, json.Unmarshal(tool.InputSchema, &schema))
+			if _, ok := schema.Properties["mode"]; ok {
+				withMode = append(withMode, tool.Name)
+			}
+		}
+		want := []string{}
+		if on {
+			want = []string{"search_spans", "search_traces"}
+		}
+		assert.ElementsMatch(t, want, withMode)
+	}
 }
 
 // A run can end while a client starts to watch it. The channel of a run that was active

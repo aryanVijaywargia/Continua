@@ -15,8 +15,8 @@ import (
 )
 
 // The system prompt and the tools block are the cached prefix of every request. Both are
-// the same bytes for each run, mode and project on a large context window: what differs
-// goes into the messages.
+// the same bytes for each run, mode and project on a large context window, until the user
+// turns the semantic search on or off: what differs goes into the messages.
 
 const systemPrompt = `You are the debugging assistant of Continua, which records what AI agents do. A trace is one run of an agent. A span is one step of a trace, such as a model call or a tool call. A session groups traces. An engine run is a durable workflow run that has a trace. You answer a developer's questions about this recorded data.
 
@@ -95,12 +95,25 @@ func (p *prompt) size() int {
 	return size
 }
 
-// fullPrompt has every read-only tool of the registry, in its order, which is fixed.
-var fullPrompt = sync.OnceValue(func() prompt {
+// semanticPrompt has every read-only tool of the registry, in its order, which is fixed.
+var semanticPrompt = sync.OnceValue(func() prompt {
 	full := prompt{system: systemPrompt}
 	for i := range tools.Registry {
 		if tool := &tools.Registry[i]; tool.ReadOnly {
 			full.tools = append(full.tools, llm.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema})
+		}
+	}
+	return full
+})
+
+// fullPrompt is semanticPrompt for a run without the semantic search: the search tools have
+// no argument mode, which would only make their calls fail.
+var fullPrompt = sync.OnceValue(func() prompt {
+	full := semanticPrompt()
+	full.tools = slices.Clone(full.tools)
+	for i := range full.tools {
+		if tool := &full.tools[i]; tool.Name == "search_traces" || tool.Name == "search_spans" {
+			tool.InputSchema = withProperties(tool.InputSchema, func(name string) bool { return name != "mode" })
 		}
 	}
 	return full
@@ -116,8 +129,11 @@ var listTracesArgs = []string{
 // the tools that read one trace. It leaves out get_trace_digest when the digest is in the
 // context. Without a trace there it has list_traces: the narrative of a session can lose
 // its last traces to a cut. A tool that is new in the registry does not make it larger.
-func promptFor(caps llm.Caps, focus Focus) prompt {
+func promptFor(caps llm.Caps, focus Focus, semantic bool) prompt {
 	full := fullPrompt()
+	if semantic {
+		full = semanticPrompt()
+	}
 	compact := full.size()/bytesPerToken > caps.ContextWindow/3
 	switch {
 	case !compact && caps.Tools:
@@ -138,22 +154,22 @@ func promptFor(caps llm.Caps, focus Focus) prompt {
 		}
 		if tool.Name == "list_traces" {
 			tool.Description = "List the traces of the project, newest first. q is a keyword search. Returns each trace's id, name, status, timings and totals."
-			tool.InputSchema = withProperties(tool.InputSchema, listTracesArgs)
+			tool.InputSchema = withProperties(tool.InputSchema, func(name string) bool { return slices.Contains(listTracesArgs, name) })
 		}
 		p.tools = append(p.tools, tool)
 	}
 	return p
 }
 
-// withProperties returns the schema of an object, of the registry, with the named
-// properties only. The others stay valid arguments: the model does not know of them.
-func withProperties(schema json.RawMessage, names []string) json.RawMessage {
+// withProperties returns the schema of an object, of the registry, with the properties that
+// keep names only. The others stay valid arguments: the model does not know of them.
+func withProperties(schema json.RawMessage, keep func(name string) bool) json.RawMessage {
 	var object map[string]json.RawMessage
 	var properties map[string]json.RawMessage
 	if err := errors.Join(json.Unmarshal(schema, &object), json.Unmarshal(object["properties"], &properties)); err != nil {
 		panic(fmt.Sprintf("agent: the schema of a tool: %v", err))
 	}
-	maps.DeleteFunc(properties, func(name string, _ json.RawMessage) bool { return !slices.Contains(names, name) })
+	maps.DeleteFunc(properties, func(name string, _ json.RawMessage) bool { return !keep(name) })
 	object["properties"] = encode(properties)
 	return encode(object)
 }

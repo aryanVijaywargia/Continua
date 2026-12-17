@@ -182,7 +182,8 @@ func TestDenseResultsKeepTheInputTokenLimit(t *testing.T) {
 	}
 }
 
-// A small context window gets a few tools, by what the user looks at.
+// A small context window gets a few tools, by what the user looks at. The semantic search,
+// which adds an argument to tools that only a large window has, does not change them.
 func TestPromptFor(t *testing.T) {
 	t.Parallel()
 	names := func(p prompt) []string {
@@ -205,15 +206,21 @@ func TestPromptFor(t *testing.T) {
 		{"no tools", llm.Caps{ContextWindow: smallWindow}, trace, []string{}},
 		{"a large window", llm.Caps{Tools: true, ContextWindow: 32_768}, trace, names(fullPrompt())},
 	} {
-		p := promptFor(tc.caps, tc.focus)
+		p := promptFor(tc.caps, tc.focus, false)
 		assert.Equal(t, tc.tools, names(p), tc.name)
 		assert.Equal(t, tc.caps.ContextWindow < 32_768, p.system == compactSystemPrompt, tc.name)
 		if tc.caps.ContextWindow == smallWindow {
 			assert.Less(t, p.size(), 7500, tc.name)
 		}
+		semantic := promptFor(tc.caps, tc.focus, true)
+		if tc.caps.ContextWindow < 32_768 {
+			assert.Equal(t, p, semantic, tc.name)
+		} else {
+			assert.Equal(t, semanticPrompt(), semantic, tc.name)
+		}
 	}
 
-	p := promptFor(llm.Caps{Tools: true, ContextWindow: smallWindow}, Focus{})
+	p := promptFor(llm.Caps{Tools: true, ContextWindow: smallWindow}, Focus{}, false)
 	var schema struct {
 		Type       string
 		Properties map[string]json.RawMessage

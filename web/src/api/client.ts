@@ -1151,6 +1151,29 @@ export async function testAISettings(): Promise<AISettingsTest> {
   return fetchAPI<AISettingsTest>('/api/ai/settings/test', withJsonBody());
 }
 
+export type SemanticSettings = components['schemas']['AISemanticSettings'];
+export type SemanticSettingsUpdate = components['schemas']['AISemanticSettingsUpdate'];
+
+/** The settings of the semantic search, with the index of the page's project. */
+export async function fetchSemanticSettings(): Promise<SemanticSettings> {
+  return fetchAPI<SemanticSettings>('/api/ai/semantic');
+}
+
+/** Changes the fields that update names. The API key goes in the body only. */
+export async function updateSemanticSettings(
+  update: SemanticSettingsUpdate
+): Promise<SemanticSettings> {
+  return fetchAPI<SemanticSettings>('/api/ai/semantic', {
+    method: 'PUT',
+    body: JSON.stringify(update),
+  });
+}
+
+/** Deletes the semantic index of the page's project. */
+export async function deleteSemanticIndex(): Promise<SemanticSettings> {
+  return fetchAPI<SemanticSettings>('/api/ai/semantic/index', { method: 'DELETE' });
+}
+
 export type AIEntity = components['schemas']['AIEntity'];
 export type AIRun = components['schemas']['AIRun'];
 export type AIRunContext = components['schemas']['AIRunContext'];

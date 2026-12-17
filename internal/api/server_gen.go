@@ -426,6 +426,13 @@ const (
 	SearchOpNe       SearchFilterOp = "ne"
 )
 
+// Defines values for SearchMode.
+const (
+	Hybrid   SearchMode = "hybrid"
+	Keyword  SearchMode = "keyword"
+	Semantic SearchMode = "semantic"
+)
+
 // Defines values for SessionNarrativeLineageType.
 const (
 	SessionNarrativeLineageTypeExplicit SessionNarrativeLineageType = "explicit"
@@ -776,9 +783,12 @@ type AIKeySource string
 // AIProviderInfo defines model for AIProviderInfo.
 type AIProviderInfo struct {
 	// BaseUrl The endpoint that the provider uses when none is configured.
-	BaseUrl  string `json:"base_url"`
-	Name     string `json:"name"`
-	NeedsKey bool   `json:"needs_key"`
+	BaseUrl string `json:"base_url"`
+
+	// EmbeddingModel The embedding model that the semantic search uses when none is configured.
+	EmbeddingModel *string `json:"embedding_model,omitempty"`
+	Name           string  `json:"name"`
+	NeedsKey       bool    `json:"needs_key"`
 }
 
 // AIRun defines model for AIRun.
@@ -906,6 +916,72 @@ type AIRunUsage struct {
 
 // AIScopeKind What a thread is about.
 type AIScopeKind string
+
+// AISemanticIndex The semantic index of the selected project.
+type AISemanticIndex struct {
+	// Coverage The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+	Coverage  SearchIndexCoverage `json:"coverage"`
+	Documents int64               `json:"documents"`
+
+	// Error Why the index stopped the last time; absent when it did not.
+	Error *string `json:"error,omitempty"`
+
+	// RemainingDocuments An estimate, from the newest traces, of the spans and traces that still have to go to the embedding model.
+	RemainingDocuments int64 `json:"remaining_documents"`
+
+	// RemainingTokens An estimate of the tokens of those.
+	RemainingTokens int64 `json:"remaining_tokens"`
+
+	// SkippedDocuments The documents that the embedding model refused, for example because the text is too long for it. A semantic search does not find them.
+	SkippedDocuments int64 `json:"skipped_documents"`
+
+	// Stored Whether the project has an index, also one of an earlier model or redaction setting. The other fields describe only the index of the current settings.
+	Stored bool `json:"stored"`
+}
+
+// AISemanticSettings defines model for AISemanticSettings.
+type AISemanticSettings struct {
+	BaseUrl string `json:"base_url"`
+
+	// ConsentRequired Whether the user must agree before data goes to `remote_host`.
+	ConsentRequired bool `json:"consent_required"`
+
+	// DailyTokenCap The cap of the AI settings, which the tokens of the index count in. 0 means no cap.
+	DailyTokenCap int64 `json:"daily_token_cap"`
+	Enabled       bool  `json:"enabled"`
+
+	// Index The semantic index of the selected project.
+	Index AISemanticIndex `json:"index"`
+
+	// KeySet Whether the provider has an API key.
+	KeySet bool   `json:"key_set"`
+	Model  string `json:"model"`
+
+	// Provider The provider of the embedding model, one of the `providers`; empty when none is configured.
+	Provider string `json:"provider"`
+
+	// Providers The providers with embedding models.
+	Providers []AIProviderInfo `json:"providers"`
+
+	// RemoteHost The host of the provider when it is not this machine; empty for a local model.
+	RemoteHost string `json:"remote_host"`
+
+	// Supported Whether the store has a semantic index. The Postgres store has none.
+	Supported bool `json:"supported"`
+
+	// TokensToday The tokens that all AI features used in this UTC day.
+	TokensToday int64 `json:"tokens_today"`
+}
+
+// AISemanticSettingsUpdate defines model for AISemanticSettingsUpdate.
+type AISemanticSettingsUpdate struct {
+	ApiKey      *string `json:"api_key,omitempty"`
+	BaseUrl     *string `json:"base_url,omitempty"`
+	ConsentHost *string `json:"consent_host,omitempty"`
+	Enabled     *bool   `json:"enabled,omitempty"`
+	Model       *string `json:"model,omitempty"`
+	Provider    *string `json:"provider,omitempty"`
+}
 
 // AISettings defines model for AISettings.
 type AISettings struct {
@@ -2647,6 +2723,12 @@ type SearchFilterField string
 // SearchFilterOp defines model for SearchFilter.Op.
 type SearchFilterOp string
 
+// SearchIndexCoverage The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+type SearchIndexCoverage = float64
+
+// SearchMode Match words, meaning or both. The last two need semantic search on in Settings.
+type SearchMode string
+
 // SemanticDiffGroup defines model for SemanticDiffGroup.
 type SemanticDiffGroup struct {
 	BaselineEvent  *CompareSemanticSummary   `json:"baseline_event"`
@@ -2914,12 +2996,18 @@ type SpanSearchRequest struct {
 	Filters *[]SpanSearchFilter `json:"filters,omitempty"`
 	Limit   *int                `json:"limit,omitempty"`
 
+	// Mode Match words, meaning or both. The last two need semantic search on in Settings.
+	Mode *SearchMode `json:"mode,omitempty"`
+
 	// Query Keywords or a part of a name, status message or span id; no NUL character
 	Query string `json:"query"`
 }
 
 // SpanSearchResponse defines model for SpanSearchResponse.
 type SpanSearchResponse struct {
+	// IndexCoverage The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+	IndexCoverage *SearchIndexCoverage `json:"index_coverage,omitempty"`
+
 	// NextCursor Pass as cursor to read the next page; absent on the last page
 	NextCursor *string         `json:"next_cursor,omitempty"`
 	Spans      []SpanSearchHit `json:"spans"`
@@ -3282,16 +3370,22 @@ type TraceSearchRequest struct {
 	Filters *[]SearchFilter `json:"filters,omitempty"`
 	Limit   *int            `json:"limit,omitempty"`
 
+	// Mode Match words, meaning or both. The last two need semantic search on in Settings.
+	Mode *SearchMode `json:"mode,omitempty"`
+
 	// Query Keywords or a part of a name, message or id; no NUL character
 	Query *string `json:"query,omitempty"`
 }
 
 // TraceSearchResponse defines model for TraceSearchResponse.
 type TraceSearchResponse struct {
+	// IndexCoverage The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+	IndexCoverage *SearchIndexCoverage `json:"index_coverage,omitempty"`
+
 	// NextCursor Pass as cursor to read the next page; absent on the last page
 	NextCursor *string `json:"next_cursor,omitempty"`
 
-	// Total The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound.
+	// Total The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound. Mode semantic and hybrid count only the traces that they rank.
 	Total  int              `json:"total"`
 	Traces []TraceSearchHit `json:"traces"`
 }
@@ -3450,6 +3544,24 @@ type StreamAIRunEventsParams struct {
 
 	// After The `seq` of the last event that the client has.
 	After *int64 `form:"after,omitempty" json:"after,omitempty"`
+}
+
+// GetAISemanticParams defines parameters for GetAISemantic.
+type GetAISemanticParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// UpdateAISemanticParams defines parameters for UpdateAISemantic.
+type UpdateAISemanticParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// DeleteAISemanticIndexParams defines parameters for DeleteAISemanticIndex.
+type DeleteAISemanticIndexParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
 // GetAISettingsParams defines parameters for GetAISettings.
@@ -3774,6 +3886,9 @@ type GetUndoPlanParams struct {
 // OTLPTracesJSONBody defines parameters for OTLPTraces.
 type OTLPTracesJSONBody = openapi_types.File
 
+// UpdateAISemanticJSONRequestBody defines body for UpdateAISemantic for application/json ContentType.
+type UpdateAISemanticJSONRequestBody = AISemanticSettingsUpdate
+
 // UpdateAISettingsJSONRequestBody defines body for UpdateAISettings for application/json ContentType.
 type UpdateAISettingsJSONRequestBody = AISettingsUpdate
 
@@ -4045,6 +4160,15 @@ type ServerInterface interface {
 	// Follow an AI run
 	// (GET /api/ai/runs/{id}/events)
 	StreamAIRunEvents(w http.ResponseWriter, r *http.Request, id AIRunId, params StreamAIRunEventsParams)
+	// Read the settings and the index of the semantic search
+	// (GET /api/ai/semantic)
+	GetAISemantic(w http.ResponseWriter, r *http.Request, params GetAISemanticParams)
+	// Change the settings of the semantic search
+	// (PUT /api/ai/semantic)
+	UpdateAISemantic(w http.ResponseWriter, r *http.Request, params UpdateAISemanticParams)
+	// Delete the semantic index of the project
+	// (DELETE /api/ai/semantic/index)
+	DeleteAISemanticIndex(w http.ResponseWriter, r *http.Request, params DeleteAISemanticIndexParams)
 	// Read the AI settings
 	// (GET /api/ai/settings)
 	GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams)
@@ -4297,6 +4421,24 @@ func (_ Unimplemented) CancelAIRun(w http.ResponseWriter, r *http.Request, id AI
 // Follow an AI run
 // (GET /api/ai/runs/{id}/events)
 func (_ Unimplemented) StreamAIRunEvents(w http.ResponseWriter, r *http.Request, id AIRunId, params StreamAIRunEventsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read the settings and the index of the semantic search
+// (GET /api/ai/semantic)
+func (_ Unimplemented) GetAISemantic(w http.ResponseWriter, r *http.Request, params GetAISemanticParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Change the settings of the semantic search
+// (PUT /api/ai/semantic)
+func (_ Unimplemented) UpdateAISemantic(w http.ResponseWriter, r *http.Request, params UpdateAISemanticParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Delete the semantic index of the project
+// (DELETE /api/ai/semantic/index)
+func (_ Unimplemented) DeleteAISemanticIndex(w http.ResponseWriter, r *http.Request, params DeleteAISemanticIndexParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4866,6 +5008,105 @@ func (siw *ServerInterfaceWrapper) StreamAIRunEvents(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StreamAIRunEvents(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAISemantic operation middleware
+func (siw *ServerInterfaceWrapper) GetAISemantic(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAISemanticParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAISemantic(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAISemantic operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAISemantic(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateAISemanticParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAISemantic(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteAISemanticIndex operation middleware
+func (siw *ServerInterfaceWrapper) DeleteAISemanticIndex(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteAISemanticIndexParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteAISemanticIndex(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8006,6 +8247,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/ai/runs/{id}/events", wrapper.StreamAIRunEvents)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/semantic", wrapper.GetAISemantic)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/ai/semantic", wrapper.UpdateAISemantic)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/ai/semantic/index", wrapper.DeleteAISemanticIndex)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/ai/settings", wrapper.GetAISettings)

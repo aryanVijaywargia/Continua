@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // Provider streams model turns from one model.
@@ -198,6 +199,8 @@ type APIError struct {
 	// StatusCode is the HTTP status, or 0 for an error inside a stream.
 	StatusCode int
 	Message    string
+	// RetryAfter is how long the server asks to wait, or 0.
+	RetryAfter time.Duration
 }
 
 func (e *APIError) Error() string {
@@ -226,6 +229,8 @@ type Spec struct {
 	// KeyEnv is the environment variable that holds the provider's API key, or "" for
 	// a local server, which needs none.
 	KeyEnv string
+	// EmbeddingModel is the provider's usual embedding model, or "" for none.
+	EmbeddingModel string
 	// Caps is what the provider's models can do before a test measures them. A local
 	// server's model gets no tools until it passes the test.
 	Caps Caps
@@ -235,10 +240,13 @@ var specs = []Spec{
 	{Name: "anthropic", API: AnthropicMessages, BaseURL: "https://api.anthropic.com", KeyEnv: "ANTHROPIC_API_KEY",
 		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 200_000, Cache: true}},
 	{Name: "openai", API: OpenAIChat, BaseURL: "https://api.openai.com/v1", KeyEnv: "OPENAI_API_KEY",
-		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000, Cache: true}},
+		EmbeddingModel: "text-embedding-3-small",
+		Caps:           Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000, Cache: true}},
 	{Name: "openrouter", API: OpenAIChat, BaseURL: "https://openrouter.ai/api/v1", KeyEnv: "OPENROUTER_API_KEY",
-		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
-	{Name: "ollama", API: OpenAIChat, BaseURL: "http://localhost:11434/v1", Caps: Caps{ContextWindow: 8192}},
+		EmbeddingModel: "openai/text-embedding-3-small",
+		Caps:           Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
+	{Name: "ollama", API: OpenAIChat, BaseURL: "http://localhost:11434/v1", EmbeddingModel: "nomic-embed-text",
+		Caps: Caps{ContextWindow: 8192}},
 	{Name: "lmstudio", API: OpenAIChat, BaseURL: "http://localhost:1234/v1", Caps: Caps{ContextWindow: 8192}},
 	{Name: "llamacpp", API: OpenAIChat, BaseURL: "http://localhost:8080/v1", Caps: Caps{ContextWindow: 8192}},
 }
@@ -259,6 +267,9 @@ func LookupSpec(name string) (Spec, error) {
 	}
 	return Spec{}, fmt.Errorf("%w %q: want one of %s", ErrUnknownProvider, name, strings.Join(names, ", "))
 }
+
+// Embeds reports whether the provider has embedding models.
+func (s *Spec) Embeds() bool { return s.API != AnthropicMessages }
 
 // Specs returns the specs of the providers, in a fixed order.
 func Specs() []Spec {
