@@ -230,6 +230,7 @@ func TestParse_Rejects(t *testing.T) {
 		{name: "project_id in the path", old: "- name: id\n", new: "- name: project_id\n", wantErr: "an input cannot be named project_id"},
 		{name: "include_payload", old: "- name: id\n", new: "- name: include_payload\n", wantErr: "an input cannot be named include_payload"},
 		{name: "payload-free values that are no list", old: kind, new: kind + "\n          x-continua-payload-free: true", wantErr: "input kind: x-continua-payload-free: want a list of values"},
+		{name: "payload-free values that are empty", old: kind, new: kind + "\n          x-continua-payload-free:", wantErr: "input kind: x-continua-payload-free: want a list of values"},
 		{name: "payload-free values of a scalar", old: kind, new: kind + "\n          x-continua-payload-free: [a]", wantErr: "a is not a string in the enum of an array input"},
 		{name: "a payload-free value outside the enum", old: kind, new: "schema: {type: array, items: {type: string, enum: [a, b]}}\n          x-continua-payload-free: [a, c]", wantErr: "c is not a string in the enum of an array input"},
 		{name: "a required input without a payload-free value", old: "                filter:\n", new: "                filter:\n                  x-continua-payload-free: []\n", wantErr: "input filter: x-continua-payload-free: a required input needs a value"},

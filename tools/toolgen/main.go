@@ -256,7 +256,7 @@ func parseExtension(v any) (tool, error) {
 func (d *doc) input(t *tool, item, op node) error {
 	properties := node{}
 	var required []string
-	add := func(name string, schema node, isRequired bool, payloadFree any) error {
+	add := func(name string, schema node, isRequired bool, input node) error {
 		if name == "project_id" {
 			return errors.New("an input cannot be named project_id: the dispatcher sets the project")
 		}
@@ -270,7 +270,8 @@ func (d *doc) input(t *tool, item, op node) error {
 		if isRequired {
 			required = append(required, name)
 		}
-		if payloadFree == nil {
+		payloadFree, marked := input["x-continua-payload-free"]
+		if !marked {
 			return nil
 		}
 		free, err := freeValues(payloadFree, schema, isRequired)
@@ -309,7 +310,7 @@ func (d *doc) input(t *tool, item, op node) error {
 			return fmt.Errorf("parameter %s: a %s parameter cannot be a tool input", name, in)
 		}
 		isRequired, _ := p["required"].(bool)
-		if err := add(name, schema, isRequired || in == "path", p["x-continua-payload-free"]); err != nil {
+		if err := add(name, schema, isRequired || in == "path", p); err != nil {
 			return err
 		}
 	}
@@ -325,7 +326,7 @@ func (d *doc) input(t *tool, item, op node) error {
 			return fmt.Errorf("body property %s: %w", name, err)
 		}
 		t.bodyParams = append(t.bodyParams, name)
-		if err := add(name, schema, slices.Contains(bodyRequired, any(name)), raw["x-continua-payload-free"]); err != nil {
+		if err := add(name, schema, slices.Contains(bodyRequired, any(name)), raw); err != nil {
 			return err
 		}
 	}
