@@ -25,6 +25,9 @@ import (
 // shortGrace is the start grace of a test in which no executor has to attach again.
 const shortGrace = time.Millisecond
 
+// leaveWait is how long a write waits for another live pass that made the same call.
+const leaveWait = 250 * time.Millisecond
+
 // fixture is an engine with one open run.
 type fixture struct {
 	db      *sqlite.Store
@@ -425,6 +428,120 @@ func TestTwoLivePassesBothRunTheirCalls(t *testing.T) {
 	assert.Equal(t, int64(1), up.run(t, f, c.mergeCall(`{}`)).Step.Seq)
 	assert.Equal(t, int64(2), up.run(t, f, d.mergeCall(`{}`)).Step.Seq)
 	assert.Equal(t, 2, up.calls)
+}
+
+// The server learns that a pass died when its attachment ends, and the next pass can begin
+// a call before that. A write that would run beside an equal one of the other pass waits for
+// it a moment, and then gets what that pass left. Every other call is answered at once.
+func TestAWriteWaitsForAPassThatLeaves(t *testing.T) {
+	t.Parallel()
+	const leaves = 40 * time.Millisecond
+	merge := func(a *agent) *calls.Call { return a.mergeCall(`{}`) }
+	second := func(a *agent) *calls.Call { merge(a); return merge(a) }
+	read := func(a *agent) *calls.Call { return a.readCall(`{}`) }
+	for _, tt := range []struct {
+		name string
+		// before is the call of the first pass, which got a result unless it is running.
+		before    func(*agent) *calls.Call
+		running   bool
+		next      func(*agent) *calls.Call
+		stays     bool
+		want      calls.Action
+		wantAfter time.Duration
+	}{
+		{name: "result", before: merge, next: merge, want: calls.ActionReplay, wantAfter: leaves},
+		{name: "result of another occurrence", before: second, next: merge, want: calls.ActionReplay, wantAfter: leaves},
+		{name: "no result", before: merge, running: true, next: merge, want: calls.ActionDeny, wantAfter: leaves},
+		{name: "no result of another occurrence", before: second, running: true, next: merge, want: calls.ActionDeny, wantAfter: leaves},
+		{
+			name: "step with other arguments", before: func(a *agent) *calls.Call { return a.stepCall("charge", `{"at":1}`) },
+			next: func(a *agent) *calls.Call { return a.stepCall("charge", `{"at":2}`) }, want: calls.ActionReplay, wantAfter: leaves,
+		},
+		{name: "the other pass lives on", before: merge, next: merge, stays: true, want: calls.ActionExecute, wantAfter: leaveWait},
+		{name: "another call", before: merge, next: func(a *agent) *calls.Call { return a.mergeCall(`{"pr":2}`) }, want: calls.ActionExecute},
+		{name: "a read", before: read, next: read, want: calls.ActionExecute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				first, next := f.attach(t, "shim-1"), f.attach(t, "shim-2")
+				c := tt.before(first)
+				if began := f.begin(t, c); !tt.running {
+					f.complete(t, &began, c.ClientCallID, `"done"`)
+				}
+				if !tt.stays {
+					time.AfterFunc(leaves, first.die)
+				}
+				start := time.Now()
+				answer := f.begin(t, tt.next(next))
+				assert.Equal(t, tt.want, answer.Action)
+				assert.Equal(t, tt.wantAfter, time.Since(start))
+				time.Sleep(leaves)
+			})
+		})
+	}
+}
+
+// Two new passes wait for one that leaves. One gets its result and is now itself a live pass
+// with the same call, for which the other waits only the rest of its time.
+func TestTwoWritesWaitForOnePass(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const leaves = 40 * time.Millisecond
+		f := newFixture(t, shortGrace)
+		first := f.attach(t, "shim-1")
+		c := first.mergeCall(`{}`)
+		began := f.begin(t, c)
+		f.complete(t, &began, c.ClientCallID, `"done"`)
+		time.AfterFunc(leaves, first.die)
+
+		start := time.Now()
+		var mu sync.Mutex
+		after := make(map[calls.Action]time.Duration)
+		var wg sync.WaitGroup
+		for _, next := range []*agent{f.attach(t, "shim-2"), f.attach(t, "shim-3")} {
+			wg.Go(func() {
+				answer := f.begin(t, next.mergeCall(`{}`))
+				mu.Lock()
+				defer mu.Unlock()
+				after[answer.Action] = time.Since(start)
+			})
+		}
+		wg.Wait()
+		assert.Equal(t, map[calls.Action]time.Duration{calls.ActionReplay: leaves, calls.ActionExecute: leaveWait}, after)
+	})
+}
+
+// The wait for another pass ends with the request, and when the server stops. No step
+// begins then.
+func TestTheWaitForAnotherPassEnds(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		end  func(f *fixture, cancel func())
+		want error
+	}{
+		{"the caller leaves", func(_ *fixture, cancel func()) { cancel() }, context.Canceled},
+		{"the server stops", func(f *fixture, _ func()) { f.engine.Stop() }, supervisor.ErrStopping},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				first, second := f.attach(t, "shim-1"), f.attach(t, "shim-2")
+				f.begin(t, first.mergeCall(`{}`))
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				time.AfterFunc(time.Millisecond, func() { tt.end(f, cancel) })
+				start := time.Now()
+				_, err := calls.Begin(ctx, f.engine, f.project, f.run.ID, second.mergeCall(`{}`))
+				require.ErrorIs(t, err, tt.want)
+				assert.Equal(t, time.Millisecond, time.Since(start))
+				assert.Len(t, f.detail(t).Steps, 1)
+			})
+		})
+	}
 }
 
 // After a new pass took a step over, the caller that had it neither runs it again with a
@@ -979,7 +1096,7 @@ func TestANewPassDuringTheStartGrace(t *testing.T) {
 				assert.Equal(t, tt.wantSeq, answer.Step.Seq)
 				want := grace
 				if tt.comesBack {
-					want = time.Second
+					want = time.Second + leaveWait
 				}
 				assert.Equal(t, want, time.Since(start))
 			})

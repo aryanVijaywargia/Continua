@@ -16,7 +16,9 @@
 // occurrence by occurrence. What is left at other occurrences goes to the calls that find
 // none at their own. A pass gets a step once. A pass is dead when its executor is gone for
 // the supervisor. The steps of a pass whose executor lives, or may still attach again, are
-// not touched: two agents that work in one run at the same time both run their calls.
+// not touched: two agents that work in one run at the same time both run their calls. The
+// server sees a death a little late, so a write that another live pass made too waits for
+// that pass a moment (leaveWait) before it runs.
 //
 // A write runs at most once without a decision of a user. A write that ran when its
 // executor died may have reached the upstream, so nobody gets Execute for it again, and
@@ -38,6 +40,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -196,6 +199,19 @@ func (e undecidedError) Error() string {
 	return fmt.Sprintf("whether executor %q is alive is not known yet", e.executorID)
 }
 
+// leaveWait is how long a write waits for another pass that made the same call and looks
+// alive. The server sees the end of an attachment a little after the executor is gone: in
+// less than 1 ms on a free machine, and in up to 166 ms in a crash test on one CPU.
+const leaveWait = 250 * time.Millisecond
+
+// leavingError reports that a write would run beside an equal call of another pass whose
+// executor looks alive, and can be one that just died.
+type leavingError struct{ executorIDs []string }
+
+func (e leavingError) Error() string {
+	return fmt.Sprintf("executors %q have the same call and hold an attachment", e.executorIDs)
+}
+
 func begin(
 	ctx context.Context, engine *supervisor.Supervisor, c *Call,
 	findRun func(context.Context, *journal.Tx) (journal.Run, error),
@@ -206,6 +222,9 @@ func begin(
 	}
 	// The executor of the call, and then each executor that the answer depends on.
 	undecided := undecidedError{executorID: c.ExecutorID}
+	var leaving leavingError
+	var until time.Time
+	waited := false
 	for {
 		// Not in the transaction, which the marking of a dead executor's steps waits for.
 		if _, err := engine.AwaitLiveness(ctx, undecided.executorID); err != nil {
@@ -225,10 +244,21 @@ func begin(
 			if ended(&run) {
 				return runEnded(&run)
 			}
-			answer, err = newBeginning(tx, engine, &run, prepared).answer(ctx)
+			answer, err = newBeginning(tx, engine, &run, prepared, waited).answer(ctx)
 			return err
 		})
 		if errors.As(err, &undecided) {
+			continue
+		}
+		if errors.As(err, &leaving) {
+			if until.IsZero() {
+				until = time.Now().Add(leaveWait)
+			}
+			detached, err := engine.AwaitDetach(ctx, leaving.executorIDs, until)
+			if err != nil {
+				return Answer{}, err
+			}
+			waited = !detached
 			continue
 		}
 		if err != nil {

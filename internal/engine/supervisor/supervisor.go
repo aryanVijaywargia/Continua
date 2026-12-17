@@ -36,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -406,6 +407,31 @@ func (s *Supervisor) AwaitLiveness(ctx context.Context, executorID string) (Live
 	}
 }
 
+// AwaitDetach waits until one of the executors holds no attachment, and at most until this
+// time: it reports which came first. Do not call it inside WithTx.
+func (s *Supervisor) AwaitDetach(ctx context.Context, executorIDs []string, until time.Time) (detached bool, err error) {
+	timer := time.NewTimer(time.Until(until))
+	defer timer.Stop()
+	for {
+		s.mu.Lock()
+		detached = slices.ContainsFunc(executorIDs, func(id string) bool { return s.attached[id] == 0 })
+		changed := s.changed
+		s.mu.Unlock()
+		if detached {
+			return true, nil
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			return false, nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-s.stopping.Done():
+			return false, ErrStopping
+		}
+	}
+}
+
 // Stopping is closed once Stop runs. A request that the server holds open, such as an
 // attachment, ends then.
 func (s *Supervisor) Stopping() <-chan struct{} {
@@ -432,7 +458,7 @@ func (s *Supervisor) Close() {
 	}
 }
 
-// broadcast wakes every AwaitLiveness. The caller holds mu.
+// broadcast wakes every AwaitLiveness and AwaitDetach. The caller holds mu.
 func (s *Supervisor) broadcast() {
 	close(s.changed)
 	s.changed = make(chan struct{})

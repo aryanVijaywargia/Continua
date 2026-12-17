@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -29,6 +31,8 @@ type modelMode struct {
 	resend bool
 	// restart starts the server again between passes.
 	restart bool
+	// slow lets the server see the death of a pass only when the next one is at work.
+	slow bool
 }
 
 // modelItem is one call of the program. id names its effect on the upstream.
@@ -101,23 +105,27 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 		{name: "late results of executors that are back", retries: 3, late: true, back: true},
 		{name: "old requests", retries: 1, resend: true, restart: true},
 		{name: "everything", retries: 3, late: true, back: true, resend: true, restart: true},
+		{name: "the server sees deaths late", retries: 2, late: true, slow: true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			t.Parallel()
-			f := newFixture(t, shortGrace)
-			f.exec(t, "PRAGMA synchronous = OFF") // the model has no power cuts
-			for seed := range uint64(seeds) {
-				run, err := calls.CreateRun(context.Background(), f.engine, f.newRun(), nil)
-				require.NoError(t, err)
-				f.run = run
-				m := &model{t: t, f: f, mode: mode, random: rand.New(rand.NewPCG(seed, 455)), ran: map[string]int{}, want: map[string]int{}}
-				m.logf("seed %d", seed)
-				m.write()
-				for pass, passes := 1, 2+m.random.IntN(5); pass <= passes; pass++ {
-					m.live(fmt.Sprintf("%d-%d", seed, pass), pass, pass == passes)
+			// The clock stands still until a call waits: then the dead passes go.
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				f.exec(t, "PRAGMA synchronous = OFF") // the model has no power cuts
+				for seed := range uint64(seeds) {
+					run, err := calls.CreateRun(context.Background(), f.engine, f.newRun(), nil)
+					require.NoError(t, err)
+					f.run = run
+					m := &model{t: t, f: f, mode: mode, random: rand.New(rand.NewPCG(seed, 455)), ran: map[string]int{}, want: map[string]int{}}
+					m.logf("seed %d", seed)
+					m.write()
+					for pass, passes := 1, 2+m.random.IntN(5); pass <= passes; pass++ {
+						m.live(fmt.Sprintf("%d-%d", seed, pass), pass, pass == passes)
+					}
+					require.Len(t, f.spans(t), len(f.detail(t).Steps))
 				}
-				require.Len(t, f.spans(t), len(f.detail(t).Steps))
-			}
+			})
 		})
 	}
 }
@@ -163,7 +171,11 @@ func (m *model) live(id string, number int, last bool) {
 	if restart && m.chance(2) {
 		m.f.engine.Close() // the server dies first, and marks nothing
 	}
-	m.pass.die()
+	if m.mode.slow {
+		time.AfterFunc(time.Duration(m.random.IntN(100))*time.Millisecond, m.pass.die)
+	} else {
+		m.pass.die()
+	}
 	for _, die := range m.back {
 		die()
 	}

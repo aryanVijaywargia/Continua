@@ -21,10 +21,14 @@ type beginning struct {
 	call     *newCall
 	// lookup is the call for the lookups of the steps of other passes.
 	lookup *journal.PassCall
+	// waited is true after the wait for the passes of live, the other live executors that
+	// have the same call.
+	waited bool
+	live   []string
 }
 
-func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Run, c *newCall) *beginning {
-	return &beginning{tx: tx, liveness: engine.Liveness, run: run, call: c, lookup: &journal.PassCall{
+func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Run, c *newCall, waited bool) *beginning {
+	return &beginning{tx: tx, liveness: engine.Liveness, run: run, call: c, waited: waited, lookup: &journal.PassCall{
 		RunID: run.ID, PassID: c.PassID, Key: c.key, Kind: c.Kind, Server: c.Server, Tool: c.Tool,
 		StepName: c.StepName, ArgsHash: c.argsHash,
 	}}
@@ -160,13 +164,26 @@ func (b *beginning) sameOccurrence(ctx context.Context) (a Answer, found bool, e
 	return Answer{}, false, nil
 }
 
-// gone reports whether the executor is gone. It fails while nobody knows.
+// gone reports whether the executor, which has the same call, is gone. It fails while
+// nobody knows.
 func (b *beginning) gone(executorID string) (bool, error) {
 	liveness := b.liveness(executorID)
 	if liveness == supervisor.LivenessUnknown {
 		return false, undecidedError{executorID: executorID}
 	}
+	if liveness == supervisor.LivenessLive && executorID != b.call.ExecutorID {
+		b.live = append(b.live, executorID)
+	}
 	return liveness == supervisor.LivenessGone, nil
+}
+
+// leaving fails before a write runs beside the same call of another live pass, unless the
+// begin waited for that pass.
+func (b *beginning) leaving() error {
+	if b.waited || len(b.live) == 0 {
+		return nil
+	}
+	return leavingError{executorIDs: b.live}
 }
 
 // owed gives the call the outcome of a step for which the pass was denied: the agent makes
@@ -200,7 +217,7 @@ func (b *beginning) leftOver(ctx context.Context) (a Answer, found bool, err err
 		if err != nil {
 			return Answer{}, false, err
 		}
-		if b.liveness(executorID) == supervisor.LivenessLive {
+		if executorID == b.call.ExecutorID {
 			continue
 		}
 		st, err := b.tx.OldestResult(ctx, b.lookup, executorID)
@@ -266,11 +283,12 @@ func (b *beginning) take(ctx context.Context, st *journal.Step) (Answer, error) 
 	return b.answerFor(ctx, &updated)
 }
 
-// heldUp denies a write while an equal write of the run is in doubt, also when the executor
-// of that one is live again: its result is still not known. It fails while nobody knows
-// whether an equal write that runs is in doubt. A step with a name is equal with any
-// arguments, and after a denial nothing tells the calls of that name in the pass apart:
-// those that found no outcome with their arguments stay denied until the next pass.
+// heldUp is the last check before a call runs. It denies a write while an equal write of
+// the run is in doubt, also when the executor of that one is live again: its result is
+// still not known. It fails while nobody knows whether an equal write that runs is in
+// doubt. A step with a name is equal with any arguments, and after a denial nothing tells
+// the calls of that name in the pass apart: those that found no outcome with their
+// arguments stay denied until the next pass.
 func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error) {
 	if b.call.effect() != journal.StepEffectWrite {
 		return Answer{}, false, nil
@@ -293,7 +311,7 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 		}
 	}
 	if b.call.StepName == nil {
-		return Answer{}, false, nil
+		return Answer{}, false, b.leaving()
 	}
 	denied, err := b.tx.StepsDenied(ctx, b.lookup)
 	if err != nil {
@@ -305,7 +323,7 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 			return a, true, err
 		}
 	}
-	return Answer{}, false, nil
+	return Answer{}, false, b.leaving()
 }
 
 // deny denies the call because of the step, for good: a begin that the caller sends again
