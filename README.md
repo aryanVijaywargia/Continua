@@ -165,6 +165,8 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install "git+https://github.com/aryanVijaywargia/Continua.git#subdirectory=sdks/python"
 ```
 
+From the first release with platform wheels on, `pip install continua-sdk` gives the SDK and the `continua` command in one install.
+
 Create a trace:
 
 ```python

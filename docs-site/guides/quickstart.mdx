@@ -23,7 +23,7 @@ continua   # or ~/.local/bin/continua, when ~/.local/bin is not on your PATH
 
 The first command copies the `continua` binary to `~/.local/bin`. On a new machine that
 directory is often not on your `PATH`. The script then prints the line that adds it. For
-Homebrew and Windows, see [Installation](/guides/installation#release-build).
+Homebrew, pip and Windows, see [Installation](/guides/installation#release-build).
 
 The second command starts the server. It stores its data in SQLite at
 `~/.continua/continua.db` and prints its URL. Open the debugger there:
@@ -64,7 +64,10 @@ pip install "git+https://github.com/aryanVijaywargia/Continua.git#subdirectory=s
 ```
 
 This installs `continua-sdk` 0.2.0, which the code below uses. PyPI still has only 0.1.0,
-which takes an API key. Save this as `hello.py`:
+which takes an API key. From the first release with platform wheels on,
+`pip install continua-sdk` installs the SDK and the `continua` command together.
+
+Save this as `hello.py`:
 
 ```python
 from continua import Continua, span, trace

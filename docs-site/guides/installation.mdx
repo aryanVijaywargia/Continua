@@ -6,7 +6,7 @@ description: "Run Continua locally: install a release build, build the binary fr
 Continua ships as a single Go binary. It stores its data in SQLite at
 `~/.continua/continua.db`, or in Postgres when `DATABASE_URL` is set. The durable engine
 needs Postgres until the next release. There are three supported
-local setups: a **release build** (Homebrew, the install script, or a download), the
+local setups: a **release build** (Homebrew, the install script, pip, or a download), the
 **built binary** (built from source, with the UI embedded), and the **native dev console**
 (live Vite reload).
 
@@ -63,6 +63,19 @@ For example, to install version `0.2.0` into `~/bin`:
 curl -fsSL https://raw.githubusercontent.com/aryanVijaywargia/Continua/main/install.sh |
   CONTINUA_VERSION=0.2.0 CONTINUA_INSTALL_DIR="$HOME/bin" sh
 ```
+
+### Python package
+
+From the first release with platform wheels on, one install gives the `continua` command and
+the Python SDK (`import continua`), both with the same version:
+
+```bash
+pip install continua-sdk
+```
+
+PyPI still has only 0.1.0, which has no `continua` command. The package is `continua-sdk`:
+the PyPI project `continua` is a different project, by another author. See
+[Python SDK installation](/sdk/python/installation).
 
 ### Manual download
 
