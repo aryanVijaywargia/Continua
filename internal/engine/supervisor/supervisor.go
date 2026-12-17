@@ -129,7 +129,13 @@ func New(db *sqlite.Store, grace time.Duration) *Supervisor {
 // calls do nothing. It fails with ErrOwnedElsewhere while another process owns the
 // engine, and a later call tries again. It fails with journal.ErrSchemaTooNew on engine
 // tables that a newer continua migrated.
+//
+// A wait ends when Stop runs, with ErrStopping.
 func (s *Supervisor) Start(ctx context.Context) error {
+	return s.untilStop(ctx, s.start)
+}
+
+func (s *Supervisor) start(ctx context.Context) error {
 	if err := s.lockStarting(ctx); err != nil {
 		return err
 	}
@@ -184,6 +190,20 @@ func (s *Supervisor) own(ctx context.Context) (unlock func(), err error) {
 	return unlock, nil
 }
 
+// untilStop runs fn with ctx, which then also ends when Stop runs: a start or a migration
+// that waits for another process must not hold up the stop of the server (#688). fn then
+// fails with ErrStopping. A wait for SQLite's write lock ends only after busy_timeout.
+func (s *Supervisor) untilStop(ctx context.Context, fn func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(s.stopping, cancel)()
+	err := fn(ctx)
+	if err != nil && s.stopping.Err() != nil && !errors.Is(err, ErrStopping) {
+		return fmt.Errorf("%w: %w", ErrStopping, err)
+	}
+	return err
+}
+
 func (s *Supervisor) lockStarting(ctx context.Context) error {
 	select {
 	case s.starting <- struct{}{}:
@@ -213,7 +233,7 @@ func (s *Supervisor) WithTx(ctx context.Context, fn func(context.Context, *journ
 func (s *Supervisor) Journal(ctx context.Context) (*journal.Store, error) {
 	err := s.journal.CheckSchema(ctx)
 	if errors.Is(err, journal.ErrSchemaOutdated) {
-		err = s.migrate(ctx)
+		err = s.untilStop(ctx, s.migrate)
 	}
 	if err != nil {
 		return nil, err
