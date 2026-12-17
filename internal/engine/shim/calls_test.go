@@ -175,9 +175,9 @@ func TestTheRunChanges(t *testing.T) {
 		run        *uuid.UUID
 		occurrence int32
 	}
-	var got []counted
-	var ids []string
-	for _, sent := range f.sent("begin") {
+	begins := f.sent("begin")
+	got, ids := make([]counted, 0, len(begins)), make([]string, 0, len(begins))
+	for _, sent := range begins {
 		var begin beginRequest
 		require.NoError(t, json.Unmarshal(sent.body, &begin))
 		got, ids = append(got, counted{begin.OccurrenceRunId, begin.Occurrence}), append(ids, begin.ClientCallId)

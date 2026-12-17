@@ -707,11 +707,11 @@ func TestWrapStartsANewRunAfterAnIdleTime(t *testing.T) {
 	require.Len(t, runs.Runs, 2)
 	assert.NotNil(t, runs.Runs[0].CaptureGroup)
 	assert.Equal(t, runs.Runs[1].CaptureGroup, runs.Runs[0].CaptureGroup)
-	var executors []string
+	var executors [2]string
 	for i := range runs.Runs {
 		steps := requireSteps(t, server, runs.Runs[i].Id, "completed", "completed")
 		assert.Equal(t, []int32{1, 2}, []int32{*steps[0].Occurrence, *steps[1].Occurrence})
-		executors = append(executors, *steps[0].ExecutorId)
+		executors[i] = *steps[0].ExecutorId
 	}
 	assert.Equal(t, executors[0], executors[1], "the same connection")
 	assert.Len(t, linesOf(path), 4)

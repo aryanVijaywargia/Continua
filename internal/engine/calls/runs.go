@@ -169,7 +169,8 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *new
 		if err != nil {
 			return journal.Run{}, err
 		}
-		return run, connect(ctx, tx, &executor, &run, journal.RunBindingContext)
+		err = connect(ctx, tx, &executor, &run, journal.RunBindingContext)
+		return run, err
 	}
 	if run, err := unsettledRun(ctx, tx, projectID, c); !errors.Is(err, journal.ErrNotFound) {
 		return run, err
@@ -211,7 +212,8 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *new
 	if traceID != nil {
 		binding = journal.RunBindingContext
 	}
-	return run, connect(ctx, tx, &executor, &run, binding)
+	err = connect(ctx, tx, &executor, &run, binding)
+	return run, err
 }
 
 // unsettledRun returns the newest run of the project that has an equal call of the pass whose

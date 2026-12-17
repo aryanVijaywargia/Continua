@@ -133,26 +133,6 @@ func retryable(err error) bool {
 	return answered.status >= http.StatusInternalServerError && answered.status != http.StatusNotImplemented
 }
 
-// cause says why continua did not record a call or a run.
-func (c *client) cause(err error) string {
-	if errors.Is(err, errAgentGone) {
-		return err.Error()
-	}
-	var answered *apiError
-	if errors.As(err, &answered) {
-		return "Continua did not record it: " + strings.TrimSuffix(answered.message, ".")
-	}
-	var failed *sendError
-	if errors.As(err, &failed) && failed.gaveUp {
-		return "Continua at " + c.endpoint + " did not answer in time"
-	}
-	var request *url.Error
-	if errors.As(err, &request) {
-		err = request.Err // without the URL, which the text has
-	}
-	return fmt.Sprintf("Continua is not reachable at %s to record it (%v)", c.endpoint, err)
-}
-
 // client sends requests to the continua server.
 type client struct {
 	endpoint string
@@ -171,6 +151,26 @@ func newClient(to *Continua) *client {
 		c.header.Set("Authorization", "Bearer "+to.AuthToken)
 	}
 	return c
+}
+
+// cause says why continua did not record a call or a run.
+func (c *client) cause(err error) string {
+	if errors.Is(err, errAgentGone) {
+		return err.Error()
+	}
+	var answered *apiError
+	if errors.As(err, &answered) {
+		return "Continua did not record it: " + strings.TrimSuffix(answered.message, ".")
+	}
+	var failed *sendError
+	if errors.As(err, &failed) && failed.gaveUp {
+		return "Continua at " + c.endpoint + " did not answer in time"
+	}
+	var request *url.Error
+	if errors.As(err, &request) {
+		err = request.Err // without the URL, which the text has
+	}
+	return fmt.Sprintf("Continua is not reachable at %s to record it (%v)", c.endpoint, err)
 }
 
 // open sends a request and returns the response of one that succeeded.
