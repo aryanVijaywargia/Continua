@@ -243,12 +243,17 @@ make migrate-create name=<short_description>
 
 ## Background work
 
-The platform server has no job queue and no separate worker binary. Its only background
-work is engine retention, which runs in one goroutine of the server process. That goroutine
+The platform server has no job queue and no separate worker binary. On Postgres, its only
+background work is engine retention, which runs in one goroutine of the server process. That goroutine
 starts only when `DATABASE_URL` and `ENGINE_PROJECTION_RETENTION_AFTER` are set. It runs once at start and
 then every 24 hours. A run purges, in batches of 100, every engine run that completed
 before a retention window. A run that stops partway keeps what it purged, and the next run
 purges the rest. A Postgres advisory lock lets only one server on a database purge at a time.
+
+On SQLite, the server that owns the engine v2 journal deletes each stored payload that no
+run, step or gate uses any more, for example after you delete a trace or a project. It does
+this when the engine starts, at the first engine request, and then every 24 hours, in
+batches of 100. A server that never starts the engine does no background work.
 
 With the AI preview (`CONTINUA_AI_PREVIEW=1`), a purge also deletes each AI thread that is
 about a purged trace or that read it, because the answers can quote its payloads. The delete

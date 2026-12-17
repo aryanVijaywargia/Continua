@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The owner of the engine v2 journal deletes each stored payload that no run, step or gate uses any more: when the engine starts, and then every 24 hours, in batches of 100. An AI thread that is about an engine v2 run, or that read it, is deleted with the run, also when its trace stays (#684)
+
 ## [0.2.0] - 2026-12-18
 
 ### Changed
