@@ -27,15 +27,15 @@ const (
 
 // The kinds of a step (store.AIStep). Each is one event of the stream.
 const (
-	kindUser      = "user"
-	kindPlan      = "plan"
-	kindToolStart = "tool_start"
-	kindTool      = "tool"
-	kindText      = "text"
-	kindEvidence  = "evidence"
-	kindUsage     = "usage"
-	kindError     = "error"
-	kindFinish    = "finish"
+	KindUser      = "user"
+	KindPlan      = "plan"
+	KindToolStart = "tool_start"
+	KindTool      = "tool"
+	KindText      = "text"
+	KindEvidence  = "evidence"
+	KindUsage     = "usage"
+	KindError     = "error"
+	KindFinish    = "finish"
 )
 
 // The limits that end a run with the status budget.
@@ -131,7 +131,7 @@ func (r *run) notify() {
 func (r *run) create(ctx context.Context, req *Request) error {
 	r.seq = 1
 	return r.store.CreateAIRun(ctx, &r.record, titleOf(req.Message), &store.AIStep{
-		RunID: r.record.ID, Seq: r.seq, ThreadID: r.record.ThreadID, Kind: kindUser, Summary: req.Message,
+		RunID: r.record.ID, Seq: r.seq, ThreadID: r.record.ThreadID, Kind: KindUser, Summary: req.Message,
 		Data: encode(details{
 			Mode: r.record.Mode, Provider: r.record.Provider, Model: r.record.Model, Limits: &r.limits,
 		}),
@@ -180,9 +180,9 @@ func (r *run) execute(ctx context.Context) {
 	r.record.FinishedAt = &finished
 	var steps []store.AIStep
 	if r.record.Error != "" {
-		steps = append(steps, store.AIStep{Kind: kindError, Summary: r.record.Error})
+		steps = append(steps, store.AIStep{Kind: KindError, Summary: r.record.Error})
 	}
-	steps = append(steps, store.AIStep{Kind: kindFinish, Data: encode(details{
+	steps = append(steps, store.AIStep{Kind: KindFinish, Data: encode(details{
 		Status: r.record.Status, Reason: reason, Usage: r.usage(),
 	})})
 	if err := r.save(ctx, nil, steps...); err != nil {
@@ -205,7 +205,7 @@ func (r *run) work(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if r.record.Mode == ModePro {
-		if _, err := r.turn(ctx, kindPlan, true); err != nil {
+		if _, err := r.turn(ctx, KindPlan, true); err != nil {
 			return "", err
 		}
 		r.tell(planStart)
@@ -221,7 +221,7 @@ func (r *run) work(ctx context.Context) (string, error) {
 		if reason != "" && r.toolset != nil {
 			r.tell(lastTurnRequest)
 		}
-		turn, err := r.turn(ctx, kindText, reason != "")
+		turn, err := r.turn(ctx, KindText, reason != "")
 		if err != nil {
 			return "", err
 		}
@@ -303,9 +303,10 @@ func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (llm.Turn
 				// Ollama's models can call a tool anyway. The call gets no result.
 				continue
 			}
-			if !json.Valid(call.Input) {
-				// The output limit cut the call, and no API takes it back as it is.
-				r.past[call.ID] = pastCall{cut: true}
+			var args map[string]json.RawMessage
+			if err := json.Unmarshal(call.Input, &args); err != nil {
+				// Such as a call that the output limit cut. No API takes it back as it is.
+				r.past[call.ID] = pastCall{invalid: true}
 				call.Input = json.RawMessage(`{}`)
 				part = call
 			}
@@ -365,7 +366,7 @@ func (r *run) read(ctx context.Context, stream llm.Stream, kind string) (turn ll
 			case llm.EventText:
 				pending += event.Text
 				textBytes += len(event.Text)
-				if flush == nil && kind == kindText {
+				if flush == nil && kind == KindText {
 					flush = time.After(textInterval)
 				}
 			case llm.EventDone:
@@ -385,10 +386,10 @@ func (r *run) saveText(ctx context.Context, kind, text string, final bool) (stri
 	}
 	steps := make([]store.AIStep, 0, len(checked.cited)+1)
 	for i := range checked.cited {
-		steps = append(steps, store.AIStep{Kind: kindEvidence, EntityIDs: encode(checked.cited[i : i+1])})
+		steps = append(steps, store.AIStep{Kind: KindEvidence, EntityIDs: encode(checked.cited[i : i+1])})
 	}
 	r.record.BadCitations += checked.bad
-	r.answered = r.answered || kind == kindText
+	r.answered = r.answered || kind == KindText
 	return checked.rest, r.save(ctx, nil, append(steps, store.AIStep{Kind: kind, Summary: checked.text})...)
 }
 
@@ -406,7 +407,7 @@ func (r *run) count(ctx context.Context, used *llm.Usage, requestBytes, textByte
 	r.record.OutputTokens += output
 	return r.save(ctx, &store.AIUsage{
 		Day: today(), Provider: r.record.Provider, Model: r.record.Model, InputTokens: input, OutputTokens: output,
-	}, store.AIStep{Kind: kindUsage, Data: encode(details{Usage: r.usage()})})
+	}, store.AIStep{Kind: KindUsage, Data: encode(details{Usage: r.usage()})})
 }
 
 // encode returns v, a value of this package that always encodes, as JSON.

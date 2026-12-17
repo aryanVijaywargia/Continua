@@ -64,6 +64,138 @@ class AISettingsUpdate(BaseModel):
     api_key: str | None = None
     redact: bool | None = None
     consent_host: str | None = None
+    daily_token_cap: int | None = Field(None, ge=0)
+
+
+class AIScopeKind(Enum):
+    """
+    What a thread is about.
+    """
+
+    project = "project"
+    trace = "trace"
+    session = "session"
+    run = "run"
+
+
+class AIThread(BaseModel):
+    id: UUID
+    scope_kind: AIScopeKind
+    scope_id: str | None = Field(
+        None,
+        description="The id of the trace, session or engine run. A thread about the project has none.",
+    )
+    title: str = Field(..., description="Empty until the first message.")
+    created_at: AwareDatetime
+    updated_at: AwareDatetime = Field(..., description="When the last run started.")
+
+
+class AIThreadList(BaseModel):
+    threads: list[AIThread]
+
+
+class AIThreadCreate(BaseModel):
+    scope_kind: AIScopeKind
+    scope_id: UUID | None = Field(
+        None,
+        description="The id of the trace, session or engine run; none for a thread about the project.",
+    )
+    title: str | None = Field(None, description="One line of at most 80 characters.")
+
+
+class AIRunMode(Enum):
+    """
+    `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
+    """
+
+    fast = "fast"
+    pro = "pro"
+
+
+class AIRunStatus(Enum):
+    """
+    `budget` is a run that a limit ended, and `interrupted` one that a server stop ended. Neither resumes by itself.
+    """
+
+    running = "running"
+    done = "done"
+    failed = "failed"
+    cancelled = "cancelled"
+    interrupted = "interrupted"
+    budget = "budget"
+
+
+class AIRunUsage(BaseModel):
+    input_tokens: int = Field(
+        ..., description="The input tokens of every turn, the cached ones included."
+    )
+    output_tokens: int
+    tool_calls: int
+    bad_citations: int = Field(
+        ..., description="The citations of things that the run never read."
+    )
+    egress_bytes: int = Field(
+        ...,
+        description="The bytes of questions and recorded data that went to a provider on another machine, after redaction. Data that several turns send again counts once.",
+    )
+
+
+class AIRunLimits(BaseModel):
+    turns: int
+    tool_calls: int
+    input_tokens: int
+    seconds: int
+
+
+class AIRunContext(BaseModel):
+    """
+    What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
+    """
+
+    trace_id: UUID | None = None
+    span_id: str | None = Field(
+        None, description="The `span_id` of the selected span. It needs `trace_id`."
+    )
+    session_id: UUID | None = None
+
+
+class Type(Enum):
+    run_started = "run.started"
+    plan = "plan"
+    tool_started = "tool.started"
+    tool_finished = "tool.finished"
+    evidence = "evidence"
+    text_delta = "text.delta"
+    usage = "usage"
+    error = "error"
+    run_finished = "run.finished"
+
+
+class Reason(Enum):
+    turns = "turns"
+    tool_calls = "tool_calls"
+    input_tokens = "input_tokens"
+    output_tokens = "output_tokens"
+    time = "time"
+    daily_tokens = "daily_tokens"
+
+
+class Kind(Enum):
+    trace = "trace"
+    span = "span"
+    session = "session"
+    run = "run"
+
+
+class AIEntity(BaseModel):
+    kind: Kind
+    trace_id: str | None = Field(
+        None, description="The trace of a span or of an engine run."
+    )
+    id: str = Field(..., description="The entity's id; for a span, its `span_id`.")
+    name: str | None = None
+    status: str | None = None
+    url: str = Field(..., description="The console page of the entity, as a path.")
 
 
 class Error(BaseModel):
@@ -469,7 +601,7 @@ class EngineControlResponse(BaseModel):
     wake_applied: bool
 
 
-class Kind(Enum):
+class Kind1(Enum):
     """
     The span's ingest type in upper case; the default type is CUSTOM
     """
@@ -510,7 +642,7 @@ class Span(BaseModel):
         None, description="External parent span identifier"
     )
     name: str
-    kind: Kind = Field(
+    kind: Kind1 = Field(
         ...,
         description="The span's ingest type in upper case; the default type is CUSTOM",
     )
@@ -608,14 +740,14 @@ class Status3(Enum):
     FAILED = "FAILED"
 
 
-class Type(Enum):
+class Type1(Enum):
     explicit = "explicit"
     inferred = "inferred"
     unlinked = "unlinked"
 
 
 class SessionNarrativeLineage(BaseModel):
-    type: Type
+    type: Type1
     parent_trace_id: str | None = Field(
         None,
         description="External parent trace identifier within the shown narrative when linked.",
@@ -689,7 +821,7 @@ class CompareSpanSummary(BaseModel):
     span_id: str
     parent_span_id: str | None = None
     name: str
-    kind: Kind = Field(
+    kind: Kind1 = Field(
         ...,
         description="The span's ingest type in upper case; the default type is CUSTOM",
     )
@@ -731,7 +863,7 @@ class IngestSessionContext(BaseModel):
     metadata: dict[str, Any] | None = None
 
 
-class Type1(Enum):
+class Type2(Enum):
     default = "default"
     llm = "llm"
     tool = "tool"
@@ -758,7 +890,7 @@ class IngestSpanInput(BaseModel):
         None, description="External parent span identifier"
     )
     name: str
-    type: Type1 | None = Type1.default
+    type: Type2 | None = Type2.default
     status: Status6 | None = Status6.running
     status_message: str | None = None
     level: Level | None = Level.default
@@ -1731,9 +1863,80 @@ class AISettings(BaseModel):
         description="Whether the user must agree before data goes to `remote_host`.",
     )
     capabilities: AICapabilities | None = None
+    daily_token_cap: int = Field(
+        ...,
+        description="The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.",
+    )
     providers: list[AIProviderInfo] = Field(
         ..., description="The providers that the server supports."
     )
+
+
+class AIRun(BaseModel):
+    id: UUID
+    thread_id: UUID
+    mode: AIRunMode
+    status: AIRunStatus
+    provider: str
+    model: str
+    usage: AIRunUsage
+    error: str | None = Field(None, description="Why a `failed` run failed.")
+    started_at: AwareDatetime
+    finished_at: AwareDatetime | None = None
+
+
+class AIRunRequest(BaseModel):
+    message: str = Field(..., description="The question, of at most 32 KB.")
+    mode: AIRunMode
+    context: AIRunContext | None = None
+
+
+class AIRunEvent(BaseModel):
+    """
+    One event of a run. Each type has its own fields:
+
+    - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+    - `plan`: `text`, of a `pro` run
+    - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
+      looks at
+    - `tool.finished`: the same, and `tool_seq`, `text` (one line about the result),
+      `entities`, `duration_ms`, and `failed` when the tool failed
+    - `evidence`: the one entity in `entities` that the text after it cites
+    - `text.delta`: `text`, the next piece of the answer
+    - `usage`: `usage` so far, at the end of each model turn
+    - `error`: `text`, before `run.finished` of a `failed` run
+    - `run.finished`: `status`, `usage`, and `reason`, the limit that ended a run with
+      the status `budget`
+
+    The text cites entities as `[[trace:<id>]]`, `[[span:<trace id>/<span_id>]]`,
+    `[[session:<id>]]` and `[[run:<id>]]`. The run read each of them. A citation of
+    something else comes as `[[unverified:<kind>:<id>]]`: show it as no evidence.
+
+    """
+
+    seq: int = Field(..., description="Counts from 1 in the run.")
+    run_id: UUID
+    type: Type
+    created_at: AwareDatetime
+    text: str | None = None
+    mode: AIRunMode | None = None
+    provider: str | None = None
+    model: str | None = None
+    limits: AIRunLimits | None = None
+    tool: str | None = None
+    args: dict[str, Any] | None = Field(
+        None, description="The arguments of the tool call."
+    )
+    tool_seq: int | None = Field(
+        None, description="The `seq` of the `tool.started` event of the call."
+    )
+    context: bool | None = None
+    failed: bool | None = None
+    entities: list[AIEntity] | None = None
+    duration_ms: int | None = None
+    usage: AIRunUsage | None = None
+    status: AIRunStatus | None = None
+    reason: Reason | None = None
 
 
 class EngineTraceInfo(BaseModel):
@@ -1982,6 +2185,11 @@ class Policy(BaseModel):
     )
 
 
+class AIThreadRun(BaseModel):
+    run: AIRun
+    events: list[AIRunEvent] = Field(..., description="The events so far, in order.")
+
+
 class SessionNarrativeResponse(BaseModel):
     summary: SessionNarrativeSummary
     traces: list[SessionNarrativeTrace]
@@ -2006,6 +2214,11 @@ class IngestRequest(BaseModel):
     traces: list[IngestTraceInput] | None = None
     spans: list[IngestSpanInput] | None = None
     events: list[IngestEventInput] | None = None
+
+
+class AIThreadDetail(BaseModel):
+    thread: AIThread
+    runs: list[AIThreadRun]
 
 
 class SessionCompareResponse(BaseModel):

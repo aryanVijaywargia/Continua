@@ -21,8 +21,8 @@ type pastCall struct {
 	tool string
 	args json.RawMessage
 	refs []tools.Ref
-	// cut reports a call whose arguments were not valid JSON.
-	cut bool
+	// invalid reports a call whose arguments were not a JSON object.
+	invalid bool
 }
 
 // toolResult is the end of one tool call.
@@ -61,8 +61,8 @@ func (r *run) callTools(ctx context.Context, calls []llm.ToolCall) error {
 	var at []int
 	for i, call := range calls {
 		switch {
-		case r.past[call.ID].cut:
-			refuse(i, "the arguments are not valid JSON: send them again, and shorter")
+		case r.past[call.ID].invalid:
+			refuse(i, "the arguments are not a JSON object, or they were cut: send them again")
 		case int64(len(run)) >= allowed:
 			refuse(i, "not called: the limit of this run is reached")
 		default:
@@ -98,7 +98,7 @@ func (r *run) runTools(ctx context.Context, calls []llm.ToolCall, isContext bool
 				r.record.ToolCalls++
 			}
 			err = r.save(ctx, nil, store.AIStep{
-				Kind: kindToolStart, Tool: call.Name, Args: call.Input, Data: encode(details{Context: isContext}),
+				Kind: KindToolStart, Tool: call.Name, Args: call.Input, Data: encode(details{Context: isContext}),
 			})
 			startSeq[index] = r.seq
 			started++
@@ -118,7 +118,7 @@ func (r *run) runTools(ctx context.Context, calls []llm.ToolCall, isContext bool
 		r.ledger.add(result.refs)
 		took := result.took.Milliseconds()
 		saveErr := r.save(ctx, nil, store.AIStep{
-			Kind: kindTool, Tool: calls[result.index].Name, Args: calls[result.index].Input,
+			Kind: KindTool, Tool: calls[result.index].Name, Args: calls[result.index].Input,
 			Result: json.RawMessage(result.content), Summary: result.summary, EntityIDs: encode(result.refs), DurationMS: &took,
 			Data: encode(details{ToolSeq: startSeq[result.index], Context: isContext, Failed: result.failed}),
 		})

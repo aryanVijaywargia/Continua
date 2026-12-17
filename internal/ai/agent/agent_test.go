@@ -115,7 +115,7 @@ func (w *world) end(t *testing.T, id uuid.UUID) (store.AIRun, []store.AIStep) {
 	}
 	require.NotEmpty(t, steps)
 	last := steps[len(steps)-1]
-	assert.Equal(t, kindFinish, last.Kind)
+	assert.Equal(t, KindFinish, last.Kind)
 	assert.Equal(t, run.Status, dataOf(t, &last).Status)
 	assert.NotNil(t, run.FinishedAt)
 	return run, steps
@@ -156,7 +156,7 @@ func ofKind(steps []store.AIStep, kind string) []store.AIStep {
 
 func textOf(steps []store.AIStep) string {
 	var b strings.Builder
-	for _, step := range ofKind(steps, kindText) {
+	for _, step := range ofKind(steps, KindText) {
 		b.WriteString(step.Summary)
 	}
 	return b.String()
@@ -207,7 +207,7 @@ func TestRunAnswersFromEvidence(t *testing.T) {
 	run, steps := w.ask(t, &Request{Message: "Why did this fail?", Mode: ModeFast, Focus: Focus{TraceID: traceID}})
 
 	assert.Equal(t, []string{
-		kindUser, kindToolStart, kindTool, kindText, kindUsage, kindToolStart, kindTool, kindEvidence, kindText, kindUsage, kindFinish,
+		KindUser, KindToolStart, KindTool, KindText, KindUsage, KindToolStart, KindTool, KindEvidence, KindText, KindUsage, KindFinish,
 	}, kinds(steps))
 	assert.Equal(t, "I will read the spans.The charge failed [[span:"+traceID.String()+"/s1]] in [[unverified:trace:nope]].", textOf(steps))
 	assert.Equal(t, statusDone, run.Status)
@@ -265,13 +265,13 @@ func TestToolErrorsGoToTheModel(t *testing.T) {
 	require.Len(t, requests, 2)
 	results := toolResults(&requests[1])
 	require.Len(t, results, 5)
-	for i, want := range []string{"Trace not found", "no tool has this name", "invalid tool arguments", "no answer in 20ms", "not valid JSON"} {
+	for i, want := range []string{"Trace not found", "no tool has this name", "invalid tool arguments", "no answer in 20ms", "not a JSON object"} {
 		assert.True(t, results[i].IsError)
 		assert.Contains(t, results[i].Content, want)
 	}
 	calls := callsOf(&requests[1].Messages[1])
 	assert.JSONEq(t, `{}`, string(calls[4].Input), "the cut arguments are replaced, so the request encodes")
-	for _, step := range ofKind(steps, kindTool) {
+	for _, step := range ofKind(steps, KindTool) {
 		assert.True(t, dataOf(t, &step).Failed)
 	}
 }
@@ -327,7 +327,7 @@ func TestProviderErrorsFailTheRun(t *testing.T) {
 		run, steps := w.ask(t, fast("Why?"))
 		assert.Equal(t, statusFailed, run.Status)
 		assert.Contains(t, run.Error, "invalid x-api-key")
-		assert.Equal(t, []string{kindUser, kindError, kindFinish}, kinds(steps))
+		assert.Equal(t, []string{KindUser, KindError, KindFinish}, kinds(steps))
 		assert.Zero(t, run.InputTokens)
 	})
 	t.Run("during the stream", func(t *testing.T) {
@@ -336,7 +336,7 @@ func TestProviderErrorsFailTheRun(t *testing.T) {
 		run, steps := w.ask(t, fast("Why?"))
 		assert.Equal(t, statusFailed, run.Status)
 		assert.Equal(t, "The span timed", textOf(steps), "the text before the error stays")
-		assert.Equal(t, []string{kindUser, kindText, kindUsage, kindError, kindFinish}, kinds(steps))
+		assert.Equal(t, []string{KindUser, KindText, KindUsage, KindError, KindFinish}, kinds(steps))
 		assert.Positive(t, run.InputTokens, "the tokens of a broken turn are estimated")
 	})
 	t.Run("a refusal", func(t *testing.T) {
@@ -474,7 +474,7 @@ func TestCancelStopsARun(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, statusCancelled, run.Status)
 		_, steps := w.end(t, started.ID)
-		assert.Len(t, ofKind(steps, kindTool), 1, "the call that started also ends")
+		assert.Len(t, ofKind(steps, KindTool), 1, "the call that started also ends")
 	})
 	t.Run("by deleting the thread", func(t *testing.T) {
 		t.Parallel()
@@ -524,13 +524,13 @@ func TestRecoverInterruptsTheRunsOfADeadServer(t *testing.T) {
 	w := newWorld(t, llmtest.Turn{Text: []string{"Hello."}})
 	left := store.AIRun{ID: uuid.New(), ThreadID: w.thread.ID, Mode: ModeFast, Status: statusRunning, StartedAt: time.Now().UTC()}
 	require.NoError(t, w.store.CreateAIRun(ctx, &left, "", &store.AIStep{
-		RunID: left.ID, Seq: 1, ThreadID: w.thread.ID, Kind: kindUser, Summary: "Why?", CreatedAt: left.StartedAt,
+		RunID: left.ID, Seq: 1, ThreadID: w.thread.ID, Kind: KindUser, Summary: "Why?", CreatedAt: left.StartedAt,
 	}))
 
 	require.NoError(t, w.Recover(ctx, w.project.ID))
 	run, steps := w.end(t, left.ID)
 	assert.Equal(t, statusInterrupted, run.Status)
-	assert.Equal(t, []string{kindUser, kindFinish}, kinds(steps))
+	assert.Equal(t, []string{KindUser, KindFinish}, kinds(steps))
 	assert.Empty(t, w.script.Requests(), "the run does not resume")
 
 	started := w.start(t, fast("Again?"))
@@ -674,7 +674,7 @@ func TestProPlansFirst(t *testing.T) {
 	)
 	run, steps := w.ask(t, &Request{Message: "Why?", Mode: ModePro})
 	assert.Equal(t, statusDone, run.Status)
-	assert.Equal(t, []string{kindUser, kindPlan, kindUsage, kindText, kindUsage, kindFinish}, kinds(steps))
+	assert.Equal(t, []string{KindUser, KindPlan, KindUsage, KindText, KindUsage, KindFinish}, kinds(steps))
 	assert.Equal(t, "1. Read the trace.", steps[1].Summary)
 	requests := w.script.Requests()
 	assert.True(t, requests[0].NoToolCalls)

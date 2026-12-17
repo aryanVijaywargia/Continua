@@ -142,17 +142,17 @@ func (r *run) loadHistory(ctx context.Context) error {
 			continue
 		}
 		switch step.Kind {
-		case kindUser:
+		case KindUser:
 			past = append(past, &exchange{question: step.Summary})
-		case kindUsage:
+		case KindUsage:
 			newTurn = true
-		case kindTool:
+		case KindTool:
 			var refs []tools.Ref
 			if err := json.Unmarshal(step.EntityIDs, &refs); err != nil {
 				return fmt.Errorf("read the entities of step %d: %w", step.Seq, err)
 			}
 			r.ledger.add(refs)
-		case kindText:
+		case KindText:
 			answer := &past[len(past)-1].answer
 			if newTurn && answer.Len() > 0 {
 				answer.WriteString("\n\n")

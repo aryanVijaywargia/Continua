@@ -8,14 +8,17 @@ import (
 	"strings"
 
 	"github.com/continua-ai/continua/internal/ai"
+	"github.com/continua-ai/continua/internal/ai/agent"
 	"github.com/continua-ai/continua/internal/ai/llm"
 	"github.com/continua-ai/continua/internal/config"
+	"github.com/continua-ai/continua/internal/store"
 )
 
 // aiMiddleware answers 404 for every /api/ai route on a server without AI: one that
 // runs without CONTINUA_AI_PREVIEW or with CONTINUA_AI_DISABLED. Without
-// CONTINUA_AUTH_TOKEN, it lets only this machine change the AI setup or use the stored
-// key: a client that could set the base URL and then run a test would get the key.
+// CONTINUA_AUTH_TOKEN, it lets only this machine change the AI setup, use the stored key
+// or start a run: a client that could set the base URL and then run a test would get the
+// key.
 func aiMiddleware(server *Server) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -29,7 +32,7 @@ func aiMiddleware(server *Server) func(http.Handler) http.Handler {
 			}
 			if r.Method != http.MethodGet && r.Method != http.MethodHead && server.authToken == "" && !fromLoopback(r) {
 				writeError(w, http.StatusForbidden, "remote_change",
-					"AI settings change only from this machine, or with CONTINUA_AUTH_TOKEN set")
+					"AI settings and threads change only from this machine, or with CONTINUA_AUTH_TOKEN set")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -63,13 +66,14 @@ func (s *Server) UpdateAISettings(w http.ResponseWriter, r *http.Request, _ Upda
 	}
 	service := s.aiService()
 	err := service.Update(r.Context(), projectID, ai.Update{
-		Provider:    body.Provider,
-		BaseURL:     body.BaseUrl,
-		Model:       body.Model,
-		FastModel:   body.FastModel,
-		APIKey:      body.ApiKey,
-		Redact:      body.Redact,
-		ConsentHost: body.ConsentHost,
+		Provider:      body.Provider,
+		BaseURL:       body.BaseUrl,
+		Model:         body.Model,
+		FastModel:     body.FastModel,
+		APIKey:        body.ApiKey,
+		Redact:        body.Redact,
+		ConsentHost:   body.ConsentHost,
+		DailyTokenCap: body.DailyTokenCap,
 	})
 	if err != nil {
 		writeAIError(w, r, err)
@@ -125,9 +129,23 @@ func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "consent_required", err.Error())
 	case errors.Is(err, ai.ErrProvider):
 		writeError(w, http.StatusBadGateway, "provider_error", err.Error())
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "The project has no such thread or run")
+	case errors.Is(err, agent.ErrInvalidRequest):
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	case errors.Is(err, agent.ErrRunActive):
+		writeError(w, http.StatusConflict, "run_active", err.Error())
+	case errors.Is(err, agent.ErrNeedsTools):
+		writeError(w, http.StatusConflict, "tools_required", err.Error())
+	case errors.Is(err, agent.ErrTooManyRuns):
+		writeError(w, http.StatusTooManyRequests, "too_many_runs", err.Error())
+	case errors.Is(err, agent.ErrDailyCap):
+		writeError(w, http.StatusTooManyRequests, "daily_token_cap", err.Error())
+	case errors.Is(err, agent.ErrStopping):
+		writeError(w, http.StatusServiceUnavailable, "server_stopping", err.Error())
 	default:
-		slog.ErrorContext(r.Context(), "AI settings request", "path", r.URL.Path, "err", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to handle the AI settings")
+		slog.ErrorContext(r.Context(), "AI request", "path", r.URL.Path, "err", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to handle the AI request")
 	}
 }
 
@@ -142,6 +160,7 @@ func apiAISettings(settings *ai.Settings) AISettings {
 		Redact:          settings.Redact,
 		RemoteHost:      settings.RemoteHost,
 		ConsentRequired: settings.ConsentRequired,
+		DailyTokenCap:   settings.DailyTokenCap,
 	}
 	if out.ApiKey.Set {
 		source := AIKeySource(settings.KeySource)
