@@ -53,17 +53,23 @@ func (s *crashScene) restartServer(t *testing.T) {
 	s.server, s.url = startServerProcess(t)
 }
 
-func (s *crashScene) beginBody() string {
-	return fmt.Sprintf(`{"client_call_id":"%[1]s-1","executor_id":%[1]q,"pass_id":%[1]q,"occurrence":1,
-		"kind":"tool","tool":"charge","args":{"amount":5},"effect_hint":%[2]q}`, s.shimID, s.effect)
+// beginBody is the n-th call of the shim. All its calls are the same.
+func (s *crashScene) beginBody(n int) string {
+	return fmt.Sprintf(`{"client_call_id":"%[1]s-%[3]d","executor_id":%[1]q,"pass_id":%[1]q,"occurrence":%[3]d,
+		"kind":"tool","tool":"charge","args":{"amount":5},"effect_hint":%[2]q}`, s.shimID, s.effect, n)
 }
 
 // begin sends the first call of the shim.
 func (s *crashScene) begin(t *testing.T) api.CallBeginResponse {
 	t.Helper()
+	return s.beginNth(t, 1)
+}
+
+func (s *crashScene) beginNth(t *testing.T, n int) api.CallBeginResponse {
+	t.Helper()
 	var answer api.CallBeginResponse
 	require.Equal(t, http.StatusOK,
-		engineRequest(t, http.MethodPost, s.url+"/v1/runs/"+s.run.Id.String()+"/calls:begin", s.beginBody(), &answer))
+		engineRequest(t, http.MethodPost, s.url+"/v1/runs/"+s.run.Id.String()+"/calls:begin", s.beginBody(n), &answer))
 	return answer
 }
 
@@ -76,19 +82,25 @@ func (s *crashScene) beginWithoutAnswer(t *testing.T) {
 	conn, err := net.Dial("tcp", server.Host)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	body := s.beginBody()
+	body := s.beginBody(1)
 	_, err = fmt.Fprintf(conn, "POST /v1/runs/%s/calls:begin HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
 		s.run.Id, server.Host, len(body), body)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return len(s.detail(t).Steps) == 1 }, 30*time.Second, 5*time.Millisecond)
 }
 
+// complete reports the result of the first call of the shim.
 func (s *crashScene) complete(t *testing.T) {
+	t.Helper()
+	s.completeAs(t, s.shimID)
+}
+
+func (s *crashScene) completeAs(t *testing.T, shimID string) {
 	t.Helper()
 	var step api.RunStep
 	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodPost,
 		s.url+"/v1/runs/"+s.run.Id.String()+"/calls/1:complete",
-		fmt.Sprintf(`{"client_call_id":"%s-1","result":{"charge":%d}}`, s.shimID, s.upstream), &step))
+		fmt.Sprintf(`{"client_call_id":"%s-1","result":{"charge":%d}}`, shimID, s.upstream), &step))
 }
 
 func (s *crashScene) detail(t *testing.T) api.RunDetail {
@@ -251,6 +263,50 @@ func TestCrashBoundaries(t *testing.T) {
 			assert.Equal(t, int64(1), answer.Seq)
 			assert.Equal(t, tt.wantUpstream, s.upstream)
 			s.requireOneStep(t, tt.wantStatus)
+		})
+	}
+}
+
+// TestALateResultAfterADenial kills the agent while its write is upstream. The shim ends
+// its attachment then, and still reports the result when it arrives. The next pass was
+// denied in between, and its agent tries again: it gets the result, and the upstream sees
+// one call (#455).
+func TestALateResultAfterADenial(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// between happens after the denial and before the late result.
+		between func(t *testing.T, s *crashScene)
+	}{
+		{"the shim stays detached", func(*testing.T, *crashScene) {}},
+		{"the server is killed", func(t *testing.T, s *crashScene) {
+			s.restartServer(t)
+			s.shim.attach(t, s.url, s.shimID)
+		}},
+		{"the shim attaches again", func(t *testing.T, s *crashScene) {
+			startProcess(t, "shim").attach(t, s.url, "shim-1")
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newCrashScene(t, "write")
+			require.Equal(t, api.CallActionExecute, s.begin(t).Action)
+			s.upstream++
+			s.shim.kill()
+			s.requireOneStep(t, api.StepStatusInDoubt)
+
+			s.startShim(t, "shim-2")
+			require.Equal(t, api.CallActionDeny, s.beginNth(t, 1).Action)
+			tt.between(t, s)
+			require.Equal(t, api.CallActionDeny, s.beginNth(t, 2).Action)
+			s.completeAs(t, "shim-1")
+			s.completeAs(t, "shim-1") // the answer was lost
+			s.requireOneStep(t, api.StepStatusCompleted)
+
+			retry := s.beginNth(t, 3)
+			assert.Equal(t, api.CallActionReplay, retry.Action)
+			assert.Equal(t, int64(1), retry.Seq)
+			assert.Equal(t, map[string]any{"charge": float64(1)}, retry.Result)
+			s.completeAs(t, "shim-1")
+			s.requireOneStep(t, api.StepStatusCompleted)
 		})
 	}
 }

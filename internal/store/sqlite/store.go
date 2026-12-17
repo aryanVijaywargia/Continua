@@ -46,9 +46,12 @@
 //     trace's total cost is the sum rounded to 6 decimals.
 //   - The span triggers of the schema keep a trace's span totals, so RollupTrace reads
 //     the trace row only (#522).
-//   - Search matches with LIKE, whose case folding covers ASCII letters only: "É" does
-//     not match "é", where Postgres ILIKE folds every letter. There is no full-text
-//     search, so no word or stem matches (see ListTracesFiltered).
+//   - Search finds words with the FTS5 table fts_meta, which folds case and diacritics
+//     but has no stemmer: "checkouts" does not match "checkout", where Postgres matches
+//     word stems (#614). The substring match is a LIKE, whose case folding covers ASCII
+//     letters only. A trace search is newest first in each group of matches unless
+//     filter.ByRank is set, where Postgres always ranks the matches (see
+//     ListTracesFiltered and SearchSpans).
 //   - A JSON document reads back as the text that was stored. Postgres jsonb reformats
 //     it and reorders its keys.
 //   - TryLock takes an OS file lock in place of an advisory lock.
@@ -96,6 +99,13 @@ const (
 // errLocked reports that another open file holds a lock that a caller did not wait for.
 var errLocked = errors.New("sqlite: the lock is held by another open file")
 
+// ErrReadOnly reports a write to a store that OpenReadOnly opened.
+var ErrReadOnly = errors.New("sqlite: the store is open read-only")
+
+// ErrSchemaTooOld reports a file whose schema version is older than the migrations this
+// binary holds. The next continua serve migrates it.
+var ErrSchemaTooOld = errors.New("database schema is older than this binary")
+
 // Store implements store.Store on one SQLite file.
 type Store struct {
 	path  string
@@ -131,6 +141,55 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// Close stops the loop and waits for it.
 	go s.optimizeEvery(optimizeInterval)
 	return s, nil
+}
+
+// OpenReadOnly opens the SQLite file at path for reads only, for a command that must
+// not change the data of a file that the server may be using, such as `continua tools`.
+// It never creates the database file, applies no migration and runs no background work,
+// and each write fails with ErrReadOnly. Its connections are query-only and not
+// mode=ro, as in SchemaVersions: SQLite needs the -wal and -shm files for a read, and
+// the last connection removes them at close. So the directory must be writable. The
+// file's schema version must be the one this binary migrates to: an older one fails
+// with ErrSchemaTooOld, a newer one with ErrSchemaTooNew. Close releases the store.
+func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	if err := checkSchemaVersion(ctx, path); err != nil {
+		return nil, err
+	}
+	read, err := sql.Open("sqlite", fileURI(path)+"?mode=rw&"+readPragmas)
+	if err != nil {
+		return nil, fmt.Errorf("open %s for reads: %w", path, err)
+	}
+	read.SetMaxOpenConns(readConns)
+	read.SetMaxIdleConns(readConns)
+	return &Store{path: path, read: read, q: platformsqlite.New(read)}, nil
+}
+
+// checkSchemaVersion fails unless the platform schema of the file at path has the
+// version that this binary migrates to.
+func checkSchemaVersion(ctx context.Context, path string) error {
+	migrations, err := fs.Glob(schema.Platform, "*.sql")
+	if err != nil {
+		return fmt.Errorf("list platform migrations: %w", err)
+	}
+	versions, err := SchemaVersions(ctx, path)
+	var sqliteErr *moderncsqlite.Error
+	if errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_READONLY_DIRECTORY {
+		return fmt.Errorf("SQLite must create its -wal and -shm files for a read, and %s is read-only: %w", filepath.Dir(path), err)
+	}
+	if err != nil {
+		return err
+	}
+	version := versions["platform"]
+	switch {
+	case version > len(migrations):
+		return fmt.Errorf("%w: %s has platform schema version %d, this binary knows %d", ErrSchemaTooNew, path, version, len(migrations))
+	case version < len(migrations):
+		return fmt.Errorf("%w: %s has platform schema version %d, this binary migrates to %d", ErrSchemaTooOld, path, version, len(migrations))
+	}
+	return nil
 }
 
 // open opens both connection pools. It holds the write gate while it creates the file,
@@ -206,6 +265,11 @@ func fileURI(path string) string {
 // and returns the first one's result.
 func (s *Store) Close() error {
 	s.closeOnce.Do(func() {
+		if s.write == nil {
+			// OpenReadOnly opened no write connection and started no background work.
+			s.closeErr = s.closeDBs()
+			return
+		}
 		close(s.stopOptimize)
 		<-s.optimizeDone
 		s.closeErr = errors.Join(s.optimize(context.Background()), s.closeDBs())
@@ -308,6 +372,9 @@ func inWriteTx(ctx context.Context, conn *sql.Conn, q *platformsqlite.Queries, f
 	if err := fn(tx); err != nil {
 		return conflictOrErr(err)
 	}
+	if err := tx.q.IndexNewRows(ctx); err != nil {
+		return conflictOrErr(fmt.Errorf("index new rows: %w", err))
+	}
 	if err := sqlTx.Commit(); err != nil {
 		return conflictOrErr(fmt.Errorf("commit transaction: %w", err))
 	}
@@ -317,6 +384,9 @@ func inWriteTx(ctx context.Context, conn *sql.Conn, q *platformsqlite.Queries, f
 // withWriteConn runs fn on the write connection, which one writer of this process has
 // at a time, while that writer holds the write gate.
 func (s *Store) withWriteConn(ctx context.Context, fn func(*sql.Conn) error) error {
+	if s.write == nil {
+		return ErrReadOnly
+	}
 	conn, err := s.write.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("take the write connection: %w", err)
@@ -471,6 +541,12 @@ func isBusy(err error) bool {
 func IsUniqueViolation(err error) bool {
 	var sqliteErr *moderncsqlite.Error
 	return errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+}
+
+// isForeignKeyViolation reports whether err is a write whose parent row is missing.
+func isForeignKeyViolation(err error) bool {
+	var sqliteErr *moderncsqlite.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
 }
 
 // Tx implements store.Tx on a SQLite write transaction.

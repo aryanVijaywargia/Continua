@@ -3,6 +3,7 @@ package calls
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -58,13 +59,19 @@ func Complete(
 			return err
 		}
 		if st.ClientCallID == nil || *st.ClientCallID != c.ClientCallID {
+			taken, err := tx.TakenStep(ctx, runID, c.ClientCallID)
+			if err == nil && taken.Seq == seq && hasOutcome(&st) {
+				return nil // a later pass took the outcome, which stays
+			}
+			if err != nil && !errors.Is(err, journal.ErrNotFound) {
+				return err
+			}
 			return fmt.Errorf("step %d of run %s: %w", seq, runID, ErrNotHeld)
 		}
-		switch st.Status {
-		case journal.StepStatusRunning, journal.StepStatusInDoubt:
-		case journal.StepStatusCompleted, journal.StepStatusFailed, journal.StepStatusReplayed:
+		if hasOutcome(&st) {
 			return nil
-		default:
+		}
+		if st.Status != journal.StepStatusRunning && st.Status != journal.StepStatusInDoubt {
 			return fmt.Errorf("step %d of run %s is %s: %w", seq, runID, st.Status, ErrNotHeld)
 		}
 		now := tx.Now()

@@ -273,6 +273,7 @@ func TestCallsThatAreRefused(t *testing.T) {
 	endedPath := "/v1/runs/" + ended.Id.String()
 	postOK[Run](t, f, endedPath+"/cancel", "")
 	large := `"` + strings.Repeat("x", journal.MaxPayloadBytes) + `"`
+	deep := nestedArrays(maxPayloadLevels + 1)
 
 	for _, tt := range []struct {
 		name, path, body string
@@ -290,9 +291,12 @@ func TestCallsThatAreRefused(t *testing.T) {
 		{"call of an unknown kind", runPath + "/calls:begin", strings.Replace(beginBody("c2", `{}`), `"mcp"`, `"undo"`, 1), http.StatusBadRequest, "invalid_request"},
 		{"call id of another call", runPath + "/calls:begin", beginBody("c1", `{"pr":2}`), http.StatusConflict, "client_call_id_reused"},
 		{"arguments over 8 MiB", runPath + "/calls:begin", beginBody("c2", large), http.StatusRequestEntityTooLarge, "payload_too_large"},
+		{"arguments nested too deep", runPath + "/calls:begin", beginBody("c2", deep), http.StatusBadRequest, "invalid_json"},
 		{"not JSON", runPath + "/calls:begin", `{`, http.StatusBadRequest, "invalid_json"},
 		{"result from another caller", runPath + "/calls/1:complete", `{"client_call_id":"c9","result":1}`, http.StatusConflict, "call_not_held"},
 		{"neither result nor error", runPath + "/calls/1:complete", `{"client_call_id":"c1"}`, http.StatusBadRequest, "invalid_request"},
+		{"both result and error", runPath + "/calls/1:complete", `{"client_call_id":"c1","result":1,"error":"lost"}`, http.StatusBadRequest, "invalid_request"},
+		{"result nested too deep", runPath + "/calls/1:complete", `{"client_call_id":"c1","result":` + deep + `}`, http.StatusBadRequest, "invalid_json"},
 		{"result of no step", runPath + "/calls/9:complete", `{"client_call_id":"c1","result":1}`, http.StatusNotFound, "not_found"},
 	} {
 		rec := call(f.router, http.MethodPost, tt.path, tt.body)
@@ -310,6 +314,36 @@ func TestCallsThatAreRefused(t *testing.T) {
 	rec := httptest.NewRecorder()
 	f.router.ServeHTTP(rec, other)
 	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+// maxPayloadLevels is the deepest nesting of a payload that the contract allows.
+const maxPayloadLevels = 9999
+
+func nestedArrays(levels int) string {
+	return strings.Repeat("[", levels) + strings.Repeat("]", levels)
+}
+
+// A client that writes each field of a request sends "result": null with an error. Alone,
+// null is a result.
+func TestCompletionsOnTheWire(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	for _, tt := range []struct {
+		name, body string
+		status     StepStatus
+		errMsg     *string
+	}{
+		{"an error with a null result", `"result":null,"error":"boom"`, StepStatusFailed, stringPtr("boom")},
+		{"a null result", `"result":null,"error":null`, StepStatusCompleted, nil},
+		{"the deepest result", `"result":` + nestedArrays(maxPayloadLevels), StepStatusCompleted, nil},
+	} {
+		run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+		runPath := "/v1/runs/" + run.Id.String()
+		postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", nestedArrays(maxPayloadLevels)))
+		step := postOK[RunStep](t, f, runPath+"/calls/1:complete", `{"client_call_id":"c1",`+tt.body+`}`)
+		assert.Equal(t, tt.status, step.Status, tt.name)
+		assert.Equal(t, tt.errMsg, step.Error, tt.name)
+	}
 }
 
 // The call of an executor that does not hold its attachment does not run.

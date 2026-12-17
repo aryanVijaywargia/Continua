@@ -64,6 +64,139 @@ class AISettingsUpdate(BaseModel):
     api_key: str | None = None
     redact: bool | None = None
     consent_host: str | None = None
+    daily_token_cap: int | None = Field(None, ge=0)
+
+
+class AIScopeKind(Enum):
+    """
+    What a thread is about.
+    """
+
+    project = "project"
+    trace = "trace"
+    session = "session"
+    run = "run"
+
+
+class AIThread(BaseModel):
+    id: UUID
+    scope_kind: AIScopeKind
+    scope_id: str | None = Field(
+        None,
+        description="The id of the trace, session or engine run. A thread about the project has none.",
+    )
+    title: str = Field(..., description="Empty until the first message.")
+    created_at: AwareDatetime
+    updated_at: AwareDatetime = Field(..., description="When the last run started.")
+
+
+class AIThreadList(BaseModel):
+    threads: list[AIThread]
+
+
+class AIThreadCreate(BaseModel):
+    scope_kind: AIScopeKind
+    scope_id: UUID | None = Field(
+        None,
+        description="The id of the trace, session or engine run; none for a thread about the project.",
+    )
+    title: str | None = Field(None, description="One line of at most 80 characters.")
+
+
+class AIRunMode(Enum):
+    """
+    `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
+    """
+
+    fast = "fast"
+    pro = "pro"
+
+
+class AIRunStatus(Enum):
+    """
+    `budget` is a run that a limit ended, and `interrupted` one that a server stop ended. Neither resumes by itself.
+    """
+
+    running = "running"
+    done = "done"
+    failed = "failed"
+    cancelled = "cancelled"
+    interrupted = "interrupted"
+    budget = "budget"
+
+
+class AIRunUsage(BaseModel):
+    input_tokens: int = Field(
+        ..., description="The input tokens of every turn, the cached ones included."
+    )
+    output_tokens: int
+    tool_calls: int
+    bad_citations: int = Field(
+        ..., description="The citations of things that the run never read."
+    )
+    egress_bytes: int = Field(
+        ...,
+        description="The bytes of questions and recorded data that went to a provider on another machine, after redaction. Data that several turns send again counts once.",
+    )
+
+
+class AIRunLimits(BaseModel):
+    turns: int
+    tool_calls: int
+    input_tokens: int
+    seconds: int
+
+
+class AIRunContext(BaseModel):
+    """
+    What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
+    """
+
+    trace_id: UUID | None = None
+    span_id: str | None = Field(
+        None, description="The `span_id` of the selected span. It needs `trace_id`."
+    )
+    session_id: UUID | None = None
+
+
+class Type(Enum):
+    run_started = "run.started"
+    plan = "plan"
+    tool_started = "tool.started"
+    tool_finished = "tool.finished"
+    evidence = "evidence"
+    text_delta = "text.delta"
+    usage = "usage"
+    error = "error"
+    run_finished = "run.finished"
+
+
+class Reason(Enum):
+    turns = "turns"
+    tool_calls = "tool_calls"
+    input_tokens = "input_tokens"
+    output_tokens = "output_tokens"
+    context_window = "context_window"
+    time = "time"
+    daily_tokens = "daily_tokens"
+
+
+class Kind(Enum):
+    trace = "trace"
+    span = "span"
+    session = "session"
+    run = "run"
+
+
+class AIEntity(BaseModel):
+    kind: Kind
+    trace_id: str | None = Field(
+        None, description="The trace of a span or of an engine run."
+    )
+    id: str = Field(..., description="The entity's id; for a span, its `span_id`.")
+    name: str | None = None
+    status: str | None = None
+    url: str = Field(..., description="The console page of the entity, as a path.")
 
 
 class Error(BaseModel):
@@ -469,7 +602,7 @@ class EngineControlResponse(BaseModel):
     wake_applied: bool
 
 
-class Kind(Enum):
+class Kind1(Enum):
     """
     The span's ingest type in upper case; the default type is CUSTOM
     """
@@ -510,7 +643,7 @@ class Span(BaseModel):
         None, description="External parent span identifier"
     )
     name: str
-    kind: Kind = Field(
+    kind: Kind1 = Field(
         ...,
         description="The span's ingest type in upper case; the default type is CUSTOM",
     )
@@ -539,13 +672,151 @@ class Span(BaseModel):
 
 
 class SpanPayload(BaseModel):
+    """
+    The payloads of one span. A request with window parameters gets text,
+    offset, total_chars and next_offset instead of input, output and
+    metadata.
+
+    """
+
     input: Any | None = Field(None, description="Span input payload (any valid JSON)")
     output: Any | None = Field(None, description="Span output payload (any valid JSON)")
     metadata: dict[str, Any] | None = None
+    text: str | None = Field(None, description="The window of the payload text")
+    offset: int | None = Field(
+        None, description="Character offset of the window in the payload text"
+    )
+    total_chars: int | None = Field(
+        None, description="Length of the whole payload text in characters"
+    )
+    next_offset: int | None = Field(
+        None,
+        description="Offset of the next window. Absent when the window reaches the end.",
+    )
+    incomplete: bool | None = Field(
+        None,
+        description="Present with grep. True when grep did not search all the text, so matching lines can be missing, even when text is empty. Use a simpler pattern, or json_path to search less text.",
+    )
 
 
 class SpanList(BaseModel):
     spans: list[Span]
+
+
+class Status3(Enum):
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class TraceDigestTrace(BaseModel):
+    id: UUID
+    trace_id: str | None = Field(
+        None, description="External trace identifier the producer sent"
+    )
+    name: str
+    status: Status3
+    started_at: AwareDatetime | None = None
+    ended_at: AwareDatetime | None = None
+    duration_ms: int | None = None
+
+
+class TraceDigestTotals(BaseModel):
+    span_count: int
+    failed_span_count: int
+    error_event_count: int = Field(
+        ...,
+        description="Error, exception and span-failed events, and events with level error",
+    )
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float | None = None
+
+
+class Kind2(Enum):
+    LLM = "LLM"
+    TOOL = "TOOL"
+    CHAIN = "CHAIN"
+    AGENT = "AGENT"
+    RETRIEVAL = "RETRIEVAL"
+    EMBEDDING = "EMBEDDING"
+    GENERATION = "GENERATION"
+    EVALUATOR = "EVALUATOR"
+    GUARDRAIL = "GUARDRAIL"
+    CUSTOM = "CUSTOM"
+
+
+class Status4(Enum):
+    SCHEDULED = "SCHEDULED"
+    STARTED = "STARTED"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class RetrySafetyClassification(Enum):
+    retryable = "retryable"
+    unsafe = "unsafe"
+    unknown = "unknown"
+
+
+class Reason1(Enum):
+    read_only_effect = "read_only_effect"
+    mutating_non_idempotent = "mutating_non_idempotent"
+    mutating_idempotent_with_key = "mutating_idempotent_with_key"
+    no_effect_events = "no_effect_events"
+    malformed_effect_payload = "malformed_effect_payload"
+    mutating_missing_idempotent = "mutating_missing_idempotent"
+    mutating_idempotent_missing_key = "mutating_idempotent_missing_key"
+
+
+class Classification(Enum):
+    declared_wait = "declared_wait"
+    waiting_on_model = "waiting_on_model"
+    waiting_on_tool = "waiting_on_tool"
+    actively_executing = "actively_executing"
+    possibly_stalled = "possibly_stalled"
+    unknown = "unknown"
+
+
+class Basis(Enum):
+    declared = "declared"
+    inferred = "inferred"
+    heuristic = "heuristic"
+
+
+class Reason2(Enum):
+    open_declared_wait = "open_declared_wait"
+    open_model_span = "open_model_span"
+    open_tool_span = "open_tool_span"
+    open_generic_span = "open_generic_span"
+    recent_activity_without_open_span = "recent_activity_without_open_span"
+    stale_without_stronger_signal = "stale_without_stronger_signal"
+    insufficient_running_evidence = "insufficient_running_evidence"
+
+
+class TraceFindField(Enum):
+    name = "name"
+    status_message = "status_message"
+    input = "input"
+    output = "output"
+    metadata = "metadata"
+
+
+class TraceFindMatch(BaseModel):
+    trace_id: UUID = Field(..., description="Internal trace UUID")
+    span_id: str = Field(..., description="External span identifier")
+    span_uuid: UUID = Field(
+        ..., description="Internal span UUID, the span_uuid that getSpanPayload takes"
+    )
+    span_name: str
+    field: TraceFindField
+    offset: int = Field(
+        ...,
+        description="Character offset of the match in the field's text. For input, output and metadata, this is an offset that getSpanPayload takes with json_path set to the field.",
+    )
+    snippet: str = Field(
+        ..., description="The match with the text around it, whitespace collapsed"
+    )
 
 
 class Session(BaseModel):
@@ -560,6 +831,248 @@ class Session(BaseModel):
     )
     metadata: dict[str, Any] | None = None
     created_at: AwareDatetime
+
+
+class FieldModel(Enum):
+    """
+    status is running, completed or failed. kind is the span kind: llm, tool,
+    chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+    custom. kind, model and provider test a span; the other
+    fields test the trace. start_time is the trace start, or the time the server
+    received it. session_id is the session's id (a UUID), not its external id.
+    duration_ms has no value while a trace runs.
+
+    """
+
+    status = "status"
+    name = "name"
+    user_id = "user_id"
+    session_id = "session_id"
+    environment = "environment"
+    release = "release"
+    tags = "tags"
+    start_time = "start_time"
+    duration_ms = "duration_ms"
+    total_cost = "total_cost"
+    tokens_in = "tokens_in"
+    tokens_out = "tokens_out"
+    error_count = "error_count"
+    kind = "kind"
+    model = "model"
+    provider = "provider"
+    engine_run_id = "engine_run_id"
+    engine_parent_run_id = "engine_parent_run_id"
+    engine_root_run_id = "engine_root_run_id"
+    engine_instance_key = "engine_instance_key"
+    engine_definition_name = "engine_definition_name"
+    engine_definition_version = "engine_definition_version"
+    engine_run_status = "engine_run_status"
+    engine_child_key = "engine_child_key"
+    engine_child_depth = "engine_child_depth"
+    engine_projection_state = "engine_projection_state"
+
+
+class Op(Enum):
+    eq = "eq"
+    ne = "ne"
+    in_ = "in"
+    gte = "gte"
+    lte = "lte"
+    contains = "contains"
+    exists = "exists"
+
+
+class SearchFilter(BaseModel):
+    """
+    One condition: field op value. The ops a field takes depend on its type:
+    text fields (name, user_id, environment, release, model, provider,
+    engine_instance_key, engine_definition_name, engine_definition_version,
+    engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+    exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+    take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+    engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+    total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+    gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
+    ne also keeps rows where the field has no value. A filter on an engine field
+    keeps engine runs only.
+
+    """
+
+    field: FieldModel = Field(
+        ...,
+        description="status is running, completed or failed. kind is the span kind: llm, tool,\nchain, agent, retrieval, embedding, generation, evaluator, guardrail or\ncustom. kind, model and provider test a span; the other\nfields test the trace. start_time is the trace start, or the time the server\nreceived it. session_id is the session's id (a UUID), not its external id.\nduration_ms has no value while a trace runs.\n",
+    )
+    op: Op
+    value: Any | None = Field(
+        None,
+        description="A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.",
+    )
+
+
+class Field1(Enum):
+    """
+    status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
+    kind, model and provider test the span. trace_status, trace_name,
+    trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
+    trace_tokens_out test the span's trace, and so do user_id, session_id,
+    environment, release, tags, error_count and the engine fields, which a span
+    does not have. status and trace_status are running, completed or failed. kind
+    is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
+    evaluator, guardrail or custom. session_id is the session's id (a UUID), not
+    its external id. duration_ms and trace_duration_ms have no value before the
+    end of the span or trace.
+
+    """
+
+    status = "status"
+    name = "name"
+    user_id = "user_id"
+    session_id = "session_id"
+    environment = "environment"
+    release = "release"
+    tags = "tags"
+    start_time = "start_time"
+    duration_ms = "duration_ms"
+    total_cost = "total_cost"
+    tokens_in = "tokens_in"
+    tokens_out = "tokens_out"
+    error_count = "error_count"
+    kind = "kind"
+    model = "model"
+    provider = "provider"
+    engine_run_id = "engine_run_id"
+    engine_parent_run_id = "engine_parent_run_id"
+    engine_root_run_id = "engine_root_run_id"
+    engine_instance_key = "engine_instance_key"
+    engine_definition_name = "engine_definition_name"
+    engine_definition_version = "engine_definition_version"
+    engine_run_status = "engine_run_status"
+    engine_child_key = "engine_child_key"
+    engine_child_depth = "engine_child_depth"
+    engine_projection_state = "engine_projection_state"
+    trace_status = "trace_status"
+    trace_name = "trace_name"
+    trace_start_time = "trace_start_time"
+    trace_duration_ms = "trace_duration_ms"
+    trace_total_cost = "trace_total_cost"
+    trace_tokens_in = "trace_tokens_in"
+    trace_tokens_out = "trace_tokens_out"
+
+
+class SpanSearchFilter(BaseModel):
+    """
+    One condition: field op value. The ops a field takes depend on its type:
+    text fields (name, user_id, environment, release, model, provider,
+    engine_instance_key, engine_definition_name, engine_definition_version,
+    engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+    exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+    take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+    engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+    total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+    gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+    field with the prefix trace_ takes the ops of the field without it. ne also keeps
+    rows where the field has no value. A filter on an engine field keeps engine runs
+    only.
+
+    """
+
+    field: Field1 = Field(
+        ...,
+        description="status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,\nkind, model and provider test the span. trace_status, trace_name,\ntrace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and\ntrace_tokens_out test the span's trace, and so do user_id, session_id,\nenvironment, release, tags, error_count and the engine fields, which a span\ndoes not have. status and trace_status are running, completed or failed. kind\nis the span kind: llm, tool, chain, agent, retrieval, embedding, generation,\nevaluator, guardrail or custom. session_id is the session's id (a UUID), not\nits external id. duration_ms and trace_duration_ms have no value before the\nend of the span or trace.\n",
+    )
+    op: Op
+    value: Any | None = Field(
+        None,
+        description="A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.",
+    )
+
+
+class TraceSearchRequest(BaseModel):
+    query: str | None = Field(
+        None,
+        description="Keywords or a part of a name, message or id; no NUL character",
+        max_length=1000,
+    )
+    filters: list[SearchFilter] | None = Field(None, max_length=50)
+    limit: int | None = Field(20, ge=1, le=100)
+    cursor: str | None = Field(None, description="The next_cursor of the previous page")
+
+
+class Status5(Enum):
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class TraceSearchHit(BaseModel):
+    id: UUID
+    trace_id: str = Field(..., description="External trace identifier")
+    name: str
+    status: Status5
+    started_at: AwareDatetime
+    ended_at: AwareDatetime | None = None
+    duration_ms: int | None = None
+    total_spans: int | None = None
+    error_count: int | None = None
+    total_cost_usd: float | None = None
+    total_tokens_in: int | None = None
+    total_tokens_out: int | None = None
+    user_id: str | None = None
+    session_id: UUID | None = None
+    session_external_id: str | None = None
+
+
+class TraceSearchResponse(BaseModel):
+    traces: list[TraceSearchHit]
+    total: int = Field(..., description="The number of matching traces over every page")
+    next_cursor: str | None = Field(
+        None,
+        description="Pass as cursor to read the next page; absent on the last page",
+    )
+
+
+class SpanSearchRequest(BaseModel):
+    query: str = Field(
+        ...,
+        description="Keywords or a part of a name, status message or span id; no NUL character",
+        max_length=1000,
+        min_length=1,
+    )
+    filters: list[SpanSearchFilter] | None = Field(None, max_length=50)
+    limit: int | None = Field(20, ge=1, le=100)
+    cursor: str | None = Field(None, description="The next_cursor of the previous page")
+
+
+class Status6(Enum):
+    SCHEDULED = "SCHEDULED"
+    STARTED = "STARTED"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class SpanSearchHit(BaseModel):
+    id: UUID
+    trace_id: UUID
+    span_id: str = Field(..., description="External span identifier")
+    name: str
+    kind: Kind2
+    status: Status6
+    error_message: str | None = None
+    model: str | None = None
+    provider: str | None = None
+    started_at: AwareDatetime
+    latency_ms: int | None = None
+    snippet: str | None = Field(
+        None, description="The matched text, with each matched word between « and »"
+    )
+
+
+class SpanSearchResponse(BaseModel):
+    spans: list[SpanSearchHit]
+    next_cursor: str | None = Field(
+        None,
+        description="Pass as cursor to read the next page; absent on the last page",
+    )
 
 
 class SessionList(BaseModel):
@@ -602,20 +1115,20 @@ class SessionNarrativeSummary(BaseModel):
     )
 
 
-class Status3(Enum):
+class Status7(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
 
 
-class Type(Enum):
+class Type1(Enum):
     explicit = "explicit"
     inferred = "inferred"
     unlinked = "unlinked"
 
 
 class SessionNarrativeLineage(BaseModel):
-    type: Type
+    type: Type1
     parent_trace_id: str | None = Field(
         None,
         description="External parent trace identifier within the shown narrative when linked.",
@@ -677,7 +1190,24 @@ class CompareSemanticEventType(Enum):
     wait = "wait"
 
 
-class Status5(Enum):
+class Kind4(Enum):
+    """
+    The span's ingest type in upper case; the default type is CUSTOM
+    """
+
+    LLM = "LLM"
+    TOOL = "TOOL"
+    CHAIN = "CHAIN"
+    AGENT = "AGENT"
+    RETRIEVAL = "RETRIEVAL"
+    EMBEDDING = "EMBEDDING"
+    GENERATION = "GENERATION"
+    EVALUATOR = "EVALUATOR"
+    GUARDRAIL = "GUARDRAIL"
+    CUSTOM = "CUSTOM"
+
+
+class Status9(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -689,11 +1219,11 @@ class CompareSpanSummary(BaseModel):
     span_id: str
     parent_span_id: str | None = None
     name: str
-    kind: Kind = Field(
+    kind: Kind4 = Field(
         ...,
         description="The span's ingest type in upper case; the default type is CUSTOM",
     )
-    status: Status5
+    status: Status9
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     tokens_in: int | None = None
@@ -714,7 +1244,7 @@ class CompareSemanticSummary(BaseModel):
     payload: dict[str, Any] | None = None
 
 
-class Status6(Enum):
+class Status10(Enum):
     running = "running"
     completed = "completed"
     failed = "failed"
@@ -731,7 +1261,7 @@ class IngestSessionContext(BaseModel):
     metadata: dict[str, Any] | None = None
 
 
-class Type1(Enum):
+class Type2(Enum):
     default = "default"
     llm = "llm"
     tool = "tool"
@@ -758,8 +1288,8 @@ class IngestSpanInput(BaseModel):
         None, description="External parent span identifier"
     )
     name: str
-    type: Type1 | None = Type1.default
-    status: Status6 | None = Status6.running
+    type: Type2 | None = Type2.default
+    status: Status10 | None = Status10.running
     status_message: str | None = None
     level: Level | None = Level.default
     start_time: AwareDatetime
@@ -905,7 +1435,7 @@ class TimelineResponse(BaseModel):
     engine: Engine | None = None
 
 
-class Status8(Enum):
+class Status12(Enum):
     """
     `ok` when this request stored the batch. `duplicate` when the same batch with
     the same `batch_key` is already stored; this request stored nothing.
@@ -917,7 +1447,7 @@ class Status8(Enum):
 
 
 class IngestResponse(BaseModel):
-    status: Status8 = Field(
+    status: Status12 = Field(
         ...,
         description="`ok` when this request stored the batch. `duplicate` when the same batch with\nthe same `batch_key` is already stored; this request stored nothing.\n",
     )
@@ -1179,7 +1709,7 @@ class RunStep(BaseModel):
     )
     step_key: str = Field(
         ...,
-        description="The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and\na number that the server counts in the run, from 1. It differs from\n`occurrence`, which the caller counts in its pass, when two passes of the run\nmake the same call at the same time.\n",
+        description="The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and\na number that the server counts in the run, from 1. It differs from\n`occurrence`, which the caller counts in its pass, when two passes of the run\nmake the same call at the same time. A caller takes the key from the server's\nanswers and does not compute it.\n",
     )
     kind: StepKind
     server: str | None = None
@@ -1187,7 +1717,7 @@ class RunStep(BaseModel):
     step_name: str | None = None
     args_hash: str | None = Field(
         None,
-        description="SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores",
+        description="SHA-256 of the canonical JSON of the arguments, without the paths that policy\nignores. The canonical JSON is RFC 8785 with two differences: an integer that a\ndouble cannot hold keeps all its digits, so two large ids are two calls, and\n`null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library\ncan therefore differ: use the hash in the server's answers.\n",
     )
     effect: StepEffect
     status: StepStatus
@@ -1209,11 +1739,11 @@ class RunStep(BaseModel):
     )
     resumed: bool | None = Field(
         None,
-        description="True when a new pass of the run got this step's recorded result",
+        description="True when a new pass of the run got this step's recorded result or error",
     )
     diverged: bool = Field(
         ...,
-        description="True for a model step whose call differed from the recorded one",
+        description="True for a model step whose call differed from the recorded one, and for a step\nwith a `step_name` that a new pass called with other arguments\n",
     )
     gate_id: str | None = None
     compensates_seq: int | None = Field(
@@ -1242,12 +1772,12 @@ class CallBeginRequest(BaseModel):
     )
     pass_id: str = Field(
         ...,
-        description="One pass of a caller over the run, such as one shim process or one SDK attempt",
+        description="One pass of a caller over the run, such as one shim process or one SDK attempt.\nEach pass has its own executor: the server resumes the steps of a pass only\nafter the attachment of its executor ended, so a new pass with the executor of\nthe earlier one runs all its calls again. A program that starts its next pass\nitself closes the attachment of the last one first. beginCall then waits up to\n250 ms for the server to see that; an explicit detach is future work.\n",
         min_length=1,
     )
     occurrence: int = Field(
         ...,
-        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new run. The server does not\ncount it.\n",
+        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new pass. The server does not\ncount it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once.\n\nA caller that compares arguments in its own way, such as by their text, can\ncount other numbers than by the `args_hash` of the server. A new pass still gets\neach recorded result once.\n",
         ge=1,
     )
     jsonrpc_id: str | None = Field(
@@ -1262,7 +1792,7 @@ class CallBeginRequest(BaseModel):
     )
     step_name: str | None = Field(
         None,
-        description="An SDK step name, which is then the call key. Required for kind `step`.",
+        description="An SDK step name, which is then the call key. Required for kind `step`. Give\neach logical step of the program its own name. The server tells steps with one\nname apart by their arguments, or else by their `occurrence`. When both change\nin a new pass, it cannot: a step can then get the outcome of another one, with\n`diverged`, or run again.\n",
     )
     args: Any = Field(
         ..., description="The call's arguments (any valid JSON), at most 8 MiB"
@@ -1299,7 +1829,7 @@ class CallCompleteRequest(BaseModel):
     client_call_id: str = Field(..., min_length=1)
     result: Any | None = Field(
         None,
-        description="The full upstream result (any valid JSON). The journal keeps the start of one\nover 8 MiB.\n",
+        description="The full upstream result (any valid JSON). The journal keeps the start of one\nover 8 MiB. `null` is a result too, but with an `error` it counts as no result.\n",
     )
     is_error: bool | None = Field(
         False, description="The result's error flag (MCP `isError`)"
@@ -1706,9 +2236,80 @@ class AISettings(BaseModel):
         description="Whether the user must agree before data goes to `remote_host`.",
     )
     capabilities: AICapabilities | None = None
+    daily_token_cap: int = Field(
+        ...,
+        description="The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.",
+    )
     providers: list[AIProviderInfo] = Field(
         ..., description="The providers that the server supports."
     )
+
+
+class AIRun(BaseModel):
+    id: UUID
+    thread_id: UUID
+    mode: AIRunMode
+    status: AIRunStatus
+    provider: str
+    model: str
+    usage: AIRunUsage
+    error: str | None = Field(None, description="Why a `failed` run failed.")
+    started_at: AwareDatetime
+    finished_at: AwareDatetime | None = None
+
+
+class AIRunRequest(BaseModel):
+    message: str = Field(..., description="The question, of at most 32 KB.")
+    mode: AIRunMode
+    context: AIRunContext | None = None
+
+
+class AIRunEvent(BaseModel):
+    """
+    One event of a run. Each type has its own fields:
+
+    - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+    - `plan`: `text`, of a `pro` run
+    - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
+      looks at
+    - `tool.finished`: the same, and `tool_seq`, `text` (one line about the result),
+      `entities`, `duration_ms`, and `failed` when the tool failed
+    - `evidence`: the one entity in `entities` that the text after it cites
+    - `text.delta`: `text`, the next piece of the answer
+    - `usage`: `usage` so far, at the end of each model turn
+    - `error`: `text`, before `run.finished` of a `failed` run
+    - `run.finished`: `status`, `usage`, and `reason`, the limit that ended a run with
+      the status `budget`
+
+    The text cites entities as `[[trace:<id>]]`, `[[span:<trace id>/<span_id>]]`,
+    `[[session:<id>]]` and `[[run:<id>]]`. The run read each of them. A citation of
+    something else comes as `[[unverified:<kind>:<id>]]`: show it as no evidence.
+
+    """
+
+    seq: int = Field(..., description="Counts from 1 in the run.")
+    run_id: UUID
+    type: Type
+    created_at: AwareDatetime
+    text: str | None = None
+    mode: AIRunMode | None = None
+    provider: str | None = None
+    model: str | None = None
+    limits: AIRunLimits | None = None
+    tool: str | None = None
+    args: dict[str, Any] | None = Field(
+        None, description="The arguments of the tool call."
+    )
+    tool_seq: int | None = Field(
+        None, description="The `seq` of the `tool.started` event of the call."
+    )
+    context: bool | None = None
+    failed: bool | None = None
+    entities: list[AIEntity] | None = None
+    duration_ms: int | None = None
+    usage: AIRunUsage | None = None
+    status: AIRunStatus | None = None
+    reason: Reason | None = None
 
 
 class EngineTraceInfo(BaseModel):
@@ -1821,13 +2422,92 @@ class TraceList(BaseModel):
     total: int
 
 
+class TraceDigestSpan(BaseModel):
+    trace_id: UUID = Field(..., description="Internal trace UUID")
+    span_id: str = Field(..., description="External span identifier")
+    span_uuid: UUID = Field(
+        ..., description="Internal span UUID, the span_uuid that getSpanPayload takes"
+    )
+    name: str = Field(..., description="The span's name, at most 100 characters of it")
+    kind: Kind2
+    status: Status4
+    duration_ms: int | None = Field(
+        None,
+        description="For an open span of a running trace, the time since it started. Absent for an open span of a trace that has ended.",
+    )
+    error_preview: str | None = Field(
+        None, description="First line of the span's error, at most 120 characters"
+    )
+    retry_safety: RetrySafetyClassification | None = None
+
+
+class TraceDigestFailure(BaseModel):
+    """
+    The earliest failed span. Present when a span failed.
+    """
+
+    span: TraceDigestSpan
+    failed_at: AwareDatetime | None = None
+    breadcrumb: list[TraceDigestSpan] = Field(
+        ...,
+        description="The failed span's ancestors from the root, then the failed span, without error previews. A long one keeps the root and the last five spans.",
+    )
+    breadcrumb_omitted: int = Field(
+        ..., description="Number of spans left out of breadcrumb after the root"
+    )
+
+
+class TraceDigestRetrySafety(BaseModel):
+    """
+    Whether a retry of the failed trace could repeat an external side effect, from the recorded effect events. Present when the trace failed.
+    """
+
+    classification: RetrySafetyClassification
+    reason: Reason1
+    explanation: str
+    span: TraceDigestSpan | None = None
+    event_id: str | None = Field(
+        None, description="The effect event that decided the classification"
+    )
+    effect_kind: str | None = None
+
+
+class TraceDigestWaitStall(BaseModel):
+    """
+    What a running trace waits on. Present when the trace is running.
+    """
+
+    classification: Classification
+    basis: Basis
+    reason: Reason2
+    wait_kind: str | None = Field(None, description="The kind of the declared wait")
+    span: TraceDigestSpan | None = None
+    event_id: str | None = Field(
+        None, description="The wait event that decided the classification"
+    )
+    latest_activity_at: AwareDatetime | None = None
+    runtime_ms: int | None = None
+    inactivity_ms: int | None = None
+
+
+class TraceFindResult(BaseModel):
+    matches: list[TraceFindMatch]
+    has_more: bool = Field(
+        ..., description="True when the trace has more matches than limit"
+    )
+    incomplete: bool = Field(
+        ...,
+        description="True when the search did not read all the text, so matches can be missing. Use a simpler pattern or fewer fields.",
+    )
+
+
 class SessionNarrativeTrace(BaseModel):
     id: UUID
     trace_id: str = Field(
         ..., description="External trace identifier for the narrative trace."
     )
     name: str
-    status: Status3
+    status: Status7
     user_id: str | None = None
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -1854,7 +2534,7 @@ class CompareTraceHeader(BaseModel):
     id: UUID
     trace_id: str
     name: str
-    status: Status3
+    status: Status7
     user_id: str | None = None
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -1899,7 +2579,7 @@ class IngestTraceInput(BaseModel):
         None,
         description="Trace output data (any JSON-serializable value), truncated past 64 KB",
     )
-    status: Status6 | None = Status6.running
+    status: Status10 | None = Status10.running
     start_time: AwareDatetime | None = None
     end_time: AwareDatetime | None = Field(
         None, description="Must not be before start_time when the record sets both."
@@ -2017,6 +2697,38 @@ class Policy(BaseModel):
     )
 
 
+class AIThreadRun(BaseModel):
+    run: AIRun
+    events: list[AIRunEvent] = Field(..., description="The events so far, in order.")
+
+
+class TraceDigest(BaseModel):
+    """
+    Compact outline of one trace. It carries no payload text.
+    """
+
+    trace: TraceDigestTrace
+    totals: TraceDigestTotals
+    failure: TraceDigestFailure | None = None
+    root_cause_candidates: list[TraceDigestSpan] = Field(
+        ...,
+        description="Failed spans with no failed child span, earliest failure first. When the failed spans are all in a parent cycle, the earliest one.",
+    )
+    failing_spans: list[TraceDigestSpan] = Field(
+        ...,
+        description="Failed spans, earliest failure first. totals.failed_span_count counts all of them.",
+    )
+    retry_safety: TraceDigestRetrySafety | None = None
+    wait_stall: TraceDigestWaitStall | None = None
+    slowest_path: list[TraceDigestSpan] = Field(
+        ...,
+        description="The slowest root span, then the slowest child at each level, without error previews. A long path keeps the root and its last five spans.",
+    )
+    slowest_path_omitted: int = Field(
+        ..., description="Number of spans left out of slowest_path after the root"
+    )
+
+
 class SessionNarrativeResponse(BaseModel):
     summary: SessionNarrativeSummary
     traces: list[SessionNarrativeTrace]
@@ -2041,6 +2753,11 @@ class IngestRequest(BaseModel):
     traces: list[IngestTraceInput] | None = None
     spans: list[IngestSpanInput] | None = None
     events: list[IngestEventInput] | None = None
+
+
+class AIThreadDetail(BaseModel):
+    thread: AIThread
+    runs: list[AIThreadRun]
 
 
 class SessionCompareResponse(BaseModel):

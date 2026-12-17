@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -18,17 +19,38 @@ import (
 // for the project that resolver picks. The SPA is served at "/" for
 // production builds, and its pages load without the token.
 func NewRouter(server *Server, resolver middleware.ProjectResolver) http.Handler {
+	return newRouter(server, resolver, false)
+}
+
+// NewInProcessRouter returns NewRouter's router for calls from this process, such as
+// those of `continua tools` and of the MCP server. It has no request log, which goes to
+// standard output, where a command writes its answers. It asks for no bearer token and
+// serves no MCP: its caller has checked the client.
+func NewInProcessRouter(server *Server, resolver middleware.ProjectResolver) http.Handler {
+	router := newRouter(server, resolver, true)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A call made while the server handles a request has the route of that request in
+		// its context, and chi would continue that route.
+		router.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, nil)))
+	})
+}
+
+func newRouter(server *Server, resolver middleware.ProjectResolver, inProcess bool) http.Handler {
 	r := chi.NewRouter()
 
 	// Global middleware
 	r.Use(chimiddleware.RequestID)
 	r.Use(chimiddleware.RealIP)
-	r.Use(chimiddleware.Logger)
+	if !inProcess {
+		r.Use(chimiddleware.Logger)
+	}
 	r.Use(chimiddleware.Recoverer)
 	// The guard runs ahead of auth: a loopback bind needs no credential, so
 	// the guard is what keeps cross-site and DNS rebinding pages out.
 	r.Use(middleware.HostOriginGuard(server.allowedHosts))
-	r.Use(middleware.BearerToken(server.authToken))
+	if !inProcess {
+		r.Use(middleware.BearerToken(server.authToken))
+	}
 	// This runs at the root because the metrics and logs paths it rejects are not
 	// mounted; group middleware would never see them.
 	r.Use(otlpUnsupportedSignalsMiddleware)
@@ -49,6 +71,11 @@ func NewRouter(server *Server, resolver middleware.ProjectResolver) http.Handler
 			ErrorHandlerFunc: writeParamError,
 		})
 	})
+
+	// MCP is JSON-RPC, so the endpoint is not in OpenAPI.
+	if !inProcess && server.aiService != nil {
+		r.With(middleware.ResolveProject(resolver)).Handle(mcpPath, newMCPHandler(server, resolver))
+	}
 
 	// An API path that no route takes fails as an API error, never as the SPA page.
 	for _, pattern := range apiFallbackPatterns {

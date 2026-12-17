@@ -12,15 +12,20 @@
 //
 // Resume. A pass is one caller's walk through the run, and it counts its own calls: the
 // second identical call of a pass has occurrence 2. When a pass dies, the next pass makes
-// the same calls again and takes the steps of the dead one over, call key by call key and
-// occurrence by occurrence. A pass is dead when its executor is gone for the supervisor.
-// The steps of a pass whose executor lives, or may still attach again, are not touched:
-// two agents that work in one run at the same time both run their calls.
+// the same calls again and takes the steps of the dead one over, until it runs a call
+// itself: beginning.answer has the rules. A pass is dead when its executor is gone for the
+// supervisor. The steps of a pass whose executor lives, or may still attach again, are not
+// touched: two agents that work in one run at the same time both run their calls. The
+// server sees a death a little late, so a write that another live pass made too waits for
+// that pass a moment (leaveWait) before it runs.
 //
 // A write runs at most once without a decision of a user. A write that ran when its
 // executor died may have reached the upstream, so nobody gets Execute for it again, and
 // no further call with its key runs in the run while it is in doubt: an agent that
-// retries after the denial would otherwise run it twice. A read that ran may run again.
+// retries after the denial would otherwise run it twice. The journal keeps each denied
+// call. It stays denied, and its pass is owed the outcome of the step: when a late result
+// settles the step, the next equal call of the pass gets it, also while the executor of
+// the step is attached again. A read that ran may run again.
 package calls
 
 import (
@@ -28,6 +33,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -186,6 +192,19 @@ func (e undecidedError) Error() string {
 	return fmt.Sprintf("whether executor %q is alive is not known yet", e.executorID)
 }
 
+// leaveWait is how long a write waits for another pass that made the same call and looks
+// alive. The server sees the end of an attachment a little after the executor is gone: in
+// less than 1 ms on a free machine, and in up to 211 ms in crash tests on one CPU.
+const leaveWait = 250 * time.Millisecond
+
+// leavingError reports that a write would run beside an equal call of another pass whose
+// executor looks alive, and can be one that just died.
+type leavingError struct{ executorIDs []string }
+
+func (e leavingError) Error() string {
+	return fmt.Sprintf("executors %q have the same call and hold an attachment", e.executorIDs)
+}
+
 func begin(
 	ctx context.Context, engine *supervisor.Supervisor, c *Call,
 	findRun func(context.Context, *journal.Tx) (journal.Run, error),
@@ -196,6 +215,9 @@ func begin(
 	}
 	// The executor of the call, and then each executor that the answer depends on.
 	undecided := undecidedError{executorID: c.ExecutorID}
+	var leaving leavingError
+	var until time.Time
+	waited := false
 	for {
 		// Not in the transaction, which the marking of a dead executor's steps waits for.
 		if _, err := engine.AwaitLiveness(ctx, undecided.executorID); err != nil {
@@ -215,11 +237,21 @@ func begin(
 			if ended(&run) {
 				return runEnded(&run)
 			}
-			b := beginning{tx: tx, liveness: engine.Liveness, run: &run, call: prepared}
-			answer, err = b.answer(ctx)
+			answer, err = newBeginning(tx, engine, &run, prepared, waited).answer(ctx)
 			return err
 		})
 		if errors.As(err, &undecided) {
+			continue
+		}
+		if errors.As(err, &leaving) {
+			if until.IsZero() {
+				until = time.Now().Add(leaveWait)
+			}
+			detached, err := engine.AwaitDetach(ctx, leaving.executorIDs, until)
+			if err != nil {
+				return Answer{}, err
+			}
+			waited = !detached
 			continue
 		}
 		if err != nil {

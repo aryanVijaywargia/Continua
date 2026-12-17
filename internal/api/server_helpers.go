@@ -64,7 +64,10 @@ func notifyEngineChannel(ctx context.Context, db enginedb.DBTX, channel string) 
 }
 
 func decodeJSONRequest(w http.ResponseWriter, r *http.Request, dest any) bool {
-	if err := json.NewDecoder(r.Body).Decode(dest); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(dest); isMaxBytesError(err) {
+		writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", "The request body is too large")
+		return false
+	} else if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", "Failed to parse request body: "+err.Error())
 		return false
 	}
@@ -196,7 +199,7 @@ func traceFilterFromParams(scope store.Scope, params *ListTracesParams, limit, o
 	}
 
 	if params.Q != nil {
-		filter.Query = *params.Q
+		filter.Query = strings.TrimSpace(*params.Q)
 	}
 	if params.Status != nil {
 		filter.Status = string(*params.Status)

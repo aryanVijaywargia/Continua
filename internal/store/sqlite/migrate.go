@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"strings"
 )
 
@@ -94,6 +95,10 @@ func migrateConn(ctx context.Context, conn *sql.Conn, component string, fsys fs.
 	}
 	if version > len(names) {
 		return fmt.Errorf("%w: %s schema version %d, this binary knows %d", ErrSchemaTooNew, component, version, len(names))
+	}
+	if version > 0 && version < len(names) {
+		// A migration can read every row: fts_meta takes 8 s for 1,000,000 spans.
+		slog.Info("sqlite_migrating", "component", component, "from_version", version, "to_version", len(names))
 	}
 	for _, name := range names[version:] {
 		body, err := fs.ReadFile(fsys, name)

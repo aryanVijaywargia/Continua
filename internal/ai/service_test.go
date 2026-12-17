@@ -68,6 +68,7 @@ func TestSettingsTakeTheEnvironmentFirst(t *testing.T) {
 		RemoteHost:      "api.anthropic.com",
 		ConsentRequired: true,
 		Capabilities:    &ai.Capabilities{Caps: llm.Caps{Tools: true, ParallelTools: true, ContextWindow: 200_000, Cache: true}},
+		DailyTokenCap:   ai.DefaultDailyTokenCap,
 	}, settings)
 }
 
@@ -78,7 +79,7 @@ func TestUpdateStoresSettingsKeysConsentAndRedaction(t *testing.T) {
 
 	settings, err := svc.Settings(ctx, project)
 	require.NoError(t, err)
-	assert.Equal(t, ai.Settings{Redact: true}, settings, "nothing is configured")
+	assert.Equal(t, ai.Settings{Redact: true, DailyTokenCap: ai.DefaultDailyTokenCap}, settings, "nothing is configured")
 
 	require.ErrorIs(t, svc.Update(ctx, project, ai.Update{Provider: ptr("acme")}), ai.ErrInvalidSetting)
 	require.ErrorIs(t, svc.Update(ctx, project, ai.Update{BaseURL: ptr("openrouter.ai")}), ai.ErrInvalidSetting)
@@ -94,17 +95,23 @@ func TestUpdateStoresSettingsKeysConsentAndRedaction(t *testing.T) {
 	settings, err = svc.Settings(ctx, project)
 	require.NoError(t, err)
 	assert.Equal(t, ai.Settings{
-		Provider:     "openrouter",
-		BaseURL:      "https://openrouter.ai/api/v1",
-		Model:        "anthropic/claude-opus-5.5",
-		KeySource:    ai.KeyFromKeychain,
-		KeyLast4:     "6789",
-		RemoteHost:   "openrouter.ai",
-		Capabilities: &ai.Capabilities{Caps: llm.Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
+		Provider:      "openrouter",
+		BaseURL:       "https://openrouter.ai/api/v1",
+		Model:         "anthropic/claude-opus-5.5",
+		KeySource:     ai.KeyFromKeychain,
+		KeyLast4:      "6789",
+		RemoteHost:    "openrouter.ai",
+		Capabilities:  &ai.Capabilities{Caps: llm.Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
+		DailyTokenCap: ai.DefaultDailyTokenCap,
 	}, settings)
 	otherSettings, err := svc.Settings(ctx, other)
 	require.NoError(t, err)
 	assert.True(t, otherSettings.Redact, "redaction is a per-project flag")
+	for id, want := range map[uuid.UUID]bool{project: false, other: true} {
+		redacts, err := svc.Redacts(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, want, redacts)
+	}
 
 	stored, err := s.AISettings(ctx)
 	require.NoError(t, err)
@@ -160,7 +167,7 @@ func TestUpdateChangesNothingWhenTheKeyFails(t *testing.T) {
 
 	settings, err := svc.Settings(ctx, project)
 	require.NoError(t, err)
-	assert.Equal(t, ai.Settings{Redact: true}, settings)
+	assert.Equal(t, ai.Settings{Redact: true, DailyTokenCap: ai.DefaultDailyTokenCap}, settings)
 }
 
 // replay serves one OpenAI chat-completions answer and records the body of each request.
@@ -257,15 +264,15 @@ func TestTestMeasuresToolUse(t *testing.T) {
 	})
 }
 
-// A remote host needs the user's consent before Provider gives out a model and before
+// A remote host needs the user's consent before Model gives one out and before
 // Test sends the key; the fast model serves when one is configured.
-func TestProviderNeedsConsentForARemoteHost(t *testing.T) {
+func TestModelNeedsConsentForARemoteHost(t *testing.T) {
 	ctx := context.Background()
 	project := uuid.New()
 	svc, _ := newService(t, config.AIConfig{})
 	require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("openai"), Model: ptr("gpt-5.4"), APIKey: ptr("sk-proj-0123456789")}))
 
-	_, err := svc.Provider(ctx, false)
+	_, err := svc.Model(ctx, project, false)
 	var consentErr *ai.ConsentError
 	require.ErrorAs(t, err, &consentErr)
 	assert.Equal(t, "api.openai.com", consentErr.Host)
@@ -273,18 +280,70 @@ func TestProviderNeedsConsentForARemoteHost(t *testing.T) {
 	require.ErrorAs(t, err, &consentErr, "a test sends the key, so it needs consent too")
 
 	require.NoError(t, svc.Update(ctx, project, ai.Update{ConsentHost: ptr("api.openai.com")}))
-	_, err = svc.Provider(ctx, false)
+	_, err = svc.Model(ctx, project, false)
 	require.NoError(t, err)
 
 	srv, requests := replay(t, http.StatusOK, textOnly)
 	require.NoError(t, svc.Update(ctx, project, ai.Update{BaseURL: ptr(srv.URL), FastModel: ptr("gpt-5.4-mini")}))
-	provider, err := svc.Provider(ctx, true)
+	model, err := svc.Model(ctx, project, true)
 	require.NoError(t, err)
-	stream, err := provider.Stream(ctx, llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{llm.Text{Text: "hi"}}}}})
+	assert.Equal(t, "openai", model.ProviderName)
+	assert.Equal(t, "gpt-5.4-mini", model.Name)
+	assert.Empty(t, model.RemoteHost, "the replay server is on this machine")
+	assert.True(t, model.Redact)
+	assert.Equal(t, int64(ai.DefaultDailyTokenCap), model.DailyTokenCap)
+	stream, err := model.Stream(ctx, &llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{llm.Text{Text: "hi"}}}}})
 	require.NoError(t, err)
 	for stream.Next() {
 	}
 	require.NoError(t, stream.Err())
 	require.NoError(t, stream.Close())
 	assert.Contains(t, <-requests, `"model":"gpt-5.4-mini"`)
+}
+
+// Recheck follows the settings that can stop a run that works already.
+func TestRecheckFollowsTheSettings(t *testing.T) {
+	ctx := context.Background()
+	project := uuid.New()
+	svc, s := newService(t, config.AIConfig{Provider: "openai", Model: "m"})
+	require.NoError(t, svc.Update(ctx, project, ai.Update{APIKey: ptr("sk-proj-0123456789"), ConsentHost: ptr("api.openai.com")}))
+	model, err := svc.Model(ctx, project, false)
+	require.NoError(t, err)
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{DailyTokenCap: ptr(int64(50_000))}))
+	require.NoError(t, svc.Recheck(ctx, project, &model))
+	assert.Equal(t, int64(50_000), model.DailyTokenCap)
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Redact: ptr(false)}))
+	require.NoError(t, svc.Recheck(ctx, project, &model))
+	unredacted, err := svc.Model(ctx, project, false)
+	require.NoError(t, err)
+	require.NoError(t, svc.Recheck(ctx, project, &unredacted))
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Redact: ptr(true)}))
+	require.NoError(t, svc.Recheck(ctx, project, &model))
+	require.ErrorContains(t, svc.Recheck(ctx, project, &unredacted), "redaction")
+
+	require.NoError(t, s.PutAISettings(ctx, map[string]string{"consent/api.openai.com": ""}))
+	var consentErr *ai.ConsentError
+	require.ErrorAs(t, svc.Recheck(ctx, project, &model), &consentErr)
+	assert.Equal(t, "api.openai.com", consentErr.Host)
+}
+
+// The daily token cap has a default, can be changed, and can be removed with 0.
+func TestDailyTokenCap(t *testing.T) {
+	ctx := context.Background()
+	project := uuid.New()
+	svc, _ := newService(t, config.AIConfig{})
+
+	settings, err := svc.Settings(ctx, project)
+	require.NoError(t, err)
+	assert.Equal(t, int64(ai.DefaultDailyTokenCap), settings.DailyTokenCap)
+
+	require.ErrorIs(t, svc.Update(ctx, project, ai.Update{DailyTokenCap: ptr(int64(-1))}), ai.ErrInvalidSetting)
+	for _, dailyCap := range []int64{50_000, 0} {
+		require.NoError(t, svc.Update(ctx, project, ai.Update{DailyTokenCap: &dailyCap}))
+		settings, err = svc.Settings(ctx, project)
+		require.NoError(t, err)
+		assert.Equal(t, dailyCap, settings.DailyTokenCap)
+	}
 }

@@ -70,9 +70,11 @@ func newRootCmd() *cobra.Command {
 	rootCmd.AddCommand(demoCmd())
 	rootCmd.AddCommand(doctorCmd())
 	rootCmd.AddCommand(exportCmd())
+	rootCmd.AddCommand(mcpCmd())
 	rootCmd.AddCommand(migrateCmd())
 	rootCmd.AddCommand(repairTotalsCmd())
 	rootCmd.AddCommand(resetCmd())
+	rootCmd.AddCommand(toolsCmd())
 	rootCmd.AddCommand(versionCmd())
 	return rootCmd
 }
@@ -187,7 +189,7 @@ func newServerApp(serve serveOptions, opts ...fx.Option) *fx.App {
 		api.Module,
 
 		// Start HTTP server
-		fx.Invoke(fx.Annotate(startHTTPServer, fx.ParamTags(``, ``, ``, ``, `optional:"true"`))),
+		fx.Invoke(fx.Annotate(startHTTPServer, fx.ParamTags(``, ``, ``, ``, ``, `optional:"true"`))),
 
 		fx.Options(opts...),
 	)
@@ -368,7 +370,8 @@ func closeMigrator(m *migrate.Migrate) {
 // startHTTPServer starts the HTTP server with graceful shutdown. engine is nil on
 // Postgres.
 func startHTTPServer(
-	lc fx.Lifecycle, cfg *config.Config, serve serveOptions, handler http.Handler, engine *supervisor.Supervisor,
+	lc fx.Lifecycle, cfg *config.Config, serve serveOptions, handler http.Handler, apiServer *api.Server,
+	engine *supervisor.Supervisor,
 ) {
 	server := &http.Server{
 		Handler:      handler,
@@ -407,6 +410,8 @@ func startHTTPServer(
 				// attachment open for its whole life.
 				engine.Stop()
 			}
+			// An AI event stream lasts as long as its run.
+			apiServer.StopAI()
 			return server.Shutdown(ctx)
 		},
 	})

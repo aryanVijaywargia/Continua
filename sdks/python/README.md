@@ -12,9 +12,31 @@ and run control (`EngineControlClient`) only; workflow authoring remains in Go.
 pip install continua-sdk
 ```
 
+This page describes 0.2.0. Version 0.1.0 takes an API key, so while PyPI has only 0.1.0,
+install the SDK from the repository:
+
+```bash
+pip install "git+https://github.com/aryanVijaywargia/Continua.git#subdirectory=sdks/python"
+```
+
+Version 0.1.0 contains the client library only. From the first release with platform wheels
+on, the wheel for macOS 12 or later, Linux, or Windows, on amd64 or arm64, also contains the
+Continua server with the debugger UI. One install then gives `import continua` and the
+`continua` command, and both have the same version.
+
+On any other platform, and when pip builds the package from source, you get the client
+library only, and no `continua` command. Get the server with Homebrew, with `install.sh`, or
+from the releases page: see the
+[installation guide](https://www.continua.in/docs/guides/installation).
+Until the first release, build it from source.
+
+On Linux, and with some Python builds on macOS such as conda, `pip install --user` of a
+platform wheel replaces a `continua` that `install.sh` put in `~/.local/bin`, and
+`pip uninstall` then removes it.
+
 ## Quick Start
 
-Start a Continua server on your machine, then initialize the client once at
+Start a Continua server on your machine (run `continua`), then initialize the client once at
 process startup. With no argument, the client sends to `http://localhost:8080`
 and the server writes to its `default` project:
 
@@ -72,9 +94,6 @@ endpoint, headers = resolve_connection()
 traces = httpx.get(f"{endpoint}/api/traces", headers=headers).json()
 ```
 
-This package is the client library only. It sends data to a Continua server; it
-does not install or run the Go server or the debugger UI.
-
 ## Ingest
 
 The client sends traces, spans, and events in batches, every `flush_interval`
@@ -109,6 +128,9 @@ uv run mypy src/
 uv build
 ```
 
+None of these commands needs the `continua` binary. `uv build` makes the sdist and the
+pure-Python wheel.
+
 ### Engine worker E2E test
 
 `tests/test_worker_e2e_integration.py` exercises a live Python `ActivityWorker`
@@ -118,13 +140,6 @@ also have `continua-engine migrate up` applied and `continua-engine serve` runni
 
 ## Publishing
 
-The Python package is published from this directory:
-
-```bash
-cd sdks/python
-uv build
-uv publish
-```
-
-Prefer PyPI Trusted Publishing in CI for repeatable releases once the project is
-ready for public distribution.
+`scripts/build_wheels.py` builds the release wheels from the binaries that GoReleaser made.
+See [Python package](https://github.com/aryanVijaywargia/Continua/blob/main/CONTRIBUTING.md#python-package)
+in CONTRIBUTING.md for the version rule and the steps before the first upload to PyPI.

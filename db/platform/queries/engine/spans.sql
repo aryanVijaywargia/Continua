@@ -1,7 +1,8 @@
--- name: InsertStepSpan :exec
--- Opens the span of a step in the platform's spans table. engine_owned keeps it from
--- ingest (../sqlite/spans.sql, UpsertSpan). The parent is the caller's own span, which
--- the run's trace has only when the caller works in that trace.
+-- name: OpenStepSpan :exec
+-- Opens the span of a step in the platform's spans table, also again when a read runs
+-- again. engine_owned keeps it from ingest (../sqlite/spans.sql, UpsertSpan). The parent
+-- is the caller's own span, which the run's trace has only when the caller works in that
+-- trace.
 INSERT INTO spans (
     id, project_id, trace_id, span_id, parent_span_id, name, type, status, status_message,
     level, start_time, input, input_truncated, input_original_size_bytes,
@@ -15,7 +16,17 @@ INSERT INTO spans (
     'default', sqlc.arg(start_time), sqlc.narg(input), sqlc.arg(input_truncated),
     sqlc.narg(input_original_size_bytes), sqlc.narg(input_truncation_reason),
     sqlc.arg(metadata), sqlc.arg(sequence), 1, sqlc.arg(now), sqlc.arg(now), sqlc.arg(now)
-);
+)
+ON CONFLICT (trace_id, span_id) DO UPDATE
+SET parent_span_id = coalesce(excluded.parent_span_id, spans.parent_span_id),
+    start_time = excluded.start_time,
+    input = excluded.input,
+    input_truncated = excluded.input_truncated,
+    input_original_size_bytes = excluded.input_original_size_bytes,
+    input_truncation_reason = excluded.input_truncation_reason,
+    metadata = excluded.metadata,
+    updated_at = max(spans.updated_at, excluded.updated_at),
+    version = spans.version + 1;
 
 -- name: UpdateStepSpan :execrows
 -- Writes the columns that change after the span opens. A duration is in milliseconds,

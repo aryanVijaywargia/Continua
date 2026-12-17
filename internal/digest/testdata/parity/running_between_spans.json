@@ -1,0 +1,52 @@
+{
+  "input": {
+    "trace_status": "RUNNING",
+    "trace_started_at": "2026-03-14T10:00:00Z",
+    "now": "2026-03-14T10:04:00Z",
+    "spans": [
+      {
+        "id": "00000000-0000-4000-8000-000000000024",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "done",
+        "name": "done",
+        "kind": "LLM",
+        "status": "COMPLETED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:01:00Z",
+        "ended_at": "2026-03-14T10:02:00Z"
+      }
+    ],
+    "events": []
+  },
+  "expected": {
+    "failure": {
+      "failed_span_count": 0,
+      "error_event_count": 0,
+      "breadcrumb_path": [],
+      "inline_error_previews": {}
+    },
+    "stale": {
+      "should_display": false,
+      "latest_activity_at": "2026-03-14T10:02:00Z",
+      "runtime_ms": 240000,
+      "inactivity_ms": 120000
+    },
+    "retry_safety": {
+      "spans": {},
+      "trace": {
+        "classification": "unknown",
+        "reason": "no_effect_events"
+      }
+    },
+    "wait_stall": {
+      "classification": "actively_executing",
+      "basis": "heuristic",
+      "reason": "recent_activity_without_open_span",
+      "latest_activity_at": "2026-03-14T10:02:00Z",
+      "runtime_ms": 240000,
+      "inactivity_ms": 120000
+    },
+    "open_waits": []
+  }
+}

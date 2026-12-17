@@ -1,0 +1,82 @@
+{
+  "input": {
+    "trace_status": "FAILED",
+    "trace_started_at": "2026-03-14T10:00:00Z",
+    "now": "2026-03-14T10:02:00Z",
+    "spans": [
+      {
+        "id": "00000000-0000-4000-9000-000000000001",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "cycle-a",
+        "name": "cycle-a",
+        "kind": "CHAIN",
+        "status": "FAILED",
+        "started_at": "2026-03-14T10:00:10Z",
+        "ended_at": "2026-03-14T10:00:20Z",
+        "has_input": false,
+        "has_output": false,
+        "parent_span_id": "cycle-b",
+        "error_message": "a😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      {
+        "id": "00000000-0000-4000-9000-000000000002",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "cycle-b",
+        "name": "cycle-b",
+        "kind": "CHAIN",
+        "status": "COMPLETED",
+        "started_at": "2026-03-14T10:00:05Z",
+        "ended_at": "2026-03-14T10:00:30Z",
+        "has_input": false,
+        "has_output": false,
+        "parent_span_id": "cycle-a"
+      }
+    ],
+    "events": []
+  },
+  "expected": {
+    "failure": {
+      "failed_span_count": 1,
+      "error_event_count": 0,
+      "error_preview": "a😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀...",
+      "failure_timestamp": "2026-03-14T10:00:20Z",
+      "breadcrumb_path": [
+        {
+          "span_id": "cycle-b",
+          "name": "cycle-b"
+        },
+        {
+          "span_id": "cycle-a",
+          "name": "cycle-a"
+        }
+      ],
+      "primary_failed_span_id": "cycle-a",
+      "inline_error_previews": {
+        "cycle-a": "a😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀..."
+      }
+    },
+    "stale": {
+      "should_display": false,
+      "latest_activity_at": "2026-03-14T10:00:30Z",
+      "runtime_ms": 120000,
+      "inactivity_ms": 90000
+    },
+    "retry_safety": {
+      "spans": {
+        "cycle-a": {
+          "classification": "unknown",
+          "reason": "no_effect_events",
+          "decisive_span_id": "cycle-a",
+          "decisive_span_name": "cycle-a"
+        }
+      },
+      "trace": {
+        "classification": "unknown",
+        "reason": "no_effect_events",
+        "decisive_span_id": "cycle-a",
+        "decisive_span_name": "cycle-a"
+      }
+    },
+    "open_waits": []
+  }
+}

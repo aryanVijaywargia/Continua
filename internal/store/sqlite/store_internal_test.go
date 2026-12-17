@@ -160,10 +160,15 @@ func TestWriteConnectionPreparesEachQueryOnce(t *testing.T) {
 		return used
 	}
 
-	ingestBatch(0)
+	// FTS5 prepares the statements of its segment merge at the first merge of fts_meta,
+	// a few transactions in (#614), so the count starts after a warm-up.
+	const warmUp = 50
+	for i := range warmUp {
+		ingestBatch(i)
+	}
 	prepared := statementBytes()
 	require.Positive(t, prepared, "the statements stay prepared between transactions")
-	for i := 1; i <= 200; i++ {
+	for i := warmUp; i < warmUp+200; i++ {
 		ingestBatch(i)
 	}
 	assert.Equal(t, prepared, statementBytes())
@@ -190,5 +195,19 @@ func TestFileURI(t *testing.T) {
 		decoded, err := url.PathUnescape(strings.TrimPrefix(got, "file:"))
 		require.NoError(t, err)
 		assert.Equal(t, tt.path, decoded)
+	}
+}
+
+// FTS5 reads every row of each phrase, so a repeated word costs time and finds no more.
+func TestFTSQueryHasEachWordOnce(t *testing.T) {
+	t.Parallel()
+	for query, want := range map[string]string{
+		"step Step STEP":       `"step"`,
+		"step, step. (step)!":  `"step"`,
+		"card card-no card_no": `"card" "card no"`,
+		"10.10.10.10":          `"10 10 10 10"`,
+		`say "hi"`:             `"hi" "say"`,
+	} {
+		assert.True(t, strings.EqualFold(want, ftsQuery(query)), "%s: %s", query, ftsQuery(query))
 	}
 }

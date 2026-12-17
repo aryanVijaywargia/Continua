@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 
 	"github.com/spf13/cobra"
 
@@ -29,6 +30,28 @@ func openStore(ctx context.Context, cfg *config.Config) (s store.Store, closeSto
 		return nil, nil, err
 	}
 	pool, err := pg.NewPool(ctx, cfg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open the database: %w", err)
+	}
+	return pg.New(pool), func() error { pool.Close(); return nil }, nil
+}
+
+// openReadOnlyStore opens the platform store that cfg picks for reads only, and applies
+// no migration: SQLite with sqlite.OpenReadOnly, Postgres on a pool whose transactions
+// are read-only. It creates no SQLite file. closeStore releases the store.
+func openReadOnlyStore(ctx context.Context, cfg *config.Config) (s store.Store, closeStore func() error, err error) {
+	if cfg.Database.URL == "" {
+		sqliteStore, err := sqlite.OpenReadOnly(ctx, cfg.Database.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, fmt.Errorf("%s does not exist: start continua once to create it, or set CONTINUA_HOME to the directory that has it", cfg.Database.Path)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		return sqliteStore, sqliteStore.Close, nil
+	}
+
+	pool, err := pg.NewReadOnlyPool(ctx, cfg.Database.URL)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the database: %w", err)
 	}

@@ -150,6 +150,17 @@ connection test measured, the hosts the user agreed to send data to, and the pro
 turned redaction off. API keys are never in the database: they come from the environment,
 the OS keychain, or `$CONTINUA_HOME/credentials.json` (mode 0600).
 
+### AI threads (preview)
+
+- `ai_threads`: one conversation in a project, about the project, a trace, a session or an
+  engine run. Deleting the project deletes its threads, with their runs and steps
+- `ai_runs`: the work on one user message: mode, status, model, tokens, tool calls, the
+  citations that failed the check, and the bytes that went to a provider on another machine
+- `ai_steps`: the events of a run in `seq` order. A step of a tool call holds the result as
+  the model read it, after redaction. The user's messages are stored as written
+- `ai_usage_daily`: the tokens for each UTC day, provider and model, which the daily token
+  cap uses
+
 ## Identity rules
 
 - `sessions.external_id` is the user-facing session identifier

@@ -45,6 +45,8 @@ var testPrograms = map[string]func(){
 		os.Args = []string{"continua", "serve"}
 		main()
 	},
+	// continua with the arguments of the process.
+	"continua": main,
 	// The part of a shim that matters to the supervisor: for each attach URL on its
 	// standard input, it holds the attachment until the server ends it.
 	"shim": func() {

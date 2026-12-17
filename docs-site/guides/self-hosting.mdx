@@ -101,7 +101,8 @@ for what's implemented and [Roadmap](/roadmap) for what isn't.
 `POST /v1/traces` is always on. It takes OTLP/HTTP trace exports: protobuf or OTLP/JSON,
 optionally gzipped, 5MB max. Metrics and logs are not supported: `POST /v1/metrics` and
 `POST /v1/logs` always return `501` with a `google.rpc.Status` in the request's encoding,
-JSON or protobuf.
+JSON or protobuf. See [Send traces with OpenTelemetry](/guides/opentelemetry) for the exporter
+settings.
 
 ## Docker
 

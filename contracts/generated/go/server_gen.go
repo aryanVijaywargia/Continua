@@ -19,11 +19,67 @@ const (
 	BearerAuthScopes = "bearerAuth.Scopes"
 )
 
+// Defines values for AIEntityKind.
+const (
+	AIEntityKindRun     AIEntityKind = "run"
+	AIEntityKindSession AIEntityKind = "session"
+	AIEntityKindSpan    AIEntityKind = "span"
+	AIEntityKindTrace   AIEntityKind = "trace"
+)
+
 // Defines values for AIKeySource.
 const (
 	Env      AIKeySource = "env"
 	File     AIKeySource = "file"
 	Keychain AIKeySource = "keychain"
+)
+
+// Defines values for AIRunEventReason.
+const (
+	ContextWindow AIRunEventReason = "context_window"
+	DailyTokens   AIRunEventReason = "daily_tokens"
+	InputTokens   AIRunEventReason = "input_tokens"
+	OutputTokens  AIRunEventReason = "output_tokens"
+	Time          AIRunEventReason = "time"
+	ToolCalls     AIRunEventReason = "tool_calls"
+	Turns         AIRunEventReason = "turns"
+)
+
+// Defines values for AIRunEventType.
+const (
+	AIRunEventTypeError        AIRunEventType = "error"
+	AIRunEventTypeEvidence     AIRunEventType = "evidence"
+	AIRunEventTypePlan         AIRunEventType = "plan"
+	AIRunEventTypeRunFinished  AIRunEventType = "run.finished"
+	AIRunEventTypeRunStarted   AIRunEventType = "run.started"
+	AIRunEventTypeTextDelta    AIRunEventType = "text.delta"
+	AIRunEventTypeToolFinished AIRunEventType = "tool.finished"
+	AIRunEventTypeToolStarted  AIRunEventType = "tool.started"
+	AIRunEventTypeUsage        AIRunEventType = "usage"
+)
+
+// Defines values for AIRunMode.
+const (
+	Fast AIRunMode = "fast"
+	Pro  AIRunMode = "pro"
+)
+
+// Defines values for AIRunStatus.
+const (
+	AIRunStatusBudget      AIRunStatus = "budget"
+	AIRunStatusCancelled   AIRunStatus = "cancelled"
+	AIRunStatusDone        AIRunStatus = "done"
+	AIRunStatusFailed      AIRunStatus = "failed"
+	AIRunStatusInterrupted AIRunStatus = "interrupted"
+	AIRunStatusRunning     AIRunStatus = "running"
+)
+
+// Defines values for AIScopeKind.
+const (
+	AIScopeKindProject AIScopeKind = "project"
+	AIScopeKindRun     AIScopeKind = "run"
+	AIScopeKindSession AIScopeKind = "session"
+	AIScopeKindTrace   AIScopeKind = "trace"
 )
 
 // Defines values for CallAction.
@@ -52,8 +108,8 @@ const (
 
 // Defines values for CompareMatchSource.
 const (
-	Heuristic CompareMatchSource = "heuristic"
-	StableId  CompareMatchSource = "stable_id"
+	CompareMatchSourceHeuristic CompareMatchSource = "heuristic"
+	CompareMatchSourceStableId  CompareMatchSource = "stable_id"
 )
 
 // Defines values for CompareSemanticEventType.
@@ -246,16 +302,16 @@ const (
 
 // Defines values for IngestSpanInputType.
 const (
-	Agent      IngestSpanInputType = "agent"
-	Chain      IngestSpanInputType = "chain"
-	Default    IngestSpanInputType = "default"
-	Embedding  IngestSpanInputType = "embedding"
-	Evaluator  IngestSpanInputType = "evaluator"
-	Generation IngestSpanInputType = "generation"
-	Guardrail  IngestSpanInputType = "guardrail"
-	Llm        IngestSpanInputType = "llm"
-	Retrieval  IngestSpanInputType = "retrieval"
-	Tool       IngestSpanInputType = "tool"
+	IngestSpanInputTypeAgent      IngestSpanInputType = "agent"
+	IngestSpanInputTypeChain      IngestSpanInputType = "chain"
+	IngestSpanInputTypeDefault    IngestSpanInputType = "default"
+	IngestSpanInputTypeEmbedding  IngestSpanInputType = "embedding"
+	IngestSpanInputTypeEvaluator  IngestSpanInputType = "evaluator"
+	IngestSpanInputTypeGeneration IngestSpanInputType = "generation"
+	IngestSpanInputTypeGuardrail  IngestSpanInputType = "guardrail"
+	IngestSpanInputTypeLlm        IngestSpanInputType = "llm"
+	IngestSpanInputTypeRetrieval  IngestSpanInputType = "retrieval"
+	IngestSpanInputTypeTool       IngestSpanInputType = "tool"
 )
 
 // Defines values for IngestTraceInputStatus.
@@ -270,6 +326,13 @@ const (
 	PolicyVerdictAllow           PolicyVerdict = "allow"
 	PolicyVerdictDeny            PolicyVerdict = "deny"
 	PolicyVerdictRequireApproval PolicyVerdict = "require_approval"
+)
+
+// Defines values for RetrySafetyClassification.
+const (
+	RetrySafetyClassificationRetryable RetrySafetyClassification = "retryable"
+	RetrySafetyClassificationUnknown   RetrySafetyClassification = "unknown"
+	RetrySafetyClassificationUnsafe    RetrySafetyClassification = "unsafe"
 )
 
 // Defines values for RunMode.
@@ -292,6 +355,47 @@ const (
 	RunStatusFailed      RunStatus = "failed"
 	RunStatusOpen        RunStatus = "open"
 	RunStatusWaitingGate RunStatus = "waiting_gate"
+)
+
+// Defines values for SearchFilterField.
+const (
+	SearchFieldDurationMs              SearchFilterField = "duration_ms"
+	SearchFieldEngineChildDepth        SearchFilterField = "engine_child_depth"
+	SearchFieldEngineChildKey          SearchFilterField = "engine_child_key"
+	SearchFieldEngineDefinitionName    SearchFilterField = "engine_definition_name"
+	SearchFieldEngineDefinitionVersion SearchFilterField = "engine_definition_version"
+	SearchFieldEngineInstanceKey       SearchFilterField = "engine_instance_key"
+	SearchFieldEngineParentRunID       SearchFilterField = "engine_parent_run_id"
+	SearchFieldEngineProjectionState   SearchFilterField = "engine_projection_state"
+	SearchFieldEngineRootRunID         SearchFilterField = "engine_root_run_id"
+	SearchFieldEngineRunID             SearchFilterField = "engine_run_id"
+	SearchFieldEngineRunStatus         SearchFilterField = "engine_run_status"
+	SearchFieldEnvironment             SearchFilterField = "environment"
+	SearchFieldErrorCount              SearchFilterField = "error_count"
+	SearchFieldKind                    SearchFilterField = "kind"
+	SearchFieldModel                   SearchFilterField = "model"
+	SearchFieldName                    SearchFilterField = "name"
+	SearchFieldProvider                SearchFilterField = "provider"
+	SearchFieldRelease                 SearchFilterField = "release"
+	SearchFieldSessionID               SearchFilterField = "session_id"
+	SearchFieldStartTime               SearchFilterField = "start_time"
+	SearchFieldStatus                  SearchFilterField = "status"
+	SearchFieldTags                    SearchFilterField = "tags"
+	SearchFieldTokensIn                SearchFilterField = "tokens_in"
+	SearchFieldTokensOut               SearchFilterField = "tokens_out"
+	SearchFieldTotalCost               SearchFilterField = "total_cost"
+	SearchFieldUserID                  SearchFilterField = "user_id"
+)
+
+// Defines values for SearchFilterOp.
+const (
+	SearchOpContains SearchFilterOp = "contains"
+	SearchOpEq       SearchFilterOp = "eq"
+	SearchOpExists   SearchFilterOp = "exists"
+	SearchOpGte      SearchFilterOp = "gte"
+	SearchOpIn       SearchFilterOp = "in"
+	SearchOpLte      SearchFilterOp = "lte"
+	SearchOpNe       SearchFilterOp = "ne"
 )
 
 // Defines values for SessionNarrativeLineageType.
@@ -328,6 +432,28 @@ const (
 	SpanStatusFAILED    SpanStatus = "FAILED"
 	SpanStatusSCHEDULED SpanStatus = "SCHEDULED"
 	SpanStatusSTARTED   SpanStatus = "STARTED"
+)
+
+// Defines values for SpanSearchHitKind.
+const (
+	SpanSearchHitKindAGENT      SpanSearchHitKind = "AGENT"
+	SpanSearchHitKindCHAIN      SpanSearchHitKind = "CHAIN"
+	SpanSearchHitKindCUSTOM     SpanSearchHitKind = "CUSTOM"
+	SpanSearchHitKindEMBEDDING  SpanSearchHitKind = "EMBEDDING"
+	SpanSearchHitKindEVALUATOR  SpanSearchHitKind = "EVALUATOR"
+	SpanSearchHitKindGENERATION SpanSearchHitKind = "GENERATION"
+	SpanSearchHitKindGUARDRAIL  SpanSearchHitKind = "GUARDRAIL"
+	SpanSearchHitKindLLM        SpanSearchHitKind = "LLM"
+	SpanSearchHitKindRETRIEVAL  SpanSearchHitKind = "RETRIEVAL"
+	SpanSearchHitKindTOOL       SpanSearchHitKind = "TOOL"
+)
+
+// Defines values for SpanSearchHitStatus.
+const (
+	SpanSearchHitStatusCOMPLETED SpanSearchHitStatus = "COMPLETED"
+	SpanSearchHitStatusFAILED    SpanSearchHitStatus = "FAILED"
+	SpanSearchHitStatusSCHEDULED SpanSearchHitStatus = "SCHEDULED"
+	SpanSearchHitStatusSTARTED   SpanSearchHitStatus = "STARTED"
 )
 
 // Defines values for StepEffect.
@@ -411,6 +537,90 @@ const (
 	TraceDetailStatusRUNNING   TraceDetailStatus = "RUNNING"
 )
 
+// Defines values for TraceDigestRetrySafetyReason.
+const (
+	MalformedEffectPayload       TraceDigestRetrySafetyReason = "malformed_effect_payload"
+	MutatingIdempotentMissingKey TraceDigestRetrySafetyReason = "mutating_idempotent_missing_key"
+	MutatingIdempotentWithKey    TraceDigestRetrySafetyReason = "mutating_idempotent_with_key"
+	MutatingMissingIdempotent    TraceDigestRetrySafetyReason = "mutating_missing_idempotent"
+	MutatingNonIdempotent        TraceDigestRetrySafetyReason = "mutating_non_idempotent"
+	NoEffectEvents               TraceDigestRetrySafetyReason = "no_effect_events"
+	ReadOnlyEffect               TraceDigestRetrySafetyReason = "read_only_effect"
+)
+
+// Defines values for TraceDigestSpanKind.
+const (
+	TraceDigestSpanKindAGENT      TraceDigestSpanKind = "AGENT"
+	TraceDigestSpanKindCHAIN      TraceDigestSpanKind = "CHAIN"
+	TraceDigestSpanKindCUSTOM     TraceDigestSpanKind = "CUSTOM"
+	TraceDigestSpanKindEMBEDDING  TraceDigestSpanKind = "EMBEDDING"
+	TraceDigestSpanKindEVALUATOR  TraceDigestSpanKind = "EVALUATOR"
+	TraceDigestSpanKindGENERATION TraceDigestSpanKind = "GENERATION"
+	TraceDigestSpanKindGUARDRAIL  TraceDigestSpanKind = "GUARDRAIL"
+	TraceDigestSpanKindLLM        TraceDigestSpanKind = "LLM"
+	TraceDigestSpanKindRETRIEVAL  TraceDigestSpanKind = "RETRIEVAL"
+	TraceDigestSpanKindTOOL       TraceDigestSpanKind = "TOOL"
+)
+
+// Defines values for TraceDigestSpanStatus.
+const (
+	TraceDigestSpanStatusCOMPLETED TraceDigestSpanStatus = "COMPLETED"
+	TraceDigestSpanStatusFAILED    TraceDigestSpanStatus = "FAILED"
+	TraceDigestSpanStatusSCHEDULED TraceDigestSpanStatus = "SCHEDULED"
+	TraceDigestSpanStatusSTARTED   TraceDigestSpanStatus = "STARTED"
+)
+
+// Defines values for TraceDigestTraceStatus.
+const (
+	TraceDigestTraceStatusCOMPLETED TraceDigestTraceStatus = "COMPLETED"
+	TraceDigestTraceStatusFAILED    TraceDigestTraceStatus = "FAILED"
+	TraceDigestTraceStatusRUNNING   TraceDigestTraceStatus = "RUNNING"
+)
+
+// Defines values for TraceDigestWaitStallBasis.
+const (
+	TraceDigestWaitStallBasisDeclared  TraceDigestWaitStallBasis = "declared"
+	TraceDigestWaitStallBasisHeuristic TraceDigestWaitStallBasis = "heuristic"
+	TraceDigestWaitStallBasisInferred  TraceDigestWaitStallBasis = "inferred"
+)
+
+// Defines values for TraceDigestWaitStallClassification.
+const (
+	TraceDigestWaitStallClassificationActivelyExecuting TraceDigestWaitStallClassification = "actively_executing"
+	TraceDigestWaitStallClassificationDeclaredWait      TraceDigestWaitStallClassification = "declared_wait"
+	TraceDigestWaitStallClassificationPossiblyStalled   TraceDigestWaitStallClassification = "possibly_stalled"
+	TraceDigestWaitStallClassificationUnknown           TraceDigestWaitStallClassification = "unknown"
+	TraceDigestWaitStallClassificationWaitingOnModel    TraceDigestWaitStallClassification = "waiting_on_model"
+	TraceDigestWaitStallClassificationWaitingOnTool     TraceDigestWaitStallClassification = "waiting_on_tool"
+)
+
+// Defines values for TraceDigestWaitStallReason.
+const (
+	InsufficientRunningEvidence   TraceDigestWaitStallReason = "insufficient_running_evidence"
+	OpenDeclaredWait              TraceDigestWaitStallReason = "open_declared_wait"
+	OpenGenericSpan               TraceDigestWaitStallReason = "open_generic_span"
+	OpenModelSpan                 TraceDigestWaitStallReason = "open_model_span"
+	OpenToolSpan                  TraceDigestWaitStallReason = "open_tool_span"
+	RecentActivityWithoutOpenSpan TraceDigestWaitStallReason = "recent_activity_without_open_span"
+	StaleWithoutStrongerSignal    TraceDigestWaitStallReason = "stale_without_stronger_signal"
+)
+
+// Defines values for TraceFindField.
+const (
+	TraceFindFieldInput         TraceFindField = "input"
+	TraceFindFieldMetadata      TraceFindField = "metadata"
+	TraceFindFieldName          TraceFindField = "name"
+	TraceFindFieldOutput        TraceFindField = "output"
+	TraceFindFieldStatusMessage TraceFindField = "status_message"
+)
+
+// Defines values for TraceSearchHitStatus.
+const (
+	TraceSearchHitStatusCOMPLETED TraceSearchHitStatus = "COMPLETED"
+	TraceSearchHitStatusFAILED    TraceSearchHitStatus = "FAILED"
+	TraceSearchHitStatusRUNNING   TraceSearchHitStatus = "RUNNING"
+)
+
 // Defines values for UndoDoneOutcome.
 const (
 	UndoDoneOutcomeDone    UndoDoneOutcome = "done"
@@ -474,16 +684,16 @@ const (
 
 // Defines values for ListTracesParamsEngineRunStatus.
 const (
-	ListTracesParamsEngineRunStatusCancelled      ListTracesParamsEngineRunStatus = "cancelled"
-	ListTracesParamsEngineRunStatusCompleted      ListTracesParamsEngineRunStatus = "completed"
-	ListTracesParamsEngineRunStatusContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
-	ListTracesParamsEngineRunStatusFailed         ListTracesParamsEngineRunStatus = "failed"
-	ListTracesParamsEngineRunStatusQuarantined    ListTracesParamsEngineRunStatus = "quarantined"
-	ListTracesParamsEngineRunStatusQueued         ListTracesParamsEngineRunStatus = "queued"
-	ListTracesParamsEngineRunStatusRunning        ListTracesParamsEngineRunStatus = "running"
-	ListTracesParamsEngineRunStatusSuspended      ListTracesParamsEngineRunStatus = "suspended"
-	ListTracesParamsEngineRunStatusTerminated     ListTracesParamsEngineRunStatus = "terminated"
-	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
+	Cancelled      ListTracesParamsEngineRunStatus = "cancelled"
+	Completed      ListTracesParamsEngineRunStatus = "completed"
+	ContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
+	Failed         ListTracesParamsEngineRunStatus = "failed"
+	Quarantined    ListTracesParamsEngineRunStatus = "quarantined"
+	Queued         ListTracesParamsEngineRunStatus = "queued"
+	Running        ListTracesParamsEngineRunStatus = "running"
+	Suspended      ListTracesParamsEngineRunStatus = "suspended"
+	Terminated     ListTracesParamsEngineRunStatus = "terminated"
+	Waiting        ListTracesParamsEngineRunStatus = "waiting"
 )
 
 // AICapabilities defines model for AICapabilities.
@@ -503,6 +713,24 @@ type AICapabilities struct {
 	// Tools Whether the model calls tools.
 	Tools bool `json:"tools"`
 }
+
+// AIEntity defines model for AIEntity.
+type AIEntity struct {
+	// Id The entity's id; for a span, its `span_id`.
+	Id     string       `json:"id"`
+	Kind   AIEntityKind `json:"kind"`
+	Name   *string      `json:"name,omitempty"`
+	Status *string      `json:"status,omitempty"`
+
+	// TraceId The trace of a span or of an engine run.
+	TraceId *string `json:"trace_id,omitempty"`
+
+	// Url The console page of the entity, as a path.
+	Url string `json:"url"`
+}
+
+// AIEntityKind defines model for AIEntity.Kind.
+type AIEntityKind string
 
 // AIKey defines model for AIKey.
 type AIKey struct {
@@ -525,6 +753,132 @@ type AIProviderInfo struct {
 	NeedsKey bool   `json:"needs_key"`
 }
 
+// AIRun defines model for AIRun.
+type AIRun struct {
+	// Error Why a `failed` run failed.
+	Error      *string            `json:"error,omitempty"`
+	FinishedAt *time.Time         `json:"finished_at,omitempty"`
+	Id         openapi_types.UUID `json:"id"`
+
+	// Mode `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
+	Mode      AIRunMode `json:"mode"`
+	Model     string    `json:"model"`
+	Provider  string    `json:"provider"`
+	StartedAt time.Time `json:"started_at"`
+
+	// Status `budget` is a run that a limit ended, and `interrupted` one that a server stop ended. Neither resumes by itself.
+	Status   AIRunStatus        `json:"status"`
+	ThreadId openapi_types.UUID `json:"thread_id"`
+	Usage    AIRunUsage         `json:"usage"`
+}
+
+// AIRunContext What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
+type AIRunContext struct {
+	SessionId *openapi_types.UUID `json:"session_id,omitempty"`
+
+	// SpanId The `span_id` of the selected span. It needs `trace_id`.
+	SpanId  *string             `json:"span_id,omitempty"`
+	TraceId *openapi_types.UUID `json:"trace_id,omitempty"`
+}
+
+// AIRunEvent One event of a run. Each type has its own fields:
+//
+//   - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+//   - `plan`: `text`, of a `pro` run
+//   - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
+//     looks at
+//   - `tool.finished`: the same, and `tool_seq`, `text` (one line about the result),
+//     `entities`, `duration_ms`, and `failed` when the tool failed
+//   - `evidence`: the one entity in `entities` that the text after it cites
+//   - `text.delta`: `text`, the next piece of the answer
+//   - `usage`: `usage` so far, at the end of each model turn
+//   - `error`: `text`, before `run.finished` of a `failed` run
+//   - `run.finished`: `status`, `usage`, and `reason`, the limit that ended a run with
+//     the status `budget`
+//
+// The text cites entities as `[[trace:<id>]]`, `[[span:<trace id>/<span_id>]]`,
+// `[[session:<id>]]` and `[[run:<id>]]`. The run read each of them. A citation of
+// something else comes as `[[unverified:<kind>:<id>]]`: show it as no evidence.
+type AIRunEvent struct {
+	// Args The arguments of the tool call.
+	Args       *map[string]interface{} `json:"args,omitempty"`
+	Context    *bool                   `json:"context,omitempty"`
+	CreatedAt  time.Time               `json:"created_at"`
+	DurationMs *int64                  `json:"duration_ms,omitempty"`
+	Entities   *[]AIEntity             `json:"entities,omitempty"`
+	Failed     *bool                   `json:"failed,omitempty"`
+	Limits     *AIRunLimits            `json:"limits,omitempty"`
+
+	// Mode `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
+	Mode     *AIRunMode         `json:"mode,omitempty"`
+	Model    *string            `json:"model,omitempty"`
+	Provider *string            `json:"provider,omitempty"`
+	Reason   *AIRunEventReason  `json:"reason,omitempty"`
+	RunId    openapi_types.UUID `json:"run_id"`
+
+	// Seq Counts from 1 in the run.
+	Seq int64 `json:"seq"`
+
+	// Status `budget` is a run that a limit ended, and `interrupted` one that a server stop ended. Neither resumes by itself.
+	Status *AIRunStatus `json:"status,omitempty"`
+	Text   *string      `json:"text,omitempty"`
+	Tool   *string      `json:"tool,omitempty"`
+
+	// ToolSeq The `seq` of the `tool.started` event of the call.
+	ToolSeq *int64         `json:"tool_seq,omitempty"`
+	Type    AIRunEventType `json:"type"`
+	Usage   *AIRunUsage    `json:"usage,omitempty"`
+}
+
+// AIRunEventReason defines model for AIRunEvent.Reason.
+type AIRunEventReason string
+
+// AIRunEventType defines model for AIRunEvent.Type.
+type AIRunEventType string
+
+// AIRunLimits defines model for AIRunLimits.
+type AIRunLimits struct {
+	InputTokens int64 `json:"input_tokens"`
+	Seconds     int64 `json:"seconds"`
+	ToolCalls   int64 `json:"tool_calls"`
+	Turns       int   `json:"turns"`
+}
+
+// AIRunMode `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
+type AIRunMode string
+
+// AIRunRequest defines model for AIRunRequest.
+type AIRunRequest struct {
+	// Context What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
+	Context *AIRunContext `json:"context,omitempty"`
+
+	// Message The question, of at most 32 KB.
+	Message string `json:"message"`
+
+	// Mode `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
+	Mode AIRunMode `json:"mode"`
+}
+
+// AIRunStatus `budget` is a run that a limit ended, and `interrupted` one that a server stop ended. Neither resumes by itself.
+type AIRunStatus string
+
+// AIRunUsage defines model for AIRunUsage.
+type AIRunUsage struct {
+	// BadCitations The citations of things that the run never read.
+	BadCitations int64 `json:"bad_citations"`
+
+	// EgressBytes The bytes of questions and recorded data that went to a provider on another machine, after redaction. Data that several turns send again counts once.
+	EgressBytes int64 `json:"egress_bytes"`
+
+	// InputTokens The input tokens of every turn, the cached ones included.
+	InputTokens  int64 `json:"input_tokens"`
+	OutputTokens int64 `json:"output_tokens"`
+	ToolCalls    int64 `json:"tool_calls"`
+}
+
+// AIScopeKind What a thread is about.
+type AIScopeKind string
+
 // AISettings defines model for AISettings.
 type AISettings struct {
 	ApiKey AIKey `json:"api_key"`
@@ -535,6 +889,9 @@ type AISettings struct {
 
 	// ConsentRequired Whether the user must agree before data goes to `remote_host`.
 	ConsentRequired bool `json:"consent_required"`
+
+	// DailyTokenCap The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.
+	DailyTokenCap int64 `json:"daily_token_cap"`
 
 	// FastModel The model for small, quick steps. When it is empty, `model` serves them.
 	FastModel string `json:"fast_model"`
@@ -558,13 +915,62 @@ type AISettings struct {
 
 // AISettingsUpdate defines model for AISettingsUpdate.
 type AISettingsUpdate struct {
-	ApiKey      *string `json:"api_key,omitempty"`
-	BaseUrl     *string `json:"base_url,omitempty"`
-	ConsentHost *string `json:"consent_host,omitempty"`
-	FastModel   *string `json:"fast_model,omitempty"`
-	Model       *string `json:"model,omitempty"`
-	Provider    *string `json:"provider,omitempty"`
-	Redact      *bool   `json:"redact,omitempty"`
+	ApiKey        *string `json:"api_key,omitempty"`
+	BaseUrl       *string `json:"base_url,omitempty"`
+	ConsentHost   *string `json:"consent_host,omitempty"`
+	DailyTokenCap *int64  `json:"daily_token_cap,omitempty"`
+	FastModel     *string `json:"fast_model,omitempty"`
+	Model         *string `json:"model,omitempty"`
+	Provider      *string `json:"provider,omitempty"`
+	Redact        *bool   `json:"redact,omitempty"`
+}
+
+// AIThread defines model for AIThread.
+type AIThread struct {
+	CreatedAt time.Time          `json:"created_at"`
+	Id        openapi_types.UUID `json:"id"`
+
+	// ScopeId The id of the trace, session or engine run. A thread about the project has none.
+	ScopeId *string `json:"scope_id,omitempty"`
+
+	// ScopeKind What a thread is about.
+	ScopeKind AIScopeKind `json:"scope_kind"`
+
+	// Title Empty until the first message.
+	Title string `json:"title"`
+
+	// UpdatedAt When the last run started.
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// AIThreadCreate defines model for AIThreadCreate.
+type AIThreadCreate struct {
+	// ScopeId The id of the trace, session or engine run; none for a thread about the project.
+	ScopeId *openapi_types.UUID `json:"scope_id,omitempty"`
+
+	// ScopeKind What a thread is about.
+	ScopeKind AIScopeKind `json:"scope_kind"`
+
+	// Title One line of at most 80 characters.
+	Title *string `json:"title,omitempty"`
+}
+
+// AIThreadDetail defines model for AIThreadDetail.
+type AIThreadDetail struct {
+	Runs   []AIThreadRun `json:"runs"`
+	Thread AIThread      `json:"thread"`
+}
+
+// AIThreadList defines model for AIThreadList.
+type AIThreadList struct {
+	Threads []AIThread `json:"threads"`
+}
+
+// AIThreadRun defines model for AIThreadRun.
+type AIThreadRun struct {
+	// Events The events so far, in order.
+	Events []AIRunEvent `json:"events"`
+	Run    AIRun        `json:"run"`
 }
 
 // BindRunRequest defines model for BindRunRequest.
@@ -602,17 +1008,31 @@ type CallBeginRequest struct {
 	Kind      CallKind `json:"kind"`
 
 	// Occurrence The caller counts it: the number of earlier calls in this pass with the same
-	// call key, plus one. It starts again at 1 in a new run. The server does not
-	// count it.
+	// call key, plus one. It starts again at 1 in a new pass. The server does not
+	// count it. A denied call counts too. A call that the caller abandoned does not:
+	// an agent makes it again, and a later pass makes the two once.
+	//
+	// A caller that compares arguments in its own way, such as by their text, can
+	// count other numbers than by the `args_hash` of the server. A new pass still gets
+	// each recorded result once.
 	Occurrence int32 `json:"occurrence"`
 
-	// PassId One pass of a caller over the run, such as one shim process or one SDK attempt
+	// PassId One pass of a caller over the run, such as one shim process or one SDK attempt.
+	// Each pass has its own executor: the server resumes the steps of a pass only
+	// after the attachment of its executor ended, so a new pass with the executor of
+	// the earlier one runs all its calls again. A program that starts its next pass
+	// itself closes the attachment of the last one first. beginCall then waits up to
+	// 250 ms for the server to see that; an explicit detach is future work.
 	PassId string `json:"pass_id"`
 
 	// Server The MCP server name. Required for kind `mcp`.
 	Server *string `json:"server,omitempty"`
 
-	// StepName An SDK step name, which is then the call key. Required for kind `step`.
+	// StepName An SDK step name, which is then the call key. Required for kind `step`. Give
+	// each logical step of the program its own name. The server tells steps with one
+	// name apart by their arguments, or else by their `occurrence`. When both change
+	// in a new pass, it cannot: a step can then get the outcome of another one, with
+	// `diverged`, or run again.
 	StepName *string `json:"step_name,omitempty"`
 
 	// Tool The tool name. Required for kinds `mcp` and `tool`.
@@ -681,7 +1101,7 @@ type CallCompleteRequest struct {
 	IsError *bool `json:"is_error,omitempty"`
 
 	// Result The full upstream result (any valid JSON). The journal keeps the start of one
-	// over 8 MiB.
+	// over 8 MiB. `null` is a result too, but with an `error` it counts as no result.
 	Result interface{} `json:"result,omitempty"`
 }
 
@@ -1782,6 +2202,9 @@ type PutPolicyRequest struct {
 	Doc PolicyDocument `json:"doc"`
 }
 
+// RetrySafetyClassification defines model for RetrySafetyClassification.
+type RetrySafetyClassification string
+
 // Run defines model for Run.
 type Run struct {
 	CaptureGroup *string            `json:"capture_group,omitempty"`
@@ -1947,7 +2370,11 @@ type RunStatus string
 
 // RunStep defines model for RunStep.
 type RunStep struct {
-	// ArgsHash SHA-256 of the canonical JSON (RFC 8785) of the arguments, without the paths that policy ignores
+	// ArgsHash SHA-256 of the canonical JSON of the arguments, without the paths that policy
+	// ignores. The canonical JSON is RFC 8785 with two differences: an integer that a
+	// double cannot hold keeps all its digits, so two large ids are two calls, and
+	// `null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library
+	// can therefore differ: use the hash in the server's answers.
 	ArgsHash     *string `json:"args_hash,omitempty"`
 	Attempt      int32   `json:"attempt"`
 	ClientCallId *string `json:"client_call_id,omitempty"`
@@ -1958,7 +2385,8 @@ type RunStep struct {
 	// CompletionOrder The order in which the run's steps completed. Undo runs in reverse of it.
 	CompletionOrder *int64 `json:"completion_order,omitempty"`
 
-	// Diverged True for a model step whose call differed from the recorded one
+	// Diverged True for a model step whose call differed from the recorded one, and for a step
+	// with a `step_name` that a new pass called with other arguments
 	Diverged bool       `json:"diverged"`
 	Effect   StepEffect `json:"effect"`
 
@@ -2004,7 +2432,7 @@ type RunStep struct {
 	PolicyRule    *string     `json:"policy_rule,omitempty"`
 	PolicyVersion *int64      `json:"policy_version,omitempty"`
 
-	// Resumed True when a new pass of the run got this step's recorded result
+	// Resumed True when a new pass of the run got this step's recorded result or error
 	Resumed *bool              `json:"resumed,omitempty"`
 	RunId   openapi_types.UUID `json:"run_id"`
 
@@ -2026,7 +2454,8 @@ type RunStep struct {
 	// StepKey The call key, `{server}/{tool}:{args_hash[0:16]}` or `{step_name}`, then `#` and
 	// a number that the server counts in the run, from 1. It differs from
 	// `occurrence`, which the caller counts in its pass, when two passes of the run
-	// make the same call at the same time.
+	// make the same call at the same time. A caller takes the key from the server's
+	// answers and does not compute it.
 	StepKey   string    `json:"step_key"`
 	StepName  *string   `json:"step_name,omitempty"`
 	Tool      *string   `json:"tool,omitempty"`
@@ -2040,6 +2469,42 @@ type RunStepCounts struct {
 	InDoubt int `json:"in_doubt"`
 	Total   int `json:"total"`
 }
+
+// SearchFilter One condition: field op value. The ops a field takes depend on its type:
+// text fields (name, user_id, environment, release, model, provider,
+// engine_instance_key, engine_definition_name, engine_definition_version,
+// engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+// exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+// take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+// engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+// total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+// gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
+// ne also keeps rows where the field has no value. A filter on an engine field
+// keeps engine runs only.
+type SearchFilter struct {
+	// Field status is running, completed or failed. kind is the span kind: llm, tool,
+	// chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+	// custom. kind, model and provider test a span; the other
+	// fields test the trace. start_time is the trace start, or the time the server
+	// received it. session_id is the session's id (a UUID), not its external id.
+	// duration_ms has no value while a trace runs.
+	Field SearchFilterField `json:"field"`
+	Op    SearchFilterOp    `json:"op"`
+
+	// Value A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.
+	Value interface{} `json:"value,omitempty"`
+}
+
+// SearchFilterField status is running, completed or failed. kind is the span kind: llm, tool,
+// chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+// custom. kind, model and provider test a span; the other
+// fields test the trace. start_time is the trace start, or the time the server
+// received it. session_id is the session's id (a UUID), not its external id.
+// duration_ms has no value while a trace runs.
+type SearchFilterField string
+
+// SearchFilterOp defines model for SearchFilter.Op.
+type SearchFilterOp string
 
 // SemanticDiffGroup defines model for SemanticDiffGroup.
 type SemanticDiffGroup struct {
@@ -2236,14 +2701,89 @@ type SpanList struct {
 	Spans []Span `json:"spans"`
 }
 
-// SpanPayload defines model for SpanPayload.
+// SpanPayload The payloads of one span. A request with window parameters gets text,
+// offset, total_chars and next_offset instead of input, output and
+// metadata.
 type SpanPayload struct {
+	// Incomplete Present with grep. True when grep did not search all the text, so matching lines can be missing, even when text is empty. Use a simpler pattern, or json_path to search less text.
+	Incomplete *bool `json:"incomplete,omitempty"`
+
 	// Input Span input payload (any valid JSON)
 	Input    interface{}             `json:"input,omitempty"`
 	Metadata *map[string]interface{} `json:"metadata,omitempty"`
 
+	// NextOffset Offset of the next window. Absent when the window reaches the end.
+	NextOffset *int `json:"next_offset,omitempty"`
+
+	// Offset Character offset of the window in the payload text
+	Offset *int `json:"offset,omitempty"`
+
 	// Output Span output payload (any valid JSON)
 	Output interface{} `json:"output,omitempty"`
+
+	// Text The window of the payload text
+	Text *string `json:"text,omitempty"`
+
+	// TotalChars Length of the whole payload text in characters
+	TotalChars *int `json:"total_chars,omitempty"`
+}
+
+// SpanSearchFilter One condition: field op value. The ops a field takes depend on its type:
+// text fields (name, user_id, environment, release, model, provider,
+// engine_instance_key, engine_definition_name, engine_definition_version,
+// engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+// exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+// take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+// engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+// total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+// gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+// field with the prefix trace_ takes the ops of the field without it. ne also keeps
+// rows where the field has no value. A filter on an engine field keeps engine runs
+// only.
+type SpanSearchFilter = SearchFilter
+
+// SpanSearchHit defines model for SpanSearchHit.
+type SpanSearchHit struct {
+	ErrorMessage *string            `json:"error_message,omitempty"`
+	Id           openapi_types.UUID `json:"id"`
+	Kind         SpanSearchHitKind  `json:"kind"`
+	LatencyMs    *int64             `json:"latency_ms,omitempty"`
+	Model        *string            `json:"model,omitempty"`
+	Name         string             `json:"name"`
+	Provider     *string            `json:"provider,omitempty"`
+
+	// Snippet The matched text, with each matched word between « and »
+	Snippet *string `json:"snippet,omitempty"`
+
+	// SpanId External span identifier
+	SpanId    string              `json:"span_id"`
+	StartedAt time.Time           `json:"started_at"`
+	Status    SpanSearchHitStatus `json:"status"`
+	TraceId   openapi_types.UUID  `json:"trace_id"`
+}
+
+// SpanSearchHitKind defines model for SpanSearchHit.Kind.
+type SpanSearchHitKind string
+
+// SpanSearchHitStatus defines model for SpanSearchHit.Status.
+type SpanSearchHitStatus string
+
+// SpanSearchRequest defines model for SpanSearchRequest.
+type SpanSearchRequest struct {
+	// Cursor The next_cursor of the previous page
+	Cursor  *string             `json:"cursor,omitempty"`
+	Filters *[]SpanSearchFilter `json:"filters,omitempty"`
+	Limit   *int                `json:"limit,omitempty"`
+
+	// Query Keywords or a part of a name, status message or span id; no NUL character
+	Query string `json:"query"`
+}
+
+// SpanSearchResponse defines model for SpanSearchResponse.
+type SpanSearchResponse struct {
+	// NextCursor Pass as cursor to read the next page; absent on the last page
+	NextCursor *string         `json:"next_cursor,omitempty"`
+	Spans      []SpanSearchHit `json:"spans"`
 }
 
 // StepEffect defines model for StepEffect.
@@ -2395,10 +2935,225 @@ type TraceDetail struct {
 // TraceDetailStatus defines model for TraceDetail.Status.
 type TraceDetailStatus string
 
+// TraceDigest Compact outline of one trace. It carries no payload text.
+type TraceDigest struct {
+	// FailingSpans Failed spans, earliest failure first. totals.failed_span_count counts all of them.
+	FailingSpans []TraceDigestSpan `json:"failing_spans"`
+
+	// Failure The earliest failed span. Present when a span failed.
+	Failure *TraceDigestFailure `json:"failure,omitempty"`
+
+	// RetrySafety Whether a retry of the failed trace could repeat an external side effect, from the recorded effect events. Present when the trace failed.
+	RetrySafety *TraceDigestRetrySafety `json:"retry_safety,omitempty"`
+
+	// RootCauseCandidates Failed spans with no failed child span, earliest failure first. When the failed spans are all in a parent cycle, the earliest one.
+	RootCauseCandidates []TraceDigestSpan `json:"root_cause_candidates"`
+
+	// SlowestPath The slowest root span, then the slowest child at each level, without error previews. A long path keeps the root and its last five spans.
+	SlowestPath []TraceDigestSpan `json:"slowest_path"`
+
+	// SlowestPathOmitted Number of spans left out of slowest_path after the root
+	SlowestPathOmitted int               `json:"slowest_path_omitted"`
+	Totals             TraceDigestTotals `json:"totals"`
+	Trace              TraceDigestTrace  `json:"trace"`
+
+	// WaitStall What a running trace waits on. Present when the trace is running.
+	WaitStall *TraceDigestWaitStall `json:"wait_stall,omitempty"`
+}
+
+// TraceDigestFailure The earliest failed span. Present when a span failed.
+type TraceDigestFailure struct {
+	// Breadcrumb The failed span's ancestors from the root, then the failed span, without error previews. A long one keeps the root and the last five spans.
+	Breadcrumb []TraceDigestSpan `json:"breadcrumb"`
+
+	// BreadcrumbOmitted Number of spans left out of breadcrumb after the root
+	BreadcrumbOmitted int             `json:"breadcrumb_omitted"`
+	FailedAt          *time.Time      `json:"failed_at,omitempty"`
+	Span              TraceDigestSpan `json:"span"`
+}
+
+// TraceDigestRetrySafety Whether a retry of the failed trace could repeat an external side effect, from the recorded effect events. Present when the trace failed.
+type TraceDigestRetrySafety struct {
+	Classification RetrySafetyClassification `json:"classification"`
+	EffectKind     *string                   `json:"effect_kind,omitempty"`
+
+	// EventId The effect event that decided the classification
+	EventId     *string                      `json:"event_id,omitempty"`
+	Explanation string                       `json:"explanation"`
+	Reason      TraceDigestRetrySafetyReason `json:"reason"`
+	Span        *TraceDigestSpan             `json:"span,omitempty"`
+}
+
+// TraceDigestRetrySafetyReason defines model for TraceDigestRetrySafety.Reason.
+type TraceDigestRetrySafetyReason string
+
+// TraceDigestSpan defines model for TraceDigestSpan.
+type TraceDigestSpan struct {
+	// DurationMs For an open span of a running trace, the time since it started. Absent for an open span of a trace that has ended.
+	DurationMs *int64 `json:"duration_ms,omitempty"`
+
+	// ErrorPreview First line of the span's error, at most 120 characters
+	ErrorPreview *string             `json:"error_preview,omitempty"`
+	Kind         TraceDigestSpanKind `json:"kind"`
+
+	// Name The span's name, at most 100 characters of it
+	Name        string                     `json:"name"`
+	RetrySafety *RetrySafetyClassification `json:"retry_safety,omitempty"`
+
+	// SpanId External span identifier
+	SpanId string `json:"span_id"`
+
+	// SpanUuid Internal span UUID, the span_uuid that getSpanPayload takes
+	SpanUuid openapi_types.UUID    `json:"span_uuid"`
+	Status   TraceDigestSpanStatus `json:"status"`
+
+	// TraceId Internal trace UUID
+	TraceId openapi_types.UUID `json:"trace_id"`
+}
+
+// TraceDigestSpanKind defines model for TraceDigestSpan.Kind.
+type TraceDigestSpanKind string
+
+// TraceDigestSpanStatus defines model for TraceDigestSpan.Status.
+type TraceDigestSpanStatus string
+
+// TraceDigestTotals defines model for TraceDigestTotals.
+type TraceDigestTotals struct {
+	CostUsd *float32 `json:"cost_usd,omitempty"`
+
+	// ErrorEventCount Error, exception and span-failed events, and events with level error
+	ErrorEventCount int   `json:"error_event_count"`
+	FailedSpanCount int   `json:"failed_span_count"`
+	SpanCount       int   `json:"span_count"`
+	TokensIn        int64 `json:"tokens_in"`
+	TokensOut       int64 `json:"tokens_out"`
+}
+
+// TraceDigestTrace defines model for TraceDigestTrace.
+type TraceDigestTrace struct {
+	DurationMs *int64                 `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time             `json:"ended_at,omitempty"`
+	Id         openapi_types.UUID     `json:"id"`
+	Name       string                 `json:"name"`
+	StartedAt  *time.Time             `json:"started_at,omitempty"`
+	Status     TraceDigestTraceStatus `json:"status"`
+
+	// TraceId External trace identifier the producer sent
+	TraceId *string `json:"trace_id,omitempty"`
+}
+
+// TraceDigestTraceStatus defines model for TraceDigestTrace.Status.
+type TraceDigestTraceStatus string
+
+// TraceDigestWaitStall What a running trace waits on. Present when the trace is running.
+type TraceDigestWaitStall struct {
+	Basis          TraceDigestWaitStallBasis          `json:"basis"`
+	Classification TraceDigestWaitStallClassification `json:"classification"`
+
+	// EventId The wait event that decided the classification
+	EventId          *string                    `json:"event_id,omitempty"`
+	InactivityMs     *int64                     `json:"inactivity_ms,omitempty"`
+	LatestActivityAt *time.Time                 `json:"latest_activity_at,omitempty"`
+	Reason           TraceDigestWaitStallReason `json:"reason"`
+	RuntimeMs        *int64                     `json:"runtime_ms,omitempty"`
+	Span             *TraceDigestSpan           `json:"span,omitempty"`
+
+	// WaitKind The kind of the declared wait
+	WaitKind *string `json:"wait_kind,omitempty"`
+}
+
+// TraceDigestWaitStallBasis defines model for TraceDigestWaitStall.Basis.
+type TraceDigestWaitStallBasis string
+
+// TraceDigestWaitStallClassification defines model for TraceDigestWaitStall.Classification.
+type TraceDigestWaitStallClassification string
+
+// TraceDigestWaitStallReason defines model for TraceDigestWaitStall.Reason.
+type TraceDigestWaitStallReason string
+
+// TraceFindField defines model for TraceFindField.
+type TraceFindField string
+
+// TraceFindMatch defines model for TraceFindMatch.
+type TraceFindMatch struct {
+	Field TraceFindField `json:"field"`
+
+	// Offset Character offset of the match in the field's text. For input, output and metadata, this is an offset that getSpanPayload takes with json_path set to the field.
+	Offset int `json:"offset"`
+
+	// Snippet The match with the text around it, whitespace collapsed
+	Snippet string `json:"snippet"`
+
+	// SpanId External span identifier
+	SpanId   string `json:"span_id"`
+	SpanName string `json:"span_name"`
+
+	// SpanUuid Internal span UUID, the span_uuid that getSpanPayload takes
+	SpanUuid openapi_types.UUID `json:"span_uuid"`
+
+	// TraceId Internal trace UUID
+	TraceId openapi_types.UUID `json:"trace_id"`
+}
+
+// TraceFindResult defines model for TraceFindResult.
+type TraceFindResult struct {
+	// HasMore True when the trace has more matches than limit
+	HasMore bool `json:"has_more"`
+
+	// Incomplete True when the search did not read all the text, so matches can be missing. Use a simpler pattern or fewer fields.
+	Incomplete bool             `json:"incomplete"`
+	Matches    []TraceFindMatch `json:"matches"`
+}
+
 // TraceList defines model for TraceList.
 type TraceList struct {
 	Total  int     `json:"total"`
 	Traces []Trace `json:"traces"`
+}
+
+// TraceSearchHit defines model for TraceSearchHit.
+type TraceSearchHit struct {
+	DurationMs        *int64               `json:"duration_ms,omitempty"`
+	EndedAt           *time.Time           `json:"ended_at,omitempty"`
+	ErrorCount        *int                 `json:"error_count,omitempty"`
+	Id                openapi_types.UUID   `json:"id"`
+	Name              string               `json:"name"`
+	SessionExternalId *string              `json:"session_external_id,omitempty"`
+	SessionId         *openapi_types.UUID  `json:"session_id,omitempty"`
+	StartedAt         time.Time            `json:"started_at"`
+	Status            TraceSearchHitStatus `json:"status"`
+	TotalCostUsd      *float32             `json:"total_cost_usd,omitempty"`
+	TotalSpans        *int                 `json:"total_spans,omitempty"`
+	TotalTokensIn     *int64               `json:"total_tokens_in,omitempty"`
+	TotalTokensOut    *int64               `json:"total_tokens_out,omitempty"`
+
+	// TraceId External trace identifier
+	TraceId string  `json:"trace_id"`
+	UserId  *string `json:"user_id,omitempty"`
+}
+
+// TraceSearchHitStatus defines model for TraceSearchHit.Status.
+type TraceSearchHitStatus string
+
+// TraceSearchRequest defines model for TraceSearchRequest.
+type TraceSearchRequest struct {
+	// Cursor The next_cursor of the previous page
+	Cursor  *string         `json:"cursor,omitempty"`
+	Filters *[]SearchFilter `json:"filters,omitempty"`
+	Limit   *int            `json:"limit,omitempty"`
+
+	// Query Keywords or a part of a name, message or id; no NUL character
+	Query *string `json:"query,omitempty"`
+}
+
+// TraceSearchResponse defines model for TraceSearchResponse.
+type TraceSearchResponse struct {
+	// NextCursor Pass as cursor to read the next page; absent on the last page
+	NextCursor *string `json:"next_cursor,omitempty"`
+
+	// Total The number of matching traces over every page
+	Total  int              `json:"total"`
+	Traces []TraceSearchHit `json:"traces"`
 }
 
 // UndoDoneOutcome `done`: the user did the compensation by hand. `skipped`: leave the step as it
@@ -2483,6 +3238,12 @@ type UpdateProjectRequest struct {
 	Name string `json:"name"`
 }
 
+// AIRunId defines model for AIRunId.
+type AIRunId = openapi_types.UUID
+
+// AIThreadId defines model for AIThreadId.
+type AIThreadId = openapi_types.UUID
+
 // ExecutorId defines model for ExecutorId.
 type ExecutorId = string
 
@@ -2500,6 +3261,15 @@ type ServerName = string
 
 // StepSeq defines model for StepSeq.
 type StepSeq = int64
+
+// AIBodyTooLarge defines model for AIBodyTooLarge.
+type AIBodyTooLarge = Error
+
+// AINotFound defines model for AINotFound.
+type AINotFound = Error
+
+// AIRemoteChange defines model for AIRemoteChange.
+type AIRemoteChange = Error
 
 // EngineBusy defines model for EngineBusy.
 type EngineBusy = Error
@@ -2528,6 +3298,21 @@ type PayloadTooLarge = Error
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
 
+// CancelAIRunParams defines parameters for CancelAIRun.
+type CancelAIRunParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// StreamAIRunEventsParams defines parameters for StreamAIRunEvents.
+type StreamAIRunEventsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// After The `seq` of the last event that the client has.
+	After *int64 `form:"after,omitempty" json:"after,omitempty"`
+}
+
 // GetAISettingsParams defines parameters for GetAISettings.
 type GetAISettingsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -2540,12 +3325,58 @@ type UpdateAISettingsParams struct {
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
+// ListAIThreadsParams defines parameters for ListAIThreads.
+type ListAIThreadsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// ScopeKind Only the threads with this scope.
+	ScopeKind *AIScopeKind `form:"scope_kind,omitempty" json:"scope_kind,omitempty"`
+
+	// ScopeId Only the threads about the trace, session or engine run with this id.
+	ScopeId *openapi_types.UUID `form:"scope_id,omitempty" json:"scope_id,omitempty"`
+
+	// Limit The most threads to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset The number of threads to skip.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// CreateAIThreadParams defines parameters for CreateAIThread.
+type CreateAIThreadParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// DeleteAIThreadParams defines parameters for DeleteAIThread.
+type DeleteAIThreadParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// GetAIThreadParams defines parameters for GetAIThread.
+type GetAIThreadParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// StartAIRunParams defines parameters for StartAIRun.
+type StartAIRunParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
-	Limit     *int               `form:"limit,omitempty" json:"limit,omitempty"`
-	Offset    *int               `form:"offset,omitempty" json:"offset,omitempty"`
+
+	// Limit The most sessions to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset The number of sessions to skip.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 
 	// Q Search sessions by internal ID, external ID, user ID, or name
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
@@ -2575,8 +3406,12 @@ type GetSessionParams struct {
 // GetSessionCompareParams defines parameters for GetSessionCompare.
 type GetSessionCompareParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
-	ProjectId        *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
-	BaselineTraceId  openapi_types.UUID `form:"baseline_trace_id" json:"baseline_trace_id"`
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// BaselineTraceId The id of the session's trace to compare from.
+	BaselineTraceId openapi_types.UUID `form:"baseline_trace_id" json:"baseline_trace_id"`
+
+	// CandidateTraceId The id of the session's trace to compare with the baseline.
 	CandidateTraceId openapi_types.UUID `form:"candidate_trace_id" json:"candidate_trace_id"`
 }
 
@@ -2586,15 +3421,27 @@ type GetSessionNarrativeParams struct {
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
+// SearchSpansParams defines parameters for SearchSpans.
+type SearchSpansParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
 // ListTracesParams defines parameters for ListTraces.
 type ListTracesParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
-	ProjectId *SelectedProjectId  `form:"project_id,omitempty" json:"project_id,omitempty"`
-	Limit     *int                `form:"limit,omitempty" json:"limit,omitempty"`
-	Offset    *int                `form:"offset,omitempty" json:"offset,omitempty"`
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// Limit The most traces to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset The number of traces to skip.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+
+	// SessionId Filter by session id (the id field of a session).
 	SessionId *openapi_types.UUID `form:"session_id,omitempty" json:"session_id,omitempty"`
 
-	// Q Full-text search query (searches trace name and user_id)
+	// Q Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
 	// SortBy Sort traces by started time. Ignored when q is present.
@@ -2667,8 +3514,20 @@ type ListTracesParamsStatus string
 // ListTracesParamsEngineRunStatus defines parameters for ListTraces.
 type ListTracesParamsEngineRunStatus string
 
+// SearchTracesParams defines parameters for SearchTraces.
+type SearchTracesParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
 // GetTraceParams defines parameters for GetTrace.
 type GetTraceParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// GetTraceDigestParams defines parameters for GetTraceDigest.
+type GetTraceDigestParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
@@ -2685,6 +3544,21 @@ type GetTraceEventsParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// FindInTraceParams defines parameters for FindInTrace.
+type FindInTraceParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// Pattern RE2 regular expression, where ^ and $ match at line starts and ends. Use (?i) for a case-insensitive match.
+	Pattern string `form:"pattern" json:"pattern"`
+
+	// Fields Span fields to search. All fields when not set.
+	Fields *[]TraceFindField `form:"fields,omitempty" json:"fields,omitempty"`
+
+	// Limit Most matches to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListSpansByTraceParams defines parameters for ListSpansByTrace.
 type ListSpansByTraceParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -2695,6 +3569,18 @@ type ListSpansByTraceParams struct {
 type GetSpanPayloadParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// Offset Character offset in the payload text where the window starts.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+
+	// MaxChars Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars.
+	MaxChars *int `form:"max_chars,omitempty" json:"max_chars,omitempty"`
+
+	// JsonPath Dotted path into {input, output, metadata}, for example `output.choices.0.message.content`. Write a key that holds dots as it is, such as `metadata.gen_ai.request.model`: the longest key that leads to a value wins. A string value is returned as its contents, any other value as indented JSON.
+	JsonPath *string `form:"json_path,omitempty" json:"json_path,omitempty"`
+
+	// Grep RE2 regular expression, where ^ and $ match at line starts and ends. Only the matching lines of the payload text are returned; a long line is cut to the text around each match. The search looks for no more matches after 3 seconds, and reads the first 256 KB of the text; `incomplete` reports both.
+	Grep *string `form:"grep,omitempty" json:"grep,omitempty"`
 }
 
 // GetEngineRunHistoryParams defines parameters for GetEngineRunHistory.
@@ -2766,11 +3652,23 @@ type OTLPTracesJSONBody = openapi_types.File
 // UpdateAISettingsJSONRequestBody defines body for UpdateAISettings for application/json ContentType.
 type UpdateAISettingsJSONRequestBody = AISettingsUpdate
 
+// CreateAIThreadJSONRequestBody defines body for CreateAIThread for application/json ContentType.
+type CreateAIThreadJSONRequestBody = AIThreadCreate
+
+// StartAIRunJSONRequestBody defines body for StartAIRun for application/json ContentType.
+type StartAIRunJSONRequestBody = AIRunRequest
+
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
 
 // UpdateProjectJSONRequestBody defines body for UpdateProject for application/json ContentType.
 type UpdateProjectJSONRequestBody = UpdateProjectRequest
+
+// SearchSpansJSONRequestBody defines body for SearchSpans for application/json ContentType.
+type SearchSpansJSONRequestBody = SpanSearchRequest
+
+// SearchTracesJSONRequestBody defines body for SearchTraces for application/json ContentType.
+type SearchTracesJSONRequestBody = TraceSearchRequest
 
 // ResolveCallJSONRequestBody defines body for ResolveCall for application/json ContentType.
 type ResolveCallJSONRequestBody = CallBeginRequest
@@ -3013,6 +3911,12 @@ func (a EngineWaitState) MarshalJSON() ([]byte, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// Cancel an AI run
+	// (POST /api/ai/runs/{id}/cancel)
+	CancelAIRun(w http.ResponseWriter, r *http.Request, id AIRunId, params CancelAIRunParams)
+	// Follow an AI run
+	// (GET /api/ai/runs/{id}/events)
+	StreamAIRunEvents(w http.ResponseWriter, r *http.Request, id AIRunId, params StreamAIRunEventsParams)
 	// Read the AI settings
 	// (GET /api/ai/settings)
 	GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams)
@@ -3022,6 +3926,21 @@ type ServerInterface interface {
 	// Test the connection to the configured model
 	// (POST /api/ai/settings/test)
 	TestAISettings(w http.ResponseWriter, r *http.Request)
+	// List the AI threads of the project
+	// (GET /api/ai/threads)
+	ListAIThreads(w http.ResponseWriter, r *http.Request, params ListAIThreadsParams)
+	// Create an AI thread
+	// (POST /api/ai/threads)
+	CreateAIThread(w http.ResponseWriter, r *http.Request, params CreateAIThreadParams)
+	// Delete an AI thread
+	// (DELETE /api/ai/threads/{id})
+	DeleteAIThread(w http.ResponseWriter, r *http.Request, id AIThreadId, params DeleteAIThreadParams)
+	// Read an AI thread with its runs
+	// (GET /api/ai/threads/{id})
+	GetAIThread(w http.ResponseWriter, r *http.Request, id AIThreadId, params GetAIThreadParams)
+	// Ask a question in an AI thread
+	// (POST /api/ai/threads/{id}/runs)
+	StartAIRun(w http.ResponseWriter, r *http.Request, id AIThreadId, params StartAIRunParams)
 	// List all projects in the deployment
 	// (GET /api/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
@@ -3046,15 +3965,27 @@ type ServerInterface interface {
 	// Get a session narrative by ID
 	// (GET /api/sessions/{id}/narrative)
 	GetSessionNarrative(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetSessionNarrativeParams)
+	// Search spans by keyword
+	// (POST /api/spans/search)
+	SearchSpans(w http.ResponseWriter, r *http.Request, params SearchSpansParams)
 	// List traces
 	// (GET /api/traces)
 	ListTraces(w http.ResponseWriter, r *http.Request, params ListTracesParams)
+	// Search traces
+	// (POST /api/traces/search)
+	SearchTraces(w http.ResponseWriter, r *http.Request, params SearchTracesParams)
 	// Get a trace by ID
 	// (GET /api/traces/{id})
 	GetTrace(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetTraceParams)
+	// Get a compact outline of one trace
+	// (GET /api/traces/{id}/digest)
+	GetTraceDigest(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetTraceDigestParams)
 	// List timeline events for a trace
 	// (GET /api/traces/{id}/events)
 	GetTraceEvents(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetTraceEventsParams)
+	// Find text in the spans of one trace
+	// (GET /api/traces/{id}/find)
+	FindInTrace(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params FindInTraceParams)
 	// List spans for a trace
 	// (GET /api/traces/{id}/spans)
 	ListSpansByTrace(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params ListSpansByTraceParams)
@@ -3226,6 +4157,18 @@ type ServerInterface interface {
 
 type Unimplemented struct{}
 
+// Cancel an AI run
+// (POST /api/ai/runs/{id}/cancel)
+func (_ Unimplemented) CancelAIRun(w http.ResponseWriter, r *http.Request, id AIRunId, params CancelAIRunParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Follow an AI run
+// (GET /api/ai/runs/{id}/events)
+func (_ Unimplemented) StreamAIRunEvents(w http.ResponseWriter, r *http.Request, id AIRunId, params StreamAIRunEventsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // Read the AI settings
 // (GET /api/ai/settings)
 func (_ Unimplemented) GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams) {
@@ -3241,6 +4184,36 @@ func (_ Unimplemented) UpdateAISettings(w http.ResponseWriter, r *http.Request, 
 // Test the connection to the configured model
 // (POST /api/ai/settings/test)
 func (_ Unimplemented) TestAISettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List the AI threads of the project
+// (GET /api/ai/threads)
+func (_ Unimplemented) ListAIThreads(w http.ResponseWriter, r *http.Request, params ListAIThreadsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Create an AI thread
+// (POST /api/ai/threads)
+func (_ Unimplemented) CreateAIThread(w http.ResponseWriter, r *http.Request, params CreateAIThreadParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Delete an AI thread
+// (DELETE /api/ai/threads/{id})
+func (_ Unimplemented) DeleteAIThread(w http.ResponseWriter, r *http.Request, id AIThreadId, params DeleteAIThreadParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read an AI thread with its runs
+// (GET /api/ai/threads/{id})
+func (_ Unimplemented) GetAIThread(w http.ResponseWriter, r *http.Request, id AIThreadId, params GetAIThreadParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Ask a question in an AI thread
+// (POST /api/ai/threads/{id}/runs)
+func (_ Unimplemented) StartAIRun(w http.ResponseWriter, r *http.Request, id AIThreadId, params StartAIRunParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3292,9 +4265,21 @@ func (_ Unimplemented) GetSessionNarrative(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// Search spans by keyword
+// (POST /api/spans/search)
+func (_ Unimplemented) SearchSpans(w http.ResponseWriter, r *http.Request, params SearchSpansParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // List traces
 // (GET /api/traces)
 func (_ Unimplemented) ListTraces(w http.ResponseWriter, r *http.Request, params ListTracesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Search traces
+// (POST /api/traces/search)
+func (_ Unimplemented) SearchTraces(w http.ResponseWriter, r *http.Request, params SearchTracesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3304,9 +4289,21 @@ func (_ Unimplemented) GetTrace(w http.ResponseWriter, r *http.Request, id opena
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// Get a compact outline of one trace
+// (GET /api/traces/{id}/digest)
+func (_ Unimplemented) GetTraceDigest(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetTraceDigestParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // List timeline events for a trace
 // (GET /api/traces/{id}/events)
 func (_ Unimplemented) GetTraceEvents(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetTraceEventsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Find text in the spans of one trace
+// (GET /api/traces/{id}/find)
+func (_ Unimplemented) FindInTrace(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params FindInTraceParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3649,6 +4646,98 @@ type ServerInterfaceWrapper struct {
 
 type MiddlewareFunc func(http.Handler) http.Handler
 
+// CancelAIRun operation middleware
+func (siw *ServerInterfaceWrapper) CancelAIRun(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id AIRunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CancelAIRunParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelAIRun(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StreamAIRunEvents operation middleware
+func (siw *ServerInterfaceWrapper) StreamAIRunEvents(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id AIRunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StreamAIRunEventsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "after" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "after", r.URL.Query(), &params.After)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StreamAIRunEvents(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetAISettings operation middleware
 func (siw *ServerInterfaceWrapper) GetAISettings(w http.ResponseWriter, r *http.Request) {
 
@@ -3726,6 +4815,230 @@ func (siw *ServerInterfaceWrapper) TestAISettings(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.TestAISettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAIThreads operation middleware
+func (siw *ServerInterfaceWrapper) ListAIThreads(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAIThreadsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "scope_kind" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "scope_kind", r.URL.Query(), &params.ScopeKind)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scope_kind", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "scope_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "scope_id", r.URL.Query(), &params.ScopeId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scope_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "offset", r.URL.Query(), &params.Offset)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAIThreads(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateAIThread operation middleware
+func (siw *ServerInterfaceWrapper) CreateAIThread(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateAIThreadParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateAIThread(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteAIThread operation middleware
+func (siw *ServerInterfaceWrapper) DeleteAIThread(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id AIThreadId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteAIThreadParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteAIThread(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAIThread operation middleware
+func (siw *ServerInterfaceWrapper) GetAIThread(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id AIThreadId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAIThreadParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAIThread(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartAIRun operation middleware
+func (siw *ServerInterfaceWrapper) StartAIRun(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id AIThreadId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StartAIRunParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartAIRun(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4074,6 +5387,39 @@ func (siw *ServerInterfaceWrapper) GetSessionNarrative(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// SearchSpans operation middleware
+func (siw *ServerInterfaceWrapper) SearchSpans(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchSpansParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchSpans(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListTraces operation middleware
 func (siw *ServerInterfaceWrapper) ListTraces(w http.ResponseWriter, r *http.Request) {
 
@@ -4291,6 +5637,39 @@ func (siw *ServerInterfaceWrapper) ListTraces(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// SearchTraces operation middleware
+func (siw *ServerInterfaceWrapper) SearchTraces(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchTracesParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchTraces(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetTrace operation middleware
 func (siw *ServerInterfaceWrapper) GetTrace(w http.ResponseWriter, r *http.Request) {
 
@@ -4324,6 +5703,48 @@ func (siw *ServerInterfaceWrapper) GetTrace(w http.ResponseWriter, r *http.Reque
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetTrace(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTraceDigest operation middleware
+func (siw *ServerInterfaceWrapper) GetTraceDigest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTraceDigestParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTraceDigest(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4382,6 +5803,79 @@ func (siw *ServerInterfaceWrapper) GetTraceEvents(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetTraceEvents(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FindInTrace operation middleware
+func (siw *ServerInterfaceWrapper) FindInTrace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FindInTraceParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	// ------------- Required query parameter "pattern" -------------
+
+	if paramValue := r.URL.Query().Get("pattern"); paramValue != "" {
+
+	} else {
+		siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pattern"})
+		return
+	}
+
+	err = runtime.BindQueryParameter("form", true, true, "pattern", r.URL.Query(), &params.Pattern)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pattern", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "fields" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "fields", r.URL.Query(), &params.Fields)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fields", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FindInTrace(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4470,6 +5964,38 @@ func (siw *ServerInterfaceWrapper) GetSpanPayload(w http.ResponseWriter, r *http
 	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "offset", r.URL.Query(), &params.Offset)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "max_chars" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "max_chars", r.URL.Query(), &params.MaxChars)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "max_chars", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "json_path" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "json_path", r.URL.Query(), &params.JsonPath)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "json_path", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "grep" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "grep", r.URL.Query(), &params.Grep)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "grep", Err: err})
 		return
 	}
 
@@ -6306,6 +7832,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	}
 
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/runs/{id}/cancel", wrapper.CancelAIRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/runs/{id}/events", wrapper.StreamAIRunEvents)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/ai/settings", wrapper.GetAISettings)
 	})
 	r.Group(func(r chi.Router) {
@@ -6313,6 +7845,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/ai/settings/test", wrapper.TestAISettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/threads", wrapper.ListAIThreads)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/threads", wrapper.CreateAIThread)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/ai/threads/{id}", wrapper.DeleteAIThread)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/threads/{id}", wrapper.GetAIThread)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/threads/{id}/runs", wrapper.StartAIRun)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/projects", wrapper.ListProjects)
@@ -6339,13 +7886,25 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/sessions/{id}/narrative", wrapper.GetSessionNarrative)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/spans/search", wrapper.SearchSpans)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/traces", wrapper.ListTraces)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/traces/search", wrapper.SearchTraces)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/traces/{id}", wrapper.GetTrace)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/traces/{id}/digest", wrapper.GetTraceDigest)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/traces/{id}/events", wrapper.GetTraceEvents)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/traces/{id}/find", wrapper.FindInTrace)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/traces/{id}/spans", wrapper.ListSpansByTrace)
