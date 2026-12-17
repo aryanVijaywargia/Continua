@@ -44,6 +44,26 @@ func TestRunPassesSignalsOn(t *testing.T) {
 	}
 }
 
+// A command under nohup lives on after the terminal closes, so a signal that was ignored at
+// the start of `continua run` does not reach it.
+func TestRunIgnoresASignal(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	t.Setenv("CONTINUA_ENDPOINT", server)
+	t.Setenv(testProgramEnv, "run")
+	self, err := os.Executable()
+	require.NoError(t, err)
+	a := newAgent(t, startCommand(t, exec.Command(
+		"sh", "-c", `trap "" HUP; exec "$0" "$@"`, self, "command", "--", self, "signals",
+	)))
+	a.until("run: ")
+	require.NoError(t, a.cmd.Process.Signal(syscall.SIGHUP))
+	require.NoError(t, a.cmd.Process.Signal(syscall.SIGTERM))
+	assert.Equal(t, "signal: terminated\n", a.next())
+	a.send("exit 0")
+	assert.Zero(t, a.exit())
+}
+
 // A signal that does not ask the command to end is a failure.
 func TestRunOfACommandThatCrashes(t *testing.T) {
 	setSQLiteServeTestEnv(t)
@@ -62,7 +82,14 @@ func TestRunStopsWithItsCommand(t *testing.T) {
 	setSQLiteServeTestEnv(t)
 	_, server := startServerProcess(t)
 	t.Setenv("CONTINUA_ENDPOINT", server)
-	a := startAgent(t, "run", "command", "--", "sh", "-c", "kill -STOP $$; echo awake; kill -STOP $$; exit 4")
+	a := startAgent(t, "run", "command", "--", "sh", "-c", "echo $$; kill -STOP $$; echo awake; kill -STOP $$; exit 4")
+	pid, err := strconv.Atoi(strings.TrimSpace(a.next()))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if t.Failed() {
+			_ = syscall.Kill(pid, syscall.SIGKILL) // a stopped process does not end with its parent
+		}
+	})
 	wake := func() {
 		t.Helper()
 		var status syscall.WaitStatus

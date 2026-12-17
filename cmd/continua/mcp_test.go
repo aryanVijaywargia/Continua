@@ -542,7 +542,7 @@ func TestWrapTakesOverALostBegin(t *testing.T) {
 			assert.Equal(t, "appended one", a.nextResult(1, false))
 			assert.Zero(t, a.exit())
 
-			proxy.stop, proxy.after = ":begin", true
+			proxy.stop, proxy.after = ":resolve", true
 			a = startWrapped(t, proxy.URL, run.Id.String(), args...)
 			a.call(1, "append_line", appendArgs(path, "one"))
 			<-proxy.held
@@ -848,9 +848,9 @@ func TestWrapCrashBoundaries(t *testing.T) {
 		wantStep    api.StepStatus
 		wantLines   int
 	}{
-		{name: "the shim dies before begin", stop: ":begin", wantStep: completed, wantLines: 1},
+		{name: "the shim dies before begin", stop: ":resolve", wantStep: completed, wantLines: 1},
 		{
-			name: "the shim dies before the upstream call", stop: ":begin", after: true,
+			name: "the shim dies before the upstream call", stop: ":resolve", after: true,
 			wantCrashed: []api.StepStatus{inDoubt}, wantStep: inDoubt, wantLines: 0,
 		},
 		{
@@ -861,9 +861,9 @@ func TestWrapCrashBoundaries(t *testing.T) {
 			name: "the shim dies after complete", stop: ":complete", after: true,
 			wantCrashed: []api.StepStatus{completed}, wantStep: completed, wantLines: 1,
 		},
-		{name: "the server dies before begin", stop: ":begin", killServer: true, wantStep: completed, wantLines: 1},
+		{name: "the server dies before begin", stop: ":resolve", killServer: true, wantStep: completed, wantLines: 1},
 		{
-			name: "the server dies before it answers the begin", stop: ":begin", after: true, killServer: true,
+			name: "the server dies before it answers the begin", stop: ":resolve", after: true, killServer: true,
 			wantStep: completed, wantLines: 1,
 		},
 		{name: "the server dies before complete", stop: ":complete", killServer: true, wantStep: completed, wantLines: 1},

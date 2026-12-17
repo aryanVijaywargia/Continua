@@ -61,7 +61,12 @@ func Launch(cfg *LaunchConfig) (exitCode int, err error) {
 		return 0, err
 	}
 	signals := make(chan os.Signal, 16)
-	signal.Notify(signals, notIgnored(launchSignals)...)
+	for _, sig := range launchSignals {
+		// nohup, for example, ignores SIGHUP for its command and for what the command starts.
+		if !signal.Ignored(sig) {
+			signal.Notify(signals, sig)
+		}
+	}
 	defer signal.Stop(signals)
 	l := &launch{cfg: cfg, client: newClient(&cfg.Continua), signals: signals}
 	if sig := l.create(); sig != 0 {
@@ -183,10 +188,10 @@ func (l *launch) environment() []string {
 // follow passes signals on until the command ends.
 func (l *launch) follow(cmd *exec.Cmd) *commandEnd {
 	changes := make(chan os.Signal, 1)
-	if len(changeSignals) > 0 { // without a signal, Notify takes all of them
-		signal.Notify(changes, changeSignals...)
-		defer signal.Stop(changes)
+	for _, sig := range changeSignals {
+		signal.Notify(changes, sig)
 	}
+	defer signal.Stop(changes)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -274,16 +279,4 @@ func endsCommand(sig syscall.Signal) bool {
 	default:
 		return false
 	}
-}
-
-// notIgnored returns the signals that the process does not ignore. nohup, for example, ignores
-// SIGHUP for its command and for what the command starts.
-func notIgnored(signals []os.Signal) []os.Signal {
-	var kept []os.Signal
-	for _, sig := range signals {
-		if !signal.Ignored(sig) {
-			kept = append(kept, sig)
-		}
-	}
-	return kept
 }
