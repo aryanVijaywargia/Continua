@@ -202,21 +202,51 @@ type Window struct {
 }
 
 // WindowOf returns the characters of text from offset, at most maxChars of them and at
-// most maxBytes of JSON.
-func WindowOf(text string, offset, maxChars, maxBytes int) Window {
-	runes := []rune(text)
-	start := min(offset, len(runes))
+// most maxBytes of JSON. Each of atoms, positions in text in order, counts as one
+// character. In redacted text they are the placeholders: their numbers, and so their
+// lengths, can differ from one request to the next, and the offsets must not.
+func WindowOf(text string, atoms [][]int, offset, maxChars, maxBytes int) Window {
+	// starts holds the position of each character, and the end of text.
+	starts := make([]int, 0, len(text)+1)
+	for i := range text {
+		for len(atoms) > 0 && i >= atoms[0][1] {
+			atoms = atoms[1:]
+		}
+		if len(atoms) == 0 || i <= atoms[0][0] {
+			starts = append(starts, i)
+		}
+	}
+	total := len(starts)
+	starts = append(starts, len(text))
+
+	start := min(offset, total)
 	end := start
-	for size := 0; end < len(runes) && end-start < maxChars; end++ {
-		if size += jsonLen(runes[end]); size > maxBytes {
+	for size := 0; end < total && end-start < maxChars; end++ {
+		for _, r := range text[starts[end]:starts[end+1]] {
+			size += jsonLen(r)
+		}
+		if size > maxBytes {
 			break
 		}
 	}
-	window := Window{Text: string(runes[start:end]), Offset: offset, TotalChars: len(runes)}
-	if end < len(runes) {
+	window := Window{Text: text[starts[start]:starts[end]], Offset: offset, TotalChars: total}
+	if end < total {
 		window.NextOffset = &end
 	}
 	return window
+}
+
+// charOffset returns the offset, in the characters of WindowOf, of position at in text.
+// The atoms are ASCII.
+func charOffset(text string, atoms [][]int, at int) int {
+	offset := utf8.RuneCountInString(text[:at])
+	for _, atom := range atoms {
+		if atom[0] >= at {
+			break
+		}
+		offset -= min(at, atom[1]-1) - atom[0]
+	}
+	return offset
 }
 
 // jsonLen is the most bytes that r takes in a JSON string that encoding/json writes
@@ -233,15 +263,15 @@ func jsonLen(r rune) int {
 
 // Match is one match of a pattern in a text.
 type Match struct {
-	// Offset is the character offset of the match in the text.
+	// Offset is the character offset of the match in the text, as WindowOf counts.
 	Offset int
 	// Snippet is the match with the text around it, whitespace collapsed.
 	Snippet string
 }
 
-// FindMatches returns the first limit matches of re in text. It reports that the search
-// is not complete as findAll does.
-func FindMatches(ctx context.Context, re *regexp.Regexp, text string, limit int) (matches []Match, complete bool) {
+// FindMatches returns the first limit matches of re in text, whose atoms are those of
+// WindowOf. It reports that the search is not complete as findAll does.
+func FindMatches(ctx context.Context, re *regexp.Regexp, text string, atoms [][]int, limit int) (matches []Match, complete bool) {
 	found, complete := findAll(ctx, re, text, limit)
 	matches = make([]Match, len(found))
 	for i, match := range found {
@@ -249,7 +279,7 @@ func FindMatches(ctx context.Context, re *regexp.Regexp, text string, limit int)
 		from := runeStart(text, match[0]-snippetContext)
 		to := runeStart(text, end+snippetContext)
 		matches[i] = Match{
-			Offset:  utf8.RuneCountInString(text[:match[0]]),
+			Offset:  charOffset(text, atoms, match[0]),
 			Snippet: strings.Join(strings.Fields(clip(text, from, to)), " "),
 		}
 	}

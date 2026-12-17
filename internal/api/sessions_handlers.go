@@ -37,9 +37,9 @@ func (s *Server) ListSessions(w http.ResponseWriter, r *http.Request, params Lis
 	var err error
 
 	if sessionNeedsDynamicQuery(&filter) {
-		result, err := s.store.ListSessionsFiltered(r.Context(), filter)
+		result, err := s.searchSessions(r.Context(), &filter)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "Failed to list sessions")
+			writeSearchError(w, err, "Failed to list sessions")
 			return
 		}
 		sessions = result.Sessions

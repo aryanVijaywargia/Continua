@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -224,7 +226,45 @@ func TestNoPayloads(t *testing.T) {
 	}
 }
 
-// With NoPayloads, no free-text argument tells whether payload text matches it: a call
+// guessesOf returns the values that the JSON schema takes with text in them. An object gets
+// each combination of its enums, such as each field and op of a search filter.
+func guessesOf(schema map[string]any, text string) []any {
+	var guesses []any
+	switch {
+	case schema["enum"] != nil:
+		return schema["enum"].([]any)
+	case schema["type"] == nil:
+		return []any{text, []any{text}}
+	case schema["type"] == "string" && schema["format"] == nil:
+		return []any{text}
+	case schema["type"] == "array":
+		for _, item := range guessesOf(schema["items"].(map[string]any), text) {
+			guesses = append(guesses, []any{item})
+		}
+	case schema["type"] == "object":
+		objects := []map[string]any{{}}
+		properties := schema["properties"].(map[string]any)
+		for _, name := range slices.Sorted(maps.Keys(properties)) {
+			values := guessesOf(properties[name].(map[string]any), text)
+			if len(values) == 0 {
+				continue
+			}
+			var combined []map[string]any
+			for _, object := range objects {
+				for _, value := range values {
+					combined = append(combined, with(maps.Clone(object), name, value))
+				}
+			}
+			objects = combined
+		}
+		for _, object := range objects {
+			guesses = append(guesses, object)
+		}
+	}
+	return guesses
+}
+
+// With NoPayloads, no argument that takes text tells whether payload text matches it: a call
 // with text of the payloads and one with other text get the same answer. A client could
 // otherwise work out the text, one guess at a time. A new argument runs here without a
 // change; one that searches payload text needs x-continua-payload-free in openapi.yaml.
@@ -234,23 +274,26 @@ func TestNoPayloadsAnswersNoGuess(t *testing.T) {
 	client := w.connect(t, mcpserver.Options{NoPayloads: true})
 	list, err := client.ListTools(context.Background(), nil)
 	require.NoError(t, err)
-	guesses := 0
+	guesses := map[string]int{}
 	for i := range tools.Registry {
 		tool := &tools.Registry[i]
 		for name, schema := range list.Tools[i].InputSchema.(map[string]any)["properties"].(map[string]any) {
-			property := schema.(map[string]any)
-			if property["type"] != "string" || property["format"] != nil || property["enum"] != nil {
-				continue
-			}
-			guesses++
 			const wrong = "WRONGGUESS"
-			hit, hitIsError := call(t, client, tool.Name, with(w.argsFor(t, tool), name, payloadText))
-			miss, missIsError := call(t, client, tool.Name, with(w.argsFor(t, tool), name, wrong))
-			assert.Equal(t, missIsError, hitIsError, "%s %s", tool.Name, name)
-			assert.Equal(t, strings.ReplaceAll(miss, wrong, payloadText), hit, "%s %s", tool.Name, name)
+			right, other := guessesOf(schema.(map[string]any), payloadText), guessesOf(schema.(map[string]any), wrong)
+			for i := range right {
+				if reflect.DeepEqual(right[i], other[i]) {
+					continue // An enum.
+				}
+				guesses[name]++
+				hit, hitIsError := call(t, client, tool.Name, with(w.argsFor(t, tool), name, right[i]))
+				miss, missIsError := call(t, client, tool.Name, with(w.argsFor(t, tool), name, other[i]))
+				assert.Equal(t, missIsError, hitIsError, "%s %s %v", tool.Name, name, right[i])
+				assert.Equal(t, strings.ReplaceAll(miss, wrong, payloadText), hit, "%s %s %v", tool.Name, name, right[i])
+			}
 		}
 	}
-	assert.Positive(t, guesses)
+	assert.Positive(t, guesses["query"])
+	assert.Positive(t, guesses["filters"])
 }
 
 // The tool list is the registry: names, descriptions, schemas and the read-only hint.

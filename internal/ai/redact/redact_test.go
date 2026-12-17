@@ -7,61 +7,10 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/continua-ai/continua/internal/ai/redact"
+	"github.com/continua-ai/continua/internal/ai/redact/redacttest"
 )
 
-// The corpus: each positive replaces what it must and keeps the rest; each negative
-// comes back unchanged. Every case runs on a new Redactor, so placeholders count from 1.
-var positives = []struct {
-	name string
-	in   string
-	want string
-}{
-	{"Anthropic key", "key sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWx-yz012345 here", "key [SECRET_1] here"},
-	{"OpenRouter key", `"sk-or-v1-0123456789abcdef0123456789abcdef"`, `"[SECRET_1]"`},
-	{"OpenAI key in an env line", "OPENAI_API_KEY=sk-proj-Ab12Cd34Ef56Gh78Ij90Kl12", "OPENAI_API_KEY=[SECRET_1]"},
-	{"AWS access key id", "aws AKIAIOSFODNN7EXAMPLE ok", "aws [SECRET_1] ok"},
-	{"GitHub token", "token ghp_16C7e42F292c6912E7710c838347Ae178B4a", "token [SECRET_1]"},
-	{"Google API key", "AIzaSyD-9tSrke72PouQMnMX-a7eZSW0jkFMBWY", "[SECRET_1]"},
-	{"JWT", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
-		"[SECRET_1]"},
-	{"PEM block", "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\nq7BFUAd0\n-----END RSA PRIVATE KEY-----\nb",
-		"a\n[SECRET_1]\nb"},
-	{"PEM block in a JSON string", `{"key":"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----"}`,
-		`{"key":"[SECRET_1]"}`},
-	{"bearer header", "Authorization: Bearer abcdef0123456789abcdef", "Authorization: Bearer [SECRET_1]"},
-	{"basic header", "Authorization: Basic dXNlcjpwYXNzd29yZA==", "Authorization: Basic [SECRET_1]"},
-	{"URL password", "dsn postgres://continua:hunter2@db.internal:5432/app", "dsn postgres://continua:[SECRET_1]@db.internal:5432/app"},
-	{"JSON password", `{"user":"ann","password":"hunter2"}`, `{"user":"ann","password":"[SECRET_1]"}`},
-	{"JSON key with an escaped quote", `{"api_key": "a\"b"}`, `{"api_key": "[SECRET_1]"}`},
-	{"JSON header name", `{"X-Api-Key":"k1","Authorization":"Bearer eyJ"}`, `{"X-Api-Key":"[SECRET_1]","Authorization":"[SECRET_2]"}`},
-	{"JSON inside a JSON string", `{"input":"{\"access_token\":\"ya29.a0AfH6\",\"n\":1}"}`,
-		`{"input":"{\"access_token\":\"[SECRET_1]\",\"n\":1}"}`},
-	{"token in a query string", "GET /cb?code=1&access_token=ya29a0AfH6SMB&state=x", "GET /cb?code=1&access_token=[SECRET_1]&state=x"},
-	{"client secret assignment", "client_secret = Zm9vYmFy", "client_secret = [SECRET_1]"},
-	{"email", "mail ann.lee+ops@example.co.uk now", "mail [EMAIL_1] now"},
-	{"US phone numbers", "call (555) 123-4567 or 555.987.6543", "call [PHONE_1] or [PHONE_2]"},
-	{"phone with a country code", `{"phone":"+1-555-123-4567"}`, `{"phone":"[PHONE_1]"}`},
-	{"international phone", "ring +44 20 7946 0958 today", "ring [PHONE_1] today"},
-	{"Visa card", "card 4111 1111 1111 1111 exp 12/29", "card [CARD_1] exp 12/29"},
-	{"Mastercard with dashes", "5500-0000-0000-0004", "[CARD_1]"},
-	{"Amex", "amex 378282246310005.", "amex [CARD_1]."},
-	{"email after a JSON escape", `{"msg":"hi\nalice@example.com"}`, `{"msg":"hi\n[EMAIL_1]"}`},
-	{"email after a tab escape", `{"msg":"\tbob@example.org"}`, `{"msg":"\t[EMAIL_1]"}`},
-	{"email after an escape in a log line", `msg="hi\nalice@example.com"`, `msg="hi\n[EMAIL_1]"`},
-	{"OpenAI key after a JSON escape", `{"msg":"\nsk-proj-abcdefghijklmnopqrstuvwx"}`, `{"msg":"\n[SECRET_1]"}`},
-	{"AWS key after a JSON escape", `{"msg":"\nAKIAABCDEFGHIJKLMNOP"}`, `{"msg":"\n[SECRET_1]"}`},
-	{"GitHub token after a JSON escape", `{"msg":"\nghp_abcdefghijklmnopqrstuvwxyz0123456789"}`, `{"msg":"\n[SECRET_1]"}`},
-	{"JWT after an escape in a log line", `log "\neyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"`, `log "\n[SECRET_1]"`},
-	{"Python dict password", `{'password': 'hunter2secret'}`, `{'password': '[SECRET_1]'}`},
-	{"password with a colon", "password: hunter2secret", "password: [SECRET_1]"},
-	{"API key header", "x-api-key: abcdefghijklmnop1234", "x-api-key: [SECRET_1]"},
-	// Split, so no secret scanner takes the test value for a live Stripe key.
-	{"Stripe key", "stripe sk_" + "live_abcdefghijklmnopqrstuvwx", "stripe [SECRET_1]"},
-	{"digit password", "pin password=12345678", "pin password=[SECRET_1]"},
-	{"JSON password that is a number", `{"password": 12345678}`, `{"password": "[SECRET_1]"}`},
-	{"JSON token list", `{"tokens": ["ya29a0AfH6SMB", 3]}`, `{"tokens": ["[SECRET_1]", 3]}`},
-}
-
+// The texts that come back unchanged.
 var negatives = []struct {
 	name string
 	in   string
@@ -93,12 +42,12 @@ var negatives = []struct {
 
 func TestRedactCorpus(t *testing.T) {
 	t.Parallel()
-	for _, tt := range positives {
-		t.Run("redacts "+tt.name, func(t *testing.T) {
+	for _, tt := range redacttest.Corpus {
+		t.Run("redacts "+tt.Name, func(t *testing.T) {
 			t.Parallel()
-			got := redact.New().Redact(tt.in)
-			assert.Equal(t, tt.want, got)
-			if json.Valid([]byte(tt.in)) {
+			got := redact.New().Redact(tt.In)
+			assert.Equal(t, tt.Want, got)
+			if json.Valid([]byte(tt.In)) {
 				assert.True(t, json.Valid([]byte(got)), "JSON stays JSON")
 			}
 		})
@@ -109,6 +58,12 @@ func TestRedactCorpus(t *testing.T) {
 			assert.Equal(t, tt.in, redact.New().Redact(tt.in))
 		})
 	}
+}
+
+// A redacted number becomes a string, so the document stays JSON.
+func TestRedactNumberUnderASecretKey(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, `{"password": "[SECRET_1]"}`, redact.New().Redact(`{"password": 12345678}`))
 }
 
 // A value keeps its placeholder for the life of the Redactor, across calls, and each

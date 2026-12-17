@@ -12,17 +12,19 @@
 //
 // A JSON document is redacted value by value: each string is decoded, redacted (a
 // string that holds JSON is redacted as JSON) and encoded again, so the result stays
-// valid JSON with its keys in place. Other text is redacted as it is, and a match never
-// starts inside an escape such as \n, so a log line with escaped JSON in it keeps its
-// escapes.
+// valid JSON. A key changes only when it holds a secret itself. Other text is redacted as
+// it is, and a match never starts inside an escape such as \n, so a log line with escaped
+// JSON in it keeps its escapes.
 //
 // Redaction is best effort: a secret in free text that no pattern knows goes through.
 package redact
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -51,8 +53,11 @@ const (
 // rule is one pattern. group is the submatch that holds the value to replace: 0 for the
 // whole match. keyGroup, when set, is the submatch that holds the key of a key-value
 // rule, and the value is replaced only when secretPair accepts the pair. valid, when
-// set, keeps a match that it rejects.
+// set, keeps a match that it rejects. words, when set, are in lower case, and each match
+// holds one of them: a text without them skips the rule, which takes most of the time of a
+// text with no secrets.
 type rule struct {
+	words    []string
 	kind     kind
 	re       *regexp.Regexp
 	group    int
@@ -67,14 +72,19 @@ type patterns struct {
 	text      []rule
 	secretKey *regexp.Regexp
 	strongKey *regexp.Regexp
+	// placeholder matches what a Redactor writes in place of a value.
+	placeholder *regexp.Regexp
 }
 
 // compiled holds the patterns. They compile on first use, so a server that never
 // redacts never compiles them.
 var compiled = sync.OnceValue(func() *patterns {
+	// keyName has one of these.
+	keyWords := []string{"pass", "secret", "key", "credential", "authorization", "token"}
 	return &patterns{
-		secretKey: regexp.MustCompile(`(?i)` + strongWords + `|` + tokenWords),
-		strongKey: regexp.MustCompile(`(?i)` + strongWords),
+		secretKey:   regexp.MustCompile(`(?i)` + strongWords + `|` + tokenWords),
+		strongKey:   regexp.MustCompile(`(?i)` + strongWords),
+		placeholder: regexp.MustCompile(fmt.Sprintf(`\[(?:%s|%s|%s|%s)_\d+\]`, secret, email, phone, card)),
 		text: []rule{
 			// "password": "...", the same inside a JSON string where the quotes are \", and
 			// 'password': '...' as Python prints a dict. The JSON path handles whole JSON
@@ -82,16 +92,17 @@ var compiled = sync.OnceValue(func() *patterns {
 			{kind: secret, re: regexp.MustCompile(`(?i)"(` + keyName + `)"\s*:\s*"((?:[^"\\]|\\.)*)"`), keyGroup: 1, group: 2},
 			{kind: secret, re: regexp.MustCompile(`(?i)\\"(` + keyName + `)\\"\s*:\s*\\"((?:[^"\\]|\\[^"])*)\\"`), keyGroup: 1, group: 2},
 			{kind: secret, re: regexp.MustCompile(`(?i)'(` + keyName + `)'\s*:\s*'([^'\\]*)'`), keyGroup: 1, group: 2},
-			{kind: secret, re: regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----(?:[^"\\]|\\[^"])*?-----END [A-Z0-9 ]+-----`)},
-			{kind: secret, re: regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`)},
-			{kind: secret, re: regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s/:@"\\]+:([^\s/@"\\]+)@`), group: 1},
-			{kind: secret, re: regexp.MustCompile(`(?i)\bbearer\s+([A-Za-z0-9\-._~+/]{16,}=*)`), group: 1},
-			{kind: secret, re: regexp.MustCompile(`(?i)\bauthorization["']?\s*[:=]\s*["']?basic\s+([A-Za-z0-9+/]{8,}={0,2})`), group: 1},
+			{kind: secret, words: []string{"-----begin"}, re: regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----(?:[^"\\]|\\[^"])*?-----END [A-Z0-9 ]+-----`)},
+			{kind: secret, words: []string{"eyj"}, re: regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`)},
+			{kind: secret, words: []string{"://"}, re: regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s/:@"\\]+:([^\s/@"\\]+)@`), group: 1},
+			{kind: secret, words: []string{"bearer"}, re: regexp.MustCompile(`(?i)\bbearer\s+([A-Za-z0-9\-._~+/]{16,}=*)`), group: 1},
+			{kind: secret, words: []string{"authorization"}, re: regexp.MustCompile(`(?i)\bauthorization["']?\s*[:=]\s*["']?basic\s+([A-Za-z0-9+/]{8,}={0,2})`), group: 1},
 			// password=..., api_key: ... in env lines, headers, logs and query strings.
-			{kind: secret, re: regexp.MustCompile(`(?i)\b(` + keyName + `)\s*[:=]\s*["']?([^\s&"'\\,;]+)`), keyGroup: 1, group: 2},
-			{kind: secret, re: regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_\-]{16,}|[sr]k_(?:live|test)_[0-9A-Za-z]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}\b|` +
-				`gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AIza[0-9A-Za-z_\-]{35}|xox[abprs]-[A-Za-z0-9\-]{10,})`)},
-			{kind: email, re: regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}\b`)},
+			{kind: secret, words: keyWords, re: regexp.MustCompile(`(?i)\b(` + keyName + `)\s*[:=]\s*["']?([^\s&"'\\,;]+)`), keyGroup: 1, group: 2},
+			{kind: secret, words: []string{"sk-", "sk_", "rk_", "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "aiza", "xox"},
+				re: regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_\-]{16,}|[sr]k_(?:live|test)_[0-9A-Za-z]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}\b|` +
+					`gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AIza[0-9A-Za-z_\-]{35}|xox[abprs]-[A-Za-z0-9\-]{10,})`)},
+			{kind: email, words: []string{"@"}, re: regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}\b`)},
 			{kind: card, re: regexp.MustCompile(`\b(?:\d[ \-]?){12,18}\d\b`), valid: luhnCard},
 			{kind: phone, re: regexp.MustCompile(`(?:\+\d{1,3}[\s.\-]?)?(?:\(\d{3}\)|\b\d{3})[\s.\-]\d{3}[\s.\-]\d{4}\b|` +
 				`\+[1-9](?:[\s.\-]?\d){7,14}\b`)},
@@ -132,8 +143,13 @@ func (r *Redactor) redact(text string) string {
 
 func (r *Redactor) redactText(text string) string {
 	p := compiled()
+	// Upper case first: the (?i) rules also match ſ, whose upper case is S.
+	folded := strings.ToLower(strings.ToUpper(text))
 	for i := range p.text {
-		text = r.apply(p, &p.text[i], text)
+		rule := &p.text[i]
+		if rule.words == nil || slices.ContainsFunc(rule.words, func(word string) bool { return strings.Contains(folded, word) }) {
+			text = r.apply(p, rule, text)
+		}
 	}
 	return text
 }
@@ -206,8 +222,8 @@ type frame struct {
 	key string
 }
 
-// redactJSON redacts each string and number of the valid JSON document doc and keeps
-// everything else as it is. A value under a key named like password goes whole.
+// redactJSON redacts each key, string and number of the valid JSON document doc and
+// keeps everything else as it is. A value under a key named like password goes whole.
 func (r *Redactor) redactJSON(doc string) string {
 	p := compiled()
 	dec := json.NewDecoder(strings.NewReader(doc))
@@ -250,6 +266,11 @@ func (r *Redactor) redactJSON(doc string) string {
 		case string:
 			if top != nil && top.object && top.wantKey {
 				top.key, top.wantKey = v, false
+				if redacted := r.redactText(v); redacted != v {
+					out.WriteString(doc[last:literal])
+					out.WriteString(quote(redacted))
+					last = end
+				}
 				continue
 			}
 			replacement = r.jsonString(p, key, v)
@@ -350,4 +371,26 @@ func luhnCard(value string) bool {
 		sum += d
 	}
 	return sum%10 == 0
+}
+
+// FindPlaceholders returns the positions of the placeholders in text, as
+// regexp.FindAllStringIndex does.
+func FindPlaceholders(text string) [][]int {
+	return compiled().placeholder.FindAllStringIndex(text, -1)
+}
+
+type contextKey struct{}
+
+// NewContext returns the context of a request whose answer goes to a model. An API
+// handler that cuts, marks or searches text passes the full text through redact first: a
+// part of a secret matches no rule.
+func NewContext(ctx context.Context, redact func(string) string) context.Context {
+	return context.WithValue(ctx, contextKey{}, redact)
+}
+
+// FromContext returns the redact of NewContext, or nil for a request that gets its
+// answer as it is stored, such as one of the console.
+func FromContext(ctx context.Context) func(string) string {
+	redact, _ := ctx.Value(contextKey{}).(func(string) string)
+	return redact
 }
