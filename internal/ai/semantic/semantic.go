@@ -44,7 +44,7 @@ const (
 	retryAfter    = 5 * time.Minute
 	maxRetryAfter = time.Hour
 	// restFactor is how long a pass rests after a batch while ingest writes, in times of the
-	// batch. Without it, a catch-up with a fast model takes 13 % of the ingest rate.
+	// batch. Without it, a catch-up with a fast model took 20 % of the ingest rate.
 	restFactor = 3
 	// maxCachedQueries is how many query vectors the index keeps. The next page of a search
 	// needs the same vector.
