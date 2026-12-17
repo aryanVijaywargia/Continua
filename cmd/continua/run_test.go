@@ -65,7 +65,8 @@ func openSession(name string, few bool, launcher []string) *mcp.ClientSession {
 	} else {
 		cmd.Env = os.Environ()
 	}
-	cmd.Env = append(cmd.Env, testProgramEnv+"=wrap")
+	// The test program, and where a test binary with coverage writes it.
+	cmd.Env = append(cmd.Env, testProgramEnv+"=wrap", "GOCOVERDIR="+os.Getenv("GOCOVERDIR"))
 	cmd.Stderr = os.Stderr
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "toy-agent"}, nil).
 		Connect(context.Background(), &mcp.CommandTransport{Command: cmd}, nil)

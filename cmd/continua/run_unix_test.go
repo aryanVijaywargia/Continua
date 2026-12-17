@@ -93,8 +93,17 @@ func TestRunStopsWithItsCommand(t *testing.T) {
 	wake := func() {
 		t.Helper()
 		var status syscall.WaitStatus
-		_, err := syscall.Wait4(a.cmd.Process.Pid, &status, syscall.WUNTRACED, nil)
-		require.NoError(t, err)
+		waited := make(chan error, 1)
+		go func() {
+			_, err := syscall.Wait4(a.cmd.Process.Pid, &status, syscall.WUNTRACED, nil)
+			waited <- err
+		}()
+		select {
+		case err := <-waited:
+			require.NoError(t, err)
+		case <-time.After(30 * time.Second):
+			require.FailNow(t, "continua run did not stop with its command")
+		}
 		require.EqualValues(t, 0x7f, status&0xff, "it stopped. Stopped() is false for SIGSTOP on macOS")
 		require.NoError(t, a.cmd.Process.Signal(syscall.SIGCONT))
 	}
@@ -146,14 +155,31 @@ func startInTerminal(t *testing.T, server, program string, argv ...string) *test
 	return newAgent(t, startCommand(t, exec.Command(python, append([]string{"-c", spawn}, argv...)...)))
 }
 
-// until returns the output up to a line with this text.
+// until returns the output up to a line with this text. Without it in 30 seconds, the test
+// fails and shows the output.
 func (a *testAgent) until(text string) string {
 	a.t.Helper()
+	got, found := a.within(text, 30*time.Second)
+	require.True(a.t, found, "the output has no %q:\n%s", text, got)
+	return got
+}
+
+// within returns the output up to a line with this text, and whether that line came in d.
+func (a *testAgent) within(text string, d time.Duration) (string, bool) {
 	var got strings.Builder
+	deadline := time.After(d)
 	for !strings.Contains(got.String(), text) {
-		got.WriteString(a.next())
+		select {
+		case line, ok := <-a.lines:
+			if !ok {
+				return got.String(), false
+			}
+			got.WriteString(line)
+		case <-deadline:
+			return got.String(), false
+		}
 	}
-	return got.String()
+	return got.String(), true
 }
 
 // press presses a key with Ctrl.
@@ -197,6 +223,15 @@ func TestRunIsAJob(t *testing.T) {
 	self, err := os.Executable()
 	require.NoError(t, err)
 	a := startInTerminal(t, server, "run", "bash", "--norc", "--noprofile", "--noediting", "-i")
+	// The terminal shows what the user types at once, and bash can drop what comes before it
+	// is ready. Only bash prints the sum.
+	for try := 0; ; try++ {
+		a.send(`echo "ready $((40+2))"`)
+		if _, ready := a.within("ready 42", time.Second); ready {
+			break
+		}
+		require.Less(t, try, 30, "bash does not answer")
+	}
 	a.send("'" + self + "' command -- '" + self + "'")
 	a.until("run: ")
 	for range 2 {
