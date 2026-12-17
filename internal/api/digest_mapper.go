@@ -19,6 +19,7 @@ func digestInput(
 		TraceStatus:    mapTraceStatus(trace.Status),
 		TraceStartedAt: &startedAt,
 		EngineWaitKind: declaredEngineWaitKind(engine),
+		EngineRun:      trace.EngineRunID != nil,
 		Now:            now,
 		Spans:          make([]digest.Span, len(spans)),
 	}
@@ -108,12 +109,13 @@ func traceDigestToAPI(trace *store.TraceRead, spanCount int, d *digest.Digest) T
 	resp := TraceDigest{
 		Trace: digestTraceToAPI(trace),
 		Totals: TraceDigestTotals{
-			SpanCount:       spanCount,
-			FailedSpanCount: d.FailedSpanCount,
-			ErrorEventCount: d.ErrorEventCount,
-			TokensIn:        trace.TotalTokensIn,
-			TokensOut:       trace.TotalTokensOut,
-			CostUsd:         traceToAPI(trace).TotalCostUsd,
+			SpanCount:          spanCount,
+			FailedSpanCount:    d.FailedSpanCount,
+			ErrorEventCount:    d.ErrorEventCount,
+			AbandonedCallCount: d.AbandonedCallCount,
+			TokensIn:           trace.TotalTokensIn,
+			TokensOut:          trace.TotalTokensOut,
+			CostUsd:            traceToAPI(trace).TotalCostUsd,
 		},
 		RootCauseCandidates: digestSpansToAPI(trace.ID, d.RootCauseCandidates),
 		FailingSpans:        digestSpansToAPI(trace.ID, d.FailingSpans),

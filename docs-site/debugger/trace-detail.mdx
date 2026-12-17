@@ -22,6 +22,14 @@ The page is composed of these surfaces, all wired to the same selected span:
 | Events | `TraceTimelineSection` | Merged explicit events + synthetic span lifecycle markers across the whole trace |
 | Payload inspector | `PayloadInspector` | The inspector's Raw JSON view: interactive JSON tree with search, copy, expand-all |
 
+The URL also keeps the section tab (`tab=events`, `tab=metrics`, `tab=engine`) and the
+Events view (`events_view=logs`). Execution and the timeline are the defaults, so they add
+nothing to the URL. A reload or a copied link opens the same tab.
+
+For a running trace, the time axis of the waterfall runs to the last update, and the
+Duration column measures running steps to the same time. When a `derived` mark shows
+above the Duration column, the durations come from the recorded start and end times.
+
 ## How the timeline works
 
 The timeline merges two sources:
@@ -71,9 +79,10 @@ When you open a failed trace:
 
 1. The failing span is selected and the waterfall scrolls to it.
 2. The failure banner under the header names the failing step, its error, and its
-   retry safety. **Jump to failure** selects that span again from anywhere on the page.
+   retry safety. **Jump to failure** selects that span again from anywhere on the page
+   and opens the Execution tab.
 3. The inspector opens the failing span on the **Events** tab so you can see the error
-   event in context.
+   event in context. A failed span with no events opens on its **Error** tab.
 
 For other traces, no span is selected until you pick one, and the inspector opens a
 step on the **Payload** tab.

@@ -12,6 +12,11 @@ const (
 	errorPreviewMaxLength    = 120
 	staleRuntimeThreshold    = 15 * time.Minute
 	staleInactivityThreshold = 5 * time.Minute
+	// abandonedCallMessage is the status message of the span of an engine step whose
+	// call was abandoned before it went upstream (internal/engine/calls). The span
+	// shows as failed, but nothing failed. Until #710 gives such a span its own status
+	// or the attribute engine.call.abandoned=true, this exact text is the only mark.
+	abandonedCallMessage = "The call did not go upstream."
 )
 
 type breadcrumbSegment struct {
@@ -56,13 +61,24 @@ func eventsBySpan(events []Event) map[string][]*Event {
 	return bySpan
 }
 
+// abandoned reports whether span is the span of an engine step whose call was
+// abandoned.
+func (in *Input) abandoned(span *Span) bool {
+	return in.EngineRun && span.Status == statusFailed && span.ErrorMessage == abandonedCallMessage
+}
+
+// failed reports whether span failed. An abandoned call did not.
+func (in *Input) failed(span *Span) bool {
+	return span.Status == statusFailed && !in.abandoned(span)
+}
+
 // failedSpans returns the failed spans, the earliest failure first. Spans that
-// tie keep their order in spans.
-func failedSpans(spans []Span) []*Span {
+// tie keep their order in the input.
+func failedSpans(in *Input) []*Span {
 	var failed []*Span
-	for i := range spans {
-		if spans[i].Status == statusFailed {
-			failed = append(failed, &spans[i])
+	for i := range in.Spans {
+		if in.failed(&in.Spans[i]) {
+			failed = append(failed, &in.Spans[i])
 		}
 	}
 	slices.SortStableFunc(failed, func(a, b *Span) int {
@@ -106,14 +122,16 @@ func (in *Input) inlineErrorPreview(span *Span, events []*Event) string {
 }
 
 func analyzeFailures(in *Input, index map[string]*Span, bySpan map[string][]*Event) failureAnalysis {
-	failed := failedSpans(in.Spans)
+	failed := failedSpans(in)
 	analysis := failureAnalysis{
 		FailedSpanCount:     len(failed),
 		BreadcrumbPath:      []breadcrumbSegment{},
 		InlineErrorPreviews: make(map[string]string),
 	}
 	for i := range in.Events {
-		if isErrorEvent(&in.Events[i]) {
+		ev := &in.Events[i]
+		ended := index[ev.SpanID]
+		if isErrorEvent(ev) && (ev.EventType != "span_failed" || ended == nil || !in.abandoned(ended)) {
 			analysis.ErrorEventCount++
 		}
 	}

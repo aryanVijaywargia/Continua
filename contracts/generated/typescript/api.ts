@@ -2806,9 +2806,12 @@ export interface components {
         };
         TraceDigestTotals: {
             span_count: number;
+            /** @description Failed spans, without the abandoned calls */
             failed_span_count: number;
-            /** @description Error, exception and span-failed events, and events with level error */
+            /** @description Error, exception and span-failed events, and events with level error, without the span-failed events of the abandoned calls */
             error_event_count: number;
+            /** @description Spans of engine-run steps whose call was abandoned before it went upstream. Such a span shows as failed with the message "The call did not go upstream.", but nothing failed, so the digest does not count it as a failure or a root cause. */
+            abandoned_call_count: number;
             /** Format: int64 */
             tokens_in: number;
             /** Format: int64 */

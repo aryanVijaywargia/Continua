@@ -40,15 +40,16 @@ var retryReasonExplanations = map[string]string{
 	"mutating_idempotent_missing_key": "An effect is marked idempotent, but no idempotency key was recorded.",
 }
 
-func analyzeRetrySafety(spans []Span, bySpan map[string][]*Event) retrySafetyAnalysis {
+func analyzeRetrySafety(in *Input, bySpan map[string][]*Event) retrySafetyAnalysis {
 	analysis := retrySafetyAnalysis{Spans: make(map[string]RetrySafetyAssessment)}
 	var assessments []RetrySafetyAssessment
-	for i := range spans {
-		if spans[i].Status != statusFailed {
+	for i := range in.Spans {
+		span := &in.Spans[i]
+		if !in.failed(span) {
 			continue
 		}
-		assessment := assessSpanRetrySafety(&spans[i], bySpan[spans[i].SpanID])
-		analysis.Spans[spans[i].SpanID] = assessment
+		assessment := assessSpanRetrySafety(span, bySpan[span.SpanID])
+		analysis.Spans[span.SpanID] = assessment
 		assessments = append(assessments, assessment)
 	}
 	analysis.Trace = assessTraceRetrySafety(assessments)
