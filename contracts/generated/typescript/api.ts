@@ -856,7 +856,9 @@ export interface paths {
         /**
          * Get a full journal payload by hash
          * @description Returns the stored bytes of a payload that a `PayloadRef` names by `sha256`:
-         *     the full value, never truncated. Spans keep only a truncated copy.
+         *     the full value, never truncated. Spans keep only a truncated copy. The hash alone
+         *     selects the payload, whatever project its run is in: Continua has one trusted
+         *     operator.
          *
          */
         get: operations["getPayload"];

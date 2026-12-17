@@ -36,7 +36,9 @@ that a later pass of the run got the recorded result, so the call did not run ag
 
 **A step in doubt** is a write that may have run: Continua did not get its result, for example
 because the process that made the call stopped. Continua will not run the call again by itself.
-Look in the system that the tool writes to, and see if the change is there.
+Look in the system that the tool writes to, and see if the change is there. When the call
+reports its result later, the step gets it, also after the run ended, and the open page shows
+it in 15 seconds or less.
 
 A step row opens the span of the step on the [Trace detail](/debugger/trace-detail) page.
 **Open run** there goes back to the run. A span keeps at most 64 KiB of a payload. **Load full
