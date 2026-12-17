@@ -286,7 +286,7 @@ func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (llm.Turn
 		return llm.Turn{}, fmt.Errorf("ask the model: %w", err)
 	}
 	defer func() { _ = stream.Close() }()
-	turn, textBytes, err := r.read(ctx, stream, kind)
+	turn, textBytes, err := r.read(ctx, stop, stream, kind)
 	if usageErr := r.count(ctx, &turn.Usage, requestBytes, textBytes); usageErr != nil && err == nil {
 		err = usageErr
 	}
@@ -320,9 +320,9 @@ func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (llm.Turn
 	return turn, nil
 }
 
-// read stores the text of the stream and returns the turn and the size of its text.
-func (r *run) read(ctx context.Context, stream llm.Stream, kind string) (turn llm.Turn, textBytes int, err error) {
-	ctx, stop := context.WithCancel(ctx)
+// read stores the text of the stream and returns the turn and the size of its text. stop
+// cancels ctx, which is the context of the stream.
+func (r *run) read(ctx context.Context, stop context.CancelFunc, stream llm.Stream, kind string) (turn llm.Turn, textBytes int, err error) {
 	events := make(chan llm.Event)
 	go func() {
 		defer close(events)
