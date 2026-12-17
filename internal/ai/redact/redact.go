@@ -3,9 +3,13 @@
 //
 // Secrets: API keys (sk-, sk-ant-, Stripe sk_live_ and sk_test_, AKIA and ASIA, ghp_ and
 // the other GitHub token prefixes, AIza, xox), JWTs, PEM blocks, bearer and basic
-// credentials, URL passwords, and the values of keys named like password, secret, token
-// or api_key, in JSON, in Python dicts, and in key=value and key: value pairs. Personal
+// credentials, cookies, URL passwords, and the values of keys named like password, secret,
+// token or api_key, in JSON, in Python dicts, and in key=value and key: value pairs. Personal
 // data: email addresses, phone numbers, and card numbers that pass the Luhn check.
+//
+// The name of a key decides how much its value must look like a secret (class), and a value
+// that is code, such as getToken(), stays. A name that says identifier, such as order_id,
+// keeps digits that could be a card number.
 //
 // Each value becomes a placeholder such as [SECRET_3] or [EMAIL_1], the same one each
 // time the value comes back, so the model can still tell two values apart.
@@ -24,10 +28,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
-	"unicode"
+	"unicode/utf8"
 )
 
 // kind names what a placeholder stands for.
@@ -40,78 +43,80 @@ const (
 	card   kind = "CARD"
 )
 
-// The words that make a key name a secret. Any value under a strong key is a secret;
-// a value under a token key is one only when it has a letter, so token counts such as
-// max_tokens=4096 stay.
-const (
-	strongWords = `password|passwd|passphrase|secret|api[_\-]?key|access[_\-]?key|private[_\-]?key|credential|authorization`
-	tokenWords  = `token`
-	// keyName matches a whole key that holds one of the words.
-	keyName = `[a-z0-9_.\-]*(?:` + strongWords + `|` + tokenWords + `)[a-z0-9_.\-]*`
-)
-
 // rule is one pattern. group is the submatch that holds the value to replace: 0 for the
-// whole match. keyGroup, when set, is the submatch that holds the key of a key-value
-// rule, and the value is replaced only when secretPair accepts the pair. valid, when
-// set, keeps a match that it rejects. digits marks a rule for numbers, which does not look
-// into a decimal fraction. words, when set, are in lower case, and each match
-// holds one of them: a text without them skips the rule, which takes most of the time of a
-// text with no secrets.
+// whole match. valid, when set, keeps a match that it rejects; before is the text before the
+// value. digits marks a rule for numbers, which does not look into a decimal fraction. words
+// are in lower case, and each match holds one of them: a text without them skips the rule,
+// which takes most of the time of a text with no secrets.
 type rule struct {
-	words    []string
-	kind     kind
-	re       *regexp.Regexp
-	group    int
-	keyGroup int
-	valid    func(string) bool
-	digits   bool
+	words  []string
+	kind   kind
+	re     *regexp.Regexp
+	group  int
+	valid  func(p *patterns, before, value string) bool
+	digits bool
 }
 
 type patterns struct {
-	// text are the rules, in order, each run on the output of the one before. The key
-	// rules come first, so a value they replace whole keeps one placeholder when a later
+	// first are the rules that run before the pairs: they know more of a value than its key
+	// and its first word. rest are the rules after them. Each rule runs on the output of the
+	// one before, so a value that a pair replaces whole keeps one placeholder when a later
 	// rule, such as the JWT rule, finds the same value elsewhere.
-	text      []rule
-	secretKey *regexp.Regexp
-	strongKey *regexp.Regexp
+	first, rest []rule
+	names       keyNames
+	// pair matches a key that can have a class and the sign after it.
+	pair *regexp.Regexp
+	// code and path match values without quotes that are code: the start of a call or of a
+	// composite, a variable of a shell or a template, a keyword; and a name with its parts.
+	code, path *regexp.Regexp
 	// placeholder matches what a Redactor writes in place of a value.
 	placeholder *regexp.Regexp
 	// fraction matches a number with a long fraction, such as 0.5454545454545454.
 	fraction *regexp.Regexp
+	// network matches the digits of a card number of a card network.
+	network *regexp.Regexp
 }
 
 // compiled holds the patterns. They compile on first use, so a server that never
 // redacts never compiles them.
 var compiled = sync.OnceValue(func() *patterns {
-	// keyName has one of these.
-	keyWords := []string{"pass", "secret", "key", "credential", "authorization", "token"}
+	const name = `[A-Za-z_]\w*`
 	return &patterns{
-		secretKey:   regexp.MustCompile(`(?i)` + strongWords + `|` + tokenWords),
-		strongKey:   regexp.MustCompile(`(?i)` + strongWords),
+		names: compileKeyNames(),
+		pair:  regexp.MustCompile(`(?i)([a-z0-9_.\-]*(?:` + strings.Join(keyWords, "|") + `)[a-z0-9_.\-]*)(?:\\*["']\]?)?\s*(:=|=>|=+|:+)\s*`),
+		code: regexp.MustCompile(`^(?:[&*!]*(?:[A-Za-z_]+|` + name + `(?:(?:\.|->|::|\?\.)` + name + `)+)!?[(\[{<]|` + name + `\(.*\)$|` +
+			`\([^)]*$|\[\]|\$[({]|\$[A-Z_][A-Z0-9_]*$|\{\{|%[a-z]\W*$|<[A-Za-z]|(?:await|new|function|async|lambda|range)$)`),
+		path:        regexp.MustCompile(`^` + name + `(?:(?:\.|->|::|\?\.)` + name + `)*$`),
 		placeholder: regexp.MustCompile(fmt.Sprintf(`\[(?:%s|%s|%s|%s)_\d+\]`, secret, email, phone, card)),
 		// A card number with spaces or dashes has at most 6 digits in a row.
 		fraction: regexp.MustCompile(`\b\d+\.\d{7,}(?:[eE][+\-]?\d+)?\b`),
-		text: []rule{
-			// "password": "...", the same inside a JSON string where the quotes are \", and
-			// 'password': '...' as Python prints a dict. The JSON path handles whole JSON
-			// documents; these catch JSON cut short or quoted in a log line.
-			{kind: secret, re: regexp.MustCompile(`(?i)"(` + keyName + `)"\s*:\s*"((?:[^"\\]|\\.)*)"`), keyGroup: 1, group: 2},
-			{kind: secret, re: regexp.MustCompile(`(?i)\\"(` + keyName + `)\\"\s*:\s*\\"((?:[^"\\]|\\[^"])*)\\"`), keyGroup: 1, group: 2},
-			{kind: secret, re: regexp.MustCompile(`(?i)'(` + keyName + `)'\s*:\s*'([^'\\]*)'`), keyGroup: 1, group: 2},
-			{kind: secret, words: []string{"-----begin"}, re: regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----(?:[^"\\]|\\[^"])*?-----END [A-Z0-9 ]+-----`)},
-			{kind: secret, words: []string{"eyj"}, re: regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`)},
-			{kind: secret, words: []string{"://"}, re: regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s/:@"\\]+:([^\s/@"\\]+)@`), group: 1},
+		// Visa, Mastercard and Maestro, American Express, Diners Club, JCB, and Discover and UnionPay.
+		network: regexp.MustCompile(`^(?:4(?:\d{12}|\d{15}|\d{18})|(?:5\d|2[2-7]|35)\d{14}|3[47]\d{13}|3[0689]\d{12}|6\d{15,18})$`),
+		first: []rule{
+			{kind: secret, words: []string{"cookie"}, re: regexp.MustCompile(`(?i)cookie\\*["']?\s*[:=]\s*\\*["']?([^\s=;,"'\\]+=[^\r\n\f"'\\]*)`), group: 1},
+			{kind: secret, words: []string{"authorization"}, re: regexp.MustCompile(
+				`(?i)authorization\\*["']?\s*[:=]\s*\\*["']?(?:basic|bearer|token|apikey)\s+([a-z0-9\-._~+/]{8,}=*)`), group: 1},
+		},
+		rest: []rule{
+			// No body holds --, so a BEGIN without an END stops at the next BEGIN.
+			{kind: secret, words: []string{"-----begin"}, re: regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----(?:[^"\\\-]|-[^"\\\-]|\\[^"])*-{5,}END [A-Z0-9 ]+-----`)},
+			// A block that is cut short ends where its Base64 does.
+			{kind: secret, words: []string{"-----begin"}, re: regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----(?:[A-Za-z0-9+/=\s:,]|-[A-Za-z0-9]|\\[nrt\\])*`),
+				valid: func(_ *patterns, _, value string) bool { return longestWord(value) >= 16 }},
+			{kind: secret, words: []string{"eyj"}, re: regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}(?:\.[A-Za-z0-9_\-]+)?`)},
+			// [truncated] is where ingest cut the text.
+			{kind: secret, words: []string{"://"}, re: regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s/:@"\\]+:([^\s/@"\\]+?)(?:@|\.\.\.\[truncated\])`), group: 1},
 			{kind: secret, words: []string{"bearer"}, re: regexp.MustCompile(`(?i)\bbearer\s+([A-Za-z0-9\-._~+/]{16,}=*)`), group: 1},
-			{kind: secret, words: []string{"authorization"}, re: regexp.MustCompile(`(?i)\bauthorization["']?\s*[:=]\s*["']?basic\s+([A-Za-z0-9+/]{8,}={0,2})`), group: 1},
-			// password=..., api_key: ... in env lines, headers, logs and query strings.
-			{kind: secret, words: keyWords, re: regexp.MustCompile(`(?i)\b(` + keyName + `)\s*[:=]\s*["']?([^\s&"'\\,;]+)`), keyGroup: 1, group: 2},
-			{kind: secret, words: []string{"sk-", "sk_", "rk_", "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "aiza", "xox"},
-				re: regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_\-]{16,}|[sr]k_(?:live|test)_[0-9A-Za-z]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}\b|` +
+			{kind: secret, words: []string{"sk-"}, re: regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{16,}`), valid: notWords},
+			{kind: secret, words: []string{"sk_", "rk_", "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "aiza", "xox"},
+				re: regexp.MustCompile(`\b(?:[sr]k_(?:live|test)_[0-9A-Za-z]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}\b|` +
 					`gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AIza[0-9A-Za-z_\-]{35}|xox[abprs]-[A-Za-z0-9\-]{10,})`)},
-			{kind: email, words: []string{"@"}, re: regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}\b`), valid: notGitRemote},
-			{kind: card, digits: true, re: regexp.MustCompile(`\b(?:\d[ \-]?){12,18}\d\b`), valid: luhnCard},
-			{kind: phone, digits: true, re: regexp.MustCompile(`(?:\+\d{1,3}[\s.\-]?)?(?:\(\d{3}\)|\b\d{3})[\s.\-]\d{3}[\s.\-]\d{4}\b|` +
-				`\+[1-9](?:[\s.\-]?\d){7,14}\b`)},
+			{kind: email, words: []string{"@"}, re: regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}\b`), valid: mailbox},
+			{kind: card, digits: true, re: regexp.MustCompile(`\b(?:\d{13,19}|\d{4}(?:[ \-]\d{4}){3}|\d{4}[ \-]\d{6}[ \-]\d{4,5})\b`), valid: cardNumber},
+			// With a country code or an area code in brackets; as 415-555-0132; and with spaces
+			// only where each part can be one of a phone number, as three counts can look the same.
+			{kind: phone, digits: true, re: regexp.MustCompile(`\+\d{1,3}[ .\-]?\(?\d{3}\)?[ .\-]\d{3}[ .\-]\d{4}\b|\(\d{3}\)[ .\-]?\d{3}[ .\-]\d{4}\b|` +
+				`\b[2-9]\d{2}[ .\-](?:\d{3}[.\-]|[2-9]\d{2} )\d{4}\b|\+[1-9](?:[ .\-]?\d){7,14}\b`), valid: notInSum},
 		},
 	}
 })
@@ -122,17 +127,17 @@ type Redactor struct {
 	mu sync.Mutex
 	// placeholders maps each replaced value to its placeholder.
 	placeholders map[string]string
-	// issued holds every placeholder given out, so no rule replaces one.
-	issued map[string]bool
-	counts map[kind]int
+	counts       map[kind]int
 }
 
 // New returns a Redactor whose placeholders count from 1.
 func New() *Redactor {
-	return &Redactor{placeholders: map[string]string{}, issued: map[string]bool{}, counts: map[kind]int{}}
+	return &Redactor{placeholders: map[string]string{}, counts: map[kind]int{}}
 }
 
-// Redact returns text with each secret and each piece of personal data replaced.
+// Redact returns text with each secret and each piece of personal data replaced. A text that
+// is one number has no quotes to put around a placeholder, so a caller with a JSON value of
+// any type wraps it in an array.
 func (r *Redactor) Redact(text string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -151,12 +156,18 @@ func (r *Redactor) redactText(text string) string {
 	p := compiled()
 	// Upper case first: the (?i) rules also match ſ, whose upper case is S.
 	folded := strings.ToLower(strings.ToUpper(text))
-	for i := range p.text {
-		rule := &p.text[i]
-		if rule.words == nil || slices.ContainsFunc(rule.words, func(word string) bool { return strings.Contains(folded, word) }) {
-			text = r.apply(p, rule, text)
+	apply := func(rules []rule) {
+		for i := range rules {
+			if rules[i].words == nil || hasAny(folded, rules[i].words) {
+				text = r.apply(p, &rules[i], text)
+			}
 		}
 	}
+	apply(p.first)
+	if hasAny(folded, keyWords) {
+		text = r.replace(text, secret, findPairs(p, maskEscapes(text)))
+	}
+	apply(p.rest)
 	return text
 }
 
@@ -165,35 +176,44 @@ func (r *Redactor) apply(p *patterns, rule *rule, text string) string {
 	if rule.digits {
 		masked = maskFractions(p, masked)
 	}
-	matches := rule.re.FindAllStringSubmatchIndex(masked, -1)
-	if matches == nil {
+	var found [][2]int
+	for _, match := range rule.re.FindAllStringSubmatchIndex(masked, -1) {
+		start, end := match[2*rule.group], match[2*rule.group+1]
+		if !p.startsRedacted(text[start:end]) && (rule.valid == nil || rule.valid(p, masked[:start], text[start:end])) {
+			found = append(found, [2]int{start, end})
+		}
+	}
+	return r.replace(text, rule.kind, found)
+}
+
+// startsRedacted reports whether value starts with a placeholder. A text can pass through a
+// Redactor twice, and no rule replaces a placeholder.
+func (p *patterns) startsRedacted(value string) bool {
+	at := p.placeholder.FindStringIndex(value[:min(len(value), maxHead)])
+	return at != nil && at[0] == 0
+}
+
+// replace puts a placeholder in place of each of the values of text at found.
+func (r *Redactor) replace(text string, k kind, found [][2]int) string {
+	if found == nil {
 		return text
 	}
 	var out strings.Builder
 	last := 0
-	for _, match := range matches {
-		start, end := match[2*rule.group], match[2*rule.group+1]
-		value := text[start:end]
-		switch {
-		case r.issued[value]:
-			continue
-		case rule.keyGroup > 0 && !secretPair(p, text[match[2*rule.keyGroup]:match[2*rule.keyGroup+1]], value):
-			continue
-		case rule.valid != nil && !rule.valid(value):
-			continue
-		}
-		out.WriteString(text[last:start])
-		out.WriteString(r.placeholder(rule.kind, value))
-		last = end
+	for _, at := range found {
+		out.WriteString(text[last:at[0]])
+		out.WriteString(r.placeholder(k, text[at[0]:at[1]]))
+		last = at[1]
 	}
 	out.WriteString(text[last:])
 	return out.String()
 }
 
 // maskEscapes returns text with each escape that ends in a letter, such as \n, \t or
-// \u00e9, turned to spaces of the same length. The rules match on the masked text, so a
-// \b in a rule sees the escape as a break and no match starts inside one, while the
-// offsets of a match stay those of text.
+// \u00e9, turned to white space of the same length: form feeds for \n and \r, which end a
+// line, and spaces for the others. The rules match on the masked text, so a \b in a rule
+// sees the escape as a break and no match starts inside one, while the offsets of a match
+// stay those of text.
 func maskEscapes(text string) string {
 	if !strings.Contains(text, `\`) {
 		return text
@@ -203,9 +223,11 @@ func maskEscapes(text string) string {
 		if b[i] != '\\' {
 			continue
 		}
-		n := 2
+		n, space := 2, byte(' ')
 		switch b[i+1] {
-		case 'n', 'r', 't', 'b', 'f':
+		case 'n', 'r':
+			space = '\f'
+		case 't', 'b', 'f':
 		case 'u':
 			n = min(6, len(b)-i)
 		default:
@@ -214,7 +236,7 @@ func maskEscapes(text string) string {
 			continue
 		}
 		for j := i; j < i+n; j++ {
-			b[j] = ' '
+			b[j] = space
 		}
 		i += n - 1
 	}
@@ -248,14 +270,18 @@ type frame struct {
 	object bool
 	// wantKey reports that the next string in an object is a key.
 	wantKey bool
-	// key is the key of the value that comes next: in an object, the last key read; in
-	// an array, the key of the array, so the items of {"tokens": ["..."]} count as
-	// values of tokens.
-	key string
+	// class is the class of the object or the array itself.
+	class class
+	// key is the key of the value that comes next, and next is the class of that value. An
+	// array has both from its own key, so the items of {"tokens": ["..."]} count as values of
+	// tokens.
+	key  string
+	next class
 }
 
 // redactJSON redacts each key, string and number of the valid JSON document doc and
-// keeps everything else as it is. A value under a key named like password goes whole.
+// keeps everything else as it is. A value under a key named like password goes whole, also
+// when it is in an object or an array there.
 func (r *Redactor) redactJSON(doc string) string {
 	p := compiled()
 	dec := json.NewDecoder(strings.NewReader(doc))
@@ -277,27 +303,23 @@ func (r *Redactor) redactJSON(doc string) string {
 		if len(stack) > 0 {
 			top = &stack[len(stack)-1]
 		}
-		key := ""
+		var at frame
 		if top != nil {
-			key = top.key
+			at = *top
 		}
 		replacement := ""
 		switch v := token.(type) {
 		case json.Delim:
 			switch v {
 			case '{', '[':
-				child := frame{object: v == '{', wantKey: v == '{'}
-				if v == '[' {
-					child.key = key
-				}
-				stack = append(stack, child)
+				stack = append(stack, frame{object: v == '{', wantKey: v == '{', class: at.next, key: at.key, next: at.next})
 				continue
 			default:
 				stack = stack[:len(stack)-1]
 			}
 		case string:
-			if top != nil && top.object && top.wantKey {
-				top.key, top.wantKey = v, false
+			if at.object && at.wantKey {
+				top.key, top.next, top.wantKey = v, p.classInside(at.class, v), false
 				if redacted := r.redactText(v); redacted != v {
 					out.WriteString(doc[last:literal])
 					out.WriteString(quote(redacted))
@@ -305,9 +327,9 @@ func (r *Redactor) redactJSON(doc string) string {
 				}
 				continue
 			}
-			replacement = r.jsonString(p, key, v)
+			replacement = r.jsonString(p, &at, v)
 		case json.Number:
-			replacement = r.jsonNumber(p, key, v.String())
+			replacement = r.jsonNumber(p, &at, v.String())
 		}
 		if replacement != "" {
 			out.WriteString(doc[last:literal])
@@ -322,11 +344,14 @@ func (r *Redactor) redactJSON(doc string) string {
 	return out.String()
 }
 
-// jsonString returns the literal that replaces the string value under key, or "" to
+// jsonString returns the literal that replaces the string value at the place at, or "" to
 // keep it.
-func (r *Redactor) jsonString(p *patterns, key, value string) string {
-	if key != "" && p.secretKey.MatchString(key) && secretPair(p, key, value) && !r.issued[value] {
+func (r *Redactor) jsonString(p *patterns, at *frame, value string) string {
+	if p.isSecret(at.next, value) {
 		return quote(r.placeholder(secret, value))
+	}
+	if allDigits(value) && p.isIDKey(at.key) {
+		return ""
 	}
 	if redacted := r.redact(value); redacted != value {
 		return quote(redacted)
@@ -334,14 +359,14 @@ func (r *Redactor) jsonString(p *patterns, key, value string) string {
 	return ""
 }
 
-// jsonNumber returns the literal that replaces the number under key, or "" to keep it.
+// jsonNumber returns the literal that replaces the number at the place at, or "" to keep it.
 // A number becomes a string only when it is redacted, such as a card number. One with a
 // fraction or an exponent is no card or phone number.
-func (r *Redactor) jsonNumber(p *patterns, key, number string) string {
-	if key != "" && p.secretKey.MatchString(key) && secretPair(p, key, number) {
+func (r *Redactor) jsonNumber(p *patterns, at *frame, number string) string {
+	if p.isSecret(at.next, number) {
 		return quote(r.placeholder(secret, number))
 	}
-	if strings.ContainsAny(number, ".eE") {
+	if strings.ContainsAny(number, ".eE") || p.isIDKey(at.key) {
 		return ""
 	}
 	if redacted := r.redactText(number); redacted != number {
@@ -367,45 +392,35 @@ func (r *Redactor) placeholder(k kind, value string) string {
 	r.counts[k]++
 	placeholder := fmt.Sprintf("[%s_%d]", k, r.counts[k])
 	r.placeholders[value] = placeholder
-	r.issued[placeholder] = true
 	return placeholder
 }
 
-// secretPair reports whether value, under a key named like a secret, is one. Any value
-// is, under a strong key such as password or api_key, except a literal such as true, a type
-// name, a mode of fetch credentials or the scheme of an Authorization header. Under a token key, only a value with a letter
-// is, which keeps token counts such as max_tokens=4096.
-func secretPair(p *patterns, key, value string) bool {
-	switch strings.ToLower(value) {
-	case "", "true", "false", "null", "none", "undefined", "bearer", "basic",
-		"string", "str", "bytes", "int", "integer", "number", "bool", "boolean", "object", "any",
-		"include", "omit", "same-origin":
-		return false
-	}
-	return p.strongKey.MatchString(key) || strings.ContainsFunc(value, unicode.IsLetter)
+// notWords rejects a name of words, such as sk-learn-is-a-python-library.
+func notWords(_ *patterns, _, value string) bool {
+	return strings.ContainsAny(value, digits) || longestWord(value) >= 16
 }
 
-// notGitRemote rejects the user and host of a git remote, such as
+// version matches the domain of a package with its version, as in react@18.2.0.tgz, and the
+// size of an image, as in logo@2x.png.
+var version = regexp.MustCompile(`@\d+(?:\.\d+\.|x\.)`)
+
+// mailbox rejects the versions, and the user and host of a git remote, such as
 // git@github.com:acme/repo.git.
-func notGitRemote(value string) bool {
-	return !strings.HasPrefix(value, "git@")
+func mailbox(_ *patterns, _, value string) bool {
+	return !strings.HasPrefix(value, "git@") && !version.MatchString(value)
 }
 
-// luhnCard reports a card number: 13 to 19 digits that pass the Luhn check, starting
-// with 2 to 6 (the card networks), so no epoch timestamp passes.
-func luhnCard(value string) bool {
-	digits := strings.Map(func(r rune) rune {
-		if r >= '0' && r <= '9' {
-			return r
-		}
-		return -1
-	}, value)
-	if len(digits) < 13 || len(digits) > 19 || digits[0] < '2' || digits[0] > '6' {
+// cardNumber reports the digits of a card: the length and the start are those of a card
+// network, and they pass the Luhn check. Digits under a key such as order_id, and digits that
+// a dash joins to a hex id, as in a traceparent header, are an identifier.
+func cardNumber(p *patterns, before, value string) bool {
+	number := strings.NewReplacer(" ", "", "-", "").Replace(value)
+	if !p.network.MatchString(number) || hexBefore(before) || number == value && p.isIDKey(lastKey(before)) {
 		return false
 	}
 	sum := 0
-	for i := range len(digits) {
-		d := int(digits[len(digits)-1-i] - '0')
+	for i := range len(number) {
+		d := int(number[len(number)-1-i] - '0')
 		if i%2 == 1 {
 			d *= 2
 			if d > 9 {
@@ -416,6 +431,33 @@ func luhnCard(value string) bool {
 	}
 	return sum%10 == 0
 }
+
+// hexBefore reports whether before ends in 8 hex digits and a dash.
+func hexBefore(before string) bool {
+	rest, ok := strings.CutSuffix(before, "-")
+	return ok && len(rest) >= 8 && strings.Trim(rest[len(rest)-8:], digits+"abcdef") == ""
+}
+
+// lastKey returns the key that before ends with, in text such as order_id=, or "".
+func lastKey(before string) string {
+	before = before[max(0, len(before)-maxHead):]
+	rest := strings.TrimRight(before, ` \"'`)
+	key := strings.TrimRight(rest, ":=")
+	if key == rest {
+		return ""
+	}
+	key = strings.TrimRight(key, ` \"'`)
+	return key[strings.LastIndexFunc(key, func(r rune) bool { return isPunct(r) && r != '_' && r != '-' && r != '.' })+1:]
+}
+
+// notInSum rejects a + between two values, as in x+10000000.
+func notInSum(_ *patterns, before, value string) bool {
+	last, _ := utf8.DecodeLastRuneInString(before)
+	return value[0] != '+' || before == "" || isPunct(last)
+}
+
+// allDigits reports whether s has digits only.
+func allDigits(s string) bool { return strings.Trim(s, digits) == "" }
 
 // FindPlaceholders returns the positions of the placeholders in text, as
 // regexp.FindAllStringIndex does.
