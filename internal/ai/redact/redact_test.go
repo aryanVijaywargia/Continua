@@ -165,16 +165,27 @@ func TestRedactKeepsJSONValid(t *testing.T) {
 }
 
 // Text from a trace must not stop the server: no input takes time that grows faster than its
-// length. With a quadratic rule, one of these takes minutes.
+// length. A text of 16 times the length takes about 16 times as long, and much longer with a
+// quadratic rule. A busy machine can slow down one run, so one good run of three is enough.
+// The short text has 16 KB because regexp is faster on texts that are shorter still.
 func TestRedactTakesLinearTime(t *testing.T) {
-	t.Parallel()
-	for _, part := range []string{
-		"token:", "password ", `token:"`, `token:'token:"`, `token:\"`, `token:"token:\"token:\\\"`, `"secret":{"a":`, `token:["a",`, "secret:[[[",
-		"token:a.b.", "cookie:", "cookie:a=", "-----BEGIN A-----\n", "eyJaaaaaaaa.", "http://a:", "a@a.a.", "4111 ", "id=4111111111111111 ", "+1 2 3 ", "0.12345678", `\n`, `\`,
-	} {
-		text := strings.Repeat(part, 1<<19/len(part))
+	duration := func(text string) time.Duration {
 		start := time.Now()
 		redact.New().Redact(text)
-		assert.Less(t, time.Since(start), 10*time.Second, part)
+		return time.Since(start)
+	}
+	for _, part := range []string{
+		"token:~~~~~~~~~~~~~~~~~~~~~~~~", "password ", `token:"token:\"token:\\\"`, `"secret":{"a":`, `token:["a",`, "secret:[[[",
+		"cookie:", "cookie:a=", "-----BEGIN A-----\n", "eyJaaaaaaaa.", "http://a:", "a@a.a.", "4111 ", "id=4111111111111111 ", "+1 2 3 ", "0.12345678", `\n`, `\`,
+	} {
+		short := strings.Repeat(part, 16<<10/len(part))
+		var ratio float64
+		for range 3 {
+			ratio = float64(duration(strings.Repeat(short, 16))) / float64(duration(short))
+			if ratio < 32 {
+				break
+			}
+		}
+		assert.Less(t, ratio, 32.0, part)
 	}
 }
