@@ -22,6 +22,11 @@ var (
 
 // sentToGroup reports whether the command got the signal too. The terminal sends the signal
 // of Ctrl-C and of Ctrl-\ to each process of the group in the foreground.
+//
+// Go does not say who sent a signal, so two cases are wrong. A SIGINT or SIGQUIT that somebody
+// sends to this process alone, with kill, while it is in the foreground of a terminal, does
+// not reach the command. A signal that somebody sends to the whole group, with kill -- -<pgid>,
+// reaches the command twice. Most programs end at the first SIGTERM.
 func sentToGroup(sig syscall.Signal) bool {
 	if sig != syscall.SIGINT && sig != syscall.SIGQUIT {
 		return false

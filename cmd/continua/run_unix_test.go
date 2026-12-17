@@ -135,6 +135,9 @@ func startInTerminal(t *testing.T, server, program string, argv ...string) *test
 	t.Helper()
 	python, err := exec.LookPath("python3")
 	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("the terminal needs python3, which CI has")
+		}
 		t.Skip("the terminal needs python3")
 	}
 	t.Setenv("CONTINUA_ENDPOINT", server)
