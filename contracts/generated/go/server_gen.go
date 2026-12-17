@@ -1266,7 +1266,8 @@ type CallBeginRequest struct {
 
 	// OccurrenceRunId The run for which the caller counted `occurrence`. When the call belongs to
 	// another run, it gets `409` with code `run_changed` and makes no step (see
-	// resolveCall). Without it, the server takes `occurrence` as it is.
+	// resolveCall). Without it, the server takes `occurrence` as it is, except for a
+	// call that joins the run of an unsettled equal call: that one gets `run_changed`.
 	OccurrenceRunId *openapi_types.UUID `json:"occurrence_run_id,omitempty"`
 
 	// PassId One life of the agent: one agent process, from its start to its end, or one SDK

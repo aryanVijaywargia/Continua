@@ -143,7 +143,9 @@ const idleWindow = 10 * time.Minute
 //
 //  1. A begin that is sent again stays in its run.
 //  2. The run that the baggage names, in this project only.
-//  3. The run with an equal call of the pass whose outcome the pass does not know.
+//  3. The run with an equal call of the pass whose outcome the pass does not know. Without an
+//     occurrence run, the call is answered with that run (RunChangedError): its answer settles
+//     the equal call, so only rule 1 finds the run again for a begin that is sent again.
 //  4. The run of the caller's trace.
 //  5. The fixed run of the executor: of CONTINUA_RUN_ID, or of the `continua run` process that
 //     started it.
@@ -153,6 +155,7 @@ const idleWindow = 10 * time.Minute
 //
 // The run key in the URL of the HTTP front (#585) comes between 5 and 6.
 func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *newCall) (journal.Run, error) {
+	c.unsettled = false
 	if c.OccurrenceRunID != nil {
 		if known, err := tx.KnowsCall(ctx, *c.OccurrenceRunID, c.ClientCallID); err != nil {
 			return journal.Run{}, err
@@ -173,6 +176,7 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *new
 		return run, err
 	}
 	if run, err := unsettledRun(ctx, tx, projectID, c); !errors.Is(err, journal.ErrNotFound) {
+		c.unsettled = err == nil
 		return run, err
 	}
 	traceID, _ := c.Trace.parent()

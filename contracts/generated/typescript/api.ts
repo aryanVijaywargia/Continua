@@ -886,7 +886,9 @@ export interface paths {
          *     sends that run as `occurrence_run_id`. When the call belongs to another run, the
          *     server makes no step and answers `409` with code `run_changed` and the `run_id` of
          *     that run, which can be a new one. The caller counts the call for that run and sends
-         *     the begin again, with the same `client_call_id`.
+         *     the begin again, with the same `client_call_id`. A call without
+         *     `occurrence_run_id` that rule 3 gives a run gets `run_changed` too: the first answer
+         *     settles the equal call, so only rule 1 finds that run for a begin that is sent again.
          *
          */
         post: operations["resolveCall"];
@@ -4140,7 +4142,8 @@ export interface components {
              * Format: uuid
              * @description The run for which the caller counted `occurrence`. When the call belongs to
              *     another run, it gets `409` with code `run_changed` and makes no step (see
-             *     resolveCall). Without it, the server takes `occurrence` as it is.
+             *     resolveCall). Without it, the server takes `occurrence` as it is, except for a
+             *     call that joins the run of an unsettled equal call: that one gets `run_changed`.
              *
              */
             occurrence_run_id?: string;

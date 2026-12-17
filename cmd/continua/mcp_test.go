@@ -975,6 +975,37 @@ func TestWrapTheSessionsOfAnAgent(t *testing.T) {
 	})
 }
 
+// An agent without a fixed run and without a trace, as each agent on Windows, makes a write in a
+// session that ends during it, and again in the next session. That call finds the run of the
+// write by the write. The answers to its begin can be lost, and it still does not run in a new
+// run (#584).
+func TestWrapLosesAnswersInTheRunOfAWrite(t *testing.T) {
+	t.Parallel()
+	for _, lose := range [][]bool{{true}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprint(lose), func(t *testing.T) {
+			t.Parallel()
+			_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+			path := filepath.Join(t.TempDir(), "counter")
+			write := fmt.Sprintf(`{"path":%q,"line":"one","sleep_ms":1500}`, path)
+			one := startWrapped(t, server, "", wrapArgs(t)...)
+			one.call(1, "append_line", write)
+			require.Eventually(t, func() bool { return len(linesOf(path)) == 1 }, 30*time.Second, time.Millisecond)
+			require.NoError(t, one.stdin.Close())
+			require.NoError(t, one.stdout.Close())
+			run := onlyRun(t, server).Id
+			requireSteps(t, server, run, "completed")
+
+			proxy := newContinuaProxy(t, server)
+			proxy.lose = lose
+			two := startWrapped(t, proxy.URL, "", wrapArgs(t)...)
+			two.call(1, "append_line", write)
+			assert.Equal(t, "appended one", two.nextRecorded(1))
+			assert.Len(t, linesOf(path), 1)
+			assert.Equal(t, run, onlyRun(t, server).Id)
+		})
+	}
+}
+
 // continuaProxy stands between a shim and the server. A test can stop it at a request, to
 // kill either of them at that point, and point it at the next server. Without a server it
 // closes each connection.
@@ -989,6 +1020,8 @@ type continuaProxy struct {
 	stop  string
 	after bool
 	held  chan struct{}
+	// lose has a value for each next begin: true loses its answer after the server got it.
+	lose []bool
 }
 
 func newContinuaProxy(t *testing.T, server string) *continuaProxy {
@@ -1011,6 +1044,10 @@ func (p *continuaProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if stopped {
 		p.stop = ""
 	}
+	lost := false
+	if strings.HasSuffix(r.URL.Path, ":resolve") && len(p.lose) > 0 {
+		lost, p.lose = p.lose[0], p.lose[1:]
+	}
 	p.mu.Unlock()
 	if target == nil {
 		panic(http.ErrAbortHandler)
@@ -1019,6 +1056,10 @@ func (p *continuaProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Rewrite:       func(r *httputil.ProxyRequest) { r.SetURL(target) },
 		FlushInterval: -1, // for the heartbeats
 		ErrorHandler:  func(http.ResponseWriter, *http.Request, error) { panic(http.ErrAbortHandler) },
+	}
+	if lost {
+		forward.ServeHTTP(httptest.NewRecorder(), r)
+		panic(http.ErrAbortHandler)
 	}
 	if !stopped {
 		forward.ServeHTTP(w, r)

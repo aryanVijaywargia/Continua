@@ -2040,7 +2040,7 @@ class CallBeginRequest(BaseModel):
     )
     occurrence_run_id: UUID | None = Field(
         None,
-        description="The run for which the caller counted `occurrence`. When the call belongs to\nanother run, it gets `409` with code `run_changed` and makes no step (see\nresolveCall). Without it, the server takes `occurrence` as it is.\n",
+        description="The run for which the caller counted `occurrence`. When the call belongs to\nanother run, it gets `409` with code `run_changed` and makes no step (see\nresolveCall). Without it, the server takes `occurrence` as it is, except for a\ncall that joins the run of an unsettled equal call: that one gets `run_changed`.\n",
     )
     jsonrpc_id: str | None = Field(
         None, description="The JSON-RPC id of the agent's request, as text"

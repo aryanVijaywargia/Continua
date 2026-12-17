@@ -36,6 +36,8 @@ type connection struct {
 	// made counts the calls by run and arguments, and moved the answers that named another run.
 	made  map[string]int64
 	moved int
+	// lose is nil, or reports whether the answer of a begin is lost: then the begin goes again.
+	lose func() bool
 }
 
 // connect registers e and attaches it.
@@ -70,6 +72,9 @@ func (c *connection) try(args string, tc *calls.TraceContext) (*calls.Call, call
 			call.OccurrenceRunID = &run
 		}
 		answer, err := calls.Resolve(context.Background(), c.f.engine, c.project, call)
+		for c.lose != nil && c.lose() {
+			answer, err = calls.Resolve(context.Background(), c.f.engine, c.project, call)
+		}
 		var changed *calls.RunChangedError
 		if errors.As(err, &changed) {
 			c.run = changed.RunID

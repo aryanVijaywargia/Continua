@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -127,7 +128,16 @@ func (b *beginning) answerHolder(ctx context.Context, st *journal.Step) (Answer,
 		!st.Resumed && !equal(st.Occurrence, &b.call.Occurrence) {
 		return Answer{}, b.reused()
 	}
-	return b.answerFor(ctx, st)
+	a, err := b.answerFor(ctx, st)
+	if err != nil || a.Action != ActionReplay || !st.Resumed {
+		return a, err
+	}
+	// The pass was owed the outcome when it was denied for the step: the answer says so again.
+	denied, err := b.tx.StepsDenied(ctx, b.lookup)
+	if slices.ContainsFunc(denied, func(d journal.Step) bool { return d.Seq == st.Seq }) {
+		a.Reason = recorded
+	}
+	return a, err
 }
 
 func (b *beginning) answerFormerHolder(ctx context.Context, st *journal.Step) (Answer, error) {

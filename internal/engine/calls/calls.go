@@ -64,7 +64,9 @@ var (
 )
 
 // RunChangedError reports a call that belongs to another run than the one for which its
-// caller counted the occurrence. No step was made.
+// caller counted the occurrence, or a call without that run that joins the run of an
+// unsettled equal call (resolveRun rule 3). A begin that is sent again finds that run only
+// by its occurrence_run_id: the first answer settles the equal call. No step was made.
 type RunChangedError struct{ RunID uuid.UUID }
 
 func (e *RunChangedError) Error() string {
@@ -171,6 +173,8 @@ type newCall struct {
 	key      string
 	input    *journal.PreparedPayload
 	span     journal.SpanPayload
+	// unsettled is true when resolveRun found the run by an unsettled equal call.
+	unsettled bool
 }
 
 func prepareCall(c *Call) (*newCall, error) {
@@ -258,7 +262,7 @@ func begin(
 			if ended(&run) {
 				return runEnded(&run)
 			}
-			if c.OccurrenceRunID != nil && *c.OccurrenceRunID != run.ID {
+			if c.OccurrenceRunID == nil && prepared.unsettled || c.OccurrenceRunID != nil && *c.OccurrenceRunID != run.ID {
 				// Not an error here: the transaction keeps a run that findRun created.
 				changed = &RunChangedError{RunID: run.ID}
 				return nil

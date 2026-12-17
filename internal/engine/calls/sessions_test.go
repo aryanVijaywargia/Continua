@@ -18,20 +18,24 @@ import (
 	"github.com/continua-ai/continua/internal/engine/journal"
 )
 
-// life is one agent process, which can open many MCP sessions in the fixed run of f.
+// life is one agent process, which can open many MCP sessions in the fixed run of f, or
+// without a fixed run.
 type life struct {
 	f *fixture
 	// pass is the life, and group what its shims know about the agent.
 	pass, group string
 	sessions    int
+	unfixed     bool
 }
 
 func (l *life) connect(t *testing.T) *connection {
 	t.Helper()
 	l.sessions++
-	c := l.f.connect(t, &journal.Executor{
-		ID: fmt.Sprintf("%s session %d", l.pass, l.sessions), RunID: &l.f.run.ID, CaptureGroup: &l.group,
-	})
+	e := &journal.Executor{ID: fmt.Sprintf("%s session %d", l.pass, l.sessions), RunID: &l.f.run.ID, CaptureGroup: &l.group}
+	if l.unfixed {
+		e.RunID = nil
+	}
+	c := l.f.connect(t, e)
 	c.pass = l.pass
 	return c
 }
@@ -129,6 +133,58 @@ func TestAnAgentWhoseSessionEndsDuringAWrite(t *testing.T) {
 					one.end(call, &answer, end)
 					assert.JSONEq(t, `"late"`, string(agent.connect(t).write(t).Value))
 					assert.Equal(t, calls.ActionExecute, agent.connect(t).write(t).Action)
+				}
+			})
+		})
+	}
+}
+
+// Without a fixed run, the retry of a write in another session finds the run of that write by
+// the write. The begin of the retry gets that run first: when its answer is lost, the begin
+// that goes again names the run, and does not run the write in a new run. The answer that
+// gives the result can be lost too, and says again that the call did not run.
+func TestALostAnswerInTheRunOfAWriteInDoubt(t *testing.T) {
+	t.Parallel()
+	for _, lost := range []string{"none", "the run", "the result", "both"} {
+		t.Run(lost, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				time.Sleep(time.Second) // the server sees the end of a session at once
+				agent := &life{f: f, pass: "agent", group: "agent", unfixed: true}
+				one := agent.connect(t)
+				call, write := one.call(`{}`, nil)
+				require.Equal(t, calls.ActionExecute, write.Action)
+				one.die()
+				one.end(call, &write, calls.Completion{Result: json.RawMessage(`"late"`)})
+
+				retry := agent.connect(t).mergeCall(`{}`)
+				retry.PassID = "agent"
+				resolve := func() (calls.Answer, error) {
+					return calls.Resolve(context.Background(), f.engine, f.project, retry)
+				}
+				// answers is how often the begin goes: once more when its answer is lost.
+				answers := func(answer string) int {
+					if lost == answer || lost == "both" {
+						return 2
+					}
+					return 1
+				}
+				var changed *calls.RunChangedError
+				for range answers("the run") {
+					_, err := resolve()
+					require.ErrorAs(t, err, &changed)
+					assert.Equal(t, write.Step.RunID, changed.RunID)
+				}
+				retry.OccurrenceRunID = &changed.RunID
+				for range answers("the result") {
+					answer, err := resolve()
+					require.NoError(t, err)
+					assert.Equal(t, calls.ActionReplay, answer.Action)
+					assert.Equal(t, write.Step.RunID, answer.Step.RunID)
+					assert.Equal(t, write.Step.Seq, answer.Step.Seq)
+					assert.JSONEq(t, `"late"`, string(answer.Value))
+					assert.NotEmpty(t, answer.Reason, "the agent can see that the call did not run")
 				}
 			})
 		})
@@ -301,6 +357,9 @@ type sessionMode struct {
 	// traces gives the first call of an agent, and some later ones, the trace of the agent, in
 	// place of a fixed run. idle lets time pass between the calls.
 	traces, idle bool
+	// unfixed is a session for each call without a fixed run and without a trace, as on
+	// Windows. lost loses answers of begins, which the shim then sends again.
+	unfixed, lost bool
 }
 
 // sessionModel runs programs of equal writes in agents whose sessions end at any moment, and
@@ -376,6 +435,10 @@ func TestRandomSessionsRunEachWriteOnce(t *testing.T) {
 		{name: "two agents with a session for each call", agents: 2, restarts: 2},
 		{name: "agents that cannot be told apart", agents: 1, restarts: 3, open: 2, parent: true},
 		{name: "a trace for some calls, and idle time", agents: 1, restarts: 3, open: 1, traces: true, idle: true},
+		{name: "a trace for some calls, and lost answers", agents: 1, restarts: 3, open: 1, traces: true, lost: true},
+		// Without a fixed run each start of the agent is a new run, which runs its writes again.
+		{name: "no fixed run, and lost answers", unfixed: true, lost: true, agents: 1},
+		{name: "no fixed run, sessions at the same time, and lost answers", unfixed: true, lost: true, agents: 1, open: 2},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			t.Parallel()
@@ -438,7 +501,7 @@ func (m *sessionModel) run(seed int) {
 // start begins a life of the agent, which makes its program from the start.
 func (m *sessionModel) start(a *sessionAgent) {
 	a.lives++
-	a.life = life{f: m.f, pass: fmt.Sprintf("%s-%d", a.name, a.lives), group: a.name}
+	a.life = life{f: m.f, pass: fmt.Sprintf("%s-%d", a.name, a.lives), group: a.name, unfixed: m.mode.unfixed}
 	if !m.mode.parent {
 		a.group = a.pass
 	}
@@ -499,6 +562,15 @@ func (m *sessionModel) session(a *sessionAgent) *session {
 		s = &session{connection: c}
 	} else {
 		s = &session{connection: a.connect(m.t)}
+	}
+	if m.mode.lost {
+		s.lose = func() bool {
+			if m.chance(4) {
+				m.logf("the answer of a begin is lost")
+				return true
+			}
+			return false
+		}
 	}
 	a.sessions = append(a.sessions, s)
 	return s
