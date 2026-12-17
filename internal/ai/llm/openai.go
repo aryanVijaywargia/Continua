@@ -20,12 +20,12 @@ type openAIProvider struct {
 func (p *openAIProvider) Capabilities() Caps { return p.cfg.Caps }
 
 // Stream implements Provider. It never forces the model to call a tool.
-func (p *openAIProvider) Stream(ctx context.Context, req Request) (Stream, error) {
+func (p *openAIProvider) Stream(ctx context.Context, req *Request) (Stream, error) {
 	header := http.Header{}
 	if p.cfg.APIKey != "" {
 		header.Set("Authorization", "Bearer "+p.cfg.APIKey)
 	}
-	resp, err := postStream(ctx, p.cfg.BaseURL+"/chat/completions", header, p.request(&req))
+	resp, err := postStream(ctx, p.cfg.BaseURL+"/chat/completions", header, p.request(req))
 	if err != nil {
 		return nil, err
 	}

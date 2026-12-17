@@ -21,7 +21,7 @@ func TestAnthropicStreamsATurnWithParallelToolCalls(t *testing.T) {
 	srv, got := replayServer(t, http.StatusOK, "anthropic_tool_calls.sse")
 	p := newProvider(t, "anthropic", srv.URL)
 
-	stream, err := p.Stream(context.Background(), llm.Request{
+	stream, err := p.Stream(context.Background(), &llm.Request{
 		System:   "You debug traces.",
 		Messages: []llm.Message{userText("Why did trace 4f2a9c fail?")},
 		Tools:    []llm.Tool{digestTool, spansTool},
@@ -77,7 +77,7 @@ func TestAnthropicSendsTheTurnBackInOrder(t *testing.T) {
 	p := newProvider(t, "anthropic", srv.URL)
 	thinking := json.RawMessage(`{"type":"thinking","thinking":"","signature":"EqQB"}`)
 
-	stream, err := p.Stream(context.Background(), llm.Request{Messages: []llm.Message{
+	stream, err := p.Stream(context.Background(), &llm.Request{Messages: []llm.Message{
 		userText("Why did trace 4f2a9c fail?"),
 		{Role: llm.RoleAssistant, Parts: []llm.Part{
 			llm.Reasoning{Data: thinking},
@@ -113,7 +113,7 @@ func TestAnthropicSendsTheTurnBackInOrder(t *testing.T) {
 
 func TestAnthropicReportsErrors(t *testing.T) {
 	t.Parallel()
-	request := llm.Request{Messages: []llm.Message{userText("hi")}}
+	request := &llm.Request{Messages: []llm.Message{userText("hi")}}
 
 	t.Run("a rejected key fails the request", func(t *testing.T) {
 		t.Parallel()
@@ -151,7 +151,7 @@ func TestAnthropicReportsErrors(t *testing.T) {
 func TestAnthropicForbidsToolCalls(t *testing.T) {
 	t.Parallel()
 	srv, got := replayServer(t, http.StatusOK, "anthropic_tool_calls.sse")
-	stream, err := newProvider(t, "anthropic", srv.URL).Stream(context.Background(), llm.Request{
+	stream, err := newProvider(t, "anthropic", srv.URL).Stream(context.Background(), &llm.Request{
 		Messages: []llm.Message{userText("Answer now.")}, Tools: []llm.Tool{digestTool}, NoToolCalls: true,
 	})
 	require.NoError(t, err)

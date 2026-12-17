@@ -26,7 +26,7 @@ type Provider interface {
 	// Stream sends req and returns the model's turn as a stream of events. An error
 	// before the turn starts, such as a rejected key or an unknown model, is returned
 	// here as an *APIError; an error during the turn ends the stream (Stream.Err).
-	Stream(ctx context.Context, req Request) (Stream, error)
+	Stream(ctx context.Context, req *Request) (Stream, error)
 	// Capabilities reports what the model can do.
 	Capabilities() Caps
 }

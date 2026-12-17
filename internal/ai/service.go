@@ -428,7 +428,7 @@ func (s *Service) Test(ctx context.Context) (Capabilities, error) {
 
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
-	stream, err := provider.Stream(ctx, testRequest)
+	stream, err := provider.Stream(ctx, &testRequest)
 	if err != nil {
 		return Capabilities{}, fmt.Errorf("%w: %w", ErrProvider, err)
 	}

@@ -287,7 +287,7 @@ func TestModelNeedsConsentForARemoteHost(t *testing.T) {
 	assert.False(t, model.Remote, "the replay server is on this machine")
 	assert.True(t, model.Redact)
 	assert.Equal(t, int64(ai.DefaultDailyTokenCap), model.DailyTokenCap)
-	stream, err := model.Stream(ctx, llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{llm.Text{Text: "hi"}}}}})
+	stream, err := model.Stream(ctx, &llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{llm.Text{Text: "hi"}}}}})
 	require.NoError(t, err)
 	for stream.Next() {
 	}

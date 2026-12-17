@@ -7,9 +7,13 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 )
+
+// maxRefName bounds the name in a Ref, in bytes.
+const maxRefName = 120
 
 // Ref names one trace, span, session or engine run of a tool result.
 type Ref struct {
@@ -18,7 +22,8 @@ type Ref struct {
 	// TraceID is the trace of a span or of an engine run.
 	TraceID string `json:"trace_id,omitempty"`
 	// ID is the entity's id; for a span it is the span_id.
-	ID     string `json:"id"`
+	ID string `json:"id"`
+	// Name is cut when it is long.
 	Name   string `json:"name,omitempty"`
 	Status string `json:"status,omitempty"`
 }
@@ -26,7 +31,7 @@ type Ref struct {
 // URL returns the console link of the entity, in its project: /traces/{id},
 // /sessions/{id}, or /traces/{trace_id}?span={span_id} for a span. An engine run links
 // to its trace.
-func (r Ref) URL(projectID uuid.UUID) string {
+func (r *Ref) URL(projectID uuid.UUID) string {
 	query := url.Values{"project_id": {projectID.String()}}
 	page, id := "/traces/", r.ID
 	switch r.Kind {
@@ -73,6 +78,9 @@ func (t *Tool) Refs(result json.RawMessage) ([]Ref, error) {
 	var refs []Ref
 	seen := map[Ref]bool{}
 	add := func(ref Ref) {
+		if len(ref.Name) > maxRefName {
+			ref.Name = strings.ToValidUTF8(ref.Name[:maxRefName], "") + "…"
+		}
 		key := Ref{Kind: ref.Kind, TraceID: ref.TraceID, ID: ref.ID}
 		if !seen[key] {
 			seen[key] = true

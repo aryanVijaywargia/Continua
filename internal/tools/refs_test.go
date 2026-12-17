@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,7 +21,7 @@ func TestRefs(t *testing.T) {
 	refs, err := tool.Refs(json.RawMessage(`{
 		"id": "t1", "name": "checkout", "status": "failed",
 		"engine": {"run_id": "r1", "definition_name": "order", "status": "failed"},
-		"session": {"id": "ses1"},
+		"session": {"id": "ses1", "name": "` + strings.Repeat("é", 200) + `"},
 		"spans": [{"trace_id": "t1", "span_id": "s1", "name": "llm", "status": "completed"}, {"trace_id": "t1"}],
 		"events": [
 			{"trace_id": "t1", "span_id": "s1", "span_name": "llm"},
@@ -33,7 +34,7 @@ func TestRefs(t *testing.T) {
 		{Kind: "trace", ID: "t1", Name: "checkout", Status: "failed"},
 		{Kind: "run", TraceID: "t1", ID: "r1", Name: "order", Status: "failed"},
 		{Kind: "span", TraceID: "t1", ID: "s1", Name: "llm", Status: "completed"},
-		{Kind: "session", ID: "ses1"},
+		{Kind: "session", ID: "ses1", Name: strings.Repeat("é", 60) + "…"},
 		{Kind: "span", TraceID: "t1", ID: "s2", Name: "tool"},
 	}, refs)
 }

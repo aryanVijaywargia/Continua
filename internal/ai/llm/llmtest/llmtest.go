@@ -70,10 +70,10 @@ func (p *Provider) Capabilities() llm.Caps { return p.Caps }
 
 // Stream implements llm.Provider: it plays the next turn. A call past the end of the
 // script fails.
-func (p *Provider) Stream(ctx context.Context, req llm.Request) (llm.Stream, error) {
+func (p *Provider) Stream(ctx context.Context, req *llm.Request) (llm.Stream, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.requests = append(p.requests, req)
+	p.requests = append(p.requests, *req)
 	if len(p.requests) > len(p.turns) {
 		return nil, fmt.Errorf("llmtest: the script has %d turns, and this is call %d", len(p.turns), len(p.requests))
 	}

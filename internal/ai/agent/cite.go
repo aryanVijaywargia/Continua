@@ -1,0 +1,159 @@
+package agent
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/continua-ai/continua/internal/tools"
+)
+
+// maxCitation bounds the text between [[ and ]] that can be a citation.
+const maxCitation = 400
+
+// unverified marks a citation whose id no tool result holds: [[unverified:span:a/b]]. A
+// client shows only [[trace:…]], [[span:…]], [[session:…]] and [[run:…]] as evidence.
+const unverified = "unverified:"
+
+var citationStart = regexp.MustCompile(`(?i)^\s*(trace|span|session|run)\s*:\s*`)
+
+// entityKey names an entity: trace is empty except for a span, whose id is unique only in
+// its trace.
+type entityKey struct {
+	kind, trace, id string
+}
+
+func keyOf(ref *tools.Ref) entityKey {
+	key := entityKey{kind: ref.Kind, id: ref.ID}
+	if ref.Kind == "span" {
+		key.trace = ref.TraceID
+	}
+	return key
+}
+
+// ledger holds the entities that the tool results of a thread named: the only ids that
+// an answer can cite. The goroutine of the run alone uses it.
+type ledger struct {
+	refs  map[entityKey]tools.Ref
+	order []entityKey
+	// cited are the entities that this run cited.
+	cited map[entityKey]bool
+}
+
+func newLedger() *ledger {
+	return &ledger{refs: map[entityKey]tools.Ref{}, cited: map[entityKey]bool{}}
+}
+
+func (l *ledger) add(refs []tools.Ref) {
+	for _, ref := range refs {
+		key := keyOf(&ref)
+		if _, ok := l.refs[key]; !ok {
+			l.order = append(l.order, key)
+		}
+		l.refs[key] = ref
+	}
+}
+
+// latest returns the n entities that were added last.
+func (l *ledger) latest(n int) []tools.Ref {
+	keys := l.order[max(0, len(l.order)-n):]
+	refs := make([]tools.Ref, len(keys))
+	for i, key := range keys {
+		refs[i] = l.refs[key]
+	}
+	return refs
+}
+
+// checked is model text with its citations checked.
+type checked struct {
+	text string
+	// rest is the end of the text that may be the start of a citation. The caller puts it
+	// before the next text.
+	rest string
+	// cited are the entities that the text cites for the first time in the run.
+	cited []tools.Ref
+	// bad counts the citations that the ledger does not hold.
+	bad int64
+}
+
+// check rewrites the citations in text: a known one to its full form, an unknown one to
+// [[unverified:…]]. final reports that no text follows, so nothing is held back.
+func (l *ledger) check(text string, final bool) checked {
+	var out checked
+	var b strings.Builder
+	for {
+		start := strings.Index(text, "[[")
+		if start < 0 {
+			if !final && strings.HasSuffix(text, "[") {
+				text, out.rest = text[:len(text)-1], "["
+			}
+			b.WriteString(text)
+			out.text = b.String()
+			return out
+		}
+		b.WriteString(text[:start])
+		text = text[start:]
+		body, after, closed := strings.Cut(text[2:], "]]")
+		broken := len(body) > maxCitation || strings.ContainsAny(body, "[\n")
+		if !closed && !broken && !final {
+			out.text, out.rest = b.String(), text
+			return out
+		}
+		if closed && !broken {
+			if key, ok := l.find(body); ok {
+				b.WriteString(citation(key))
+				if !l.cited[key] {
+					l.cited[key] = true
+					out.cited = append(out.cited, l.refs[key])
+				}
+				text = after
+				continue
+			}
+		}
+		if citationStart.MatchString(body) {
+			out.bad++
+			b.WriteString("[[" + unverified)
+			text = text[2:]
+			continue
+		}
+		b.WriteString("[")
+		text = text[1:]
+	}
+}
+
+// find returns the entity that the text of a citation names. Models shorten citations, so
+// it also takes a span without its trace, and an id without a kind, when only one entity
+// has the id.
+func (l *ledger) find(body string) (entityKey, bool) {
+	kind := ""
+	id := strings.TrimSpace(body)
+	if m := citationStart.FindStringSubmatch(body); m != nil {
+		kind = strings.ToLower(m[1])
+		id = strings.TrimSpace(body[len(m[0]):])
+		key := entityKey{kind: kind, id: id}
+		if kind == "span" {
+			key.trace, key.id, _ = strings.Cut(id, "/")
+		}
+		if _, ok := l.refs[key]; ok {
+			return key, true
+		}
+		if kind != "span" {
+			return entityKey{}, false
+		}
+	}
+	var match entityKey
+	matches := 0
+	for _, key := range l.order {
+		if key.id == id && (kind == "" || key.kind == kind) {
+			match = key
+			matches++
+		}
+	}
+	return match, matches == 1
+}
+
+func citation(key entityKey) string {
+	if key.kind == "span" {
+		return "[[span:" + key.trace + "/" + key.id + "]]"
+	}
+	return "[[" + key.kind + ":" + key.id + "]]"
+}

@@ -20,7 +20,7 @@ func TestOpenAIStreamsATurnWithParallelToolCalls(t *testing.T) {
 	srv, got := replayServer(t, http.StatusOK, "openai_tool_calls.sse")
 	p := newProvider(t, "openai", srv.URL+"/v1")
 
-	stream, err := p.Stream(context.Background(), llm.Request{
+	stream, err := p.Stream(context.Background(), &llm.Request{
 		System:    "You debug traces.",
 		Messages:  []llm.Message{userText("Why did trace 4f2a9c fail?")},
 		Tools:     []llm.Tool{digestTool},
@@ -66,7 +66,7 @@ func TestOpenAIReadsAnOllamaToolCall(t *testing.T) {
 	p, err := llm.New(&llm.Config{Provider: "ollama", BaseURL: srv.URL + "/v1", Model: "qwen3:8b"})
 	require.NoError(t, err)
 
-	stream, err := p.Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("Digest 4f2a9c.")}, MaxTokens: 256})
+	stream, err := p.Stream(context.Background(), &llm.Request{Messages: []llm.Message{userText("Digest 4f2a9c.")}, MaxTokens: 256})
 	require.NoError(t, err)
 	events, err := collect(t, stream)
 	require.NoError(t, err)
@@ -95,7 +95,7 @@ func TestOpenAISendsToolResultsAsToolMessages(t *testing.T) {
 	srv, got := replayServer(t, http.StatusOK, "ollama_tool_call.sse")
 	p := newProvider(t, "openrouter", srv.URL+"/api/v1")
 
-	stream, err := p.Stream(context.Background(), llm.Request{Messages: []llm.Message{
+	stream, err := p.Stream(context.Background(), &llm.Request{Messages: []llm.Message{
 		userText("Why did trace 4f2a9c fail?"),
 		{Role: llm.RoleAssistant, Parts: []llm.Part{
 			llm.Reasoning{Data: json.RawMessage(`{"type":"thinking","thinking":"","signature":"x"}`)},
@@ -131,7 +131,7 @@ func TestOpenAISendsToolResultsAsToolMessages(t *testing.T) {
 func TestOpenAIForbidsToolCalls(t *testing.T) {
 	t.Parallel()
 	srv, got := replayServer(t, http.StatusOK, "ollama_tool_call.sse")
-	stream, err := newProvider(t, "ollama", srv.URL).Stream(context.Background(), llm.Request{
+	stream, err := newProvider(t, "ollama", srv.URL).Stream(context.Background(), &llm.Request{
 		Messages: []llm.Message{userText("Answer now.")}, Tools: []llm.Tool{digestTool}, NoToolCalls: true,
 	})
 	require.NoError(t, err)
@@ -148,7 +148,7 @@ func TestOpenAIForbidsToolCalls(t *testing.T) {
 
 func TestOpenAIReportsErrors(t *testing.T) {
 	t.Parallel()
-	request := llm.Request{Messages: []llm.Message{userText("hi")}}
+	request := &llm.Request{Messages: []llm.Message{userText("hi")}}
 
 	t.Run("an unknown model fails the request", func(t *testing.T) {
 		t.Parallel()
@@ -176,7 +176,7 @@ func TestOpenAIReportsErrors(t *testing.T) {
 func TestOpenAISplitsCallsByID(t *testing.T) {
 	t.Parallel()
 	srv, _ := replayServer(t, http.StatusOK, "ollama_calls_at_index_0.sse")
-	stream, err := newProvider(t, "ollama", srv.URL+"/v1").Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("ping")}})
+	stream, err := newProvider(t, "ollama", srv.URL+"/v1").Stream(context.Background(), &llm.Request{Messages: []llm.Message{userText("ping")}})
 	require.NoError(t, err)
 	events, err := collect(t, stream)
 	require.NoError(t, err)
@@ -194,7 +194,7 @@ func TestOpenAISplitsCallsByID(t *testing.T) {
 func TestOpenAIStreamAtTheEndOfTheBody(t *testing.T) {
 	t.Parallel()
 	srv, _ := replayServer(t, http.StatusOK, "llamacpp_done_without_blank_line.sse")
-	stream, err := newProvider(t, "llamacpp", srv.URL+"/v1").Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("ping")}})
+	stream, err := newProvider(t, "llamacpp", srv.URL+"/v1").Stream(context.Background(), &llm.Request{Messages: []llm.Message{userText("ping")}})
 	require.NoError(t, err)
 	events, err := collect(t, stream)
 	require.NoError(t, err)
@@ -203,7 +203,7 @@ func TestOpenAIStreamAtTheEndOfTheBody(t *testing.T) {
 	assert.Equal(t, llm.StopEnd, turn.Stop)
 
 	srv, _ = replayServer(t, http.StatusOK, "llamacpp_cut_line.sse")
-	stream, err = newProvider(t, "llamacpp", srv.URL+"/v1").Stream(context.Background(), llm.Request{Messages: []llm.Message{userText("ping")}})
+	stream, err = newProvider(t, "llamacpp", srv.URL+"/v1").Stream(context.Background(), &llm.Request{Messages: []llm.Message{userText("ping")}})
 	require.NoError(t, err)
 	_, err = collect(t, stream)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)

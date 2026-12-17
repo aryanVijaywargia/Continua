@@ -15,7 +15,7 @@ import (
 
 func play(t *testing.T, p llm.Provider, req llm.Request) ([]llm.Event, error) {
 	t.Helper()
-	s, err := p.Stream(context.Background(), req)
+	s, err := p.Stream(context.Background(), &req)
 	if err != nil {
 		return nil, err
 	}
@@ -89,14 +89,14 @@ func TestProviderHoldsATurnUntilReleasedOrCancelled(t *testing.T) {
 	release := make(chan struct{})
 	p := llmtest.New(llmtest.Turn{Text: []string{"late"}, Hold: release}, llmtest.Turn{Hold: make(chan struct{})})
 
-	s, err := p.Stream(context.Background(), llm.Request{})
+	s, err := p.Stream(context.Background(), &llm.Request{})
 	require.NoError(t, err)
 	close(release)
 	require.True(t, s.Next())
 	assert.Equal(t, "late", s.Event().Text)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	s, err = p.Stream(ctx, llm.Request{})
+	s, err = p.Stream(ctx, &llm.Request{})
 	require.NoError(t, err)
 	cancel()
 	assert.False(t, s.Next())

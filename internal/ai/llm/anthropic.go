@@ -21,11 +21,11 @@ func (p *anthropicProvider) Capabilities() Caps { return p.cfg.Caps }
 // after the tools, after the system prompt, and at the end of the conversation, so the
 // next turn of a tool loop reads the turns before it from the cache. It never forces the
 // model to call a tool.
-func (p *anthropicProvider) Stream(ctx context.Context, req Request) (Stream, error) {
+func (p *anthropicProvider) Stream(ctx context.Context, req *Request) (Stream, error) {
 	header := http.Header{}
 	header.Set("x-api-key", p.cfg.APIKey)
 	header.Set("anthropic-version", anthropicVersion)
-	resp, err := postStream(ctx, p.cfg.BaseURL+"/v1/messages", header, anthropicRequest(p.cfg.Model, &req))
+	resp, err := postStream(ctx, p.cfg.BaseURL+"/v1/messages", header, anthropicRequest(p.cfg.Model, req))
 	if err != nil {
 		return nil, err
 	}

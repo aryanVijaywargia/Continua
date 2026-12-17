@@ -1,0 +1,419 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/continua-ai/continua/internal/ai"
+	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/continua-ai/continua/internal/ai/redact"
+	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/tools"
+)
+
+const (
+	// textInterval is how often streamed text is stored, and so sent to the clients.
+	textInterval = 250 * time.Millisecond
+	// saveTimeout bounds one write of a run. A write goes on when the run is cancelled.
+	saveTimeout = 10 * time.Second
+)
+
+// The kinds of a step (store.AIStep). Each is one event of the stream.
+const (
+	kindUser      = "user"
+	kindPlan      = "plan"
+	kindToolStart = "tool_start"
+	kindTool      = "tool"
+	kindText      = "text"
+	kindEvidence  = "evidence"
+	kindUsage     = "usage"
+	kindError     = "error"
+	kindFinish    = "finish"
+)
+
+// The limits that end a run with the status budget.
+const (
+	reasonTurns        = "turns"
+	reasonToolCalls    = "tool_calls"
+	reasonInputTokens  = "input_tokens"
+	reasonOutputTokens = "output_tokens"
+	reasonTime         = "time"
+	reasonDailyTokens  = "daily_tokens"
+)
+
+// details is the Data of a step: the fields of its event that have no column. Its names
+// are those of the AIRunEvent schema, into which internal/api decodes it.
+type details struct {
+	Mode     string  `json:"mode,omitempty"`
+	Provider string  `json:"provider,omitempty"`
+	Model    string  `json:"model,omitempty"`
+	Limits   *limits `json:"limits,omitempty"`
+	// ToolSeq is the seq of the step that started the tool call.
+	ToolSeq int64 `json:"tool_seq,omitempty"`
+	// Context reports a tool call that loads what the user looks at, not one of the model.
+	Context bool   `json:"context,omitempty"`
+	Failed  bool   `json:"failed,omitempty"`
+	Usage   *usage `json:"usage,omitempty"`
+	Status  string `json:"status,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// usage holds the counters of a run.
+type usage struct {
+	InputTokens  int64 `json:"input_tokens"`
+	OutputTokens int64 `json:"output_tokens"`
+	ToolCalls    int64 `json:"tool_calls"`
+	BadCitations int64 `json:"bad_citations"`
+	EgressBytes  int64 `json:"egress_bytes"`
+}
+
+// run is the work on one user message. One goroutine runs execute and alone uses the
+// fields, except those that other goroutines need to follow and stop it.
+type run struct {
+	store       store.Store
+	model       ai.Model
+	tools       *tools.Dispatcher
+	toolTimeout time.Duration
+	projectID   uuid.UUID
+	thread      store.AIThread
+	question    string
+	focus       Focus
+	limits      limits
+	// redactor is nil when the project sends its data unredacted.
+	redactor *redact.Redactor
+	ledger   *ledger
+	// toolset is nil when the model does not call tools.
+	toolset []llm.Tool
+
+	record store.AIRun
+	seq    int64
+	turns  int
+	// messages is the conversation, of which the provider has the first sent ones.
+	messages []llm.Message
+	sent     int
+	// promptBytes is the size of the system prompt and the toolset.
+	promptBytes int
+	// tokensPerByte is the ratio of the last request, to estimate the next one.
+	tokensPerByte float64
+	// past holds the tool calls by call id, for elision.
+	past     map[string]pastCall
+	answered bool
+
+	cancel context.CancelCauseFunc
+	done   chan struct{}
+
+	mu sync.Mutex
+	// changed closes, and is replaced, at each stored step.
+	changed chan struct{}
+}
+
+func (r *run) next() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.changed
+}
+
+func (r *run) notify() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	close(r.changed)
+	r.changed = make(chan struct{})
+}
+
+// create stores the run with its first step.
+func (r *run) create(ctx context.Context, req *Request) error {
+	r.seq = 1
+	return r.store.CreateAIRun(ctx, &r.record, titleOf(req.Message), &store.AIStep{
+		RunID: r.record.ID, Seq: r.seq, ThreadID: r.record.ThreadID, Kind: kindUser, Summary: req.Message,
+		Data: encode(details{
+			Mode: r.record.Mode, Provider: r.record.Provider, Model: r.record.Model, Limits: &r.limits,
+		}),
+		CreatedAt: r.record.StartedAt,
+	})
+}
+
+// save stores the counters of the run and the steps, adds tokens to today's usage, and
+// wakes the clients.
+func (r *run) save(ctx context.Context, tokens *store.AIUsage, steps ...store.AIStep) error {
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+	defer stop()
+	now := time.Now().UTC()
+	for i := range steps {
+		r.seq++
+		steps[i].Seq = r.seq
+		steps[i].RunID, steps[i].ThreadID, steps[i].CreatedAt = r.record.ID, r.record.ThreadID, now
+	}
+	if err := r.store.SaveAIRun(ctx, &r.record, tokens, steps...); err != nil {
+		return fmt.Errorf("store the run: %w", err)
+	}
+	r.notify()
+	return nil
+}
+
+// execute works on the run and stores how it ended.
+func (r *run) execute(ctx context.Context) {
+	reason, err := r.work(ctx)
+	cause := context.Cause(ctx)
+	switch {
+	case err == nil && reason == "":
+		r.record.Status = statusDone
+	case err == nil:
+		r.record.Status = statusBudget
+	case errors.Is(cause, errCancelled):
+		r.record.Status = statusCancelled
+	case errors.Is(cause, ErrStopping):
+		r.record.Status = statusInterrupted
+	case errors.Is(cause, context.DeadlineExceeded):
+		r.record.Status, reason = statusBudget, reasonTime
+	default:
+		r.record.Status, r.record.Error = statusFailed, err.Error()
+		slog.WarnContext(ctx, "AI run failed", "run_id", r.record.ID, "err", err)
+	}
+	finished := time.Now().UTC()
+	r.record.FinishedAt = &finished
+	var steps []store.AIStep
+	if r.record.Error != "" {
+		steps = append(steps, store.AIStep{Kind: kindError, Summary: r.record.Error})
+	}
+	steps = append(steps, store.AIStep{Kind: kindFinish, Data: encode(details{
+		Status: r.record.Status, Reason: reason, Usage: r.usage(),
+	})})
+	if err := r.save(ctx, nil, steps...); err != nil {
+		slog.ErrorContext(ctx, "end an AI run", "run_id", r.record.ID, "status", r.record.Status, "err", err)
+	}
+}
+
+func (r *run) usage() *usage {
+	return &usage{
+		InputTokens: r.record.InputTokens, OutputTokens: r.record.OutputTokens, ToolCalls: r.record.ToolCalls,
+		BadCitations: r.record.BadCitations, EgressBytes: r.record.EgressBytes,
+	}
+}
+
+// work runs model turns and their tool calls until the model answers. It returns the
+// limit that ended the run, or "". At a limit of the run the model gets one last turn
+// without tools; at the daily token cap it gets none.
+func (r *run) work(ctx context.Context) (string, error) {
+	if err := r.begin(ctx); err != nil {
+		return "", err
+	}
+	if r.record.Mode == ModePro {
+		if _, err := r.turn(ctx, kindPlan, true); err != nil {
+			return "", err
+		}
+		r.tell(planStart)
+	}
+	for {
+		if over, err := overDailyCap(ctx, r.store, &r.model); err != nil {
+			return "", err
+		} else if over {
+			return reasonDailyTokens, nil
+		}
+		r.elide()
+		reason := r.limitReached()
+		if reason != "" && r.toolset != nil {
+			r.tell(lastTurnRequest)
+		}
+		turn, err := r.turn(ctx, kindText, reason != "")
+		if err != nil {
+			return "", err
+		}
+		if calls := callsOf(&turn.Message); len(calls) > 0 {
+			if err := r.callTools(ctx, calls); err != nil {
+				return "", err
+			}
+			continue
+		}
+		switch {
+		case turn.Stop == llm.StopMaxTokens && reason == "":
+			return reasonOutputTokens, nil
+		case !r.answered && reason == "":
+			return "", errors.New("the model returned an empty answer")
+		}
+		return reason, nil
+	}
+}
+
+// limitReached returns the limit of the run that leaves only the last turn, or "". The
+// last turn can pass the input token limit, by less than one turn.
+func (r *run) limitReached() string {
+	switch {
+	case r.turns >= r.limits.Turns:
+		return reasonTurns
+	case r.record.ToolCalls >= r.limits.ToolCalls:
+		return reasonToolCalls
+	case r.timeIsUp():
+		return reasonTime
+	case r.record.InputTokens+r.estimate() > r.limits.InputTokens:
+		return reasonInputTokens
+	}
+	return ""
+}
+
+func (r *run) timeIsUp() bool {
+	return time.Since(r.record.StartedAt) >= time.Duration(r.limits.Seconds)*time.Second
+}
+
+// turn sends the conversation to the model, stores its text as steps of the kind while
+// it streams, and adds its message to the conversation.
+func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (llm.Turn, error) {
+	r.turns++
+	request := &llm.Request{
+		System: systemPrompt, Messages: r.messages, Tools: r.toolset, NoToolCalls: noToolCalls,
+		MaxTokens: min(llm.DefaultMaxTokens, r.model.Capabilities().ContextWindow/4),
+	}
+	requestBytes := r.promptBytes + sizeOf(r.messages)
+	if r.model.Remote {
+		for i := r.sent; i < len(r.messages); i++ {
+			if r.messages[i].Role == llm.RoleUser {
+				r.record.EgressBytes += int64(sizeOf(r.messages[i : i+1]))
+			}
+		}
+	}
+	r.sent = len(r.messages)
+
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	stream, err := r.model.Stream(ctx, request)
+	if err != nil {
+		return llm.Turn{}, fmt.Errorf("ask the model: %w", err)
+	}
+	defer func() { _ = stream.Close() }()
+	turn, textBytes, err := r.read(ctx, stream, kind)
+	if usageErr := r.count(ctx, &turn.Usage, requestBytes, textBytes); usageErr != nil && err == nil {
+		err = usageErr
+	}
+	if err != nil {
+		return llm.Turn{}, fmt.Errorf("read the model's answer: %w", err)
+	}
+	if turn.Stop == llm.StopRefusal {
+		return llm.Turn{}, errors.New("the model declined to answer")
+	}
+	parts := make([]llm.Part, 0, len(turn.Message.Parts))
+	for _, part := range turn.Message.Parts {
+		if call, ok := part.(llm.ToolCall); ok {
+			if noToolCalls {
+				// Ollama's models can call a tool anyway. The call gets no result.
+				continue
+			}
+			if !json.Valid(call.Input) {
+				// The output limit cut the call, and no API takes it back as it is.
+				r.past[call.ID] = pastCall{cut: true}
+				call.Input = json.RawMessage(`{}`)
+				part = call
+			}
+		}
+		parts = append(parts, part)
+	}
+	turn.Message.Parts = parts
+	if len(parts) > 0 {
+		r.messages = append(r.messages, turn.Message)
+	}
+	return turn, nil
+}
+
+// read stores the text of the stream and returns the turn and the size of its text.
+func (r *run) read(ctx context.Context, stream llm.Stream, kind string) (turn llm.Turn, textBytes int, err error) {
+	ctx, stop := context.WithCancel(ctx)
+	events := make(chan llm.Event)
+	go func() {
+		defer close(events)
+		for stream.Next() {
+			select {
+			case events <- stream.Event():
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	// Only the goroutine uses the stream until events closes.
+	defer func() {
+		stop()
+		for range events {
+		}
+	}()
+
+	pending, done := "", false
+	var flush <-chan time.Time
+	for {
+		select {
+		case <-flush:
+			flush = nil
+			if pending, err = r.saveText(ctx, kind, pending, false); err != nil {
+				return turn, textBytes, err
+			}
+		case event, open := <-events:
+			if !open {
+				_, err := r.saveText(ctx, kind, pending, true)
+				switch {
+				case err != nil:
+				case stream.Err() != nil:
+					err = stream.Err()
+				case !done:
+					err = context.Cause(ctx)
+				}
+				return turn, textBytes, err
+			}
+			switch event.Type {
+			case llm.EventText:
+				pending += event.Text
+				textBytes += len(event.Text)
+				if flush == nil && kind == kindText {
+					flush = time.After(textInterval)
+				}
+			case llm.EventDone:
+				turn, done = event.Turn, true
+			}
+		}
+	}
+}
+
+// saveText checks the citations of text and stores it, after a step for each entity that
+// it cites for the first time. It returns the end of text that may be the start of a
+// citation, unless the text is final.
+func (r *run) saveText(ctx context.Context, kind, text string, final bool) (string, error) {
+	checked := r.ledger.check(text, final)
+	if checked.text == "" {
+		return checked.rest, nil
+	}
+	steps := make([]store.AIStep, 0, len(checked.cited)+1)
+	for i := range checked.cited {
+		steps = append(steps, store.AIStep{Kind: kindEvidence, EntityIDs: encode(checked.cited[i : i+1])})
+	}
+	r.record.BadCitations += checked.bad
+	r.answered = r.answered || kind == kindText
+	return checked.rest, r.save(ctx, nil, append(steps, store.AIStep{Kind: kind, Summary: checked.text})...)
+}
+
+// count stores the tokens of a turn. A provider that reports none, or a stream that
+// broke, gets an estimate, so the limits and the daily cap still hold.
+func (r *run) count(ctx context.Context, used *llm.Usage, requestBytes, textBytes int) error {
+	input, output := int64(used.InputTokens), int64(used.OutputTokens)
+	if input == 0 {
+		input = r.tokens(requestBytes)
+		output = max(output, r.tokens(textBytes))
+	} else {
+		r.tokensPerByte = max(float64(input)/float64(requestBytes), minTokensPerByte)
+	}
+	r.record.InputTokens += input
+	r.record.OutputTokens += output
+	return r.save(ctx, &store.AIUsage{
+		Day: today(), Provider: r.record.Provider, Model: r.record.Model, InputTokens: input, OutputTokens: output,
+	}, store.AIStep{Kind: kindUsage, Data: encode(details{Usage: r.usage()})})
+}
+
+// encode returns v, a value of this package that always encodes, as JSON.
+func encode(v any) json.RawMessage {
+	data, err := json.Marshal(v)
+	if err != nil {
+		panic(fmt.Sprintf("agent: encode %T: %v", v, err))
+	}
+	return data
+}
