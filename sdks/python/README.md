@@ -12,9 +12,17 @@ and run control (`EngineControlClient`) only; workflow authoring remains in Go.
 pip install continua-sdk
 ```
 
+A release wheel for macOS 12 or later, Linux, or Windows, on amd64 or arm64, also contains
+the Continua server with the debugger UI. One install then gives `import continua` and the
+`continua` command, and both have the same version.
+
+On any other platform, and when pip builds the package from source, you get the client
+library only. The `continua` command then prints where to get the server and exits with
+status 1.
+
 ## Quick Start
 
-Start a Continua server on your machine, then initialize the client once at
+Start a Continua server on your machine (run `continua`), then initialize the client once at
 process startup. With no argument, the client sends to `http://localhost:8080`
 and the server writes to its `default` project:
 
@@ -72,9 +80,6 @@ endpoint, headers = resolve_connection()
 traces = httpx.get(f"{endpoint}/api/traces", headers=headers).json()
 ```
 
-This package is the client library only. It sends data to a Continua server; it
-does not install or run the Go server or the debugger UI.
-
 ## Ingest
 
 The client sends traces, spans, and events in batches, every `flush_interval`
@@ -109,6 +114,9 @@ uv run mypy src/
 uv build
 ```
 
+None of these commands needs the `continua` binary. `uv build` makes the sdist and the
+pure-Python wheel.
+
 ### Engine worker E2E test
 
 `tests/test_worker_e2e_integration.py` exercises a live Python `ActivityWorker`
@@ -118,13 +126,6 @@ also have `continua-engine migrate up` applied and `continua-engine serve` runni
 
 ## Publishing
 
-The Python package is published from this directory:
-
-```bash
-cd sdks/python
-uv build
-uv publish
-```
-
-Prefer PyPI Trusted Publishing in CI for repeatable releases once the project is
-ready for public distribution.
+`scripts/build_wheels.py` builds the release wheels from the binaries that GoReleaser made.
+See [Python package](https://github.com/aryanVijaywargia/Continua/blob/main/CONTRIBUTING.md#python-package)
+in CONTRIBUTING.md for the version rule and the steps before the first upload to PyPI.

@@ -32,6 +32,11 @@ To upgrade, remove `api_key=...` and `ingest_mode=...` from every call, and remo
 calls to `wait_for_batch()`. If you sent data to a project other than `default`,
 pass `project=` or set `CONTINUA_PROJECT`.
 
+New: the release wheels for macOS, Linux, and Windows on amd64 and arm64 also contain the
+Continua server, as the `continua` command (#465). The server and the SDK have the same
+version. On other platforms, and in an install from source, `continua` prints where to get
+the server and exits with status 1.
+
 Fixed: one value that JSON cannot encode, such as a `datetime`, a set, or `NaN`, no
 longer drops the whole batch (#640).
 
