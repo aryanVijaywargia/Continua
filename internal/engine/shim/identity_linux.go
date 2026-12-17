@@ -41,10 +41,13 @@ func parseStat(stat []byte) (process, error) {
 
 // stdio names the pipe or the socket that a process has at fd (proc_pid_fd(5)). It is the same
 // text in each process that inherited it, and "" for a terminal, a file or nothing. Only the
-// user of a process can read it.
+// user of a process can read it, and a process that does not exist is an error.
 func stdio(pid, fd int) (string, error) {
 	target, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%d", pid, fd))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
+		_, err = os.Stat(fmt.Sprintf("/proc/%d/fd", pid)) // nil when only the fd is not open
+	}
+	if err != nil {
 		return "", fmt.Errorf("read fd %d of process %d: %w", fd, pid, err)
 	}
 	if strings.HasPrefix(target, "pipe:[") || strings.HasPrefix(target, "socket:[") {
