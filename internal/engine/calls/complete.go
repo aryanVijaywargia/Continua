@@ -119,8 +119,12 @@ func Abandon(
 		default:
 			return fmt.Errorf("step %d of run %s is %s: %w", seq, runID, st.Status, ErrNotHeld)
 		}
+		if st.Error != nil {
+			// The caller completed the step with an unknown outcome, so it sent the call.
+			return fmt.Errorf("step %d of run %s went upstream: %w", seq, runID, ErrNotHeld)
+		}
 		now := tx.Now()
-		st.Status, st.Error, st.EndedAt = journal.StepStatusAbandoned, nil, &now
+		st.Status, st.EndedAt = journal.StepStatusAbandoned, &now
 		if st, err = tx.UpdateStep(ctx, &st); err != nil {
 			return err
 		}

@@ -1315,7 +1315,8 @@ type ExecutorRegisterRequest struct {
 	Server *string `json:"server,omitempty"`
 
 	// UpstreamArgv The command of a stdio upstream, for people to read. An argument can hold a
-	// secret, so a shim replaces what looks like one with a placeholder.
+	// secret, so a shim sends only the program, the names of the flags and plain
+	// words, such as paths and versions, and `[HIDDEN]` in place of the rest.
 	UpstreamArgv *[]string `json:"upstream_argv,omitempty"`
 
 	// UpstreamSha256 The SHA-256, in lowercase hex, of the exact upstream: of the arguments of its

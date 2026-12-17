@@ -763,7 +763,8 @@ export interface paths {
          *     claimCall. The step must be `running`, or `in_doubt` because the caller lost its
          *     attachment. It becomes `abandoned`, which a retry treats as not run, and a
          *     `consumed` gate becomes `approved` again. A repeated request changes nothing and
-         *     returns the step.
+         *     returns the step. A step that the caller completed with `outcome_unknown` went
+         *     upstream, so it stays `in_doubt` and the request gets `409 call_not_held`.
          *
          */
         post: operations["abandonCall"];
@@ -2896,7 +2897,8 @@ export interface components {
             /** @description The MCP server name. A shim sends it. */
             server?: string;
             /** @description The command of a stdio upstream, for people to read. An argument can hold a
-             *     secret, so a shim replaces what looks like one with a placeholder.
+             *     secret, so a shim sends only the program, the names of the flags and plain
+             *     words, such as paths and versions, and `[HIDDEN]` in place of the rest.
              *      */
             upstream_argv?: string[];
             /** @description The scheme and the host of an HTTP upstream (`continua mcp wrap --url`), for

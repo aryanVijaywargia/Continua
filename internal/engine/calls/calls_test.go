@@ -543,6 +543,14 @@ func TestAbandon(t *testing.T) {
 	_, err := abandon(&completed, done.ClientCallID)
 	require.ErrorIs(t, err, calls.ErrNotHeld, "it ran")
 
+	lost := shim.mergeCall(`{"pr":3}`)
+	upstream, text := f.begin(t, lost), "the MCP server ended"
+	_, err = calls.Complete(ctx, f.engine, f.project, f.run.ID, upstream.Step.Seq,
+		&calls.Completion{ClientCallID: lost.ClientCallID, Error: &text, OutcomeUnknown: true})
+	require.NoError(t, err)
+	_, err = abandon(&upstream, lost.ClientCallID)
+	require.ErrorIs(t, err, calls.ErrNotHeld, "it went upstream")
+
 	c := shim.mergeCall(`{"pr":2}`)
 	began := f.begin(t, c)
 	_, err = abandon(&began, "")
@@ -550,12 +558,12 @@ func TestAbandon(t *testing.T) {
 	_, err = abandon(&began, "other")
 	require.ErrorIs(t, err, calls.ErrNotHeld)
 	shim.die()
-	require.Equal(t, journal.StepStatusInDoubt, f.detail(t).Steps[1].Status)
+	require.Equal(t, journal.StepStatusInDoubt, f.detail(t).Steps[2].Status)
 	step, err := abandon(&began, c.ClientCallID)
 	require.NoError(t, err)
 	assert.Equal(t, journal.StepStatusAbandoned, step.Status)
 	assert.NotNil(t, step.EndedAt)
-	assert.Equal(t, "failed", f.spans(t)[1].Status)
+	assert.Equal(t, "failed", f.spans(t)[2].Status)
 	again, err := abandon(&began, c.ClientCallID)
 	require.NoError(t, err)
 	assert.Equal(t, step, again)

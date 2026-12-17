@@ -1518,7 +1518,7 @@ class ExecutorRegisterRequest(BaseModel):
     )
     upstream_argv: list[str] | None = Field(
         None,
-        description="The command of a stdio upstream, for people to read. An argument can hold a\nsecret, so a shim replaces what looks like one with a placeholder.\n",
+        description="The command of a stdio upstream, for people to read. An argument can hold a\nsecret, so a shim sends only the program, the names of the flags and plain\nwords, such as paths and versions, and `[HIDDEN]` in place of the rest.\n",
     )
     upstream_url: str | None = Field(
         None,
