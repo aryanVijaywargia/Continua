@@ -30,8 +30,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addAIUsageStmt, err = db.PrepareContext(ctx, addAIUsage); err != nil {
 		return nil, fmt.Errorf("error preparing query AddAIUsage: %w", err)
 	}
+	if q.advanceVecStateStmt, err = db.PrepareContext(ctx, advanceVecState); err != nil {
+		return nil, fmt.Errorf("error preparing query AdvanceVecState: %w", err)
+	}
 	if q.claimBatchStmt, err = db.PrepareContext(ctx, claimBatch); err != nil {
 		return nil, fmt.Errorf("error preparing query ClaimBatch: %w", err)
+	}
+	if q.countProjectRowsStmt, err = db.PrepareContext(ctx, countProjectRows); err != nil {
+		return nil, fmt.Errorf("error preparing query CountProjectRows: %w", err)
 	}
 	if q.countSessionsStmt, err = db.PrepareContext(ctx, countSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query CountSessions: %w", err)
@@ -41,6 +47,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.countTracesBySessionStmt, err = db.PrepareContext(ctx, countTracesBySession); err != nil {
 		return nil, fmt.Errorf("error preparing query CountTracesBySession: %w", err)
+	}
+	if q.countVecDocsStmt, err = db.PrepareContext(ctx, countVecDocs); err != nil {
+		return nil, fmt.Errorf("error preparing query CountVecDocs: %w", err)
 	}
 	if q.createAIRunStmt, err = db.PrepareContext(ctx, createAIRun); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateAIRun: %w", err)
@@ -57,6 +66,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.createSpanStmt, err = db.PrepareContext(ctx, createSpan); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateSpan: %w", err)
 	}
+	if q.createVecStateStmt, err = db.PrepareContext(ctx, createVecState); err != nil {
+		return nil, fmt.Errorf("error preparing query CreateVecState: %w", err)
+	}
 	if q.deleteAISettingStmt, err = db.PrepareContext(ctx, deleteAISetting); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteAISetting: %w", err)
 	}
@@ -65,6 +77,15 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.deleteProjectStmt, err = db.PrepareContext(ctx, deleteProject); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteProject: %w", err)
+	}
+	if q.deleteSomeVecDocsStmt, err = db.PrepareContext(ctx, deleteSomeVecDocs); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteSomeVecDocs: %w", err)
+	}
+	if q.deleteVecDocStmt, err = db.PrepareContext(ctx, deleteVecDoc); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteVecDoc: %w", err)
+	}
+	if q.deleteVecStateStmt, err = db.PrepareContext(ctx, deleteVecState); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteVecState: %w", err)
 	}
 	if q.getAIRunStmt, err = db.PrepareContext(ctx, getAIRun); err != nil {
 		return nil, fmt.Errorf("error preparing query GetAIRun: %w", err)
@@ -114,6 +135,15 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getTraceByExternalIDStmt, err = db.PrepareContext(ctx, getTraceByExternalID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetTraceByExternalID: %w", err)
 	}
+	if q.getVecSpanStmt, err = db.PrepareContext(ctx, getVecSpan); err != nil {
+		return nil, fmt.Errorf("error preparing query GetVecSpan: %w", err)
+	}
+	if q.getVecStateStmt, err = db.PrepareContext(ctx, getVecState); err != nil {
+		return nil, fmt.Errorf("error preparing query GetVecState: %w", err)
+	}
+	if q.getVecTraceStmt, err = db.PrepareContext(ctx, getVecTrace); err != nil {
+		return nil, fmt.Errorf("error preparing query GetVecTrace: %w", err)
+	}
 	if q.indexNewRowsStmt, err = db.PrepareContext(ctx, indexNewRows); err != nil {
 		return nil, fmt.Errorf("error preparing query IndexNewRows: %w", err)
 	}
@@ -128,6 +158,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.interruptAIRunsStmt, err = db.PrepareContext(ctx, interruptAIRuns); err != nil {
 		return nil, fmt.Errorf("error preparing query InterruptAIRuns: %w", err)
+	}
+	if q.lastRowidsStmt, err = db.PrepareContext(ctx, lastRowids); err != nil {
+		return nil, fmt.Errorf("error preparing query LastRowids: %w", err)
 	}
 	if q.listAIRunsStmt, err = db.PrepareContext(ctx, listAIRuns); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAIRuns: %w", err)
@@ -150,6 +183,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listCompareSpansStmt, err = db.PrepareContext(ctx, listCompareSpans); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCompareSpans: %w", err)
 	}
+	if q.listNewVecSpansStmt, err = db.PrepareContext(ctx, listNewVecSpans); err != nil {
+		return nil, fmt.Errorf("error preparing query ListNewVecSpans: %w", err)
+	}
+	if q.listNewVecTracesStmt, err = db.PrepareContext(ctx, listNewVecTraces); err != nil {
+		return nil, fmt.Errorf("error preparing query ListNewVecTraces: %w", err)
+	}
 	if q.listProjectsStmt, err = db.PrepareContext(ctx, listProjects); err != nil {
 		return nil, fmt.Errorf("error preparing query ListProjects: %w", err)
 	}
@@ -167,6 +206,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listSpanSummariesByTraceStmt, err = db.PrepareContext(ctx, listSpanSummariesByTrace); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSpanSummariesByTrace: %w", err)
+	}
+	if q.listStaleVecDocsStmt, err = db.PrepareContext(ctx, listStaleVecDocs); err != nil {
+		return nil, fmt.Errorf("error preparing query ListStaleVecDocs: %w", err)
 	}
 	if q.listTraceIDsAfterStmt, err = db.PrepareContext(ctx, listTraceIDsAfter); err != nil {
 		return nil, fmt.Errorf("error preparing query ListTraceIDsAfter: %w", err)
@@ -192,11 +234,23 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.putAISettingStmt, err = db.PrepareContext(ctx, putAISetting); err != nil {
 		return nil, fmt.Errorf("error preparing query PutAISetting: %w", err)
 	}
+	if q.putVecStmt, err = db.PrepareContext(ctx, putVec); err != nil {
+		return nil, fmt.Errorf("error preparing query PutVec: %w", err)
+	}
+	if q.putVecDocStmt, err = db.PrepareContext(ctx, putVecDoc); err != nil {
+		return nil, fmt.Errorf("error preparing query PutVecDoc: %w", err)
+	}
 	if q.recomputeTraceSpanTotalsStmt, err = db.PrepareContext(ctx, recomputeTraceSpanTotals); err != nil {
 		return nil, fmt.Errorf("error preparing query RecomputeTraceSpanTotals: %w", err)
 	}
 	if q.rollupTraceStmt, err = db.PrepareContext(ctx, rollupTrace); err != nil {
 		return nil, fmt.Errorf("error preparing query RollupTrace: %w", err)
+	}
+	if q.sampleVecDocsStmt, err = db.PrepareContext(ctx, sampleVecDocs); err != nil {
+		return nil, fmt.Errorf("error preparing query SampleVecDocs: %w", err)
+	}
+	if q.spanVersionStmt, err = db.PrepareContext(ctx, spanVersion); err != nil {
+		return nil, fmt.Errorf("error preparing query SpanVersion: %w", err)
 	}
 	if q.touchAIThreadStmt, err = db.PrepareContext(ctx, touchAIThread); err != nil {
 		return nil, fmt.Errorf("error preparing query TouchAIThread: %w", err)
@@ -237,9 +291,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing addAIUsageStmt: %w", cerr)
 		}
 	}
+	if q.advanceVecStateStmt != nil {
+		if cerr := q.advanceVecStateStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing advanceVecStateStmt: %w", cerr)
+		}
+	}
 	if q.claimBatchStmt != nil {
 		if cerr := q.claimBatchStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing claimBatchStmt: %w", cerr)
+		}
+	}
+	if q.countProjectRowsStmt != nil {
+		if cerr := q.countProjectRowsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countProjectRowsStmt: %w", cerr)
 		}
 	}
 	if q.countSessionsStmt != nil {
@@ -255,6 +319,11 @@ func (q *Queries) Close() error {
 	if q.countTracesBySessionStmt != nil {
 		if cerr := q.countTracesBySessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countTracesBySessionStmt: %w", cerr)
+		}
+	}
+	if q.countVecDocsStmt != nil {
+		if cerr := q.countVecDocsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countVecDocsStmt: %w", cerr)
 		}
 	}
 	if q.createAIRunStmt != nil {
@@ -282,6 +351,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing createSpanStmt: %w", cerr)
 		}
 	}
+	if q.createVecStateStmt != nil {
+		if cerr := q.createVecStateStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing createVecStateStmt: %w", cerr)
+		}
+	}
 	if q.deleteAISettingStmt != nil {
 		if cerr := q.deleteAISettingStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteAISettingStmt: %w", cerr)
@@ -295,6 +369,21 @@ func (q *Queries) Close() error {
 	if q.deleteProjectStmt != nil {
 		if cerr := q.deleteProjectStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteProjectStmt: %w", cerr)
+		}
+	}
+	if q.deleteSomeVecDocsStmt != nil {
+		if cerr := q.deleteSomeVecDocsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteSomeVecDocsStmt: %w", cerr)
+		}
+	}
+	if q.deleteVecDocStmt != nil {
+		if cerr := q.deleteVecDocStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteVecDocStmt: %w", cerr)
+		}
+	}
+	if q.deleteVecStateStmt != nil {
+		if cerr := q.deleteVecStateStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteVecStateStmt: %w", cerr)
 		}
 	}
 	if q.getAIRunStmt != nil {
@@ -377,6 +466,21 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getTraceByExternalIDStmt: %w", cerr)
 		}
 	}
+	if q.getVecSpanStmt != nil {
+		if cerr := q.getVecSpanStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getVecSpanStmt: %w", cerr)
+		}
+	}
+	if q.getVecStateStmt != nil {
+		if cerr := q.getVecStateStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getVecStateStmt: %w", cerr)
+		}
+	}
+	if q.getVecTraceStmt != nil {
+		if cerr := q.getVecTraceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getVecTraceStmt: %w", cerr)
+		}
+	}
 	if q.indexNewRowsStmt != nil {
 		if cerr := q.indexNewRowsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing indexNewRowsStmt: %w", cerr)
@@ -400,6 +504,11 @@ func (q *Queries) Close() error {
 	if q.interruptAIRunsStmt != nil {
 		if cerr := q.interruptAIRunsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing interruptAIRunsStmt: %w", cerr)
+		}
+	}
+	if q.lastRowidsStmt != nil {
+		if cerr := q.lastRowidsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing lastRowidsStmt: %w", cerr)
 		}
 	}
 	if q.listAIRunsStmt != nil {
@@ -437,6 +546,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listCompareSpansStmt: %w", cerr)
 		}
 	}
+	if q.listNewVecSpansStmt != nil {
+		if cerr := q.listNewVecSpansStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listNewVecSpansStmt: %w", cerr)
+		}
+	}
+	if q.listNewVecTracesStmt != nil {
+		if cerr := q.listNewVecTracesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listNewVecTracesStmt: %w", cerr)
+		}
+	}
 	if q.listProjectsStmt != nil {
 		if cerr := q.listProjectsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listProjectsStmt: %w", cerr)
@@ -465,6 +584,11 @@ func (q *Queries) Close() error {
 	if q.listSpanSummariesByTraceStmt != nil {
 		if cerr := q.listSpanSummariesByTraceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSpanSummariesByTraceStmt: %w", cerr)
+		}
+	}
+	if q.listStaleVecDocsStmt != nil {
+		if cerr := q.listStaleVecDocsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listStaleVecDocsStmt: %w", cerr)
 		}
 	}
 	if q.listTraceIDsAfterStmt != nil {
@@ -507,6 +631,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing putAISettingStmt: %w", cerr)
 		}
 	}
+	if q.putVecStmt != nil {
+		if cerr := q.putVecStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing putVecStmt: %w", cerr)
+		}
+	}
+	if q.putVecDocStmt != nil {
+		if cerr := q.putVecDocStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing putVecDocStmt: %w", cerr)
+		}
+	}
 	if q.recomputeTraceSpanTotalsStmt != nil {
 		if cerr := q.recomputeTraceSpanTotalsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing recomputeTraceSpanTotalsStmt: %w", cerr)
@@ -515,6 +649,16 @@ func (q *Queries) Close() error {
 	if q.rollupTraceStmt != nil {
 		if cerr := q.rollupTraceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing rollupTraceStmt: %w", cerr)
+		}
+	}
+	if q.sampleVecDocsStmt != nil {
+		if cerr := q.sampleVecDocsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing sampleVecDocsStmt: %w", cerr)
+		}
+	}
+	if q.spanVersionStmt != nil {
+		if cerr := q.spanVersionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing spanVersionStmt: %w", cerr)
 		}
 	}
 	if q.touchAIThreadStmt != nil {
@@ -598,18 +742,25 @@ type Queries struct {
 	tx                                     *sql.Tx
 	aITokensOnStmt                         *sql.Stmt
 	addAIUsageStmt                         *sql.Stmt
+	advanceVecStateStmt                    *sql.Stmt
 	claimBatchStmt                         *sql.Stmt
+	countProjectRowsStmt                   *sql.Stmt
 	countSessionsStmt                      *sql.Stmt
 	countTracesStmt                        *sql.Stmt
 	countTracesBySessionStmt               *sql.Stmt
+	countVecDocsStmt                       *sql.Stmt
 	createAIRunStmt                        *sql.Stmt
 	createAIThreadStmt                     *sql.Stmt
 	createEngineTraceShellStmt             *sql.Stmt
 	createProjectStmt                      *sql.Stmt
 	createSpanStmt                         *sql.Stmt
+	createVecStateStmt                     *sql.Stmt
 	deleteAISettingStmt                    *sql.Stmt
 	deleteAIThreadStmt                     *sql.Stmt
 	deleteProjectStmt                      *sql.Stmt
+	deleteSomeVecDocsStmt                  *sql.Stmt
+	deleteVecDocStmt                       *sql.Stmt
+	deleteVecStateStmt                     *sql.Stmt
 	getAIRunStmt                           *sql.Stmt
 	getAIThreadStmt                        *sql.Stmt
 	getBatchStmt                           *sql.Stmt
@@ -626,11 +777,15 @@ type Queries struct {
 	getSpanPayloadStmt                     *sql.Stmt
 	getTraceStmt                           *sql.Stmt
 	getTraceByExternalIDStmt               *sql.Stmt
+	getVecSpanStmt                         *sql.Stmt
+	getVecStateStmt                        *sql.Stmt
+	getVecTraceStmt                        *sql.Stmt
 	indexNewRowsStmt                       *sql.Stmt
 	insertAIStepStmt                       *sql.Stmt
 	insertInterruptedAIStepsStmt           *sql.Stmt
 	insertSpanEventStmt                    *sql.Stmt
 	interruptAIRunsStmt                    *sql.Stmt
+	lastRowidsStmt                         *sql.Stmt
 	listAIRunsStmt                         *sql.Stmt
 	listAISettingsStmt                     *sql.Stmt
 	listAIStepsAfterStmt                   *sql.Stmt
@@ -638,12 +793,15 @@ type Queries struct {
 	listAIThreadsStmt                      *sql.Stmt
 	listCompareSemanticEventsStmt          *sql.Stmt
 	listCompareSpansStmt                   *sql.Stmt
+	listNewVecSpansStmt                    *sql.Stmt
+	listNewVecTracesStmt                   *sql.Stmt
 	listProjectsStmt                       *sql.Stmt
 	listSessionNarrativeSemanticEventsStmt *sql.Stmt
 	listSessionNarrativeTracesStmt         *sql.Stmt
 	listSessionsWithTraceCountStmt         *sql.Stmt
 	listSpanEventsByTraceStmt              *sql.Stmt
 	listSpanSummariesByTraceStmt           *sql.Stmt
+	listStaleVecDocsStmt                   *sql.Stmt
 	listTraceIDsAfterStmt                  *sql.Stmt
 	listTraceSessionExternalIDsStmt        *sql.Stmt
 	listTracesStmt                         *sql.Stmt
@@ -652,8 +810,12 @@ type Queries struct {
 	listTracesBySessionAscStmt             *sql.Stmt
 	lockTraceUUIDStmt                      *sql.Stmt
 	putAISettingStmt                       *sql.Stmt
+	putVecStmt                             *sql.Stmt
+	putVecDocStmt                          *sql.Stmt
 	recomputeTraceSpanTotalsStmt           *sql.Stmt
 	rollupTraceStmt                        *sql.Stmt
+	sampleVecDocsStmt                      *sql.Stmt
+	spanVersionStmt                        *sql.Stmt
 	touchAIThreadStmt                      *sql.Stmt
 	updateAIRunStmt                        *sql.Stmt
 	updateEngineTraceSummaryStmt           *sql.Stmt
@@ -670,18 +832,25 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		tx:                                     tx,
 		aITokensOnStmt:                         q.aITokensOnStmt,
 		addAIUsageStmt:                         q.addAIUsageStmt,
+		advanceVecStateStmt:                    q.advanceVecStateStmt,
 		claimBatchStmt:                         q.claimBatchStmt,
+		countProjectRowsStmt:                   q.countProjectRowsStmt,
 		countSessionsStmt:                      q.countSessionsStmt,
 		countTracesStmt:                        q.countTracesStmt,
 		countTracesBySessionStmt:               q.countTracesBySessionStmt,
+		countVecDocsStmt:                       q.countVecDocsStmt,
 		createAIRunStmt:                        q.createAIRunStmt,
 		createAIThreadStmt:                     q.createAIThreadStmt,
 		createEngineTraceShellStmt:             q.createEngineTraceShellStmt,
 		createProjectStmt:                      q.createProjectStmt,
 		createSpanStmt:                         q.createSpanStmt,
+		createVecStateStmt:                     q.createVecStateStmt,
 		deleteAISettingStmt:                    q.deleteAISettingStmt,
 		deleteAIThreadStmt:                     q.deleteAIThreadStmt,
 		deleteProjectStmt:                      q.deleteProjectStmt,
+		deleteSomeVecDocsStmt:                  q.deleteSomeVecDocsStmt,
+		deleteVecDocStmt:                       q.deleteVecDocStmt,
+		deleteVecStateStmt:                     q.deleteVecStateStmt,
 		getAIRunStmt:                           q.getAIRunStmt,
 		getAIThreadStmt:                        q.getAIThreadStmt,
 		getBatchStmt:                           q.getBatchStmt,
@@ -698,11 +867,15 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getSpanPayloadStmt:                     q.getSpanPayloadStmt,
 		getTraceStmt:                           q.getTraceStmt,
 		getTraceByExternalIDStmt:               q.getTraceByExternalIDStmt,
+		getVecSpanStmt:                         q.getVecSpanStmt,
+		getVecStateStmt:                        q.getVecStateStmt,
+		getVecTraceStmt:                        q.getVecTraceStmt,
 		indexNewRowsStmt:                       q.indexNewRowsStmt,
 		insertAIStepStmt:                       q.insertAIStepStmt,
 		insertInterruptedAIStepsStmt:           q.insertInterruptedAIStepsStmt,
 		insertSpanEventStmt:                    q.insertSpanEventStmt,
 		interruptAIRunsStmt:                    q.interruptAIRunsStmt,
+		lastRowidsStmt:                         q.lastRowidsStmt,
 		listAIRunsStmt:                         q.listAIRunsStmt,
 		listAISettingsStmt:                     q.listAISettingsStmt,
 		listAIStepsAfterStmt:                   q.listAIStepsAfterStmt,
@@ -710,12 +883,15 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listAIThreadsStmt:                      q.listAIThreadsStmt,
 		listCompareSemanticEventsStmt:          q.listCompareSemanticEventsStmt,
 		listCompareSpansStmt:                   q.listCompareSpansStmt,
+		listNewVecSpansStmt:                    q.listNewVecSpansStmt,
+		listNewVecTracesStmt:                   q.listNewVecTracesStmt,
 		listProjectsStmt:                       q.listProjectsStmt,
 		listSessionNarrativeSemanticEventsStmt: q.listSessionNarrativeSemanticEventsStmt,
 		listSessionNarrativeTracesStmt:         q.listSessionNarrativeTracesStmt,
 		listSessionsWithTraceCountStmt:         q.listSessionsWithTraceCountStmt,
 		listSpanEventsByTraceStmt:              q.listSpanEventsByTraceStmt,
 		listSpanSummariesByTraceStmt:           q.listSpanSummariesByTraceStmt,
+		listStaleVecDocsStmt:                   q.listStaleVecDocsStmt,
 		listTraceIDsAfterStmt:                  q.listTraceIDsAfterStmt,
 		listTraceSessionExternalIDsStmt:        q.listTraceSessionExternalIDsStmt,
 		listTracesStmt:                         q.listTracesStmt,
@@ -724,8 +900,12 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listTracesBySessionAscStmt:             q.listTracesBySessionAscStmt,
 		lockTraceUUIDStmt:                      q.lockTraceUUIDStmt,
 		putAISettingStmt:                       q.putAISettingStmt,
+		putVecStmt:                             q.putVecStmt,
+		putVecDocStmt:                          q.putVecDocStmt,
 		recomputeTraceSpanTotalsStmt:           q.recomputeTraceSpanTotalsStmt,
 		rollupTraceStmt:                        q.rollupTraceStmt,
+		sampleVecDocsStmt:                      q.sampleVecDocsStmt,
+		spanVersionStmt:                        q.spanVersionStmt,
 		touchAIThreadStmt:                      q.touchAIThreadStmt,
 		updateAIRunStmt:                        q.updateAIRunStmt,
 		updateEngineTraceSummaryStmt:           q.updateEngineTraceSummaryStmt,

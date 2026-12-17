@@ -260,7 +260,7 @@ func (r *run) work(ctx context.Context) (reason string, err error) {
 		if err := r.models.Recheck(ctx, r.projectID, &r.model); err != nil {
 			return "", err
 		}
-		if over, err := overDailyCap(ctx, r.store, &r.model); err != nil {
+		if over, err := ai.OverDailyCap(ctx, r.store, r.model.DailyTokenCap, 1); err != nil {
 			return "", err
 		} else if over {
 			return reasonDailyTokens, nil
@@ -508,7 +508,7 @@ func (r *run) count(ctx context.Context, used *llm.Usage, textBytes int) error {
 	r.record.InputTokens += input
 	r.record.OutputTokens += output
 	return r.save(ctx, &store.AIUsage{
-		Day: today(), Provider: r.record.Provider, Model: r.record.Model, InputTokens: input, OutputTokens: output,
+		Day: ai.Today(), Provider: r.record.Provider, Model: r.record.Model, InputTokens: input, OutputTokens: output,
 	}, store.AIStep{Kind: KindUsage, Data: encode(details{Usage: r.usage()})})
 }
 

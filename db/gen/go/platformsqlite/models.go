@@ -109,6 +109,17 @@ type SpanEvent struct {
 	CreatedAt         int64
 }
 
+type SpanVecState struct {
+	ProjectID     uuid.UUID
+	Model         string
+	Dim           int64
+	Redacted      int64
+	SpansThrough  int64
+	TracesThrough int64
+	RowsRead      int64
+	Generation    int64
+}
+
 type Trace struct {
 	ID                           uuid.UUID
 	ProjectID                    uuid.UUID

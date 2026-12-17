@@ -166,7 +166,8 @@ func postgresSchema(t *testing.T, pool *pgxpool.Pool) map[string]string {
 
 // sqliteSchema describes the platform tables of db. It leaves out the virtual table
 // fts_meta and its shadow tables, the search index that Postgres keeps in the
-// search_vector columns (#614).
+// search_vector columns (#614), and the tables of the semantic index, which only this store
+// has (#618).
 func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 	t.Helper()
 	described := map[string]string{}
@@ -174,7 +175,8 @@ func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 	rows, err := db.Query(`
 		SELECT m.name, c.name, c.type, c."notnull", COALESCE(c.dflt_value, '')
 		FROM sqlite_schema AS m, pragma_table_info(m.name) AS c
-		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table') AND m.name != 'schema_versions'`)
+		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table')
+		  AND m.name != 'schema_versions' AND m.name NOT LIKE 'span\_vec%' ESCAPE '\'`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -190,7 +192,8 @@ func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 		       (SELECT group_concat(COALESCE(x.name, 'expression') || iif(x."desc", ' DESC', ''), ', ' ORDER BY x.seqno)
 		        FROM pragma_index_xinfo(il.name) AS x WHERE x.key)
 		FROM sqlite_schema AS m, pragma_index_list(m.name) AS il
-		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table') AND m.name != 'schema_versions' AND il.origin != 'pk'`)
+		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table')
+		  AND m.name != 'schema_versions' AND m.name NOT LIKE 'span\_vec%' ESCAPE '\' AND il.origin != 'pk'`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -204,7 +207,8 @@ func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 	rows, err = db.Query(`
 		SELECT m.name || '.' || f."from", f."table" || '.' || f."to" || ' ON DELETE ' || f.on_delete
 		FROM sqlite_schema AS m, pragma_foreign_key_list(m.name) AS f
-		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table')`)
+		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table')
+		  AND m.name NOT LIKE 'span\_vec%' ESCAPE '\'`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {

@@ -1,0 +1,342 @@
+package sqlite_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/continua-ai/continua/internal/testutil"
+)
+
+// The tests of the vector index of the semantic search (#618).
+
+var testSpec = store.VecSpec{Model: "fake/model", Redacted: true}
+
+// vecWorld is a project whose vector index has two dimensions.
+type vecWorld struct {
+	store   *sqlite.Store
+	db      *sql.DB
+	project uuid.UUID
+}
+
+func newVecWorld(t *testing.T) *vecWorld {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	s := openStore(t, path)
+	w := &vecWorld{store: s, db: openFile(t, path), project: testutil.CreateProject(t, s).ID}
+	require.NoError(t, s.PrepareVecIndex(context.Background(), w.project, testSpec, 2))
+	return w
+}
+
+func (w *vecWorld) trace(t *testing.T, project uuid.UUID, name string) uuid.UUID {
+	t.Helper()
+	return testutil.UpsertTrace(t, w.store, &store.UpsertTraceParams{ProjectID: project, TraceID: name, Name: &name}).ID
+}
+
+func (w *vecWorld) span(t *testing.T, project, trace uuid.UUID, name, kind, status string) {
+	t.Helper()
+	testutil.UpsertSpan(t, w.store, &store.UpsertSpanParams{
+		ProjectID: project, TraceID: trace, SpanID: name, Name: name, Type: kind, Status: status, Level: "default",
+		StartTime: t0Time(), Output: json.RawMessage(`"out of ` + name + `"`),
+	})
+}
+
+// next reads a batch and gives each document a vector that points at angle(name).
+func (w *vecWorld) next(t *testing.T, limit int, angle func(name string) []float32) store.VecBatch {
+	t.Helper()
+	batch, err := w.store.NextVecBatch(context.Background(), w.project, testSpec, limit)
+	require.NoError(t, err)
+	for i := range batch.Docs {
+		doc := &batch.Docs[i]
+		doc.Hash, doc.Vector = doc.Name+doc.Message+doc.Output, angle(doc.Name)
+	}
+	return batch
+}
+
+func (w *vecWorld) save(t *testing.T, batch *store.VecBatch) bool {
+	t.Helper()
+	saved, err := w.store.SaveVecBatch(context.Background(), batch, nil)
+	require.NoError(t, err)
+	return saved
+}
+
+// index embeds everything that is left.
+func (w *vecWorld) index(t *testing.T, angle func(name string) []float32) {
+	t.Helper()
+	for {
+		batch := w.next(t, 3, angle)
+		require.True(t, w.save(t, &batch))
+		if batch.Done {
+			return
+		}
+	}
+}
+
+func right(string) []float32 { return []float32{1, 0} }
+
+// hashes returns the content_hash of each document that has a vector, in the order of the
+// ids: the last trace first, and the last span last.
+func (w *vecWorld) hashes(t *testing.T) []string {
+	t.Helper()
+	rows, err := w.db.Query("SELECT content_hash FROM span_vec_docs d JOIN span_vec v ON v.doc_id = d.doc_id ORDER BY d.doc_id")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, rows.Close()) }()
+	var got []string
+	for rows.Next() {
+		var hash string
+		require.NoError(t, rows.Scan(&hash))
+		got = append(got, hash)
+	}
+	require.NoError(t, rows.Err())
+	return got
+}
+
+func (w *vecWorld) coverage(t *testing.T) float64 {
+	t.Helper()
+	index, err := w.store.VecIndex(context.Background(), w.project, testSpec)
+	require.NoError(t, err)
+	return index.Coverage
+}
+
+// Every LLM, tool, agent or failed span and every named trace of the project gets one
+// document. A batch that was read and never saved leaves no gap, and one that a second
+// reader saved first is dropped.
+func TestVecIndexReadsEachDocumentOnce(t *testing.T) {
+	t.Parallel()
+	w := newVecWorld(t)
+	other := testutil.CreateProject(t, w.store).ID
+	var want []string
+	for i := range 8 {
+		name := fmt.Sprintf("t%d", i)
+		trace := w.trace(t, w.project, name)
+		w.span(t, other, w.trace(t, other, "other-"+name), "other-"+name, "llm", "completed")
+		want = append([]string{name}, want...)
+		for j, kind := range []string{"llm", "chain", "tool", "agent"} {
+			w.span(t, w.project, trace, fmt.Sprintf("%s-%s", name, kind), kind, "completed")
+			if j != 1 {
+				want = append(want, fmt.Sprintf(`%[1]s-%[2]s"out of %[1]s-%[2]s"`, name, kind))
+			}
+		}
+	}
+	assert.Zero(t, w.coverage(t))
+
+	abandoned := w.next(t, 5, right)
+	require.Len(t, abandoned.Docs, 5)
+	first := w.next(t, 5, right)
+	require.Equal(t, abandoned.Docs, first.Docs)
+	require.True(t, w.save(t, &first))
+	require.False(t, w.save(t, &abandoned), "the index moved after this batch was read")
+	assert.InDelta(t, 5.0/40, w.coverage(t), 1e-9)
+
+	w.index(t, right)
+	assert.Equal(t, want, w.hashes(t))
+	assert.InDelta(t, 1, w.coverage(t), 0)
+}
+
+// A document follows its row: a changed span is read again, a span that fails gets a
+// document, and so does its trace's first error.
+func TestVecIndexFollowsWrites(t *testing.T) {
+	t.Parallel()
+	w := newVecWorld(t)
+	trace := w.trace(t, w.project, "t1")
+	w.span(t, w.project, trace, "ask", "llm", "running")
+	w.span(t, w.project, trace, "step", "chain", "running")
+	w.index(t, right)
+	assert.Equal(t, []string{"t1", `ask"out of ask"`}, w.hashes(t))
+
+	w.span(t, w.project, trace, "ask", "llm", "running") // Nothing changes.
+	batch := w.next(t, 10, right)
+	assert.Empty(t, batch.Docs)
+	require.True(t, batch.Done)
+
+	testutil.UpsertSpan(t, w.store, &store.UpsertSpanParams{
+		ProjectID: w.project, TraceID: trace, SpanID: "step", Name: "step", Type: "chain", Status: "failed", Level: "default",
+		StatusMessage: testutil.Ptr("card declined"), StartTime: t0Time(),
+	})
+	testutil.UpsertSpan(t, w.store, &store.UpsertSpanParams{
+		ProjectID: w.project, TraceID: trace, SpanID: "ask", Name: "ask", Type: "llm", Status: "completed", Level: "default",
+		StartTime: t0Time(), Output: json.RawMessage(`"refund"`),
+	})
+	assert.Less(t, w.coverage(t), 1.0)
+	w.index(t, right)
+	assert.Equal(t, []string{"t1card declined", `ask"refund"`, `stepcard declined"out of step"`}, w.hashes(t))
+}
+
+// A row that changes while its batch is out is read again.
+func TestVecIndexReadsARowAgainThatChangedInABatch(t *testing.T) {
+	t.Parallel()
+	w := newVecWorld(t)
+	trace := w.trace(t, w.project, "t1")
+	testutil.UpsertTrace(t, w.store, &store.UpsertTraceParams{ProjectID: w.project, TraceID: "unnamed"})
+	w.span(t, w.project, trace, "ask", "llm", "running")
+	w.span(t, w.project, trace, "step", "chain", "running")
+
+	batch := w.next(t, 10, right)
+	require.Len(t, batch.Docs, 2)
+	testutil.UpsertSpan(t, w.store, &store.UpsertSpanParams{
+		ProjectID: w.project, TraceID: trace, SpanID: "ask", Name: "ask", Type: "llm", Status: "completed", Level: "default",
+		StartTime: t0Time(), Output: json.RawMessage(`"refund"`),
+	})
+	w.span(t, w.project, trace, "step", "chain", "failed")
+	testutil.UpsertTrace(t, w.store, &store.UpsertTraceParams{ProjectID: w.project, TraceID: "unnamed", Name: testutil.Ptr("named")})
+	require.True(t, w.save(t, &batch))
+
+	w.index(t, right)
+	assert.Equal(t, []string{"named", "t1", `ask"refund"`, `step"out of step"`}, w.hashes(t))
+}
+
+// A row that changed before the index read it is in a batch once.
+func TestVecIndexReadsAChangedNewRowOnce(t *testing.T) {
+	t.Parallel()
+	w := newVecWorld(t)
+	trace := w.trace(t, w.project, "t1")
+	w.span(t, w.project, trace, "ask", "llm", "running")
+	w.span(t, w.project, trace, "ask", "llm", "completed")
+	testutil.UpsertTrace(t, w.store, &store.UpsertTraceParams{ProjectID: w.project, TraceID: "t1", Name: testutil.Ptr("renamed")})
+
+	batch := w.next(t, 10, right)
+	assert.Len(t, batch.Docs, 2)
+	assert.True(t, batch.Done)
+	require.True(t, w.save(t, &batch))
+	assert.Equal(t, []string{"renamed", `ask"out of ask"`}, w.hashes(t))
+	assert.InDelta(t, 1, w.coverage(t), 0)
+}
+
+// A project delete takes its vectors with it. New rows then take the rowids of the deleted
+// ones, and the index of another project does not miss them.
+func TestVecIndexAfterADelete(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w := newVecWorld(t)
+	w.span(t, w.project, w.trace(t, w.project, "t1"), "a", "llm", "completed")
+	other := testutil.CreateProject(t, w.store).ID
+	require.NoError(t, w.store.PrepareVecIndex(ctx, other, testSpec, 2))
+	for _, name := range []string{"x", "y", "z"} {
+		w.span(t, other, w.trace(t, other, name), name, "llm", "completed")
+	}
+	w.index(t, right)
+	mine := w.project
+	w.project = other
+	w.index(t, right)
+	require.Len(t, w.hashes(t), 8)
+	w.project = mine
+	stale := w.next(t, 10, right)
+
+	require.NoError(t, w.store.DeleteProject(ctx, other))
+	assert.Equal(t, []string{"t1", `a"out of a"`}, w.hashes(t))
+	w.span(t, w.project, w.trace(t, w.project, "t2"), "b", "llm", "completed")
+	assert.False(t, w.save(t, &stale), "the rowids of this batch can name other rows now")
+	w.index(t, right)
+	assert.Equal(t, []string{"t2", "t1", `a"out of a"`, `b"out of b"`}, w.hashes(t))
+
+	require.NoError(t, w.store.DeleteVecIndex(ctx, w.project))
+	assert.Empty(t, w.hashes(t))
+	_, err := w.store.NextVecBatch(ctx, w.project, testSpec, 10)
+	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+// Another model, dimension or redaction starts the index again.
+func TestPrepareVecIndexStartsAgainForANewSpec(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w := newVecWorld(t)
+	w.trace(t, w.project, "t1")
+	for _, next := range []struct {
+		spec store.VecSpec
+		dim  int
+	}{
+		{store.VecSpec{Model: "fake/other", Redacted: true}, 2},
+		{testSpec, 2},
+		{testSpec, 3},
+		{testSpec, 2},
+		{store.VecSpec{Model: "fake/model"}, 2},
+		{testSpec, 2},
+	} {
+		require.NoError(t, w.store.PrepareVecIndex(ctx, w.project, next.spec, next.dim))
+		assert.Empty(t, w.hashes(t), next)
+		if next.spec == testSpec && next.dim == 2 {
+			w.index(t, right)
+			require.NoError(t, w.store.PrepareVecIndex(ctx, w.project, next.spec, next.dim))
+			assert.Len(t, w.hashes(t), 1, "the same spec keeps the index")
+		}
+	}
+	require.ErrorIs(t, w.store.PrepareVecIndex(ctx, uuid.New(), testSpec, 2), store.ErrNotFound)
+}
+
+// A search ranks every document that passes the filters, so a filter that only the farthest
+// one passes finds it. A trace ranks by the nearest of its documents.
+func TestNearestSearch(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w := newVecWorld(t)
+	angles := map[string][]float32{"t-near": {0, 1}, "t-far": {-1, 0}, "t-mid": {0, 1}, "near": {1, 0}, "far": {-1, 0.1}, "mid": {1, 1}}
+	for _, name := range []string{"mid", "far", "near"} {
+		w.span(t, w.project, w.trace(t, w.project, "t-"+name), name, "llm", "completed")
+	}
+	w.trace(t, w.project, "t-late")
+	w.index(t, func(name string) []float32 {
+		if vector, ok := angles[name]; ok {
+			return vector
+		}
+		return []float32{-1, -1}
+	})
+	other := testutil.CreateProject(t, w.store).ID
+	w.span(t, other, w.trace(t, other, "t-other"), "other", "llm", "completed")
+
+	spans := func(filters ...store.Filter) []string {
+		found, err := w.store.SearchSpans(ctx, store.SpanSearch{
+			Scope: store.BoundScope(w.project), Near: []float32{2, 0}, Filters: filters, Limit: 10,
+		})
+		require.NoError(t, err)
+		names := make([]string, len(found))
+		for i := range found {
+			names[i] = found[i].Name
+		}
+		return names
+	}
+	assert.Equal(t, []string{"near", "mid", "far"}, spans())
+	assert.Equal(t, []string{"far"}, spans(store.Filter{Field: store.FieldName, Op: store.OpContains, Value: "fa"}))
+	assert.Equal(t, []string{"mid"}, spans(store.Filter{Field: "trace_name", Op: store.OpEq, Value: "t-mid"}))
+
+	traces := func(limit, offset int32, filters ...store.Filter) ([]string, int64) {
+		found, err := w.store.ListTracesFiltered(ctx, store.TraceFilter{
+			Scope: store.BoundScope(w.project), Near: []float32{2, 0}, Filters: filters, Limit: limit, Offset: offset,
+		})
+		require.NoError(t, err)
+		names := make([]string, len(found.Traces))
+		for i := range found.Traces {
+			names[i] = *found.Traces[i].Name
+		}
+		return names, found.Total
+	}
+	names, total := traces(2, 0)
+	assert.Equal(t, []string{"t-near", "t-mid"}, names)
+	assert.Equal(t, int64(4), total)
+	names, _ = traces(2, 2)
+	assert.Equal(t, []string{"t-late", "t-far"}, names)
+	names, total = traces(10, 0, store.Filter{Field: store.FieldKind, Op: store.OpEq, Value: "llm"},
+		store.Filter{Field: store.FieldName, Op: store.OpEq, Value: "t-far"})
+	assert.Equal(t, []string{"t-far"}, names)
+	assert.Equal(t, int64(1), total)
+}
+
+// The estimate of a first index comes from the spans of the newest traces.
+func TestVecIndexEstimate(t *testing.T) {
+	t.Parallel()
+	w := newVecWorld(t)
+	trace := w.trace(t, w.project, "t1")
+	w.span(t, w.project, trace, "abcd", "llm", "completed") // 4 bytes and "out of abcd" in quotes
+	w.span(t, w.project, trace, "skip", "chain", "completed")
+	index, err := w.store.VecIndex(context.Background(), w.project, testSpec)
+	require.NoError(t, err)
+	assert.Equal(t, store.VecIndex{RemainingDocs: 2, RemainingBytes: 26}, index)
+}

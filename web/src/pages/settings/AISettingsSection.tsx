@@ -1,10 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
-import { Lock, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import { useId, useState, type FormEvent } from 'react';
+import { RefreshCw } from 'lucide-react';
 import {
   ApiError,
   fetchAISettings,
-  fetchProjects,
   testAISettings,
   updateAISettings,
   type AICapabilities,
@@ -13,6 +12,7 @@ import {
 } from '../../api/client';
 import { Btn } from '../../components/DebuggerKit';
 import { DateTime } from '../../components/ui/DateTime';
+import { ConsentDialog, Fact, Field, ProviderOptions } from './AIControls';
 import { SettingsSection } from './SettingsSection';
 
 type ModelField = 'provider' | 'base_url' | 'model' | 'fast_model';
@@ -28,26 +28,11 @@ const FIELD_ENV: Record<ModelField, string> = {
   fast_model: 'CONTINUA_AI_FAST_MODEL',
 };
 
-const PROVIDER_LABELS: Record<string, string> = {
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-  openrouter: 'OpenRouter',
-  ollama: 'Ollama',
-  lmstudio: 'LM Studio',
-  llamacpp: 'llama.cpp server',
-};
-
 const KEY_SOURCE_LABELS = {
   env: 'the environment',
   keychain: 'the OS keychain',
   file: 'credentials.json',
 } as const;
-
-function fieldClass(readOnly: boolean): string {
-  return `h-8 w-full min-w-0 rounded-[3px] border border-line-strong px-2 font-mono text-[13px] outline-none focus-visible:border-accent ${
-    readOnly ? 'cursor-not-allowed border-dashed bg-code text-fg-2' : 'bg-panel text-fg'
-  }`;
-}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Unknown error';
@@ -300,8 +285,6 @@ function AISettingsForm({
   };
 
   const envNote = (field: ModelField) => (locked(field) ? `Set by ${FIELD_ENV[field]}` : undefined);
-  const hostedProviders = settings.providers.filter((p) => p.needs_key);
-  const localProviders = settings.providers.filter((p) => !p.needs_key);
 
   return (
     <div className="flex flex-col gap-4">
@@ -327,21 +310,7 @@ function AISettingsForm({
                 value={provider}
                 onChange={(event) => changeProvider(event.target.value)}
               >
-                <option value="">None</option>
-                <optgroup label="Hosted, with your API key">
-                  {hostedProviders.map((p) => (
-                    <option key={p.name} value={p.name}>
-                      {PROVIDER_LABELS[p.name] ?? p.name}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Local endpoint">
-                  {localProviders.map((p) => (
-                    <option key={p.name} value={p.name}>
-                      {PROVIDER_LABELS[p.name] ?? p.name}
-                    </option>
-                  ))}
-                </optgroup>
+                <ProviderOptions providers={settings.providers} />
               </select>
             )}
           </Field>
@@ -507,43 +476,14 @@ function AISettingsForm({
 
       {consentOpen ? (
         <ConsentDialog
+          acceptLabel="Agree and test"
           host={settings.remote_host}
-          keySet={settings.api_key.set}
+          keySender={settings.api_key.set ? 'The connection test' : undefined}
           projectId={projectId}
           redact={settings.redact}
           onAccept={() => void acceptConsent()}
           onCancel={() => setConsentOpen(false)}
         />
-      ) : null}
-    </div>
-  );
-}
-
-function Field({
-  children,
-  label,
-  note,
-  readOnly = false,
-}: {
-  children: (control: { id: string; className: string; 'aria-describedby'?: string }) => ReactNode;
-  label: string;
-  note?: string;
-  readOnly?: boolean;
-}) {
-  const id = useId();
-  const noteId = `${id}-note`;
-
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <label htmlFor={id} className="inline-flex items-center gap-1 text-xs text-fg-2">
-        {label}
-        {readOnly ? <Lock aria-hidden="true" className="h-3 w-3 text-fg-3" /> : null}
-      </label>
-      {children({ id, className: fieldClass(readOnly), 'aria-describedby': note ? noteId : undefined })}
-      {note ? (
-        <p id={noteId} className="m-0 text-[11px] text-fg-3">
-          {note}
-        </p>
       ) : null}
     </div>
   );
@@ -561,9 +501,9 @@ function CapabilitiesSummary({ capabilities }: { capabilities?: AICapabilities }
   return (
     <div className="flex flex-col gap-1.5">
       <dl className="m-0 flex flex-wrap gap-x-6 gap-y-1 text-xs">
-        <Capability label="Tool calls" value={capabilities.tools ? 'Yes' : 'No'} />
-        <Capability label="Parallel tool calls" value={capabilities.parallel_tools ? 'Yes' : 'No'} />
-        <Capability label="Tested" value={<DateTime relative value={capabilities.tested_at} />} />
+        <Fact label="Tool calls" value={capabilities.tools ? 'Yes' : 'No'} />
+        <Fact label="Parallel tool calls" value={capabilities.parallel_tools ? 'Yes' : 'No'} />
+        <Fact label="Tested" value={<DateTime relative value={capabilities.tested_at} />} />
       </dl>
       {capabilities.tools ? null : (
         <p className="m-0 text-xs text-warn">
@@ -571,99 +511,6 @@ function CapabilitiesSummary({ capabilities }: { capabilities?: AICapabilities }
           stays off.
         </p>
       )}
-    </div>
-  );
-}
-
-function Capability({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="flex gap-1.5">
-      <dt className="text-fg-3">{label}</dt>
-      <dd className="m-0 font-medium text-fg">{value}</dd>
-    </div>
-  );
-}
-
-function ConsentDialog({
-  host,
-  keySet,
-  projectId,
-  redact,
-  onAccept,
-  onCancel,
-}: {
-  host: string;
-  keySet: boolean;
-  projectId?: string;
-  redact: boolean;
-  onAccept: () => void;
-  onCancel: () => void;
-}) {
-  const titleId = useId();
-  const projectsQuery = useQuery({ queryKey: ['projects'], queryFn: fetchProjects });
-  const projectName =
-    projectsQuery.data?.projects.find((project) => project.id === projectId)?.name ??
-    'this project';
-  const hostName = <span className="font-mono text-fg">{host}</span>;
-  const project = <span className="font-semibold text-fg">{projectName}</span>;
-
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [onCancel]);
-
-  return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="w-full max-w-md rounded-[3px] border border-line-strong bg-panel text-fg shadow-2xl"
-      >
-        <div className="flex items-start gap-3 border-b border-line px-5 py-4">
-          <ShieldAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
-          <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="m-0 text-[15px] font-semibold">
-              Send data to {host}?
-            </h2>
-            {keySet ? (
-              <p className="m-0 mt-1.5 text-[13px] text-fg-2">
-                The connection test sends your API key to {hostName}.
-              </p>
-            ) : null}
-            <p className="m-0 mt-1.5 text-[13px] text-fg-2">
-              After you agree, the AI features can send trace data to {hostName}. The consent
-              covers this host for all projects, not only {project}.
-            </p>
-            <p className="m-0 mt-1.5 text-xs text-fg-3">
-              {redact
-                ? `Redaction is on for ${projectName}: secrets and PII become placeholders first.`
-                : `Redaction is off for ${projectName}.`}
-            </p>
-          </div>
-          <button
-            type="button"
-            aria-label="Close"
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] text-fg-3 hover:bg-hover hover:text-fg"
-            onClick={onCancel}
-          >
-            <X aria-hidden="true" className="h-3.5 w-3.5" />
-          </button>
-        </div>
-        <div className="flex justify-end gap-2 px-5 py-3.5">
-          <Btn autoFocus kind="secondary" type="button" onClick={onCancel}>
-            Cancel
-          </Btn>
-          <Btn kind="primary" type="button" onClick={onAccept}>
-            Agree and test
-          </Btn>
-        </div>
-      </div>
     </div>
   );
 }

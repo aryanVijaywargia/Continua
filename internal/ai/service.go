@@ -169,8 +169,8 @@ func (s *Service) effective(stored map[string]string) modelConfig {
 	return cfg
 }
 
-func (c *modelConfig) dailyTokenCap() (int64, error) {
-	value := c.stored[settingDailyCap]
+func dailyTokenCap(stored map[string]string) (int64, error) {
+	value := stored[settingDailyCap]
 	if value == "" {
 		return DefaultDailyTokenCap, nil
 	}
@@ -201,7 +201,7 @@ func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, 
 	if err != nil {
 		return Settings{}, err
 	}
-	dailyCap, err := cfg.dailyTokenCap()
+	dailyCap, err := dailyTokenCap(cfg.stored)
 	if err != nil {
 		return Settings{}, err
 	}
@@ -218,7 +218,7 @@ func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, 
 		return settings, nil
 	}
 
-	key, source, err := s.keys.get(cfg.provider)
+	key, source, err := s.keys.get(cfg.provider, true)
 	if err != nil {
 		return Settings{}, err
 	}
@@ -283,11 +283,9 @@ func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) err
 	cfg = s.effective(cfg.stored)
 
 	if u.ConsentHost != nil {
-		host := strings.ToLower(strings.TrimSpace(*u.ConsentHost))
-		if remote := remoteHost(cfg.baseURL); host == "" || host != remote {
-			return fmt.Errorf("%w: consent_host %q is not the provider's remote host %q", ErrInvalidSetting, host, remote)
+		if err := consentTo(*u.ConsentHost, cfg.baseURL, values); err != nil {
+			return err
 		}
-		values[consentPrefix+host] = time.Now().UTC().Format(time.RFC3339)
 	}
 	if u.Redact != nil {
 		values[redactPrefix+projectID.String()] = ""
@@ -302,7 +300,7 @@ func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) err
 		values[settingDailyCap] = strconv.FormatInt(*u.DailyTokenCap, 10)
 	}
 	if u.APIKey != nil {
-		if err := s.putKey(cfg.provider, strings.TrimSpace(*u.APIKey)); err != nil {
+		if err := s.putKey(cfg.provider, strings.TrimSpace(*u.APIKey), true); err != nil {
 			return err
 		}
 	}
@@ -312,12 +310,24 @@ func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) err
 	return nil
 }
 
+// consentTo adds the user's agreement to send data to host to values. host must be the
+// remote host of baseURL.
+func consentTo(host, baseURL string, values map[string]string) error {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if remote := remoteHost(baseURL); host == "" || host != remote {
+		return fmt.Errorf("%w: consent_host %q is not the provider's remote host %q", ErrInvalidSetting, host, remote)
+	}
+	values[consentPrefix+host] = time.Now().UTC().Format(time.RFC3339)
+	return nil
+}
+
 // putKey stores key as the key of provider, or deletes the stored key when key is "".
-func (s *Service) putKey(provider, key string) error {
+// shared is as in keyStore.get.
+func (s *Service) putKey(provider, key string, shared bool) error {
 	if provider == "" {
 		return fmt.Errorf("%w: api_key needs a provider", ErrInvalidSetting)
 	}
-	_, source, err := s.keys.get(provider)
+	_, source, err := s.keys.get(provider, shared)
 	if err != nil {
 		return err
 	}
@@ -360,7 +370,7 @@ func (s *Service) Model(ctx context.Context, projectID uuid.UUID, fast bool) (Mo
 	if err != nil {
 		return Model{}, err
 	}
-	dailyCap, err := cfg.dailyTokenCap()
+	dailyCap, err := dailyTokenCap(cfg.stored)
 	if err != nil {
 		return Model{}, err
 	}
@@ -388,7 +398,7 @@ func (s *Service) Recheck(ctx context.Context, projectID uuid.UUID, m *Model) er
 	if !m.Redact && redacts(cfg.stored, projectID) {
 		return errors.New("redaction is on now, and this run sends its data unredacted: ask again")
 	}
-	m.DailyTokenCap, err = cfg.dailyTokenCap()
+	m.DailyTokenCap, err = dailyTokenCap(cfg.stored)
 	return err
 }
 
@@ -402,7 +412,7 @@ func (s *Service) provider(cfg *modelConfig, model string) (llm.Provider, error)
 	if err != nil {
 		return nil, err
 	}
-	key, _, err := s.keys.get(cfg.provider)
+	key, _, err := s.keys.get(cfg.provider, true)
 	if err != nil {
 		return nil, err
 	}

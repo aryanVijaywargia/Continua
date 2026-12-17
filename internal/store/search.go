@@ -44,6 +44,9 @@ type TraceFilter struct {
 	// After keeps the traces that follow it when the order is newest first, which needs
 	// no Query and no SortDir. TraceSearchResult.Total counts the others too.
 	After *TracePosition
+	// Near, which needs a VecStore, keeps the traces that have a vector, or a span with one,
+	// and orders them by their nearest vector to this one. It needs no Query.
+	Near []float32
 }
 
 // TraceSearchResult contains the results of a trace search.
@@ -106,6 +109,9 @@ type SpanSearch struct {
 	Filters []Filter // the span and its trace must pass every one
 	Limit   int32
 	Offset  int32
+	// Near, which needs a VecStore, replaces the Query: it finds the spans that have a
+	// vector, the nearest to this one first.
+	Near []float32
 }
 
 // Validate returns the conditions of s.Filters. It fails with ErrInvalidQuery, and with

@@ -603,7 +603,7 @@ func TestDailyTokenCap(t *testing.T) {
 		ToolCalls: []llm.ToolCall{llmtest.Call("list_spans", fmt.Sprintf(`{"id":%q}`, uuid.New()))},
 		Usage:     llm.Usage{InputTokens: 900_000, OutputTokens: 200_000},
 	})
-	used, err := w.store.AITokensOn(context.Background(), today())
+	used, err := w.store.AITokensOn(context.Background(), ai.Today())
 	require.NoError(t, err)
 	w.models.model.DailyTokenCap = used + 1_000_000
 
@@ -613,7 +613,7 @@ func TestDailyTokenCap(t *testing.T) {
 	assert.Len(t, w.script.Requests(), 1)
 
 	_, err = w.Start(context.Background(), w.project.ID, w.thread.ID, fast("And now?"))
-	require.ErrorIs(t, err, ErrDailyCap)
+	require.ErrorIs(t, err, ai.ErrDailyCap)
 }
 
 func TestCancelStopsARun(t *testing.T) {

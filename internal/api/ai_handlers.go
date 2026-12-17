@@ -134,6 +134,12 @@ func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "consent_required", err.Error())
 	case errors.Is(err, ai.ErrProvider):
 		writeError(w, http.StatusBadGateway, "provider_error", err.Error())
+	case errors.Is(err, ai.ErrSemanticOff):
+		writeError(w, http.StatusConflict, "semantic_off", err.Error())
+	case errors.Is(err, store.ErrNoVecStore):
+		writeError(w, http.StatusNotImplemented, "semantic_unsupported", err.Error())
+	case errors.Is(err, errRemoteClient):
+		writeError(w, http.StatusForbidden, "remote_client", err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "The project has no such thread or run")
 	case errors.Is(err, agent.ErrInvalidRequest):
@@ -144,7 +150,7 @@ func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "tools_required", err.Error())
 	case errors.Is(err, agent.ErrTooManyRuns):
 		writeError(w, http.StatusTooManyRequests, "too_many_runs", err.Error())
-	case errors.Is(err, agent.ErrDailyCap):
+	case errors.Is(err, ai.ErrDailyCap):
 		writeError(w, http.StatusTooManyRequests, "daily_token_cap", err.Error())
 	case errors.Is(err, agent.ErrStopping):
 		writeError(w, http.StatusServiceUnavailable, "server_stopping", err.Error())

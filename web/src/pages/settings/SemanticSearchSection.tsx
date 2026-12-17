@@ -1,0 +1,335 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState, type FormEvent } from 'react';
+import { RefreshCw } from 'lucide-react';
+import {
+  deleteSemanticIndex,
+  fetchAISettings,
+  fetchSemanticSettings,
+  updateSemanticSettings,
+  type SemanticSettings,
+  type SemanticSettingsUpdate,
+} from '../../api/client';
+import { Btn } from '../../components/DebuggerKit';
+import { formatTokens } from '../../utils/format';
+import { queryErrorMessage } from '../traceDetail/queryError';
+import { ConsentDialog, Fact, Field, ProviderOptions } from './AIControls';
+import { SettingsSection } from './SettingsSection';
+
+type Draft = Pick<SemanticSettingsUpdate, 'enabled' | 'provider' | 'base_url' | 'model'>;
+
+/**
+ * The embedding model and the index of the semantic search. It shows with the AI
+ * section, whose query it shares.
+ */
+export function SemanticSearchSection({ projectId }: { projectId?: string }) {
+  const queryClient = useQueryClient();
+  const { data: aiSettings } = useQuery({
+    queryKey: ['ai-settings', projectId ?? null],
+    queryFn: fetchAISettings,
+  });
+  const queryKey = ['ai-semantic', projectId ?? null];
+  const { data, error, isFetching, refetch } = useQuery({
+    queryKey,
+    queryFn: fetchSemanticSettings,
+    enabled: aiSettings !== undefined,
+  });
+
+  if (!aiSettings || (!data && !error)) {
+    return null;
+  }
+
+  return (
+    <SettingsSection
+      title="Semantic search"
+      description="Finds traces and spans by meaning, for the copilot and MCP clients. An embedding model reads the text of each LLM, tool, agent and failed span."
+    >
+      {!data ? (
+        <p role="alert" className="m-0 text-xs text-err">
+          The semantic search settings failed to load: {queryErrorMessage(error)}
+        </p>
+      ) : data.supported ? (
+        <SemanticSearchForm
+          projectId={projectId}
+          redact={aiSettings.redact}
+          refreshing={isFetching}
+          settings={data}
+          onChange={(next) => queryClient.setQueryData(queryKey, next)}
+          onRefresh={() => void refetch()}
+        />
+      ) : (
+        <p className="m-0 text-xs text-fg-2">
+          This server stores its data in Postgres. Semantic search needs the default SQLite store.
+        </p>
+      )}
+    </SettingsSection>
+  );
+}
+
+function SemanticSearchForm({
+  projectId,
+  redact,
+  refreshing,
+  settings,
+  onChange,
+  onRefresh,
+}: {
+  projectId?: string;
+  redact: boolean;
+  refreshing: boolean;
+  settings: SemanticSettings;
+  onChange: (next: SemanticSettings) => void;
+  onRefresh: () => void;
+}) {
+  const [draft, setDraft] = useState<Draft>({});
+  // As in AISettingsForm, the new key lives only here until Save sends it.
+  const [apiKey, setApiKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
+  const [consentOpen, setConsentOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const current = { ...settings, ...draft };
+  const provider = settings.providers.find((p) => p.name === current.provider);
+  const savedProvider = current.provider === settings.provider;
+  const dirty =
+    apiKey.trim() !== '' ||
+    (['enabled', 'provider', 'base_url', 'model'] as const).some((field) => current[field] !== settings[field]);
+
+  const edit = (change: Draft) => {
+    setDraft((previous) => ({ ...previous, ...change }));
+    setNotice('');
+  };
+
+  const changeProvider = (name: string) => {
+    const defaults = settings.providers.find((p) => p.name === name);
+    const saved = name === settings.provider;
+    edit({
+      provider: name,
+      base_url: saved ? settings.base_url : (defaults?.base_url ?? ''),
+      model: saved ? settings.model : (defaults?.embedding_model ?? ''),
+    });
+  };
+
+  const run = async (action: string, work: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    setNotice('');
+    try {
+      await work();
+    } catch (err) {
+      setError(`${action} failed: ${queryErrorMessage(err)}`);
+    }
+    setBusy(false);
+  };
+
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    void run('Save', async () => {
+      const next = await updateSemanticSettings({
+        ...draft,
+        ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+      });
+      onChange(next);
+      setDraft({});
+      setApiKey('');
+      if (next.enabled && next.consent_required) {
+        setConsentOpen(true);
+      } else {
+        setNotice('Saved.');
+      }
+    });
+  };
+
+  const acceptConsent = () => {
+    setConsentOpen(false);
+    void run('Saving the consent', async () => {
+      onChange(await updateSemanticSettings({ consent_host: settings.remote_host }));
+      setNotice('Saved.');
+    });
+  };
+
+  const deleteIndex = () => {
+    setConfirmDelete(false);
+    void run('Deleting the index', async () => {
+      onChange(await deleteSemanticIndex());
+      setNotice('The index is deleted.');
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <form className="flex flex-col gap-3" onSubmit={save}>
+        <label className="flex w-fit cursor-pointer items-center gap-2 text-[13px] font-medium text-fg">
+          <input
+            checked={current.enabled}
+            className="h-[13px] w-[13px] accent-[var(--accent)]"
+            disabled={busy}
+            type="checkbox"
+            onChange={(event) => edit({ enabled: event.target.checked })}
+          />
+          Turn on semantic search for all projects
+        </label>
+        <fieldset disabled={busy} className="m-0 grid min-w-0 gap-3 border-0 p-0 sm:grid-cols-2">
+          <Field label="Embedding provider">
+            {(control) => (
+              <select
+                {...control}
+                value={current.provider}
+                onChange={(event) => changeProvider(event.target.value)}
+              >
+                <ProviderOptions providers={settings.providers} />
+              </select>
+            )}
+          </Field>
+          {provider ? (
+            <>
+              <Field label="Base URL">
+                {(control) => (
+                  <input
+                    {...control}
+                    spellCheck={false}
+                    value={current.base_url}
+                    onChange={(event) => edit({ base_url: event.target.value })}
+                  />
+                )}
+              </Field>
+              <Field
+                label="Embedding model"
+                note="Another provider or model starts the index again at the next search."
+              >
+                {(control) => (
+                  <input
+                    {...control}
+                    spellCheck={false}
+                    value={current.model}
+                    onChange={(event) => edit({ model: event.target.value })}
+                  />
+                )}
+              </Field>
+              {provider.needs_key ? (
+                <Field
+                  label="API key"
+                  note={
+                    savedProvider && settings.key_set
+                      ? 'A key is set.'
+                      : 'The AI features share one key for each provider.'
+                  }
+                >
+                  {(control) => (
+                    <input
+                      {...control}
+                      autoComplete="new-password"
+                      data-1p-ignore="true"
+                      data-lpignore="true"
+                      spellCheck={false}
+                      type="password"
+                      value={apiKey}
+                      onChange={(event) => {
+                        setApiKey(event.target.value);
+                        setNotice('');
+                      }}
+                    />
+                  )}
+                </Field>
+              ) : null}
+            </>
+          ) : null}
+        </fieldset>
+        <div className="flex flex-wrap items-center gap-2">
+          <Btn disabled={!dirty || busy} kind="primary" size="sm" type="submit">
+            Save
+          </Btn>
+          <span role="status" className="text-xs text-fg-2">
+            {notice}
+          </span>
+        </div>
+      </form>
+
+      {settings.enabled && settings.consent_required ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-warn">
+          <span>The search stays off until you agree to send data to {settings.remote_host}.</span>
+          <Btn disabled={busy} kind="secondary" size="sm" type="button" onClick={() => setConsentOpen(true)}>
+            Review
+          </Btn>
+        </div>
+      ) : null}
+      {error ? (
+        <div
+          role="alert"
+          className="rounded-[3px] border border-err-line bg-err-bg px-3 py-2.5 text-xs text-err"
+        >
+          {error}
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-2 border-t border-line pt-4">
+        <IndexSummary settings={settings} />
+        <div className="flex flex-wrap items-center gap-2 text-xs text-fg-2">
+          <Btn
+            disabled={refreshing}
+            kind="ghost"
+            leadingIcon={RefreshCw}
+            size="sm"
+            type="button"
+            onClick={onRefresh}
+          >
+            Refresh
+          </Btn>
+          {settings.index.documents === 0 ? null : confirmDelete ? (
+            <>
+              <span>Delete the index of this project?</span>
+              <Btn kind="secondary" size="sm" type="button" onClick={deleteIndex}>
+                Delete
+              </Btn>
+              <Btn kind="ghost" size="sm" type="button" onClick={() => setConfirmDelete(false)}>
+                Cancel
+              </Btn>
+            </>
+          ) : (
+            <Btn disabled={busy} kind="ghost" size="sm" type="button" onClick={() => setConfirmDelete(true)}>
+              Delete index
+            </Btn>
+          )}
+        </div>
+      </div>
+
+      {consentOpen ? (
+        <ConsentDialog
+          acceptLabel="Agree"
+          host={settings.remote_host}
+          keySender={settings.key_set ? 'Semantic search' : undefined}
+          projectId={projectId}
+          redact={redact}
+          onAccept={acceptConsent}
+          onCancel={() => setConsentOpen(false)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function IndexSummary({ settings }: { settings: SemanticSettings }) {
+  const { index, daily_token_cap: cap, tokens_today: used } = settings;
+  return (
+    <>
+      <dl className="m-0 flex flex-wrap gap-x-6 gap-y-1 text-xs">
+        {/* Rounded down, so 100% means that nothing is left. */}
+        <Fact label="Index of this project" value={`${Math.floor(index.coverage * 100)}%`} />
+        <Fact label="Documents" value={index.documents.toLocaleString()} />
+        <Fact
+          label="AI tokens today"
+          value={cap === 0 ? `${formatTokens(used)}, no cap` : `${formatTokens(used)} of ${formatTokens(cap)}`}
+        />
+      </dl>
+      {index.remaining_documents > 0 ? (
+        <p className="m-0 text-xs text-fg-2">
+          About {index.remaining_documents.toLocaleString()} documents are left, or{' '}
+          {formatTokens(index.remaining_tokens)} tokens. The index starts with the first semantic
+          search of the project, and stops at the daily token cap.
+        </p>
+      ) : null}
+      {index.error ? <p className="m-0 text-xs text-warn">The index stopped: {index.error}</p> : null}
+    </>
+  );
+}

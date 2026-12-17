@@ -328,6 +328,8 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 // over the name and status message, which marks the stems of the query between « and »;
 // a span that matched by ILIKE only gets the text without marks. Spans rank by ts_rank
 // of the name, then newest first.
+//
+//nolint:gocritic // hugeParam: store.Store takes SpanSearch by value.
 func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]store.SpanMatch, error) {
 	conditions, err := search.Validate()
 	if err != nil {

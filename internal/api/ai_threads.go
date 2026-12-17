@@ -12,11 +12,14 @@ import (
 	"github.com/continua-ai/continua/internal/tools"
 )
 
-// StopAI ends the active AI runs, and so their event streams, before the HTTP server
-// shuts down. No run starts after it.
+// StopAI ends the active AI runs, and so their event streams, and the work on the semantic
+// index, before the HTTP server shuts down. None starts after it.
 func (s *Server) StopAI() {
 	if s.aiRunner != nil {
 		s.aiRunner().Stop()
+	}
+	if s.semanticIndex != nil {
+		s.semanticIndex().Stop()
 	}
 }
 

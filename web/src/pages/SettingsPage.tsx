@@ -10,6 +10,7 @@ import {
 } from '../utils/projectSearchParams';
 import { PROJECTION_REPAIR_ID } from './EngineProjectionRepair';
 import { AISettingsSection } from './settings/AISettingsSection';
+import { SemanticSearchSection } from './settings/SemanticSearchSection';
 import { SettingsSection } from './settings/SettingsSection';
 
 const THEME_OPTIONS = [
@@ -64,6 +65,7 @@ export function SettingsPage() {
         </SettingsSection>
 
         <AISettingsSection projectId={projectId} />
+        <SemanticSearchSection projectId={projectId} />
 
         {getAccessToken() ? (
           <SettingsSection

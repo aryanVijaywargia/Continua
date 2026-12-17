@@ -141,6 +141,14 @@ func (s *Server) SearchTraces(w http.ResponseWriter, r *http.Request, _ SearchTr
 	if !decodeJSONRequest(w, r, &req) {
 		return
 	}
+	if err := enumParamError("mode", req.Mode, Keyword, Semantic, Hybrid); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if req.Mode != nil && *req.Mode != Keyword {
+		s.searchTracesRanked(w, r, scope, &req)
+		return
+	}
 	limit := normalizeLimit(req.Limit, defaultSearchLimit, maxSearchLimit)
 	// One trace past the page tells whether another page follows.
 	filter := store.TraceFilter{
@@ -188,7 +196,7 @@ func (s *Server) SearchTraces(w http.ResponseWriter, r *http.Request, _ SearchTr
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// SearchSpans finds spans by keyword, with the filters of SearchTraces.
+// SearchSpans finds spans by keyword or by meaning, with the filters of SearchTraces.
 //
 //nolint:gocritic // Signature is generated from the OpenAPI contract.
 func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpansParams) {
@@ -198,6 +206,14 @@ func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpa
 	}
 	var req SpanSearchRequest
 	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	if err := enumParamError("mode", req.Mode, Keyword, Semantic, Hybrid); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if req.Mode != nil && *req.Mode != Keyword {
+		s.searchSpansRanked(w, r, scope, &req)
 		return
 	}
 	query := strings.TrimSpace(req.Query)
