@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -204,3 +206,30 @@ func TestDeleteUnreferencedPayloadsCreatesNoTable(t *testing.T) {
 	assert.False(t, recorded)
 }
 
+// An AI thread that read a run goes when the run goes, also when its trace stays (#684).
+// The threads about other things stay.
+func TestDeletingARunDeletesTheAIThreadsThatReadIt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	other := f.createRun(t, func(r *journal.Run) { r.Name = "other" })
+	thread := func(kind, id string) uuid.UUID {
+		now := time.Now().UTC()
+		th := store.AIThread{ID: uuid.New(), ProjectID: f.project, ScopeKind: kind, ScopeID: id, CreatedAt: now, UpdatedAt: now}
+		require.NoError(t, f.db.CreateAIThread(ctx, &th))
+		return th.ID
+	}
+	gone := thread("run", run.ID.String())
+	kept := []uuid.UUID{thread("run", other.ID.String()), thread("trace", run.TraceID.String()), thread("project", "")}
+
+	f.exec(t, "DELETE FROM engine_runs WHERE id = ?", run.ID)
+	assert.Equal(t, 1, f.count(t, fmt.Sprintf("SELECT count(*) FROM traces WHERE id = '%s'", run.TraceID)))
+	scope := store.BoundScope(f.project)
+	_, err := f.db.GetAIThread(ctx, scope, gone)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	for _, id := range kept {
+		_, err := f.db.GetAIThread(ctx, scope, id)
+		require.NoError(t, err)
+	}
+}
