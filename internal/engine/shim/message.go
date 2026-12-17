@@ -3,6 +3,7 @@ package shim
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 
 	contract "github.com/continua-ai/continua/contracts/generated/go"
 	"github.com/continua-ai/continua/internal/engine/calls"
@@ -42,8 +43,9 @@ type message struct {
 	batch []message
 }
 
-// parseMessage reads a line. One that is not JSON-RPC has no fields. The fields are in a map
-// because their names are case-sensitive, unlike in a struct.
+// parseMessage reads a line. One that is not JSON-RPC has no fields, and an object that is not
+// valid JSON only its method and its id. The fields are in a map because their names are
+// case-sensitive, unlike in a struct.
 func parseMessage(line []byte) message {
 	m := message{line: line}
 	if m.isArray() {
@@ -57,7 +59,7 @@ func parseMessage(line []byte) message {
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(line, &fields) != nil {
-		return m
+		fields = looseFields(line)
 	}
 	_ = json.Unmarshal(fields["method"], &m.method)
 	if id := fields["id"]; string(id) != "null" {
@@ -65,6 +67,33 @@ func parseMessage(line []byte) message {
 	}
 	m.params, m.result, m.rpcError = fields["params"], fields["result"], fields["error"]
 	return m
+}
+
+// token is a string, a sign, or another word of JSON, or of what an MCP server writes for it.
+var token = regexp.MustCompile(`(?s)"(?:[^"\\]|\\.)*"|[{}\[\]:]|[^\s{}\[\]:,"]+`)
+
+// looseFields returns the method and the id of an object that is not valid JSON, because some
+// MCP servers write NaN in a result. They say which call has its answer. The other fields
+// stay out: a value that is not JSON cannot go to the journal.
+func looseFields(line []byte) map[string]json.RawMessage {
+	fields, depth := map[string]json.RawMessage{}, 0
+	tokens := token.FindAll(line, -1)
+	for i, t := range tokens {
+		switch t[0] {
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+		case ':':
+			if depth != 1 || i == 0 || i+1 == len(tokens) || !json.Valid(tokens[i+1]) {
+				continue
+			}
+			if name := string(tokens[i-1]); name == `"method"` || name == `"id"` {
+				fields[name[1:len(name)-1]] = tokens[i+1]
+			}
+		}
+	}
+	return fields
 }
 
 // fields returns the parameters of the message. It is empty when they are no object.

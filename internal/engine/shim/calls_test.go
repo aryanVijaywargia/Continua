@@ -510,6 +510,64 @@ func TestLinesThatAreNotJSON(t *testing.T) {
 	assert.Empty(t, f.sent("begin"))
 }
 
+// An MCP server can answer with a line that is not valid JSON. The agent gets it, and
+// the outcome of its call is unknown at once, so the shim does not wait for another answer.
+func TestAnswersThatAreNotJSON(t *testing.T) {
+	answers := []string{
+		`{"jsonrpc":"2.0","id":1,"result":{"content":[],"structuredContent":{"id":7,"mean":NaN}}}`,
+		`{"result":{"content":[],"structuredContent":{"id":7,"max":[-Infinity,"\"}"]}},"id":1.0,"jsonrpc":"2.0"}`,
+		"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"a\tb\"}]}}",
+		"{\n\"id\": 1,\r\n\"result\": {\"mean\": NaN}\n}",
+		`{"jsonrpc":"2.0","id":1,"result":` + strings.Repeat("[", 10001) + strings.Repeat("]", 10001) + `}`,
+		`{"jsonrpc":"2.0","id":1}`,
+	}
+	for _, mediaType := range []string{"application/json", "text/event-stream"} {
+		for _, answer := range answers {
+			body := answer
+			if mediaType == "text/event-stream" {
+				body = "data: " + strings.NewReplacer("\r\n", "\ndata: ", "\n", "\ndata: ").Replace(answer) + "\n\n"
+			}
+			f := newFakeContinua(t)
+			server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, _ *message) {
+				w.Header().Set("Content-Type", mediaType)
+				_, _ = io.WriteString(w, body)
+			}, nil)
+			s := startShim(t, f, server.URL)
+			s.call(1)
+			assert.Equal(t, strings.NewReplacer("\r\n", " ", "\n", " ").Replace(answer), s.next())
+			end := requireSent[completeRequest](t, f, "complete", 1)
+			assert.True(t, *end.OutcomeUnknown)
+			assert.Nil(t, end.Result)
+			assert.Contains(t, *end.Error, "it is not a valid JSON-RPC response. The call may have run.")
+			started := time.Now()
+			assert.Contains(t, s.log(), "the answer to a call of toy/write is not a valid JSON-RPC response")
+			assert.Less(t, time.Since(started), 5*time.Second, "the shim waits for no other answer")
+		}
+	}
+}
+
+// A request of the MCP server that is not valid JSON can have the id of a call. It is no
+// answer to the call.
+func TestLooseMessages(t *testing.T) {
+	tests := map[string]message{
+		`{"id":1,"method":"sampling/createMessage","params":{"temperature":NaN}}`: {id: json.RawMessage("1"), method: "sampling/createMessage"},
+		`{"params":{"id":1,"method":"x","n":NaN}}`:                                {},
+		`{"id":NaN}`:              {},
+		`{"id":{"a":NaN}}`:        {},
+		`{"id":"a\"b","n":NaN}`:   {id: json.RawMessage(`"a\"b"`)},
+		`{"id":null,"n":NaN}`:     {},
+		`{"a":"\"id\":1","n":NaN`: {},
+		`"id":1`:                  {},
+		`{"id":`:                  {},
+		`:`:                       {},
+		`Server "id": 1 started`:  {},
+	}
+	for line, want := range tests {
+		want.line = []byte(line)
+		assert.Equal(t, want, parseMessage([]byte(line)), line)
+	}
+}
+
 // The calls go upstream in the order of the agent, also when continua answers the first
 // one late, and other messages do not wait for them.
 func TestCallsKeepTheirOrder(t *testing.T) {

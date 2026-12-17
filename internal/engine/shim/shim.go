@@ -364,6 +364,14 @@ func (s *shim) refuseBatch(batch []message) {
 
 // fromUpstream handles one message of the upstream.
 func (s *shim) fromUpstream(line []byte) {
+	if line[len(line)-1] != '\n' {
+		// The output of the upstream ended here. A part of a message is no answer.
+		if !json.Valid(line) {
+			s.log.printf("the MCP server %s ended in the middle of a message, which is lost", s.cfg.Server)
+			return
+		}
+		line = append(line, '\n')
+	}
 	m := parseMessage(line)
 	if m.isResponse() {
 		if c := s.take(idKey(m.id)); c != nil {

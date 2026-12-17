@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -508,8 +509,10 @@ func statusError(resp *http.Response) error {
 	return fmt.Errorf("it answered HTTP %s: %s", resp.Status, text)
 }
 
+var lineBreaks = regexp.MustCompile(`[\r\n]+`)
+
 // oneLine returns a JSON message as a line of the stdio transport. It changes only a
-// message that has a line break between its values.
+// message that has a line break between its values, also one that is not valid JSON.
 func oneLine(data []byte) (line []byte, ok bool) {
 	data = bytes.TrimSpace(data)
 	if len(data) == 0 {
@@ -517,10 +520,11 @@ func oneLine(data []byte) (line []byte, ok bool) {
 	}
 	if bytes.ContainsAny(data, "\r\n") {
 		var compact bytes.Buffer
-		if json.Compact(&compact, data) != nil {
-			return nil, false
+		if json.Compact(&compact, data) == nil {
+			data = compact.Bytes()
+		} else {
+			data = lineBreaks.ReplaceAll(data, []byte(" "))
 		}
-		data = compact.Bytes()
 	}
 	return append(bytes.Clone(data), '\n'), true
 }

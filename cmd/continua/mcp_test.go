@@ -599,20 +599,48 @@ func TestWrapDropsItsAttachment(t *testing.T) {
 // and the step is in_doubt. The next pass does not run it again.
 func TestWrapWhenTheServerDies(t *testing.T) {
 	t.Parallel()
+	for name, how := range map[string]string{"before its answer": `"die":true`, "in its answer": `"die":true,"cut":true`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+			run := createRun(t, server)
+			path := filepath.Join(t.TempDir(), "counter")
+			die := fmt.Sprintf(`{"path":%q,"line":"one",%s}`, path, how)
+			a := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+			a.call(1, "append_line", die)
+			const lost = "The answer of the MCP server toy is lost: the MCP server ended. The call may have run."
+			assert.Equal(t, lost+" Do not call the tool again. Ask the user to check whether the call took effect.", a.nextResult(1, true))
+			assert.Equal(t, 7, a.exit(), "the exit code of the MCP server")
+			steps := requireSteps(t, server, run.Id, "in_doubt")
+			assert.Equal(t, lost, *steps[0].Error)
+
+			a = startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+			a.call(1, "append_line", die)
+			assert.Contains(t, a.nextResult(1, true), "This call may have run, but its result was lost.")
+			assert.Equal(t, []string{"one"}, linesOf(path))
+		})
+	}
+}
+
+// The agent gets an answer that is not valid JSON, and the step is in doubt at once: the
+// shim does not wait for another answer when the agent ends.
+func TestWrapAnAnswerThatIsNotJSON(t *testing.T) {
+	t.Parallel()
 	_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
 	run := createRun(t, server)
 	path := filepath.Join(t.TempDir(), "counter")
-	die := fmt.Sprintf(`{"path":%q,"line":"one","die":true}`, path)
+	write := fmt.Sprintf(`{"path":%q,"line":"one","nan":true}`, path)
 	a := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
-	a.call(1, "append_line", die)
-	const lost = "The answer of the MCP server toy is lost: the MCP server ended. The call may have run."
-	assert.Equal(t, lost+" Do not call the tool again. Ask the user to check whether the call took effect.", a.nextResult(1, true))
-	assert.Equal(t, 7, a.exit(), "the exit code of the MCP server")
+	a.call(1, "append_line", write)
+	assert.Equal(t, `{"jsonrpc":"2.0","id":1,"result":{"content":[],"structuredContent":{"mean":NaN}}}`+"\n", a.next())
 	steps := requireSteps(t, server, run.Id, "in_doubt")
-	assert.Equal(t, lost, *steps[0].Error)
+	assert.Contains(t, *steps[0].Error, "it is not a valid JSON-RPC response")
+	ended := time.Now()
+	assert.Zero(t, a.exit())
+	assert.Less(t, time.Since(ended), 10*time.Second)
 
 	a = startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
-	a.call(1, "append_line", die)
+	a.call(1, "append_line", write)
 	assert.Contains(t, a.nextResult(1, true), "This call may have run, but its result was lost.")
 	assert.Equal(t, []string{"one"}, linesOf(path))
 }

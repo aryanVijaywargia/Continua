@@ -101,7 +101,8 @@ func (s *toyServer) handle(line []byte) {
 }
 
 // call runs a tool. Its arguments also say how it ends: after sleep_ms, when the file until
-// exists, or with the death of the server.
+// exists, or with the death of the server, which can come in the middle of the answer. With
+// nan, the answer is not valid JSON.
 func (s *toyServer) call(id json.RawMessage, tool string, arguments json.RawMessage) {
 	var args struct {
 		Path    string `json:"path"`
@@ -109,6 +110,8 @@ func (s *toyServer) call(id json.RawMessage, tool string, arguments json.RawMess
 		SleepMS int    `json:"sleep_ms"`
 		Until   string `json:"until"`
 		Die     bool   `json:"die"`
+		Cut     bool   `json:"cut"`
+		NaN     bool   `json:"nan"`
 	}
 	_ = json.Unmarshal(arguments, &args)
 	switch tool {
@@ -121,8 +124,15 @@ func (s *toyServer) call(id json.RawMessage, tool string, arguments json.RawMess
 				break
 			}
 		}
+		if args.Cut {
+			_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + string(id) + `,"result":{"content":[`)
+		}
 		if args.Die {
 			os.Exit(7)
+		}
+		if args.NaN {
+			s.reply(id, `{"content":[],"structuredContent":{"mean":NaN}}`)
+			return
 		}
 		s.reply(id, `{"content":[{"type":"text","text":"appended `+args.Line+`"}],"structuredContent":{"n":12345678901234567890},"isError":false}`)
 	case "read_file":
