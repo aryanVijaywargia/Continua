@@ -1,0 +1,154 @@
+{
+  "input": {
+    "trace_status": "RUNNING",
+    "trace_started_at": "2026-03-14T10:00:00Z",
+    "now": "2026-03-14T10:04:00Z",
+    "spans": [
+      {
+        "id": "00000000-0000-4000-8000-000000000013",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "agent",
+        "name": "agent",
+        "kind": "AGENT",
+        "status": "STARTED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:00:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000014",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "approval",
+        "name": "Wait for approval",
+        "kind": "TOOL",
+        "status": "STARTED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:01:00Z",
+        "parent_span_id": "agent"
+      }
+    ],
+    "events": [
+      {
+        "id": "resolved-1",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "wait",
+        "timestamp": "2026-03-14T10:02:00Z",
+        "source": "explicit",
+        "payload": {
+          "wait_kind": "tool_call",
+          "phase": "resolved",
+          "wait_id": "w1"
+        }
+      },
+      {
+        "id": "entered-1",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "wait",
+        "timestamp": "2026-03-14T10:01:00Z",
+        "source": "explicit",
+        "payload": {
+          "wait_kind": "tool_call",
+          "phase": "entered",
+          "wait_id": "w1"
+        }
+      },
+      {
+        "id": "entered-2",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "wait",
+        "timestamp": "2026-03-14T10:01:30Z",
+        "source": "explicit",
+        "payload": {
+          "wait_kind": "tool_call",
+          "phase": "entered",
+          "wait_id": "w1"
+        }
+      },
+      {
+        "id": "suspended",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "wait",
+        "timestamp": "2026-03-14T10:02:30Z",
+        "source": "explicit",
+        "payload": {
+          "wait_kind": "tool_call",
+          "phase": "suspended",
+          "wait_id": "w1"
+        }
+      },
+      {
+        "id": "anonymous",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "wait",
+        "timestamp": "2026-03-14T10:00:30Z",
+        "source": "explicit",
+        "payload": {
+          "wait_kind": "timer",
+          "phase": "entered"
+        }
+      },
+      {
+        "id": "human",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "wait",
+        "timestamp": "2026-03-14T10:03:00Z",
+        "source": "explicit",
+        "span_id": "approval",
+        "payload": {
+          "wait_kind": "human_approval",
+          "phase": "entered",
+          "wait_id": "w2"
+        }
+      },
+      {
+        "id": "no-id-resolve",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "wait",
+        "timestamp": "2026-03-14T10:03:10Z",
+        "source": "explicit",
+        "payload": {
+          "wait_kind": "human_approval",
+          "phase": "resolved"
+        }
+      }
+    ]
+  },
+  "expected": {
+    "failure": {
+      "failed_span_count": 0,
+      "error_event_count": 0,
+      "breadcrumb_path": [],
+      "inline_error_previews": {}
+    },
+    "stale": {
+      "should_display": false,
+      "latest_activity_at": "2026-03-14T10:03:10Z",
+      "runtime_ms": 240000,
+      "inactivity_ms": 50000
+    },
+    "retry_safety": {
+      "spans": {},
+      "trace": {
+        "classification": "unknown",
+        "reason": "no_effect_events"
+      }
+    },
+    "wait_stall": {
+      "classification": "declared_wait",
+      "basis": "declared",
+      "reason": "open_declared_wait",
+      "decisive_event_id": "human",
+      "decisive_span_id": "approval",
+      "decisive_span_name": "Wait for approval",
+      "latest_activity_at": "2026-03-14T10:03:10Z",
+      "runtime_ms": 240000,
+      "inactivity_ms": 50000
+    },
+    "open_waits": [
+      "anonymous",
+      "entered-2",
+      "human"
+    ]
+  }
+}

@@ -20,6 +20,20 @@ servers:
 security:
   - bearerAuth: []
 
+# Tools. An operation with x-continua-tool is a tool that the AI surfaces call
+# (`continua tools`, MCP, the in-app agent): tools/toolgen writes the registry
+# internal/tools/registry_gen.go from it at `make generate`. Its fields are name
+# (snake_case), description (written for a model), readOnly and maxResultBytes (the cap
+# on a result). The inputs are the path and query parameters and the properties of the
+# JSON body; none is named project_id. They must be flat: no composition, no object
+# inside an object, no object without properties. On answer schemas, x-continua-entity
+# (trace, span or session) gives each such object a url deep link, and
+# x-continua-untrusted names the source of ingested data, such as span.output, that
+# reaches a model marked untrusted. Every free-form answer field (an object without
+# properties or with additional ones, or a value of any type) needs it, and so does a
+# string of free text, such as an error message. The package comment of tools/toolgen
+# has all the rules.
+
 paths:
   # Note: /api/health is routed directly in Chi router (public, no auth)
   # It is NOT in OpenAPI to avoid middleware bypass complexity
@@ -2156,22 +2170,31 @@ paths:
   /api/traces:
     get:
       operationId: listTraces
+      x-continua-tool:
+        name: list_traces
+        readOnly: true
+        maxResultBytes: 24000
+        description: >-
+          List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q searches trace names and user ids. Returns each trace's id, name, status, timings, token and cost totals, error count and url. Page with limit and offset; a page cut to fit has next_offset, the offset of the next trace.
       summary: List traces
       tags: [Traces]
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
         - name: limit
           in: query
+          description: The most traces to return.
           schema:
             type: integer
             default: 50
         - name: offset
           in: query
+          description: The number of traces to skip.
           schema:
             type: integer
             default: 0
         - name: session_id
           in: query
+          description: Filter by session id (the id field of a session).
           schema:
             type: string
             format: uuid
@@ -2309,12 +2332,19 @@ paths:
   /api/traces/{id}:
     get:
       operationId: getTrace
+      x-continua-tool:
+        name: get_trace
+        readOnly: true
+        maxResultBytes: 24000
+        description: >-
+          Get one trace by its id: status, timings, totals, tags, environment, engine run, and its input and output payloads.
       summary: Get a trace by ID
       tags: [Traces]
       parameters:
         - name: id
           in: path
           required: true
+          description: The id of the trace, from the id field of a trace.
           schema:
             type: string
             format: uuid
@@ -2342,6 +2372,12 @@ paths:
   /api/traces/{id}/spans:
     get:
       operationId: listSpansByTrace
+      x-continua-tool:
+        name: list_spans
+        readOnly: true
+        maxResultBytes: 32000
+        description: >-
+          List every span of a trace without payloads: id, span_id and parent_span_id, name, kind, status, timings, tokens, cost, model and error message. Call get_span with a span's id for its input and output.
       summary: List spans for a trace
       description: |
         Returns every span of the trace without its input, output, or metadata
@@ -2351,6 +2387,7 @@ paths:
         - name: id
           in: path
           required: true
+          description: The id of the trace, from the id field of a trace.
           schema:
             type: string
             format: uuid
@@ -2379,11 +2416,28 @@ paths:
     get:
       operationId: getSpanPayload
       summary: Get the input, output, and metadata payloads of one span
+      description: |
+        Without window parameters, returns the payloads as JSON values. With
+        any of offset, max_chars, json_path or grep, returns a window of the
+        payload text instead: `text`, `offset`, `total_chars`, and
+        `next_offset` when more text follows.
       tags: [Spans]
+      x-continua-tool:
+        name: get_span
+        readOnly: true
+        maxResultBytes: 24000
+        description: >-
+          Read one span's input, output and metadata. Set max_chars, offset,
+          json_path or grep to read a window of the payload text, and follow
+          next_offset for more. incomplete: true means that grep stopped early,
+          not that nothing else matches. span_uuid is the span's id from
+          list_spans, or the span_uuid that the other tools return, not its
+          span_id.
       parameters:
         - name: id
           in: path
           required: true
+          description: The id of the trace, from the id field of a trace.
           schema:
             type: string
             format: uuid
@@ -2395,6 +2449,45 @@ paths:
             type: string
             format: uuid
         - $ref: '#/components/parameters/SelectedProjectId'
+        - name: offset
+          in: query
+          description: Character offset in the payload text where the window starts.
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: max_chars
+          in: query
+          description: >-
+            Most characters to return in the window. A window also ends at 23000
+            bytes of JSON text, so follow next_offset, not offset plus max_chars.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10000
+            default: 4000
+        - name: json_path
+          in: query
+          description: >-
+            Dotted path into {input, output, metadata}, for example
+            `output.choices.0.message.content`. Write a key that holds dots as
+            it is, such as `metadata.gen_ai.request.model`: the longest key that
+            leads to a value wins. A string value is returned as its contents,
+            any other value as indented JSON.
+          schema:
+            type: string
+            maxLength: 500
+        - name: grep
+          in: query
+          description: >-
+            RE2 regular expression, where ^ and $ match at line starts and
+            ends. Only the matching lines of the payload text are returned; a
+            long line is cut to the text around each match. The search looks for
+            no more matches after 3 seconds, and reads the first 256 KB of the
+            text; `incomplete` reports both.
+          schema:
+            type: string
+            maxLength: 500
       responses:
         '200':
           description: Span payloads
@@ -2402,6 +2495,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SpanPayload'
+        '400':
+          description: Invalid window parameter, json_path or grep pattern
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized - missing or invalid credentials
           content:
@@ -2418,12 +2517,19 @@ paths:
   /api/traces/{id}/events:
     get:
       operationId: getTraceEvents
+      x-continua-tool:
+        name: get_trace_events
+        readOnly: true
+        maxResultBytes: 24000
+        description: >-
+          List the timeline of a trace in time order: span starts, completions and failures, and the events the agent logged. Page with limit and after, the next_cursor of the previous page.
       summary: List timeline events for a trace
       tags: [Traces]
       parameters:
         - name: id
           in: path
           required: true
+          description: The id of the trace, from the id field of a trace.
           schema:
             type: string
             format: uuid
@@ -2467,20 +2573,157 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /api/traces/{id}/digest:
+    get:
+      operationId: getTraceDigest
+      summary: Get a compact outline of one trace
+      description: |
+        Returns the trace's totals, its failures and their root-cause
+        candidates, retry safety, wait state and slowest path, without payload
+        text. The analyses give the findings the trace detail page shows.
+      tags: [Traces]
+      x-continua-tool:
+        name: get_trace_digest
+        readOnly: true
+        maxResultBytes: 16000
+        description: >-
+          Start here for one trace. Returns a compact outline without payload
+          text: status, token and cost totals, root-cause candidates, failing
+          spans with error previews, retry safety, wait state and the slowest
+          path, each with span ids and deep links.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The id of the trace, from the id field of a trace.
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: Trace digest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TraceDigest'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Trace not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/traces/{id}/find:
+    get:
+      operationId: findInTrace
+      summary: Find text in the spans of one trace
+      description: |
+        Matches an RE2 regular expression against the span names, status
+        messages and payload text of one trace. Returns the matching spans
+        with a short snippet around each match. The search looks for no more
+        matches after 3 seconds, and reads the first 256 KB of the text of a
+        field; `incomplete` reports both.
+      tags: [Traces]
+      x-continua-tool:
+        name: find_in_trace
+        readOnly: true
+        maxResultBytes: 16000
+        description: >-
+          Find an RE2 regular expression in the span names, status messages
+          and payload text of one trace. Returns span ids, the field and a
+          snippet per match. incomplete: true means that the search stopped
+          early, not that nothing else matches. To read around a payload match,
+          call get_span with json_path set to the field and offset near the
+          match offset.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The id of the trace, from the id field of a trace.
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/SelectedProjectId'
+        - name: pattern
+          in: query
+          required: true
+          description: >-
+            RE2 regular expression, where ^ and $ match at line starts and ends.
+            Use (?i) for a case-insensitive match.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 500
+        - name: fields
+          in: query
+          description: Span fields to search. All fields when not set.
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/TraceFindField'
+        - name: limit
+          in: query
+          description: Most matches to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          description: Matches in span order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TraceFindResult'
+        '400':
+          description: Invalid pattern, field or limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Trace not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /api/sessions:
     get:
       operationId: listSessions
+      x-continua-tool:
+        name: list_sessions
+        readOnly: true
+        maxResultBytes: 16000
+        description: >-
+          List the sessions of the project, newest first, with their trace counts; q searches session ids, user ids and names. Page with limit and offset; a page cut to fit has next_offset, the offset of the next session.
       summary: List sessions
       tags: [Sessions]
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
         - name: limit
           in: query
+          description: The most sessions to return.
           schema:
             type: integer
             default: 50
         - name: offset
           in: query
+          description: The number of sessions to skip.
           schema:
             type: integer
             default: 0
@@ -2529,12 +2772,19 @@ paths:
   /api/sessions/{id}:
     get:
       operationId: getSession
+      x-continua-tool:
+        name: get_session
+        readOnly: true
+        maxResultBytes: 8000
+        description: >-
+          Get one session by its id: external id, name, user, metadata and trace count.
       summary: Get a session by ID
       tags: [Sessions]
       parameters:
         - name: id
           in: path
           required: true
+          description: The id of the session, from the id field of a session.
           schema:
             type: string
             format: uuid
@@ -2562,12 +2812,19 @@ paths:
   /api/sessions/{id}/narrative:
     get:
       operationId: getSessionNarrative
+      x-continua-tool:
+        name: get_session_narrative
+        readOnly: true
+        maxResultBytes: 24000
+        description: >-
+          Get the story of a session: its traces in order with status, timings, cost and tokens, the semantic events of each, and how the traces link to each other.
       summary: Get a session narrative by ID
       tags: [Sessions]
       parameters:
         - name: id
           in: path
           required: true
+          description: The id of the session, from the id field of a session.
           schema:
             type: string
             format: uuid
@@ -2595,12 +2852,19 @@ paths:
   /api/sessions/{id}/compare:
     get:
       operationId: getSessionCompare
+      x-continua-tool:
+        name: compare_sessions
+        readOnly: true
+        maxResultBytes: 32000
+        description: >-
+          Compare two traces of one session span by span: the spans that were added, removed or changed, and how their status, timings, tokens and cost differ.
       summary: Compare two traces within a session
       tags: [Sessions]
       parameters:
         - name: id
           in: path
           required: true
+          description: The id of the session, from the id field of a session.
           schema:
             type: string
             format: uuid
@@ -2608,12 +2872,14 @@ paths:
         - name: baseline_trace_id
           in: query
           required: true
+          description: The id of the session's trace to compare from.
           schema:
             type: string
             format: uuid
         - name: candidate_trace_id
           in: query
           required: true
+          description: The id of the session's trace to compare with the baseline.
           schema:
             type: string
             format: uuid
@@ -3152,6 +3418,7 @@ components:
 
     EngineWaitState:
       type: object
+      x-continua-untrusted: engine.wait_state
       additionalProperties: true
       properties:
         kind:
@@ -3469,6 +3736,7 @@ components:
             exact-match this value while still accepting arbitrary strings.
         error_message:
           type: string
+          x-continua-untrusted: engine.error_message
         status:
           type: string
 
@@ -3494,12 +3762,14 @@ components:
               type: string
             custom_status:
               type: object
+              x-continua-untrusted: engine.custom_status
             wait_state:
               $ref: '#/components/schemas/EngineWaitState'
             pending_work:
               $ref: '#/components/schemas/EnginePendingWork'
             result:
               description: Terminal workflow result payload when available.
+              x-continua-untrusted: engine.result
             failure:
               $ref: '#/components/schemas/EngineFailureSummary'
             created_at:
@@ -3514,6 +3784,7 @@ components:
 
     Trace:
       type: object
+      x-continua-entity: trace
       required: [id, name, status, started_at]
       properties:
         id:
@@ -3546,6 +3817,7 @@ components:
           description: Count of failed spans in this trace
         metadata:
           type: object
+          x-continua-untrusted: trace.metadata
         engine:
           $ref: '#/components/schemas/EngineTraceInfo'
 
@@ -3568,6 +3840,7 @@ components:
               type: string
             input:
               description: Trace input payload (any valid JSON), truncated past 64 KB
+              x-continua-untrusted: trace.input
             input_truncated:
               type: boolean
               description: True when the stored input was truncated
@@ -3579,6 +3852,7 @@ components:
               type: string
             output:
               description: Trace output payload (any valid JSON), truncated past 64 KB
+              x-continua-untrusted: trace.output
             output_truncated:
               type: boolean
               description: True when the stored output was truncated
@@ -3908,6 +4182,7 @@ components:
 
     Span:
       type: object
+      x-continua-entity: span
       description: |
         A span without its payloads. has_input and has_output tell whether a
         payload is stored; getSpanPayload returns the payloads.
@@ -3950,6 +4225,7 @@ components:
           type: integer
         error_message:
           type: string
+          x-continua-untrusted: span.error_message
         model:
           type: string
         provider:
@@ -3977,13 +4253,39 @@ components:
 
     SpanPayload:
       type: object
+      description: |
+        The payloads of one span. A request with window parameters gets text,
+        offset, total_chars and next_offset instead of input, output and
+        metadata.
       properties:
         input:
           description: Span input payload (any valid JSON)
+          x-continua-untrusted: span.input
         output:
           description: Span output payload (any valid JSON)
+          x-continua-untrusted: span.output
         metadata:
           type: object
+          x-continua-untrusted: span.metadata
+        text:
+          type: string
+          description: The window of the payload text
+          x-continua-untrusted: span.payload
+        offset:
+          type: integer
+          description: Character offset of the window in the payload text
+        total_chars:
+          type: integer
+          description: Length of the whole payload text in characters
+        next_offset:
+          type: integer
+          description: Offset of the next window. Absent when the window reaches the end.
+        incomplete:
+          type: boolean
+          description: >-
+            Present with grep. True when grep did not search all the text, so
+            matching lines can be missing, even when text is empty. Use a simpler
+            pattern, or json_path to search less text.
 
     SpanList:
       type: object
@@ -3994,8 +4296,301 @@ components:
           items:
             $ref: '#/components/schemas/Span'
 
+    TraceDigest:
+      type: object
+      description: Compact outline of one trace. It carries no payload text.
+      required: [trace, totals, root_cause_candidates, failing_spans, slowest_path, slowest_path_omitted]
+      properties:
+        trace:
+          $ref: '#/components/schemas/TraceDigestTrace'
+        totals:
+          $ref: '#/components/schemas/TraceDigestTotals'
+        failure:
+          $ref: '#/components/schemas/TraceDigestFailure'
+        root_cause_candidates:
+          type: array
+          description: >-
+            Failed spans with no failed child span, earliest failure first. When
+            the failed spans are all in a parent cycle, the earliest one.
+          items:
+            $ref: '#/components/schemas/TraceDigestSpan'
+        failing_spans:
+          type: array
+          description: >-
+            Failed spans, earliest failure first. totals.failed_span_count
+            counts all of them.
+          items:
+            $ref: '#/components/schemas/TraceDigestSpan'
+        retry_safety:
+          $ref: '#/components/schemas/TraceDigestRetrySafety'
+        wait_stall:
+          $ref: '#/components/schemas/TraceDigestWaitStall'
+        slowest_path:
+          type: array
+          description: >-
+            The slowest root span, then the slowest child at each level, without
+            error previews. A long path keeps the root and its last five spans.
+          items:
+            $ref: '#/components/schemas/TraceDigestSpan'
+        slowest_path_omitted:
+          type: integer
+          description: Number of spans left out of slowest_path after the root
+
+    TraceDigestTrace:
+      type: object
+      x-continua-entity: trace
+      required: [id, name, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        trace_id:
+          type: string
+          description: External trace identifier the producer sent
+        name:
+          type: string
+        status:
+          type: string
+          enum: [RUNNING, COMPLETED, FAILED]
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        duration_ms:
+          type: integer
+          format: int64
+
+    TraceDigestTotals:
+      type: object
+      required: [span_count, failed_span_count, error_event_count, tokens_in, tokens_out]
+      properties:
+        span_count:
+          type: integer
+        failed_span_count:
+          type: integer
+        error_event_count:
+          type: integer
+          description: Error, exception and span-failed events, and events with level error
+        tokens_in:
+          type: integer
+          format: int64
+        tokens_out:
+          type: integer
+          format: int64
+        cost_usd:
+          type: number
+
+    TraceDigestSpan:
+      type: object
+      x-continua-entity: span
+      required: [trace_id, span_id, span_uuid, name, kind, status]
+      properties:
+        trace_id:
+          type: string
+          format: uuid
+          description: Internal trace UUID
+        span_id:
+          type: string
+          description: External span identifier
+        span_uuid:
+          type: string
+          format: uuid
+          description: Internal span UUID, the span_uuid that getSpanPayload takes
+        name:
+          type: string
+          description: The span's name, at most 100 characters of it
+        kind:
+          type: string
+          enum: [LLM, TOOL, CHAIN, AGENT, RETRIEVAL, EMBEDDING, GENERATION, EVALUATOR, GUARDRAIL, CUSTOM]
+        status:
+          type: string
+          enum: [SCHEDULED, STARTED, COMPLETED, FAILED]
+        duration_ms:
+          type: integer
+          format: int64
+          description: >-
+            For an open span of a running trace, the time since it started.
+            Absent for an open span of a trace that has ended.
+        error_preview:
+          type: string
+          description: First line of the span's error, at most 120 characters
+          x-continua-untrusted: span.error_message
+        retry_safety:
+          $ref: '#/components/schemas/RetrySafetyClassification'
+
+    TraceDigestFailure:
+      type: object
+      description: The earliest failed span. Present when a span failed.
+      required: [span, breadcrumb, breadcrumb_omitted]
+      properties:
+        span:
+          $ref: '#/components/schemas/TraceDigestSpan'
+        failed_at:
+          type: string
+          format: date-time
+        breadcrumb:
+          type: array
+          description: >-
+            The failed span's ancestors from the root, then the failed span,
+            without error previews. A long one keeps the root and the last five
+            spans.
+          items:
+            $ref: '#/components/schemas/TraceDigestSpan'
+        breadcrumb_omitted:
+          type: integer
+          description: Number of spans left out of breadcrumb after the root
+
+    RetrySafetyClassification:
+      type: string
+      enum: [retryable, unsafe, unknown]
+
+    TraceDigestRetrySafety:
+      type: object
+      description: >-
+        Whether a retry of the failed trace could repeat an external side
+        effect, from the recorded effect events. Present when the trace failed.
+      required: [classification, reason, explanation]
+      properties:
+        classification:
+          $ref: '#/components/schemas/RetrySafetyClassification'
+        reason:
+          type: string
+          enum:
+            [
+              read_only_effect,
+              mutating_non_idempotent,
+              mutating_idempotent_with_key,
+              no_effect_events,
+              malformed_effect_payload,
+              mutating_missing_idempotent,
+              mutating_idempotent_missing_key,
+            ]
+        explanation:
+          type: string
+        span:
+          $ref: '#/components/schemas/TraceDigestSpan'
+        event_id:
+          type: string
+          description: The effect event that decided the classification
+        effect_kind:
+          type: string
+          x-continua-untrusted: event.payload
+
+    TraceDigestWaitStall:
+      type: object
+      description: What a running trace waits on. Present when the trace is running.
+      required: [classification, basis, reason]
+      properties:
+        classification:
+          type: string
+          enum:
+            [
+              declared_wait,
+              waiting_on_model,
+              waiting_on_tool,
+              actively_executing,
+              possibly_stalled,
+              unknown,
+            ]
+        basis:
+          type: string
+          enum: [declared, inferred, heuristic]
+        reason:
+          type: string
+          enum:
+            [
+              open_declared_wait,
+              open_model_span,
+              open_tool_span,
+              open_generic_span,
+              recent_activity_without_open_span,
+              stale_without_stronger_signal,
+              insufficient_running_evidence,
+            ]
+        wait_kind:
+          type: string
+          description: The kind of the declared wait
+          x-continua-untrusted: event.payload
+        span:
+          $ref: '#/components/schemas/TraceDigestSpan'
+        event_id:
+          type: string
+          description: The wait event that decided the classification
+        latest_activity_at:
+          type: string
+          format: date-time
+        runtime_ms:
+          type: integer
+          format: int64
+        inactivity_ms:
+          type: integer
+          format: int64
+
+    TraceFindField:
+      type: string
+      enum: [name, status_message, input, output, metadata]
+      x-enum-varnames:
+        [
+          TraceFindFieldName,
+          TraceFindFieldStatusMessage,
+          TraceFindFieldInput,
+          TraceFindFieldOutput,
+          TraceFindFieldMetadata,
+        ]
+
+    TraceFindResult:
+      type: object
+      required: [matches, has_more, incomplete]
+      properties:
+        matches:
+          type: array
+          items:
+            $ref: '#/components/schemas/TraceFindMatch'
+        has_more:
+          type: boolean
+          description: True when the trace has more matches than limit
+        incomplete:
+          type: boolean
+          description: >-
+            True when the search did not read all the text, so matches can be
+            missing. Use a simpler pattern or fewer fields.
+
+    TraceFindMatch:
+      type: object
+      x-continua-entity: span
+      required: [trace_id, span_id, span_uuid, span_name, field, offset, snippet]
+      properties:
+        trace_id:
+          type: string
+          format: uuid
+          description: Internal trace UUID
+        span_id:
+          type: string
+          description: External span identifier
+        span_uuid:
+          type: string
+          format: uuid
+          description: Internal span UUID, the span_uuid that getSpanPayload takes
+        span_name:
+          type: string
+        field:
+          $ref: '#/components/schemas/TraceFindField'
+        offset:
+          type: integer
+          description: >-
+            Character offset of the match in the field's text. For input,
+            output and metadata, this is an offset that getSpanPayload takes
+            with json_path set to the field.
+        snippet:
+          type: string
+          description: The match with the text around it, whitespace collapsed
+          x-continua-untrusted: span.snippet
+
     Session:
       type: object
+      x-continua-entity: session
       required: [id, external_id, created_at]
       properties:
         id:
@@ -4014,6 +4609,7 @@ components:
           description: Number of traces in this session
         metadata:
           type: object
+          x-continua-untrusted: session.metadata
         created_at:
           type: string
           format: date-time
@@ -4107,6 +4703,7 @@ components:
 
     SessionNarrativeTrace:
       type: object
+      x-continua-entity: trace
       required:
         [
           id,
@@ -4237,6 +4834,7 @@ components:
 
     CompareSessionHeader:
       type: object
+      x-continua-entity: session
       required: [id, external_id]
       properties:
         id:
@@ -4249,6 +4847,7 @@ components:
 
     CompareTraceHeader:
       type: object
+      x-continua-entity: trace
       required: [id, trace_id, name, status, started_at]
       properties:
         id:
@@ -4448,6 +5047,7 @@ components:
           type: integer
         error_message:
           type: string
+          x-continua-untrusted: span.error_message
         model:
           type: string
 
@@ -4468,8 +5068,10 @@ components:
           format: date-time
         message:
           type: string
+          x-continua-untrusted: event.message
         payload:
           type: object
+          x-continua-untrusted: event.payload
 
     IngestRequest:
       type: object
@@ -4738,9 +5340,11 @@ components:
           description: Explicit-event ordering value used to preserve same-timestamp ingest order. Absent for synthetic events.
         message:
           type: string
+          x-continua-untrusted: event.message
         payload:
           type: object
           description: Event payload details for explicit events and helper metadata for synthetic events
+          x-continua-untrusted: event.payload
 
     TimelineResponse:
       type: object

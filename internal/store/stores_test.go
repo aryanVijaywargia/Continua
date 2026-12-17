@@ -36,6 +36,23 @@ func TestStores_ProjectWritesReportTakenName(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrProjectNameTaken)
 }
 
+// GetProjectByName finds a project by its name, and creates none for a new name.
+func TestStores_GetProjectByName(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	project := testutil.CreateProject(t, s)
+
+	found, err := s.GetProjectByName(ctx, project.Name)
+	require.NoError(t, err)
+	assert.Equal(t, project.ID, found.ID)
+
+	missing := testutil.UniqueID("missing-project")
+	_, err = s.GetProjectByName(ctx, missing)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = s.GetProjectByName(ctx, missing)
+	require.ErrorIs(t, err, store.ErrNotFound, "a lookup must not create the project")
+}
+
 // Parallel first requests for a new project name must create one project, and every
 // caller must get it back.
 func TestStores_GetOrCreateProjectByNameCreatesOneProjectUnderConcurrency(t *testing.T) {
