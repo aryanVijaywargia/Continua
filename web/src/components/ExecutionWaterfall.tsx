@@ -29,6 +29,8 @@ interface ExecutionWaterfallProps {
   selectedSpanId: string | null;
   onSelectSpan: (spanId: string) => void;
   revealTarget: string | null;
+  /** A change scrolls to revealTarget again, also when it did not change (#657). */
+  revealRequest?: number;
   expandedSpanIds?: ReadonlySet<string>;
   /** Omit to hide the expand toggles (e.g. while filters are on). */
   onToggleExpand?: (spanId: string) => void;
@@ -77,6 +79,7 @@ export function ExecutionWaterfall({
   selectedSpanId,
   onSelectSpan,
   revealTarget,
+  revealRequest = 0,
   expandedSpanIds = EMPTY_EXPANDED,
   onToggleExpand,
   traceEndedAt,
@@ -111,13 +114,17 @@ export function ExecutionWaterfall({
   // Scroll to each new reveal target once its row is in the list (its
   // ancestors may expand a render later). A later change of the rows (expand,
   // filters, live refresh) keeps the operator's scroll position.
+  // A new reveal request scrolls to the target again.
   const revealedTarget = useRef<string | null>(null);
+  const handledRevealRequest = useRef(revealRequest);
   useEffect(() => {
-    if (revealTarget === revealedTarget.current) {
+    const requested = revealRequest !== handledRevealRequest.current;
+    if (!requested && revealTarget === revealedTarget.current) {
       return;
     }
     if (!revealTarget) {
       revealedTarget.current = null;
+      handledRevealRequest.current = revealRequest;
       return;
     }
     const rowIndex = rows.findIndex((row) => row.span.span_id === revealTarget);
@@ -125,8 +132,9 @@ export function ExecutionWaterfall({
       return;
     }
     revealedTarget.current = revealTarget;
+    handledRevealRequest.current = revealRequest;
     scrollToIndex(rowIndex);
-  }, [revealTarget, rows, scrollToIndex]);
+  }, [revealRequest, revealTarget, rows, scrollToIndex]);
 
   if (spans.length === 0 || !range) {
     return <WaterfallEmptyState>No steps were recorded for this trace.</WaterfallEmptyState>;

@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../hooks/ThemeProvider';
 import { setMatchMediaMatches } from '../test/matchMedia';
@@ -37,6 +37,8 @@ const HEALTHY_ENGINE = {
 let fetchMock: ReturnType<typeof vi.fn>;
 let engineHealthMock: ReturnType<typeof vi.fn>;
 let pageRenders: string[];
+let aiPreview: boolean;
+let scrollToMock: ReturnType<typeof vi.fn>;
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -54,18 +56,27 @@ function requestPath(input: RequestInfo | URL): string {
 /** A route page that records the URL it rendered with. */
 function Page({ label }: { label: string }) {
   const location = useLocation();
+  const navigate = useNavigate();
   pageRenders.push(`${location.pathname}${location.search}`);
 
   return (
     <>
       <div>{label}</div>
+      <button type="button" onClick={() => navigate(-1)}>
+        Browser back
+      </button>
       <div data-testid="location-probe">
         {location.pathname}
         {location.search}
         {location.hash}
       </div>
+      <div data-testid="state-probe">{JSON.stringify(location.state)}</div>
     </>
   );
+}
+
+function BrokenPage(): never {
+  throw new Error('tree too deep');
 }
 
 function renderShell(initialEntry = `/dashboard?project_id=${PRIMARY_PROJECT_ID}`) {
@@ -90,6 +101,9 @@ function renderShell(initialEntry = `/dashboard?project_id=${PRIMARY_PROJECT_ID}
                 element={<Page label="Session compare content" />}
               />
               <Route path="/settings" element={<Page label="Settings content" />} />
+              <Route path="/investigate/bad" element={<BrokenPage />} />
+              <Route path="/investigate/:threadId?" element={<Page label="Investigate content" />} />
+              <Route path="/broken" element={<BrokenPage />} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -104,6 +118,8 @@ function currentLocation(): string {
 
 beforeEach(() => {
   pageRenders = [];
+  scrollToMock = vi.fn();
+  vi.stubGlobal('scrollTo', scrollToMock);
   fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     if (requestPath(input) === '/api/projects') {
       return jsonResponse({ projects: PROJECTS });
@@ -111,13 +127,20 @@ beforeEach(() => {
     throw new Error(`Unhandled request: ${requestPath(input)}`);
   });
   engineHealthMock = vi.fn(async () => jsonResponse(HEALTHY_ENGINE));
-  // The shell's engine status pill polls /v1/engine/health; keep those
-  // requests out of fetchMock so project-request assertions stay exact.
-  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
-    requestPath(input) === '/v1/engine/health'
-      ? engineHealthMock(input, init)
-      : fetchMock(input, init)
-  );
+  aiPreview = false;
+  // The shell's engine status pill polls /v1/engine/health, and the shell reads
+  // /api/health once; keep those requests out of fetchMock so project-request
+  // assertions stay exact.
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    switch (requestPath(input)) {
+      case '/v1/engine/health':
+        return engineHealthMock(input, init);
+      case '/api/health':
+        return jsonResponse({ status: 'ok', version: 'test', ai: aiPreview });
+      default:
+        return fetchMock(input, init);
+    }
+  });
 });
 
 afterEach(() => {
@@ -158,6 +181,39 @@ describe('AppShell', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(requestPath(fetchMock.mock.calls[0]?.[0])).toBe('/api/projects');
+  });
+
+  it('shows no engine status on a server without the Go workflow engine (SQLite mode)', async () => {
+    engineHealthMock.mockResolvedValue(
+      jsonResponse({ code: 'engine_unavailable', message: 'No engine.' }, 501)
+    );
+    renderShell();
+
+    const primaryNav = await screen.findByRole('navigation', { name: 'Primary' });
+    await waitFor(() => expect(engineHealthMock).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(within(primaryNav).queryByTitle('Open engine health')).not.toBeInTheDocument()
+    );
+    expect(within(primaryNav).getByRole('link', { name: 'Runs' })).toBeInTheDocument();
+  });
+
+  it('opens a linked page at its top and leaves the scroll alone on a tab or Back', async () => {
+    const user = userEvent.setup();
+    renderShell(`/engine/runs?project_id=${PRIMARY_PROJECT_ID}`);
+    expect(await screen.findByText('Engine runs content')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Active project'), SECONDARY_PROJECT_ID);
+    expect(currentLocation()).toBe(`/engine/runs?project_id=${SECONDARY_PROJECT_ID}`);
+    expect(scrollToMock).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('link', { name: 'Traces' }));
+    expect(screen.getByText('Trace list content')).toBeInTheDocument();
+    expect(scrollToMock).toHaveBeenCalledOnce();
+    expect(scrollToMock).toHaveBeenCalledWith(0, 0);
+
+    await user.click(screen.getByRole('button', { name: 'Browser back' }));
+    expect(screen.getByText('Engine runs content')).toBeInTheDocument();
+    expect(scrollToMock).toHaveBeenCalledOnce();
   });
 
   it('links the console brand to the traces list of the project', async () => {
@@ -204,6 +260,7 @@ describe('AppShell', () => {
       '/sessions',
       'Session list content',
     ],
+    [`/investigate/chat-1?project_id=${PRIMARY_PROJECT_ID}`, '/investigate', 'Investigate content'],
   ])('switching project on %s opens %s of the new project (#410)', async (from, to, content) => {
     const user = userEvent.setup();
     renderShell(from);
@@ -228,6 +285,10 @@ describe('AppShell', () => {
       `/engine/runs?project_id=${PRIMARY_PROJECT_ID}&engine_run_status=failed&engine_root_run_id=${RUN_UUID}&trace=trace-1`,
       `/engine/runs?project_id=${SECONDARY_PROJECT_ID}&engine_run_status=failed`,
     ],
+    [
+      `/engine/runs?project_id=${PRIMARY_PROJECT_ID}&status=completed&offset=20&run=${RUN_UUID}`,
+      `/engine/runs?project_id=${SECONDARY_PROJECT_ID}&status=completed`,
+    ],
   ])(
     'switching project on the list %s keeps its filters and drops ids of the old project',
     async (from, to) => {
@@ -249,6 +310,19 @@ describe('AppShell', () => {
     expect(pageRenders.length).toBeGreaterThan(0);
     expect(pageRenders.every((url) => url.includes(`project_id=${PRIMARY_PROJECT_ID}`))).toBe(true);
     expect(engineHealthMock).toHaveBeenCalled();
+  });
+
+  it('opens the project with the newest trace when the URL names none (#704)', async () => {
+    const projects = [
+      { ...PROJECTS[1], name: 'default' },
+      { ...PROJECTS[0], last_trace_at: '2026-03-01T10:00:00.000Z' },
+    ];
+    fetchMock.mockImplementation(async () => jsonResponse({ projects }));
+    renderShell('/traces');
+
+    expect(await screen.findByText('Trace list content')).toBeInTheDocument();
+    expect(currentLocation()).toBe(`/traces?project_id=${PRIMARY_PROJECT_ID}`);
+    expect(pageRenders.every((url) => url.includes(PRIMARY_PROJECT_ID))).toBe(true);
   });
 
   it('replaces a project_id that no listed project has', async () => {
@@ -294,6 +368,37 @@ describe('AppShell', () => {
     expect(engineHealthMock).not.toHaveBeenCalled();
   });
 
+  it('shows a page render error inside the shell instead of a blank app (#320)', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderShell(`/broken?project_id=${PRIMARY_PROJECT_ID}`);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('tree too deep');
+    expect(screen.getByRole('navigation', { name: 'Primary' })).toBeInTheDocument();
+    consoleError.mockRestore();
+  });
+
+  it('clears a page error in one chat when the user goes to another chat or project', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    aiPreview = true;
+    const user = userEvent.setup();
+    const openBadChat = async () => {
+      const shell = renderShell(`/investigate/bad?project_id=${PRIMARY_PROJECT_ID}`);
+      expect(await screen.findByRole('alert')).toHaveTextContent('tree too deep');
+      return shell;
+    };
+
+    const { unmount } = await openBadChat();
+    await user.click(await screen.findByRole('link', { name: 'Investigate' }));
+    expect(await screen.findByText('Investigate content')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    unmount();
+
+    await openBadChat();
+    await user.selectOptions(screen.getByLabelText('Active project'), SECONDARY_PROJECT_ID);
+    expect(await screen.findByText('Investigate content')).toBeInTheDocument();
+    consoleError.mockRestore();
+  });
+
   it('opens the command palette from the shell control', async () => {
     const user = userEvent.setup();
     renderShell();
@@ -301,6 +406,43 @@ describe('AppShell', () => {
     expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
     expect(screen.getByRole('combobox', { name: 'Search commands' })).toBeInTheDocument();
+  });
+
+  it('has no way to Investigate on a server without the AI features', async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await screen.findByText('Overview content');
+    expect(screen.queryByRole('link', { name: 'Investigate' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
+    await user.type(screen.getByRole('combobox', { name: 'Search commands' }), 'investigate why');
+    expect(screen.getByText('No commands match your search.')).toBeInTheDocument();
+  });
+
+  it('takes the typed question to Investigate, after the commands that match', async () => {
+    aiPreview = true;
+    const user = userEvent.setup();
+    renderShell();
+    expect(await screen.findByRole('link', { name: 'Investigate' })).toHaveAttribute(
+      'href',
+      `/investigate?project_id=${PRIMARY_PROJECT_ID}`
+    );
+
+    await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
+    expect(screen.queryByRole('option', { name: /Ask Continua/ })).not.toBeInTheDocument();
+    const input = screen.getByRole('combobox', { name: 'Search commands' });
+    await user.type(input, 'traces');
+    const matches = within(screen.getByRole('listbox')).getAllByRole('option');
+    expect(matches.map((option) => option.textContent)).toEqual([
+      expect.stringContaining('Go to Traces'),
+      expect.stringContaining('Ask Continua: traces'),
+    ]);
+    await user.clear(input);
+    await user.type(input, 'Why is checkout slow?{Enter}');
+    expect(currentLocation()).toBe(`/investigate?project_id=${PRIMARY_PROJECT_ID}`);
+    expect(screen.getByTestId('state-probe')).toHaveTextContent(
+      '{"question":"Why is checkout slow?"}'
+    );
   });
 
   it('keeps primary navigation available in the fixed sidebar on wide screens', async () => {

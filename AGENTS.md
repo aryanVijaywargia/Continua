@@ -46,7 +46,8 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 
 ## Project Structure
 - `cmd/continua`: Cobra entrypoint for `serve` (also the default with no subcommand; applies the platform migrations at start; `--open` opens the console in the browser; without `PORT` it takes the next free port when another program holds 8080, and with `PORT` it fails), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service; a second run adds nothing), `doctor` (version, data path and size, schema versions, port and engine status; writes no data), `reset` (deletes the SQLite file and its WAL and shared-memory files after a y/N prompt or `--yes`, keeps the write-lock file, and refuses while any connection has the file open), `export <trace>` (writes one trace with its spans, events, session and project to a new SQLite file in the same schema), `tools` (`list` and `call` the read tools of `internal/tools`; it opens the store read-only and never migrates), `mcp wrap` (runs an MCP server for an agent, or connects to one with `--url`, and journals each `tools/call` in a running Continua server; `internal/engine/shim`), `run -- <cmd>` (runs an agent as one run that the shims under it join, and passes the terminal, signals and exit code through; the same package), the hidden maintenance commands `migrate` and `repair-totals`, and `version`. `reset` and `export` work on the SQLite store only.
-- `internal/ai`: the AI preview (`CONTINUA_AI_PREVIEW=1`): model settings, keys and consent, with `llm` (the two model APIs), `redact` (secrets and personal data) and `agent` (the loop that answers a question with the read-only tools). Each event of a run is one `ai_steps` row, stored before a client gets it, and `internal/api/ai_stream.go` sends those rows as server-sent events. Nothing of it runs before the first `/api/ai` request. Tests script the model with `internal/ai/llm/llmtest` and never call a provider.
+- `internal/ai`: the AI preview (`CONTINUA_AI_PREVIEW=1`): model settings, keys and consent, with `llm` (the two model APIs), `redact` (secrets and personal data) and `agent` (the loop that answers a question with the read-only tools). Each event of a run is one `ai_steps` row, stored before a client gets it, and `internal/api/ai_stream.go` sends those rows as server-sent events. Nothing of it runs before the first `/api/ai` request. Tests script the model with `internal/ai/llm/llmtest` and never call a provider. The build tag `aifake` puts such a model in a test binary (`fake_model.go`); a release build has none of it.
+- `web/src/components/ai`: the chat parts of the console (run stream, answer, evidence chips, composer, setup card). The text of a model is untrusted: `AIAnswer.tsx` renders it as React elements with no HTML, image or link, `markdown.ts` bounds the parser, and only a citation with an `evidence` event becomes a chip.
 - `internal/tools`: the tool registry generated from OpenAPI, and the dispatcher that calls a tool on the API router in-process, in one project, and shapes the result for a model (size cap, deep links, untrusted payloads).
 - `internal/api`: OpenAPI-backed handlers, auth middleware, mappers, router, timeline helpers.
 - `internal/digest`: the trace digest and the payload text helpers (find, grep, windows) behind the trace read tools. Its analyses port `web/src/utils/failureAnalysis.ts`, `retrySafety.ts` and `waitStallAnalysis.ts`; change both sides together, with a fixture in `internal/digest/testdata/parity` that the Go and Vitest parity tests run.
@@ -119,6 +120,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - The traces page is URL-driven and exposes current backend filters.
 - Trace detail is failure-first and uses polling of `/api/traces/{id}/events`, not a live WebSocket subscription.
 - Desktop trace detail uses a drawer for trace context; mobile trace detail uses `Summary`, `Execution`, `Timeline`, and `State` top-level tabs.
+- `/engine/runs` shows the runs of the server's engine: the journal runs (`web/src/pages/journalRuns/`, read-only, over `/v1/runs`) on SQLite, and the Go workflow console (`web/src/pages/engineRuns/`) on Postgres, until story 6.1.
 - Session detail and session compare preserve URL-driven state and return navigation.
 - Payload inspection, truncation banners, breadcrumb navigation, local tree-rail quick filters, and session drill-down are implemented in `web/src`.
 
@@ -132,6 +134,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
   - `go test ./internal/maintenance/...`
   - `pnpm --filter web test`
   - `pnpm --filter web test:e2e`
+  - `make test-web-ai` (the AI features end to end, with a scripted model)
   - `cd sdks/python && uv run pytest`
 - Full validation:
   - `make generate`

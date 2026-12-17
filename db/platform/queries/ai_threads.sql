@@ -16,6 +16,9 @@ LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 -- name: DeleteAIThread :execrows
 DELETE FROM ai_threads WHERE id = $1 AND project_id = $2;
 
+-- name: AddAIThreadSource :exec
+INSERT INTO ai_thread_sources (source_id, thread_id) VALUES ($1, $2) ON CONFLICT DO NOTHING;
+
 -- name: TouchAIThread :exec
 UPDATE ai_threads
 SET updated_at = sqlc.arg(now), title = CASE WHEN title = '' THEN sqlc.arg(title)::text ELSE title END
@@ -58,6 +61,12 @@ SELECT run_id, seq, thread_id, kind, tool, args_json, summary, entity_ids_json, 
 FROM ai_steps
 WHERE thread_id = $1
 ORDER BY run_id, seq;
+
+-- name: GetAIStepResult :one
+SELECT s.result_json FROM ai_steps s
+JOIN ai_threads t ON t.id = s.thread_id
+WHERE s.run_id = sqlc.arg(run_id) AND s.seq = sqlc.arg(seq) AND t.project_id = sqlc.arg(project_id)
+  AND s.result_json IS NOT NULL;
 
 -- name: InsertInterruptedAISteps :exec
 INSERT INTO ai_steps (run_id, seq, thread_id, kind, data_json, created_at)

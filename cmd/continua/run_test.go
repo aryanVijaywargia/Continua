@@ -129,7 +129,7 @@ func startRun(t *testing.T, endpoint string, args ...string) (a *testAgent, run 
 	t.Setenv("CONTINUA_ENDPOINT", endpoint)
 	self, err := os.Executable()
 	require.NoError(t, err)
-	a = startAgent(t, "run", append([]string{"command", "--name", "toy", "--", self}, args...)...)
+	a = startAgent(t, nil, "run", append([]string{"command", "--name", "toy", "--", self}, args...)...)
 	run, found := strings.CutPrefix(strings.TrimSpace(a.next()), "run:")
 	require.True(t, found)
 	return a, strings.TrimSpace(run)
@@ -146,7 +146,7 @@ func TestRunHasTheCallsOfEachShim(t *testing.T) {
 			self, err := os.Executable()
 			require.NoError(t, err)
 			path := filepath.Join(t.TempDir(), "counter")
-			a := startAgent(t, "run", "agent", "--name", "three servers", "--", self, environment, "one,two,three", path)
+			a := startAgent(t, nil, "run", "agent", "--name", "three servers", "--", self, environment, "one,two,three", path)
 			var got []string
 			for line := range a.lines {
 				got = append(got, strings.TrimSpace(line))
@@ -221,7 +221,7 @@ func runSessions(t *testing.T, launcher []string) (printed []string, written int
 	self, err := os.Executable()
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "counter")
-	a := startAgent(t, "run", append([]string{"sessions", "--", "sh", "-c", `"$0" "$@"; "$0" "$@"`, self, path}, launcher...)...)
+	a := startAgent(t, nil, "run", append([]string{"sessions", "--", "sh", "-c", `"$0" "$@"; "$0" "$@"`, self, path}, launcher...)...)
 	for line := range a.lines {
 		printed = append(printed, strings.TrimSpace(line))
 	}
@@ -239,7 +239,7 @@ func TestRunGivesItsProjectToTheShims(t *testing.T) {
 	self, err := os.Executable()
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "counter")
-	a := startAgent(t, "run", "agent", "--", self, "few", "one", path)
+	a := startAgent(t, nil, "run", "agent", "--", self, "few", "one", path)
 	assert.Equal(t, "appended one\n", a.next())
 	assert.Equal(t, "appended one\n", a.next())
 	assert.Zero(t, a.exit())
@@ -356,7 +356,7 @@ func TestRunInARun(t *testing.T) {
 	t.Setenv("CONTINUA_ENDPOINT", server)
 	self, err := os.Executable()
 	require.NoError(t, err)
-	a := startAgent(t, "run", "run", "--name", "outer", "--", self, "command", "--name", "inner", "--", self)
+	a := startAgent(t, nil, "run", "run", "--name", "outer", "--", self, "command", "--name", "inner", "--", self)
 	inner, _ := strings.CutPrefix(strings.TrimSpace(a.next()), "run: ")
 	a.send("exit 0")
 	assert.Zero(t, a.exit())
@@ -370,7 +370,7 @@ func TestRunInARun(t *testing.T) {
 	}
 
 	t.Setenv("CONTINUA_RUN_ID", inner)
-	a = startAgent(t, "run", "command", "--", self)
+	a = startAgent(t, nil, "run", "command", "--", self)
 	for line := range a.lines {
 		assert.Fail(t, "the command started", line)
 	}
@@ -387,7 +387,7 @@ func TestRunOfACommandThatDoesNotStart(t *testing.T) {
 	require.NoError(t, os.WriteFile(text, nil, 0o600))
 	require.NoError(t, os.WriteFile(broken, []byte("#!/no/such/shell\n"), 0o700)) //nolint:gosec // it has to be executable
 	for program, code := range map[string]int{"no-such-program": 127, text: 126, broken: 127} {
-		a := startAgent(t, "run", "command", "--", program, "--name", "x")
+		a := startAgent(t, nil, "run", "command", "--", program, "--name", "x")
 		assert.Equal(t, code, a.exit(), program)
 		assert.Contains(t, a.stderr.String(), "continua run: ")
 		assert.Contains(t, a.stderr.String(), program)

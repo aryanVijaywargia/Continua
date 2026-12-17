@@ -587,11 +587,99 @@ func TestLinesThatAreNotJSON(t *testing.T) {
 	s.send(" \t\r")
 	s.send(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
 	assert.Equal(t, doneLine(2), s.next())
-	s.end()
+	assert.Equal(t, len(tests), strings.Count(s.log(), "a line of the agent is not valid JSON"), "no request has the id null, so the log has it too")
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	assert.Len(t, server.got, 1, "also an empty line is no message")
 	assert.Empty(t, f.sent("begin"))
+}
+
+// An MCP server can answer with a line that is not valid JSON. The agent gets it, and
+// the outcome of its call is unknown at once, so the shim does not wait for another answer.
+func TestAnswersThatAreNotJSON(t *testing.T) {
+	answers := []string{
+		`{"jsonrpc":"2.0","id":1,"result":{"content":[],"structuredContent":{"id":7,"mean":NaN}}}`,
+		`{"result":{"content":[],"structuredContent":{"id":7,"max":[-Infinity,"\"}"]}},"id":1.0,"jsonrpc":"2.0"}`,
+		"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"a\tb\"}]}}",
+		"{\n\"jsonrpc\": \"2.0\", \"id\": 1,\r\n\"result\": {\"mean\": NaN}\n}",
+		`{"jsonrpc":"2.0","id":1,"result":` + strings.Repeat("[", 10001) + strings.Repeat("]", 10001) + `}`,
+		`{"jsonrpc":"2.0","id":1}`,
+	}
+	for _, mediaType := range []string{"application/json", "text/event-stream"} {
+		for _, answer := range answers {
+			body := answer
+			if mediaType == "text/event-stream" {
+				body = "data: " + strings.NewReplacer("\r\n", "\ndata: ", "\n", "\ndata: ").Replace(answer) + "\n\n"
+			}
+			f := newFakeContinua(t)
+			server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, _ *message) {
+				w.Header().Set("Content-Type", mediaType)
+				_, _ = io.WriteString(w, body)
+			}, nil)
+			s := startShim(t, f, server.URL)
+			s.call(1)
+			assert.Equal(t, strings.NewReplacer("\r\n", " ", "\n", " ").Replace(answer), s.next())
+			end := requireSent[completeRequest](t, f, "complete", 1)
+			assert.True(t, *end.OutcomeUnknown)
+			assert.Nil(t, end.Result)
+			assert.Contains(t, *end.Error, "it is not a valid JSON-RPC response. The call may have run.")
+			started := time.Now()
+			assert.Contains(t, s.log(), "the answer to a call of toy/write is not a valid JSON-RPC response")
+			assert.Less(t, time.Since(started), 5*time.Second, "the shim waits for no other answer")
+		}
+	}
+}
+
+// Text with the id of a call is no answer to the call, also when it is JSON, and the shim
+// waits for the answer. Only an answer names JSON-RPC at its top.
+func TestTextIsNoAnswer(t *testing.T) {
+	texts := []string{
+		`INFO loaded user {"id": 1, "name": "ann"}`,
+		`DEBUG sending {"jsonrpc":"2.0","id":1,"result":{"content":[]}}`,
+		`{"level":"info","id":1}`,
+		`{"level":"error","id":1,"error":"no such user"}`,
+		`{"level":"info","id":1,"mean":NaN,"sent":{"jsonrpc":"2.0"}}`,
+		`{"level":"info"} {"jsonrpc":"2.0","id":1,"result":{}}`,
+		`b"}]},"jsonrpc":"2.0","id":1}`,
+	}
+	f := newFakeContinua(t)
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		events(w, "data: "+strings.Join(texts, "\n\ndata: ")+"\n\ndata: "+responseText(m, doneResult)+"\n\n")
+	}, nil)
+	s := startShim(t, f, server.URL)
+	s.call(1)
+	for _, text := range texts {
+		assert.Equal(t, text, s.next())
+	}
+	assert.Equal(t, doneLine(1), s.next())
+	end := requireSent[map[string]json.RawMessage](t, f, "complete", 1)
+	assert.NotContains(t, end, "outcome_unknown")
+	assert.Equal(t, doneResult, string(end["result"]))
+	assert.Empty(t, s.log())
+}
+
+// A request of the MCP server that is not valid JSON can have the id of a call. It is no
+// answer to the call.
+func TestLooseMessages(t *testing.T) {
+	tests := map[string]message{
+		`{"jsonrpc":"2.0","id":1,"method":"sampling/createMessage","params":{"temperature":NaN}}`: {jsonrpc: true, id: json.RawMessage("1"), method: "sampling/createMessage"},
+		`{"jsonrpc":"2.0","id":1,"result":NaN} {"id":2}`:                                          {jsonrpc: true, id: json.RawMessage("1")},
+		`{"result":{"jsonrpc":"2.0"},"id":1,"n":NaN}`:                                             {id: json.RawMessage("1")},
+		`{"params":{"id":1,"method":"x","n":NaN}}`:                                                {},
+		`{"id":NaN}`:              {},
+		`{"id":{"a":NaN}}`:        {},
+		`{"id":"a\"b","n":NaN}`:   {id: json.RawMessage(`"a\"b"`)},
+		`{"id":null,"n":NaN}`:     {},
+		`{"a":"\"id\":1","n":NaN`: {},
+		`"id":1`:                  {},
+		`{"id":`:                  {},
+		`:`:                       {},
+		`Server "id": 1 started`:  {},
+	}
+	for line, want := range tests {
+		want.line = []byte(line)
+		assert.Equal(t, want, parseMessage([]byte(line)), line)
+	}
 }
 
 // The calls go upstream in the order of the agent, also when continua answers the first

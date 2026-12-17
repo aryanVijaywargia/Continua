@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/continua-ai/continua/internal/ai/llm"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/tools"
@@ -36,6 +38,8 @@ type pastCall struct {
 // toolCall is a call to make.
 type toolCall struct {
 	llm.ToolCall
+	// room bounds the result, in bytes.
+	room int
 	// context marks a call that loads what the user looks at. It does not count in the
 	// limits of the run.
 	context bool
@@ -102,7 +106,10 @@ func (r *run) callTools(ctx context.Context, calls []llm.ToolCall) error {
 			run, at = append(run, toolCall{ToolCall: call}), append(at, i)
 		}
 	}
-	ended, err := r.runTools(ctx, run, room/max(len(run), 1))
+	for i := range run {
+		run[i].room = room / len(run)
+	}
+	ended, err := r.runTools(ctx, run)
 	if err != nil {
 		return err
 	}
@@ -116,14 +123,8 @@ func (r *run) callTools(ctx context.Context, calls []llm.ToolCall) error {
 }
 
 // runTools makes the calls, at most maxParallel at a time, stores a step at the start and
-// the end of each one, and returns the results, each of at most resultBytes, in the order
-// of the calls.
-func (r *run) runTools(ctx context.Context, calls []toolCall, resultBytes int) ([]toolResult, error) {
-	options := []tools.Option{tools.CapResults(resultBytes)}
-	if r.redactor != nil {
-		options = append(options, tools.Redact(r.redactor.Redact))
-	}
-	dispatcher := tools.NewDispatcher(r.router, options...)
+// the end of each one, and returns the results in the order of the calls.
+func (r *run) runTools(ctx context.Context, calls []toolCall) ([]toolResult, error) {
 	results := make([]toolResult, len(calls))
 	startSeq := make([]int64, len(calls))
 	ended := make(chan toolResult, len(calls))
@@ -142,7 +143,7 @@ func (r *run) runTools(ctx context.Context, calls []toolCall, resultBytes int) (
 			started++
 			active++
 			go func() {
-				result := r.callTool(ctx, dispatcher, &call.ToolCall)
+				result := r.callTool(ctx, call)
 				result.index = index
 				ended <- result
 			}()
@@ -160,10 +161,41 @@ func (r *run) runTools(ctx context.Context, calls []toolCall, resultBytes int) (
 		saveErr := r.save(ctx, nil, store.AIStep{
 			Kind: KindTool, Tool: call.Name, Args: call.Input,
 			Result: json.RawMessage(result.content), Summary: result.summary, EntityIDs: encode(result.refs), DurationMS: &took,
-			Data: encode(details{ToolSeq: startSeq[result.index], Context: call.context, Failed: result.failed}),
+			Data:      encode(details{ToolSeq: startSeq[result.index], Context: call.context, Failed: result.failed}),
+			SourceIDs: sourcesOf(call.Input, result.refs),
 		})
 		err = errors.Join(err, saveErr, ctx.Err())
 	}
+}
+
+// sourcesOf returns the ids of the traces and sessions that a call read: those of refs, and
+// the ones in its arguments, because the result of get_span names no trace. An id of
+// anything else does no harm: the store deletes no trace or session that has it.
+func sourcesOf(args json.RawMessage, refs []tools.Ref) []uuid.UUID {
+	var ids []string
+	for i := range refs {
+		switch refs[i].Kind {
+		case "trace", "session":
+			ids = append(ids, refs[i].ID)
+		default:
+			ids = append(ids, refs[i].TraceID)
+		}
+	}
+	var fields map[string]any
+	// A call whose arguments are not an object read nothing.
+	_ = json.Unmarshal(args, &fields)
+	for _, value := range fields {
+		if id, ok := value.(string); ok {
+			ids = append(ids, id)
+		}
+	}
+	var sources []uuid.UUID
+	for _, id := range ids {
+		if source, err := uuid.Parse(id); err == nil && !slices.Contains(sources, source) {
+			sources = append(sources, source)
+		}
+	}
+	return sources
 }
 
 // toolError is the result of a call that failed.
@@ -174,12 +206,17 @@ type toolError struct {
 // callTool makes one call, in its own goroutine. Some work does not stop with its context,
 // such as a search that runs, so callTool does not wait for it after the timeout: the late
 // result goes nowhere.
-func (r *run) callTool(ctx context.Context, dispatcher *tools.Dispatcher, call *llm.ToolCall) toolResult {
+func (r *run) callTool(ctx context.Context, call *toolCall) toolResult {
 	start := time.Now()
+	options := []tools.Option{tools.CapResults(call.room), tools.OnlyTraces(r.filters)}
+	if r.redactor != nil {
+		options = append(options, tools.Redact(r.redactor.Redact))
+	}
+	dispatcher := tools.NewDispatcher(r.router, options...)
 	ctx, stop := context.WithTimeout(ctx, r.toolTimeout)
 	defer stop()
 	answered := make(chan toolResult, 1)
-	go func() { answered <- r.readTool(ctx, dispatcher, call) }()
+	go func() { answered <- r.readTool(ctx, dispatcher, &call.ToolCall) }()
 	var result toolResult
 	select {
 	case result = <-answered:
@@ -211,7 +248,18 @@ func (r *run) readTool(ctx context.Context, dispatcher *tools.Dispatcher, call *
 	if err != nil {
 		return failedCall(r.redact(err.Error()))
 	}
-	return toolResult{content: string(raw), refs: refs, summary: countRefs(refs)}
+	summary := countRefs(refs)
+	switch call.Name {
+	case "get_span":
+		// Its answer is the payload text of one span, without the ids of the span.
+		summary = "1 span"
+	case "aggregate":
+		// Its groups name no record.
+		if summary, err = countGroups(raw); err != nil {
+			return failedCall(err.Error())
+		}
+	}
+	return toolResult{content: string(raw), refs: refs, summary: summary}
 }
 
 func failedCall(why string) toolResult {
@@ -238,6 +286,20 @@ func countRefs(refs []tools.Ref) string {
 		return "no records"
 	}
 	return strings.Join(parts, ", ")
+}
+
+// countGroups describes the result of aggregate in one line: "3 groups".
+func countGroups(result json.RawMessage) (string, error) {
+	var counted struct {
+		Groups []json.RawMessage `json:"groups"`
+	}
+	if err := json.Unmarshal(result, &counted); err != nil {
+		return "", fmt.Errorf("decode the result of aggregate: %w", err)
+	}
+	if len(counted.Groups) == 1 {
+		return "1 group", nil
+	}
+	return fmt.Sprintf("%d groups", len(counted.Groups)), nil
 }
 
 func (r *run) redact(text string) string {

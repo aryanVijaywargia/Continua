@@ -86,6 +86,31 @@ describe('CommandPalette', () => {
     expect(screen.getByRole('combobox', { name: 'Search commands' })).toBeInTheDocument();
   });
 
+  it('runs no command on the Enter that ends a composed character', () => {
+    const action = vi.fn();
+    renderCommandPalette([{ id: 'one', title: 'One', action }]);
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const search = screen.getByRole('combobox', { name: 'Search commands' });
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true });
+    expect(action).not.toHaveBeenCalled();
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the focus back when it closes without a command', async () => {
+    const user = userEvent.setup();
+    renderCommandPalette(commands);
+    const field = document.createElement('textarea');
+    field.dataset.paletteShortcut = '';
+    document.body.append(field);
+    field.focus();
+    await user.keyboard('{Control>}k{/Control}');
+    expect(screen.getByRole('combobox', { name: 'Search commands' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(field).toHaveFocus();
+    field.remove();
+  });
+
   it('closes from the global shortcut while open and dismisses on backdrop click', async () => {
     const user = userEvent.setup();
     renderCommandPalette(commands);

@@ -51,7 +51,11 @@ func (s *Store) ListProjects(ctx context.Context, limit, offset int32) ([]store.
 	}
 	projects := make([]store.Project, len(rows))
 	for i := range rows {
-		projects[i] = store.Project(rows[i])
+		row := &rows[i]
+		projects[i] = store.Project{
+			ID: row.ID, Name: row.Name, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+			LastTraceAt: store.LastTraceAt(row.LastTraceAt),
+		}
 	}
 	return projects, nil
 }
@@ -101,5 +105,5 @@ func projectOrErr(row platform.Project, err error) (store.Project, error) {
 	if err != nil {
 		return store.Project{}, err
 	}
-	return store.Project(row), nil
+	return store.Project{ID: row.ID, Name: row.Name, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}, nil
 }

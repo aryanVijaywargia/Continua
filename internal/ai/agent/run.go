@@ -20,6 +20,7 @@ import (
 	"github.com/continua-ai/continua/internal/ai/llm"
 	"github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/tools"
 )
 
 const (
@@ -60,6 +61,8 @@ type details struct {
 	Provider string  `json:"provider,omitempty"`
 	Model    string  `json:"model,omitempty"`
 	Limits   *limits `json:"limits,omitempty"`
+	// Filters is nil when the user limited nothing.
+	Filters *tools.TraceFilter `json:"filters,omitempty"`
 	// ToolSeq is the seq of the step that started the tool call.
 	ToolSeq int64 `json:"tool_seq,omitempty"`
 	// Context reports a tool call that loads what the user looks at, not one of the model.
@@ -91,12 +94,14 @@ type run struct {
 	thread      store.AIThread
 	question    string
 	focus       Focus
+	filters     tools.TraceFilter
 	limits      limits
 	// redactor is nil when the project sends its data unredacted.
 	redactor *redact.Redactor
 	ledger   *ledger
-	// toolset is nil when the model does not call tools.
-	toolset []llm.Tool
+	prompt   prompt
+	// only is the limit that leaves the run one turn, the first, or "".
+	only string
 
 	record store.AIRun
 	seq    int64
@@ -104,11 +109,9 @@ type run struct {
 	// messages is the conversation, of which the provider has the first sent ones.
 	messages []llm.Message
 	sent     int
-	// promptBytes is the size of the system prompt and the toolset.
-	promptBytes int
 	// tokensPerByte estimates the tokens of the next request, and resultTokensPerByte those
-	// of its tool results. Both are the ratio of the last request when the provider reported
-	// its tokens.
+	// of its tool results, which count as dense before the first one. Both are the ratio of
+	// the last request when the provider reported its tokens.
 	tokensPerByte, resultTokensPerByte float64
 	// past holds the tool calls by call id, for elision.
 	past map[string]pastCall
@@ -139,11 +142,13 @@ func (r *run) notify() {
 // create stores the run with its first step.
 func (r *run) create(ctx context.Context) error {
 	r.seq = 1
+	start := details{Mode: r.record.Mode, Provider: r.record.Provider, Model: r.record.Model, Limits: &r.limits}
+	if r.filters != (tools.TraceFilter{}) {
+		start.Filters = &r.filters
+	}
 	return r.store.CreateAIRun(ctx, &r.record, titleOf(r.question), &store.AIStep{
 		RunID: r.record.ID, Seq: r.seq, ThreadID: r.record.ThreadID, Kind: KindUser, Summary: r.question,
-		Data: encode(details{
-			Mode: r.record.Mode, Provider: r.record.Provider, Model: r.record.Model, Limits: &r.limits,
-		}),
+		Data:      encode(start),
 		CreatedAt: r.record.StartedAt,
 	})
 }
@@ -255,12 +260,20 @@ func (r *run) work(ctx context.Context) (reason string, err error) {
 	if err := r.begin(ctx); err != nil {
 		return "", err
 	}
-	plan := r.record.Mode == ModePro
+	if r.prompt.tools != nil {
+		if reason := r.limitReached(); reason != "" {
+			r.dropTools(reason)
+		}
+	}
+	plan := r.record.Mode == ModePro && r.prompt.tools != nil
+	if plan {
+		r.tell(planRequest)
+	}
 	for {
 		if err := r.models.Recheck(ctx, r.projectID, &r.model); err != nil {
 			return "", err
 		}
-		if over, err := overDailyCap(ctx, r.store, &r.model); err != nil {
+		if over, err := ai.OverDailyCap(ctx, r.store, r.model.DailyTokenCap, 1); err != nil {
 			return "", err
 		} else if over {
 			return reasonDailyTokens, nil
@@ -273,9 +286,9 @@ func (r *run) work(ctx context.Context) (reason string, err error) {
 			plan = false
 			continue
 		}
-		// A model without tools has only the one turn.
-		reason := ""
-		if r.toolset != nil {
+		// A run without tools has only the one turn.
+		reason := r.only
+		if r.prompt.tools != nil {
 			reason = r.limitReached()
 		}
 		if reason != "" {
@@ -301,6 +314,12 @@ func (r *run) work(ctx context.Context) (reason string, err error) {
 	}
 }
 
+// dropTools makes the first turn the last one, at the limit reason. It takes the tools out
+// of the prompt, so the data and the answer get their room.
+func (r *run) dropTools(reason string) {
+	r.prompt.tools, r.only = nil, reason
+}
+
 // isAnswer reports that part is text to read.
 func isAnswer(part llm.Part) bool {
 	text, ok := part.(llm.Text)
@@ -309,7 +328,7 @@ func isAnswer(part llm.Part) bool {
 
 // limitReached returns the limit of the run that leaves only the last turn, or "". A
 // request with tools must leave input tokens for that turn, which sends the conversation
-// again.
+// again with lastTurnRequest.
 func (r *run) limitReached() string {
 	switch {
 	case r.turns >= r.limits.Turns:
@@ -318,7 +337,7 @@ func (r *run) limitReached() string {
 		return reasonToolCalls
 	case r.timeIsUp():
 		return reasonTime
-	case r.record.InputTokens+2*r.estimate() > r.limits.InputTokens:
+	case r.record.InputTokens+2*r.mostTokens()+lastTurnTokens > r.limits.InputTokens:
 		return reasonInputTokens
 	case r.full || r.estimate()+int64(r.maxOutput()) > int64(r.model.Capabilities().ContextWindow):
 		return reasonContextWindow
@@ -339,7 +358,7 @@ func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (llm.Turn
 	}
 	r.turns++
 	request := &llm.Request{
-		System: systemPrompt, Messages: r.messages, Tools: r.toolset, NoToolCalls: noToolCalls, MaxTokens: maxTokens,
+		System: r.prompt.system, Messages: r.messages, Tools: r.prompt.tools, NoToolCalls: noToolCalls, MaxTokens: maxTokens,
 	}
 	if r.model.RemoteHost != "" {
 		// The provider wrote the assistant messages itself, except the answers of earlier
@@ -502,13 +521,13 @@ func (r *run) count(ctx context.Context, used *llm.Usage, textBytes int) error {
 		r.resultTokensPerByte = 1.0 / resultBytesPerToken
 	} else {
 		// Some local servers leave the cached tokens out.
-		r.tokensPerByte = max(float64(input)/float64(r.promptBytes+sizeOf(r.messages)), 1.0/bytesPerToken)
+		r.tokensPerByte = max(float64(input)/float64(r.prompt.size()+sizeOf(r.messages)), 1.0/bytesPerToken)
 		r.resultTokensPerByte = r.tokensPerByte
 	}
 	r.record.InputTokens += input
 	r.record.OutputTokens += output
 	return r.save(ctx, &store.AIUsage{
-		Day: today(), Provider: r.record.Provider, Model: r.record.Model, InputTokens: input, OutputTokens: output,
+		Day: ai.Today(), Provider: r.record.Provider, Model: r.record.Model, InputTokens: input, OutputTokens: output,
 	}, store.AIStep{Kind: KindUsage, Data: encode(details{Usage: r.usage()})})
 }
 

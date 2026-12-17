@@ -100,22 +100,43 @@ func (s *toyServer) handle(line []byte) {
 	}
 }
 
-// call runs a tool. Its arguments also say how it ends: after sleep_ms, or with the death
-// of the server.
+// call runs a tool. Its arguments also say how it ends: after sleep_ms, when the file until
+// exists, or with the death of the server, which can come in the middle of the answer. With
+// nan, the answer is not valid JSON. The toy writes the text of say before its answer.
 func (s *toyServer) call(id json.RawMessage, tool string, arguments json.RawMessage) {
 	var args struct {
 		Path    string `json:"path"`
 		Line    string `json:"line"`
 		SleepMS int    `json:"sleep_ms"`
+		Until   string `json:"until"`
 		Die     bool   `json:"die"`
+		Cut     bool   `json:"cut"`
+		NaN     bool   `json:"nan"`
+		Say     string `json:"say"`
 	}
 	_ = json.Unmarshal(arguments, &args)
 	switch tool {
 	case "append_line":
 		appendText(args.Path, args.Line+"\n")
 		time.Sleep(time.Duration(args.SleepMS) * time.Millisecond)
+		// Not for ever, in case a test leaves the toy behind.
+		for end := time.Now().Add(time.Minute); args.Until != "" && time.Now().Before(end); time.Sleep(time.Millisecond) {
+			if _, err := os.Stat(args.Until); err == nil {
+				break
+			}
+		}
+		if args.Say != "" {
+			s.write(args.Say)
+		}
+		if args.Cut {
+			_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + string(id) + `,"result":{"content":[`)
+		}
 		if args.Die {
 			os.Exit(7)
+		}
+		if args.NaN {
+			s.reply(id, `{"content":[],"structuredContent":{"mean":NaN}}`)
+			return
 		}
 		s.reply(id, `{"content":[{"type":"text","text":"appended `+args.Line+`"}],"structuredContent":{"n":12345678901234567890},"isError":false}`)
 	case "read_file":

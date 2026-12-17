@@ -58,6 +58,13 @@ const (
 	AIRunEventTypeUsage        AIRunEventType = "usage"
 )
 
+// Defines values for AIRunFiltersStatus.
+const (
+	AIRunFiltersStatusCompleted AIRunFiltersStatus = "completed"
+	AIRunFiltersStatusFailed    AIRunFiltersStatus = "failed"
+	AIRunFiltersStatusRunning   AIRunFiltersStatus = "running"
+)
+
 // Defines values for AIRunMode.
 const (
 	Fast AIRunMode = "fast"
@@ -80,6 +87,34 @@ const (
 	AIScopeKindRun     AIScopeKind = "run"
 	AIScopeKindSession AIScopeKind = "session"
 	AIScopeKindTrace   AIScopeKind = "trace"
+)
+
+// Defines values for AnalyticsMeasure.
+const (
+	AnalyticsMeasureAvgDurationMs AnalyticsMeasure = "avg_duration_ms"
+	AnalyticsMeasureCount         AnalyticsMeasure = "count"
+	AnalyticsMeasureErrorRate     AnalyticsMeasure = "error_rate"
+	AnalyticsMeasureP50DurationMs AnalyticsMeasure = "p50_duration_ms"
+	AnalyticsMeasureP95DurationMs AnalyticsMeasure = "p95_duration_ms"
+	AnalyticsMeasureSumCostUsd    AnalyticsMeasure = "sum_cost_usd"
+	AnalyticsMeasureSumTokens     AnalyticsMeasure = "sum_tokens"
+)
+
+// Defines values for AnalyticsQueryRequestEntity.
+const (
+	AnalyticsEntitySpans  AnalyticsQueryRequestEntity = "spans"
+	AnalyticsEntityTraces AnalyticsQueryRequestEntity = "traces"
+)
+
+// Defines values for AnalyticsQueryRequestGroupBy.
+const (
+	AnalyticsDimensionDay      AnalyticsQueryRequestGroupBy = "day"
+	AnalyticsDimensionHour     AnalyticsQueryRequestGroupBy = "hour"
+	AnalyticsDimensionKind     AnalyticsQueryRequestGroupBy = "kind"
+	AnalyticsDimensionModel    AnalyticsQueryRequestGroupBy = "model"
+	AnalyticsDimensionName     AnalyticsQueryRequestGroupBy = "name"
+	AnalyticsDimensionProvider AnalyticsQueryRequestGroupBy = "provider"
+	AnalyticsDimensionStatus   AnalyticsQueryRequestGroupBy = "status"
 )
 
 // Defines values for CallAction.
@@ -398,6 +433,13 @@ const (
 	SearchOpNe       SearchFilterOp = "ne"
 )
 
+// Defines values for SearchMode.
+const (
+	Hybrid   SearchMode = "hybrid"
+	Keyword  SearchMode = "keyword"
+	Semantic SearchMode = "semantic"
+)
+
 // Defines values for SessionNarrativeLineageType.
 const (
 	SessionNarrativeLineageTypeExplicit SessionNarrativeLineageType = "explicit"
@@ -684,16 +726,16 @@ const (
 
 // Defines values for ListTracesParamsEngineRunStatus.
 const (
-	Cancelled      ListTracesParamsEngineRunStatus = "cancelled"
-	Completed      ListTracesParamsEngineRunStatus = "completed"
-	ContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
-	Failed         ListTracesParamsEngineRunStatus = "failed"
-	Quarantined    ListTracesParamsEngineRunStatus = "quarantined"
-	Queued         ListTracesParamsEngineRunStatus = "queued"
-	Running        ListTracesParamsEngineRunStatus = "running"
-	Suspended      ListTracesParamsEngineRunStatus = "suspended"
-	Terminated     ListTracesParamsEngineRunStatus = "terminated"
-	Waiting        ListTracesParamsEngineRunStatus = "waiting"
+	ListTracesParamsEngineRunStatusCancelled      ListTracesParamsEngineRunStatus = "cancelled"
+	ListTracesParamsEngineRunStatusCompleted      ListTracesParamsEngineRunStatus = "completed"
+	ListTracesParamsEngineRunStatusContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
+	ListTracesParamsEngineRunStatusFailed         ListTracesParamsEngineRunStatus = "failed"
+	ListTracesParamsEngineRunStatusQuarantined    ListTracesParamsEngineRunStatus = "quarantined"
+	ListTracesParamsEngineRunStatusQueued         ListTracesParamsEngineRunStatus = "queued"
+	ListTracesParamsEngineRunStatusRunning        ListTracesParamsEngineRunStatus = "running"
+	ListTracesParamsEngineRunStatusSuspended      ListTracesParamsEngineRunStatus = "suspended"
+	ListTracesParamsEngineRunStatusTerminated     ListTracesParamsEngineRunStatus = "terminated"
+	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
 )
 
 // AICapabilities defines model for AICapabilities.
@@ -701,13 +743,13 @@ type AICapabilities struct {
 	// Cache Whether the provider caches the start of a request.
 	Cache bool `json:"cache"`
 
-	// ContextWindow The tokens that a request can hold.
+	// ContextWindow The tokens that a request and its answer can hold. A connection test reads it from a local server; without one, it is the provider's default.
 	ContextWindow int `json:"context_window"`
 
 	// ParallelTools Whether the model calls more than one tool in one turn.
 	ParallelTools bool `json:"parallel_tools"`
 
-	// TestedAt When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.
+	// TestedAt When a connection test measured this model at this endpoint. Without it, the values are the provider's defaults.
 	TestedAt *time.Time `json:"tested_at,omitempty"`
 
 	// Tools Whether the model calls tools.
@@ -748,9 +790,12 @@ type AIKeySource string
 // AIProviderInfo defines model for AIProviderInfo.
 type AIProviderInfo struct {
 	// BaseUrl The endpoint that the provider uses when none is configured.
-	BaseUrl  string `json:"base_url"`
-	Name     string `json:"name"`
-	NeedsKey bool   `json:"needs_key"`
+	BaseUrl string `json:"base_url"`
+
+	// EmbeddingModel The embedding model that the semantic search uses when none is configured.
+	EmbeddingModel *string `json:"embedding_model,omitempty"`
+	Name           string  `json:"name"`
+	NeedsKey       bool    `json:"needs_key"`
 }
 
 // AIRun defines model for AIRun.
@@ -783,7 +828,8 @@ type AIRunContext struct {
 
 // AIRunEvent One event of a run. Each type has its own fields:
 //
-//   - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+//   - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`,
+//     and the `filters` of the request
 //   - `plan`: `text`, of a `pro` run
 //   - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
 //     looks at
@@ -807,7 +853,10 @@ type AIRunEvent struct {
 	DurationMs *int64                  `json:"duration_ms,omitempty"`
 	Entities   *[]AIEntity             `json:"entities,omitempty"`
 	Failed     *bool                   `json:"failed,omitempty"`
-	Limits     *AIRunLimits            `json:"limits,omitempty"`
+
+	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+	Filters *AIRunFilters `json:"filters,omitempty"`
+	Limits  *AIRunLimits  `json:"limits,omitempty"`
 
 	// Mode `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
 	Mode     *AIRunMode         `json:"mode,omitempty"`
@@ -836,6 +885,19 @@ type AIRunEventReason string
 // AIRunEventType defines model for AIRunEvent.Type.
 type AIRunEventType string
 
+// AIRunFilters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+type AIRunFilters struct {
+	// EngineOnly Keeps the traces of engine runs.
+	EngineOnly *bool `json:"engine_only,omitempty"`
+
+	// StartTimeFrom Keeps the traces that started at or after this time.
+	StartTimeFrom *time.Time          `json:"start_time_from,omitempty"`
+	Status        *AIRunFiltersStatus `json:"status,omitempty"`
+}
+
+// AIRunFiltersStatus defines model for AIRunFilters.Status.
+type AIRunFiltersStatus string
+
 // AIRunLimits defines model for AIRunLimits.
 type AIRunLimits struct {
 	InputTokens int64 `json:"input_tokens"`
@@ -851,6 +913,9 @@ type AIRunMode string
 type AIRunRequest struct {
 	// Context What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
 	Context *AIRunContext `json:"context,omitempty"`
+
+	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+	Filters *AIRunFilters `json:"filters,omitempty"`
 
 	// Message The question, of at most 32 KB.
 	Message string `json:"message"`
@@ -879,6 +944,72 @@ type AIRunUsage struct {
 // AIScopeKind What a thread is about.
 type AIScopeKind string
 
+// AISemanticIndex The semantic index of the selected project.
+type AISemanticIndex struct {
+	// Coverage The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+	Coverage  SearchIndexCoverage `json:"coverage"`
+	Documents int64               `json:"documents"`
+
+	// Error Why the index stopped the last time; absent when it did not.
+	Error *string `json:"error,omitempty"`
+
+	// RemainingDocuments An estimate, from the newest traces, of the spans and traces that still have to go to the embedding model.
+	RemainingDocuments int64 `json:"remaining_documents"`
+
+	// RemainingTokens An estimate of the tokens of those.
+	RemainingTokens int64 `json:"remaining_tokens"`
+
+	// SkippedDocuments The documents that the embedding model refused, for example because the text is too long for it. A semantic search does not find them.
+	SkippedDocuments int64 `json:"skipped_documents"`
+
+	// Stored Whether the project has an index, also one of an earlier model or redaction setting. The other fields describe only the index of the current settings.
+	Stored bool `json:"stored"`
+}
+
+// AISemanticSettings defines model for AISemanticSettings.
+type AISemanticSettings struct {
+	BaseUrl string `json:"base_url"`
+
+	// ConsentRequired Whether the user must agree before data goes to `remote_host`.
+	ConsentRequired bool `json:"consent_required"`
+
+	// DailyTokenCap The cap of the AI settings, which the tokens of the index count in. 0 means no cap.
+	DailyTokenCap int64 `json:"daily_token_cap"`
+	Enabled       bool  `json:"enabled"`
+
+	// Index The semantic index of the selected project.
+	Index AISemanticIndex `json:"index"`
+
+	// KeySet Whether the provider has an API key.
+	KeySet bool   `json:"key_set"`
+	Model  string `json:"model"`
+
+	// Provider The provider of the embedding model, one of the `providers`; empty when none is configured.
+	Provider string `json:"provider"`
+
+	// Providers The providers with embedding models.
+	Providers []AIProviderInfo `json:"providers"`
+
+	// RemoteHost The host of the provider when it is not this machine; empty for a local model.
+	RemoteHost string `json:"remote_host"`
+
+	// Supported Whether the store has a semantic index. The Postgres store has none.
+	Supported bool `json:"supported"`
+
+	// TokensToday The tokens that all AI features used in this UTC day.
+	TokensToday int64 `json:"tokens_today"`
+}
+
+// AISemanticSettingsUpdate defines model for AISemanticSettingsUpdate.
+type AISemanticSettingsUpdate struct {
+	ApiKey      *string `json:"api_key,omitempty"`
+	BaseUrl     *string `json:"base_url,omitempty"`
+	ConsentHost *string `json:"consent_host,omitempty"`
+	Enabled     *bool   `json:"enabled,omitempty"`
+	Model       *string `json:"model,omitempty"`
+	Provider    *string `json:"provider,omitempty"`
+}
+
 // AISettings defines model for AISettings.
 type AISettings struct {
 	ApiKey AIKey `json:"api_key"`
@@ -891,7 +1022,8 @@ type AISettings struct {
 	ConsentRequired bool `json:"consent_required"`
 
 	// DailyTokenCap The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.
-	DailyTokenCap int64 `json:"daily_token_cap"`
+	DailyTokenCap    int64           `json:"daily_token_cap"`
+	FastCapabilities *AICapabilities `json:"fast_capabilities,omitempty"`
 
 	// FastModel The model for small, quick steps. When it is empty, `model` serves them.
 	FastModel string `json:"fast_model"`
@@ -913,6 +1045,25 @@ type AISettings struct {
 	RemoteHost string `json:"remote_host"`
 }
 
+// AISettingsTest defines model for AISettingsTest.
+type AISettingsTest struct {
+	// Cache Whether the provider caches the start of a request.
+	Cache bool `json:"cache"`
+
+	// ContextWindow The tokens that a request and its answer can hold. A connection test reads it from a local server; without one, it is the provider's default.
+	ContextWindow    int             `json:"context_window"`
+	FastCapabilities *AICapabilities `json:"fast_capabilities,omitempty"`
+
+	// ParallelTools Whether the model calls more than one tool in one turn.
+	ParallelTools bool `json:"parallel_tools"`
+
+	// TestedAt When a connection test measured this model at this endpoint. Without it, the values are the provider's defaults.
+	TestedAt *time.Time `json:"tested_at,omitempty"`
+
+	// Tools Whether the model calls tools.
+	Tools bool `json:"tools"`
+}
+
 // AISettingsUpdate defines model for AISettingsUpdate.
 type AISettingsUpdate struct {
 	ApiKey        *string `json:"api_key,omitempty"`
@@ -923,6 +1074,12 @@ type AISettingsUpdate struct {
 	Model         *string `json:"model,omitempty"`
 	Provider      *string `json:"provider,omitempty"`
 	Redact        *bool   `json:"redact,omitempty"`
+}
+
+// AIStepResult defines model for AIStepResult.
+type AIStepResult struct {
+	// Result The JSON value that the tool returned, or an object with `error` when it failed.
+	Result interface{} `json:"result"`
 }
 
 // AIThread defines model for AIThread.
@@ -971,6 +1128,90 @@ type AIThreadRun struct {
 	// Events The events so far, in order.
 	Events []AIRunEvent `json:"events"`
 	Run    AIRun        `json:"run"`
+}
+
+// AnalyticsFilter defines model for AnalyticsFilter.
+type AnalyticsFilter = SearchFilter
+
+// AnalyticsGroup The fields named in group_by, count, and the fields named in measures. A field that
+// was asked for and is not here has no value: the spans of the group have no model,
+// for example, or no row of the group has a duration.
+type AnalyticsGroup struct {
+	AvgDurationMs *float64 `json:"avg_duration_ms,omitempty"`
+	Count         int64    `json:"count"`
+
+	// Day The UTC day
+	Day       *openapi_types.Date `json:"day,omitempty"`
+	ErrorRate *float64            `json:"error_rate,omitempty"`
+
+	// Hour The start of the hour, in UTC
+	Hour *time.Time `json:"hour,omitempty"`
+
+	// Kind The span kind, as the filter on kind takes it, such as llm
+	Kind          *string `json:"kind,omitempty"`
+	Model         *string `json:"model,omitempty"`
+	Name          *string `json:"name,omitempty"`
+	P50DurationMs *int64  `json:"p50_duration_ms,omitempty"`
+	P95DurationMs *int64  `json:"p95_duration_ms,omitempty"`
+	Provider      *string `json:"provider,omitempty"`
+
+	// Status running, completed or failed
+	Status     *string  `json:"status,omitempty"`
+	SumCostUsd *float64 `json:"sum_cost_usd,omitempty"`
+	SumTokens  *int64   `json:"sum_tokens,omitempty"`
+}
+
+// AnalyticsMeasure sum_tokens is input plus output. Rows without a value, such as the duration of a
+// running span, are left out, not counted as 0. Percentiles are nearest-rank.
+// error_rate is failed / (completed + failed), 0 to 1.
+type AnalyticsMeasure string
+
+// AnalyticsQueryRequest defines model for AnalyticsQueryRequest.
+type AnalyticsQueryRequest struct {
+	// Entity What is counted
+	Entity AnalyticsQueryRequestEntity `json:"entity"`
+
+	// Filters All must pass. They have the fields, ops and values of the filters of
+	// search_spans for spans, and of search_traces for traces.
+	Filters *[]AnalyticsFilter `json:"filters,omitempty"`
+
+	// GroupBy One group for each combination; without it, one group in all. kind, model and
+	// provider need spans. day and hour are in UTC, and hour is a time on one day, not
+	// an hour over all days.
+	GroupBy  *[]AnalyticsQueryRequestGroupBy `json:"group_by,omitempty"`
+	Limit    *int                            `json:"limit,omitempty"`
+	Measures []AnalyticsMeasure              `json:"measures"`
+
+	// OrderBy count or one of measures, the first of them by default. Largest first, no value
+	// last, and ties in the order of the group_by values.
+	OrderBy *AnalyticsMeasure `json:"order_by,omitempty"`
+
+	// StartTimeFrom Start at or after this time
+	StartTimeFrom time.Time `json:"start_time_from"`
+
+	// StartTimeTo Start before this time
+	StartTimeTo time.Time `json:"start_time_to"`
+}
+
+// AnalyticsQueryRequestEntity What is counted
+type AnalyticsQueryRequestEntity string
+
+// AnalyticsQueryRequestGroupBy defines model for AnalyticsQueryRequest.GroupBy.
+type AnalyticsQueryRequestGroupBy string
+
+// AnalyticsQueryResponse defines model for AnalyticsQueryResponse.
+type AnalyticsQueryResponse struct {
+	Groups []AnalyticsGroup `json:"groups"`
+
+	// GroupsTruncated More groups exist than these: limit left them out, or a tool result had no room
+	// for them
+	GroupsTruncated bool `json:"groups_truncated"`
+
+	// StartTimeFrom The start of the range that was applied, in UTC; it is in the range
+	StartTimeFrom time.Time `json:"start_time_from"`
+
+	// StartTimeTo The end of the range that was applied, in UTC; it is not in the range
+	StartTimeTo time.Time `json:"start_time_to"`
 }
 
 // BindRunRequest defines model for BindRunRequest.
@@ -2260,8 +2501,11 @@ type ProcessIdentity struct {
 type Project struct {
 	CreatedAt time.Time          `json:"created_at"`
 	Id        openapi_types.UUID `json:"id"`
-	Name      string             `json:"name"`
-	UpdatedAt time.Time          `json:"updated_at"`
+
+	// LastTraceAt Time of the project's newest trace (its start time, or the time the server received it when it has none). Absent when the project has no trace. The console opens the project with the newest trace when the URL names none.
+	LastTraceAt *time.Time `json:"last_trace_at,omitempty"`
+	Name        string     `json:"name"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 // ProjectList defines model for ProjectList.
@@ -2327,7 +2571,8 @@ type Run struct {
 
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
 	// join it. `waiting_gate`: a call waits on a gate.
-	Status RunStatus `json:"status"`
+	Status     RunStatus      `json:"status"`
+	StepCounts *RunStepCounts `json:"step_counts,omitempty"`
 
 	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
@@ -2391,8 +2636,9 @@ type RunDetail struct {
 
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
 	// join it. `waiting_gate`: a call waits on a gate.
-	Status RunStatus `json:"status"`
-	Steps  []RunStep `json:"steps"`
+	Status     RunStatus      `json:"status"`
+	StepCounts *RunStepCounts `json:"step_counts,omitempty"`
+	Steps      []RunStep      `json:"steps"`
 
 	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
 	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
@@ -2542,24 +2788,27 @@ type RunStep struct {
 	UndoState UndoState `json:"undo_state"`
 }
 
-// SearchFilter One condition: field op value. The ops a field takes depend on its type:
-// text fields (name, user_id, environment, release, model, provider,
-// engine_instance_key, engine_definition_name, engine_definition_version,
-// engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-// exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-// take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-// engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-// total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-// gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
-// ne also keeps rows where the field has no value. A filter on an engine field
-// keeps engine runs only.
+// RunStepCounts defines model for RunStepCounts.
+type RunStepCounts struct {
+	// Failed The steps that failed or returned an error result
+	Failed  int `json:"failed"`
+	InDoubt int `json:"in_doubt"`
+	Total   int `json:"total"`
+}
+
+// SearchFilter One condition: field op value. start_time takes gte and lte; tags takes contains
+// (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+// engine_projection_state take eq, ne and in; session_id and engine_run_id,
+// engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+// are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
+// ne also keeps rows where the field has no value. A filter on an engine field keeps
+// engine runs only.
 type SearchFilter struct {
-	// Field status is running, completed or failed. kind is the span kind: llm, tool,
-	// chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-	// custom. kind, model and provider test a span; the other
-	// fields test the trace. start_time is the trace start, or the time the server
-	// received it. session_id is the session's id (a UUID), not its external id.
-	// duration_ms has no value while a trace runs.
+	// Field kind, model and provider test a span; the others test the trace. status is
+	// running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+	// embedding, generation, evaluator, guardrail or custom. start_time is the trace
+	// start, or the time the server received it. session_id is the session's id (a
+	// UUID), not its external id. duration_ms has no value while a trace runs.
 	Field SearchFilterField `json:"field"`
 	Op    SearchFilterOp    `json:"op"`
 
@@ -2567,16 +2816,21 @@ type SearchFilter struct {
 	Value interface{} `json:"value,omitempty"`
 }
 
-// SearchFilterField status is running, completed or failed. kind is the span kind: llm, tool,
-// chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-// custom. kind, model and provider test a span; the other
-// fields test the trace. start_time is the trace start, or the time the server
-// received it. session_id is the session's id (a UUID), not its external id.
-// duration_ms has no value while a trace runs.
+// SearchFilterField kind, model and provider test a span; the others test the trace. status is
+// running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+// embedding, generation, evaluator, guardrail or custom. start_time is the trace
+// start, or the time the server received it. session_id is the session's id (a
+// UUID), not its external id. duration_ms has no value while a trace runs.
 type SearchFilterField string
 
 // SearchFilterOp defines model for SearchFilter.Op.
 type SearchFilterOp string
+
+// SearchIndexCoverage The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+type SearchIndexCoverage = float64
+
+// SearchMode Match words, meaning or both. The last two need semantic search on in Settings.
+type SearchMode string
 
 // SemanticDiffGroup defines model for SemanticDiffGroup.
 type SemanticDiffGroup struct {
@@ -2618,7 +2872,9 @@ type SessionCompareResponse struct {
 // SessionList defines model for SessionList.
 type SessionList struct {
 	Sessions []Session `json:"sessions"`
-	Total    int       `json:"total"`
+
+	// Total The number of matching sessions over every page. In a tool result of a project that redacts, q makes it a lower bound.
+	Total int `json:"total"`
 }
 
 // SessionNarrativeLineage defines model for SessionNarrativeLineage.
@@ -2800,15 +3056,11 @@ type SpanPayload struct {
 	TotalChars *int `json:"total_chars,omitempty"`
 }
 
-// SpanSearchFilter One condition: field op value. The ops a field takes depend on its type:
-// text fields (name, user_id, environment, release, model, provider,
-// engine_instance_key, engine_definition_name, engine_definition_version,
-// engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-// exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-// take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-// engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-// total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-// gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+// SpanSearchFilter One condition: field op value. start_time takes gte and lte; tags takes contains
+// (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+// engine_projection_state take eq, ne and in; session_id and engine_run_id,
+// engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+// are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
 // field with the prefix trace_ takes the ops of the field without it. ne also keeps
 // rows where the field has no value. A filter on an engine field keeps engine runs
 // only.
@@ -2847,12 +3099,18 @@ type SpanSearchRequest struct {
 	Filters *[]SpanSearchFilter `json:"filters,omitempty"`
 	Limit   *int                `json:"limit,omitempty"`
 
+	// Mode Match words, meaning or both. The last two need semantic search on in Settings.
+	Mode *SearchMode `json:"mode,omitempty"`
+
 	// Query Keywords or a part of a name, status message or span id; no NUL character
 	Query string `json:"query"`
 }
 
 // SpanSearchResponse defines model for SpanSearchResponse.
 type SpanSearchResponse struct {
+	// IndexCoverage The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+	IndexCoverage *SearchIndexCoverage `json:"index_coverage,omitempty"`
+
 	// NextCursor Pass as cursor to read the next page; absent on the last page
 	NextCursor *string         `json:"next_cursor,omitempty"`
 	Spans      []SpanSearchHit `json:"spans"`
@@ -2986,19 +3244,22 @@ type TraceDetail struct {
 	OutputOriginalSizeBytes *int64 `json:"output_original_size_bytes,omitempty"`
 
 	// OutputTruncated True when the stored output was truncated
-	OutputTruncated        *bool               `json:"output_truncated,omitempty"`
-	OutputTruncationReason *string             `json:"output_truncation_reason,omitempty"`
-	Release                *string             `json:"release,omitempty"`
-	SessionExternalId      *string             `json:"session_external_id,omitempty"`
-	SessionId              *openapi_types.UUID `json:"session_id,omitempty"`
-	StartedAt              time.Time           `json:"started_at"`
-	Status                 TraceDetailStatus   `json:"status"`
-	Tags                   *[]string           `json:"tags,omitempty"`
-	TotalCostUsd           *float32            `json:"total_cost_usd,omitempty"`
-	TotalTokensIn          *int                `json:"total_tokens_in,omitempty"`
-	TotalTokensOut         *int                `json:"total_tokens_out,omitempty"`
-	TraceId                *string             `json:"trace_id,omitempty"`
-	UserId                 *string             `json:"user_id,omitempty"`
+	OutputTruncated        *bool   `json:"output_truncated,omitempty"`
+	OutputTruncationReason *string `json:"output_truncation_reason,omitempty"`
+	Release                *string `json:"release,omitempty"`
+
+	// RunId The engine v2 run whose trace this is (getRun), if it has one
+	RunId             *openapi_types.UUID `json:"run_id,omitempty"`
+	SessionExternalId *string             `json:"session_external_id,omitempty"`
+	SessionId         *openapi_types.UUID `json:"session_id,omitempty"`
+	StartedAt         time.Time           `json:"started_at"`
+	Status            TraceDetailStatus   `json:"status"`
+	Tags              *[]string           `json:"tags,omitempty"`
+	TotalCostUsd      *float32            `json:"total_cost_usd,omitempty"`
+	TotalTokensIn     *int                `json:"total_tokens_in,omitempty"`
+	TotalTokensOut    *int                `json:"total_tokens_out,omitempty"`
+	TraceId           *string             `json:"trace_id,omitempty"`
+	UserId            *string             `json:"user_id,omitempty"`
 }
 
 // TraceDetailStatus defines model for TraceDetail.Status.
@@ -3176,6 +3437,7 @@ type TraceFindResult struct {
 
 // TraceList defines model for TraceList.
 type TraceList struct {
+	// Total The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound.
 	Total  int     `json:"total"`
 	Traces []Trace `json:"traces"`
 }
@@ -3211,16 +3473,22 @@ type TraceSearchRequest struct {
 	Filters *[]SearchFilter `json:"filters,omitempty"`
 	Limit   *int            `json:"limit,omitempty"`
 
+	// Mode Match words, meaning or both. The last two need semantic search on in Settings.
+	Mode *SearchMode `json:"mode,omitempty"`
+
 	// Query Keywords or a part of a name, message or id; no NUL character
 	Query *string `json:"query,omitempty"`
 }
 
 // TraceSearchResponse defines model for TraceSearchResponse.
 type TraceSearchResponse struct {
+	// IndexCoverage The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+	IndexCoverage *SearchIndexCoverage `json:"index_coverage,omitempty"`
+
 	// NextCursor Pass as cursor to read the next page; absent on the last page
 	NextCursor *string `json:"next_cursor,omitempty"`
 
-	// Total The number of matching traces over every page
+	// Total The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound. Mode semantic and hybrid count only the traces that they rank.
 	Total  int              `json:"total"`
 	Traces []TraceSearchHit `json:"traces"`
 }
@@ -3381,6 +3649,30 @@ type StreamAIRunEventsParams struct {
 	After *int64 `form:"after,omitempty" json:"after,omitempty"`
 }
 
+// GetAIStepResultParams defines parameters for GetAIStepResult.
+type GetAIStepResultParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// GetAISemanticParams defines parameters for GetAISemantic.
+type GetAISemanticParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// UpdateAISemanticParams defines parameters for UpdateAISemantic.
+type UpdateAISemanticParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// DeleteAISemanticIndexParams defines parameters for DeleteAISemanticIndex.
+type DeleteAISemanticIndexParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
 // GetAISettingsParams defines parameters for GetAISettings.
 type GetAISettingsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -3431,6 +3723,12 @@ type GetAIThreadParams struct {
 
 // StartAIRunParams defines parameters for StartAIRun.
 type StartAIRunParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// QueryAnalyticsParams defines parameters for QueryAnalytics.
+type QueryAnalyticsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
@@ -3509,7 +3807,7 @@ type ListTracesParams struct {
 	// SessionId Filter by session id (the id field of a session).
 	SessionId *openapi_types.UUID `form:"session_id,omitempty" json:"session_id,omitempty"`
 
-	// Q Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character.
+	// Q Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. With redaction on, all are newest first. No NUL character.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
 	// SortBy Sort traces by started time. Ignored when q is present.
@@ -3528,37 +3826,17 @@ type ListTracesParams struct {
 	StartTimeTo *time.Time `form:"start_time_to,omitempty" json:"start_time_to,omitempty"`
 
 	// UserId Filter by user ID
-	UserId *string `form:"user_id,omitempty" json:"user_id,omitempty"`
-
-	// EngineInstanceKey Filter by engine instance key
-	EngineInstanceKey *string `form:"engine_instance_key,omitempty" json:"engine_instance_key,omitempty"`
-
-	// EngineRunId Filter by engine run ID
-	EngineRunId *openapi_types.UUID `form:"engine_run_id,omitempty" json:"engine_run_id,omitempty"`
-
-	// EngineDefinitionName Filter by engine definition name
-	EngineDefinitionName *string `form:"engine_definition_name,omitempty" json:"engine_definition_name,omitempty"`
-
-	// EngineDefinitionVersion Filter by engine definition version
-	EngineDefinitionVersion *string `form:"engine_definition_version,omitempty" json:"engine_definition_version,omitempty"`
-
-	// EngineRunStatus Filter by engine run lifecycle status
-	EngineRunStatus *ListTracesParamsEngineRunStatus `form:"engine_run_status,omitempty" json:"engine_run_status,omitempty"`
-
-	// EngineParentRunId Filter by engine parent run ID
-	EngineParentRunId *openapi_types.UUID `form:"engine_parent_run_id,omitempty" json:"engine_parent_run_id,omitempty"`
-
-	// EngineRootRunId Filter by engine root run ID
-	EngineRootRunId *openapi_types.UUID `form:"engine_root_run_id,omitempty" json:"engine_root_run_id,omitempty"`
-
-	// EngineChildKey Filter by engine child key
-	EngineChildKey *string `form:"engine_child_key,omitempty" json:"engine_child_key,omitempty"`
-
-	// EngineChildDepth Filter by engine child depth
-	EngineChildDepth *int `form:"engine_child_depth,omitempty" json:"engine_child_depth,omitempty"`
-
-	// EngineProjectionState Filter by engine projection state
-	EngineProjectionState *EngineProjectionState `form:"engine_projection_state,omitempty" json:"engine_projection_state,omitempty"`
+	UserId                  *string                          `form:"user_id,omitempty" json:"user_id,omitempty"`
+	EngineInstanceKey       *string                          `form:"engine_instance_key,omitempty" json:"engine_instance_key,omitempty"`
+	EngineRunId             *openapi_types.UUID              `form:"engine_run_id,omitempty" json:"engine_run_id,omitempty"`
+	EngineDefinitionName    *string                          `form:"engine_definition_name,omitempty" json:"engine_definition_name,omitempty"`
+	EngineDefinitionVersion *string                          `form:"engine_definition_version,omitempty" json:"engine_definition_version,omitempty"`
+	EngineRunStatus         *ListTracesParamsEngineRunStatus `form:"engine_run_status,omitempty" json:"engine_run_status,omitempty"`
+	EngineParentRunId       *openapi_types.UUID              `form:"engine_parent_run_id,omitempty" json:"engine_parent_run_id,omitempty"`
+	EngineRootRunId         *openapi_types.UUID              `form:"engine_root_run_id,omitempty" json:"engine_root_run_id,omitempty"`
+	EngineChildKey          *string                          `form:"engine_child_key,omitempty" json:"engine_child_key,omitempty"`
+	EngineChildDepth        *int                             `form:"engine_child_depth,omitempty" json:"engine_child_depth,omitempty"`
+	EngineProjectionState   *EngineProjectionState           `form:"engine_projection_state,omitempty" json:"engine_projection_state,omitempty"`
 
 	// EngineOnly When true, return only traces backed by an engine run.
 	EngineOnly *bool `form:"engine_only,omitempty" json:"engine_only,omitempty"`
@@ -3638,7 +3916,7 @@ type GetSpanPayloadParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// Offset Character offset in the payload text where the window starts.
+	// Offset Character offset in the payload text where the window starts. In redacted text, a placeholder such as [SECRET_1] counts as one character.
 	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 
 	// MaxChars Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars.
@@ -3717,6 +3995,9 @@ type GetUndoPlanParams struct {
 // OTLPTracesJSONBody defines parameters for OTLPTraces.
 type OTLPTracesJSONBody = openapi_types.File
 
+// UpdateAISemanticJSONRequestBody defines body for UpdateAISemantic for application/json ContentType.
+type UpdateAISemanticJSONRequestBody = AISemanticSettingsUpdate
+
 // UpdateAISettingsJSONRequestBody defines body for UpdateAISettings for application/json ContentType.
 type UpdateAISettingsJSONRequestBody = AISettingsUpdate
 
@@ -3725,6 +4006,9 @@ type CreateAIThreadJSONRequestBody = AIThreadCreate
 
 // StartAIRunJSONRequestBody defines body for StartAIRun for application/json ContentType.
 type StartAIRunJSONRequestBody = AIRunRequest
+
+// QueryAnalyticsJSONRequestBody defines body for QueryAnalytics for application/json ContentType.
+type QueryAnalyticsJSONRequestBody = AnalyticsQueryRequest
 
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
@@ -3985,6 +4269,18 @@ type ServerInterface interface {
 	// Follow an AI run
 	// (GET /api/ai/runs/{id}/events)
 	StreamAIRunEvents(w http.ResponseWriter, r *http.Request, id AIRunId, params StreamAIRunEventsParams)
+	// Read the result of a tool call of an AI run
+	// (GET /api/ai/runs/{id}/steps/{seq}/result)
+	GetAIStepResult(w http.ResponseWriter, r *http.Request, id AIRunId, seq StepSeq, params GetAIStepResultParams)
+	// Read the settings and the index of the semantic search
+	// (GET /api/ai/semantic)
+	GetAISemantic(w http.ResponseWriter, r *http.Request, params GetAISemanticParams)
+	// Change the settings of the semantic search
+	// (PUT /api/ai/semantic)
+	UpdateAISemantic(w http.ResponseWriter, r *http.Request, params UpdateAISemanticParams)
+	// Delete the semantic index of the project
+	// (DELETE /api/ai/semantic/index)
+	DeleteAISemanticIndex(w http.ResponseWriter, r *http.Request, params DeleteAISemanticIndexParams)
 	// Read the AI settings
 	// (GET /api/ai/settings)
 	GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams)
@@ -4009,6 +4305,9 @@ type ServerInterface interface {
 	// Ask a question in an AI thread
 	// (POST /api/ai/threads/{id}/runs)
 	StartAIRun(w http.ResponseWriter, r *http.Request, id AIThreadId, params StartAIRunParams)
+	// Count and measure traces or spans in groups
+	// (POST /api/analytics/query)
+	QueryAnalytics(w http.ResponseWriter, r *http.Request, params QueryAnalyticsParams)
 	// List all projects in the deployment
 	// (GET /api/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
@@ -4237,6 +4536,30 @@ func (_ Unimplemented) StreamAIRunEvents(w http.ResponseWriter, r *http.Request,
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// Read the result of a tool call of an AI run
+// (GET /api/ai/runs/{id}/steps/{seq}/result)
+func (_ Unimplemented) GetAIStepResult(w http.ResponseWriter, r *http.Request, id AIRunId, seq StepSeq, params GetAIStepResultParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read the settings and the index of the semantic search
+// (GET /api/ai/semantic)
+func (_ Unimplemented) GetAISemantic(w http.ResponseWriter, r *http.Request, params GetAISemanticParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Change the settings of the semantic search
+// (PUT /api/ai/semantic)
+func (_ Unimplemented) UpdateAISemantic(w http.ResponseWriter, r *http.Request, params UpdateAISemanticParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Delete the semantic index of the project
+// (DELETE /api/ai/semantic/index)
+func (_ Unimplemented) DeleteAISemanticIndex(w http.ResponseWriter, r *http.Request, params DeleteAISemanticIndexParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // Read the AI settings
 // (GET /api/ai/settings)
 func (_ Unimplemented) GetAISettings(w http.ResponseWriter, r *http.Request, params GetAISettingsParams) {
@@ -4282,6 +4605,12 @@ func (_ Unimplemented) GetAIThread(w http.ResponseWriter, r *http.Request, id AI
 // Ask a question in an AI thread
 // (POST /api/ai/threads/{id}/runs)
 func (_ Unimplemented) StartAIRun(w http.ResponseWriter, r *http.Request, id AIThreadId, params StartAIRunParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Count and measure traces or spans in groups
+// (POST /api/analytics/query)
+func (_ Unimplemented) QueryAnalytics(w http.ResponseWriter, r *http.Request, params QueryAnalyticsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4806,6 +5135,156 @@ func (siw *ServerInterfaceWrapper) StreamAIRunEvents(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetAIStepResult operation middleware
+func (siw *ServerInterfaceWrapper) GetAIStepResult(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id AIRunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "seq" -------------
+	var seq StepSeq
+
+	err = runtime.BindStyledParameterWithOptions("simple", "seq", chi.URLParam(r, "seq"), &seq, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "seq", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAIStepResultParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAIStepResult(w, r, id, seq, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAISemantic operation middleware
+func (siw *ServerInterfaceWrapper) GetAISemantic(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAISemanticParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAISemantic(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAISemantic operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAISemantic(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateAISemanticParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAISemantic(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteAISemanticIndex operation middleware
+func (siw *ServerInterfaceWrapper) DeleteAISemanticIndex(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteAISemanticIndexParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteAISemanticIndex(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetAISettings operation middleware
 func (siw *ServerInterfaceWrapper) GetAISettings(w http.ResponseWriter, r *http.Request) {
 
@@ -5107,6 +5586,39 @@ func (siw *ServerInterfaceWrapper) StartAIRun(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StartAIRun(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// QueryAnalytics operation middleware
+func (siw *ServerInterfaceWrapper) QueryAnalytics(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params QueryAnalyticsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.QueryAnalytics(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7906,6 +8418,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/ai/runs/{id}/events", wrapper.StreamAIRunEvents)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/runs/{id}/steps/{seq}/result", wrapper.GetAIStepResult)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/semantic", wrapper.GetAISemantic)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/ai/semantic", wrapper.UpdateAISemantic)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/ai/semantic/index", wrapper.DeleteAISemanticIndex)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/ai/settings", wrapper.GetAISettings)
 	})
 	r.Group(func(r chi.Router) {
@@ -7928,6 +8452,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/ai/threads/{id}/runs", wrapper.StartAIRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/analytics/query", wrapper.QueryAnalytics)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/projects", wrapper.ListProjects)

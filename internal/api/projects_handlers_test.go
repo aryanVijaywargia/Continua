@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -40,6 +41,37 @@ func TestListProjects_ReturnsEveryProject(t *testing.T) {
 		delete(expectedProjectIDs, project.Id.String())
 	}
 	assert.Empty(t, expectedProjectIDs)
+}
+
+// last_trace_at is set for a project with a trace and left out for one without (#704).
+func TestListProjects_ReportsLastTraceAt(t *testing.T) {
+	ctx := context.Background()
+	platformStore := testutil.NewStore(t)
+	server := NewServer(platformStore, nil)
+	empty := testutil.CreateProject(t, platformStore)
+	withTrace := testutil.CreateProject(t, platformStore)
+	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	require.NoError(t, platformStore.WithTx(ctx, func(tx store.Tx) error {
+		_, err := tx.UpsertTrace(ctx, &store.UpsertTraceParams{
+			ProjectID: withTrace.ID, TraceID: testutil.UniqueID("trace"), Status: "completed", StartTime: &start,
+		})
+		return err
+	}))
+
+	rec := httptest.NewRecorder()
+	server.ListProjects(rec, httptest.NewRequest(http.MethodGet, "/api/projects", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var body struct {
+		Projects []map[string]any `json:"projects"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	byID := make(map[string]map[string]any, len(body.Projects))
+	for _, project := range body.Projects {
+		byID[project["id"].(string)] = project
+	}
+	assert.NotContains(t, byID[empty.ID.String()], "last_trace_at")
+	assert.Equal(t, "2026-12-01T09:00:00Z", byID[withTrace.ID.String()]["last_trace_at"])
 }
 
 func TestCreateProject_ReturnsProjectWithoutKey(t *testing.T) {

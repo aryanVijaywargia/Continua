@@ -203,8 +203,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	argNum = len(args) + 1
 	whereClauses = append(whereClauses, onTrace...)
 	if len(onSpan) > 0 {
-		whereClauses = append(whereClauses, "EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = t.id AND s.project_id = t.project_id AND "+
-			strings.Join(onSpan, " AND ")+")")
+		whereClauses = append(whereClauses, hasSpan(onSpan))
 	}
 
 	whereClause := strings.Join(whereClauses, " AND ")
@@ -222,8 +221,9 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	// Trace matches must rank higher than span-only matches.
 	var orderByClause string
 	var rankingSelectClause string
+	ranked := hasSearchQuery && !filter.Unranked
 	const sortTimeSelectClause = ", COALESCE(t.start_time, t.server_received_at) AS sort_time"
-	if hasSearchQuery {
+	if ranked {
 		traceRankExpr := "ts_rank(t.search_vector, q.search_query)"
 		spanRankExpr := `COALESCE((
 				SELECT MAX(ts_rank(s.search_vector, q.search_query))
@@ -302,7 +302,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 			&trace.OutputTruncated, &trace.OutputOriginalSizeBytes, &trace.OutputTruncationReason,
 			&sessionExternalID,
 		}
-		if hasSearchQuery {
+		if ranked {
 			scanArgs = append(scanArgs, &traceMatchPriority, &combinedRank)
 		}
 		scanArgs = append(scanArgs, &sortTime)
@@ -321,6 +321,9 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	return result, nil
 }
 
+// SearchesPlainWords implements store.Store.
+func (s *Store) SearchesPlainWords() bool { return false }
+
 // SearchSpans implements store.Store. A span matches when its name and status message
 // together have the query's word stems, or when its name, status message or span_id
 // contains the query (ILIKE). search_vector indexes the name only, so the stems of a
@@ -328,6 +331,8 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 // over the name and status message, which marks the stems of the query between « and »;
 // a span that matched by ILIKE only gets the text without marks. Spans rank by ts_rank
 // of the name, then newest first.
+//
+//nolint:gocritic // hugeParam: store.Store takes SpanSearch by value.
 func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]store.SpanMatch, error) {
 	conditions, err := search.Validate()
 	if err != nil {
@@ -345,6 +350,10 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 			OR (s.status_message IS NOT NULL AND to_tsvector('english', s.name || ' ' || s.status_message) @@ q.query)
 			OR s.name ILIKE $3 OR s.status_message ILIKE $3 OR s.span_id ILIKE $3)`,
 	}, append(onTrace, onSpan...)...)
+	orderBy := "s.start_time DESC, s.id DESC"
+	if !search.Unranked {
+		orderBy = "ts_rank(s.search_vector, q.query) DESC, " + orderBy
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT s.id, s.trace_id, s.span_id, s.name, s.type, s.status, s.status_message, s.model, s.provider,
 		       s.start_time, s.duration_ms,
@@ -354,7 +363,7 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 		JOIN traces t ON t.id = s.trace_id
 		CROSS JOIN plainto_tsquery('english', $2) AS q(query)
 		WHERE `+strings.Join(where, " AND ")+`
-		ORDER BY ts_rank(s.search_vector, q.query) DESC, s.start_time DESC, s.id DESC
+		ORDER BY `+orderBy+`
 		LIMIT $4 OFFSET $5`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("search spans: %w", err)

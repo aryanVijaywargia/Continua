@@ -1,9 +1,11 @@
 package calls_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -49,6 +51,10 @@ func newFixture(t *testing.T, grace time.Duration) *fixture {
 	t.Cleanup(f.engine.Close)
 	f.run, err = calls.CreateRun(ctx, f.engine, f.newRun(), nil)
 	require.NoError(t, err)
+	// The end of an attachment marks no step during the start grace, so a test begins after it.
+	liveness, err := f.engine.AwaitLiveness(ctx, "nobody")
+	require.NoError(t, err)
+	require.Equal(t, supervisor.LivenessGone, liveness)
 	return f
 }
 
@@ -820,6 +826,33 @@ func TestAbandon(t *testing.T) {
 	assert.Equal(t, json.RawMessage(`2`), answer.Value)
 }
 
+// A completion of an abandoned step shows that the call went upstream after all. The step
+// stays as it is, and the server warns about it. This test does not run beside others: it
+// reads the log of the process.
+func TestACompletionOfAnAbandonedStepIsLogged(t *testing.T) {
+	var log bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	f := newFixture(t, shortGrace)
+	shim := f.attach(t, "shim-1")
+	abandoned, held := shim.mergeCall(`{"pr":1}`), shim.mergeCall(`{"pr":2}`)
+	f.abandon(t, abandoned)
+	f.begin(t, held)
+	complete := func(seq int64, clientCallID string) error {
+		_, err := calls.Complete(context.Background(), f.engine, f.project, f.run.ID, seq,
+			&calls.Completion{ClientCallID: clientCallID, Result: json.RawMessage(`1`)})
+		return err
+	}
+
+	require.ErrorIs(t, complete(2, abandoned.ClientCallID), calls.ErrNotHeld)
+	require.ErrorIs(t, complete(1, held.ClientCallID), calls.ErrNotHeld)
+	assert.Empty(t, log.String(), "a caller that never held the step says nothing about it")
+	require.ErrorIs(t, complete(1, abandoned.ClientCallID), calls.ErrNotHeld)
+	assert.Contains(t, log.String(), fmt.Sprintf("level=WARN msg=engine_abandoned_step_went_upstream run_id=%s seq=1 effect=write", f.run.ID))
+	assert.Equal(t, journal.StepStatusAbandoned, f.detail(t).Steps[0].Status)
+}
+
 // The snapshots of a run have one entry for each server, and the last one of a server
 // stays. They are no part of another project's run.
 func TestToolCatalogs(t *testing.T) {
@@ -1444,7 +1477,6 @@ func TestAnExecutorThatDiesWhileItsCallWaits(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t, shortGrace)
-		time.Sleep(2 * shortGrace)
 		shim := f.attach(t, "shim")
 
 		// Every write waits, as behind a large ingest batch.
@@ -1561,7 +1593,6 @@ func TestAFailedGroupCommitAnswersNobody(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t, shortGrace)
-		time.Sleep(2 * shortGrace)
 		shim := f.attach(t, "shim")
 		// SQLite checks this foreign key at the commit, and its parent never exists.
 		f.exec(t, `

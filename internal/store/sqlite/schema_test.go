@@ -69,10 +69,10 @@ var pgOnly = map[string]string{
 }
 
 // sqliteOnly lists the columns and indexes of the baseline that Postgres does not
-// have, with the reason. pragma_index_xinfo names no column for an expression, so
-// sqliteSchema writes "expression" in its place.
+// have, with the reason. Neither catalog names a column for an expression, so both
+// schemas write "expression" in its place. Postgres has the project index since
+// migration 000033 (#704).
 var sqliteOnly = map[string]string{
-	"index traces (project_id, expression DESC, id DESC)":             "the order of the trace lists of a project (#450)",
 	"index traces (project_id, session_id, expression DESC, id DESC)": "the order of the trace lists of a session (#450)",
 	"index traces (project_id, status, expression DESC, id DESC)":     "the order of the trace lists of a status (#451)",
 	"column traces.span_cost_sum":                                     "the span triggers keep the totals incremental (#522)",
@@ -125,9 +125,9 @@ func postgresSchema(t *testing.T, pool *pgxpool.Pool) map[string]string {
 	rows, err = pool.Query(ctx, `
 		SELECT t.relname, ix.indisunique, ix.indpred IS NOT NULL,
 		       array_to_string(ARRAY(
-		           SELECT a.attname || CASE WHEN ix.indoption[k.ord - 1] & 1 = 1 THEN ' DESC' ELSE '' END
+		           SELECT COALESCE(a.attname, 'expression') || CASE WHEN ix.indoption[k.ord - 1] & 1 = 1 THEN ' DESC' ELSE '' END
 		           FROM unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
-		           JOIN pg_attribute AS a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
+		           LEFT JOIN pg_attribute AS a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
 		           ORDER BY k.ord), ', ')
 		FROM pg_index AS ix
 		JOIN pg_class AS t ON t.oid = ix.indrelid
@@ -167,7 +167,8 @@ func postgresSchema(t *testing.T, pool *pgxpool.Pool) map[string]string {
 
 // sqliteSchema describes the platform tables of db. It leaves out the virtual table
 // fts_meta and its shadow tables, the search index that Postgres keeps in the
-// search_vector columns (#614).
+// search_vector columns (#614), and the tables of the semantic index, which only this store
+// has (#618).
 func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 	t.Helper()
 	described := map[string]string{}
@@ -175,7 +176,8 @@ func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 	rows, err := db.Query(`
 		SELECT m.name, c.name, c.type, c."notnull", COALESCE(c.dflt_value, '')
 		FROM sqlite_schema AS m, pragma_table_info(m.name) AS c
-		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table') AND m.name != 'schema_versions'`)
+		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table')
+		  AND m.name != 'schema_versions' AND m.name NOT LIKE 'span\_vec%' ESCAPE '\'`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -191,7 +193,8 @@ func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 		       (SELECT group_concat(COALESCE(x.name, 'expression') || iif(x."desc", ' DESC', ''), ', ' ORDER BY x.seqno)
 		        FROM pragma_index_xinfo(il.name) AS x WHERE x.key)
 		FROM sqlite_schema AS m, pragma_index_list(m.name) AS il
-		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table') AND m.name != 'schema_versions' AND il.origin != 'pk'`)
+		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table')
+		  AND m.name != 'schema_versions' AND m.name NOT LIKE 'span\_vec%' ESCAPE '\' AND il.origin != 'pk'`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -205,7 +208,8 @@ func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 	rows, err = db.Query(`
 		SELECT m.name || '.' || f."from", f."table" || '.' || f."to" || ' ON DELETE ' || f.on_delete
 		FROM sqlite_schema AS m, pragma_foreign_key_list(m.name) AS f
-		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table')`)
+		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table')
+		  AND m.name NOT LIKE 'span\_vec%' ESCAPE '\'`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {

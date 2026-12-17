@@ -934,7 +934,9 @@ export interface paths {
         /**
          * Get a full journal payload by hash
          * @description Returns the stored bytes of a payload that a `PayloadRef` names by `sha256`:
-         *     the full value, never truncated. Spans keep only a truncated copy.
+         *     the full value, never truncated. Spans keep only a truncated copy. The hash alone
+         *     selects the payload, whatever project its run is in: Continua has one trusted
+         *     operator.
          *
          */
         get: operations["getPayload"];
@@ -1295,7 +1297,8 @@ export interface paths {
          *     trace of its page. With a query, the traces with a field equal to it are first,
          *     then the traces that match in their own fields, then those that match in a span
          *     only; the best match is first in each group. New traces change the ranks, so with
-         *     a query a trace can move between two pages.
+         *     a query a trace can move between two pages. A tool of a project that redacts
+         *     gets all matches newest first.
          *
          *     A query matches, without case, as a part of the trace's name, trace_id, user id
          *     or session external id, or of a span's name, status message or span id. A query
@@ -1304,6 +1307,16 @@ export interface paths {
          *     word must be in those fields of the trace, or of one span; a word matches without
          *     case and accents, but not by its stem. On a Postgres store, a word matches by its
          *     English stem, and only in the trace's name and user id, or in a span's name.
+         *
+         *     `mode` chooses how the query matches. `keyword`, the default, is described above.
+         *     `semantic` finds the traces whose text has the nearest meaning: it compares the
+         *     vector of the query with the vectors of the project's LLM, tool, agent and failed
+         *     spans (name, status message, start of the input and output) and traces (name, first
+         *     error). `hybrid` merges both lists by reciprocal rank. Both need a query and the
+         *     semantic search of the AI settings, send the query to the embedding model, and rank
+         *     the best 200 traces of each list: later ones are on no page. They wait up to 2
+         *     seconds for the index to read new spans. `index_coverage`, which only these modes
+         *     answer, tells how far it is.
          *
          */
         post: operations["searchTraces"];
@@ -1336,8 +1349,64 @@ export interface paths {
          *     user_id, and those with the prefix trace_, such as trace_status: they test the
          *     span's trace.
          *
+         *     `mode` chooses how the query matches. `keyword`, the default, is described above.
+         *     `semantic` finds the spans whose text has the nearest meaning: it compares the
+         *     vector of the query with the vectors of the project's LLM, tool, agent and failed
+         *     spans (name, status message, start of the input and output) and traces (name, first
+         *     error). `hybrid` merges both lists by reciprocal rank. Both need a query and the
+         *     semantic search of the AI settings, send the query to the embedding model, and rank
+         *     the best 200 spans of each list: later ones are on no page. They wait up to 2
+         *     seconds for the index to read new spans. `index_coverage`, which only these modes
+         *     answer, tells how far it is.
+         *
          */
         post: operations["searchSpans"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analytics/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Count and measure traces or spans in groups
+         * @description Computes measures over the traces or the spans that started in a time range, in
+         *     one group for each combination of the group_by values. Each group has its count in
+         *     any case. A trace without a start counts at the time the server received it.
+         *
+         *     entity decides what is counted, and each row counts once. With traces, the
+         *     measures read the totals of each trace, and kind, model and provider are not
+         *     dimensions, because a trace has many spans and would be in many groups. A filter
+         *     on them keeps a trace when one of its spans passes, and the trace still counts
+         *     once, with its whole cost. With spans, the measures read each span, so group the
+         *     spans for the cost of a model or the speed of a tool.
+         *
+         *     A row without a value, such as the duration of a running span or the cost of a
+         *     span that reports none, is no part of a sum, an average or a percentile; it does
+         *     not count as zero. The cost and the tokens of a trace are never without a value:
+         *     they are the sums over its spans, and 0 when no span has any. A trace that ends
+         *     before it starts has no duration. A span that does has a negative one, which its
+         *     measures include as it is.
+         *
+         *     A percentile is nearest-rank: the smallest duration that at least 50 % or 95 % of
+         *     the durations do not exceed. So it is the duration of one row and not interpolated.
+         *     error_rate uses the status of the row itself: a completed trace with a failed span
+         *     is not a failed trace.
+         *
+         *     Costs are rounded to 10 decimals, average durations to 3 and error rates to 4. The
+         *     stored cost of a trace is already rounded to 6 decimals, so for very small costs
+         *     the sum over traces can differ from the sum over their spans.
+         *
+         */
+        post: operations["queryAnalytics"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1587,6 +1656,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/semantic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the settings and the index of the semantic search
+         * @description Returns the embedding model of the semantic search, and how much of the selected
+         *     project its index has read. The index starts with the first semantic or hybrid
+         *     search of a project.
+         *
+         */
+        get: operations["getAISemantic"];
+        /**
+         * Change the settings of the semantic search
+         * @description Changes the fields that the body names, for every project. A field left out stays as
+         *     it is, and an empty `base_url` or `model` sets the default of the provider. A new
+         *     `provider` resets both. Another provider or model starts the index again at the next
+         *     semantic search.
+         *
+         *     `api_key` and `consent_host` are as in `PUT /api/ai/settings`, and both settings
+         *     share them: a provider has one key, and a host one consent. The variable
+         *     `CONTINUA_AI_API_KEY` counts here only when the chat model has the same provider and
+         *     endpoint.
+         *
+         */
+        put: operations["updateAISemantic"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/semantic/index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete the semantic index of the project
+         * @description Deletes the vectors of the selected project. While the semantic search is on, the
+         *     next semantic or hybrid search starts a new index.
+         *
+         */
+        delete: operations["deleteAISemanticIndex"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/settings/test": {
         parameters: {
             query?: never;
@@ -1600,8 +1727,10 @@ export interface paths {
          * Test the connection to the configured model
          * @description Sends one small request, which holds no user data, to the configured model and
          *     asks for two tool calls in one turn. The answer shows whether the model calls
-         *     tools, and in parallel. The server stores the result for this provider, endpoint
-         *     and model, and the settings return it in `capabilities`.
+         *     tools, and in parallel. A local server also reports the context window with which
+         *     it runs the model. A fast model that is another model gets a request of its own.
+         *     The server stores the result for this provider, endpoint and model, and the settings
+         *     return it in `capabilities` and `fast_capabilities`.
          *
          *     The request carries the API key, so a remote host needs the user's consent first,
          *     and on a server without a bearer token only a client on the same machine can run
@@ -1719,6 +1848,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/runs/{id}/steps/{seq}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the result of a tool call of an AI run
+         * @description Returns what the tool gave the model, as the run stored it: cut to the size that
+         *     the model got, and redacted when the project redacts. `seq` is that of the
+         *     `tool.finished` event. The events leave the results out, because those of one run
+         *     can take megabytes.
+         *
+         */
+        get: operations["getAIStepResult"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/runs/{id}/cancel": {
         parameters: {
             query?: never;
@@ -1763,6 +1916,7 @@ export interface components {
             /** @description Whether the user must agree before data goes to `remote_host`. */
             consent_required: boolean;
             capabilities?: components["schemas"]["AICapabilities"];
+            fast_capabilities?: components["schemas"]["AICapabilities"];
             /**
              * Format: int64
              * @description The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.
@@ -1786,21 +1940,88 @@ export interface components {
             tools: boolean;
             /** @description Whether the model calls more than one tool in one turn. */
             parallel_tools: boolean;
-            /** @description The tokens that a request can hold. */
+            /** @description The tokens that a request and its answer can hold. A connection test reads it from a local server; without one, it is the provider's default. */
             context_window: number;
             /** @description Whether the provider caches the start of a request. */
             cache: boolean;
             /**
              * Format: date-time
-             * @description When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.
+             * @description When a connection test measured this model at this endpoint. Without it, the values are the provider's defaults.
              */
             tested_at?: string;
+        };
+        /** @description What the model can do, and the fast model when it is another one. */
+        AISettingsTest: components["schemas"]["AICapabilities"] & {
+            fast_capabilities?: components["schemas"]["AICapabilities"];
         };
         AIProviderInfo: {
             name: string;
             /** @description The endpoint that the provider uses when none is configured. */
             base_url: string;
             needs_key: boolean;
+            /** @description The embedding model that the semantic search uses when none is configured. */
+            embedding_model?: string;
+        };
+        AISemanticSettings: {
+            /** @description Whether the store has a semantic index. The Postgres store has none. */
+            supported: boolean;
+            enabled: boolean;
+            /** @description The provider of the embedding model, one of the `providers`; empty when none is configured. */
+            provider: string;
+            base_url: string;
+            model: string;
+            /** @description Whether the provider has an API key. */
+            key_set: boolean;
+            /** @description The host of the provider when it is not this machine; empty for a local model. */
+            remote_host: string;
+            /** @description Whether the user must agree before data goes to `remote_host`. */
+            consent_required: boolean;
+            /** @description The providers with embedding models. */
+            providers: components["schemas"]["AIProviderInfo"][];
+            index: components["schemas"]["AISemanticIndex"];
+            /**
+             * Format: int64
+             * @description The cap of the AI settings, which the tokens of the index count in. 0 means no cap.
+             */
+            daily_token_cap: number;
+            /**
+             * Format: int64
+             * @description The tokens that all AI features used in this UTC day.
+             */
+            tokens_today: number;
+        };
+        /** @description The semantic index of the selected project. */
+        AISemanticIndex: {
+            /** @description Whether the project has an index, also one of an earlier model or redaction setting. The other fields describe only the index of the current settings. */
+            stored: boolean;
+            /** Format: int64 */
+            documents: number;
+            /**
+             * Format: int64
+             * @description The documents that the embedding model refused, for example because the text is too long for it. A semantic search does not find them.
+             */
+            skipped_documents: number;
+            coverage: components["schemas"]["SearchIndexCoverage"];
+            /**
+             * Format: int64
+             * @description An estimate, from the newest traces, of the spans and traces that still have to go to the embedding model.
+             */
+            remaining_documents: number;
+            /**
+             * Format: int64
+             * @description An estimate of the tokens of those.
+             */
+            remaining_tokens: number;
+            /** @description Why the index stopped the last time; absent when it did not. */
+            error?: string;
+        };
+        AISemanticSettingsUpdate: {
+            enabled?: boolean;
+            provider?: string;
+            base_url?: string;
+            model?: string;
+            api_key?: string;
+            consent_host?: string;
         };
         AISettingsUpdate: {
             provider?: string;
@@ -1918,6 +2139,19 @@ export interface components {
             message: string;
             mode: components["schemas"]["AIRunMode"];
             context?: components["schemas"]["AIRunContext"];
+            filters?: components["schemas"]["AIRunFilters"];
+        };
+        /** @description Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited. */
+        AIRunFilters: {
+            /**
+             * Format: date-time
+             * @description Keeps the traces that started at or after this time.
+             */
+            start_time_from?: string;
+            /** @enum {string} */
+            status?: "running" | "completed" | "failed";
+            /** @description Keeps the traces of engine runs. */
+            engine_only?: boolean;
         };
         /** @description What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about. */
         AIRunContext: {
@@ -1930,7 +2164,8 @@ export interface components {
         };
         /** @description One event of a run. Each type has its own fields:
          *
-         *     - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+         *     - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`,
+         *       and the `filters` of the request
          *     - `plan`: `text`, of a `pro` run
          *     - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
          *       looks at
@@ -1964,6 +2199,7 @@ export interface components {
             provider?: string;
             model?: string;
             limits?: components["schemas"]["AIRunLimits"];
+            filters?: components["schemas"]["AIRunFilters"];
             tool?: string;
             /** @description The arguments of the tool call. */
             args?: {
@@ -1983,6 +2219,10 @@ export interface components {
             status?: components["schemas"]["AIRunStatus"];
             /** @enum {string} */
             reason?: "turns" | "tool_calls" | "input_tokens" | "output_tokens" | "context_window" | "time" | "daily_tokens";
+        };
+        AIStepResult: {
+            /** @description The JSON value that the tool returned, or an object with `error` when it failed. */
+            result: unknown | null;
         };
         AIEntity: {
             /** @enum {string} */
@@ -2017,6 +2257,11 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: date-time
+             * @description Time of the project's newest trace (its start time, or the time the server received it when it has none). Absent when the project has no trace. The console opens the project with the newest trace when the URL names none.
+             */
+            last_trace_at?: string;
         };
         ProjectList: {
             projects: components["schemas"]["Project"][];
@@ -2295,6 +2540,11 @@ export interface components {
             output_original_size_bytes?: number;
             output_truncation_reason?: string;
             engine?: components["schemas"]["EngineRunSummary"];
+            /**
+             * Format: uuid
+             * @description The engine v2 run whose trace this is (getRun), if it has one
+             */
+            run_id?: string;
         };
         EngineStartSession: {
             key?: string;
@@ -2401,7 +2651,7 @@ export interface components {
             /** @description Terminal workflow result payload when available. `summary_only` and
              *     `journal_expired` runs continue to return the retained terminal shell.
              *      */
-            result: unknown | null;
+            result: unknown;
             failure?: components["schemas"]["EngineFailureSummary"];
         };
         EngineHistoryEvent: {
@@ -2455,6 +2705,7 @@ export interface components {
         };
         TraceList: {
             traces: components["schemas"]["Trace"][];
+            /** @description The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound. */
             total: number;
         };
         /** @description A span without its payloads. has_input and has_output tell whether a
@@ -2681,26 +2932,21 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
-        /** @description One condition: field op value. The ops a field takes depend on its type:
-         *     text fields (name, user_id, environment, release, model, provider,
-         *     engine_instance_key, engine_definition_name, engine_definition_version,
-         *     engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-         *     exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-         *     take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-         *     engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-         *     total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-         *     gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
-         *     ne also keeps rows where the field has no value. A filter on an engine field
-         *     keeps engine runs only.
+        /** @description One condition: field op value. start_time takes gte and lte; tags takes contains
+         *     (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+         *     engine_projection_state take eq, ne and in; session_id and engine_run_id,
+         *     engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+         *     are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
+         *     ne also keeps rows where the field has no value. A filter on an engine field keeps
+         *     engine runs only.
          *      */
         SearchFilter: {
             /**
-             * @description status is running, completed or failed. kind is the span kind: llm, tool,
-             *     chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-             *     custom. kind, model and provider test a span; the other
-             *     fields test the trace. start_time is the trace start, or the time the server
-             *     received it. session_id is the session's id (a UUID), not its external id.
-             *     duration_ms has no value while a trace runs.
+             * @description kind, model and provider test a span; the others test the trace. status is
+             *     running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+             *     embedding, generation, evaluator, guardrail or custom. start_time is the trace
+             *     start, or the time the server received it. session_id is the session's id (a
+             *     UUID), not its external id. duration_ms has no value while a trace runs.
              *
              * @enum {string}
              */
@@ -2710,31 +2956,23 @@ export interface components {
             /** @description A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive. */
             value?: unknown;
         };
-        /** @description One condition: field op value. The ops a field takes depend on its type:
-         *     text fields (name, user_id, environment, release, model, provider,
-         *     engine_instance_key, engine_definition_name, engine_definition_version,
-         *     engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-         *     exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-         *     take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-         *     engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-         *     total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-         *     gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+        /** @description One condition: field op value. start_time takes gte and lte; tags takes contains
+         *     (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+         *     engine_projection_state take eq, ne and in; session_id and engine_run_id,
+         *     engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+         *     are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
          *     field with the prefix trace_ takes the ops of the field without it. ne also keeps
          *     rows where the field has no value. A filter on an engine field keeps engine runs
          *     only.
          *      */
         SpanSearchFilter: {
             /**
-             * @description status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
-             *     kind, model and provider test the span. trace_status, trace_name,
-             *     trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
-             *     trace_tokens_out test the span's trace, and so do user_id, session_id,
-             *     environment, release, tags, error_count and the engine fields, which a span
-             *     does not have. status and trace_status are running, completed or failed. kind
-             *     is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
-             *     evaluator, guardrail or custom. session_id is the session's id (a UUID), not
-             *     its external id. duration_ms and trace_duration_ms have no value before the
-             *     end of the span or trace.
+             * @description user_id, session_id, environment, release, tags, error_count, the engine fields
+             *     and the fields with the prefix trace_ test the span's trace; the others test the
+             *     span. status and trace_status are running, completed or failed. kind is llm,
+             *     tool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+             *     custom. session_id is the session's id (a UUID), not its external id.
+             *     duration_ms and trace_duration_ms have no value before the end.
              *
              * @enum {string}
              */
@@ -2744,9 +2982,21 @@ export interface components {
             /** @description A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive. */
             value?: unknown;
         };
+        /**
+         * @description Match words, meaning or both. The last two need semantic search on in Settings.
+         * @default keyword
+         * @enum {string}
+         */
+        SearchMode: "keyword" | "semantic" | "hybrid";
+        /**
+         * Format: double
+         * @description The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+         */
+        SearchIndexCoverage: number;
         TraceSearchRequest: {
             /** @description Keywords or a part of a name, message or id; no NUL character */
             query?: string;
+            mode?: components["schemas"]["SearchMode"];
             filters?: components["schemas"]["SearchFilter"][];
             /** @default 20 */
             limit: number;
@@ -2781,14 +3031,16 @@ export interface components {
         };
         TraceSearchResponse: {
             traces: components["schemas"]["TraceSearchHit"][];
-            /** @description The number of matching traces over every page */
+            /** @description The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound. Mode semantic and hybrid count only the traces that they rank. */
             total: number;
             /** @description Pass as cursor to read the next page; absent on the last page */
             next_cursor?: string;
+            index_coverage?: components["schemas"]["SearchIndexCoverage"];
         };
         SpanSearchRequest: {
             /** @description Keywords or a part of a name, status message or span id; no NUL character */
             query: string;
+            mode?: components["schemas"]["SearchMode"];
             filters?: components["schemas"]["SpanSearchFilter"][];
             /** @default 20 */
             limit: number;
@@ -2821,9 +3073,112 @@ export interface components {
             spans: components["schemas"]["SpanSearchHit"][];
             /** @description Pass as cursor to read the next page; absent on the last page */
             next_cursor?: string;
+            index_coverage?: components["schemas"]["SearchIndexCoverage"];
+        };
+        /**
+         * @description sum_tokens is input plus output. Rows without a value, such as the duration of a
+         *     running span, are left out, not counted as 0. Percentiles are nearest-rank.
+         *     error_rate is failed / (completed + failed), 0 to 1.
+         *
+         * @enum {string}
+         */
+        AnalyticsMeasure: "count" | "sum_cost_usd" | "sum_tokens" | "avg_duration_ms" | "p50_duration_ms" | "p95_duration_ms" | "error_rate";
+        AnalyticsFilter: {
+            field: string;
+            op: string;
+            /** @description A string, a number, or a list for in */
+            value?: unknown;
+        };
+        AnalyticsQueryRequest: {
+            /**
+             * @description What is counted
+             * @enum {string}
+             */
+            entity: "traces" | "spans";
+            measures: components["schemas"]["AnalyticsMeasure"][];
+            /** @description One group for each combination; without it, one group in all. kind, model and
+             *     provider need spans. day and hour are in UTC, and hour is a time on one day, not
+             *     an hour over all days.
+             *      */
+            group_by?: ("status" | "name" | "kind" | "model" | "provider" | "day" | "hour")[];
+            /**
+             * Format: date-time
+             * @description Start at or after this time
+             */
+            start_time_from: string;
+            /**
+             * Format: date-time
+             * @description Start before this time
+             */
+            start_time_to: string;
+            /** @description All must pass. They have the fields, ops and values of the filters of
+             *     search_spans for spans, and of search_traces for traces.
+             *      */
+            filters?: components["schemas"]["AnalyticsFilter"][];
+            /** @description count or one of measures, the first of them by default. Largest first, no value
+             *     last, and ties in the order of the group_by values.
+             *      */
+            order_by?: string;
+            /** @default 50 */
+            limit: number;
+        };
+        /** @description The fields named in group_by, count, and the fields named in measures. A field that
+         *     was asked for and is not here has no value: the spans of the group have no model,
+         *     for example, or no row of the group has a duration.
+         *      */
+        AnalyticsGroup: {
+            /** @description running, completed or failed */
+            status?: string;
+            name?: string;
+            /** @description The span kind, as the filter on kind takes it, such as llm */
+            kind?: string;
+            model?: string;
+            provider?: string;
+            /**
+             * Format: date
+             * @description The UTC day
+             */
+            day?: string;
+            /**
+             * Format: date-time
+             * @description The start of the hour, in UTC
+             */
+            hour?: string;
+            /** Format: int64 */
+            count: number;
+            /** Format: double */
+            sum_cost_usd?: number;
+            /** Format: int64 */
+            sum_tokens?: number;
+            /** Format: double */
+            avg_duration_ms?: number;
+            /** Format: int64 */
+            p50_duration_ms?: number;
+            /** Format: int64 */
+            p95_duration_ms?: number;
+            /** Format: double */
+            error_rate?: number;
+        };
+        AnalyticsQueryResponse: {
+            /**
+             * Format: date-time
+             * @description The start of the range that was applied, in UTC; it is in the range
+             */
+            start_time_from: string;
+            /**
+             * Format: date-time
+             * @description The end of the range that was applied, in UTC; it is not in the range
+             */
+            start_time_to: string;
+            groups: components["schemas"]["AnalyticsGroup"][];
+            /** @description More groups exist than these: limit left them out, or a tool result had no room
+             *     for them
+             *      */
+            groups_truncated: boolean;
         };
         SessionList: {
             sessions: components["schemas"]["Session"][];
+            /** @description The number of matching sessions over every page. In a tool result of a project that redacts, q makes it a lower bound. */
             total: number;
         };
         SessionNarrativeResponse: {
@@ -3364,6 +3719,14 @@ export interface components {
             ended_at?: string;
             /** Format: date-time */
             last_call_at?: string;
+            /** @description Only listRuns sends it. getRun returns the steps. */
+            step_counts?: components["schemas"]["RunStepCounts"];
+        };
+        RunStepCounts: {
+            total: number;
+            /** @description The steps that failed or returned an error result */
+            failed: number;
+            in_doubt: number;
         };
         RunList: {
             runs: components["schemas"]["Run"][];
@@ -6478,7 +6841,7 @@ export interface operations {
                 offset?: number;
                 /** @description Filter by session id (the id field of a session). */
                 session_id?: string;
-                /** @description Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character. */
+                /** @description Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. With redaction on, all are newest first. No NUL character. */
                 q?: string;
                 /** @description Sort traces by started time. Ignored when q is present. */
                 sort_by?: "started_at";
@@ -6492,25 +6855,15 @@ export interface operations {
                 start_time_to?: string;
                 /** @description Filter by user ID */
                 user_id?: string;
-                /** @description Filter by engine instance key */
                 engine_instance_key?: string;
-                /** @description Filter by engine run ID */
                 engine_run_id?: string;
-                /** @description Filter by engine definition name */
                 engine_definition_name?: string;
-                /** @description Filter by engine definition version */
                 engine_definition_version?: string;
-                /** @description Filter by engine run lifecycle status */
                 engine_run_status?: "queued" | "running" | "waiting" | "suspended" | "quarantined" | "completed" | "failed" | "cancelled" | "terminated" | "continued_as_new";
-                /** @description Filter by engine parent run ID */
                 engine_parent_run_id?: string;
-                /** @description Filter by engine root run ID */
                 engine_root_run_id?: string;
-                /** @description Filter by engine child key */
                 engine_child_key?: string;
-                /** @description Filter by engine child depth */
                 engine_child_depth?: number;
-                /** @description Filter by engine projection state */
                 engine_projection_state?: components["schemas"]["EngineProjectionState"];
                 /** @description When true, return only traces backed by an engine run. */
                 engine_only?: boolean;
@@ -6606,8 +6959,53 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description A semantic or hybrid search from a client that is not on this machine, on a server without a bearer token, with code `remote_client` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A semantic or hybrid search that the settings do not allow: semantic search is off (code `semantic_off`), the user has not agreed to send data to the provider (code `consent_required`), or the API key is missing (code `ai_not_configured`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The search took longer than 15 seconds; use fewer or rarer words */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The daily token cap has no room for the query of a semantic or hybrid search, with code `daily_token_cap` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A semantic or hybrid search on a Postgres store, with code `semantic_unsupported` */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The embedding model failed, with code `provider_error` */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6660,7 +7058,106 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description A semantic or hybrid search from a client that is not on this machine, on a server without a bearer token, with code `remote_client` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A semantic or hybrid search that the settings do not allow: semantic search is off (code `semantic_off`), the user has not agreed to send data to the provider (code `consent_required`), or the API key is missing (code `ai_not_configured`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The search took longer than 15 seconds; use fewer or rarer words */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The daily token cap has no room for the query of a semantic or hybrid search, with code `daily_token_cap` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A semantic or hybrid search on a Postgres store, with code `semantic_unsupported` */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The embedding model failed, with code `provider_error` */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    queryAnalytics: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalyticsQueryRequest"];
+            };
+        };
+        responses: {
+            /** @description The groups, the largest by order_by first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsQueryResponse"];
+                };
+            };
+            /** @description The time range is missing or empty, the entity, a measure or a dimension is unknown, traces are grouped by a dimension of spans, or order_by is neither count nor one of the measures (code invalid_request); a filter is not valid (code invalid_filter); or a time is not an RFC 3339 time (code invalid_json) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The query took longer than 15 seconds; use a shorter time range, or leave out the percentiles (code query_too_broad) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6764,7 +7261,7 @@ export interface operations {
             query?: {
                 /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
-                /** @description Character offset in the payload text where the window starts. */
+                /** @description Character offset in the payload text where the window starts. In redacted text, a placeholder such as [SECRET_1] counts as one character. */
                 offset?: number;
                 /** @description Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars. */
                 max_chars?: number;
@@ -7285,6 +7782,160 @@ export interface operations {
             413: components["responses"]["AIBodyTooLarge"];
         };
     };
+    getAISemantic: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings and the state of the index */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISemanticSettings"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateAISemantic: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AISemanticSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The settings and the state of the index */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISemanticSettings"];
+                };
+            };
+            /** @description A value that cannot be used, with code `invalid_setting` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A change from a client that is not on this machine, on a server without a bearer token, with code `remote_change` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A key for a provider whose key the environment sets, with code `set_by_env` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A Postgres store, with code `semantic_unsupported` */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteAISemanticIndex: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings and the state of the index */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISemanticSettings"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A request from a client that is not on this machine, on a server without a bearer token, with code `remote_change` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A Postgres store, with code `semantic_unsupported` */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     testAISettings: {
         parameters: {
             query?: never;
@@ -7300,7 +7951,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AICapabilities"];
+                    "application/json": components["schemas"]["AISettingsTest"];
                 };
             };
             /** @description Unauthorized - missing or invalid credentials */
@@ -7541,6 +8192,37 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["AIEventStream"];
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["AINotFound"];
+        };
+    };
+    getAIStepResult: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The id of the AI run */
+                id: components["parameters"]["AIRunId"];
+                /** @description The step's `seq` in the run */
+                seq: components["parameters"]["StepSeq"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIStepResult"];
+                };
+            };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["AINotFound"];

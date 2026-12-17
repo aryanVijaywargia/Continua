@@ -12,11 +12,14 @@ import (
 	"github.com/continua-ai/continua/internal/tools"
 )
 
-// StopAI ends the active AI runs, and so their event streams, before the HTTP server
-// shuts down. No run starts after it.
+// StopAI ends the active AI runs, and so their event streams, and the work on the semantic
+// index, before the HTTP server shuts down. None starts after it.
 func (s *Server) StopAI() {
 	if s.aiRunner != nil {
 		s.aiRunner().Stop()
+	}
+	if s.semanticIndex != nil {
+		s.semanticIndex().Stop()
 	}
 }
 
@@ -166,6 +169,19 @@ func (s *Server) StartAIRun(w http.ResponseWriter, r *http.Request, id AIThreadI
 			req.Focus.SessionID = *looksAt.SessionId
 		}
 	}
+	if filters := body.Filters; filters != nil {
+		if err := enumParamError("filters.status", filters.Status, AIRunFiltersStatusRunning, AIRunFiltersStatusCompleted, AIRunFiltersStatusFailed); err != nil {
+			writeParamError(w, r, err)
+			return
+		}
+		if filters.StartTimeFrom != nil {
+			req.Filters.StartTimeFrom = *filters.StartTimeFrom
+		}
+		if filters.Status != nil {
+			req.Filters.Status = string(*filters.Status)
+		}
+		req.Filters.EngineOnly = filters.EngineOnly != nil && *filters.EngineOnly
+	}
 	run, err := runner.Start(r.Context(), projectID, id, &req)
 	if err != nil {
 		writeAIError(w, r, err)
@@ -189,6 +205,20 @@ func (s *Server) StreamAIRunEvents(w http.ResponseWriter, r *http.Request, id AI
 		after = *params.After
 	}
 	s.streamAIRun(w, r, projectID, id, after)
+}
+
+// GetAIStepResult implements ServerInterface.
+func (s *Server) GetAIStepResult(w http.ResponseWriter, r *http.Request, id AIRunId, seq StepSeq, _ GetAIStepResultParams) {
+	scope, ok := scopeFromRequest(w, r)
+	if !ok {
+		return
+	}
+	result, err := s.store.GetAIStepResult(r.Context(), scope, id, seq)
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, AIStepResult{Result: result})
 }
 
 // CancelAIRun implements ServerInterface.

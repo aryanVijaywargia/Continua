@@ -1,11 +1,11 @@
-const PROJECT_ID_PATTERN =
+export const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function normalizeProjectId(
   value: string | null | undefined
 ): string | undefined {
   const trimmed = value?.trim();
-  if (!trimmed || !PROJECT_ID_PATTERN.test(trimmed)) {
+  if (!trimmed || !UUID_PATTERN.test(trimmed)) {
     return undefined;
   }
 

@@ -7,6 +7,7 @@ package enginesqlite
 
 import (
 	"context"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -30,6 +31,61 @@ func (q *Queries) CountCallsWithID(ctx context.Context, arg CountCallsWithIDPara
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const countRunSteps = `-- name: CountRunSteps :many
+SELECT run_id, count(*) AS total,
+    count(*) FILTER (WHERE status = 'failed' OR is_error = 1) AS failed,
+    count(*) FILTER (WHERE status = 'in_doubt') AS in_doubt
+FROM engine_steps
+WHERE run_id IN (/*SLICE:run_ids*/?)
+GROUP BY run_id
+`
+
+type CountRunStepsRow struct {
+	RunID   uuid.UUID
+	Total   int64
+	Failed  int64
+	InDoubt int64
+}
+
+// One row for each of the runs that has a step.
+func (q *Queries) CountRunSteps(ctx context.Context, runIds []uuid.UUID) ([]CountRunStepsRow, error) {
+	query := countRunSteps
+	var queryParams []interface{}
+	if len(runIds) > 0 {
+		for _, v := range runIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", strings.Repeat(",?", len(runIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountRunStepsRow{}
+	for rows.Next() {
+		var i CountRunStepsRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Total,
+			&i.Failed,
+			&i.InDoubt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const countStepsInKeyRange = `-- name: CountStepsInKeyRange :one

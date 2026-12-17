@@ -199,7 +199,10 @@ func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
 	defer cancel()
 	away = !c.begun.unsure
 	for n := 0; ; n++ {
-		attempt := s.link.ready(ctx)
+		attempt := errAgentGone // the link learns it a moment after the shim
+		if s.attached.Err() == nil {
+			attempt = s.link.ready(ctx)
+		}
 		if attempt == nil {
 			c.request.Occurrence, c.request.OccurrenceRunId = c.begun.occurrence, nilIfZero(c.begun.run)
 			if answer, attempt = s.client.begin(ctx, &c.request); attempt == nil {
@@ -351,6 +354,11 @@ func (s *shim) answered(c *call, m *message) {
 		end.Result, end.IsError = m.result, result.IsError
 	} else {
 		text, malformed := errorText(m.rpcError), m.rpcError == nil
+		if malformed {
+			text = "The MCP server answered, but Continua cannot read the answer: it is not a valid JSON-RPC response. The call may have run."
+			s.log.printf("the answer to a call of %s/%s is not a valid JSON-RPC response, so the outcome of the call is unknown in Continua",
+				s.cfg.Server, *c.request.Tool)
+		}
 		end.Error, end.OutcomeUnknown = &text, &malformed
 	}
 	s.settle(c, s.completion(c, st, end), m.line)

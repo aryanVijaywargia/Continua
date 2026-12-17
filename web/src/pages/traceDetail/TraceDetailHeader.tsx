@@ -1,6 +1,6 @@
-import { useRef, useState, type ButtonHTMLAttributes } from 'react';
+import { useRef, useState, type ButtonHTMLAttributes, type Ref } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, PanelRight, RotateCcw, Zap } from 'lucide-react';
+import { Download, PanelRight, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import type { Trace } from '../../api/client';
 import { UnverifiedPill } from '../../components/DataState';
 import { Chip } from '../../components/DebuggerKit';
@@ -10,14 +10,15 @@ import { hasRecordedUsage } from '../../components/trace/traceSteps';
 import { DateTime } from '../../components/ui/DateTime';
 import { PageHeader, PageHeaderStats } from '../../components/ui/PageHeader';
 import { StatusPill } from '../../components/ui/StatusPill';
+import { UnavailableDuration } from '../../components/ui/UnavailableDuration';
 import { SessionName, TraceName } from '../../components/ui/TraceName';
 import {
   formatCost,
   formatDerivedDuration,
   getTraceTiming,
   sessionLabel,
-  UNAVAILABLE_DURATION_TITLE,
 } from '../../utils/format';
+import { shortcutLabel } from '../../utils/platform';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import { EngineWaitStateSummary } from './TraceDetailChrome';
 import { TraceLineageBreadcrumb } from './TraceLineagePanels';
@@ -29,9 +30,15 @@ function returnLabel(returnTo: string): string {
   return 'Traces';
 }
 
-function HeaderButton({ children, className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+function HeaderButton({
+  buttonRef,
+  children,
+  className = '',
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { buttonRef?: Ref<HTMLButtonElement> }) {
   return (
     <button
+      ref={buttonRef}
       type="button"
       {...props}
       className={`inline-flex h-7 items-center gap-1.5 rounded-[3px] border border-line-strong px-2.5 text-xs text-fg-2 hover:bg-hover hover:text-fg aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${className}`}
@@ -46,6 +53,7 @@ const RUN_LINK_CLASSES =
 
 /** Trace identity, status, start time, the stats strip, lineage, and page actions. */
 export function TraceDetailHeader({
+  copilot,
   isDesktop,
   isNarrow,
   isTraceContextOpen,
@@ -55,6 +63,8 @@ export function TraceDetailHeader({
   onToggleTraceContext,
   replayPreviewEnabled,
 }: {
+  /** The copilot button. Unset when the server has no AI features. */
+  copilot?: { buttonRef: Ref<HTMLButtonElement>; isOpen: boolean; onToggle: () => void };
   isDesktop: boolean;
   isNarrow: boolean;
   isTraceContextOpen: boolean;
@@ -97,17 +107,14 @@ export function TraceDetailHeader({
   const stats = [
     {
       label: 'Duration',
-      value: (
-        <span
-          title={
-            durationMs == null
-              ? UNAVAILABLE_DURATION_TITLE
-              : 'Computed from the trace start and end timestamps.'
-          }
-        >
-          {formatDerivedDuration(durationMs)}
-        </span>
-      ),
+      value:
+        durationMs == null ? (
+          <UnavailableDuration />
+        ) : (
+          <span title="Computed from the trace start and end timestamps.">
+            {formatDerivedDuration(durationMs)}
+          </span>
+        ),
     },
     {
       label: 'Steps',
@@ -172,6 +179,18 @@ export function TraceDetailHeader({
       ]}
       actions={
         <>
+          {copilot ? (
+            <HeaderButton
+              aria-expanded={copilot.isOpen}
+              aria-keyshortcuts="Meta+I Control+I"
+              buttonRef={copilot.buttonRef}
+              title={`Ask about this trace (${shortcutLabel('I')})`}
+              onClick={copilot.onToggle}
+            >
+              <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
+              Copilot
+            </HeaderButton>
+          ) : null}
           {replayPreviewEnabled ? (
             <HeaderButton onClick={onShowReplay}>
               <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
@@ -211,6 +230,14 @@ export function TraceDetailHeader({
             <Chip icon={Zap} className="ml-1">
               {trace.engine.definition_name}
             </Chip>
+          ) : null}
+          {trace.run_id ? (
+            <Link
+              to={appendProjectToPath(`/engine/runs?run=${trace.run_id}`, projectId)}
+              className="ml-1 text-accent hover:underline"
+            >
+              Open run
+            </Link>
           ) : null}
         </span>
       }

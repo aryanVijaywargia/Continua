@@ -22,9 +22,11 @@ import {
   TRUNCATED_SESSION_NARRATIVE,
   createSessionNarrativeTrace,
   createSpan,
+  createSpanChain,
   createTimelineEvent,
   resetTestEntityCounter,
 } from '../test/traceFixtures';
+import { EngineRunsPage } from './EngineRunsPage';
 import { TraceDetailPage } from './TraceDetailPage';
 import { SessionComparePage } from './SessionComparePage';
 import { SessionDetailPage } from './SessionDetailPage';
@@ -32,6 +34,7 @@ import { SessionsPage } from './SessionsPage';
 import { SettingsPage } from './SettingsPage';
 import { TracesPage } from './TracesPage';
 import { OverviewPage } from './OverviewPage';
+import { InvestigateRoute } from './investigate/InvestigateRoute';
 export {
   EMPTY_SESSION_NARRATIVE,
   OTHER_SESSION_EXTERNAL_ID,
@@ -51,6 +54,7 @@ export {
   TRUNCATED_SESSION_NARRATIVE,
   createSessionNarrativeTrace,
   createSpan,
+  createSpanChain,
   createTimelineEvent,
   resetTestEntityCounter,
 };
@@ -85,6 +89,7 @@ export function buildFetchHandler({
   enginePendingWork,
   engineResult,
   engineAction,
+  ai,
 }: {
   list?: JsonHandler;
   detail?: JsonHandler;
@@ -99,6 +104,8 @@ export function buildFetchHandler({
   enginePendingWork?: JsonHandler;
   engineResult?: JsonHandler;
   engineAction?: JsonHandler;
+  /** Answers /api/ai. Without it the server has no AI features. */
+  ai?: JsonHandler;
 } = {}) {
   return async (input: RequestInput, init?: RequestInit) => {
     const url = new URL(readRequestUrl(input), 'http://localhost');
@@ -294,9 +301,13 @@ export function buildFetchHandler({
       }
     }
 
+    if (url.pathname === '/api/health') {
+      return jsonResponse({ status: 'ok', version: 'test', ai: Boolean(ai) });
+    }
+
     // A server without CONTINUA_AI_PREVIEW has no AI routes.
     if (url.pathname.startsWith('/api/ai/')) {
-      return jsonResponse({ code: 'not_found', message: 'Resource not found' }, 404);
+      return ai?.(url, init) ?? jsonResponse({ code: 'not_found', message: 'Resource not found' }, 404);
     }
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
@@ -372,7 +383,9 @@ export function renderTraceRoutes(
       { path: '/sessions', element: <SessionsPage /> },
       { path: '/sessions/:id', element: <SessionDetailPage /> },
       { path: '/sessions/:id/compare', element: <SessionComparePage /> },
+      { path: '/engine/runs', element: <EngineRunsPage /> },
       { path: '/settings', element: <SettingsPage /> },
+      { path: '/investigate/:threadId?', element: <InvestigateRoute /> },
     ],
     {
       initialEntries,

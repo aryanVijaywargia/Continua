@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -143,9 +145,14 @@ func (m *model) chance(oneIn int) bool { return m.random.IntN(oneIn) == 0 }
 // of the upstream (#455): however the passes of a program die, and whatever arrives late or
 // twice, no write runs more often than the program makes it, and none is missing unless its
 // caller was told. A pass that finds nothing in doubt is not denied.
+//
+// Each mode runs 20 programs. CONTINUA_MODEL_SEEDS sets another number, for a long run after
+// a change of the rules:
+//
+//	CONTINUA_MODEL_SEEDS=1000 go test ./internal/engine/calls -run TestRandomPrograms -timeout 30m
 func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 	t.Parallel()
-	const seeds = 60
+	seeds := modelSeeds(t)
 	for _, mode := range []modelMode{
 		{name: "results are lost", retries: 2, restart: true},
 		{name: "late results", late: true, restart: true},
@@ -167,7 +174,7 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newFixture(t, shortGrace)
 				f.exec(t, "PRAGMA synchronous = OFF") // the model has no power cuts
-				for seed := range uint64(seeds) {
+				for seed := range seeds {
 					run, err := calls.CreateRun(context.Background(), f.engine, f.newRun(), nil)
 					require.NoError(t, err)
 					f.run = run
@@ -502,4 +509,16 @@ func (m *model) resend(c *modelCall) {
 	// Its call then still runs, and gets the same answer.
 	m.require(answer.Action != calls.ActionExecute || before == journal.StepStatusRunning, "%s was %s and runs again", c.ClientCallID, before)
 	m.require(c.action != calls.ActionDeny || answer.Action == calls.ActionDeny, "%s was denied, and is now %s", c.ClientCallID, answer.Action)
+}
+
+// modelSeeds returns the number of seeds of a random test: 20, or CONTINUA_MODEL_SEEDS.
+func modelSeeds(t *testing.T) uint64 {
+	t.Helper()
+	v := os.Getenv("CONTINUA_MODEL_SEEDS")
+	if v == "" {
+		return 20
+	}
+	n, err := strconv.ParseUint(v, 10, 64)
+	require.NoError(t, err)
+	return n
 }

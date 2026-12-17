@@ -46,6 +46,12 @@ type Store interface {
 	// SearchSpans returns the spans that match search, best match first. It fails as
 	// search.Validate does.
 	SearchSpans(ctx context.Context, search SpanSearch) ([]SpanMatch, error)
+	// SearchesPlainWords reports that ListTracesFiltered and SearchSpans match the words of a text as
+	// punctuation, symbols and spaces split it. Postgres has its own words and stems.
+	SearchesPlainWords() bool
+	// Aggregate returns at most a.Limit groups of a, in the order of a.OrderBy. It fails as
+	// a.Validate does.
+	Aggregate(ctx context.Context, a *Aggregation) ([]AggregateGroup, error)
 
 	// ListSpanSummariesByTrace returns the spans of a trace without their payloads.
 	ListSpanSummariesByTrace(ctx context.Context, scope Scope, traceID uuid.UUID) ([]SpanSummary, error)
@@ -79,6 +85,8 @@ type Store interface {
 	// value deletes the key.
 	PutAISettings(ctx context.Context, values map[string]string) error
 
+	// CreateAIThread stores a new thread. A thread goes with its project, with the trace or
+	// session that it is about, and with each one that its steps read (AIStep.SourceIDs).
 	CreateAIThread(ctx context.Context, thread *AIThread) error
 	// GetAIThread fails with ErrNotFound when the project has no such thread.
 	GetAIThread(ctx context.Context, scope Scope, id uuid.UUID) (AIThread, error)
@@ -105,6 +113,10 @@ type Store interface {
 	// ListAIThreadSteps returns the steps of every run of the thread without results,
 	// grouped by run and in order in each run.
 	ListAIThreadSteps(ctx context.Context, threadID uuid.UUID) ([]AIStep, error)
+	// GetAIStepResult returns the stored result of a tool call: the step with the seq in
+	// the run. It fails with ErrNotFound when the project has no such step, or the step no
+	// result.
+	GetAIStepResult(ctx context.Context, scope Scope, runID uuid.UUID, seq int64) (json.RawMessage, error)
 	// InterruptAIRuns sets each running run of the project to interrupted, with a last
 	// step of kind finish that holds data.
 	InterruptAIRuns(ctx context.Context, scope Scope, now time.Time, data json.RawMessage) error

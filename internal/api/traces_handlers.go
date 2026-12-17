@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
+	"github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/digest"
 	"github.com/continua-ai/continua/internal/store"
 )
@@ -38,8 +39,9 @@ const (
 	// can end some seconds later.
 	searchTimeout = 3 * time.Second
 
-	// queryTimeout bounds a search over the traces or the spans of a project. A word in
-	// each of 1,000,000 spans, with 50 filters, took 8 s on SQLite.
+	// queryTimeout bounds a search or an aggregation over the traces or the spans of a
+	// project. On 1,000,000 spans on SQLite, a word in each span with 50 filters took 8 s,
+	// and the percentiles of all spans in as many groups 9 s.
 	queryTimeout = 15 * time.Second
 )
 
@@ -80,7 +82,7 @@ func (s *Server) ListTraces(w http.ResponseWriter, r *http.Request, params ListT
 	case traceNeedsDynamicQuery(&filter):
 		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 		defer cancel()
-		result, err := s.store.ListTracesFiltered(ctx, filter)
+		result, err := s.searchTraces(ctx, &filter)
 		if err != nil {
 			writeSearchError(w, err, "Failed to search traces")
 			return
@@ -140,6 +142,14 @@ func (s *Server) SearchTraces(w http.ResponseWriter, r *http.Request, _ SearchTr
 	if !decodeJSONRequest(w, r, &req) {
 		return
 	}
+	if err := enumParamError("mode", req.Mode, Keyword, Semantic, Hybrid); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if req.Mode != nil && *req.Mode != Keyword {
+		s.searchTracesRanked(w, r, scope, &req)
+		return
+	}
 	limit := normalizeLimit(req.Limit, defaultSearchLimit, maxSearchLimit)
 	// One trace past the page tells whether another page follows.
 	filter := store.TraceFilter{
@@ -165,7 +175,7 @@ func (s *Server) SearchTraces(w http.ResponseWriter, r *http.Request, _ SearchTr
 
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	result, err := s.store.ListTracesFiltered(ctx, filter)
+	result, err := s.searchTraces(ctx, &filter)
 	if err != nil {
 		writeSearchError(w, err, "Failed to search traces")
 		return
@@ -187,7 +197,7 @@ func (s *Server) SearchTraces(w http.ResponseWriter, r *http.Request, _ SearchTr
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// SearchSpans finds spans by keyword, with the filters of SearchTraces.
+// SearchSpans finds spans by keyword or by meaning, with the filters of SearchTraces.
 //
 //nolint:gocritic // Signature is generated from the OpenAPI contract.
 func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpansParams) {
@@ -197,6 +207,14 @@ func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpa
 	}
 	var req SpanSearchRequest
 	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	if err := enumParamError("mode", req.Mode, Keyword, Semantic, Hybrid); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if req.Mode != nil && *req.Mode != Keyword {
+		s.searchSpansRanked(w, r, scope, &req)
 		return
 	}
 	query := strings.TrimSpace(req.Query)
@@ -214,13 +232,14 @@ func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpa
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
 	// One span past the page tells whether another page follows.
-	matches, err := s.store.SearchSpans(ctx, store.SpanSearch{
+	search := store.SpanSearch{
 		Scope:   scope,
 		Query:   query,
 		Filters: storeFilters(req.Filters),
 		Limit:   limit + 1,
 		Offset:  offset,
-	})
+	}
+	matches, err := s.searchSpans(ctx, &search)
 	if err != nil {
 		writeSearchError(w, err, "Failed to search spans")
 		return
@@ -256,7 +275,8 @@ func writeSearchError(w http.ResponseWriter, err error, message string) {
 	switch {
 	case errors.As(err, &filterErr):
 		writeError(w, http.StatusBadRequest, "invalid_filter", filterErr.Error())
-	case errors.As(err, &traceFilterErr), errors.Is(err, store.ErrInvalidQuery):
+	case errors.As(err, &traceFilterErr), errors.Is(err, store.ErrInvalidQuery), errors.Is(err, store.ErrInvalidAggregation),
+		errors.Is(err, errRedactedValue), errors.Is(err, errRedactedContains):
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		writeError(w, http.StatusUnprocessableEntity, "search_too_broad", fmt.Sprintf(
@@ -438,8 +458,9 @@ func (s *Server) GetSpanPayload(w http.ResponseWriter, r *http.Request, id, span
 
 // spanPayloadWindow returns the window of the span's payload text that params select.
 // The text is the value at json_path in {input, output, metadata}, or that whole
-// object, filtered by grep until ctx ends. An invalid parameter fails with
-// errInvalidPayloadWindow.
+// object, filtered by grep until ctx ends. With the redactor of ctx, the whole object is
+// redacted first: the key before a value can say that it is a secret. An invalid parameter
+// fails with errInvalidPayloadWindow.
 func spanPayloadWindow(ctx context.Context, payload *store.SpanPayload, params *GetSpanPayloadParams) (*SpanPayload, error) {
 	offset, maxChars := 0, defaultPayloadWindowChars
 	if params.Offset != nil {
@@ -466,6 +487,10 @@ func spanPayloadWindow(ctx context.Context, payload *store.SpanPayload, params *
 	}
 
 	raw := payloadDocument(payload)
+	clean := redact.FromContext(ctx)
+	if clean != nil {
+		raw = json.RawMessage(clean(string(raw)))
+	}
 	if params.JsonPath != nil {
 		value, err := digest.ResolvePath(raw, *params.JsonPath)
 		if err != nil {
@@ -482,7 +507,11 @@ func spanPayloadWindow(ctx context.Context, payload *store.SpanPayload, params *
 		lines, complete := digest.Grep(ctx, grep, text)
 		text, incomplete = lines, boolPtr(!complete)
 	}
-	window := digest.WindowOf(text, offset, maxChars, maxPayloadWindowBytes)
+	var placeholders [][]int
+	if clean != nil {
+		placeholders = redact.FindPlaceholders(text)
+	}
+	window := digest.WindowOf(text, placeholders, offset, maxChars, maxPayloadWindowBytes)
 	return &SpanPayload{
 		Text:       &window.Text,
 		Offset:     &window.Offset,
@@ -537,7 +566,9 @@ func (s *Server) GetTraceDigest(w http.ResponseWriter, r *http.Request, id opena
 	}
 
 	engine := traceDetailToAPIWithEngine(&trace, engineSummary).Engine
-	d := digest.Build(digestInput(&trace, engine, spans, events, time.Now()))
+	in := digestInput(&trace, engine, spans, events, time.Now())
+	in.Redact = redact.FromContext(r.Context())
+	d := digest.Build(in)
 	writeJSON(w, http.StatusOK, traceDigestToAPI(&trace, len(spans), d))
 }
 
@@ -590,14 +621,16 @@ func (s *Server) FindInTrace(w http.ResponseWriter, r *http.Request, id openapi_
 	writeJSON(w, http.StatusOK, TraceFindResult{Matches: matches, HasMore: hasMore, Incomplete: !complete})
 }
 
-// findInSpans returns the first limit matches of pattern in fields of spans. The search
-// is not complete when ctx ends first or a field is too long to search to its end.
+// findInSpans returns the first limit matches of pattern in fields of spans. It searches
+// the text that the redactor of ctx, if any, returns. The search is not complete when ctx
+// ends first or a field is too long to search to its end.
 func (s *Server) findInSpans(
 	ctx context.Context, scope store.Scope, spans []store.SpanSummary, pattern *regexp.Regexp, fields []TraceFindField, limit int,
 ) (matches []TraceFindMatch, complete bool, err error) {
 	readsPayload := slices.ContainsFunc(fields, func(field TraceFindField) bool {
 		return field != TraceFindFieldName && field != TraceFindFieldStatusMessage
 	})
+	clean := redact.FromContext(ctx)
 	matches, complete = []TraceFindMatch{}, true
 	for i := range spans {
 		span := &spans[i]
@@ -612,11 +645,15 @@ func (s *Server) findInSpans(
 			if ctx.Err() != nil {
 				return matches, false, nil
 			}
-			text, err := spanFieldText(span, &payload, field)
+			text, err := spanFieldText(span, &payload, field, clean)
 			if err != nil {
 				return nil, false, fmt.Errorf("read %s of span %s: %w", field, span.ID, err)
 			}
-			found, searchedAll := digest.FindMatches(ctx, pattern, text, limit-len(matches))
+			var placeholders [][]int
+			if clean != nil {
+				placeholders = redact.FindPlaceholders(text)
+			}
+			found, searchedAll := digest.FindMatches(ctx, pattern, text, placeholders, limit-len(matches))
 			complete = complete && searchedAll
 			for _, match := range found {
 				matches = append(matches, TraceFindMatch{
@@ -637,15 +674,21 @@ func (s *Server) findInSpans(
 	return matches, complete, nil
 }
 
-// spanFieldText returns the text of a field that find searches. A payload field's text
-// is the text that getSpanPayload returns with json_path set to the field.
-func spanFieldText(span *store.SpanSummary, payload *store.SpanPayload, field TraceFindField) (string, error) {
+// spanFieldText returns the text of a field that find searches, redacted with clean unless
+// it is nil. A payload field's text is the text that getSpanPayload returns with json_path
+// set to the field.
+func spanFieldText(
+	span *store.SpanSummary, payload *store.SpanPayload, field TraceFindField, clean func(string) string,
+) (string, error) {
+	if clean == nil {
+		clean = func(text string) string { return text }
+	}
 	var raw json.RawMessage
 	switch field {
 	case TraceFindFieldName:
-		return span.Name, nil
+		return clean(span.Name), nil
 	case TraceFindFieldStatusMessage:
-		return deref(span.StatusMessage), nil
+		return clean(deref(span.StatusMessage)), nil
 	case TraceFindFieldInput:
 		raw = payload.Input
 	case TraceFindFieldOutput:
@@ -656,7 +699,9 @@ func spanFieldText(span *store.SpanSummary, payload *store.SpanPayload, field Tr
 	if len(raw) == 0 {
 		return "", nil
 	}
-	return digest.PayloadText(raw)
+	// In an array, a string is redacted as JSON too, as it is in getSpanPayload's object.
+	list := clean("[" + string(raw) + "]")
+	return digest.PayloadText(json.RawMessage(list[1 : len(list)-1]))
 }
 
 // GetTraceEvents returns merged explicit and synthetic timeline events for a trace.

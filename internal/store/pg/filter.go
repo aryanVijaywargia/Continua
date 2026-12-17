@@ -83,6 +83,13 @@ func conditionsSQL(conditions []store.Condition, args *[]any) (onTrace, onSpan [
 	return onTrace, onSpan
 }
 
+// hasSpan is the condition that one span of the trace t passes all of the conditions in
+// onSpan.
+func hasSpan(onSpan []string) string {
+	return "EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = t.id AND s.project_id = t.project_id AND " +
+		strings.Join(onSpan, " AND ") + ")"
+}
+
 func conditionSQL(c *store.Condition, bind func(value any) string) string {
 	column := traceFilterColumns[c.Field]
 	if c.OnSpan {

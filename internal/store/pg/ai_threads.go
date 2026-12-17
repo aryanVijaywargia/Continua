@@ -15,13 +15,18 @@ import (
 
 // CreateAIThread implements store.Store.
 func (s *Store) CreateAIThread(ctx context.Context, thread *store.AIThread) error {
-	return s.q.CreateAIThread(ctx, platform.CreateAIThreadParams{
-		ID:        thread.ID,
-		ProjectID: thread.ProjectID,
-		ScopeKind: thread.ScopeKind,
-		ScopeID:   thread.ScopeID,
-		Title:     thread.Title,
-		Now:       thread.CreatedAt,
+	return s.inTx(ctx, func(tx *Tx) error {
+		if err := tx.q.CreateAIThread(ctx, platform.CreateAIThreadParams{
+			ID:        thread.ID,
+			ProjectID: thread.ProjectID,
+			ScopeKind: thread.ScopeKind,
+			ScopeID:   thread.ScopeID,
+			Title:     thread.Title,
+			Now:       thread.CreatedAt,
+		}); err != nil || thread.ScopeID == "" {
+			return err
+		}
+		return tx.addAIThreadSource(ctx, thread.ID, thread.ScopeID)
 	})
 }
 
@@ -118,6 +123,17 @@ func (s *Store) ListAIRuns(ctx context.Context, threadID uuid.UUID) ([]store.AIR
 // SaveAIRun implements store.Store.
 func (s *Store) SaveAIRun(ctx context.Context, run *store.AIRun, usage *store.AIUsage, steps ...store.AIStep) error {
 	return s.inTx(ctx, func(tx *Tx) error {
+		// A source locks the thread and the update locks the run. The delete of a trace
+		// locks them in this order too, so neither waits for the other.
+		for i := range steps {
+			for _, source := range steps[i].SourceIDs {
+				if err := tx.addAIThreadSource(ctx, run.ThreadID, source.String()); sqlState(err) == sqlStateForeignKeyViolation {
+					return store.ErrNotFound
+				} else if err != nil {
+					return err
+				}
+			}
+		}
 		updated, err := tx.q.UpdateAIRun(ctx, platform.UpdateAIRunParams{
 			ID:           run.ID,
 			Status:       run.Status,
@@ -166,6 +182,10 @@ func (t *Tx) insertAIStep(ctx context.Context, step *store.AIStep) error {
 	})
 }
 
+func (t *Tx) addAIThreadSource(ctx context.Context, threadID uuid.UUID, source string) error {
+	return t.q.AddAIThreadSource(ctx, platform.AddAIThreadSourceParams{SourceID: source, ThreadID: threadID})
+}
+
 // ListAIStepsAfter implements store.Store.
 func (s *Store) ListAIStepsAfter(ctx context.Context, runID uuid.UUID, after int64, limit int32) ([]store.AIStep, error) {
 	rows, err := s.q.ListAIStepsAfter(ctx, platform.ListAIStepsAfterParams{RunID: runID, After: after, LimitCount: limit})
@@ -191,6 +211,15 @@ func (s *Store) ListAIThreadSteps(ctx context.Context, threadID uuid.UUID) ([]st
 		steps[i] = aiStepFromRow(&row)
 	}
 	return steps, nil
+}
+
+// GetAIStepResult implements store.Store.
+func (s *Store) GetAIStepResult(ctx context.Context, scope store.Scope, runID uuid.UUID, seq int64) (json.RawMessage, error) {
+	result, err := s.q.GetAIStepResult(ctx, platform.GetAIStepResultParams{RunID: runID, Seq: seq, ProjectID: scope.ProjectID()})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	return result, err
 }
 
 // InterruptAIRuns implements store.Store.

@@ -7,7 +7,7 @@ Continua has two runtimes: a **platform server** (REST ingest, reads, engine ret
 the embedded React debugger) and a **durable engine worker runtime** (`continua-engine`)
 that executes workflows. The platform stores its data in SQLite at
 `$CONTINUA_HOME/continua.db` by default, or in Postgres when `DATABASE_URL` is set. The
-engine needs Postgres until the next release: it shares the platform's Postgres, and
+worker runtime needs Postgres: it shares the platform's Postgres, and
 without `DATABASE_URL` every `/v1/engine/*` request answers `501 engine_unavailable`. The
 platform's active request path is:
 
@@ -132,6 +132,9 @@ GET  /v1/executors/{id}
 GET  /v1/executors/{id}/attach
 ```
 
+The console shows the runs and their steps on the
+[Engine runs](/debugger/engine-runs#engine-v2-runs) page.
+
 Each call is a tool span in the trace of its run. A later ingest batch with the same span ID
 does not change that span.
 
@@ -229,7 +232,16 @@ Some clients give an MCP server only a few variables of their environment, so se
   that is not there: when the command has a connection to it, and Continua refuses the call or
   does not answer, the call fails, because Continua can know that the call ran before.
 - **Only JSON passes.** A line of the agent that is not valid JSON gets the error -32700, because
-  the command cannot see whether it has a tool call in it.
+  the command cannot see whether it has a tool call in it. The command also writes this error to
+  its standard error. The agent gets each answer of the MCP server, also one that is not valid
+  JSON, for example with `NaN` in it. Continua cannot store such an answer, so the call is
+  `in_doubt`.
+- **No password on the terminal.** On macOS and Linux the MCP server runs in a background process
+  group, so the system stops a server that asks for a password on the terminal. An example is
+  `ssh host mcp-server` without a key. Use a key that `ssh` can read without a question, or put
+  the key in `ssh-agent` and give `SSH_AUTH_SOCK` to the command. Connect to the host once by hand,
+  so that `ssh` knows it. With `ssh -o BatchMode=yes` a missing key is an error, and `ssh` does not
+  wait.
 - **Secrets.** Continua stores the arguments and the results of the tool calls. It stores no
   variable and no header. Of the command of the MCP server it stores the program, the names of
   the flags and plain words, with `[HIDDEN]` in place of the rest, and of a URL only the scheme

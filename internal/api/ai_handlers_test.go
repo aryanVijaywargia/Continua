@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -41,7 +42,7 @@ func newAIRouter(t *testing.T, s store.Store, env config.AIConfig, token string)
 	}
 	reset := func() {
 		require.NoError(t, s.PutAISettings(context.Background(), map[string]string{
-			"provider": "", "base_url": "", "model": "", "fast_model": "", "capabilities": "", "consent/api.openai.com": "",
+			"provider": "", "base_url": "", "model": "", "fast_model": "", "capabilities": "", "fast_capabilities": "", "consent/api.openai.com": "",
 			"daily_token_cap": "",
 		}))
 	}
@@ -75,7 +76,7 @@ func serveAI(t *testing.T, router http.Handler, method, target, body string, edi
 }
 
 // The /api/ai routes exist only with CONTINUA_AI_PREVIEW=1, and CONTINUA_AI_DISABLED=1
-// removes them always.
+// removes them always. The health answer tells the console which one it is.
 func TestAIRoutesFollowTheTwoFlags(t *testing.T) {
 	s := testutil.NewStore(t)
 	tests := []struct {
@@ -99,6 +100,9 @@ func TestAIRoutesFollowTheTwoFlags(t *testing.T) {
 
 			assert.Equal(t, tt.want, serveAI(t, router, http.MethodGet, "/api/ai/settings", "").Code)
 			assert.Equal(t, tt.want == http.StatusOK, serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "").Code != http.StatusNotFound)
+			var health HealthResponse
+			require.NoError(t, json.Unmarshal(serveAI(t, router, http.MethodGet, "/api/health", "").Body.Bytes(), &health))
+			assert.Equal(t, tt.want == http.StatusOK, health.AI)
 		})
 	}
 }
@@ -169,6 +173,16 @@ func TestAISettingsEndpoints(t *testing.T) {
 	settings = decodeJSONBody[AISettings](t, rec)
 	assert.Equal(t, &caps, settings.Capabilities, "the measured capabilities are stored")
 
+	rec = serveAI(t, router, http.MethodPut, settingsURL, `{"fast_model":"qwen3:4b"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, &AICapabilities{ContextWindow: 8192}, decodeJSONBody[AISettings](t, rec).FastCapabilities)
+	rec = serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	tested := decodeJSONBody[AISettingsTest](t, rec)
+	require.NotNil(t, tested.FastCapabilities)
+	assert.True(t, tested.Tools)
+	assert.True(t, tested.FastCapabilities.Tools)
+
 	rec = serveAI(t, router, http.MethodPut, settingsURL, `{"daily_token_cap":50000}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, int64(50_000), decodeJSONBody[AISettings](t, rec).DailyTokenCap)
@@ -178,6 +192,28 @@ func TestAISettingsEndpoints(t *testing.T) {
 	rec = serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "")
 	assert.Equal(t, http.StatusBadGateway, rec.Code)
 	assert.Contains(t, rec.Body.String(), "no such route")
+}
+
+// A local model can load for longer than the server's WriteTimeout.
+func TestAISettingsTestOutlivesTheWriteTimeout(t *testing.T) {
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(model.Close)
+	env := config.AIConfig{Enabled: true, Provider: "openrouter", BaseURL: model.URL, Model: "m", FastModel: "other"}
+	router := newAIRouter(t, testutil.NewStore(t), env, "")
+	t.Setenv("OPENROUTER_API_KEY", "test")
+	server := httptest.NewUnstartedServer(router)
+	server.Config.WriteTimeout = 100 * time.Millisecond
+	server.Start()
+	t.Cleanup(server.Close)
+
+	resp, err := http.Post(server.URL+"/api/ai/settings/test", "application/json", strings.NewReader("{}"))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
 // A remote provider needs consent, also for a test, and the key goes to the keychain:

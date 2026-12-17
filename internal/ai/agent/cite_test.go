@@ -18,6 +18,9 @@ func testLedger() *ledger {
 		{Kind: "span", TraceID: "t2", ID: "shared"},
 		{Kind: "session", ID: "ses1"},
 		{Kind: "run", TraceID: "t1", ID: "r1"},
+		{Kind: "span", TraceID: "t1", ID: "[EMAIL_1]"},
+		{Kind: "span", TraceID: "t1", ID: "to-[EMAIL_1]-x"},
+		{Kind: "span", TraceID: "t1", ID: "task[RETRY_2]"},
 	})
 	return l
 }
@@ -43,6 +46,12 @@ func TestCheckCitations(t *testing.T) {
 		{name: "a list of ids", text: "[[trace:t1, trace:t2]]", want: "[[unverified:trace:t1, trace:t2]]", bad: 1},
 		{name: "a citation that never closes", text: "[[trace:t1 and more", want: "[[unverified:trace:t1 and more", bad: 1},
 		{name: "a forged mark", text: "[[unverified:trace:t1]]", want: "[[unverified:trace:t1]]"},
+		{name: "an id that only looks redacted and was not read", text: "[[span:t1/[SECRET_9]]]", want: "[[unverified:span:t1/[SECRET_9]]]", bad: 1},
+		{name: "a made-up id beside a placeholder", text: "[[trace:made-up (see [EMAIL_1])]]", want: "[[unverified:trace:made-up (see [EMAIL_1])]]", bad: 1},
+		{name: "an id with brackets", text: "[[span:t1/task[RETRY_2]]].", want: "[[span:t1/task[RETRY_2]]].", cited: 1},
+		{name: "a citation in brackets", text: "[[[trace:t1]]]", want: "[[[trace:t1]]]", cited: 1},
+		{name: "an id that redaction changed", text: "[[span:t1/[EMAIL_1]]] failed", want: "[[unverified:span:t1/[EMAIL_1]]] failed"},
+		{name: "an id that redaction changed inside", text: "[[span:t1/to-[EMAIL_1]-x]]", want: "[[unverified:span:t1/to-[EMAIL_1]-x]]"},
 		{name: "a JSON array", text: "[[1, 2], [3]] and a[[i]]", want: "[[1, 2], [3]] and a[[i]]"},
 		{name: "a citation after an open bracket", text: "[[[trace:t1]]", want: "[[[trace:t1]]", cited: 1},
 	} {
@@ -61,10 +70,10 @@ func TestCheckCitations(t *testing.T) {
 // citation.
 func TestCheckCitationsAcrossDeltas(t *testing.T) {
 	t.Parallel()
-	const text = "It failed [[span:t1/s1]] twice [[trace:t9]], see a[0][[trace:t1]] [x] [[span:t1/s1]]"
+	const text = "It failed [[span:t1/s1]] twice [[trace:t9]], see a[0][[trace:t1]] [x] [[span:t1/s1]] [[span:t1/[EMAIL_1]]] [[span:t1/task[RETRY_2]]]."
 	whole := testLedger().check(text, true)
 	assert.Equal(t, int64(1), whole.bad)
-	assert.Len(t, whole.cited, 2)
+	assert.Len(t, whole.cited, 3)
 	for size := 1; size < len(text); size++ {
 		l := testLedger()
 		var out strings.Builder

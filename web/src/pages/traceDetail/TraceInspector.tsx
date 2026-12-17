@@ -1,10 +1,15 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, Braces, ChevronDown, ChevronRight, X } from 'lucide-react';
-import { fetchSpanPayload, type Span, type SpanWithPayload } from '../../api/client';
+import {
+  fetchSpanPayload,
+  type PayloadRef,
+  type Span,
+  type SpanWithPayload,
+} from '../../api/client';
 import { DerivedTag } from '../../components/DataState';
-import { Chip } from '../../components/DebuggerKit';
+import { Btn, Chip } from '../../components/DebuggerKit';
 import { PayloadInspector } from '../../components/PayloadInspector';
 import { RetrySafetyDetail } from '../../components/RetrySafetyBadge';
 import { SpanDetail } from '../../components/SpanDetail';
@@ -28,11 +33,21 @@ import { SpanKindTag } from '../../components/ui/SpanKindTag';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { TabPanel, Tabs, type TabItem } from '../../components/ui/Tabs';
 import { SessionName, StepName } from '../../components/ui/TraceName';
-import { formatCost, formatDerivedDuration, formatTokens, getTraceTiming } from '../../utils/format';
+import {
+  formatBytes,
+  formatCost,
+  formatDerivedDuration,
+  formatTokens,
+  getTraceTiming,
+} from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import type { RetrySafetyAssessment } from '../../utils/retrySafety';
 import { extractStateChanges } from '../../utils/stateChanges';
+import { RunStepStatus, RunStepTraits } from '../journalRuns/RunStepParts';
+import { useFullPayload } from '../journalRuns/useFullPayload';
+import { useJournalRun } from '../journalRuns/useJournalRun';
 import { CompactPayloadInspector, InspectorEmptyState } from './CompactPayloadInspector';
+import { queryErrorMessage } from './queryError';
 import { TimelineNotLoaded } from './TimelineNotLoaded';
 import { TraceStatePanels } from './TraceStatePanels';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
@@ -47,9 +62,12 @@ export const SELECT_STEP_HINT =
  */
 export function TraceInspector({
   durations,
+  headingRef,
   onBack,
 }: {
   durations: StepDurations;
+  /** Gets the heading of the selected step, which can take the focus. */
+  headingRef?: RefObject<HTMLHeadingElement>;
   /** Narrow layouts pass this to return to the step list. */
   onBack?: () => void;
 }) {
@@ -61,6 +79,7 @@ export function TraceInspector({
         <StepInspector
           key={selectedSpan.span_id}
           duration={durations.byId.get(selectedSpan.span_id) ?? UNKNOWN_DURATION}
+          headingRef={headingRef}
           onBack={onBack}
           span={selectedSpan}
         />
@@ -209,10 +228,12 @@ type PayloadLoadState = 'loading' | 'error' | 'ready';
 
 function StepInspector({
   duration,
+  headingRef,
   onBack,
   span,
 }: {
   duration: StepDuration;
+  headingRef?: RefObject<HTMLHeadingElement>;
   onBack?: () => void;
   span: Span;
 }) {
@@ -247,6 +268,10 @@ function StepInspector({
     refetchOnWindowFocus: false,
   });
   const detail: SpanWithPayload = { ...span, ...payloadQuery.data };
+  // The step of the run that this span shows, if the trace is a run's.
+  const runStep = useJournalRun(trace.run_id).data?.steps.find(
+    (step) => step.span_id === span.span_id
+  );
   const payloadLoadState: PayloadLoadState = payloadQuery.data
     ? 'ready'
     : payloadQuery.isError
@@ -297,14 +322,23 @@ function StepInspector({
         ) : null}
         <div className="flex items-center gap-2">
           <SpanKindTag boxed kind={span.kind} />
-          <h2 className="m-0 min-w-0 flex-1 truncate font-mono text-sm font-medium text-fg">
+          <h2
+            ref={headingRef}
+            tabIndex={-1}
+            className="m-0 min-w-0 flex-1 truncate font-mono text-sm font-medium text-fg"
+          >
             <StepName name={span.name} />
           </h2>
-          <StatusPill
-            status={notClosed ? 'NOT_CLOSED' : span.status}
-            label={span.status === 'COMPLETED' ? 'OK' : undefined}
-            className="text-xs"
-          />
+          {runStep?.status === 'in_doubt' ? (
+            // The span stays open: nobody knows if the call ended.
+            <RunStepStatus step={runStep} />
+          ) : (
+            <StatusPill
+              status={notClosed ? 'NOT_CLOSED' : span.status}
+              label={span.status === 'COMPLETED' ? 'OK' : undefined}
+              className="text-xs"
+            />
+          )}
           {onBack ? null : (
             <button
               type="button"
@@ -328,6 +362,12 @@ function StepInspector({
             ) : null}
           </span>
           {startOffset ? <span>start {startOffset}</span> : null}
+          {runStep ? (
+            <>
+              <span>run step {runStep.seq}</span>
+              <RunStepTraits step={runStep} />
+            </>
+          ) : null}
           {span.model ? <span>{span.model}</span> : null}
           {totalTokens > 0 || hasCost ? (
             <span>
@@ -384,6 +424,7 @@ function StepInspector({
               loadState={payloadLoadState}
               showRaw={showRaw}
               title="Input"
+              journalRef={span.input_truncated ? runStep?.input : undefined}
               truncation={
                 <TruncationBanner
                   title="Input payload"
@@ -404,6 +445,7 @@ function StepInspector({
               loadState={payloadLoadState}
               showRaw={showRaw}
               title="Output"
+              journalRef={span.output_truncated ? runStep?.output : undefined}
               truncation={
                 <TruncationBanner
                   title="Output payload"
@@ -538,25 +580,33 @@ function PayloadValue({ label, showRaw, value }: { label: string; showRaw: boole
 function PayloadSection({
   emptyLabel,
   hasPayload,
+  journalRef,
   loadState,
   showRaw,
   title,
   truncation,
-  value,
+  value: spanValue,
 }: {
   emptyLabel: string;
   hasPayload: boolean;
+  /** Where the journal keeps the full value that the span has only a part of. */
+  journalRef?: PayloadRef;
   loadState: PayloadLoadState;
   showRaw: boolean;
   title: string;
   truncation: ReactNode;
   value: unknown;
 }) {
+  const full = useFullPayload(journalRef);
+  const value = full.value ?? spanValue;
   let body: ReactNode;
   if (value !== undefined) {
     body = (
       <>
-        {truncation}
+        {full.value === undefined ? truncation : null}
+        {journalRef?.sha256 ? (
+          <FullPayloadControl full={full} payloadRef={journalRef} title={title.toLowerCase()} />
+        ) : null}
         <PayloadValue label={title.toLowerCase()} showRaw={showRaw} value={value} />
       </>
     );
@@ -584,5 +634,38 @@ function PayloadSection({
       </SectionLabel>
       {body}
     </section>
+  );
+}
+
+/** Loads the full value of a truncated payload from the journal, and then says what it is. */
+function FullPayloadControl({
+  full,
+  payloadRef,
+  title,
+}: {
+  full: ReturnType<typeof useFullPayload>;
+  payloadRef: PayloadRef;
+  title: string;
+}) {
+  if (full.value !== undefined) {
+    return (
+      <p role="status" className="mb-2 text-xs text-fg-2">
+        {payloadRef.truncated
+          ? `The original ${title} was over 8 MiB. The journal keeps only its start, as "preview".`
+          : `Full ${title} from the run journal, ${formatBytes(payloadRef.size_bytes)}.`}
+      </p>
+    );
+  }
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-2">
+      <Btn disabled={full.loading} kind="secondary" size="sm" onClick={full.load}>
+        {full.loading ? `Loading full ${title}...` : `Load full ${title}`}
+      </Btn>
+      {full.error && !full.loading ? (
+        <span role="alert" className="text-xs text-err">
+          Could not load it: {queryErrorMessage(full.error)}
+        </span>
+      ) : null}
+    </div>
   );
 }

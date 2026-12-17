@@ -85,6 +85,7 @@ export function TraceExecutionView({ durations }: { durations: StepDurations }) 
     revealPath,
     selectSpan,
     selectedSpanId,
+    revealRequest,
     spanIndex,
     spanTree,
     spans,
@@ -196,6 +197,7 @@ export function TraceExecutionView({ durations }: { durations: StepDurations }) 
             selectedSpanId={selectedSpanId}
             onSelectSpan={selectSpan}
             revealTarget={selectedSpanId}
+            revealRequest={revealRequest}
             expandedSpanIds={expandedSpanIds}
             onToggleExpand={onToggleExpand}
             traceEndedAt={trace.ended_at}
@@ -214,6 +216,7 @@ export function TraceExecutionView({ durations }: { durations: StepDurations }) 
             failedSpanIds={failureAnalysis.failedSpanIds}
             primaryAncestorPath={failureAnalysis.primaryAncestorPath}
             revealPath={revealPath}
+            revealRequest={revealRequest}
             inlineErrorPreviews={failureAnalysis.inlineErrorPreviews}
             spanAssessments={visibleRetrySafetyAssessments}
           />

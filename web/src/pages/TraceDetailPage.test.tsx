@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -22,6 +22,7 @@ import {
   buildFetchHandler,
   createDeferredResponse,
   createSpan,
+  createSpanChain,
   createTimelineEvent,
   getRequests,
   jsonResponse,
@@ -339,6 +340,24 @@ describe('TraceDetailPage', () => {
     expect(banner).toHaveTextContent('Unnamed step → StripeError: charge_already_refunded · 2 attempts');
     expect(within(banner).getByText('Unnamed step')).toHaveClass('text-fg-3');
   });
+
+  it('opens a trace whose steps nest 10,000 levels deep (#320)', async () => {
+    const spans = createSpanChain(10_000);
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        spans: () => jsonResponse({ spans }),
+        timeline: () => jsonResponse({ events: [], trace_status: 'COMPLETED', has_more: false }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    expect(await screen.findByRole('heading', { name: 'Checkout Trace' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: `Select step ${spans[0].name}` })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  }, 30_000);
 
   it('opens a failed trace on the failing step under a failure banner, on its Events tab', async () => {
     const user = userEvent.setup();
@@ -813,7 +832,7 @@ describe('TraceDetailPage', () => {
       within(heading.closest('header') as HTMLElement).getByTitle(
         'No end time recorded, so the duration is unavailable.'
       )
-    ).toHaveTextContent('—');
+    ).toHaveTextContent('No end time');
     const inspector = screen.getByRole('complementary', { name: 'Inspector' });
     expect(within(inspector).queryByText('Still running')).not.toBeInTheDocument();
     expect(within(inspector).getByText('Ended').nextElementSibling).toHaveTextContent('—');
@@ -2101,6 +2120,52 @@ describe('TraceDetailPage tab in the URL', () => {
     expect(screen.getByRole('heading', { name: 'refund.create' })).toBeInTheDocument();
   });
 
+  it('scrolls back to the failed step on Jump to failure when it is already selected (#657)', async () => {
+    const user = userEvent.setup();
+    const spans = [
+      createSpan({ span_id: 'root', name: 'root', started_at: '2026-03-14T10:00:00.000Z' }),
+      ...Array.from({ length: 80 }, (_, index) =>
+        createSpan({
+          span_id: `step-${index}`,
+          name: `step ${index}`,
+          parent_span_id: 'root',
+          status: index === 79 ? 'FAILED' : 'COMPLETED',
+          started_at: new Date(Date.parse('2026-03-14T10:00:00.000Z') + index * 10).toISOString(),
+        })
+      ),
+    ];
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () => jsonResponse({ ...TRACE_DETAIL, status: 'FAILED' }),
+        spans: () => jsonResponse({ spans }),
+        timeline: () => jsonResponse({ events: [], trace_status: 'FAILED', has_more: false }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const banner = await screen.findByRole('region', { name: 'Failure' });
+    const stepList = () =>
+      screen
+        .getByRole('region', { name: 'Execution steps' })
+        .querySelector<HTMLElement>('.overflow-y-auto') as HTMLElement;
+    await waitFor(() => expect(stepList().scrollTop).toBeGreaterThan(0));
+
+    stepList().scrollTop = 0;
+    fireEvent.scroll(stepList());
+    await user.click(within(banner).getByRole('button', { name: 'Jump to failure' }));
+    await waitFor(() => expect(stepList().scrollTop).toBeGreaterThan(0));
+
+    // With its parent collapsed, the jump opens the parent and scrolls to the step.
+    stepList().scrollTop = 0;
+    fireEvent.scroll(stepList());
+    await user.click(screen.getByRole('button', { name: /^Collapse root/ }));
+    expect(screen.queryByRole('button', { name: 'Select step step 79' })).not.toBeInTheDocument();
+    await user.click(within(banner).getByRole('button', { name: 'Jump to failure' }));
+    await waitFor(() => expect(stepList().scrollTop).toBeGreaterThan(0));
+    expect(screen.getByRole('button', { name: 'Select step step 79' })).toBeInTheDocument();
+  });
+
   it('shows a decision step on the Execution tab when it is picked from Metrics', async () => {
     const user = userEvent.setup();
     const rootSpan = createSpan({ span_id: 'root', name: 'Root span' });
@@ -2595,7 +2660,7 @@ describe('TraceDetailPage running clock (#668)', () => {
         average: '1.50s',
         // The open step is not counted as running.
         running: '0',
-        header: '—',
+        header: 'No end time',
       };
       const read = () => ({
         latency: latencyRows(),

@@ -16,8 +16,8 @@ server.
 
 ## Export the trace
 
-Open the trace in the debugger. Its ID is the part of the URL after `/traces/`. Pass the ID
-to `continua export`:
+Open the trace in the debugger. Its ID is the part of the URL between `/traces/` and `?`. Pass
+the ID to `continua export`:
 
 ```bash
 continua export 01a284d5-1d1e-726d-90d7-c58136ecff3d -o report.continua.db
@@ -47,13 +47,15 @@ mv report.continua.db shared-trace/continua.db
 CONTINUA_HOME="$PWD/shared-trace" continua --open
 ```
 
+With a [source build](/guides/quickstart#build-from-source), use the full path to
+`bin/continua` in place of `continua`.
+
 The file must have the name `continua.db`. This server reads and writes only `shared-trace`,
 so the receiver's own traces in `~/.continua` do not change. When their own server already
 uses port 8080, this one takes the next free port, prints its URL, and opens it.
 
-If the page says **No traces yet**, select the sender's project in the project list at the
-top left. The trace keeps its project, and the debugger can open on the empty `default`
-project.
+The trace keeps the sender's project, and the debugger opens on the project with the
+newest trace.
 
 If `continua` stops with `database schema is newer than this binary`, the sender has a later
 version. The receiver needs the same version or a later one.

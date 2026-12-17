@@ -25,6 +25,20 @@ func (q *Queries) AITokensOn(ctx context.Context, day string) (int64, error) {
 	return tokens, err
 }
 
+const addAIThreadSource = `-- name: AddAIThreadSource :exec
+INSERT INTO ai_thread_sources (source_id, thread_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
+`
+
+type AddAIThreadSourceParams struct {
+	SourceID string    `json:"source_id"`
+	ThreadID uuid.UUID `json:"thread_id"`
+}
+
+func (q *Queries) AddAIThreadSource(ctx context.Context, arg AddAIThreadSourceParams) error {
+	_, err := q.db.Exec(ctx, addAIThreadSource, arg.SourceID, arg.ThreadID)
+	return err
+}
+
 const addAIUsage = `-- name: AddAIUsage :exec
 INSERT INTO ai_usage_daily (day, provider, model, input_tokens, output_tokens)
 VALUES ($1, $2, $3, $4, $5)
@@ -158,6 +172,26 @@ func (q *Queries) GetAIRun(ctx context.Context, arg GetAIRunParams) (GetAIRunRow
 		&i.AiRun.FinishedAt,
 	)
 	return i, err
+}
+
+const getAIStepResult = `-- name: GetAIStepResult :one
+SELECT s.result_json FROM ai_steps s
+JOIN ai_threads t ON t.id = s.thread_id
+WHERE s.run_id = $1 AND s.seq = $2 AND t.project_id = $3
+  AND s.result_json IS NOT NULL
+`
+
+type GetAIStepResultParams struct {
+	RunID     uuid.UUID `json:"run_id"`
+	Seq       int64     `json:"seq"`
+	ProjectID uuid.UUID `json:"project_id"`
+}
+
+func (q *Queries) GetAIStepResult(ctx context.Context, arg GetAIStepResultParams) (json.RawMessage, error) {
+	row := q.db.QueryRow(ctx, getAIStepResult, arg.RunID, arg.Seq, arg.ProjectID)
+	var result_json json.RawMessage
+	err := row.Scan(&result_json)
+	return result_json, err
 }
 
 const getAIThread = `-- name: GetAIThread :one

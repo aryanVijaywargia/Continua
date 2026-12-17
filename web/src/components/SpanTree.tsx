@@ -25,6 +25,8 @@ interface SpanTreeProps {
   failedSpanIds: ReadonlySet<string>;
   primaryAncestorPath: ReadonlySet<string>;
   revealPath: ReadonlySet<string>;
+  /** A change scrolls to the selected span again, also when it did not change (#657). */
+  revealRequest?: number;
   inlineErrorPreviews: ReadonlyMap<string, string>;
   showMetrics?: boolean;
   matchedSpanIds?: ReadonlySet<string> | null;
@@ -57,6 +59,7 @@ export function SpanTree({
   failedSpanIds,
   primaryAncestorPath,
   revealPath,
+  revealRequest = 0,
   inlineErrorPreviews,
   showMetrics = false,
   matchedSpanIds = null,
@@ -64,15 +67,18 @@ export function SpanTree({
 }: SpanTreeProps) {
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
   const revealedSpanId = useRef<string | null>(null);
+  const handledRevealRequest = useRef(revealRequest);
   const [listWidth, measureList] = useElementWidth<HTMLUListElement>();
 
   // Scroll to each newly selected span once its row has rendered (its
   // ancestors may expand a render later). A later change of the rows (expand,
-  // filters, live refresh) keeps the operator's scroll position.
+  // filters, live refresh) keeps the operator's scroll position. A new reveal
+  // request scrolls to it again.
   useEffect(() => {
     const targetSpanId =
       selectedSpanId && revealPath.has(selectedSpanId) ? selectedSpanId : null;
-    if (targetSpanId === revealedSpanId.current) {
+    const requested = revealRequest !== handledRevealRequest.current;
+    if (!requested && targetSpanId === revealedSpanId.current) {
       return;
     }
     const row = targetSpanId ? rowRefs.current.get(targetSpanId) : undefined;
@@ -80,8 +86,9 @@ export function SpanTree({
       return;
     }
     revealedSpanId.current = targetSpanId;
+    handledRevealRequest.current = revealRequest;
     row?.scrollIntoView?.({ block: 'nearest' });
-  }, [revealPath, rows, selectedSpanId]);
+  }, [revealPath, revealRequest, rows, selectedSpanId]);
 
   if (rows.length === 0) {
     return <div className="p-4 text-center text-sm text-fg-3">No spans found for this trace.</div>;

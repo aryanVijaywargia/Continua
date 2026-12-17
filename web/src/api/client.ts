@@ -137,6 +137,8 @@ export interface Project {
   name: string;
   created_at: string;
   updated_at: string;
+  /** Sort time of the project's newest trace; absent when it has none. */
+  last_trace_at?: string;
 }
 
 export interface ProjectList {
@@ -144,6 +146,12 @@ export interface ProjectList {
 }
 
 export async function fetchAPI<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await requestAPI(path, options);
+  return response.json();
+}
+
+/** Sends a request and returns its successful response, with the body unread. */
+export async function requestAPI(path: string, options: RequestInit = {}): Promise<Response> {
   const token = getAccessToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -168,7 +176,7 @@ export async function fetchAPI<T>(path: string, options: RequestInit = {}): Prom
     throw await readErrorResponse(response);
   }
 
-  return response.json();
+  return response;
 }
 
 const MAX_ERROR_TEXT_LENGTH = 200;
@@ -227,7 +235,8 @@ function buildRequestUrl(path: string): URL {
   // deleted project would make it fail.
   const scoped =
     (url.pathname.startsWith('/api/') && url.pathname !== '/api/projects') ||
-    url.pathname.startsWith('/v1/engine/');
+    url.pathname.startsWith('/v1/engine/') ||
+    url.pathname.startsWith('/v1/runs');
   const pageProjectId = getProjectIdFromSearchParams(
     new URLSearchParams(window.location.search)
   );
@@ -555,6 +564,8 @@ export interface TraceDetail extends Trace {
   output_original_size_bytes?: number;
   output_truncation_reason?: string;
   engine?: EngineRunSummary;
+  /** The engine v2 run (`Run`) whose trace this is. */
+  run_id?: string;
 }
 
 export interface TraceList {
@@ -1086,9 +1097,41 @@ export async function backfillEngineProjections(
   );
 }
 
+export type Run = components['schemas']['Run'];
+export type RunDetail = components['schemas']['RunDetail'];
+export type RunList = components['schemas']['RunList'];
+export type RunStatus = components['schemas']['RunStatus'];
+export type RunStep = components['schemas']['RunStep'];
+export type PayloadRef = components['schemas']['PayloadRef'];
+
+/** One page of the engine v2 runs of the page's project, newest first. */
+export async function fetchRuns(params: {
+  status?: RunStatus;
+  limit: number;
+  offset: number;
+}): Promise<RunList> {
+  const query = new URLSearchParams({
+    limit: String(params.limit),
+    offset: String(params.offset),
+    ...(params.status ? { status: params.status } : {}),
+  });
+  return fetchAPI<RunList>(`/v1/runs?${query}`);
+}
+
+/** An engine v2 run with its steps in seq order. */
+export async function fetchRun(runId: string): Promise<RunDetail> {
+  return fetchAPI<RunDetail>(`/v1/runs/${encodeURIComponent(runId)}`);
+}
+
+/** The full value of a payload that the engine's journal stores by hash. */
+export async function fetchJournalPayload(sha256: string): Promise<JsonValue> {
+  return fetchAPI<JsonValue>(`/v1/payloads/${encodeURIComponent(sha256)}`);
+}
+
 export type AISettings = components['schemas']['AISettings'];
 export type AISettingsUpdate = components['schemas']['AISettingsUpdate'];
 export type AICapabilities = components['schemas']['AICapabilities'];
+export type AISettingsTest = components['schemas']['AISettingsTest'];
 
 /** The AI settings of the page's project. A server without AI answers 404. */
 export async function fetchAISettings(): Promise<AISettings> {
@@ -1103,7 +1146,102 @@ export async function updateAISettings(update: AISettingsUpdate): Promise<AISett
   });
 }
 
-/** Sends one small request to the configured model and returns what it can do. */
-export async function testAISettings(): Promise<AICapabilities> {
-  return fetchAPI<AICapabilities>('/api/ai/settings/test', withJsonBody());
+/** Sends one small request to each configured model and returns what it can do. */
+export async function testAISettings(): Promise<AISettingsTest> {
+  return fetchAPI<AISettingsTest>('/api/ai/settings/test', withJsonBody());
+}
+
+export type SemanticSettings = components['schemas']['AISemanticSettings'];
+export type SemanticSettingsUpdate = components['schemas']['AISemanticSettingsUpdate'];
+
+/** The settings of the semantic search, with the index of the page's project. */
+export async function fetchSemanticSettings(): Promise<SemanticSettings> {
+  return fetchAPI<SemanticSettings>('/api/ai/semantic');
+}
+
+/** Changes the fields that update names. The API key goes in the body only. */
+export async function updateSemanticSettings(
+  update: SemanticSettingsUpdate
+): Promise<SemanticSettings> {
+  return fetchAPI<SemanticSettings>('/api/ai/semantic', {
+    method: 'PUT',
+    body: JSON.stringify(update),
+  });
+}
+
+/** Deletes the semantic index of the page's project. */
+export async function deleteSemanticIndex(): Promise<SemanticSettings> {
+  return fetchAPI<SemanticSettings>('/api/ai/semantic/index', { method: 'DELETE' });
+}
+
+export type AIEntity = components['schemas']['AIEntity'];
+export type AIRun = components['schemas']['AIRun'];
+export type AIRunContext = components['schemas']['AIRunContext'];
+export type AIRunEvent = components['schemas']['AIRunEvent'];
+export type AIRunRequest = components['schemas']['AIRunRequest'];
+export type AIRunFilters = components['schemas']['AIRunFilters'];
+export type AIRunMode = components['schemas']['AIRunMode'];
+export type AIThread = components['schemas']['AIThread'];
+export type AIThreadDetail = components['schemas']['AIThreadDetail'];
+
+/** What a thread is about: a trace, a session or an engine run. */
+export interface AIScope {
+  kind: components['schemas']['AIScopeKind'];
+  /** The trace, session or engine run. A chat about the project has none. */
+  id?: string;
+}
+
+export interface ServerHealth {
+  status: string;
+  version: string;
+  /** Whether the server has the /api/ai routes. */
+  ai: boolean;
+}
+
+export async function fetchServerHealth(): Promise<ServerHealth> {
+  return fetchAPI<ServerHealth>('/api/health');
+}
+
+/** The threads about scope, the last used first. */
+export async function fetchAIThreads(scope: AIScope): Promise<AIThread[]> {
+  const query = new URLSearchParams({ scope_kind: scope.kind });
+  if (scope.id) {
+    query.set('scope_id', scope.id);
+  }
+  const list = await fetchAPI<components['schemas']['AIThreadList']>(`/api/ai/threads?${query}`);
+  return list.threads;
+}
+
+export async function createAIThread(scope: AIScope): Promise<AIThread> {
+  return fetchAPI<AIThread>(
+    '/api/ai/threads',
+    withJsonBody({ scope_kind: scope.kind, scope_id: scope.id })
+  );
+}
+
+export async function fetchAIThread(threadId: string, signal: AbortSignal): Promise<AIThreadDetail> {
+  return fetchAPI<AIThreadDetail>(`/api/ai/threads/${threadId}`, { signal });
+}
+
+/** Deletes a chat with its runs. It stops an active run first. */
+export async function deleteAIThread(threadId: string): Promise<void> {
+  await requestAPI(`/api/ai/threads/${threadId}`, { method: 'DELETE' });
+}
+
+/** What a tool gave the model: seq is that of the tool.finished event. */
+export async function fetchAIStepResult(
+  runId: string,
+  seq: number,
+  signal: AbortSignal
+): Promise<unknown> {
+  const { result } = await fetchAPI<components['schemas']['AIStepResult']>(
+    `/api/ai/runs/${runId}/steps/${seq}/result`,
+    { signal }
+  );
+  return result;
+}
+
+/** Stops the run. It resolves after the end of the run. */
+export async function cancelAIRun(runId: string): Promise<AIRun> {
+  return fetchAPI<AIRun>(`/api/ai/runs/${runId}/cancel`, withJsonBody());
 }

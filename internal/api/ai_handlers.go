@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/ai/agent"
@@ -70,7 +71,12 @@ func (s *Server) UpdateAISettings(w http.ResponseWriter, r *http.Request, _ Upda
 		return
 	}
 	service := s.aiService()
-	err := service.Update(r.Context(), projectID, ai.Update{
+	redacted, err := service.Redacts(r.Context(), projectID)
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	err = service.Update(r.Context(), projectID, ai.Update{
 		Provider:      body.Provider,
 		BaseURL:       body.BaseUrl,
 		Model:         body.Model,
@@ -89,17 +95,34 @@ func (s *Server) UpdateAISettings(w http.ResponseWriter, r *http.Request, _ Upda
 		writeAIError(w, r, err)
 		return
 	}
+	// The stored vectors come from texts with their secrets.
+	if settings.Redact && !redacted && s.semanticIndex != nil {
+		if err := s.semanticIndex().Delete(r.Context(), projectID); err != nil {
+			writeAIError(w, r, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, apiAISettings(&settings))
 }
 
 // TestAISettings implements ServerInterface.
 func (s *Server) TestAISettings(w http.ResponseWriter, r *http.Request) {
-	caps, err := s.aiService().Test(r.Context())
+	// A local model can load for longer than the server's WriteTimeout.
+	deadline := time.Now().Add(ai.MaxTestTime + aiWriteTimeout)
+	if err := http.NewResponseController(w).SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeAIError(w, r, err)
+		return
+	}
+	caps, fast, err := s.aiService().Test(r.Context())
 	if err != nil {
 		writeAIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, apiAICapabilities(caps))
+	main := apiAICapabilities(&caps)
+	writeJSON(w, http.StatusOK, AISettingsTest{
+		Tools: main.Tools, ParallelTools: main.ParallelTools, ContextWindow: main.ContextWindow, Cache: main.Cache, TestedAt: main.TestedAt,
+		FastCapabilities: apiAICapabilities(fast),
+	})
 }
 
 // forwardingHeaders are the headers a proxy adds. chi's RealIP rewrites RemoteAddr from
@@ -134,6 +157,12 @@ func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "consent_required", err.Error())
 	case errors.Is(err, ai.ErrProvider):
 		writeError(w, http.StatusBadGateway, "provider_error", err.Error())
+	case errors.Is(err, ai.ErrSemanticOff):
+		writeError(w, http.StatusConflict, "semantic_off", err.Error())
+	case errors.Is(err, store.ErrNoVecStore):
+		writeError(w, http.StatusNotImplemented, "semantic_unsupported", err.Error())
+	case errors.Is(err, errRemoteClient):
+		writeError(w, http.StatusForbidden, "remote_client", err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "The project has no such thread or run")
 	case errors.Is(err, agent.ErrInvalidRequest):
@@ -144,7 +173,7 @@ func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "tools_required", err.Error())
 	case errors.Is(err, agent.ErrTooManyRuns):
 		writeError(w, http.StatusTooManyRequests, "too_many_runs", err.Error())
-	case errors.Is(err, agent.ErrDailyCap):
+	case errors.Is(err, ai.ErrDailyCap):
 		writeError(w, http.StatusTooManyRequests, "daily_token_cap", err.Error())
 	case errors.Is(err, agent.ErrStopping):
 		writeError(w, http.StatusServiceUnavailable, "server_stopping", err.Error())
@@ -174,18 +203,20 @@ func apiAISettings(settings *ai.Settings) AISettings {
 	if settings.KeyLast4 != "" {
 		out.ApiKey.Last4 = &settings.KeyLast4
 	}
-	if settings.Capabilities != nil {
-		caps := apiAICapabilities(*settings.Capabilities)
-		out.Capabilities = &caps
-	}
+	out.Capabilities = apiAICapabilities(settings.Capabilities)
+	out.FastCapabilities = apiAICapabilities(settings.FastCapabilities)
 	for _, spec := range llm.Specs() {
 		out.Providers = append(out.Providers, AIProviderInfo{Name: spec.Name, BaseUrl: spec.BaseURL, NeedsKey: spec.KeyEnv != ""})
 	}
 	return out
 }
 
-func apiAICapabilities(caps ai.Capabilities) AICapabilities {
-	out := AICapabilities{
+// apiAICapabilities returns nil for nil: no such model is configured.
+func apiAICapabilities(caps *ai.Capabilities) *AICapabilities {
+	if caps == nil {
+		return nil
+	}
+	out := &AICapabilities{
 		Tools:         caps.Tools,
 		ParallelTools: caps.ParallelTools,
 		ContextWindow: caps.ContextWindow,

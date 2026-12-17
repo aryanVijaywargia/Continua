@@ -49,12 +49,17 @@ func TestMain(m *testing.M) {
 func setSQLiteServeTestEnv(t *testing.T) string {
 	t.Helper()
 	home := filepath.Join(t.TempDir(), "home")
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("CONTINUA_HOME", home)
-	t.Setenv("HOST", "127.0.0.1")
-	t.Setenv("PORT", "0")
-	t.Setenv("CONTINUA_AUTH_TOKEN", "")
+	for _, variable := range sqliteServeEnv(home) {
+		name, value, _ := strings.Cut(variable, "=")
+		t.Setenv(name, value)
+	}
 	return home
+}
+
+// sqliteServeEnv is the environment of setSQLiteServeTestEnv, for a server process of a
+// test that runs beside others.
+func sqliteServeEnv(home string) []string {
+	return []string{"DATABASE_URL=", "CONTINUA_HOME=" + home, "HOST=127.0.0.1", "PORT=0", "CONTINUA_AUTH_TOKEN="}
 }
 
 // Without DATABASE_URL, serve creates CONTINUA_HOME and the SQLite file in it, and

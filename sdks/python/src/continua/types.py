@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from enum import Enum
 from typing import Any
 from uuid import UUID
@@ -38,14 +39,25 @@ class AICapabilities(BaseModel):
     parallel_tools: bool = Field(
         ..., description="Whether the model calls more than one tool in one turn."
     )
-    context_window: int = Field(..., description="The tokens that a request can hold.")
+    context_window: int = Field(
+        ...,
+        description="The tokens that a request and its answer can hold. A connection test reads it from a local server; without one, it is the provider's default.",
+    )
     cache: bool = Field(
         ..., description="Whether the provider caches the start of a request."
     )
     tested_at: AwareDatetime | None = Field(
         None,
-        description="When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.",
+        description="When a connection test measured this model at this endpoint. Without it, the values are the provider's defaults.",
     )
+
+
+class AISettingsTest(AICapabilities):
+    """
+    What the model can do, and the fast model when it is another one.
+    """
+
+    fast_capabilities: AICapabilities | None = None
 
 
 class AIProviderInfo(BaseModel):
@@ -54,6 +66,19 @@ class AIProviderInfo(BaseModel):
         ..., description="The endpoint that the provider uses when none is configured."
     )
     needs_key: bool
+    embedding_model: str | None = Field(
+        None,
+        description="The embedding model that the semantic search uses when none is configured.",
+    )
+
+
+class AISemanticSettingsUpdate(BaseModel):
+    enabled: bool | None = None
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    consent_host: str | None = None
 
 
 class AISettingsUpdate(BaseModel):
@@ -147,6 +172,26 @@ class AIRunLimits(BaseModel):
     seconds: int
 
 
+class Status(Enum):
+    running = "running"
+    completed = "completed"
+    failed = "failed"
+
+
+class AIRunFilters(BaseModel):
+    """
+    Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+    """
+
+    start_time_from: AwareDatetime | None = Field(
+        None, description="Keeps the traces that started at or after this time."
+    )
+    status: Status | None = None
+    engine_only: bool | None = Field(
+        None, description="Keeps the traces of engine runs."
+    )
+
+
 class AIRunContext(BaseModel):
     """
     What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
@@ -179,6 +224,13 @@ class Reason(Enum):
     context_window = "context_window"
     time = "time"
     daily_tokens = "daily_tokens"
+
+
+class AIStepResult(BaseModel):
+    result: Any = Field(
+        ...,
+        description="The JSON value that the tool returned, or an object with `error` when it failed.",
+    )
 
 
 class Kind(Enum):
@@ -217,6 +269,10 @@ class Project(BaseModel):
     name: str
     created_at: AwareDatetime
     updated_at: AwareDatetime
+    last_trace_at: AwareDatetime | None = Field(
+        None,
+        description="Time of the project's newest trace (its start time, or the time the server received it when it has none). Absent when the project has no trace. The console opens the project with the newest trace when the URL names none.",
+    )
 
 
 class ProjectList(BaseModel):
@@ -452,7 +508,7 @@ class EngineFailureSummary(BaseModel):
     status: str
 
 
-class Status(Enum):
+class Status1(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -504,7 +560,7 @@ class EngineDefinitionListResponse(BaseModel):
     definitions: list[EngineDefinition]
 
 
-class Status1(Enum):
+class Status2(Enum):
     active = "active"
     stale = "stale"
 
@@ -514,7 +570,7 @@ class EngineWorkerHealth(BaseModel):
     last_claim_at: AwareDatetime
     active_leases: int
     expired_leases: int
-    status: Status1
+    status: Status2
 
 
 class Projector(BaseModel):
@@ -627,7 +683,7 @@ class Kind1(Enum):
     CUSTOM = "CUSTOM"
 
 
-class Status2(Enum):
+class Status3(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -655,7 +711,7 @@ class Span(BaseModel):
         ...,
         description="The span's ingest type in upper case; the default type is CUSTOM",
     )
-    status: Status2
+    status: Status3
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     tokens_in: int | None = None
@@ -711,7 +767,7 @@ class SpanList(BaseModel):
     spans: list[Span]
 
 
-class Status3(Enum):
+class Status4(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -723,7 +779,7 @@ class TraceDigestTrace(BaseModel):
         None, description="External trace identifier the producer sent"
     )
     name: str
-    status: Status3
+    status: Status4
     started_at: AwareDatetime | None = None
     ended_at: AwareDatetime | None = None
     duration_ms: int | None = None
@@ -754,7 +810,7 @@ class Kind2(Enum):
     CUSTOM = "CUSTOM"
 
 
-class Status4(Enum):
+class Status5(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -843,12 +899,11 @@ class Session(BaseModel):
 
 class FieldModel(Enum):
     """
-    status is running, completed or failed. kind is the span kind: llm, tool,
-    chain, agent, retrieval, embedding, generation, evaluator, guardrail or
-    custom. kind, model and provider test a span; the other
-    fields test the trace. start_time is the trace start, or the time the server
-    received it. session_id is the session's id (a UUID), not its external id.
-    duration_ms has no value while a trace runs.
+    kind, model and provider test a span; the others test the trace. status is
+    running, completed or failed. kind is llm, tool, chain, agent, retrieval,
+    embedding, generation, evaluator, guardrail or custom. start_time is the trace
+    start, or the time the server received it. session_id is the session's id (a
+    UUID), not its external id. duration_ms has no value while a trace runs.
 
     """
 
@@ -892,23 +947,19 @@ class Op(Enum):
 
 class SearchFilter(BaseModel):
     """
-    One condition: field op value. The ops a field takes depend on its type:
-    text fields (name, user_id, environment, release, model, provider,
-    engine_instance_key, engine_definition_name, engine_definition_version,
-    engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-    exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-    take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-    engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-    total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-    gte and lte; start_time takes gte and lte; tags takes contains (has the tag).
-    ne also keeps rows where the field has no value. A filter on an engine field
-    keeps engine runs only.
+    One condition: field op value. start_time takes gte and lte; tags takes contains
+    (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+    engine_projection_state take eq, ne and in; session_id and engine_run_id,
+    engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+    are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
+    ne also keeps rows where the field has no value. A filter on an engine field keeps
+    engine runs only.
 
     """
 
     field: FieldModel = Field(
         ...,
-        description="status is running, completed or failed. kind is the span kind: llm, tool,\nchain, agent, retrieval, embedding, generation, evaluator, guardrail or\ncustom. kind, model and provider test a span; the other\nfields test the trace. start_time is the trace start, or the time the server\nreceived it. session_id is the session's id (a UUID), not its external id.\nduration_ms has no value while a trace runs.\n",
+        description="kind, model and provider test a span; the others test the trace. status is\nrunning, completed or failed. kind is llm, tool, chain, agent, retrieval,\nembedding, generation, evaluator, guardrail or custom. start_time is the trace\nstart, or the time the server received it. session_id is the session's id (a\nUUID), not its external id. duration_ms has no value while a trace runs.\n",
     )
     op: Op
     value: Any | None = Field(
@@ -919,16 +970,12 @@ class SearchFilter(BaseModel):
 
 class Field1(Enum):
     """
-    status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
-    kind, model and provider test the span. trace_status, trace_name,
-    trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
-    trace_tokens_out test the span's trace, and so do user_id, session_id,
-    environment, release, tags, error_count and the engine fields, which a span
-    does not have. status and trace_status are running, completed or failed. kind
-    is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
-    evaluator, guardrail or custom. session_id is the session's id (a UUID), not
-    its external id. duration_ms and trace_duration_ms have no value before the
-    end of the span or trace.
+    user_id, session_id, environment, release, tags, error_count, the engine fields
+    and the fields with the prefix trace_ test the span's trace; the others test the
+    span. status and trace_status are running, completed or failed. kind is llm,
+    tool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or
+    custom. session_id is the session's id (a UUID), not its external id.
+    duration_ms and trace_duration_ms have no value before the end.
 
     """
 
@@ -969,15 +1016,11 @@ class Field1(Enum):
 
 class SpanSearchFilter(BaseModel):
     """
-    One condition: field op value. The ops a field takes depend on its type:
-    text fields (name, user_id, environment, release, model, provider,
-    engine_instance_key, engine_definition_name, engine_definition_version,
-    engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
-    exists; enum fields (status, kind, engine_run_status, engine_projection_state)
-    take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
-    engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
-    total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
-    gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+    One condition: field op value. start_time takes gte and lte; tags takes contains
+    (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
+    engine_projection_state take eq, ne and in; session_id and engine_run_id,
+    engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+    are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
     field with the prefix trace_ takes the ops of the field without it. ne also keeps
     rows where the field has no value. A filter on an engine field keeps engine runs
     only.
@@ -986,12 +1029,31 @@ class SpanSearchFilter(BaseModel):
 
     field: Field1 = Field(
         ...,
-        description="status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,\nkind, model and provider test the span. trace_status, trace_name,\ntrace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and\ntrace_tokens_out test the span's trace, and so do user_id, session_id,\nenvironment, release, tags, error_count and the engine fields, which a span\ndoes not have. status and trace_status are running, completed or failed. kind\nis the span kind: llm, tool, chain, agent, retrieval, embedding, generation,\nevaluator, guardrail or custom. session_id is the session's id (a UUID), not\nits external id. duration_ms and trace_duration_ms have no value before the\nend of the span or trace.\n",
+        description="user_id, session_id, environment, release, tags, error_count, the engine fields\nand the fields with the prefix trace_ test the span's trace; the others test the\nspan. status and trace_status are running, completed or failed. kind is llm,\ntool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or\ncustom. session_id is the session's id (a UUID), not its external id.\nduration_ms and trace_duration_ms have no value before the end.\n",
     )
     op: Op
     value: Any | None = Field(
         None,
         description="A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.",
+    )
+
+
+class SearchMode(Enum):
+    """
+    Match words, meaning or both. The last two need semantic search on in Settings.
+    """
+
+    keyword = "keyword"
+    semantic = "semantic"
+    hybrid = "hybrid"
+
+
+class SearchIndexCoverage(RootModel[float]):
+    root: float = Field(
+        ...,
+        description="The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.",
+        ge=0.0,
+        le=1.0,
     )
 
 
@@ -1001,12 +1063,13 @@ class TraceSearchRequest(BaseModel):
         description="Keywords or a part of a name, message or id; no NUL character",
         max_length=1000,
     )
+    mode: SearchMode | None = SearchMode.keyword
     filters: list[SearchFilter] | None = Field(None, max_length=50)
     limit: int | None = Field(20, ge=1, le=100)
     cursor: str | None = Field(None, description="The next_cursor of the previous page")
 
 
-class Status5(Enum):
+class Status6(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -1016,7 +1079,7 @@ class TraceSearchHit(BaseModel):
     id: UUID
     trace_id: str = Field(..., description="External trace identifier")
     name: str
-    status: Status5
+    status: Status6
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     duration_ms: int | None = None
@@ -1032,11 +1095,15 @@ class TraceSearchHit(BaseModel):
 
 class TraceSearchResponse(BaseModel):
     traces: list[TraceSearchHit]
-    total: int = Field(..., description="The number of matching traces over every page")
+    total: int = Field(
+        ...,
+        description="The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound. Mode semantic and hybrid count only the traces that they rank.",
+    )
     next_cursor: str | None = Field(
         None,
         description="Pass as cursor to read the next page; absent on the last page",
     )
+    index_coverage: SearchIndexCoverage | None = None
 
 
 class SpanSearchRequest(BaseModel):
@@ -1046,12 +1113,13 @@ class SpanSearchRequest(BaseModel):
         max_length=1000,
         min_length=1,
     )
+    mode: SearchMode | None = SearchMode.keyword
     filters: list[SpanSearchFilter] | None = Field(None, max_length=50)
     limit: int | None = Field(20, ge=1, le=100)
     cursor: str | None = Field(None, description="The next_cursor of the previous page")
 
 
-class Status6(Enum):
+class Status7(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -1064,7 +1132,7 @@ class SpanSearchHit(BaseModel):
     span_id: str = Field(..., description="External span identifier")
     name: str
     kind: Kind2
-    status: Status6
+    status: Status7
     error_message: str | None = None
     model: str | None = None
     provider: str | None = None
@@ -1081,11 +1149,125 @@ class SpanSearchResponse(BaseModel):
         None,
         description="Pass as cursor to read the next page; absent on the last page",
     )
+    index_coverage: SearchIndexCoverage | None = None
+
+
+class AnalyticsMeasure(Enum):
+    """
+    sum_tokens is input plus output. Rows without a value, such as the duration of a
+    running span, are left out, not counted as 0. Percentiles are nearest-rank.
+    error_rate is failed / (completed + failed), 0 to 1.
+
+    """
+
+    count = "count"
+    sum_cost_usd = "sum_cost_usd"
+    sum_tokens = "sum_tokens"
+    avg_duration_ms = "avg_duration_ms"
+    p50_duration_ms = "p50_duration_ms"
+    p95_duration_ms = "p95_duration_ms"
+    error_rate = "error_rate"
+
+
+class AnalyticsFilter(BaseModel):
+    field: str
+    op: str
+    value: Any | None = Field(None, description="A string, a number, or a list for in")
+
+
+class Entity(Enum):
+    """
+    What is counted
+    """
+
+    traces = "traces"
+    spans = "spans"
+
+
+class GroupByEnum(Enum):
+    status = "status"
+    name = "name"
+    kind = "kind"
+    model = "model"
+    provider = "provider"
+    day = "day"
+    hour = "hour"
+
+
+class AnalyticsQueryRequest(BaseModel):
+    entity: Entity = Field(..., description="What is counted")
+    measures: list[AnalyticsMeasure] = Field(..., min_length=1)
+    group_by: list[GroupByEnum] | None = Field(
+        None,
+        description="One group for each combination; without it, one group in all. kind, model and\nprovider need spans. day and hour are in UTC, and hour is a time on one day, not\nan hour over all days.\n",
+        max_length=7,
+    )
+    start_time_from: AwareDatetime = Field(
+        ..., description="Start at or after this time"
+    )
+    start_time_to: AwareDatetime = Field(..., description="Start before this time")
+    filters: list[AnalyticsFilter] | None = Field(
+        None,
+        description="All must pass. They have the fields, ops and values of the filters of\nsearch_spans for spans, and of search_traces for traces.\n",
+        max_length=50,
+    )
+    order_by: str | None = Field(
+        None,
+        description="count or one of measures, the first of them by default. Largest first, no value\nlast, and ties in the order of the group_by values.\n",
+    )
+    limit: int | None = Field(50, ge=1, le=200)
+
+
+class AnalyticsGroup(BaseModel):
+    """
+    The fields named in group_by, count, and the fields named in measures. A field that
+    was asked for and is not here has no value: the spans of the group have no model,
+    for example, or no row of the group has a duration.
+
+    """
+
+    status: str | None = Field(None, description="running, completed or failed")
+    name: str | None = None
+    kind: str | None = Field(
+        None, description="The span kind, as the filter on kind takes it, such as llm"
+    )
+    model: str | None = None
+    provider: str | None = None
+    day: date | None = Field(None, description="The UTC day")
+    hour: AwareDatetime | None = Field(
+        None, description="The start of the hour, in UTC"
+    )
+    count: int
+    sum_cost_usd: float | None = None
+    sum_tokens: int | None = None
+    avg_duration_ms: float | None = None
+    p50_duration_ms: int | None = None
+    p95_duration_ms: int | None = None
+    error_rate: float | None = None
+
+
+class AnalyticsQueryResponse(BaseModel):
+    start_time_from: AwareDatetime = Field(
+        ...,
+        description="The start of the range that was applied, in UTC; it is in the range",
+    )
+    start_time_to: AwareDatetime = Field(
+        ...,
+        description="The end of the range that was applied, in UTC; it is not in the range",
+    )
+    groups: list[AnalyticsGroup]
+    groups_truncated: bool = Field(
+        ...,
+        description="More groups exist than these: limit left them out, or a tool result had no room\nfor them\n",
+    )
 
 
 class SessionList(BaseModel):
     sessions: list[Session]
-    total: int
+    total: int = Field(
+        ...,
+        description="The number of matching sessions over every page. In a tool result of a project that redacts, q makes it a lower bound.",
+    )
 
 
 class SessionNarrativeSummary(BaseModel):
@@ -1123,7 +1305,7 @@ class SessionNarrativeSummary(BaseModel):
     )
 
 
-class Status7(Enum):
+class Status8(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -1215,7 +1397,7 @@ class Kind4(Enum):
     CUSTOM = "CUSTOM"
 
 
-class Status9(Enum):
+class Status10(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -1231,7 +1413,7 @@ class CompareSpanSummary(BaseModel):
         ...,
         description="The span's ingest type in upper case; the default type is CUSTOM",
     )
-    status: Status9
+    status: Status10
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     tokens_in: int | None = None
@@ -1252,7 +1434,7 @@ class CompareSemanticSummary(BaseModel):
     payload: dict[str, Any] | None = None
 
 
-class Status10(Enum):
+class Status11(Enum):
     running = "running"
     completed = "completed"
     failed = "failed"
@@ -1297,7 +1479,7 @@ class IngestSpanInput(BaseModel):
     )
     name: str
     type: Type2 | None = Type2.default
-    status: Status10 | None = Status10.running
+    status: Status11 | None = Status11.running
     status_message: str | None = None
     level: Level | None = Level.default
     start_time: AwareDatetime
@@ -1443,7 +1625,7 @@ class TimelineResponse(BaseModel):
     engine: Engine | None = None
 
 
-class Status12(Enum):
+class Status13(Enum):
     """
     `ok` when this request stored the batch. `duplicate` when the same batch with
     the same `batch_key` is already stored; this request stored nothing.
@@ -1455,7 +1637,7 @@ class Status12(Enum):
 
 
 class IngestResponse(BaseModel):
-    status: Status12 = Field(
+    status: Status13 = Field(
         ...,
         description="`ok` when this request stored the batch. `duplicate` when the same batch with\nthe same `batch_key` is already stored; this request stored nothing.\n",
     )
@@ -1604,45 +1786,12 @@ class RunOverride(BaseModel):
     output: PayloadRef
 
 
-class Run(BaseModel):
-    id: UUID
-    project_id: UUID
-    origin: RunOrigin
-    name: str
-    run_key: str | None = None
-    status: RunStatus
-    mode: RunMode
-    source_run_id: UUID | None = Field(
-        None, description="The run that a fork or replay run replays"
-    )
-    replay_through_seq: int | None = Field(
-        None,
-        description="The last source step in the replay set. Absent means the whole source run.",
-    )
-    replay_released: bool = Field(
-        ..., description='True after "go live" dropped the rest of the replay set'
-    )
-    overrides: list[RunOverride] | None = None
-    capture_group: str | None = None
-    launch: RunLaunch | None = None
-    policy_version: int | None = None
-    tool_catalog_ref: PayloadRef | None = Field(
-        None,
-        description="The run's tool catalog snapshot: a JSON object that maps each server name to\nits `tools/list` result. putRunToolCatalog stores one server's entry.\n",
-    )
-    trace_id: UUID = Field(..., description="The run's trace (`traces.id`)")
-    session_id: UUID | None = None
-    output: PayloadRef | None = None
-    error: str | None = None
-    created_at: AwareDatetime
-    updated_at: AwareDatetime
-    ended_at: AwareDatetime | None = None
-    last_call_at: AwareDatetime | None = None
-
-
-class RunList(BaseModel):
-    runs: list[Run]
+class RunStepCounts(BaseModel):
     total: int
+    failed: int = Field(
+        ..., description="The steps that failed or returned an error result"
+    )
+    in_doubt: int
 
 
 class FinishRunStatus(Enum):
@@ -1683,14 +1832,6 @@ class ForkRunRequest(BaseModel):
     launch: RunLaunch | None = None
     process: ProcessIdentity | None = Field(
         None, description="The `continua run --fork` process that binds the fork"
-    )
-
-
-class ForkRunResponse(BaseModel):
-    run: Run
-    launch_command: str | None = Field(
-        None,
-        description="The shell command that starts the agent on the fork. Absent when the source run has no recorded launch.",
     )
 
 
@@ -2317,12 +2458,40 @@ class AISettings(BaseModel):
         description="Whether the user must agree before data goes to `remote_host`.",
     )
     capabilities: AICapabilities | None = None
+    fast_capabilities: AICapabilities | None = None
     daily_token_cap: int = Field(
         ...,
         description="The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.",
     )
     providers: list[AIProviderInfo] = Field(
         ..., description="The providers that the server supports."
+    )
+
+
+class AISemanticIndex(BaseModel):
+    """
+    The semantic index of the selected project.
+    """
+
+    stored: bool = Field(
+        ...,
+        description="Whether the project has an index, also one of an earlier model or redaction setting. The other fields describe only the index of the current settings.",
+    )
+    documents: int
+    skipped_documents: int = Field(
+        ...,
+        description="The documents that the embedding model refused, for example because the text is too long for it. A semantic search does not find them.",
+    )
+    coverage: SearchIndexCoverage
+    remaining_documents: int = Field(
+        ...,
+        description="An estimate, from the newest traces, of the spans and traces that still have to go to the embedding model.",
+    )
+    remaining_tokens: int = Field(
+        ..., description="An estimate of the tokens of those."
+    )
+    error: str | None = Field(
+        None, description="Why the index stopped the last time; absent when it did not."
     )
 
 
@@ -2343,13 +2512,15 @@ class AIRunRequest(BaseModel):
     message: str = Field(..., description="The question, of at most 32 KB.")
     mode: AIRunMode
     context: AIRunContext | None = None
+    filters: AIRunFilters | None = None
 
 
 class AIRunEvent(BaseModel):
     """
     One event of a run. Each type has its own fields:
 
-    - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+    - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`,
+      and the `filters` of the request
     - `plan`: `text`, of a `pro` run
     - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
       looks at
@@ -2377,6 +2548,7 @@ class AIRunEvent(BaseModel):
     provider: str | None = None
     model: str | None = None
     limits: AIRunLimits | None = None
+    filters: AIRunFilters | None = None
     tool: str | None = None
     args: dict[str, Any] | None = Field(
         None, description="The arguments of the tool call."
@@ -2433,7 +2605,7 @@ class Trace(BaseModel):
     session_id: UUID | None = None
     session_external_id: str | None = None
     name: str
-    status: Status
+    status: Status1
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     total_tokens_in: int | None = None
@@ -2473,6 +2645,10 @@ class TraceDetail(Trace):
     )
     output_truncation_reason: str | None = None
     engine: EngineRunSummary | None = None
+    run_id: UUID | None = Field(
+        None,
+        description="The engine v2 run whose trace this is (getRun), if it has one",
+    )
 
 
 class EngineInstanceResponse(BaseModel):
@@ -2496,7 +2672,10 @@ class EngineRunResponse(EngineRunSummary):
 
 class TraceList(BaseModel):
     traces: list[Trace]
-    total: int
+    total: int = Field(
+        ...,
+        description="The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound.",
+    )
 
 
 class TraceDigestSpan(BaseModel):
@@ -2507,7 +2686,7 @@ class TraceDigestSpan(BaseModel):
     )
     name: str = Field(..., description="The span's name, at most 100 characters of it")
     kind: Kind2
-    status: Status4
+    status: Status5
     duration_ms: int | None = Field(
         None,
         description="For an open span of a running trace, the time since it started. Absent for an open span of a trace that has ended.",
@@ -2584,7 +2763,7 @@ class SessionNarrativeTrace(BaseModel):
         ..., description="External trace identifier for the narrative trace."
     )
     name: str
-    status: Status7
+    status: Status8
     user_id: str | None = None
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -2611,7 +2790,7 @@ class CompareTraceHeader(BaseModel):
     id: UUID
     trace_id: str
     name: str
-    status: Status7
+    status: Status8
     user_id: str | None = None
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -2656,16 +2835,68 @@ class IngestTraceInput(BaseModel):
         None,
         description="Trace output data (any JSON-serializable value), truncated past 64 KB",
     )
-    status: Status10 | None = Status10.running
+    status: Status11 | None = Status11.running
     start_time: AwareDatetime | None = None
     end_time: AwareDatetime | None = Field(
         None, description="Must not be before start_time when the record sets both."
     )
 
 
+class Run(BaseModel):
+    id: UUID
+    project_id: UUID
+    origin: RunOrigin
+    name: str
+    run_key: str | None = None
+    status: RunStatus
+    mode: RunMode
+    source_run_id: UUID | None = Field(
+        None, description="The run that a fork or replay run replays"
+    )
+    replay_through_seq: int | None = Field(
+        None,
+        description="The last source step in the replay set. Absent means the whole source run.",
+    )
+    replay_released: bool = Field(
+        ..., description='True after "go live" dropped the rest of the replay set'
+    )
+    overrides: list[RunOverride] | None = None
+    capture_group: str | None = None
+    launch: RunLaunch | None = None
+    policy_version: int | None = None
+    tool_catalog_ref: PayloadRef | None = Field(
+        None,
+        description="The run's tool catalog snapshot: a JSON object that maps each server name to\nits `tools/list` result. putRunToolCatalog stores one server's entry.\n",
+    )
+    trace_id: UUID = Field(..., description="The run's trace (`traces.id`)")
+    session_id: UUID | None = None
+    output: PayloadRef | None = None
+    error: str | None = None
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+    ended_at: AwareDatetime | None = None
+    last_call_at: AwareDatetime | None = None
+    step_counts: RunStepCounts | None = Field(
+        None, description="Only listRuns sends it. getRun returns the steps."
+    )
+
+
+class RunList(BaseModel):
+    runs: list[Run]
+    total: int
+
+
 class RunDetail(Run):
     steps: list[RunStep]
     gates: list[Gate]
+
+
+class ForkRunResponse(BaseModel):
+    run: Run
+    launch_command: str | None = Field(
+        None,
+        description="The shell command that starts the agent on the fork. Absent when the source run has no recorded launch.",
+    )
 
 
 class CallBeginResponse(BaseModel):
@@ -2720,6 +2951,40 @@ class Policy(BaseModel):
     warnings: list[PolicyWarning] | None = Field(
         None,
         description="The linter's warnings on the document, such as a write tool with no undo and\nno approval, or an irreversible tool that the policy allows\n",
+    )
+
+
+class AISemanticSettings(BaseModel):
+    supported: bool = Field(
+        ...,
+        description="Whether the store has a semantic index. The Postgres store has none.",
+    )
+    enabled: bool
+    provider: str = Field(
+        ...,
+        description="The provider of the embedding model, one of the `providers`; empty when none is configured.",
+    )
+    base_url: str
+    model: str
+    key_set: bool = Field(..., description="Whether the provider has an API key.")
+    remote_host: str = Field(
+        ...,
+        description="The host of the provider when it is not this machine; empty for a local model.",
+    )
+    consent_required: bool = Field(
+        ...,
+        description="Whether the user must agree before data goes to `remote_host`.",
+    )
+    providers: list[AIProviderInfo] = Field(
+        ..., description="The providers with embedding models."
+    )
+    index: AISemanticIndex
+    daily_token_cap: int = Field(
+        ...,
+        description="The cap of the AI settings, which the tokens of the index count in. 0 means no cap.",
+    )
+    tokens_today: int = Field(
+        ..., description="The tokens that all AI features used in this UTC day."
     )
 
 

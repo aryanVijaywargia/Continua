@@ -3,6 +3,7 @@ package shim
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 
 	contract "github.com/continua-ai/continua/contracts/generated/go"
 	"github.com/continua-ai/continua/internal/engine/calls"
@@ -31,6 +32,9 @@ const (
 type message struct {
 	// line is the message as it came, with its newline.
 	line []byte
+	// jsonrpc is whether the message has that field, as each one of JSON-RPC does. Another
+	// line of an MCP server is text, such as its log.
+	jsonrpc bool
 	// method is "" for a response.
 	method string
 	// id is nil for a notification.
@@ -42,8 +46,9 @@ type message struct {
 	batch []message
 }
 
-// parseMessage reads a line. One that is not JSON-RPC has no fields. The fields are in a map
-// because their names are case-sensitive, unlike in a struct.
+// parseMessage reads a line. One that is no object has no fields, and an object that is not
+// valid JSON only those of looseFields. The fields are in a map because their names are
+// case-sensitive, unlike in a struct.
 func parseMessage(line []byte) message {
 	m := message{line: line}
 	if m.isArray() {
@@ -57,14 +62,50 @@ func parseMessage(line []byte) message {
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(line, &fields) != nil {
-		return m
+		fields = looseFields(line)
 	}
+	m.jsonrpc = fields["jsonrpc"] != nil
 	_ = json.Unmarshal(fields["method"], &m.method)
 	if id := fields["id"]; string(id) != "null" {
 		m.id = id
 	}
 	m.params, m.result, m.rpcError = fields["params"], fields["result"], fields["error"]
 	return m
+}
+
+// token is a string, a sign, or another word of JSON, or of what an MCP server writes for it.
+var token = regexp.MustCompile(`(?s)"(?:[^"\\]|\\.)*"|[{}\[\]:]|[^\s{}\[\]:,"]+`)
+
+// looseFields returns the fields jsonrpc, method and id of an object that is not valid JSON,
+// because some MCP servers write NaN in a result. They say which call has its answer. The
+// other fields stay out: a value that is not JSON cannot go to the journal. Text with an
+// object in it has no fields.
+func looseFields(line []byte) map[string]json.RawMessage {
+	fields, depth := map[string]json.RawMessage{}, 0
+	if !bytes.HasPrefix(bytes.TrimSpace(line), []byte("{")) {
+		return fields
+	}
+	tokens := token.FindAll(line, -1)
+	for i, t := range tokens {
+		switch t[0] {
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+			if depth == 0 {
+				return fields // what comes after the object is text
+			}
+		case ':':
+			if depth != 1 || i == 0 || i+1 == len(tokens) || !json.Valid(tokens[i+1]) {
+				continue
+			}
+			switch name := string(tokens[i-1]); name {
+			case `"jsonrpc"`, `"method"`, `"id"`:
+				fields[name[1:len(name)-1]] = tokens[i+1]
+			}
+		}
+	}
+	return fields
 }
 
 // fields returns the parameters of the message. It is empty when they are no object.
@@ -89,8 +130,10 @@ func (m *message) isArray() bool {
 	return bytes.HasPrefix(bytes.TrimSpace(m.line), []byte("["))
 }
 
+// isResponse reports whether the message answers a request. MCP clients take no answer
+// without the field jsonrpc.
 func (m *message) isResponse() bool {
-	return m.method == "" && m.id != nil
+	return m.jsonrpc && m.method == "" && m.id != nil
 }
 
 // idKey is the value of a request id as a map key. An upstream can write an id in another

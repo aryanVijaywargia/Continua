@@ -29,14 +29,18 @@ func TestProjectReads(t *testing.T) {
 	_, err = q.GetProjectByName(ctx, "missing")
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 
+	// A project with no trace lists last_trace_at as 0 (#704).
+	row := func(p platformsqlite.Project) platformsqlite.ListProjectsRow {
+		return platformsqlite.ListProjectsRow{ID: p.ID, Name: p.Name, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+	}
 	tests := []struct {
 		limit, offset int64
-		want          []platformsqlite.Project
+		want          []platformsqlite.ListProjectsRow
 	}{
-		{10, 0, []platformsqlite.Project{newer, older}},
-		{1, 0, []platformsqlite.Project{newer}},
-		{1, 1, []platformsqlite.Project{older}},
-		{10, 2, []platformsqlite.Project{}},
+		{10, 0, []platformsqlite.ListProjectsRow{row(newer), row(older)}},
+		{1, 0, []platformsqlite.ListProjectsRow{row(newer)}},
+		{1, 1, []platformsqlite.ListProjectsRow{row(older)}},
+		{10, 2, []platformsqlite.ListProjectsRow{}},
 	}
 	for _, tt := range tests {
 		list, err := q.ListProjects(ctx, platformsqlite.ListProjectsParams{Limit: tt.limit, Offset: tt.offset})

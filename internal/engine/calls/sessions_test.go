@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
-	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -619,17 +617,4 @@ func (m *sessionModel) endSession(a *sessionAgent, s *session) {
 	}
 	s.flying = nil
 	s.die()
-}
-
-// modelSeeds returns the number of seeds of a random test. CONTINUA_MODEL_SEEDS sets it, for a
-// long run after a change of the rules.
-func modelSeeds(t *testing.T) uint64 {
-	t.Helper()
-	v := os.Getenv("CONTINUA_MODEL_SEEDS")
-	if v == "" {
-		return 20
-	}
-	n, err := strconv.ParseUint(v, 10, 64)
-	require.NoError(t, err)
-	return n
 }

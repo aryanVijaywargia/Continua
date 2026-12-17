@@ -69,7 +69,7 @@ func TestRunOfACommandThatCrashes(t *testing.T) {
 	setSQLiteServeTestEnv(t)
 	_, server := startServerProcess(t)
 	t.Setenv("CONTINUA_ENDPOINT", server)
-	a := startAgent(t, "run", "command", "--", "sh", "-c", "kill -KILL $$")
+	a := startAgent(t, nil, "run", "command", "--", "sh", "-c", "kill -KILL $$")
 	assert.Equal(t, 128+int(syscall.SIGKILL), a.exit())
 	run := onlyRun(t, server)
 	assert.Equal(t, api.RunStatusFailed, run.Status)
@@ -82,7 +82,7 @@ func TestRunStopsWithItsCommand(t *testing.T) {
 	setSQLiteServeTestEnv(t)
 	_, server := startServerProcess(t)
 	t.Setenv("CONTINUA_ENDPOINT", server)
-	a := startAgent(t, "run", "command", "--", "sh", "-c", "echo $$; kill -STOP $$; echo awake; kill -STOP $$; exit 4")
+	a := startAgent(t, nil, "run", "command", "--", "sh", "-c", "echo $$; kill -STOP $$; echo awake; kill -STOP $$; exit 4")
 	pid, err := strconv.Atoi(strings.TrimSpace(a.next()))
 	require.NoError(t, err)
 	t.Cleanup(func() {

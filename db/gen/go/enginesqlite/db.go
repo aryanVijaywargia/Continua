@@ -33,6 +33,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countGatesStmt, err = db.PrepareContext(ctx, countGates); err != nil {
 		return nil, fmt.Errorf("error preparing query CountGates: %w", err)
 	}
+	if q.countRunStepsStmt, err = db.PrepareContext(ctx, countRunSteps); err != nil {
+		return nil, fmt.Errorf("error preparing query CountRunSteps: %w", err)
+	}
 	if q.countRunsStmt, err = db.PrepareContext(ctx, countRuns); err != nil {
 		return nil, fmt.Errorf("error preparing query CountRuns: %w", err)
 	}
@@ -210,6 +213,11 @@ func (q *Queries) Close() error {
 	if q.countGatesStmt != nil {
 		if cerr := q.countGatesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countGatesStmt: %w", cerr)
+		}
+	}
+	if q.countRunStepsStmt != nil {
+		if cerr := q.countRunStepsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countRunStepsStmt: %w", cerr)
 		}
 	}
 	if q.countRunsStmt != nil {
@@ -519,6 +527,7 @@ type Queries struct {
 	cancelRunGatesStmt         *sql.Stmt
 	countCallsWithIDStmt       *sql.Stmt
 	countGatesStmt             *sql.Stmt
+	countRunStepsStmt          *sql.Stmt
 	countRunsStmt              *sql.Stmt
 	countStepsInKeyRangeStmt   *sql.Stmt
 	createRunStmt              *sql.Stmt
@@ -581,6 +590,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		cancelRunGatesStmt:         q.cancelRunGatesStmt,
 		countCallsWithIDStmt:       q.countCallsWithIDStmt,
 		countGatesStmt:             q.countGatesStmt,
+		countRunStepsStmt:          q.countRunStepsStmt,
 		countRunsStmt:              q.countRunsStmt,
 		countStepsInKeyRangeStmt:   q.countStepsInKeyRangeStmt,
 		createRunStmt:              q.createRunStmt,
