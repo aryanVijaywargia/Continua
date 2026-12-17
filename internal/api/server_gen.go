@@ -856,7 +856,7 @@ type AIRunEvent struct {
 	Entities   *[]AIEntity             `json:"entities,omitempty"`
 	Failed     *bool                   `json:"failed,omitempty"`
 
-	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, and the engine runs that `list_runs` finds, whatever the model asks for. An engine run passes when its trace would: it started at or after `start_time_from`, and has the status (`running` is a run that has not ended). The tools that read one trace, session or engine run by its id, and `list_sessions`, are not limited.
 	Filters *AIRunFilters `json:"filters,omitempty"`
 	Limits  *AIRunLimits  `json:"limits,omitempty"`
 
@@ -887,7 +887,7 @@ type AIRunEventReason string
 // AIRunEventType defines model for AIRunEvent.Type.
 type AIRunEventType string
 
-// AIRunFilters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+// AIRunFilters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, and the engine runs that `list_runs` finds, whatever the model asks for. An engine run passes when its trace would: it started at or after `start_time_from`, and has the status (`running` is a run that has not ended). The tools that read one trace, session or engine run by its id, and `list_sessions`, are not limited.
 type AIRunFilters struct {
 	// EngineOnly Keeps the traces of engine runs.
 	EngineOnly *bool `json:"engine_only,omitempty"`
@@ -916,7 +916,7 @@ type AIRunRequest struct {
 	// Context What the user looks at. The run reads it before the first turn. Without it, the run reads the trace, the session or the engine run that the thread is about.
 	Context *AIRunContext `json:"context,omitempty"`
 
-	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, and the engine runs that `list_runs` finds, whatever the model asks for. An engine run passes when its trace would: it started at or after `start_time_from`, and has the status (`running` is a run that has not ended). The tools that read one trace, session or engine run by its id, and `list_sessions`, are not limited.
 	Filters *AIRunFilters `json:"filters,omitempty"`
 
 	// Message The question, of at most 32 KB.
@@ -2609,7 +2609,8 @@ type RunDigest struct {
 	Run          RunDigestRun    `json:"run"`
 
 	// Totals Counts of the run's calls, and the tokens and the cost of its trace. The trace has
-	// tokens only for the model calls that something exported to it.
+	// tokens only for the model calls that something exported to it. `call_count` counts
+	// every step of the run, in each status.
 	Totals RunDigestTotals  `json:"totals"`
 	Trace  TraceDigestTrace `json:"trace"`
 }
@@ -2625,7 +2626,9 @@ type RunDigestCall struct {
 	// Diverged True when the call differed from the recorded one
 	Diverged *bool `json:"diverged,omitempty"`
 
-	// DurationMs For a running call, the time since it started. Absent for a call in doubt.
+	// DurationMs For a running call, the time since it started. Absent for a call in doubt. After
+	// a crash a call stays running, and this time grows, until the Continua server
+	// starts again and marks the call in doubt.
 	DurationMs *int64     `json:"duration_ms,omitempty"`
 	Effect     StepEffect `json:"effect"`
 
@@ -2673,8 +2676,8 @@ type RunDigestFailure struct {
 	// ErrorPreview First line of the run's error, at most 120 characters
 	ErrorPreview *string `json:"error_preview,omitempty"`
 
-	// LastFailedSeq The last call that failed, the first of `notable_calls`. The run can have failed
-	// for another reason.
+	// LastFailedSeq The `seq` of the failed call that began last, the first of `notable_calls`. The
+	// run can have failed for another reason.
 	LastFailedSeq *int64 `json:"last_failed_seq,omitempty"`
 }
 
@@ -2740,7 +2743,8 @@ type RunDigestRun struct {
 }
 
 // RunDigestTotals Counts of the run's calls, and the tokens and the cost of its trace. The trace has
-// tokens only for the model calls that something exported to it.
+// tokens only for the model calls that something exported to it. `call_count` counts
+// every step of the run, in each status.
 type RunDigestTotals struct {
 	// AbandonedCount The calls that their caller gave up before they went upstream. They are no failures.
 	AbandonedCount int      `json:"abandoned_count"`
@@ -4107,6 +4111,15 @@ type ListRunsParams struct {
 
 	// Name Filter by the exact name of the run.
 	Name *string `form:"name,omitempty" json:"name,omitempty"`
+
+	// CreatedFrom Keep the runs created at or after this time.
+	CreatedFrom *time.Time `form:"created_from,omitempty" json:"created_from,omitempty"`
+
+	// Ended True keeps the runs that ended, false the runs that run or wait.
+	Ended *bool `form:"ended,omitempty" json:"ended,omitempty"`
+
+	// MetadataOnly True leaves out the output, launch, overrides and tool catalog of each run.
+	MetadataOnly *bool `form:"metadata_only,omitempty" json:"metadata_only,omitempty"`
 
 	// Limit The most runs to return.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
@@ -7840,6 +7853,30 @@ func (siw *ServerInterfaceWrapper) ListRuns(w http.ResponseWriter, r *http.Reque
 	err = runtime.BindQueryParameter("form", true, false, "name", r.URL.Query(), &params.Name)
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "created_from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "created_from", r.URL.Query(), &params.CreatedFrom)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "created_from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "ended" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "ended", r.URL.Query(), &params.Ended)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ended", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "metadata_only" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "metadata_only", r.URL.Query(), &params.MetadataOnly)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "metadata_only", Err: err})
 		return
 	}
 

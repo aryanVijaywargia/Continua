@@ -127,8 +127,8 @@ var listTracesArgs = []string{
 // promptFor returns the prompt of a run on what the user looks at. A context window that
 // the full prompt would fill by more than a third gets the compact one: a short text, and
 // the tools that read one trace. It leaves out get_trace_digest when the digest is in the
-// context. Without a trace or an engine run there it has list_traces: the narrative of a
-// session can lose its last traces to a cut. A tool that is new in the registry does not make it larger.
+// context, unless an engine run is there too. Without a trace or an engine run there it has
+// list_traces: the narrative of a session can lose its last traces to a cut. A tool that is new in the registry does not make it larger.
 func promptFor(caps llm.Caps, focus Focus, semantic bool) prompt {
 	full := fullPrompt()
 	if semantic {
@@ -144,11 +144,12 @@ func promptFor(caps llm.Caps, focus Focus, semantic bool) prompt {
 		return prompt{system: compactSystemPrompt}
 	}
 	names := []string{"list_spans", "find_in_trace", "get_span"}
-	if focus.TraceID == uuid.Nil {
+	// The window can lose the digest of the trace to the one of the run (loadFocus).
+	if focus.TraceID == uuid.Nil || focus.RunID != uuid.Nil {
 		names = append(names, "get_trace_digest")
-		if focus.RunID == uuid.Nil {
-			names = append(names, "list_traces")
-		}
+	}
+	if focus.TraceID == uuid.Nil && focus.RunID == uuid.Nil {
+		names = append(names, "list_traces")
 	}
 	p := prompt{system: compactSystemPrompt}
 	for _, tool := range full.tools {

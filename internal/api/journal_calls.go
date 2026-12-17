@@ -122,7 +122,7 @@ func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRun
 	limit, offset := normalizePagination(params.Limit, params.Offset)
 	list, err := reads.ListRuns(r.Context(), journal.RunFilter{
 		ProjectID: projectID, Status: (*journal.RunStatus)(params.Status), Origin: (*journal.RunOrigin)(params.Origin),
-		Name: params.Name, Limit: int(limit), Offset: int(offset),
+		Name: params.Name, CreatedFrom: params.CreatedFrom, Ended: params.Ended, Limit: int(limit), Offset: int(offset),
 	})
 	if err != nil {
 		writeEngineV2Error(w, r, err)
@@ -132,6 +132,9 @@ func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRun
 	for i := range list.Runs {
 		run := &list.Runs[i]
 		out.Runs[i] = runToAPI(run)
+		if params.MetadataOnly != nil && *params.MetadataOnly {
+			out.Runs[i].Output, out.Runs[i].Launch, out.Runs[i].Overrides, out.Runs[i].ToolCatalogRef = nil, nil, nil, nil
+		}
 		steps := list.Steps[run.ID]
 		out.Runs[i].StepCounts = &RunStepCounts{Total: steps.Total, Failed: steps.Failed, InDoubt: steps.InDoubt}
 	}

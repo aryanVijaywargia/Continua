@@ -277,8 +277,9 @@ func (a *analyzer) slowestPath() []*Span {
 	return path
 }
 
-// duration is the time the span took, or has taken so far in a running trace. It is
-// nil for a span that did not start, or that a finished trace left open.
+// duration is the time the span took, or has taken so far in a running trace, and 0 when
+// a clock went back. It is nil for a span that did not start, or that a finished trace
+// left open.
 func (a *analyzer) duration(span *Span) *time.Duration {
 	var took time.Duration
 	switch {
@@ -293,6 +294,7 @@ func (a *analyzer) duration(span *Span) *time.Duration {
 	default:
 		return nil
 	}
+	took = max(took, 0)
 	return &took
 }
 

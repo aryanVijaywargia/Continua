@@ -65,7 +65,7 @@ var Registry = []Tool{
 	},
 	{
 		Name:           "get_run_digest",
-		Description:    "Start here for one engine run. Returns a compact outline of its journal without arguments and results: totals, the failure, the calls that need a look (in doubt, failed, open, diverged, gated or undone) and the first and last calls in order, each with its state, read or write effect, gate decision, span ids and deep link. A call in_doubt may have run and has no result. For the calls in between use list_spans, and for arguments and results get_span, with the run's trace_id as id.",
+		Description:    "Start here for one engine run. Returns a compact outline of its journal without arguments and results: totals, the failure, the calls that need a look (in doubt, failed, open, diverged, gated or undone) and the first and last calls in order, each with its state, read or write effect, gate decision, span ids and deep link. A call in_doubt may have run and has no result. A call that stays running after its process stopped becomes in_doubt only when the Continua server starts again. For the calls in between use list_spans, and for arguments and results get_span, with the run's trace_id as id.",
 		ReadOnly:       true,
 		MaxResultBytes: 20000,
 		Method:         "GET",
@@ -214,14 +214,17 @@ var Registry = []Tool{
 	},
 	{
 		Name:           "list_runs",
-		Description:    "List the engine runs of the project, newest first. An engine run is the journal of the calls that one agent or program made through Continua, and it has one trace. Filters: status, origin and exact name. Returns each run's id, trace_id, name, status, times, error, url and step_counts: the number of its calls, of the failed ones and of the ones in doubt. Page with limit and offset; a page cut to fit has next_offset. Then read one run with get_run_digest.",
+		Description:    "List the engine runs of the project, newest first. An engine run is the journal of the calls that one agent or program made through Continua, and it has one trace. Filters: status, ended, created_from, origin and exact name. Returns the metadata of each run: id, trace_id, session_id, name, status, origin, mode, times, error, url and step_counts (the number of its calls, of the failed ones and of the ones in doubt), and no output, launch or tool catalog. Page with limit and offset; a page cut to fit has next_offset. Then read one run with get_run_digest.",
 		ReadOnly:       true,
 		MaxResultBytes: 24000,
 		Method:         "GET",
 		Path:           "/v1/runs",
 		Paging:         "offset",
-		QueryParams:    []string{"limit", "name", "offset", "origin", "status"},
-		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"limit\":{\"default\":50,\"description\":\"The most runs to return.\",\"maximum\":200,\"minimum\":1,\"type\":\"integer\"},\"name\":{\"description\":\"Filter by the exact name of the run.\",\"type\":\"string\"},\"offset\":{\"default\":0,\"description\":\"The number of runs to skip.\",\"minimum\":0,\"type\":\"integer\"},\"origin\":{\"description\":\"Filter by what created the run.\",\"enum\":[\"gateway\",\"sdk\"],\"type\":\"string\"},\"status\":{\"description\":\"Filter by status.\",\"enum\":[\"armed\",\"open\",\"waiting_gate\",\"completed\",\"failed\",\"cancelled\"],\"type\":\"string\"}},\"type\":\"object\"}"),
+		QueryParams:    []string{"created_from", "ended", "limit", "name", "offset", "origin", "status"},
+		Fixed: map[string]string{
+			"metadata_only": "true",
+		},
+		InputSchema: json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"created_from\":{\"description\":\"Keep the runs created at or after this time.\",\"format\":\"date-time\",\"type\":\"string\"},\"ended\":{\"description\":\"True keeps the runs that ended, false the runs that run or wait.\",\"type\":\"boolean\"},\"limit\":{\"default\":50,\"description\":\"The most runs to return.\",\"maximum\":200,\"minimum\":1,\"type\":\"integer\"},\"name\":{\"description\":\"Filter by the exact name of the run.\",\"type\":\"string\"},\"offset\":{\"default\":0,\"description\":\"The number of runs to skip.\",\"minimum\":0,\"type\":\"integer\"},\"origin\":{\"description\":\"Filter by what created the run.\",\"enum\":[\"gateway\",\"sdk\"],\"type\":\"string\"},\"status\":{\"description\":\"Filter by status.\",\"enum\":[\"armed\",\"open\",\"waiting_gate\",\"completed\",\"failed\",\"cancelled\"],\"type\":\"string\"}},\"type\":\"object\"}"),
 		Entities: []Entity{
 			{Kind: "run", Path: []string{"runs", "*"}},
 		},

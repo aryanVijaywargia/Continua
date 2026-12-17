@@ -2137,7 +2137,7 @@ export interface components {
             context?: components["schemas"]["AIRunContext"];
             filters?: components["schemas"]["AIRunFilters"];
         };
-        /** @description Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited. */
+        /** @description Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, and the engine runs that `list_runs` finds, whatever the model asks for. An engine run passes when its trace would: it started at or after `start_time_from`, and has the status (`running` is a run that has not ended). The tools that read one trace, session or engine run by its id, and `list_sessions`, are not limited. */
         AIRunFilters: {
             /**
              * Format: date-time
@@ -3782,7 +3782,8 @@ export interface components {
             duration_ms?: number;
         };
         /** @description Counts of the run's calls, and the tokens and the cost of its trace. The trace has
-         *     tokens only for the model calls that something exported to it.
+         *     tokens only for the model calls that something exported to it. `call_count` counts
+         *     every step of the run, in each status.
          *      */
         RunDigestTotals: {
             call_count: number;
@@ -3824,8 +3825,8 @@ export interface components {
             error_preview?: string;
             /**
              * Format: int64
-             * @description The last call that failed, the first of `notable_calls`. The run can have failed
-             *     for another reason.
+             * @description The `seq` of the failed call that began last, the first of `notable_calls`. The
+             *     run can have failed for another reason.
              *
              */
             last_failed_seq?: number;
@@ -3859,7 +3860,10 @@ export interface components {
             attempt?: number;
             /**
              * Format: int64
-             * @description For a running call, the time since it started. Absent for a call in doubt.
+             * @description For a running call, the time since it started. Absent for a call in doubt. After
+             *     a crash a call stays running, and this time grows, until the Continua server
+             *     starts again and marks the call in doubt.
+             *
              */
             duration_ms?: number;
             /** @description First line of the call's error, at most 120 characters */
@@ -5818,6 +5822,12 @@ export interface operations {
                 origin?: components["schemas"]["RunOrigin"];
                 /** @description Filter by the exact name of the run. */
                 name?: string;
+                /** @description Keep the runs created at or after this time. */
+                created_from?: string;
+                /** @description True keeps the runs that ended, false the runs that run or wait. */
+                ended?: boolean;
+                /** @description True leaves out the output, launch, overrides and tool catalog of each run. */
+                metadata_only?: boolean;
                 /** @description The most runs to return. */
                 limit?: number;
                 /** @description The number of runs to skip. */

@@ -200,6 +200,27 @@ func TestParse_PayloadInputs(t *testing.T) {
 	assert.Contains(t, string(code), `{Name: "kind"},`)
 }
 
+// x-continua-tool-value is a query argument that the tool always sends, and no input.
+func TestParse_FixedValues(t *testing.T) {
+	t.Parallel()
+	const kind = "          schema: {type: string, enum: [a, b], examples: [a]}\n"
+	spec := strings.Replace(string(specWith(filters)), kind, kind+`        - name: brief
+          in: query
+          x-continua-tool-value: true
+          schema: {type: boolean}
+`, 1)
+	tools, err := parse([]byte(spec))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"brief": "true"}, tools[0].fixed)
+	assert.NotContains(t, string(tools[0].inputSchema), "brief")
+	code, err := render(tools)
+	require.NoError(t, err)
+	assert.Contains(t, string(code), `"brief": "true",`)
+
+	_, err = parse([]byte(strings.Replace(string(specWith(filters)), "        in: path\n", "        in: path\n        x-continua-tool-value: x\n", 1)))
+	require.ErrorContains(t, err, "x-continua-tool-value needs a scalar query parameter")
+}
+
 // A tool input must be flat and name no project, and the extension complete. An entity
 // must carry the ids of its link, free-form answer data must be marked untrusted, and
 // an answer must leave the dispatcher's own fields free.

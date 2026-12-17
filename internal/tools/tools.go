@@ -34,6 +34,9 @@ type Tool struct {
 	PathParams  []string
 	QueryParams []string
 	BodyParams  []string
+	// Fixed are the query arguments that the tool always sends, and no input
+	// (x-continua-tool-value).
+	Fixed map[string]string
 	// InputSchema is the JSON Schema of the arguments: one object.
 	InputSchema json.RawMessage
 	// Paging is how the tool pages through a list: "offset" when it takes limit and

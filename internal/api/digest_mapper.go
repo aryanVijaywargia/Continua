@@ -92,8 +92,16 @@ func digestTraceToAPI(trace *store.TraceRead) TraceDigestTrace {
 		Status:     TraceDigestTraceStatus(summary.Status),
 		StartedAt:  &summary.StartedAt,
 		EndedAt:    summary.EndedAt,
-		DurationMs: trace.DurationMs,
+		DurationMs: nonNegative(trace.DurationMs),
 	}
+}
+
+// nonNegative returns 0 for a negative duration, which a clock that went back gives.
+func nonNegative(ms *int64) *int64 {
+	if ms == nil || *ms >= 0 {
+		return ms
+	}
+	return int64Ptr(0)
 }
 
 func traceDigestToAPI(trace *store.TraceRead, spanCount int, d *digest.Digest) TraceDigest {

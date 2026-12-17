@@ -20,6 +20,9 @@
 // (additionalProperties), an object in the path or the query string, or a header or
 // cookie parameter.
 //
+// x-continua-tool-value on a query parameter is the value that the tool always sends. The
+// parameter is no input then.
+//
 // x-continua-payload-free on a parameter or a body property marks an input that reads
 // payload text. It lists the values that read none: some of the enum of an array, or []
 // for an input that a caller without payloads cannot use, which cannot be a required one.
@@ -92,6 +95,7 @@ type tool struct {
 	method, path        string
 	pathParams          []string
 	queryParams         []string
+	fixed               map[string]string
 	bodyParams          []string
 	inputSchema         []byte
 	paging              string
@@ -300,6 +304,16 @@ func (d *doc) input(t *tool, item, op node) error {
 		}
 		if description, ok := p["description"].(string); ok {
 			schema["description"] = strings.TrimSpace(description)
+		}
+		if value, ok := p["x-continua-tool-value"]; ok {
+			if in != "query" || isObject(schema) || hasType(schema, "array") {
+				return fmt.Errorf("parameter %s: x-continua-tool-value needs a scalar query parameter", name)
+			}
+			if t.fixed == nil {
+				t.fixed = map[string]string{}
+			}
+			t.fixed[name] = fmt.Sprint(value)
+			continue
 		}
 		switch in {
 		case "path":
@@ -766,6 +780,13 @@ var Registry = []Tool{
 			if len(f.list) > 0 {
 				fmt.Fprintf(&b, "%s: %s,\n", f.field, goStrings(f.list))
 			}
+		}
+		if len(t.fixed) > 0 {
+			b.WriteString("Fixed: map[string]string{\n")
+			for _, name := range slices.Sorted(maps.Keys(t.fixed)) {
+				fmt.Fprintf(&b, "%q: %q,\n", name, t.fixed[name])
+			}
+			b.WriteString("},\n")
 		}
 		fmt.Fprintf(&b, "InputSchema: json.RawMessage(%q),\n", t.inputSchema)
 		if len(t.payloadInputs) > 0 {

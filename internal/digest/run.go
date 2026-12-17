@@ -32,7 +32,8 @@ type RunInput struct {
 type RunDigest struct {
 	// Name and TraceName are cut when they are long.
 	Name, TraceName string
-	// Duration is the time that the run took, or has taken so far.
+	// Duration is the time that the run took, or has taken so far, and 0 when a clock went
+	// back.
 	Duration time.Duration
 	Totals   RunTotals
 	// Failure is nil unless the run failed.
@@ -106,10 +107,11 @@ func BuildRun(in *RunInput) *RunDigest {
 	run := in.Run
 	a := &runAnalyzer{in: in, gates: make(map[uuid.UUID]*journal.Gate, len(run.Gates))}
 	a.Name, a.TraceName = a.cutName(run.Name), a.cutName(in.TraceName)
-	a.Duration = in.Now.Sub(run.CreatedAt)
+	end := in.Now
 	if run.EndedAt != nil {
-		a.Duration = run.EndedAt.Sub(run.CreatedAt)
+		end = *run.EndedAt
 	}
+	a.Duration = max(end.Sub(run.CreatedAt), 0)
 	for i := range run.Gates {
 		gate := &run.Gates[i]
 		a.gates[gate.ID] = gate
@@ -252,6 +254,7 @@ func (a *runAnalyzer) duration(st *journal.Step) *time.Duration {
 	default:
 		return nil
 	}
+	took = max(took, 0)
 	return &took
 }
 

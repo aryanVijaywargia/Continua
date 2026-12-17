@@ -1054,7 +1054,7 @@ paths:
         name: list_runs
         readOnly: true
         maxResultBytes: 24000
-        description: 'List the engine runs of the project, newest first. An engine run is the journal of the calls that one agent or program made through Continua, and it has one trace. Filters: status, origin and exact name. Returns each run''s id, trace_id, name, status, times, error, url and step_counts: the number of its calls, of the failed ones and of the ones in doubt. Page with limit and offset; a page cut to fit has next_offset. Then read one run with get_run_digest.'
+        description: 'List the engine runs of the project, newest first. An engine run is the journal of the calls that one agent or program made through Continua, and it has one trace. Filters: status, ended, created_from, origin and exact name. Returns the metadata of each run: id, trace_id, session_id, name, status, origin, mode, times, error, url and step_counts (the number of its calls, of the failed ones and of the ones in doubt), and no output, launch or tool catalog. Page with limit and offset; a page cut to fit has next_offset. Then read one run with get_run_digest.'
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
         - name: status
@@ -1072,6 +1072,24 @@ paths:
           description: Filter by the exact name of the run.
           schema:
             type: string
+        - name: created_from
+          in: query
+          description: Keep the runs created at or after this time.
+          schema:
+            type: string
+            format: date-time
+        - name: ended
+          in: query
+          description: True keeps the runs that ended, false the runs that run or wait.
+          schema:
+            type: boolean
+        - name: metadata_only
+          in: query
+          description: True leaves out the output, launch, overrides and tool catalog of each run.
+          x-continua-tool-value: true
+          schema:
+            type: boolean
+            default: false
         - name: limit
           in: query
           description: The most runs to return.
@@ -1145,7 +1163,7 @@ paths:
         name: get_run_digest
         readOnly: true
         maxResultBytes: 20000
-        description: 'Start here for one engine run. Returns a compact outline of its journal without arguments and results: totals, the failure, the calls that need a look (in doubt, failed, open, diverged, gated or undone) and the first and last calls in order, each with its state, read or write effect, gate decision, span ids and deep link. A call in_doubt may have run and has no result. For the calls in between use list_spans, and for arguments and results get_span, with the run''s trace_id as id.'
+        description: 'Start here for one engine run. Returns a compact outline of its journal without arguments and results: totals, the failure, the calls that need a look (in doubt, failed, open, diverged, gated or undone) and the first and last calls in order, each with its state, read or write effect, gate decision, span ids and deep link. A call in_doubt may have run and has no result. A call that stays running after its process stopped becomes in_doubt only when the Continua server starts again. For the calls in between use list_spans, and for arguments and results get_span, with the run''s trace_id as id.'
       parameters:
         - name: id
           in: path
@@ -4494,7 +4512,7 @@ components:
           $ref: '#/components/schemas/AIRunFilters'
     AIRunFilters:
       type: object
-      description: Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+      description: 'Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, and the engine runs that `list_runs` finds, whatever the model asks for. An engine run passes when its trace would: it started at or after `start_time_from`, and has the status (`running` is a run that has not ended). The tools that read one trace, session or engine run by its id, and `list_sessions`, are not limited.'
       properties:
         start_time_from:
           type: string
@@ -7952,7 +7970,8 @@ components:
       type: object
       description: |
         Counts of the run's calls, and the tokens and the cost of its trace. The trace has
-        tokens only for the model calls that something exported to it.
+        tokens only for the model calls that something exported to it. `call_count` counts
+        every step of the run, in each status.
       required:
         - call_count
         - write_count
@@ -8041,8 +8060,8 @@ components:
           type: integer
           format: int64
           description: |
-            The last call that failed, the first of `notable_calls`. The run can have failed
-            for another reason.
+            The `seq` of the failed call that began last, the first of `notable_calls`. The
+            run can have failed for another reason.
     RunDigestCall:
       type: object
       x-continua-entity: span
@@ -8088,7 +8107,10 @@ components:
         duration_ms:
           type: integer
           format: int64
-          description: For a running call, the time since it started. Absent for a call in doubt.
+          description: |
+            For a running call, the time since it started. Absent for a call in doubt. After
+            a crash a call stays running, and this time grows, until the Continua server
+            starts again and marks the call in doubt.
         error_preview:
           type: string
           description: First line of the call's error, at most 120 characters

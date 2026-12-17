@@ -180,7 +180,7 @@ class Status(Enum):
 
 class AIRunFilters(BaseModel):
     """
-    Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+    Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, and the engine runs that `list_runs` finds, whatever the model asks for. An engine run passes when its trace would: it started at or after `start_time_from`, and has the status (`running` is a run that has not ended). The tools that read one trace, session or engine run by its id, and `list_sessions`, are not limited.
     """
 
     start_time_from: AwareDatetime | None = Field(
@@ -1838,7 +1838,7 @@ class RunDigestFailure(BaseModel):
     )
     last_failed_seq: int | None = Field(
         None,
-        description="The last call that failed, the first of `notable_calls`. The run can have failed\nfor another reason.\n",
+        description="The `seq` of the failed call that began last, the first of `notable_calls`. The\nrun can have failed for another reason.\n",
     )
 
 
@@ -2925,7 +2925,8 @@ class RunDetail(Run):
 class RunDigestTotals(BaseModel):
     """
     Counts of the run's calls, and the tokens and the cost of its trace. The trace has
-    tokens only for the model calls that something exported to it.
+    tokens only for the model calls that something exported to it. `call_count` counts
+    every step of the run, in each status.
 
     """
 
@@ -3163,7 +3164,7 @@ class RunDigestCall(BaseModel):
     )
     duration_ms: int | None = Field(
         None,
-        description="For a running call, the time since it started. Absent for a call in doubt.",
+        description="For a running call, the time since it started. Absent for a call in doubt. After\na crash a call stays running, and this time grows, until the Continua server\nstarts again and marks the call in doubt.\n",
     )
     error_preview: str | None = Field(
         None, description="First line of the call's error, at most 120 characters"
