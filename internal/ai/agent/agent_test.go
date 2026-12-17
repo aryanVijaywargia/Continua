@@ -27,13 +27,29 @@ import (
 // TestMain fails when a goroutine of a run outlives the tests.
 func TestMain(m *testing.M) {
 	code := m.Run()
-	stacks := make([]byte, 1<<20)
-	stacks = stacks[:runtime.Stack(stacks, true)]
-	if code == 0 && strings.Contains(string(stacks), "agent.(*run)") {
-		fmt.Fprintf(os.Stderr, "a run goroutine is left:\n%s\n", stacks)
+	left := runStacks()
+	for range 100 {
+		if left == "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+		left = runStacks()
+	}
+	if code == 0 && left != "" {
+		fmt.Fprintf(os.Stderr, "a run goroutine is left:\n%s\n", left)
 		code = 1
 	}
 	os.Exit(code)
+}
+
+// runStacks returns the stacks of all goroutines when one of them belongs to a run.
+func runStacks() string {
+	stacks := make([]byte, 1<<20)
+	all := string(stacks[:runtime.Stack(stacks, true)])
+	if !strings.Contains(all, "agent.(*run)") {
+		return ""
+	}
+	return all
 }
 
 // traceID is the one trace of the fake API.
@@ -317,6 +333,104 @@ func TestToolCallsRunInParallel(t *testing.T) {
 	for i, result := range toolResults(&requests[1]) {
 		assert.Contains(t, result.Content, fmt.Sprintf(`"offset":"%d"`, i))
 	}
+}
+
+// Some work does not stop with its context. The run goes on at the timeout, and the late
+// result changes nothing.
+func TestAToolThatIgnoresItsTimeoutDoesNotHoldTheRun(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t,
+		llmtest.Turn{ToolCalls: []llm.ToolCall{llmtest.Call("list_sessions", `{}`)}},
+		llmtest.Turn{Text: []string{"The list did not load."}},
+	)
+	w.toolTimeout = 20 * time.Millisecond
+	release, late := make(chan struct{}), make(chan struct{})
+	w.api.HandleFunc("GET /api/sessions", func(rw http.ResponseWriter, _ *http.Request) {
+		defer close(late)
+		<-release
+		answer(rw, http.StatusOK, map[string]any{"sessions": []any{map[string]any{"id": uuid.New(), "name": "too late"}}})
+	})
+	run, steps := w.ask(t, fast("Which sessions are there?"))
+	close(release)
+	<-late
+
+	assert.Equal(t, statusDone, run.Status)
+	calls := ofKind(steps, KindTool)
+	require.Len(t, calls, 1)
+	assert.Equal(t, "tool list_sessions: no answer in 20ms", calls[0].Summary)
+	requests := w.script.Requests()
+	assert.NotContains(t, allText(&requests[1]), "too late")
+}
+
+// panicky is a model whose Stream panics, or whose stream does.
+type panicky struct {
+	*llmtest.Provider
+	inStream bool
+}
+
+func (p *panicky) Stream(context.Context, *llm.Request) (llm.Stream, error) {
+	if p.inStream {
+		return panickyStream{}, nil
+	}
+	panic("boom")
+}
+
+type panickyStream struct{ llm.Stream }
+
+func (panickyStream) Next() bool   { panic("boom") }
+func (panickyStream) Err() error   { return nil }
+func (panickyStream) Close() error { return nil }
+
+// panickyStore panics when a run stores a step.
+type panickyStore struct{ store.Store }
+
+func (panickyStore) SaveAIRun(context.Context, *store.AIRun, *store.AIUsage, ...store.AIStep) error {
+	panic("boom")
+}
+
+// No panic of a run reaches the process, which also takes the ingest. The text of the
+// panic stays in the log: it can hold recorded data.
+func TestPanicsStayInTheRun(t *testing.T) {
+	t.Parallel()
+	t.Run("in a tool", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t,
+			llmtest.Turn{ToolCalls: []llm.ToolCall{llmtest.Call("list_sessions", `{}`)}},
+			llmtest.Turn{Text: []string{"The list did not load."}},
+		)
+		w.api.HandleFunc("GET /api/sessions", func(http.ResponseWriter, *http.Request) { panic("boom") })
+		run, steps := w.ask(t, fast("Which sessions are there?"))
+		assert.Equal(t, statusDone, run.Status)
+		calls := ofKind(steps, KindTool)
+		require.Len(t, calls, 1)
+		assert.True(t, dataOf(t, &calls[0]).Failed)
+		requests := w.script.Requests()
+		results := toolResults(&requests[1])
+		require.Len(t, results, 1)
+		assert.True(t, results[0].IsError)
+		assert.JSONEq(t, `{"error":"internal error: see the server log"}`, results[0].Content)
+	})
+	for name, inStream := range map[string]bool{"in the run": false, "in the stream": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.models.model.Provider = &panicky{Provider: w.script, inStream: inStream}
+			run, _ := w.ask(t, fast("Why?"))
+			assert.Equal(t, statusFailed, run.Status)
+			assert.Contains(t, run.Error, "internal error: see the server log")
+			assert.NotContains(t, run.Error, "boom")
+		})
+	}
+	t.Run("in the store", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t, llmtest.Turn{Text: []string{"Done."}})
+		w.store = panickyStore{w.store}
+		run := w.start(t, fast("Why?"))
+		require.Eventually(t, func() bool {
+			_, active := w.Watch(run.ID)
+			return !active
+		}, 10*time.Second, time.Millisecond)
+	})
 }
 
 func TestProviderErrorsFailTheRun(t *testing.T) {

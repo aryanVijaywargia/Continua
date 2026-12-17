@@ -97,7 +97,7 @@ func (r *run) callTools(ctx context.Context, calls []llm.ToolCall) error {
 func (r *run) runTools(ctx context.Context, calls []toolCall) ([]toolResult, error) {
 	results := make([]toolResult, len(calls))
 	startSeq := make([]int64, len(calls))
-	ended := make(chan toolResult)
+	ended := make(chan toolResult, len(calls))
 	started, active := 0, 0
 	var err error
 	for {
@@ -142,11 +142,36 @@ type toolError struct {
 	Error string `json:"error"`
 }
 
-// callTool makes one call. It runs in its own goroutine.
+// callTool makes one call, in its own goroutine. Some work does not stop with its context,
+// such as a search that runs, so callTool does not wait for it after the timeout: the late
+// result goes nowhere.
 func (r *run) callTool(ctx context.Context, call *llm.ToolCall) toolResult {
 	start := time.Now()
 	ctx, stop := context.WithTimeout(ctx, r.toolTimeout)
 	defer stop()
+	answered := make(chan toolResult, 1)
+	go func() { answered <- r.readTool(ctx, call) }()
+	var result toolResult
+	select {
+	case result = <-answered:
+	case <-ctx.Done():
+		result = failedCall("the run ended before the answer")
+	}
+	if result.failed && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		result = failedCall(fmt.Sprintf("tool %s: no answer in %s", call.Name, r.toolTimeout))
+	}
+	result.took = time.Since(start)
+	return result
+}
+
+// readTool reads the answer of a tool. Every result passes here, with the redactor of the
+// run and the context that the endpoint gets (#698).
+func (r *run) readTool(ctx context.Context, call *llm.ToolCall) (result toolResult) {
+	defer func() {
+		if p := recover(); p != nil {
+			result = failedCall(panicError(ctx, p).Error())
+		}
+	}()
 	raw, err := r.tools.Call(ctx, r.projectID, call.Name, call.Input)
 	var refs []tools.Ref
 	if err == nil {
@@ -155,13 +180,13 @@ func (r *run) callTool(ctx context.Context, call *llm.ToolCall) toolResult {
 		refs, err = tool.Refs(raw)
 	}
 	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			err = fmt.Errorf("tool %s: no answer in %s", call.Name, r.toolTimeout)
-		}
-		why := r.redact(err.Error())
-		return toolResult{content: string(encode(toolError{why})), summary: why, failed: true, took: time.Since(start)}
+		return failedCall(r.redact(err.Error()))
 	}
-	return toolResult{content: r.redact(string(raw)), refs: refs, summary: countRefs(refs), took: time.Since(start)}
+	return toolResult{content: r.redact(string(raw)), refs: refs, summary: countRefs(refs)}
+}
+
+func failedCall(why string) toolResult {
+	return toolResult{content: string(encode(toolError{why})), summary: why, failed: true}
 }
 
 // countRefs describes refs in one line: "1 trace, 3 spans".

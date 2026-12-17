@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -157,9 +158,29 @@ func (r *run) save(ctx context.Context, tokens *store.AIUsage, steps ...store.AI
 	return nil
 }
 
+// panicError logs p, which a goroutine of a run recovered, and returns the error to go on
+// with. It leaves out the text of p, which can hold recorded data. Every goroutine of a
+// run recovers: the HTTP server does so for its own only, and a panic ends the process.
+func panicError(ctx context.Context, p any) error {
+	slog.ErrorContext(ctx, "panic in an AI run", "panic", p, "stack", string(debug.Stack()))
+	return errors.New("internal error: see the server log")
+}
+
 // execute works on the run and stores how it ended.
 func (r *run) execute(ctx context.Context) {
 	reason, err := r.work(ctx)
+	if err := r.finish(ctx, reason, err); err != nil {
+		slog.ErrorContext(ctx, "end an AI run", "run_id", r.record.ID, "status", r.record.Status, "err", err)
+	}
+}
+
+// finish stores how the run ended: with reason or err, as work returned them.
+func (r *run) finish(ctx context.Context, reason string, err error) (saveErr error) {
+	defer func() {
+		if p := recover(); p != nil {
+			saveErr = panicError(ctx, p)
+		}
+	}()
 	cause := context.Cause(ctx)
 	switch {
 	case err == nil && reason == "":
@@ -185,9 +206,7 @@ func (r *run) execute(ctx context.Context) {
 	steps = append(steps, store.AIStep{Kind: KindFinish, Data: encode(details{
 		Status: r.record.Status, Reason: reason, Usage: r.usage(),
 	})})
-	if err := r.save(ctx, nil, steps...); err != nil {
-		slog.ErrorContext(ctx, "end an AI run", "run_id", r.record.ID, "status", r.record.Status, "err", err)
-	}
+	return r.save(ctx, nil, steps...)
 }
 
 func (r *run) usage() *usage {
@@ -200,7 +219,12 @@ func (r *run) usage() *usage {
 // work runs model turns and their tool calls until the model answers. It returns the
 // limit that ended the run, or "". At a limit of the run the model gets one last turn
 // without tools; at the daily token cap it gets none.
-func (r *run) work(ctx context.Context) (string, error) {
+func (r *run) work(ctx context.Context) (reason string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = panicError(ctx, p)
+		}
+	}()
 	if err := r.begin(ctx); err != nil {
 		return "", err
 	}
@@ -324,8 +348,14 @@ func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (llm.Turn
 // cancels ctx, which is the context of the stream.
 func (r *run) read(ctx context.Context, stop context.CancelFunc, stream llm.Stream, kind string) (turn llm.Turn, textBytes int, err error) {
 	events := make(chan llm.Event)
+	var panicked error
 	go func() {
 		defer close(events)
+		defer func() {
+			if p := recover(); p != nil {
+				panicked = panicError(ctx, p)
+			}
+		}()
 		for stream.Next() {
 			select {
 			case events <- stream.Event():
@@ -355,6 +385,8 @@ func (r *run) read(ctx context.Context, stop context.CancelFunc, stream llm.Stre
 				_, err := r.saveText(ctx, kind, pending, true)
 				switch {
 				case err != nil:
+				case panicked != nil:
+					err = panicked
 				case stream.Err() != nil:
 					err = stream.Err()
 				case !done:
