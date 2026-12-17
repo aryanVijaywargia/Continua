@@ -9,7 +9,9 @@ import {
   type SemanticSettings,
   type SemanticSettingsUpdate,
 } from '../../api/client';
+import { AI_SETTINGS_KEY } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
+import { useAIEnabled } from '../../hooks/useAIEnabled';
 import { formatTokens } from '../../utils/format';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ConsentDialog, Fact, Field, ProviderOptions } from './AIControls';
@@ -23,9 +25,11 @@ type Draft = Pick<SemanticSettingsUpdate, 'enabled' | 'provider' | 'base_url' | 
  */
 export function SemanticSearchSection({ projectId }: { projectId?: string }) {
   const queryClient = useQueryClient();
+  const enabled = useAIEnabled();
   const { data: aiSettings } = useQuery({
-    queryKey: ['ai-settings', projectId ?? null],
+    queryKey: [...AI_SETTINGS_KEY, projectId ?? null],
     queryFn: fetchAISettings,
+    enabled,
   });
   const queryKey = ['ai-semantic', projectId ?? null];
   const { data, error, isFetching, refetch } = useQuery({
@@ -184,7 +188,10 @@ function SemanticSearchForm({
           </Field>
           {provider ? (
             <>
-              <Field label="Base URL">
+              <Field
+                label="Base URL"
+                note="A new URL keeps the index. Delete the index if the new server has other vectors for the same model name."
+              >
                 {(control) => (
                   <input
                     {...control}
@@ -276,7 +283,7 @@ function SemanticSearchForm({
           >
             Refresh
           </Btn>
-          {settings.index.documents === 0 ? null : confirmDelete ? (
+          {!settings.index.stored ? null : confirmDelete ? (
             <>
               <span>Delete the index of this project?</span>
               <Btn kind="secondary" size="sm" type="button" onClick={deleteIndex}>
@@ -327,6 +334,17 @@ function IndexSummary({ settings }: { settings: SemanticSettings }) {
           About {index.remaining_documents.toLocaleString()} documents are left, or{' '}
           {formatTokens(index.remaining_tokens)} tokens. The index starts with the first semantic
           search of the project, and stops at the daily token cap.
+        </p>
+      ) : null}
+      {index.skipped_documents > 0 ? (
+        <p className="m-0 text-xs text-fg-2">
+          The model refused {index.skipped_documents.toLocaleString()} of the documents, so a semantic
+          search does not find them. Delete the index to try them again.
+        </p>
+      ) : null}
+      {index.stored && index.documents === 0 ? (
+        <p className="m-0 text-xs text-fg-2">
+          The stored index is of earlier settings. The next semantic search replaces it.
         </p>
       ) : null}
       {index.error ? <p className="m-0 text-xs text-warn">The index stopped: {index.error}</p> : null}

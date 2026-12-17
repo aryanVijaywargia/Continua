@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -37,8 +39,13 @@ const (
 	queryBudget = 2 * time.Second
 	// sweepEvery is how often the index looks for new spans.
 	sweepEvery = 30 * time.Second
-	// retryAfter is how long the index waits after a pass that failed.
-	retryAfter = 5 * time.Minute
+	// retryAfter is how long the sweeper waits after a pass that failed. The time doubles with
+	// each failure in a row, up to maxRetryAfter.
+	retryAfter    = 5 * time.Minute
+	maxRetryAfter = time.Hour
+	// restFactor is how long a pass rests after a batch while ingest writes, in times of the
+	// batch. Without it, a catch-up with a fast model takes 13 % of the ingest rate.
+	restFactor = 3
 	// maxCachedQueries is how many query vectors the index keeps. The next page of a search
 	// needs the same vector.
 	maxCachedQueries = 32
@@ -66,14 +73,20 @@ type Index struct {
 	passes   map[passKey]*pass
 	queries  []queryVector
 	sweeping bool
+	// reserved is the estimate of the tokens of the requests that run.
+	reserved int64
+	// waits holds, for each base URL, the time until which the server asked to wait.
+	waits map[string]time.Time
 }
 
 // project is what the index keeps of a project between two passes.
 type project struct {
 	embedder ai.Embedder
-	// err is the error of the last pass, and retryAt when the sweeper tries again.
-	err     error
-	retryAt time.Time
+	// err is the error of the last pass, failures how many passes failed in a row, and
+	// retryAt when the sweeper tries again.
+	err      error
+	failures int
+	retryAt  time.Time
 }
 
 type passKey struct {
@@ -98,7 +111,7 @@ func New(s store.VecStore, models Models) *Index {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Index{
 		store: s, models: models, ctx: ctx, cancel: cancel,
-		projects: map[uuid.UUID]*project{}, passes: map[passKey]*pass{},
+		projects: map[uuid.UUID]*project{}, passes: map[passKey]*pass{}, waits: map[string]time.Time{},
 	}
 }
 
@@ -130,7 +143,12 @@ func (x *Index) Query(ctx context.Context, projectID uuid.UUID, text string) (ve
 	}
 
 	x.mu.Lock()
-	x.projects[projectID] = &project{embedder: embedder}
+	p := x.projects[projectID]
+	if p == nil || p.embedder.Spec != embedder.Spec || p.embedder.BaseURL != embedder.BaseURL {
+		p = &project{}
+		x.projects[projectID] = p
+	}
+	p.embedder = embedder
 	running := x.startPass(projectID, &embedder)
 	x.startSweeper()
 	x.mu.Unlock()
@@ -159,12 +177,12 @@ func (x *Index) queryVector(ctx context.Context, projectID uuid.UUID, e *ai.Embe
 
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	vectors, usage, err := x.embed(ctx, projectID, e, []string{text}, true)
+	vectors, err := x.embed(ctx, projectID, e, []string{text}, true)
 	if err != nil {
 		return nil, err
 	}
-	if err := x.store.AddAIUsage(ctx, usage); err != nil {
-		return nil, fmt.Errorf("store the token usage: %w", err)
+	if vectors[0] == nil {
+		return nil, fmt.Errorf("%w: the model has no vector for the query", ai.ErrProvider)
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -175,24 +193,52 @@ func (x *Index) queryVector(ctx context.Context, projectID uuid.UUID, e *ai.Embe
 	return vectors[0], nil
 }
 
-// embed checks that the settings allow a request for texts, and sends it.
+// embed checks that the settings and the server allow a request for texts, sends it, and
+// stores its tokens.
 func (x *Index) embed(
 	ctx context.Context, projectID uuid.UUID, e *ai.Embedder, texts []string, query bool,
-) ([][]float32, *store.AIUsage, error) {
+) ([][]float32, error) {
 	size := 0
 	for _, text := range texts {
 		size += len(text)
 	}
-	if err := x.models.CheckEmbed(ctx, projectID, e, llm.EmbedTokens(int64(size))); err != nil {
-		return nil, nil, err
+	tokens := llm.EmbedTokens(int64(size))
+	x.mu.Lock()
+	wait := time.Until(x.waits[e.BaseURL])
+	x.reserved += tokens
+	reserved := x.reserved
+	x.mu.Unlock()
+	defer func() {
+		x.mu.Lock()
+		x.reserved -= tokens
+		x.mu.Unlock()
+	}()
+	if wait > 0 {
+		return nil, fmt.Errorf("%w: %w", ai.ErrProvider, &llm.APIError{
+			StatusCode: http.StatusTooManyRequests, Message: "the server asked to wait", RetryAfter: wait,
+		})
 	}
+	if err := x.models.CheckEmbed(ctx, projectID, e, reserved); err != nil {
+		return nil, err
+	}
+
 	embedding, err := e.Embed(ctx, texts, query)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ai.ErrProvider, err)
+	if embedding.Tokens > 0 {
+		// The provider counts the tokens now, so a stop of the server does not lose them.
+		usage := store.AIUsage{Day: ai.Today(), Provider: e.ProviderName, Model: e.Name, InputTokens: int64(embedding.Tokens)}
+		if err := x.store.AddAIUsage(context.WithoutCancel(ctx), &usage); err != nil {
+			return nil, fmt.Errorf("store the token usage: %w", err)
+		}
 	}
-	return embedding.Vectors, &store.AIUsage{
-		Day: ai.Today(), Provider: e.ProviderName, Model: e.Name, InputTokens: int64(embedding.Tokens),
-	}, nil
+	if err != nil {
+		if wait := apiError(err).RetryAfter; wait > 0 {
+			x.mu.Lock()
+			x.waits[e.BaseURL] = time.Now().Add(min(wait, maxRetryAfter))
+			x.mu.Unlock()
+		}
+		return nil, fmt.Errorf("%w: %w", ai.ErrProvider, err)
+	}
+	return embedding.Vectors, nil
 }
 
 // LastError returns the error that stopped the last pass of the project, or nil.
@@ -234,22 +280,56 @@ func (x *Index) startPass(projectID uuid.UUID, e *ai.Embedder) *pass {
 		close(started.done)
 		if p := x.projects[projectID]; p != nil && p.embedder.Spec == e.Spec {
 			p.err = err
-			p.retryAt = time.Time{}
-			if err != nil {
-				p.retryAt = time.Now().Add(retryAfter)
+			if err == nil {
+				p.failures, p.retryAt = 0, time.Time{}
+			} else {
+				p.failures++
+				p.retryAt = time.Now().Add(retryDelay(err, p.failures))
 			}
 		}
 		if err != nil && x.ctx.Err() == nil {
-			slog.Warn("the semantic index stopped", "project_id", projectID, "err", err)
+			slog.Warn("the semantic index stopped", "project_id", projectID, "err", withoutMessage(err))
 		}
 	})
 	return started
 }
 
+// retryDelay returns how long the sweeper waits after the last of failures passes, which
+// failed with err. The daily cap costs no request, so its wait stays short.
+func retryDelay(err error, failures int) time.Duration {
+	if wait := apiError(err).RetryAfter; wait > 0 {
+		return min(wait, maxRetryAfter)
+	}
+	if errors.Is(err, ai.ErrDailyCap) {
+		return retryAfter
+	}
+	return min(retryAfter<<min(failures-1, 4), maxRetryAfter)
+}
+
+// withoutMessage returns err for the log. The message of a server can repeat the text of a
+// document, so only its status stays.
+func withoutMessage(err error) error {
+	if status := apiError(err).StatusCode; status != 0 {
+		return fmt.Errorf("%w with HTTP status %d", ai.ErrProvider, status)
+	}
+	return err
+}
+
+// apiError returns the answer of the server in err, or the zero value when it has none.
+func apiError(err error) llm.APIError {
+	var apiErr *llm.APIError
+	if errors.As(err, &apiErr) {
+		return *apiErr
+	}
+	return llm.APIError{}
+}
+
 // catchUp embeds what the project's index has not read yet. It ends early when the index is
-// gone or has another spec.
+// gone or has another spec. While ingest writes as fast as the index reads, it rests after
+// each batch.
 func (x *Index) catchUp(projectID uuid.UUID, e *ai.Embedder) error {
-	for {
+	for lastSpan := int64(math.MaxInt64); ; {
+		began := time.Now()
 		batch, err := x.store.NextVecBatch(x.ctx, projectID, e.Spec, batchDocs)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
@@ -257,23 +337,29 @@ func (x *Index) catchUp(projectID uuid.UUID, e *ai.Embedder) error {
 		if err != nil {
 			return fmt.Errorf("read the next documents: %w", err)
 		}
-		usage, err := x.embedBatch(projectID, e, &batch)
-		if err != nil {
+		if err := x.embedBatch(projectID, e, &batch); err != nil {
 			return err
 		}
-		// The provider counts the tokens now, so a stop of the server does not lose them.
-		if _, err := x.store.SaveVecBatch(context.WithoutCancel(x.ctx), &batch, usage); err != nil {
+		// The model answered, so a stop of the server does not lose the vectors.
+		if _, err := x.store.SaveVecBatch(context.WithoutCancel(x.ctx), &batch); err != nil {
 			return err
 		}
 		if batch.Done {
 			return nil
 		}
+		if batch.LastSpan-lastSpan >= batchDocs {
+			select {
+			case <-time.After(restFactor * time.Since(began)):
+			case <-x.ctx.Done():
+				return x.ctx.Err()
+			}
+		}
+		lastSpan = batch.LastSpan
 	}
 }
 
-// embedBatch sets the hash of each document in batch, and the vector of each one whose text
-// changed. The usage is nil when none did.
-func (x *Index) embedBatch(projectID uuid.UUID, e *ai.Embedder, batch *store.VecBatch) (*store.AIUsage, error) {
+// embedBatch sets the hash of each document in batch, and embeds each one whose text changed.
+func (x *Index) embedBatch(projectID uuid.UUID, e *ai.Embedder, batch *store.VecBatch) error {
 	var texts []string
 	var changed []*store.VecDoc
 	for i := range batch.Docs {
@@ -281,28 +367,55 @@ func (x *Index) embedBatch(projectID uuid.UUID, e *ai.Embedder, batch *store.Vec
 		text := documentText(doc, e.Spec.Redacted)
 		sum := sha256.Sum256([]byte(text))
 		if hash := hex.EncodeToString(sum[:]); hash != doc.Hash {
-			doc.Hash = hash
+			doc.Hash, doc.Skipped = hash, false
 			texts = append(texts, text)
 			changed = append(changed, doc)
 		}
 	}
 	if len(texts) == 0 {
-		return nil, nil
+		return nil
 	}
+	return x.embedDocs(projectID, e, changed, texts, batch.Dim)
+}
+
+// embedDocs sets the vector of each document. When the model refuses the request, it sends
+// each half of it alone, so it skips only the documents that the model refuses alone.
+func (x *Index) embedDocs(projectID uuid.UUID, e *ai.Embedder, docs []*store.VecDoc, texts []string, dim int) error {
 	ctx, cancel := context.WithTimeout(x.ctx, batchTimeout)
 	defer cancel()
-	vectors, usage, err := x.embed(ctx, projectID, e, texts, false)
+	vectors, err := x.embed(ctx, projectID, e, texts, false)
+	if refused(err) {
+		if len(docs) == 1 {
+			docs[0].Skipped = true
+			return nil
+		}
+		half := len(docs) / 2
+		if err := x.embedDocs(projectID, e, docs[:half], texts[:half], dim); err != nil {
+			return err
+		}
+		return x.embedDocs(projectID, e, docs[half:], texts[half:], dim)
+	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if len(vectors[0]) != batch.Dim {
-		return nil, fmt.Errorf("%w: the model answered a vector of %d numbers, and the index has %d: search again",
-			ai.ErrProvider, len(vectors[0]), batch.Dim)
+	for i, vector := range vectors {
+		if vector != nil && len(vector) != dim {
+			return fmt.Errorf("%w: the model answered a vector of %d numbers, and the index has %d: search again",
+				ai.ErrProvider, len(vector), dim)
+		}
+		docs[i].Vector, docs[i].Skipped = vector, vector == nil
 	}
-	for i, doc := range changed {
-		doc.Vector = vectors[i]
+	return nil
+}
+
+// refused reports that the model refuses the texts of a request: one is too long or not
+// valid, or there are too many.
+func refused(err error) bool {
+	switch apiError(err).StatusCode {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return true
 	}
-	return usage, nil
+	return false
 }
 
 // documentText returns the text of doc that the model gets. It redacts each part before it
@@ -312,8 +425,8 @@ func documentText(doc *store.VecDoc, redacted bool) string {
 	if redacted {
 		clean = redact.New().Redact
 	}
-	parts := []string{clean(doc.Name)}
-	for _, part := range []string{doc.Message, doc.Input, doc.Output} {
+	var parts []string
+	for _, part := range []string{doc.Name, doc.Message, doc.Input, doc.Output} {
 		if part == "" {
 			continue
 		}

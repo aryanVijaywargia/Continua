@@ -43,7 +43,14 @@ const OFF: SemanticSettings = {
       embedding_model: 'nomic-embed-text',
     },
   ],
-  index: { documents: 0, coverage: 0, remaining_documents: 1200, remaining_tokens: 300000 },
+  index: {
+    stored: false,
+    documents: 0,
+    skipped_documents: 0,
+    coverage: 0,
+    remaining_documents: 1200,
+    remaining_tokens: 300000,
+  },
   daily_token_cap: 2000000,
   tokens_today: 1500,
 };
@@ -54,7 +61,14 @@ const ON: SemanticSettings = {
   provider: 'ollama',
   base_url: 'http://localhost:11434/v1',
   model: 'nomic-embed-text',
-  index: { documents: 900, coverage: 0.999, remaining_documents: 1, remaining_tokens: 250 },
+  index: {
+    stored: true,
+    documents: 900,
+    skipped_documents: 2,
+    coverage: 0.999,
+    remaining_documents: 1,
+    remaining_tokens: 250,
+  },
 };
 
 /** A server whose PUT merges the body, and asks for consent for OpenAI until the body has it. */
@@ -69,6 +83,9 @@ function fakeServer(settings: SemanticSettings | null) {
         return jsonResponse({
           projects: [{ id: PROJECT_ID, name: 'Checkout agents', created_at: '', updated_at: '' }],
         });
+      }
+      if (url.pathname === '/api/health') {
+        return jsonResponse({ status: 'ok', version: 'test', ai: current !== null });
       }
       if (!current) {
         return jsonResponse({ code: 'not_found', message: 'Resource not found' }, 404);
@@ -160,6 +177,7 @@ describe('SemanticSearchSection', () => {
     const section = await renderSection();
     expect(section.getByText('99%')).toBeInTheDocument();
     expect(section.getByText(/The index stopped: the daily token cap is used up/)).toBeInTheDocument();
+    expect(section.getByText(/The model refused 2 of the documents/)).toBeInTheDocument();
 
     await user.click(section.getByRole('button', { name: 'Delete index' }));
     expect(sent).toHaveLength(0);
@@ -167,6 +185,16 @@ describe('SemanticSearchSection', () => {
     await waitFor(() => expect(section.getByText('0%')).toBeInTheDocument());
     expect(sent).toEqual([{ method: 'DELETE' }]);
     expect(section.queryByRole('button', { name: 'Delete index' })).not.toBeInTheDocument();
+  });
+
+  it('deletes an index of earlier settings', async () => {
+    const user = userEvent.setup();
+    const sent = fakeServer({ ...OFF, index: { ...OFF.index, stored: true } });
+    const section = await renderSection();
+    expect(section.getByText(/The stored index is of earlier settings/)).toBeInTheDocument();
+    await user.click(section.getByRole('button', { name: 'Delete index' }));
+    await user.click(section.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(sent).toEqual([{ method: 'DELETE' }]));
   });
 
   it('tells that a Postgres store has no semantic search', async () => {

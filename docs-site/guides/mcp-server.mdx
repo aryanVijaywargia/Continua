@@ -187,13 +187,16 @@ nearest meaning instead, and with `hybrid` they merge both lists. Turn this on i
 one such as Ollama's `nomic-embed-text`.
 
 - The first semantic search of a project starts its index. The index reads the text of each
-  LLM, tool, agent and failed span: the name, the status message, and the first 2 KB of the
+  LLM, tool, agent and failed span: the first 2 KB of the name, of the status message, of the
   input and of the output. For a model on another machine, that text leaves your computer
-  after you agree to it. With **Redact secrets and PII** on, it is redacted first.
+  after you agree to it. With **Redact secrets and PII** on, it is redacted first. When you
+  turn that on, Continua deletes the index of the project.
 - A search waits up to 2 seconds for new spans. `index_coverage` in the answer tells how much
   of the project the index has read. Under 1, matches can be missing.
 - The tokens count in the daily token cap. The index stops at the cap and goes on the next
   day while the server runs. The settings show an estimate of the tokens that are left.
+- A text that the model refuses, for example because it is too long for it, gets no vector.
+  The settings show how many there are. Keyword search still finds them.
 - A semantic or hybrid search ranks the best 200 matches of each list. Use filters to reach
   other ones.
 

@@ -52,18 +52,21 @@ func (q *Queries) CountProjectRows(ctx context.Context, projectID uuid.UUID) (in
 }
 
 const countVecDocs = `-- name: CountVecDocs :one
-SELECT COUNT(*) AS docs, CAST(COALESCE(SUM(stale), 0) AS INTEGER) AS stale FROM span_vec_docs WHERE project_id = ?
+SELECT COUNT(*) AS docs, CAST(COALESCE(SUM(stale), 0) AS INTEGER) AS stale,
+       CAST(COALESCE(SUM(skipped), 0) AS INTEGER) AS skipped
+FROM span_vec_docs WHERE project_id = ?
 `
 
 type CountVecDocsRow struct {
-	Docs  int64
-	Stale int64
+	Docs    int64
+	Stale   int64
+	Skipped int64
 }
 
 func (q *Queries) CountVecDocs(ctx context.Context, projectID uuid.UUID) (CountVecDocsRow, error) {
 	row := q.queryRow(ctx, q.countVecDocsStmt, countVecDocs, projectID)
 	var i CountVecDocsRow
-	err := row.Scan(&i.Docs, &i.Stale)
+	err := row.Scan(&i.Docs, &i.Stale, &i.Skipped)
 	return i, err
 }
 
@@ -93,6 +96,7 @@ func (q *Queries) CreateVecState(ctx context.Context, arg CreateVecStateParams) 
 const deleteSomeVecDocs = `-- name: DeleteSomeVecDocs :execrows
 DELETE FROM span_vec_docs
 WHERE doc_id IN (SELECT d.doc_id FROM span_vec_docs d WHERE d.project_id = ?1 LIMIT ?2)
+  AND NOT EXISTS (SELECT 1 FROM span_vec_state s WHERE s.project_id = span_vec_docs.project_id)
 `
 
 type DeleteSomeVecDocsParams struct {
@@ -100,12 +104,22 @@ type DeleteSomeVecDocsParams struct {
 	LimitCount int64
 }
 
+// A project with a state has an index that started after the delete of the last one.
 func (q *Queries) DeleteSomeVecDocs(ctx context.Context, arg DeleteSomeVecDocsParams) (int64, error) {
 	result, err := q.exec(ctx, q.deleteSomeVecDocsStmt, deleteSomeVecDocs, arg.ProjectID, arg.LimitCount)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteVec = `-- name: DeleteVec :exec
+DELETE FROM span_vec WHERE doc_id = ?
+`
+
+func (q *Queries) DeleteVec(ctx context.Context, docID int64) error {
+	_, err := q.exec(ctx, q.deleteVecStmt, deleteVec, docID)
+	return err
 }
 
 const deleteVecDoc = `-- name: DeleteVecDoc :exec
@@ -128,7 +142,7 @@ func (q *Queries) DeleteVecState(ctx context.Context, projectID uuid.UUID) error
 
 const getVecSpan = `-- name: GetVecSpan :one
 SELECT s.version, CAST(t.rowid AS INTEGER) AS trace_rowid, s.name, s.status_message, s.input, s.output,
-       CAST(COALESCE(d.content_hash, '') AS TEXT) AS content_hash
+       CAST(COALESCE(d.content_hash, '') AS TEXT) AS content_hash, CAST(COALESCE(d.skipped, 0) AS INTEGER) AS skipped
 FROM spans s
 JOIN traces t ON t.id = s.trace_id
 LEFT JOIN span_vec_docs d ON d.doc_id = s.rowid
@@ -149,6 +163,7 @@ type GetVecSpanRow struct {
 	Input         *string
 	Output        *string
 	ContentHash   string
+	Skipped       int64
 }
 
 // The text of a span's document. A span that gets no document is not found.
@@ -163,6 +178,7 @@ func (q *Queries) GetVecSpan(ctx context.Context, arg GetVecSpanParams) (GetVecS
 		&i.Input,
 		&i.Output,
 		&i.ContentHash,
+		&i.Skipped,
 	)
 	return i, err
 }
@@ -195,7 +211,7 @@ SELECT t.name,
        (SELECT s.status_message FROM spans s
         WHERE s.trace_id = t.id AND s.status IN ('failed', 'error') AND s.status_message IS NOT NULL
         ORDER BY s.start_time, s.rowid LIMIT 1) AS first_error,
-       CAST(COALESCE(d.content_hash, '') AS TEXT) AS content_hash
+       CAST(COALESCE(d.content_hash, '') AS TEXT) AS content_hash, CAST(COALESCE(d.skipped, 0) AS INTEGER) AS skipped
 FROM traces t
 LEFT JOIN span_vec_docs d ON d.doc_id = -t.rowid
 WHERE t.rowid = CAST(?1 AS INTEGER) AND t.project_id = ?2
@@ -210,14 +226,33 @@ type GetVecTraceRow struct {
 	Name        *string
 	FirstError  *string
 	ContentHash string
+	Skipped     int64
 }
 
 // The text of a trace's document: its name and the message of its first failed span.
 func (q *Queries) GetVecTrace(ctx context.Context, arg GetVecTraceParams) (GetVecTraceRow, error) {
 	row := q.queryRow(ctx, q.getVecTraceStmt, getVecTrace, arg.TraceRowid, arg.ProjectID)
 	var i GetVecTraceRow
-	err := row.Scan(&i.Name, &i.FirstError, &i.ContentHash)
+	err := row.Scan(
+		&i.Name,
+		&i.FirstError,
+		&i.ContentHash,
+		&i.Skipped,
+	)
 	return i, err
+}
+
+const hasVecIndex = `-- name: HasVecIndex :one
+SELECT CAST(EXISTS (SELECT 1 FROM span_vec_state s WHERE s.project_id = ?1)
+    OR EXISTS (SELECT 1 FROM span_vec_docs d WHERE d.project_id = ?1) AS INTEGER) AS has_index
+`
+
+// Whether the project has documents or a state, of any model.
+func (q *Queries) HasVecIndex(ctx context.Context, projectID uuid.UUID) (int64, error) {
+	row := q.queryRow(ctx, q.hasVecIndexStmt, hasVecIndex, projectID)
+	var has_index int64
+	err := row.Scan(&has_index)
+	return has_index, err
 }
 
 const lastRowids = `-- name: LastRowids :one
@@ -363,8 +398,8 @@ func (q *Queries) PutVec(ctx context.Context, arg PutVecParams) error {
 }
 
 const putVecDoc = `-- name: PutVecDoc :exec
-INSERT INTO span_vec_docs (doc_id, project_id, trace_rowid, content_hash, stale) VALUES (?, ?, ?, ?, ?)
-ON CONFLICT (doc_id) DO UPDATE SET content_hash = excluded.content_hash, stale = excluded.stale
+INSERT INTO span_vec_docs (doc_id, project_id, trace_rowid, content_hash, stale, skipped) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (doc_id) DO UPDATE SET content_hash = excluded.content_hash, stale = excluded.stale, skipped = excluded.skipped
 `
 
 type PutVecDocParams struct {
@@ -373,6 +408,7 @@ type PutVecDocParams struct {
 	TraceRowid  int64
 	ContentHash string
 	Stale       int64
+	Skipped     int64
 }
 
 func (q *Queries) PutVecDoc(ctx context.Context, arg PutVecDocParams) error {
@@ -382,6 +418,7 @@ func (q *Queries) PutVecDoc(ctx context.Context, arg PutVecDocParams) error {
 		arg.TraceRowid,
 		arg.ContentHash,
 		arg.Stale,
+		arg.Skipped,
 	)
 	return err
 }
@@ -391,7 +428,8 @@ SELECT CAST(COALESCE(AVG(has_doc), 0) AS REAL) AS docs_per_span,
        CAST(COALESCE(AVG(has_doc * doc_bytes), 0) AS REAL) AS bytes_per_span
 FROM (
     SELECT CAST(s.type IN ('llm', 'generation', 'tool', 'agent') OR s.status IN ('failed', 'error') AS INTEGER) AS has_doc,
-           CAST(length(CAST(s.name AS BLOB)) + COALESCE(length(CAST(s.status_message AS BLOB)), 0)
+           CAST(min(length(CAST(s.name AS BLOB)), CAST(?1 AS INTEGER))
+               + min(COALESCE(length(CAST(s.status_message AS BLOB)), 0), CAST(?1 AS INTEGER))
                + min(COALESCE(length(CAST(s.input AS BLOB)), 0), CAST(?1 AS INTEGER))
                + min(COALESCE(length(CAST(s.output AS BLOB)), 0), CAST(?1 AS INTEGER)) AS INTEGER) AS doc_bytes
     FROM spans s
@@ -413,8 +451,8 @@ type SampleVecDocsRow struct {
 }
 
 // The share of the project's spans that get a document, and the mean bytes of document text
-// per span, over the spans of the project's 50 newest traces. max_text bounds the input and
-// the output in a document.
+// per span, over the spans of the project's 50 newest traces. max_text bounds each part of a
+// document.
 func (q *Queries) SampleVecDocs(ctx context.Context, arg SampleVecDocsParams) (SampleVecDocsRow, error) {
 	row := q.queryRow(ctx, q.sampleVecDocsStmt, sampleVecDocs, arg.MaxText, arg.ProjectID)
 	var i SampleVecDocsRow

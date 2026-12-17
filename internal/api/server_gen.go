@@ -931,6 +931,12 @@ type AISemanticIndex struct {
 
 	// RemainingTokens An estimate of the tokens of those.
 	RemainingTokens int64 `json:"remaining_tokens"`
+
+	// SkippedDocuments The documents that the embedding model refused, for example because the text is too long for it. A semantic search does not find them.
+	SkippedDocuments int64 `json:"skipped_documents"`
+
+	// Stored Whether the project has an index, also one of an earlier model or redaction setting. The other fields describe only the index of the current settings.
+	Stored bool `json:"stored"`
 }
 
 // AISemanticSettings defines model for AISemanticSettings.

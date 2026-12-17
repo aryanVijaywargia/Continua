@@ -5,13 +5,17 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 	"github.com/continua-ai/continua/internal/testutil"
@@ -64,7 +68,7 @@ func (w *vecWorld) next(t *testing.T, limit int, angle func(name string) []float
 
 func (w *vecWorld) save(t *testing.T, batch *store.VecBatch) bool {
 	t.Helper()
-	saved, err := w.store.SaveVecBatch(context.Background(), batch, nil)
+	saved, err := w.store.SaveVecBatch(context.Background(), batch)
 	require.NoError(t, err)
 	return saved
 }
@@ -211,6 +215,119 @@ func TestVecIndexReadsAChangedNewRowOnce(t *testing.T) {
 	assert.InDelta(t, 1, w.coverage(t), 0)
 }
 
+// The document of a trace follows its first error, also when the message of a failed span
+// comes after the failure, when another failed span becomes the first one, and before the
+// index read the trace.
+func TestVecIndexFollowsTheFirstError(t *testing.T) {
+	t.Parallel()
+	w := newVecWorld(t)
+	trace := w.trace(t, w.project, "t1")
+	fail := func(name string, start time.Time, message *string) {
+		testutil.UpsertSpan(t, w.store, &store.UpsertSpanParams{
+			ProjectID: w.project, TraceID: trace, SpanID: name, Name: name, Type: "chain", Status: "failed", Level: "default",
+			StatusMessage: message, StartTime: start,
+		})
+	}
+	fail("a", t0Time(), nil)
+	batch := w.next(t, 10, right)
+	fail("a", t0Time(), testutil.Ptr("late"))
+	require.True(t, w.save(t, &batch))
+	w.index(t, right)
+	assert.Equal(t, []string{"t1late", "alate"}, w.hashes(t))
+
+	fail("b", t0Time().Add(time.Second), testutil.Ptr("second"))
+	w.index(t, right)
+	assert.Equal(t, []string{"t1late", "alate", "bsecond"}, w.hashes(t))
+	fail("b", t0Time().Add(-time.Second), testutil.Ptr("second"))
+	w.index(t, right)
+	assert.Equal(t, []string{"t1second", "alate", "bsecond"}, w.hashes(t))
+}
+
+// A document that the model refuses has no vector, also when an earlier text had one. The
+// index counts it and goes on. A trace without any text gets no document.
+func TestVecIndexSkipsADocument(t *testing.T) {
+	t.Parallel()
+	w := newVecWorld(t)
+	trace := w.trace(t, w.project, "t1")
+	w.trace(t, w.project, "")
+	w.span(t, w.project, trace, "ask", "llm", "running")
+	w.index(t, right)
+	assert.Equal(t, []string{"t1", `ask"out of ask"`}, w.hashes(t))
+
+	w.span(t, w.project, trace, "ask", "llm", "failed")
+	testutil.UpsertTrace(t, w.store, &store.UpsertTraceParams{ProjectID: w.project, TraceID: "t1", Name: testutil.Ptr("renamed")})
+	batch := w.next(t, 10, right)
+	require.Len(t, batch.Docs, 2)
+	span := &batch.Docs[slices.IndexFunc(batch.Docs, func(doc store.VecDoc) bool { return doc.ID > 0 })]
+	span.Vector, span.Skipped = nil, true
+	require.True(t, w.save(t, &batch))
+	assert.Equal(t, []string{"renamed"}, w.hashes(t))
+	index, err := w.store.VecIndex(context.Background(), w.project, testSpec)
+	require.NoError(t, err)
+	assert.Equal(t, store.VecIndex{Docs: 2, Skipped: 1, Coverage: 1, Stored: true}, index)
+}
+
+// The vectors of earlier settings count as stored until a delete, which leaves an index that
+// another search started in the meantime alone.
+func TestDeleteVecIndexKeepsANewIndex(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w := newVecWorld(t)
+	w.trace(t, w.project, "t1")
+	w.index(t, right)
+	index, err := w.store.VecIndex(ctx, w.project, store.VecSpec{Model: "fake/other"})
+	require.NoError(t, err)
+	assert.True(t, index.Stored)
+	assert.Zero(t, index.Docs)
+
+	deleted, err := platformsqlite.New(w.db).DeleteSomeVecDocs(ctx, platformsqlite.DeleteSomeVecDocsParams{ProjectID: w.project, LimitCount: 10})
+	require.NoError(t, err)
+	assert.Zero(t, deleted, "the project has an index, so these documents are not the rest of a deleted one")
+
+	require.NoError(t, w.store.DeleteVecIndex(ctx, w.project))
+	assert.Empty(t, w.hashes(t))
+	index, err = w.store.VecIndex(ctx, w.project, testSpec)
+	require.NoError(t, err)
+	assert.False(t, index.Stored)
+}
+
+// After random writes between the steps of the index, it has the same documents as an index
+// that starts after them.
+func TestVecIndexMatchesARebuildAfterRandomWrites(t *testing.T) {
+	t.Parallel()
+	w := newVecWorld(t)
+	random := rand.New(rand.NewPCG(1, 2))
+	pick := func(values ...string) string { return values[random.IntN(len(values))] }
+	for round := range 80 {
+		for range 4 {
+			id := pick("t1", "t2", "t3")
+			trace := store.UpsertTraceParams{ProjectID: w.project, TraceID: id}
+			if random.IntN(4) == 0 {
+				trace.Name = testutil.Ptr(pick("", "a", "b"))
+			}
+			span := store.UpsertSpanParams{
+				ProjectID: w.project, TraceID: testutil.UpsertTrace(t, w.store, &trace).ID, SpanID: fmt.Sprint(random.IntN(40)),
+				Name: pick("n", "m"), Level: "default", Type: pick("llm", "chain"), Status: pick("running", "completed", "failed"),
+				StartTime: t0Time().Add(-time.Duration(random.IntN(100*(round+1))) * time.Second), Output: json.RawMessage(pick(`"1"`, `"2"`)),
+			}
+			if random.IntN(3) == 0 {
+				span.StatusMessage = testutil.Ptr(fmt.Sprint("error ", random.IntN(50)))
+			}
+			testutil.UpsertSpan(t, w.store, &span)
+			batch := w.next(t, 3, right)
+			if random.IntN(2) == 0 {
+				w.save(t, &batch)
+			}
+		}
+		w.index(t, right)
+		got := w.hashes(t)
+		require.NoError(t, w.store.DeleteVecIndex(context.Background(), w.project))
+		require.NoError(t, w.store.PrepareVecIndex(context.Background(), w.project, testSpec, 2))
+		w.index(t, right)
+		require.Equal(t, w.hashes(t), got, "round %d", round)
+	}
+}
+
 // A project delete takes its vectors with it. New rows then take the rowids of the deleted
 // ones, and the index of another project does not miss them.
 func TestVecIndexAfterADelete(t *testing.T) {
@@ -338,5 +455,5 @@ func TestVecIndexEstimate(t *testing.T) {
 	w.span(t, w.project, trace, "skip", "chain", "completed")
 	index, err := w.store.VecIndex(context.Background(), w.project, testSpec)
 	require.NoError(t, err)
-	assert.Equal(t, store.VecIndex{RemainingDocs: 2, RemainingBytes: 26}, index)
+	assert.Equal(t, store.VecIndex{RemainingDocs: 2, RemainingBytes: 26, Stored: true}, index)
 }

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // Provider streams model turns from one model.
@@ -198,6 +199,8 @@ type APIError struct {
 	// StatusCode is the HTTP status, or 0 for an error inside a stream.
 	StatusCode int
 	Message    string
+	// RetryAfter is how long the server asks to wait, or 0.
+	RetryAfter time.Duration
 }
 
 func (e *APIError) Error() string {

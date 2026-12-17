@@ -70,7 +70,12 @@ func (s *Server) UpdateAISettings(w http.ResponseWriter, r *http.Request, _ Upda
 		return
 	}
 	service := s.aiService()
-	err := service.Update(r.Context(), projectID, ai.Update{
+	redacted, err := service.Redacts(r.Context(), projectID)
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	err = service.Update(r.Context(), projectID, ai.Update{
 		Provider:      body.Provider,
 		BaseURL:       body.BaseUrl,
 		Model:         body.Model,
@@ -88,6 +93,13 @@ func (s *Server) UpdateAISettings(w http.ResponseWriter, r *http.Request, _ Upda
 	if err != nil {
 		writeAIError(w, r, err)
 		return
+	}
+	// The stored vectors come from texts with their secrets.
+	if settings.Redact && !redacted && s.semanticIndex != nil {
+		if err := s.semanticIndex().Delete(r.Context(), projectID); err != nil {
+			writeAIError(w, r, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, apiAISettings(&settings))
 }

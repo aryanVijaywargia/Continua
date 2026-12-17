@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,14 +44,30 @@ func TestEmbed(t *testing.T) {
 		},
 		{
 			name: "a vector is missing", provider: "openai", path: "/v1", model: "m",
-			answer: `{"data":[{"index":0,"embedding":[1]}]}`, wantErr: "empty vector",
+			answer: `{"data":[{"index":0,"embedding":[1]}],"usage":{"prompt_tokens":7}}`, wantErr: "empty vector",
+			want: llm.Embedding{Tokens: 7},
 		},
 		{
 			name: "the vectors differ in size", provider: "ollama", path: "", model: "m",
-			answer: `{"embeddings":[[1],[1,2]]}`, wantErr: "different sizes",
+			answer: `{"embeddings":[[1],[1,2]]}`, wantErr: "different sizes", want: llm.Embedding{Tokens: 2},
+		},
+		{
+			name: "vectors without a direction", provider: "ollama", path: "", model: "m",
+			answer:   `{"embeddings":[[0,0],[1,null]],"prompt_eval_count":3}`,
+			wantBody: `POST /api/embed Bearer key {"input":["a","bcdefg"],"model":"m","truncate":true}`,
+			want:     llm.Embedding{Vectors: [][]float32{nil, nil}, Tokens: 3},
+		},
+		{
+			name: "a number over the range", provider: "ollama", path: "", model: "m",
+			answer: `{"embeddings":[[1e39],[1]],"prompt_eval_count":3}`, wantErr: "read the vectors", want: llm.Embedding{Tokens: 2},
+		},
+		{
+			name: "an answer without an end", provider: "ollama", path: "", model: "m",
+			answer: `{"embeddings":[[` + strings.Repeat("1,", 20<<20), wantErr: "read the vectors", want: llm.Embedding{Tokens: 2},
 		},
 		{
 			name: "a page in place of an API", provider: "openai", path: "", model: "m", answer: `<html>`, wantErr: "check the base URL",
+			want: llm.Embedding{Tokens: 2},
 		},
 	}
 	for _, tt := range tests {
@@ -71,6 +89,7 @@ func TestEmbed(t *testing.T) {
 			embedding, err := embedder.Embed(context.Background(), []string{"a", "bcdefg"}, tt.query)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
+				assert.Equal(t, tt.want, embedding, "the provider counted the tokens of the refused answer")
 				return
 			}
 			require.NoError(t, err)
@@ -83,16 +102,18 @@ func TestEmbed(t *testing.T) {
 func TestEmbedReturnsTheServersError(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"error":"model \"x\" not found, try pulling it first"}`))
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"slow down"}`))
 	}))
 	defer server.Close()
 	embedder, err := llm.NewEmbedder(&llm.Config{Provider: "ollama", BaseURL: server.URL, Model: "x"})
 	require.NoError(t, err)
-	_, err = embedder.Embed(context.Background(), []string{"a"}, false)
+	embedding, err := embedder.Embed(context.Background(), []string{"a"}, false)
+	assert.Zero(t, embedding)
 	var apiErr *llm.APIError
 	require.ErrorAs(t, err, &apiErr)
-	assert.Equal(t, llm.APIError{StatusCode: 404, Message: `model "x" not found, try pulling it first`}, *apiErr)
+	assert.Equal(t, llm.APIError{StatusCode: 429, Message: "slow down", RetryAfter: 30 * time.Second}, *apiErr)
 }
 
 func TestNewEmbedderRefusesAProviderWithoutEmbeddings(t *testing.T) {

@@ -3,6 +3,7 @@ package semantic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/continua-ai/continua/internal/ai"
+	"github.com/continua-ai/continua/internal/ai/llm"
 	"github.com/continua-ai/continua/internal/ai/llm/llmtest"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store"
@@ -30,6 +32,7 @@ type world struct {
 	store   *sqlite.Store
 	service *ai.Service
 	server  *llmtest.EmbedServer
+	vector  func(text string) []float32
 	index   *Index
 	project uuid.UUID
 	trace   uuid.UUID
@@ -47,9 +50,10 @@ func newWorld(t *testing.T) *world {
 	w := &world{
 		store:   s,
 		service: ai.NewService(s, &config.AIConfig{Enabled: true, CredentialsFile: filepath.Join(t.TempDir(), "credentials.json")}),
-		server:  llmtest.NewEmbedServer(t, func(text string) []float32 { return []float32{1, float32(len(text))} }),
+		vector:  func(text string) []float32 { return []float32{1, float32(len(text))} },
 		project: testutil.CreateProject(t, s).ID,
 	}
+	w.server = llmtest.NewEmbedServer(t, func(text string) []float32 { return w.vector(text) })
 	w.restart(t)
 	w.trace = testutil.UpsertTrace(t, s, &store.UpsertTraceParams{ProjectID: w.project, TraceID: "t", Name: testutil.Ptr("checkout")}).ID
 	w.update(t, &ai.EmbeddingUpdate{Enabled: testutil.Ptr(true), Provider: testutil.Ptr("ollama"), BaseURL: &w.server.URL, Model: testutil.Ptr("fake")})
@@ -83,6 +87,13 @@ func (w *world) query(t *testing.T, text string) float64 {
 	_, coverage, err := w.index.Query(context.Background(), w.project, text)
 	require.NoError(t, err)
 	return coverage
+}
+
+func (w *world) vecIndex(t *testing.T) store.VecIndex {
+	t.Helper()
+	index, err := w.store.VecIndex(context.Background(), w.project, store.VecSpec{Model: "ollama/fake", Redacted: true})
+	require.NoError(t, err)
+	return index
 }
 
 // documents returns the texts that the server got, without those of queries.
@@ -132,9 +143,7 @@ func TestAStoppedCatchUpGoesOnWithoutGapsOrDuplicates(t *testing.T) {
 	before := len(w.documents("q"))
 	assert.InDelta(t, 1, w.query(t, "q"), 0)
 	assert.Equal(t, want, append(first, w.documents("q")[before:]...))
-	index, err := w.store.VecIndex(context.Background(), w.project, store.VecSpec{Model: "ollama/fake", Redacted: true})
-	require.NoError(t, err)
-	assert.Equal(t, store.VecIndex{Docs: int64(len(want)), Coverage: 1}, index)
+	assert.Equal(t, store.VecIndex{Docs: int64(len(want)), Coverage: 1, Stored: true}, w.vecIndex(t))
 	assert.Equal(t, int64(len(want)+2), w.tokens(t), "the two queries and each document, once")
 }
 
@@ -161,6 +170,15 @@ func TestANewModelRebuildsTheIndex(t *testing.T) {
 	require.NoError(t, w.service.Update(context.Background(), w.project, ai.Update{Redact: testutil.Ptr(false)}))
 	w.query(t, "q")
 	assert.Len(t, w.documents("q"), 6, "the redaction setting changes the text of the documents")
+}
+
+// A long name is cut as the other parts are, after the redaction.
+func TestDocumentTextCutsEachPart(t *testing.T) {
+	const email = "ana@example.com"
+	long := strings.Repeat("y", store.MaxVecText-8) + email + strings.Repeat("z", 60_000)
+	text := documentText(&store.VecDoc{Name: long, Message: long, Input: long, Output: long}, true)
+	assert.LessOrEqual(t, len(text), 4*store.MaxVecText+3)
+	assert.NotContains(t, text, "ana@")
 }
 
 // Nothing goes to a remote host before the user agrees, and then no secret does. A key of
@@ -215,6 +233,160 @@ func TestTheIndexStopsAtTheDailyCap(t *testing.T) {
 	assert.NoError(t, w.index.LastError(w.project))
 }
 
+// Queries that run at the same time do not go over the daily cap together.
+func TestParallelQueriesShareTheDailyCap(t *testing.T) {
+	w := newWorld(t)
+	require.NoError(t, w.service.Update(context.Background(), w.project, ai.Update{DailyTokenCap: testutil.Ptr(int64(3))}))
+	release := make(chan struct{})
+	w.server.Answer(func(*llmtest.EmbedRequest) int {
+		<-release
+		return http.StatusOK
+	})
+	const queries = 8
+	errs := make(chan error, queries)
+	for i := range queries {
+		go func() {
+			_, _, err := w.index.Query(context.Background(), w.project, fmt.Sprintf("q%d", i))
+			errs <- err
+		}()
+	}
+	for range queries - 3 {
+		require.ErrorIs(t, <-errs, ai.ErrDailyCap)
+	}
+	close(release)
+	for range 3 {
+		require.NoError(t, <-errs)
+	}
+	assert.Equal(t, int64(3), w.tokens(t))
+}
+
+// A document that the model refuses, or has no vector for, does not stop the index. The
+// other documents of its batch get their vectors, and the model does not see it again until
+// its text changes.
+func TestARefusedDocumentIsSkipped(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity, http.StatusOK} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			w := newWorld(t)
+			poison := func(text string) bool { return strings.Contains(text, "poison") }
+			w.server.Answer(func(request *llmtest.EmbedRequest) int {
+				if slices.ContainsFunc(request.Input, poison) {
+					return status
+				}
+				return http.StatusOK
+			})
+			w.vector = func(text string) []float32 {
+				if poison(text) {
+					return []float32{0, 0}
+				}
+				return []float32{1, 1}
+			}
+			for i := range 20 {
+				w.span(t, fmt.Sprintf("span-%02d", i), "x")
+			}
+			w.span(t, "poison-1", "x")
+			w.span(t, "poison-2", "x")
+			assert.InDelta(t, 1, w.query(t, "q"), 0)
+			require.NoError(t, w.index.LastError(w.project))
+			assert.Equal(t, store.VecIndex{Docs: 23, Skipped: 2, Coverage: 1, Stored: true}, w.vecIndex(t))
+			found, err := w.store.SearchSpans(context.Background(), store.SpanSearch{
+				Scope: store.BoundScope(w.project), Near: []float32{1, 1}, Limit: 50,
+			})
+			require.NoError(t, err)
+			assert.Len(t, found, 20)
+
+			before := len(w.server.Requests())
+			w.span(t, "poison-1", "x")
+			w.query(t, "q")
+			assert.Len(t, w.server.Requests(), before)
+			_, _, err = w.index.Query(context.Background(), w.project, "poison")
+			require.ErrorIs(t, err, ai.ErrProvider)
+		})
+	}
+}
+
+// The tokens of an answer that the index refuses count.
+func TestTheTokensOfARefusedAnswerCount(t *testing.T) {
+	w := newWorld(t)
+	w.query(t, "q")
+	require.Equal(t, int64(2), w.tokens(t), "the query and the trace")
+	w.vector = func(string) []float32 { return []float32{1, 2, 3} }
+	w.span(t, "ask", "x")
+	w.query(t, "q")
+	require.ErrorContains(t, w.index.LastError(w.project), "a vector of 3 numbers")
+	assert.Equal(t, int64(3), w.tokens(t))
+	w.vector = func(string) []float32 { return nil }
+	_, _, err := w.index.Query(context.Background(), w.project, "another query")
+	require.ErrorContains(t, err, "empty vector")
+	assert.Equal(t, int64(4), w.tokens(t))
+}
+
+// After a Retry-After of the server, no request goes out before its time, also not for a
+// query.
+func TestTheIndexWaitsAsTheServerAsks(t *testing.T) {
+	w := newWorld(t)
+	w.server.RetryAfter("60")
+	w.server.Answer(func(request *llmtest.EmbedRequest) int {
+		if request.Input[0] != "q" {
+			return http.StatusTooManyRequests
+		}
+		return http.StatusOK
+	})
+	w.query(t, "q")
+	var apiErr *llm.APIError
+	require.ErrorAs(t, w.index.LastError(w.project), &apiErr)
+	assert.Equal(t, time.Minute, apiErr.RetryAfter)
+	w.server.Answer(nil)
+	_, _, err := w.index.Query(context.Background(), w.project, "another query")
+	require.ErrorAs(t, err, &apiErr)
+	assert.Greater(t, apiErr.RetryAfter, 50*time.Second)
+	w.query(t, "q")
+	assert.Len(t, w.server.Requests(), 2)
+}
+
+func TestRetryDelay(t *testing.T) {
+	down := errors.New("the server is down")
+	assert.Equal(t, 5*time.Minute, retryDelay(down, 1))
+	assert.Equal(t, 10*time.Minute, retryDelay(down, 2))
+	assert.Equal(t, time.Hour, retryDelay(down, 100))
+	assert.Equal(t, 5*time.Minute, retryDelay(ai.ErrDailyCap, 100))
+	assert.Equal(t, 20*time.Second, retryDelay(&llm.APIError{RetryAfter: 20 * time.Second}, 3))
+	assert.Equal(t, time.Hour, retryDelay(&llm.APIError{RetryAfter: 24 * time.Hour}, 1))
+}
+
+// The message of a server can repeat the text of a document, so the log leaves it out.
+func TestTheLogHasNoServerMessage(t *testing.T) {
+	err := fmt.Errorf("%w: %w", ai.ErrProvider, &llm.APIError{StatusCode: 500, Message: "cannot read: card 4242"})
+	assert.Equal(t, "the model provider failed with HTTP status 500", withoutMessage(err).Error())
+	assert.Equal(t, ai.ErrDailyCap, withoutMessage(ai.ErrDailyCap))
+}
+
+// While ingest writes, the index leaves it most of the time.
+func TestTheIndexRestsWhileIngestWrites(t *testing.T) {
+	w := newWorld(t)
+	for i := range 2 * batchDocs {
+		w.span(t, fmt.Sprintf("before-%03d", i), "x")
+	}
+	var asked, answered []time.Time
+	w.server.Answer(func(request *llmtest.EmbedRequest) int {
+		if len(request.Input) == 1 {
+			return http.StatusOK
+		}
+		asked = append(asked, time.Now())
+		if len(asked) <= 2 {
+			for i := range batchDocs {
+				w.span(t, fmt.Sprintf("during-%d-%03d", len(asked), i), "x")
+			}
+		}
+		answered = append(answered, time.Now())
+		return http.StatusOK
+	})
+	w.query(t, "q")
+	require.Eventually(t, func() bool { return w.query(t, "q") == 1 }, 20*time.Second, 10*time.Millisecond)
+	w.index.Stop()
+	require.Greater(t, len(asked), 2)
+	assert.GreaterOrEqual(t, asked[2].Sub(answered[1]), restFactor*answered[1].Sub(asked[1]))
+}
+
 // The sweeper reads new spans after the first query, and ends when the user turns the
 // search off.
 func TestTheSweeperFollowsTheSetting(t *testing.T) {
@@ -253,7 +425,5 @@ func TestAFailedProviderLosesNothing(t *testing.T) {
 	assert.InDelta(t, 1, w.query(t, "q"), 0)
 
 	require.NoError(t, w.index.Delete(context.Background(), w.project))
-	index, err := w.store.VecIndex(context.Background(), w.project, store.VecSpec{Model: "ollama/fake", Redacted: true})
-	require.NoError(t, err)
-	assert.Zero(t, index.Docs)
+	assert.False(t, w.vecIndex(t).Stored)
 }

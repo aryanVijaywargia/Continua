@@ -100,7 +100,7 @@ func (s *Server) writeSemanticSettings(w http.ResponseWriter, r *http.Request, p
 		}
 		resp.Supported = true
 		resp.Index = AISemanticIndex{
-			Documents: index.Docs, Coverage: index.Coverage,
+			Stored: index.Stored, Documents: index.Docs, SkippedDocuments: index.Skipped, Coverage: index.Coverage,
 			RemainingDocuments: index.RemainingDocs, RemainingTokens: llm.EmbedTokens(index.RemainingBytes),
 		}
 		if err := s.semanticIndex().LastError(projectID); err != nil {

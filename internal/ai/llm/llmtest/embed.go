@@ -2,6 +2,7 @@ package llmtest
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -18,6 +19,7 @@ type EmbedServer struct {
 	mu       sync.Mutex
 	requests []EmbedRequest
 	answer   func(*EmbedRequest) int
+	header   http.Header
 }
 
 // EmbedRequest is one request that an EmbedServer got.
@@ -61,6 +63,13 @@ func (s *EmbedServer) Answer(answer func(*EmbedRequest) int) {
 	s.answer = answer
 }
 
+// RetryAfter makes each answer carry the Retry-After header value.
+func (s *EmbedServer) RetryAfter(value string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.header = http.Header{"Retry-After": {value}}
+}
+
 func (s *EmbedServer) embed(w http.ResponseWriter, r *http.Request) {
 	request := EmbedRequest{Path: r.URL.Path, Authorization: r.Header.Get("Authorization")}
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
@@ -70,6 +79,7 @@ func (s *EmbedServer) embed(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.requests = append(s.requests, request)
 	answer := s.answer
+	maps.Copy(w.Header(), s.header)
 	s.mu.Unlock()
 	if answer != nil {
 		if status := answer(&request); status != http.StatusOK {

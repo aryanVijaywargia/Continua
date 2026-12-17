@@ -2431,7 +2431,15 @@ class AISemanticIndex(BaseModel):
     The semantic index of the selected project.
     """
 
+    stored: bool = Field(
+        ...,
+        description="Whether the project has an index, also one of an earlier model or redaction setting. The other fields describe only the index of the current settings.",
+    )
     documents: int
+    skipped_documents: int = Field(
+        ...,
+        description="The documents that the embedding model refused, for example because the text is too long for it. A semantic search does not find them.",
+    )
     coverage: SearchIndexCoverage
     remaining_documents: int = Field(
         ...,

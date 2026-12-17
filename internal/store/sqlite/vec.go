@@ -99,7 +99,11 @@ func (s *Store) VecIndex(ctx context.Context, projectID uuid.UUID, spec store.Ve
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return store.VecIndex{}, err
 	}
-	var index store.VecIndex
+	hasIndex, existsErr := s.q.HasVecIndex(ctx, projectID)
+	if existsErr != nil {
+		return store.VecIndex{}, fmt.Errorf("look for a vector index: %w", existsErr)
+	}
+	index := store.VecIndex{Stored: hasIndex == 1}
 	var stale int64
 	if err == nil {
 		last, err := s.q.LastRowids(ctx)
@@ -110,7 +114,7 @@ func (s *Store) VecIndex(ctx context.Context, projectID uuid.UUID, spec store.Ve
 		if err != nil {
 			return store.VecIndex{}, fmt.Errorf("count the documents of the vector index: %w", err)
 		}
-		index.Docs, stale = docs.Docs, docs.Stale
+		index.Docs, index.Skipped, stale = docs.Docs, docs.Skipped, docs.Stale
 		if stale == 0 && state.SpansThrough >= last.Spans && state.TracesThrough >= last.Traces {
 			index.Coverage = 1
 			return index, nil
@@ -159,7 +163,7 @@ func (s *Store) NextVecBatch(ctx context.Context, projectID uuid.UUID, spec stor
 		return store.VecBatch{}, fmt.Errorf("list the changed documents: %w", err)
 	}
 
-	batch := store.VecBatch{ProjectID: projectID, Dim: int(state.Dim), Generation: state.Generation}
+	batch := store.VecBatch{ProjectID: projectID, Dim: int(state.Dim), Generation: state.Generation, LastSpan: last.Spans}
 	next := &batch.Next
 	next.TracesThrough = min(state.TracesThrough+vecWindow, last.Traces)
 	traces, err := q.ListNewVecTraces(ctx, platformsqlite.ListNewVecTracesParams{
@@ -220,11 +224,12 @@ func vecDoc(ctx context.Context, q *platformsqlite.Queries, projectID uuid.UUID,
 		if err != nil {
 			return store.VecDoc{}, err
 		}
-		if row.Name == nil && row.FirstError == nil {
+		if orEmpty(row.Name) == "" && orEmpty(row.FirstError) == "" {
 			return store.VecDoc{}, sql.ErrNoRows
 		}
 		return store.VecDoc{
-			ID: id, TraceRowID: -id, Name: orEmpty(row.Name), Message: orEmpty(row.FirstError), Hash: row.ContentHash,
+			ID: id, TraceRowID: -id, Name: orEmpty(row.Name), Message: orEmpty(row.FirstError),
+			Hash: row.ContentHash, Skipped: row.Skipped == 1,
 		}, nil
 	}
 	row, err := q.GetVecSpan(ctx, platformsqlite.GetVecSpanParams{SpanRowid: id, ProjectID: projectID})
@@ -233,7 +238,7 @@ func vecDoc(ctx context.Context, q *platformsqlite.Queries, projectID uuid.UUID,
 	}
 	return store.VecDoc{
 		ID: id, TraceRowID: row.TraceRowid, Version: row.Version, Name: row.Name, Message: orEmpty(row.StatusMessage),
-		Input: orEmpty(row.Input), Output: orEmpty(row.Output), Hash: row.ContentHash,
+		Input: orEmpty(row.Input), Output: orEmpty(row.Output), Hash: row.ContentHash, Skipped: row.Skipped == 1,
 	}, nil
 }
 
@@ -245,13 +250,8 @@ func orEmpty(text *string) string {
 }
 
 // SaveVecBatch implements store.VecStore.
-func (s *Store) SaveVecBatch(ctx context.Context, batch *store.VecBatch, usage *store.AIUsage) (saved bool, err error) {
+func (s *Store) SaveVecBatch(ctx context.Context, batch *store.VecBatch) (saved bool, err error) {
 	err = s.writeTx(ctx, func(tx *Tx) error {
-		if usage != nil {
-			if err := tx.q.AddAIUsage(ctx, platformsqlite.AddAIUsageParams(*usage)); err != nil {
-				return err
-			}
-		}
 		// A rowid that the batch read still names the same row while the generation holds.
 		advanced, err := tx.q.AdvanceVecState(ctx, platformsqlite.AdvanceVecStateParams{
 			SpansThrough: batch.Next.SpansThrough, TracesThrough: batch.Next.TracesThrough, RowsRead: batch.Next.RowsRead,
@@ -289,7 +289,7 @@ func (t *Tx) removeVecDoc(ctx context.Context, projectID uuid.UUID, id int64) er
 		return err
 	}
 	return t.q.PutVecDoc(ctx, platformsqlite.PutVecDocParams{
-		DocID: id, ProjectID: projectID, TraceRowid: doc.TraceRowID, ContentHash: doc.Hash, Stale: 1,
+		DocID: id, ProjectID: projectID, TraceRowid: doc.TraceRowID, ContentHash: doc.Hash, Stale: 1, Skipped: *boolInt(&doc.Skipped),
 	})
 }
 
@@ -304,9 +304,13 @@ func (t *Tx) putVecDoc(ctx context.Context, projectID uuid.UUID, doc *store.VecD
 		return err
 	}
 	if err := t.q.PutVecDoc(ctx, platformsqlite.PutVecDocParams{
-		DocID: doc.ID, ProjectID: projectID, TraceRowid: doc.TraceRowID, ContentHash: doc.Hash, Stale: *boolInt(&stale),
+		DocID: doc.ID, ProjectID: projectID, TraceRowid: doc.TraceRowID, ContentHash: doc.Hash,
+		Stale: *boolInt(&stale), Skipped: *boolInt(&doc.Skipped),
 	}); err != nil {
 		return err
+	}
+	if doc.Skipped {
+		return t.q.DeleteVec(ctx, doc.ID)
 	}
 	if doc.Vector == nil {
 		return nil

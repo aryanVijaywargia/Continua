@@ -23,12 +23,14 @@ CREATE TABLE span_vec_state (
 
 -- stale marks a document whose row changed after the index was created, also before the
 -- index read the row: the index embeds it when content_hash, the hash of its text, differs.
+-- skipped marks a document without a vector, because the model refused its text.
 CREATE TABLE span_vec_docs (
     doc_id       INTEGER PRIMARY KEY,
     project_id   TEXT    NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
     trace_rowid  INTEGER NOT NULL,
     content_hash TEXT    NOT NULL DEFAULT '',
-    stale        INTEGER NOT NULL DEFAULT 0
+    stale        INTEGER NOT NULL DEFAULT 0,
+    skipped      INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 CREATE INDEX idx_span_vec_docs_trace ON span_vec_docs (project_id, trace_rowid);
@@ -56,11 +58,14 @@ BEGIN
 END;
 
 -- A trace's document holds its name and the message of its first failed span.
-CREATE TRIGGER spans_vec_error_update AFTER UPDATE OF status_message ON spans
-WHEN NEW.status_message IS NOT OLD.status_message AND NEW.status IN ('failed', 'error')
+CREATE TRIGGER spans_vec_error_update AFTER UPDATE OF status_message, start_time ON spans
+WHEN NEW.status IN ('failed', 'error')
+    AND (NEW.status_message IS NOT OLD.status_message OR NEW.start_time IS NOT OLD.start_time)
+    AND EXISTS (SELECT 1 FROM span_vec_state WHERE project_id = NEW.project_id)
 BEGIN
-    UPDATE span_vec_docs SET stale = 1
-    WHERE doc_id = (SELECT -t.rowid FROM traces t WHERE t.id = NEW.trace_id);
+    INSERT INTO span_vec_docs (doc_id, project_id, trace_rowid, stale)
+    SELECT -t.rowid, NEW.project_id, t.rowid, 1 FROM traces t WHERE t.id = NEW.trace_id
+    ON CONFLICT (doc_id) DO UPDATE SET stale = 1;
 END;
 
 CREATE TRIGGER traces_vec_update AFTER UPDATE OF name, failed_spans ON traces

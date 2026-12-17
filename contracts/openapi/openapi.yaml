@@ -4175,11 +4175,22 @@ components:
     AISemanticIndex:
       type: object
       description: The semantic index of the selected project.
-      required: [documents, coverage, remaining_documents, remaining_tokens]
+      required: [stored, documents, skipped_documents, coverage, remaining_documents, remaining_tokens]
       properties:
+        stored:
+          type: boolean
+          description: >-
+            Whether the project has an index, also one of an earlier model or redaction
+            setting. The other fields describe only the index of the current settings.
         documents:
           type: integer
           format: int64
+        skipped_documents:
+          type: integer
+          format: int64
+          description: >-
+            The documents that the embedding model refused, for example because the text is too
+            long for it. A semantic search does not find them.
         coverage:
           $ref: '#/components/schemas/SearchIndexCoverage'
         remaining_documents:

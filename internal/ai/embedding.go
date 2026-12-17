@@ -197,10 +197,10 @@ type Embedder struct {
 	// ProviderName and Name are the provider and the model.
 	ProviderName string
 	Name         string
+	// BaseURL is the server of the model.
+	BaseURL string
 	// Spec is the index that the vectors belong to.
 	Spec store.VecSpec
-
-	baseURL string
 }
 
 // Embedder returns the configured embedding model. It fails with ErrSemanticOff until the
@@ -233,7 +233,7 @@ func (s *Service) Embedder(ctx context.Context, projectID uuid.UUID) (Embedder, 
 		return Embedder{}, err
 	}
 	return Embedder{
-		Embedder: embedder, ProviderName: cfg.provider, Name: cfg.model, Spec: cfg.spec(projectID), baseURL: cfg.baseURL,
+		Embedder: embedder, ProviderName: cfg.provider, Name: cfg.model, BaseURL: cfg.baseURL, Spec: cfg.spec(projectID),
 	}, nil
 }
 
@@ -252,7 +252,7 @@ func (s *Service) CheckEmbed(ctx context.Context, projectID uuid.UUID, e *Embedd
 	if cfg.consentRequired() {
 		return &ConsentError{Host: remoteHost(cfg.baseURL)}
 	}
-	if cfg.spec(projectID) != e.Spec || cfg.baseURL != e.baseURL {
+	if cfg.spec(projectID) != e.Spec || cfg.baseURL != e.BaseURL {
 		return errors.New("the settings of the semantic search changed: search again")
 	}
 	limit, err := dailyTokenCap(cfg.stored)

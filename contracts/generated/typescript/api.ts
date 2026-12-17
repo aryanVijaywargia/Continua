@@ -1915,8 +1915,15 @@ export interface components {
         };
         /** @description The semantic index of the selected project. */
         AISemanticIndex: {
+            /** @description Whether the project has an index, also one of an earlier model or redaction setting. The other fields describe only the index of the current settings. */
+            stored: boolean;
             /** Format: int64 */
             documents: number;
+            /**
+             * Format: int64
+             * @description The documents that the embedding model refused, for example because the text is too long for it. A semantic search does not find them.
+             */
+            skipped_documents: number;
             coverage: components["schemas"]["SearchIndexCoverage"];
             /**
              * Format: int64

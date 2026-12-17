@@ -81,6 +81,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteSomeVecDocsStmt, err = db.PrepareContext(ctx, deleteSomeVecDocs); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteSomeVecDocs: %w", err)
 	}
+	if q.deleteVecStmt, err = db.PrepareContext(ctx, deleteVec); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteVec: %w", err)
+	}
 	if q.deleteVecDocStmt, err = db.PrepareContext(ctx, deleteVecDoc); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteVecDoc: %w", err)
 	}
@@ -143,6 +146,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getVecTraceStmt, err = db.PrepareContext(ctx, getVecTrace); err != nil {
 		return nil, fmt.Errorf("error preparing query GetVecTrace: %w", err)
+	}
+	if q.hasVecIndexStmt, err = db.PrepareContext(ctx, hasVecIndex); err != nil {
+		return nil, fmt.Errorf("error preparing query HasVecIndex: %w", err)
 	}
 	if q.indexNewRowsStmt, err = db.PrepareContext(ctx, indexNewRows); err != nil {
 		return nil, fmt.Errorf("error preparing query IndexNewRows: %w", err)
@@ -376,6 +382,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteSomeVecDocsStmt: %w", cerr)
 		}
 	}
+	if q.deleteVecStmt != nil {
+		if cerr := q.deleteVecStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteVecStmt: %w", cerr)
+		}
+	}
 	if q.deleteVecDocStmt != nil {
 		if cerr := q.deleteVecDocStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteVecDocStmt: %w", cerr)
@@ -479,6 +490,11 @@ func (q *Queries) Close() error {
 	if q.getVecTraceStmt != nil {
 		if cerr := q.getVecTraceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getVecTraceStmt: %w", cerr)
+		}
+	}
+	if q.hasVecIndexStmt != nil {
+		if cerr := q.hasVecIndexStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing hasVecIndexStmt: %w", cerr)
 		}
 	}
 	if q.indexNewRowsStmt != nil {
@@ -759,6 +775,7 @@ type Queries struct {
 	deleteAIThreadStmt                     *sql.Stmt
 	deleteProjectStmt                      *sql.Stmt
 	deleteSomeVecDocsStmt                  *sql.Stmt
+	deleteVecStmt                          *sql.Stmt
 	deleteVecDocStmt                       *sql.Stmt
 	deleteVecStateStmt                     *sql.Stmt
 	getAIRunStmt                           *sql.Stmt
@@ -780,6 +797,7 @@ type Queries struct {
 	getVecSpanStmt                         *sql.Stmt
 	getVecStateStmt                        *sql.Stmt
 	getVecTraceStmt                        *sql.Stmt
+	hasVecIndexStmt                        *sql.Stmt
 	indexNewRowsStmt                       *sql.Stmt
 	insertAIStepStmt                       *sql.Stmt
 	insertInterruptedAIStepsStmt           *sql.Stmt
@@ -849,6 +867,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteAIThreadStmt:                     q.deleteAIThreadStmt,
 		deleteProjectStmt:                      q.deleteProjectStmt,
 		deleteSomeVecDocsStmt:                  q.deleteSomeVecDocsStmt,
+		deleteVecStmt:                          q.deleteVecStmt,
 		deleteVecDocStmt:                       q.deleteVecDocStmt,
 		deleteVecStateStmt:                     q.deleteVecStateStmt,
 		getAIRunStmt:                           q.getAIRunStmt,
@@ -870,6 +889,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getVecSpanStmt:                         q.getVecSpanStmt,
 		getVecStateStmt:                        q.getVecStateStmt,
 		getVecTraceStmt:                        q.getVecTraceStmt,
+		hasVecIndexStmt:                        q.hasVecIndexStmt,
 		indexNewRowsStmt:                       q.indexNewRowsStmt,
 		insertAIStepStmt:                       q.insertAIStepStmt,
 		insertInterruptedAIStepsStmt:           q.insertInterruptedAIStepsStmt,

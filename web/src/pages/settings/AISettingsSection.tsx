@@ -138,6 +138,7 @@ function AISettingsForm({
   settings: AISettings;
   setSettings: SetSettings;
 }) {
+  const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Draft>({});
   // The new key lives only in this state until Save sends it; the server
   // never returns it.
@@ -268,6 +269,8 @@ function AISettingsForm({
     start('redact');
     try {
       setSettings(await updateAISettings({ redact }));
+      // The semantic index follows the flag.
+      void queryClient.invalidateQueries({ queryKey: ['ai-semantic', projectId ?? null] });
     } catch (err) {
       setError(`Changing redaction failed: ${errorMessage(err)}`);
     }

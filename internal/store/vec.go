@@ -24,10 +24,11 @@ type VecStore interface {
 	// fails with ErrNotFound when the project has no index of spec.
 	NextVecBatch(ctx context.Context, projectID uuid.UUID, spec VecSpec, limit int) (VecBatch, error)
 	// SaveVecBatch stores the documents of batch and moves the index past them, in one write
-	// transaction, and adds usage to its day when it is not nil. It stores only usage, and
-	// returns false, when the index changed after NextVecBatch read the batch.
-	SaveVecBatch(ctx context.Context, batch *VecBatch, usage *AIUsage) (saved bool, err error)
-	// DeleteVecIndex deletes the project's index, if it has one.
+	// transaction. It stores nothing, and returns false, when the index changed after
+	// NextVecBatch read the batch.
+	SaveVecBatch(ctx context.Context, batch *VecBatch) (saved bool, err error)
+	// DeleteVecIndex deletes the project's index, of any spec. A new index that another call
+	// prepares meanwhile stays.
 	DeleteVecIndex(ctx context.Context, projectID uuid.UUID) error
 	// AddAIUsage adds usage to its day.
 	AddAIUsage(ctx context.Context, usage *AIUsage) error
@@ -36,7 +37,8 @@ type VecStore interface {
 // ErrNoVecStore reports a semantic search on a store that is not a VecStore.
 var ErrNoVecStore = errors.New("semantic search is not supported on this store: it needs the default SQLite store")
 
-// MaxVecText is the most bytes of a span's input, and of its output, in its document.
+// MaxVecText is the most bytes of each part of a document: the name, the message, the input
+// and the output.
 const MaxVecText = 2048
 
 // VecSpec is what makes the vectors of an index comparable.
@@ -49,8 +51,8 @@ type VecSpec struct {
 
 // VecIndex is the state of a project's vector index.
 type VecIndex struct {
-	// Docs is the number of documents with a vector or waiting for one.
-	Docs int64
+	// Docs is the number of documents, and Skipped of those that the model refused.
+	Docs, Skipped int64
 	// Coverage is the part of the project's spans and traces that the index has read, from 0
 	// to 1. Those that get no document count too.
 	Coverage float64
@@ -58,10 +60,12 @@ type VecIndex struct {
 	// embed, and their text, from the project's newest traces.
 	RemainingDocs  int64
 	RemainingBytes int64
+	// Stored reports that the project has an index of any spec.
+	Stored bool
 }
 
 // VecBatch is a step of the index: the documents to embed, and where the index is after
-// them. Set Hash and Vector of each document before SaveVecBatch.
+// them. Before SaveVecBatch, set Hash of each document, and Vector or Skipped.
 type VecBatch struct {
 	ProjectID uuid.UUID
 	// Dim is the dimension of the vectors of the index.
@@ -75,6 +79,8 @@ type VecBatch struct {
 	Generation int64
 	// Done reports that nothing is left after the batch.
 	Done bool
+	// LastSpan is the rowid of the newest span of all projects. It grows while spans come in.
+	LastSpan int64
 }
 
 // VecCursor counts what an index has read: every span and trace up to a rowid.
@@ -99,4 +105,6 @@ type VecDoc struct {
 	Hash string
 	// Vector is the new vector; nil keeps the stored one.
 	Vector []float32
+	// Skipped reports that the model refused the text, so the document has no vector.
+	Skipped bool
 }

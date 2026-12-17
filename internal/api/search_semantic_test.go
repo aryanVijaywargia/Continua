@@ -283,10 +283,28 @@ func TestSemanticSettings(t *testing.T) {
 	w.turnOn(t)
 	w.spanNames(t, `{"query":"refund","mode":"semantic"}`)
 	settings = read()
-	assert.Equal(t, AISemanticIndex{Documents: 2, Coverage: 1}, settings.Index)
+	assert.Equal(t, AISemanticIndex{Stored: true, Documents: 2, Coverage: 1}, settings.Index)
 	assert.Equal(t, int64(3), settings.TokensToday)
 
+	status, answer = w.call(t, http.MethodPut, "/api/ai/semantic", `{"model":"fake-2"}`, nil)
+	require.Equal(t, http.StatusOK, status, answer)
+	settings = read()
+	assert.True(t, settings.Index.Stored, "the vectors of the earlier model are still in the file")
+	assert.Zero(t, settings.Index.Documents)
 	status, answer = w.call(t, http.MethodDelete, "/api/ai/semantic/index", "", nil)
 	require.Equal(t, http.StatusOK, status, answer)
-	assert.Zero(t, read().Index.Documents)
+	assert.False(t, read().Index.Stored)
+
+	// Redaction deletes the vectors of the texts with their secrets, and only those.
+	for _, step := range []struct {
+		redact string
+		stored bool
+	}{{"false", true}, {"true", false}, {"true", true}} {
+		if step.stored {
+			w.spanNames(t, `{"query":"refund","mode":"semantic"}`)
+		}
+		status, answer = w.call(t, http.MethodPut, "/api/ai/settings", `{"redact":`+step.redact+`}`, nil)
+		require.Equal(t, http.StatusOK, status, answer)
+		assert.Equal(t, step.stored, read().Index.Stored, step)
+	}
 }
