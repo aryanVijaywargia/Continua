@@ -4,8 +4,8 @@
 - pip picks the wheel for this machine from <wheels dir>. `import continua` works, and the
   `continua` command is the binary: `continua --version` answers, and the server starts with
   an empty CONTINUA_HOME and reports the same version at GET /api/health.
-- The pure-Python wheel and the sdist: `import continua` works, and the `continua` command
-  fails and says where to get the binary.
+- The pure-Python wheel and the sdist: `import continua` works, and there is no `continua`
+  command, because it could replace or hide a real one.
 
 It creates the environments in a temporary directory. pip gets the dependencies from PyPI.
 
@@ -31,8 +31,8 @@ assert continua.__version__ == version("{PACKAGE}"), continua.__version__
 """
 
 
-def create_environment(path: Path, *pip_commands: list[str]) -> str:
-    """Create a virtual environment, run pip, and return its `continua` command."""
+def create_environment(path: Path, *pip_commands: list[str]) -> str | None:
+    """Create a virtual environment, run pip, and return its `continua` command, if any."""
     subprocess.run([sys.executable, "-m", "venv", str(path)], check=True)
     commands = path / ("Scripts" if os.name == "nt" else "bin")
     python = str(commands / "python")
@@ -40,9 +40,7 @@ def create_environment(path: Path, *pip_commands: list[str]) -> str:
         pip = [python, "-m", "pip", "install", "--disable-pip-version-check", *arguments]
         subprocess.run(pip, check=True)
     subprocess.run([python, "-I", "-c", IMPORT_CHECK], check=True, cwd=path)
-    command = shutil.which("continua", path=str(commands))
-    assert command, f"no continua command in {commands}"
-    return command
+    return shutil.which("continua", path=str(commands))
 
 
 def check_server(command: str, version: str, home: Path) -> None:
@@ -73,12 +71,6 @@ def check_server(command: str, version: str, home: Path) -> None:
     assert (home / "continua.db").is_file()
 
 
-def check_missing_binary(command: str) -> None:
-    result = subprocess.run([command, "--version"], capture_output=True, text=True)
-    assert result.returncode == 1, result
-    assert "does not contain the continua binary" in result.stderr, result
-
-
 def main() -> None:
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -96,13 +88,15 @@ def main() -> None:
             ["--no-index", "--no-deps", "--find-links", str(wheels), PACKAGE],
             [PACKAGE],
         )
+        assert command, "the platform wheel installed no continua command"
         # It prints "continua <version> (commit: ..., built: ...)".
         output = subprocess.run([command, "--version"], check=True, capture_output=True, text=True)
         print(f"wheel-smoke: {command}: {output.stdout.strip()}", flush=True)
         check_server(command, output.stdout.split()[1], work / "home")
 
         for package in (pure_wheel, sdist):
-            check_missing_binary(create_environment(work / package.name, [str(package)]))
+            command = create_environment(work / package.name, [str(package)])
+            assert command is None, f"{package.name} installed {command}"
 
     print("wheel-smoke: the platform wheel, the pure-Python wheel and the sdist work")
 

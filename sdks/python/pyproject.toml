@@ -2,8 +2,6 @@
 name = "continua-sdk"
 # The release tag must name this version: the binary takes its version from the tag (release.yml).
 version = "0.2.0"
-# hatch_build.py sets project.scripts.
-dynamic = ["scripts"]
 description = "Python SDK for Continua — AI-agent observability and durable-engine control"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -65,10 +63,8 @@ dev-mode-dirs = ["src"]
 packages = ["src/continua"]
 artifacts = ["src/continua/py.typed"]
 
-# hatch_build.py, which also sets the `continua` command, adds the binary to a release wheel.
+# hatch_build.py adds the `continua` binary to a release wheel.
 [tool.hatch.build.targets.wheel.hooks.custom]
-
-[tool.hatch.metadata.hooks.custom]
 
 [tool.uv]
 default-groups = ["dev"]

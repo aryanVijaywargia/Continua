@@ -5,6 +5,9 @@ It puts the binary of each `continua_<version>_<os>_<arch>` archive in <dist dir
 for that platform, and compiles nothing. It also builds the pure-Python wheel and the sdist,
 for every other platform. It needs `uv`, and publishes nothing.
 
+It stops when an archive is missing, and when the archives of a release do not have the version
+of this package. The archives of a snapshot can have any version.
+
 Usage: python3 scripts/build_wheels.py <dist dir> <output dir>
 Example, from the repository root:
     make release-snapshot && python3 sdks/python/scripts/build_wheels.py dist dist/wheels
@@ -21,7 +24,33 @@ import zipfile
 from pathlib import Path
 
 SDK = Path(__file__).resolve().parent.parent
-ARCHIVE = re.compile(r"continua_.+_(darwin|linux|windows)_(amd64|arm64)\.(?:tar\.gz|zip)")
+ARCHIVE = re.compile(r"continua_(.+)_(darwin|linux|windows)_(amd64|arm64)\.(?:tar\.gz|zip)")
+TARGETS = [(goos, cpu) for goos in ("darwin", "linux", "windows") for cpu in ("amd64", "arm64")]
+
+
+def uv_version(*arguments: str) -> str:
+    command = ["uv", "version", "--short", "--project", str(SDK), *arguments]
+    return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def find_archives(dist: Path) -> dict[tuple[str, str], Path]:
+    """Return the archive of each target in `dist`, or exit."""
+    names = [(path, ARCHIVE.fullmatch(path.name)) for path in sorted(dist.iterdir())]
+    archives = [(match[2], match[3], match[1], path) for path, match in names if match]
+    versions = {version for _, _, version, _ in archives}
+    if sorted((goos, cpu) for goos, cpu, _, _ in archives) != TARGETS or len(versions) != 1:
+        expected = ", ".join(f"{goos}_{cpu}" for goos, cpu in TARGETS)
+        found = ", ".join(path.name for *_, path in archives) or "none"
+        sys.exit(
+            f"build_wheels: expected one archive for each of {expected}, all of one version, "
+            f"in {dist}. Found: {found}"
+        )
+    version = versions.pop()
+    # uv writes a version such as 0.2.0-rc.1 as 0.2.0rc1. --dry-run changes no file.
+    package = uv_version()
+    if "-SNAPSHOT-" not in version and uv_version("--frozen", "--dry-run", version) != package:
+        sys.exit(f"build_wheels: the archives are continua {version}, but the package is {package}")
+    return {(goos, cpu): path for goos, cpu, _, path in archives}
 
 
 def macos_minimum(binary: bytes) -> str:
@@ -67,16 +96,11 @@ def main() -> None:
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     dist, out = Path(sys.argv[1]), Path(sys.argv[2]).resolve()
-    archives = [
-        (path, match) for path in sorted(dist.iterdir()) if (match := ARCHIVE.fullmatch(path.name))
-    ]
-    if not archives:
-        sys.exit(f"build_wheels: no continua archives in {dist}")
+    archives = find_archives(dist)
 
     build(out, "--sdist")
     build(out, "--wheel")
-    for archive, match in archives:
-        goos, goarch = match.groups()
+    for (goos, goarch), archive in archives.items():
         contents = read_binary(archive)
         with tempfile.TemporaryDirectory() as work:
             binary = Path(work) / ("continua.exe" if goos == "windows" else "continua")

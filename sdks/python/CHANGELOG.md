@@ -34,8 +34,8 @@ pass `project=` or set `CONTINUA_PROJECT`.
 
 New: the release wheels for macOS, Linux, and Windows on amd64 and arm64 also contain the
 Continua server, as the `continua` command (#465). The server and the SDK have the same
-version. On other platforms, and in an install from source, `continua` prints where to get
-the server and exits with status 1.
+version. An install on another platform, or from source, gives only the SDK and no `continua`
+command.
 
 Fixed: one value that JSON cannot encode, such as a `datetime`, a set, or `NaN`, no
 longer drops the whole batch (#640).

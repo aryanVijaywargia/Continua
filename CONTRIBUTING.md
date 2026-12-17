@@ -47,7 +47,9 @@ so that the release commits the cask to main.
 
 `build_wheels.py` compiles nothing. It makes 8 files: one wheel for each archive, with the SDK
 and the `continua` binary, and the pure-Python wheel and the sdist, for every other platform.
-Those two contain no binary: their `continua` command prints where to get it.
+Those two give only the SDK and install no `continua` command: users get the binary with
+Homebrew, with `install.sh`, or from the releases page. The script stops when one of the 6
+archives is missing, or when the archives of a release do not have the version of the package.
 
 **One version.** The binary and the Python package of a release have the same version.
 GoReleaser takes it from the tag, and the package from `sdks/python/pyproject.toml`. The
@@ -60,7 +62,8 @@ release workflow stops before it publishes anything when the two differ. For eac
 2. Push the tag `v<version>` on that commit of main.
 
 **PyPI.** The release workflow builds and tests the wheels, but does not publish them. These
-steps are for the repository owner:
+steps are for the repository owner. They need the Actions pull-request setting above: without
+it the `publish` job fails, and GitHub then skips every job that needs `publish`.
 
 1. Choose the PyPI name. The package is `continua-sdk`, which this repository published as
    0.1.0. The PyPI project `continua` belongs to another author, so `pip install continua`
@@ -68,10 +71,12 @@ steps are for the repository owner:
    `PACKAGE` in `wheel_smoke.py`.
 2. On PyPI, add a trusted publisher to the project, for the workflow `release.yml` and the
    environment `pypi` of this repository.
-3. Add a job to `release.yml` that runs after `publish`. It downloads the archives of the
-   release, checks them against the checksum file, runs `build_wheels.py`, and runs
-   `uv publish` on the 8 files. Do not publish the `snapshot-wheels` artifact: its wheels have
-   the version of the release, but a snapshot binary.
+3. Add two jobs to `release.yml`. The first needs `publish` and has no `id-token` permission.
+   It downloads the archives of the release, checks them against the checksum file, runs
+   `build_wheels.py`, and uploads the 8 files as an artifact. The second needs the first, has
+   only `id-token: write` and the environment `pypi`, and runs `uv publish` on that artifact.
+   So no build code runs in the job that can publish. Do not publish the `snapshot-wheels`
+   artifact: its wheels have the version of the release, but a snapshot binary.
 4. Delete `.github/workflows/python-sdk-release.yml` in the same pull request. A `python-sdk-v*`
    tag publishes only the pure-Python package, without a check that a binary of that version
    exists.

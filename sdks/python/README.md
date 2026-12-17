@@ -12,13 +12,18 @@ and run control (`EngineControlClient`) only; workflow authoring remains in Go.
 pip install continua-sdk
 ```
 
-A release wheel for macOS 12 or later, Linux, or Windows, on amd64 or arm64, also contains
-the Continua server with the debugger UI. One install then gives `import continua` and the
+Version 0.1.0 contains the client library only. From the first release with platform wheels
+on, the wheel for macOS 12 or later, Linux, or Windows, on amd64 or arm64, also contains the
+Continua server with the debugger UI. One install then gives `import continua` and the
 `continua` command, and both have the same version.
 
 On any other platform, and when pip builds the package from source, you get the client
-library only. The `continua` command then prints where to get the server and exits with
-status 1.
+library only, and no `continua` command. Get the server with Homebrew, with `install.sh`, or
+from the releases page: see the
+[installation guide](https://www.continua.in/docs/guides/installation).
+
+On Linux, `pip install --user` of a platform wheel replaces a `continua` that `install.sh` put
+in `~/.local/bin`, and `pip uninstall` then removes it.
 
 ## Quick Start
 

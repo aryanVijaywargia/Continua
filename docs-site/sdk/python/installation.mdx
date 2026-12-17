@@ -19,9 +19,13 @@ key, so install 0.2.0 from the checkout until it is published.
 
 The package targets Python 3.10+ and depends only on `httpx` and `pydantic`.
 
-An install from the checkout does not contain the server. Its `continua` command only prints
-where to [get the binary](/guides/installation). If you installed `continua` another way, run
-it by its full path or outside the virtual environment.
+An install from the checkout gives only the SDK. It does not contain the server and adds no
+`continua` command. Get the binary with Homebrew, with the install script, or from the
+releases page: see [Installation](/guides/installation#release-build).
+
+From the first release with platform wheels on, the wheels for macOS, Linux and Windows also
+contain the `continua` binary. On Linux, `pip install --user` of such a wheel replaces a
+`continua` that the install script put in `~/.local/bin`, and `pip uninstall` then removes it.
 
 ## Initialize
 
