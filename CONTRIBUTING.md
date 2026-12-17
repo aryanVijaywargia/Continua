@@ -40,14 +40,15 @@ arm64: 6 archives and a checksum file. Each binary embeds the web UI.
   Homebrew cask `Casks/continua.rb`, and uploads the Python packages to PyPI. Merge that pull
   request to release the cask.
 
-**Before the first `v*` tag**, the repository owner does these two steps:
+**Repository setup.** The owner did these two steps before `v0.2.0`. Check them again when the
+repository, the workflow or the PyPI project changes:
 
 1. Turn on Settings > Actions > General > "Allow GitHub Actions to create and approve pull
    requests". The rulesets on main take changes only through a pull request, and without this
    setting GitHub Actions cannot open one: the tag still publishes the GitHub release and
    pushes the cask branch, but then the `publish` job fails and nothing goes to PyPI.
 2. On PyPI, add a trusted publisher to the project `continua-sdk`: owner `aryanVijaywargia`,
-   repository `Continua`, workflow `release.yml`, environment `pypi`. Remove the publisher for
+   repository `Continua`, workflow `release.yml`, environment `pypi`. Remove the old publisher for
    `python-sdk-release.yml`, which published 0.1.0. That workflow is gone from main, but a
    `python-sdk-v*` tag on an older commit or on `hosted` still runs it, and it would publish a
    package without the binary.
