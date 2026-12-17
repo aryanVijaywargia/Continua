@@ -69,6 +69,8 @@ setup: ## Install all dependencies
 generate: ## Generate ALL code (contracts, sqlc, API types)
 	@echo "==> Generating contracts..."
 	pnpm --filter @continua/contracts generate
+	@echo "==> Generating the tool registry..."
+	go run ./tools/toolgen contracts/openapi/openapi.bundle.yaml internal/tools/registry_gen.go
 	@echo "==> Generating platform database code..."
 	cd db/platform && $(SQLC) generate
 	@echo "==> Generating engine database code..."
