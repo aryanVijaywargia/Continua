@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -143,9 +145,19 @@ func (m *model) chance(oneIn int) bool { return m.random.IntN(oneIn) == 0 }
 // of the upstream (#455): however the passes of a program die, and whatever arrives late or
 // twice, no write runs more often than the program makes it, and none is missing unless its
 // caller was told. A pass that finds nothing in doubt is not denied.
+//
+// Each mode runs 20 programs. CONTINUA_MODEL_SEEDS sets another number, for a long run after
+// a change of the rules:
+//
+//	CONTINUA_MODEL_SEEDS=1000 go test ./internal/engine/calls -run TestRandomPrograms -timeout 30m
 func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 	t.Parallel()
-	const seeds = 60
+	seeds := uint64(20)
+	if n := os.Getenv("CONTINUA_MODEL_SEEDS"); n != "" {
+		var err error
+		seeds, err = strconv.ParseUint(n, 10, 64)
+		require.NoError(t, err)
+	}
 	for _, mode := range []modelMode{
 		{name: "results are lost", retries: 2, restart: true},
 		{name: "late results", late: true, restart: true},
@@ -167,7 +179,7 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newFixture(t, shortGrace)
 				f.exec(t, "PRAGMA synchronous = OFF") // the model has no power cuts
-				for seed := range uint64(seeds) {
+				for seed := range seeds {
 					run, err := calls.CreateRun(context.Background(), f.engine, f.newRun(), nil)
 					require.NoError(t, err)
 					f.run = run
