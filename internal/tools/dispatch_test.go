@@ -177,6 +177,25 @@ func TestCall_EveryToolDispatches(t *testing.T) {
 				assert.Equal(t, "span.input", result["input"].(map[string]any)["source"])
 			},
 		},
+		"get_trace_digest": {
+			args: map[string]any{"id": w.baseline.ID},
+			check: func(t *testing.T, result map[string]any) {
+				assert.Equal(t, traceURL, result["trace"].(map[string]any)["url"])
+				path := result["slowest_path"].([]any)
+				require.Len(t, path, 1)
+				assert.Equal(t, traceURL+"&span=s-llm", path[0].(map[string]any)["url"])
+			},
+		},
+		"find_in_trace": {
+			args: map[string]any{"id": w.baseline.ID, "pattern": "Three", "fields": []string{"input", "output"}},
+			check: func(t *testing.T, result map[string]any) {
+				matches := result["matches"].([]any)
+				require.Len(t, matches, 1)
+				match := matches[0].(map[string]any)
+				assert.Equal(t, traceURL+"&span=s-llm", match["url"])
+				assert.Equal(t, map[string]any{"untrusted": true, "source": "span.snippet", "text": "Three items."}, match["snippet"])
+			},
+		},
 		"get_trace_events": {
 			args: map[string]any{"id": w.baseline.ID, "limit": 100},
 			check: func(t *testing.T, result map[string]any) {
@@ -222,6 +241,71 @@ func TestCall_EveryToolDispatches(t *testing.T) {
 	assert.Len(t, cases, len(tools.Registry), "a case names no tool")
 }
 
+// A model that follows next_offset reads the whole payload: no window is so large that
+// the dispatcher cuts it.
+func TestCall_GetSpanWindowsHoldTheWholeText(t *testing.T) {
+	w := newWorld(t)
+	for name, text := range map[string]string{
+		"cjk":     strings.Repeat("漢字", 7500),
+		"emoji":   strings.Repeat("😀", 9000),
+		"control": strings.Repeat("\x01\x1b", 4500),
+		"escaped": strings.Repeat("\"\\\n<&>", 2500),
+	} {
+		t.Run(name, func(t *testing.T) {
+			w.seed(t, w.project.ID, &ingest.IngestRequest{
+				BatchKey: name,
+				Traces:   []ingest.TraceInput{{TraceID: name, StartTime: &t0}},
+				Spans:    []ingest.SpanInput{{TraceID: name, SpanID: name, Name: name, StartTime: t0, Input: text}},
+			})
+			trace := testutil.TraceByExternalID(t, w.store, w.project.ID, name)
+			args := map[string]any{
+				"id": trace.ID, "span_uuid": w.spans(t, w.project.ID, trace.ID)[0].ID,
+				"json_path": "input", "max_chars": 10000, "offset": 0,
+			}
+
+			var read strings.Builder
+			for args["offset"] != nil {
+				result := w.call(t, "get_span", args)
+				require.NotContains(t, result, "truncated")
+				window := result["text"].(map[string]any)
+				require.Equal(t, "span.payload", window["source"])
+				require.NotEmpty(t, window["text"])
+				read.WriteString(window["text"].(string))
+				args["offset"] = result["next_offset"]
+			}
+			assert.Equal(t, text, read.String())
+		})
+	}
+}
+
+// The digest of a deep failed trace fits the tool's limit, so its omitted counts hold.
+func TestCall_DigestOfADeepTraceIsNotCut(t *testing.T) {
+	w := newWorld(t)
+	batch := &ingest.IngestRequest{BatchKey: "deep", Traces: []ingest.TraceInput{{TraceID: "deep", Status: testutil.StrPtr("failed"), StartTime: &t0}}}
+	var parent *string
+	for i := range 60 {
+		spanID := uuid.NewString()
+		batch.Spans = append(batch.Spans, ingest.SpanInput{
+			TraceID: "deep", SpanID: spanID, ParentSpanID: parent, Name: strings.Repeat("lookup_orders ", 1000), Type: testutil.StrPtr("tool"),
+			Status: testutil.StrPtr("failed"), StatusMessage: testutil.StrPtr(strings.Repeat("connection refused ", 20)),
+			StartTime: t0, EndTime: testutil.Ptr(t0.Add(time.Duration(60-i/59) * time.Second)), // The deepest span fails first.
+		})
+		parent = &spanID
+	}
+	w.seed(t, w.project.ID, batch)
+	trace := testutil.TraceByExternalID(t, w.store, w.project.ID, "deep")
+
+	result := w.call(t, "get_trace_digest", map[string]any{"id": trace.ID})
+	require.NotContains(t, result, "truncated")
+	assert.Len(t, result["slowest_path"], 6)
+	assert.EqualValues(t, 54, result["slowest_path_omitted"])
+	failure := result["failure"].(map[string]any)
+	assert.EqualValues(t, 54, failure["breadcrumb_omitted"])
+	breadcrumb := failure["breadcrumb"].([]any)
+	require.Len(t, breadcrumb, 6)
+	assert.Equal(t, *parent, breadcrumb[5].(map[string]any)["span_id"], "the breadcrumb ends with the failed span")
+}
+
 // A call reads the caller's project only: an id from another project is not found,
 // lists hold no row of it, and no argument can name a project.
 func TestCall_StaysInTheCallersProject(t *testing.T) {
@@ -238,6 +322,8 @@ func TestCall_StaysInTheCallersProject(t *testing.T) {
 		{"list_spans", map[string]any{"id": w.otherTrace.ID}},
 		{"get_span", map[string]any{"id": w.otherTrace.ID, "span_uuid": w.otherSpan.ID}},
 		{"get_span", map[string]any{"id": w.baseline.ID, "span_uuid": w.otherSpan.ID}},
+		{"get_trace_digest", map[string]any{"id": w.otherTrace.ID}},
+		{"find_in_trace", map[string]any{"id": w.otherTrace.ID, "pattern": "Three"}},
 		{"get_trace_events", map[string]any{"id": w.otherTrace.ID}},
 		{"get_session", map[string]any{"id": otherSession}},
 		{"get_session_narrative", map[string]any{"id": otherSession}},
