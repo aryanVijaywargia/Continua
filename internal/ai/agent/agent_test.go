@@ -84,13 +84,21 @@ func newWorld(t *testing.T, turns ...llmtest.Turn) *world {
 	w.models = &models{model: ai.Model{Provider: w.script, ProviderName: "fake", Name: t.Name(), Remote: true}}
 	w.Runner = NewRunner(s, w.models, w.api)
 	t.Cleanup(w.Stop)
-	w.api.HandleFunc("GET /api/traces/{id}", func(rw http.ResponseWriter, r *http.Request) {
-		if r.PathValue("id") != traceID.String() {
-			answer(rw, http.StatusNotFound, map[string]any{"code": "not_found", "message": "Trace not found"})
-			return
-		}
-		answer(rw, http.StatusOK, map[string]any{"id": traceID, "name": "checkout", "status": "failed", "input": "pay for the cart"})
-	})
+	trace := map[string]any{"id": traceID, "name": "checkout", "status": "failed"}
+	for route, body := range map[string]any{
+		"GET /api/traces/{id}": trace,
+		"GET /api/traces/{id}/digest": map[string]any{"trace": trace, "failing_spans": []any{
+			map[string]any{"trace_id": traceID, "span_id": "s1", "span_uuid": uuid.New(), "name": "charge", "status": "failed", "error_preview": "card declined"},
+		}},
+	} {
+		w.api.HandleFunc(route, func(rw http.ResponseWriter, r *http.Request) {
+			if r.PathValue("id") != traceID.String() {
+				answer(rw, http.StatusNotFound, map[string]any{"code": "not_found", "message": "Trace not found"})
+				return
+			}
+			answer(rw, http.StatusOK, body)
+		})
+	}
 	w.api.HandleFunc("GET /api/traces/{id}/spans", func(rw http.ResponseWriter, r *http.Request) {
 		answer(rw, http.StatusOK, map[string]any{"spans": []any{
 			map[string]any{"id": uuid.New(), "trace_id": r.PathValue("id"), "span_id": "s1", "name": "charge", "status": "failed"},
@@ -234,6 +242,7 @@ func TestRunAnswersFromEvidence(t *testing.T) {
 
 	opened := dataOf(t, &steps[0])
 	assert.Equal(t, details{Mode: ModeFast, Provider: "fake", Model: t.Name(), Limits: &limits{4, 6, 40_000, 60}}, opened)
+	assert.Equal(t, "get_trace_digest", steps[2].Tool)
 	assert.True(t, dataOf(t, &steps[2]).Context)
 	assert.Equal(t, "1 span", steps[6].Summary)
 	assert.Equal(t, int64(6), dataOf(t, &steps[6]).ToolSeq)
@@ -813,7 +822,7 @@ func TestAModelWithoutToolsAnswersFromTheContext(t *testing.T) {
 	requests := w.script.Requests()
 	require.Len(t, requests, 1)
 	assert.Nil(t, requests[0].Tools)
-	assert.Contains(t, allText(&requests[0]), "pay for the cart")
+	assert.Contains(t, allText(&requests[0]), "card declined")
 	assert.Contains(t, allText(&requests[0]), noToolsNotice)
 }
 

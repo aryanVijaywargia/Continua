@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"regexp"
 	"strings"
 
@@ -43,12 +44,15 @@ func newLedger() *ledger {
 	return &ledger{refs: map[entityKey]tools.Ref{}, cited: map[entityKey]bool{}}
 }
 
+// add takes the latest name and status of each entity. Not every result has both.
 func (l *ledger) add(refs []tools.Ref) {
 	for _, ref := range refs {
 		key := keyOf(&ref)
-		if _, ok := l.refs[key]; !ok {
+		known, ok := l.refs[key]
+		if !ok {
 			l.order = append(l.order, key)
 		}
+		ref.Name, ref.Status = cmp.Or(ref.Name, known.Name), cmp.Or(ref.Status, known.Status)
 		l.refs[key] = ref
 	}
 }

@@ -103,7 +103,7 @@ func (r *run) focusCalls(ctx context.Context) ([]toolCall, error) {
 		add("get_session_narrative", map[string]any{"id": r.focus.SessionID})
 	}
 	if r.focus.TraceID != uuid.Nil {
-		add(traceTool(), map[string]any{"id": r.focus.TraceID})
+		add("get_trace_digest", map[string]any{"id": r.focus.TraceID})
 	}
 	if r.focus.SpanID == "" {
 		return calls, nil
@@ -118,15 +118,6 @@ func (r *run) focusCalls(ctx context.Context) ([]toolCall, error) {
 			tools.Ref{Kind: "span", TraceID: r.focus.TraceID.String(), ID: r.focus.SpanID, Name: spans[i].Name})
 	}
 	return calls, nil
-}
-
-// traceTool returns the tool that describes a trace best: the digest (#615), or the trace
-// itself until that tool exists.
-func traceTool() string {
-	if _, ok := tools.Lookup("get_trace_digest"); ok {
-		return "get_trace_digest"
-	}
-	return "get_trace"
 }
 
 // exchange is an earlier run: the question and the answer.
