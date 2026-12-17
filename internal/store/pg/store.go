@@ -63,6 +63,10 @@ func (s *Store) Begin(ctx context.Context) (*Tx, error) {
 
 // WithTx implements store.Store.
 func (s *Store) WithTx(ctx context.Context, fn func(store.Tx) error) error {
+	return s.inTx(ctx, func(tx *Tx) error { return fn(tx) })
+}
+
+func (s *Store) inTx(ctx context.Context, fn func(*Tx) error) error {
 	tx, err := s.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)

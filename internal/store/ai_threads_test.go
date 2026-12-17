@@ -1,0 +1,159 @@
+package store_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/testutil"
+)
+
+// aiNow is a time that both databases store exactly.
+func aiNow() time.Time {
+	return time.Now().UTC().Truncate(time.Microsecond)
+}
+
+func createAIThread(t *testing.T, s store.Store, projectID uuid.UUID, scopeKind, scopeID string) store.AIThread {
+	t.Helper()
+	now := aiNow()
+	thread := store.AIThread{
+		ID: uuid.New(), ProjectID: projectID, ScopeKind: scopeKind, ScopeID: scopeID, CreatedAt: now, UpdatedAt: now,
+	}
+	require.NoError(t, s.CreateAIThread(context.Background(), &thread))
+	return thread
+}
+
+func createAIRun(t *testing.T, s store.Store, threadID uuid.UUID, title string) store.AIRun {
+	t.Helper()
+	now := aiNow()
+	run := store.AIRun{
+		ID: uuid.New(), ThreadID: threadID, Mode: "fast", Status: "running", Provider: "anthropic", Model: "m", StartedAt: now,
+	}
+	first := store.AIStep{RunID: run.ID, Seq: 1, ThreadID: threadID, Kind: "user", Summary: title, CreatedAt: now}
+	require.NoError(t, s.CreateAIRun(context.Background(), &run, title, &first))
+	return run
+}
+
+func TestStores_AIThreadsAreListedByProjectAndScope(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	project, other := testutil.CreateProject(t, s), testutil.CreateProject(t, s)
+	scope := store.BoundScope(project.ID)
+	about := createAIThread(t, s, project.ID, "trace", "trace-1")
+	general := createAIThread(t, s, project.ID, "project", "")
+	createAIThread(t, s, other.ID, "project", "")
+
+	threads, err := s.ListAIThreads(ctx, scope, store.AIThreadFilter{}, 10, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []store.AIThread{general, about}, threads)
+
+	threads, err = s.ListAIThreads(ctx, scope, store.AIThreadFilter{ScopeKind: "trace", ScopeID: "trace-1"}, 10, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []store.AIThread{about}, threads)
+
+	// A run makes its thread the last used one and names a thread without a title.
+	createAIRun(t, s, about.ID, "Why did this fail?")
+	createAIRun(t, s, about.ID, "And then?")
+	threads, err = s.ListAIThreads(ctx, scope, store.AIThreadFilter{}, 1, 0)
+	require.NoError(t, err)
+	require.Len(t, threads, 1)
+	assert.Equal(t, about.ID, threads[0].ID)
+	assert.Equal(t, "Why did this fail?", threads[0].Title)
+}
+
+func TestStores_AIThreadsAndRunsStayInTheirProject(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	project, other := testutil.CreateProject(t, s), testutil.CreateProject(t, s)
+	thread := createAIThread(t, s, project.ID, "project", "")
+	run := createAIRun(t, s, thread.ID, "q")
+
+	_, err := s.GetAIThread(ctx, store.BoundScope(other.ID), thread.ID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = s.GetAIRun(ctx, store.BoundScope(other.ID), run.ID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, s.DeleteAIThread(ctx, store.BoundScope(other.ID), thread.ID), store.ErrNotFound)
+
+	got, err := s.GetAIRun(ctx, store.BoundScope(project.ID), run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, run, got)
+}
+
+func TestStores_SaveAIRunStoresTheRunItsStepsAndTheUsage(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	project := testutil.CreateProject(t, s)
+	thread := createAIThread(t, s, project.ID, "project", "")
+	run := createAIRun(t, s, thread.ID, "q")
+	day := testutil.UniqueID("day")
+	now := aiNow()
+	ms := int64(12)
+	step := store.AIStep{
+		RunID: run.ID, Seq: 2, ThreadID: thread.ID, Kind: "tool", Tool: "get_trace", Args: json.RawMessage(`{"id":"x"}`),
+		Result: json.RawMessage(`{"text":"a\u0000b"}`), Summary: "1 trace", EntityIDs: json.RawMessage(`[{"kind":"trace"}]`),
+		Data: json.RawMessage(`{"start":1}`), DurationMS: &ms, CreatedAt: now,
+	}
+	run.InputTokens, run.OutputTokens, run.ToolCalls, run.BadCitations, run.EgressBytes = 100, 20, 1, 2, 300
+
+	usage := &store.AIUsage{Day: day, Provider: "anthropic", Model: "m", InputTokens: 100, OutputTokens: 20}
+	require.NoError(t, s.SaveAIRun(ctx, &run, usage, step))
+	run.Status, run.Error, run.FinishedAt = "failed", "boom", &now
+	require.NoError(t, s.SaveAIRun(ctx, &run, usage))
+
+	runs, err := s.ListAIRuns(ctx, thread.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []store.AIRun{run}, runs)
+	tokens, err := s.AITokensOn(ctx, day)
+	require.NoError(t, err)
+	assert.Equal(t, int64(240), tokens)
+
+	step.Result = nil
+	steps, err := s.ListAIStepsAfter(ctx, run.ID, 1, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []store.AIStep{step}, steps)
+	steps, err = s.ListAIThreadSteps(ctx, thread.ID)
+	require.NoError(t, err)
+	assert.Len(t, steps, 2)
+
+	// The run has ended, so nothing more is written to it.
+	step.Seq = 3
+	require.ErrorIs(t, s.SaveAIRun(ctx, &run, nil, step), store.ErrNotFound)
+
+	require.NoError(t, s.DeleteAIThread(ctx, store.BoundScope(project.ID), thread.ID))
+	steps, err = s.ListAIStepsAfter(ctx, run.ID, 0, 10)
+	require.NoError(t, err)
+	assert.Empty(t, steps)
+}
+
+func TestStores_InterruptAIRunsEndsTheRunningRunsOfTheProject(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	project, other := testutil.CreateProject(t, s), testutil.CreateProject(t, s)
+	thread := createAIThread(t, s, project.ID, "project", "")
+	done, running := createAIRun(t, s, thread.ID, "q"), createAIRun(t, s, thread.ID, "q")
+	now := aiNow()
+	done.Status, done.FinishedAt = "done", &now
+	require.NoError(t, s.SaveAIRun(ctx, &done, nil))
+	elsewhere := createAIRun(t, s, createAIThread(t, s, other.ID, "project", "").ID, "q")
+
+	require.NoError(t, s.InterruptAIRuns(ctx, store.BoundScope(project.ID), now, json.RawMessage(`{"status":"interrupted"}`)))
+
+	runs, err := s.ListAIRuns(ctx, thread.ID)
+	require.NoError(t, err)
+	running.Status, running.FinishedAt = "interrupted", &now
+	assert.ElementsMatch(t, []store.AIRun{done, running}, runs)
+	steps, err := s.ListAIStepsAfter(ctx, running.ID, 1, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []store.AIStep{{
+		RunID: running.ID, Seq: 2, ThreadID: thread.ID, Kind: "finish", Data: json.RawMessage(`{"status":"interrupted"}`), CreatedAt: now,
+	}}, steps)
+	got, err := s.GetAIRun(ctx, store.BoundScope(other.ID), elsewhere.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "running", got.Status)
+}

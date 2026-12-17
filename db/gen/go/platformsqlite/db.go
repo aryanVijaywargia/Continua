@@ -24,6 +24,12 @@ func New(db DBTX) *Queries {
 func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	q := Queries{db: db}
 	var err error
+	if q.aITokensOnStmt, err = db.PrepareContext(ctx, aITokensOn); err != nil {
+		return nil, fmt.Errorf("error preparing query AITokensOn: %w", err)
+	}
+	if q.addAIUsageStmt, err = db.PrepareContext(ctx, addAIUsage); err != nil {
+		return nil, fmt.Errorf("error preparing query AddAIUsage: %w", err)
+	}
 	if q.claimBatchStmt, err = db.PrepareContext(ctx, claimBatch); err != nil {
 		return nil, fmt.Errorf("error preparing query ClaimBatch: %w", err)
 	}
@@ -35,6 +41,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.countTracesBySessionStmt, err = db.PrepareContext(ctx, countTracesBySession); err != nil {
 		return nil, fmt.Errorf("error preparing query CountTracesBySession: %w", err)
+	}
+	if q.createAIRunStmt, err = db.PrepareContext(ctx, createAIRun); err != nil {
+		return nil, fmt.Errorf("error preparing query CreateAIRun: %w", err)
+	}
+	if q.createAIThreadStmt, err = db.PrepareContext(ctx, createAIThread); err != nil {
+		return nil, fmt.Errorf("error preparing query CreateAIThread: %w", err)
 	}
 	if q.createEngineTraceShellStmt, err = db.PrepareContext(ctx, createEngineTraceShell); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateEngineTraceShell: %w", err)
@@ -48,8 +60,17 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteAISettingStmt, err = db.PrepareContext(ctx, deleteAISetting); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteAISetting: %w", err)
 	}
+	if q.deleteAIThreadStmt, err = db.PrepareContext(ctx, deleteAIThread); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteAIThread: %w", err)
+	}
 	if q.deleteProjectStmt, err = db.PrepareContext(ctx, deleteProject); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteProject: %w", err)
+	}
+	if q.getAIRunStmt, err = db.PrepareContext(ctx, getAIRun); err != nil {
+		return nil, fmt.Errorf("error preparing query GetAIRun: %w", err)
+	}
+	if q.getAIThreadStmt, err = db.PrepareContext(ctx, getAIThread); err != nil {
+		return nil, fmt.Errorf("error preparing query GetAIThread: %w", err)
 	}
 	if q.getBatchStmt, err = db.PrepareContext(ctx, getBatch); err != nil {
 		return nil, fmt.Errorf("error preparing query GetBatch: %w", err)
@@ -93,11 +114,32 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getTraceByExternalIDStmt, err = db.PrepareContext(ctx, getTraceByExternalID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetTraceByExternalID: %w", err)
 	}
+	if q.insertAIStepStmt, err = db.PrepareContext(ctx, insertAIStep); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertAIStep: %w", err)
+	}
+	if q.insertInterruptedAIStepsStmt, err = db.PrepareContext(ctx, insertInterruptedAISteps); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertInterruptedAISteps: %w", err)
+	}
 	if q.insertSpanEventStmt, err = db.PrepareContext(ctx, insertSpanEvent); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertSpanEvent: %w", err)
 	}
+	if q.interruptAIRunsStmt, err = db.PrepareContext(ctx, interruptAIRuns); err != nil {
+		return nil, fmt.Errorf("error preparing query InterruptAIRuns: %w", err)
+	}
+	if q.listAIRunsStmt, err = db.PrepareContext(ctx, listAIRuns); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAIRuns: %w", err)
+	}
 	if q.listAISettingsStmt, err = db.PrepareContext(ctx, listAISettings); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAISettings: %w", err)
+	}
+	if q.listAIStepsAfterStmt, err = db.PrepareContext(ctx, listAIStepsAfter); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAIStepsAfter: %w", err)
+	}
+	if q.listAIThreadStepsStmt, err = db.PrepareContext(ctx, listAIThreadSteps); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAIThreadSteps: %w", err)
+	}
+	if q.listAIThreadsStmt, err = db.PrepareContext(ctx, listAIThreads); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAIThreads: %w", err)
 	}
 	if q.listCompareSemanticEventsStmt, err = db.PrepareContext(ctx, listCompareSemanticEvents); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCompareSemanticEvents: %w", err)
@@ -153,6 +195,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.rollupTraceStmt, err = db.PrepareContext(ctx, rollupTrace); err != nil {
 		return nil, fmt.Errorf("error preparing query RollupTrace: %w", err)
 	}
+	if q.touchAIThreadStmt, err = db.PrepareContext(ctx, touchAIThread); err != nil {
+		return nil, fmt.Errorf("error preparing query TouchAIThread: %w", err)
+	}
+	if q.updateAIRunStmt, err = db.PrepareContext(ctx, updateAIRun); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateAIRun: %w", err)
+	}
 	if q.updateEngineTraceSummaryStmt, err = db.PrepareContext(ctx, updateEngineTraceSummary); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateEngineTraceSummary: %w", err)
 	}
@@ -176,6 +224,16 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 
 func (q *Queries) Close() error {
 	var err error
+	if q.aITokensOnStmt != nil {
+		if cerr := q.aITokensOnStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing aITokensOnStmt: %w", cerr)
+		}
+	}
+	if q.addAIUsageStmt != nil {
+		if cerr := q.addAIUsageStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing addAIUsageStmt: %w", cerr)
+		}
+	}
 	if q.claimBatchStmt != nil {
 		if cerr := q.claimBatchStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing claimBatchStmt: %w", cerr)
@@ -194,6 +252,16 @@ func (q *Queries) Close() error {
 	if q.countTracesBySessionStmt != nil {
 		if cerr := q.countTracesBySessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countTracesBySessionStmt: %w", cerr)
+		}
+	}
+	if q.createAIRunStmt != nil {
+		if cerr := q.createAIRunStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing createAIRunStmt: %w", cerr)
+		}
+	}
+	if q.createAIThreadStmt != nil {
+		if cerr := q.createAIThreadStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing createAIThreadStmt: %w", cerr)
 		}
 	}
 	if q.createEngineTraceShellStmt != nil {
@@ -216,9 +284,24 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteAISettingStmt: %w", cerr)
 		}
 	}
+	if q.deleteAIThreadStmt != nil {
+		if cerr := q.deleteAIThreadStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteAIThreadStmt: %w", cerr)
+		}
+	}
 	if q.deleteProjectStmt != nil {
 		if cerr := q.deleteProjectStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteProjectStmt: %w", cerr)
+		}
+	}
+	if q.getAIRunStmt != nil {
+		if cerr := q.getAIRunStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getAIRunStmt: %w", cerr)
+		}
+	}
+	if q.getAIThreadStmt != nil {
+		if cerr := q.getAIThreadStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getAIThreadStmt: %w", cerr)
 		}
 	}
 	if q.getBatchStmt != nil {
@@ -291,14 +374,49 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getTraceByExternalIDStmt: %w", cerr)
 		}
 	}
+	if q.insertAIStepStmt != nil {
+		if cerr := q.insertAIStepStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertAIStepStmt: %w", cerr)
+		}
+	}
+	if q.insertInterruptedAIStepsStmt != nil {
+		if cerr := q.insertInterruptedAIStepsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertInterruptedAIStepsStmt: %w", cerr)
+		}
+	}
 	if q.insertSpanEventStmt != nil {
 		if cerr := q.insertSpanEventStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertSpanEventStmt: %w", cerr)
 		}
 	}
+	if q.interruptAIRunsStmt != nil {
+		if cerr := q.interruptAIRunsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing interruptAIRunsStmt: %w", cerr)
+		}
+	}
+	if q.listAIRunsStmt != nil {
+		if cerr := q.listAIRunsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAIRunsStmt: %w", cerr)
+		}
+	}
 	if q.listAISettingsStmt != nil {
 		if cerr := q.listAISettingsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAISettingsStmt: %w", cerr)
+		}
+	}
+	if q.listAIStepsAfterStmt != nil {
+		if cerr := q.listAIStepsAfterStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAIStepsAfterStmt: %w", cerr)
+		}
+	}
+	if q.listAIThreadStepsStmt != nil {
+		if cerr := q.listAIThreadStepsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAIThreadStepsStmt: %w", cerr)
+		}
+	}
+	if q.listAIThreadsStmt != nil {
+		if cerr := q.listAIThreadsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAIThreadsStmt: %w", cerr)
 		}
 	}
 	if q.listCompareSemanticEventsStmt != nil {
@@ -391,6 +509,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing rollupTraceStmt: %w", cerr)
 		}
 	}
+	if q.touchAIThreadStmt != nil {
+		if cerr := q.touchAIThreadStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing touchAIThreadStmt: %w", cerr)
+		}
+	}
+	if q.updateAIRunStmt != nil {
+		if cerr := q.updateAIRunStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateAIRunStmt: %w", cerr)
+		}
+	}
 	if q.updateEngineTraceSummaryStmt != nil {
 		if cerr := q.updateEngineTraceSummaryStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing updateEngineTraceSummaryStmt: %w", cerr)
@@ -460,15 +588,22 @@ func (q *Queries) queryRow(ctx context.Context, stmt *sql.Stmt, query string, ar
 type Queries struct {
 	db                                     DBTX
 	tx                                     *sql.Tx
+	aITokensOnStmt                         *sql.Stmt
+	addAIUsageStmt                         *sql.Stmt
 	claimBatchStmt                         *sql.Stmt
 	countSessionsStmt                      *sql.Stmt
 	countTracesStmt                        *sql.Stmt
 	countTracesBySessionStmt               *sql.Stmt
+	createAIRunStmt                        *sql.Stmt
+	createAIThreadStmt                     *sql.Stmt
 	createEngineTraceShellStmt             *sql.Stmt
 	createProjectStmt                      *sql.Stmt
 	createSpanStmt                         *sql.Stmt
 	deleteAISettingStmt                    *sql.Stmt
+	deleteAIThreadStmt                     *sql.Stmt
 	deleteProjectStmt                      *sql.Stmt
+	getAIRunStmt                           *sql.Stmt
+	getAIThreadStmt                        *sql.Stmt
 	getBatchStmt                           *sql.Stmt
 	getCompareSemanticCountsStmt           *sql.Stmt
 	getCompareSpanCountsStmt               *sql.Stmt
@@ -483,8 +618,15 @@ type Queries struct {
 	getSpanPayloadStmt                     *sql.Stmt
 	getTraceStmt                           *sql.Stmt
 	getTraceByExternalIDStmt               *sql.Stmt
+	insertAIStepStmt                       *sql.Stmt
+	insertInterruptedAIStepsStmt           *sql.Stmt
 	insertSpanEventStmt                    *sql.Stmt
+	interruptAIRunsStmt                    *sql.Stmt
+	listAIRunsStmt                         *sql.Stmt
 	listAISettingsStmt                     *sql.Stmt
+	listAIStepsAfterStmt                   *sql.Stmt
+	listAIThreadStepsStmt                  *sql.Stmt
+	listAIThreadsStmt                      *sql.Stmt
 	listCompareSemanticEventsStmt          *sql.Stmt
 	listCompareSpansStmt                   *sql.Stmt
 	listProjectsStmt                       *sql.Stmt
@@ -503,6 +645,8 @@ type Queries struct {
 	putAISettingStmt                       *sql.Stmt
 	recomputeTraceSpanTotalsStmt           *sql.Stmt
 	rollupTraceStmt                        *sql.Stmt
+	touchAIThreadStmt                      *sql.Stmt
+	updateAIRunStmt                        *sql.Stmt
 	updateEngineTraceSummaryStmt           *sql.Stmt
 	updateProjectStmt                      *sql.Stmt
 	updateSessionStmt                      *sql.Stmt
@@ -515,15 +659,22 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 	return &Queries{
 		db:                                     tx,
 		tx:                                     tx,
+		aITokensOnStmt:                         q.aITokensOnStmt,
+		addAIUsageStmt:                         q.addAIUsageStmt,
 		claimBatchStmt:                         q.claimBatchStmt,
 		countSessionsStmt:                      q.countSessionsStmt,
 		countTracesStmt:                        q.countTracesStmt,
 		countTracesBySessionStmt:               q.countTracesBySessionStmt,
+		createAIRunStmt:                        q.createAIRunStmt,
+		createAIThreadStmt:                     q.createAIThreadStmt,
 		createEngineTraceShellStmt:             q.createEngineTraceShellStmt,
 		createProjectStmt:                      q.createProjectStmt,
 		createSpanStmt:                         q.createSpanStmt,
 		deleteAISettingStmt:                    q.deleteAISettingStmt,
+		deleteAIThreadStmt:                     q.deleteAIThreadStmt,
 		deleteProjectStmt:                      q.deleteProjectStmt,
+		getAIRunStmt:                           q.getAIRunStmt,
+		getAIThreadStmt:                        q.getAIThreadStmt,
 		getBatchStmt:                           q.getBatchStmt,
 		getCompareSemanticCountsStmt:           q.getCompareSemanticCountsStmt,
 		getCompareSpanCountsStmt:               q.getCompareSpanCountsStmt,
@@ -538,8 +689,15 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getSpanPayloadStmt:                     q.getSpanPayloadStmt,
 		getTraceStmt:                           q.getTraceStmt,
 		getTraceByExternalIDStmt:               q.getTraceByExternalIDStmt,
+		insertAIStepStmt:                       q.insertAIStepStmt,
+		insertInterruptedAIStepsStmt:           q.insertInterruptedAIStepsStmt,
 		insertSpanEventStmt:                    q.insertSpanEventStmt,
+		interruptAIRunsStmt:                    q.interruptAIRunsStmt,
+		listAIRunsStmt:                         q.listAIRunsStmt,
 		listAISettingsStmt:                     q.listAISettingsStmt,
+		listAIStepsAfterStmt:                   q.listAIStepsAfterStmt,
+		listAIThreadStepsStmt:                  q.listAIThreadStepsStmt,
+		listAIThreadsStmt:                      q.listAIThreadsStmt,
 		listCompareSemanticEventsStmt:          q.listCompareSemanticEventsStmt,
 		listCompareSpansStmt:                   q.listCompareSpansStmt,
 		listProjectsStmt:                       q.listProjectsStmt,
@@ -558,6 +716,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		putAISettingStmt:                       q.putAISettingStmt,
 		recomputeTraceSpanTotalsStmt:           q.recomputeTraceSpanTotalsStmt,
 		rollupTraceStmt:                        q.rollupTraceStmt,
+		touchAIThreadStmt:                      q.touchAIThreadStmt,
+		updateAIRunStmt:                        q.updateAIRunStmt,
 		updateEngineTraceSummaryStmt:           q.updateEngineTraceSummaryStmt,
 		updateProjectStmt:                      q.updateProjectStmt,
 		updateSessionStmt:                      q.updateSessionStmt,
