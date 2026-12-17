@@ -990,7 +990,7 @@ class SpanSearchFilter(BaseModel):
 
 class SearchMode(Enum):
     """
-    Match words, meaning or both. The last two need a query, and semantic search on in Settings.
+    Match words, meaning or both. The last two need semantic search on in Settings.
     """
 
     keyword = "keyword"
@@ -1010,7 +1010,7 @@ class SearchIndexCoverage(RootModel[float]):
 class TraceSearchRequest(BaseModel):
     query: str | None = Field(
         None,
-        description="Keywords or a part of a name, message or id, or a phrase for mode semantic or hybrid; no NUL character",
+        description="Keywords or a part of a name, message or id; no NUL character",
         max_length=1000,
     )
     mode: SearchMode | None = SearchMode.keyword
@@ -1059,7 +1059,7 @@ class TraceSearchResponse(BaseModel):
 class SpanSearchRequest(BaseModel):
     query: str = Field(
         ...,
-        description="Keywords or a part of a name, status message or span id, or a phrase for mode semantic or hybrid; no NUL character",
+        description="Keywords or a part of a name, status message or span id; no NUL character",
         max_length=1000,
         min_length=1,
     )

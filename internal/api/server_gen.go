@@ -2583,7 +2583,7 @@ type SearchFilterOp string
 // SearchIndexCoverage The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
 type SearchIndexCoverage = float64
 
-// SearchMode Match words, meaning or both. The last two need a query, and semantic search on in Settings.
+// SearchMode Match words, meaning or both. The last two need semantic search on in Settings.
 type SearchMode string
 
 // SemanticDiffGroup defines model for SemanticDiffGroup.
@@ -2853,10 +2853,10 @@ type SpanSearchRequest struct {
 	Filters *[]SpanSearchFilter `json:"filters,omitempty"`
 	Limit   *int                `json:"limit,omitempty"`
 
-	// Mode Match words, meaning or both. The last two need a query, and semantic search on in Settings.
+	// Mode Match words, meaning or both. The last two need semantic search on in Settings.
 	Mode *SearchMode `json:"mode,omitempty"`
 
-	// Query Keywords or a part of a name, status message or span id, or a phrase for mode semantic or hybrid; no NUL character
+	// Query Keywords or a part of a name, status message or span id; no NUL character
 	Query string `json:"query"`
 }
 
@@ -3224,10 +3224,10 @@ type TraceSearchRequest struct {
 	Filters *[]SearchFilter `json:"filters,omitempty"`
 	Limit   *int            `json:"limit,omitempty"`
 
-	// Mode Match words, meaning or both. The last two need a query, and semantic search on in Settings.
+	// Mode Match words, meaning or both. The last two need semantic search on in Settings.
 	Mode *SearchMode `json:"mode,omitempty"`
 
-	// Query Keywords or a part of a name, message or id, or a phrase for mode semantic or hybrid; no NUL character
+	// Query Keywords or a part of a name, message or id; no NUL character
 	Query *string `json:"query,omitempty"`
 }
 

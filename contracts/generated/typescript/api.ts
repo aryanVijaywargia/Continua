@@ -2775,7 +2775,7 @@ export interface components {
             value?: unknown;
         };
         /**
-         * @description Match words, meaning or both. The last two need a query, and semantic search on in Settings.
+         * @description Match words, meaning or both. The last two need semantic search on in Settings.
          * @default keyword
          * @enum {string}
          */
@@ -2786,7 +2786,7 @@ export interface components {
          */
         SearchIndexCoverage: number;
         TraceSearchRequest: {
-            /** @description Keywords or a part of a name, message or id, or a phrase for mode semantic or hybrid; no NUL character */
+            /** @description Keywords or a part of a name, message or id; no NUL character */
             query?: string;
             mode?: components["schemas"]["SearchMode"];
             filters?: components["schemas"]["SearchFilter"][];
@@ -2830,7 +2830,7 @@ export interface components {
             index_coverage?: components["schemas"]["SearchIndexCoverage"];
         };
         SpanSearchRequest: {
-            /** @description Keywords or a part of a name, status message or span id, or a phrase for mode semantic or hybrid; no NUL character */
+            /** @description Keywords or a part of a name, status message or span id; no NUL character */
             query: string;
             mode?: components["schemas"]["SearchMode"];
             filters?: components["schemas"]["SpanSearchFilter"][];
