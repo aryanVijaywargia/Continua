@@ -22,10 +22,15 @@ func newMCPHandler(server *Server, resolver middleware.ProjectResolver) http.Han
 		router := NewInProcessRouter(server, resolver)
 		return mcpserver.NewHandler(func(r *http.Request) (*mcp.Server, error) {
 			projectID, _ := middleware.GetProjectID(r.Context())
+			remote := r.Context().Value(remoteClientKey{})
 			return mcpserver.New(&mcpserver.Options{
 				Open: func(ctx context.Context) (mcpserver.Source, func() error, error) {
 					redact, err := server.aiService().Redacts(ctx, projectID)
-					source := mcpserver.Source{Router: router, ProjectID: projectID, Redact: redact}
+					// The context of a tool call is not the one of r.
+					calls := http.HandlerFunc(func(w http.ResponseWriter, call *http.Request) {
+						router.ServeHTTP(w, call.WithContext(context.WithValue(call.Context(), remoteClientKey{}, remote)))
+					})
+					source := mcpserver.Source{Router: calls, ProjectID: projectID, Redact: redact}
 					return source, func() error { return nil }, err
 				},
 				ConsoleURL: requestOrigin(r),

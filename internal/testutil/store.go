@@ -37,7 +37,7 @@ func NewStoreAndExec(t *testing.T) (s store.Store, exec func(query string, args 
 			require.NoError(t, err)
 		}
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	return s, func(query string, args ...any) {
