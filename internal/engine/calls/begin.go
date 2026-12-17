@@ -370,9 +370,12 @@ func (b *beginning) leftOver(ctx context.Context) (a Answer, found bool, err err
 	return a, true, err
 }
 
-// maybeGot denies a call for an outcome that its agent may have got before.
+// maybeGot denies a call for an outcome that its agent may have got before. The pass of the
+// call is owed the outcome then. A new session of the agent can be another pass: a shim that
+// does not find its agent is a pass of its own.
 const maybeGot = "An equal call of this run ran before, and Continua cannot tell whether this agent made it. " +
-	"This call did not run. The next equal call of this MCP client gets the recorded result. " + MakeAgain
+	"This call did not run. An equal call in this MCP session gets the recorded result, and one in a new " +
+	"session can be denied again. " + MakeAgain
 
 // replay gives the call the outcome that a gone agent left. An agent that got it itself would
 // lose a call that it wants, so one that may be the same agent is denied first.

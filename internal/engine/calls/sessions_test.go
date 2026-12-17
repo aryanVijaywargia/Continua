@@ -304,6 +304,30 @@ func TestAnAgentThatCanBeTheOneBefore(t *testing.T) {
 	}
 }
 
+// On Windows each session is a pass of its own, of the unknown agent. A write that an earlier
+// session ran is denied in each new session, and only the session that was denied gets the
+// result. The agent hears both.
+func TestAPassForEachSession(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		session := func(n int) *connection {
+			return (&life{f: f, pass: fmt.Sprint("session ", n), group: calls.UnknownAgent}).connect(t)
+		}
+		first := session(1)
+		first.write(t)
+		first.die()
+		for n := 2; n <= 3; n++ {
+			c := session(n)
+			_, answer := c.call(`{}`, nil)
+			assert.Equal(t, calls.ActionDeny, answer.Action)
+			assert.Contains(t, answer.Reason, "An equal call in this MCP session gets the recorded result, and one in a new session can be denied again.")
+			assert.Equal(t, calls.ActionReplay, c.write(t).Action)
+			c.die()
+		}
+	})
+}
+
 // Without `continua run` each session has its own run. A write in doubt is still found there.
 func TestTheSessionsOfAnAgentWithoutAFixedRun(t *testing.T) {
 	t.Parallel()

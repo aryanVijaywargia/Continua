@@ -169,10 +169,13 @@ Know these limits:
   agent starts for each session between itself and the command, such as an MCP proxy, and an
   agent whose input and output are both pipes of its own, such as
   `cat prompt.txt | claude -p | tee log` in a script, or the CLI that an agent SDK starts. On
-  Windows, and when Continua may not read a process, it does not find the agent at all. Then a
-  call that can get an earlier result is denied first: "This call did not run. The next equal
-  call of this MCP client gets the recorded result. Make the call again." With a program for
-  each session, each equal write after the first one is denied.
+  Windows, and when Continua may not read a process, it does not find the agent at all: then
+  each MCP session is a pass of its own. A call that can get an earlier result is denied first:
+  "This call did not run. An equal call in this MCP session gets the recorded result, and one
+  in a new session can be denied again. Make the call again." With a program for each session,
+  or with a session for each call on Windows, each equal write after the first one is denied.
+  On Windows, keep one MCP session for each start of the agent. `continua run` does not help
+  there: it puts the sessions in one run, but cannot tell them apart.
 - **Each SDK step needs its own name.** Steps with one name are told apart by their
   arguments, or else by their number. When a new pass calls them in another order and a step
   got the result of another one, the server marks it as `diverged` and denies the other one.
