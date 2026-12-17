@@ -19,14 +19,13 @@ type openAIProvider struct {
 
 func (p *openAIProvider) Capabilities() Caps { return p.cfg.Caps }
 
-// Stream implements Provider. The request sets no tool_choice, which Ollama does not
-// support, so the model is never forced to call a tool.
-func (p *openAIProvider) Stream(ctx context.Context, req Request) (Stream, error) {
+// Stream implements Provider. It never forces the model to call a tool.
+func (p *openAIProvider) Stream(ctx context.Context, req *Request) (Stream, error) {
 	header := http.Header{}
 	if p.cfg.APIKey != "" {
 		header.Set("Authorization", "Bearer "+p.cfg.APIKey)
 	}
-	resp, err := postStream(ctx, p.cfg.BaseURL+"/chat/completions", header, p.request(&req))
+	resp, err := postStream(ctx, p.cfg.BaseURL+"/chat/completions", header, p.request(req))
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +84,10 @@ func (p *openAIProvider) request(req *Request) map[string]any {
 			tools[i].Function.Parameters = tool.InputSchema
 		}
 		body["tools"] = tools
+		if req.NoToolCalls {
+			// Ollama ignores tool_choice, so its model can still call a tool.
+			body["tool_choice"] = "none"
+		}
 	}
 	return body
 }
@@ -115,15 +118,19 @@ func openAIMessages(system string, messages []Message) []openAIMessage {
 				out = append(out, openAIMessage{Role: "tool", Content: &content, ToolCallID: part.CallID})
 			}
 		}
-		content := text.String()
-		switch {
-		case message.Role == RoleUser && content == "":
+		next := openAIMessage{Role: string(message.Role), ToolCalls: calls}
+		if content := text.String(); strings.TrimSpace(content) != "" {
+			next.Content = &content
+		} else if len(calls) == 0 {
 			continue
-		case content == "" && len(calls) > 0:
-			out = append(out, openAIMessage{Role: string(message.Role), ToolCalls: calls})
-		default:
-			out = append(out, openAIMessage{Role: string(message.Role), Content: &content, ToolCalls: calls})
 		}
+		// The chat templates of some local models refuse two user messages in a row, which
+		// an empty answer between them leaves.
+		if n := len(out); n > 0 && message.Role == RoleUser && out[n-1].Role == next.Role {
+			*out[n-1].Content += "\n\n" + *next.Content
+			continue
+		}
+		out = append(out, next)
 	}
 	return out
 }

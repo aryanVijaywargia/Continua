@@ -197,7 +197,7 @@ func TestFTSMetaBackfill(t *testing.T) {
 // changes it, and the index follows.
 func TestEngineSpansMigration(t *testing.T) {
 	t.Parallel()
-	db := openFileBefore(t, "0007_engine_spans.sql")
+	db := openFileBefore(t, "0008_engine_spans.sql")
 	q := platformsqlite.New(db)
 	projectID, trace := newTrace(t, q)
 	insertEarlierSpan(t, db, &trace, "s-1")

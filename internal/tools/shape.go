@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 	"sort"
 	"unicode/utf8"
@@ -47,8 +46,8 @@ func (d *Dispatcher) decorate(t *Tool, projectID uuid.UUID, body []byte) (map[st
 	for _, e := range t.Entities {
 		root = visit(root, e.Path, func(v any) any {
 			if obj, ok := v.(map[string]any); ok {
-				if link, ok := entityURL(e.Kind, obj, projectID); ok {
-					obj["url"] = d.linkBase + link
+				if ref, ok := entityRef(e.Kind, obj); ok {
+					obj["url"] = d.linkBase + ref.URL(projectID)
 				}
 			}
 			return v
@@ -129,33 +128,11 @@ func visit(v any, path []string, fn func(any) any) any {
 	return v
 }
 
-// entityURL returns the console link of an entity, in its project: /traces/{id},
-// /sessions/{id}, or /traces/{trace_id}?span={span_id} for a span. It reports false
-// when obj lacks an id the link needs.
-func entityURL(kind string, obj map[string]any, projectID uuid.UUID) (string, bool) {
-	query := url.Values{"project_id": {projectID.String()}}
-	idField, page := "id", "/traces/"
-	switch kind {
-	case "session":
-		page = "/sessions/"
-	case "span":
-		spanID, ok := obj["span_id"].(string)
-		if !ok || spanID == "" {
-			return "", false
-		}
-		query.Set("span", spanID)
-		idField = "trace_id"
-	}
-	id, ok := obj[idField].(string)
-	if !ok || id == "" {
-		return "", false
-	}
-	return page + url.PathEscape(id) + "?" + query.Encode(), true
-}
-
 // fit cuts root until its encoding is at most limit bytes, with truncationRoom to
 // spare once it cuts anything. Each round cuts the largest part: an array loses items
 // from its end (it keeps one), a string loses its tail (it keeps minCutString bytes).
+// Strings share a cut: the longest ones end at about one length, so of a large input
+// and a large output the model reads a part of each.
 // When no part is left, flatten turns an object into text that the next round cuts.
 // page is the number of items that a cut top-level array kept, the page of a paged
 // tool, or -1 when no top-level array was cut. fit fails when root still does not fit.
@@ -196,7 +173,11 @@ func fit(root map[string]any, limit int) (page int, cut bool, err error) {
 				largest = p
 			}
 		}
-		kept, err := largest.cut(size - target)
+		excess := size - target
+		if _, ok := largest.value.(string); ok {
+			excess = min(excess, largest.size-fairSize(parts, excess))
+		}
+		kept, err := largest.cut(excess)
 		if err != nil {
 			return -1, false, err
 		}
@@ -205,6 +186,29 @@ func fit(root map[string]any, limit int) (page int, cut bool, err error) {
 		}
 		cut = true
 	}
+}
+
+// fairSize returns the size that the largest strings of parts must shrink to so that all
+// strings together lose excess bytes, or 0 when they are smaller than excess.
+func fairSize(parts []part, excess int) int {
+	var sizes []int
+	for _, p := range parts {
+		if _, ok := p.value.(string); ok {
+			sizes = append(sizes, p.size)
+		}
+	}
+	slices.Sort(sizes)
+	slices.Reverse(sizes)
+	// The n largest strings shrink to one size, which must not be under the next one.
+	total := 0
+	for i, size := range sizes {
+		total += size
+		fair := (total - excess) / (i + 1)
+		if i+1 == len(sizes) || fair >= sizes[i+1] {
+			return max(fair, 0)
+		}
+	}
+	return 0
 }
 
 // flatten replaces one object below root with its JSON text in an untrusted envelope,

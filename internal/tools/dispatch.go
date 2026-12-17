@@ -49,11 +49,13 @@ const (
 
 // Dispatcher calls tools on the API router, in-process.
 type Dispatcher struct {
-	router       http.Handler
-	allowWrites  bool
-	linkBase     string
-	redact       func(string) string
-	omitPayloads bool
+	router      http.Handler
+	allowWrites bool
+	// maxResultBytes caps each result under its tool's own cap; 0 means no such cap.
+	maxResultBytes int
+	linkBase       string
+	redact         func(string) string
+	omitPayloads   bool
 }
 
 // Option configures a Dispatcher.
@@ -62,6 +64,12 @@ type Option func(*Dispatcher)
 // AllowWrites lets a Dispatcher call tools that are not read-only.
 func AllowWrites() Option {
 	return func(d *Dispatcher) { d.allowWrites = true }
+}
+
+// CapResults caps each result at n bytes where the tool's MaxResultBytes is larger, for a
+// model with a small context window.
+func CapResults(n int) Option {
+	return func(d *Dispatcher) { d.maxResultBytes = n }
 }
 
 // LinkBase makes each url absolute: base, such as http://localhost:8080, goes before
@@ -99,11 +107,12 @@ func NewDispatcher(router http.Handler, opts ...Option) *Dispatcher {
 // args: the request names it with project_id, as an API client does, and the router's
 // project middleware puts it in the request context. No tool takes project_id.
 //
-// A result over the tool's MaxResultBytes is cut and gets "truncated": true; a result
-// that cannot be cut to fit is an error. When the cut page of an offset-paged tool
-// lost items, next_offset is the offset of the first one, counted in items. A cursor
-// cannot resume inside a page, so a cursor-paged tool is called again with a smaller
-// limit until its page fits, and the API's own next_cursor resumes after that page.
+// A result over the tool's MaxResultBytes, or over the cap that CapResults sets, is cut
+// and gets "truncated": true; a result that cannot be cut to fit is an error. When the
+// cut page of an offset-paged tool lost items, next_offset is the offset of the first
+// one, counted in items. A cursor cannot resume inside a page, so a cursor-paged tool is
+// called again with a smaller limit until its page fits, and the API's own next_cursor
+// resumes after that page.
 func (d *Dispatcher) Call(ctx context.Context, projectID uuid.UUID, name string, args json.RawMessage) (json.RawMessage, error) {
 	tool, ok := Lookup(name)
 	if !ok {
@@ -133,6 +142,9 @@ func (d *Dispatcher) call(ctx context.Context, tool *Tool, projectID uuid.UUID, 
 			return nil, fmt.Errorf("tool %s: %w", name, err)
 		}
 		limit := tool.MaxResultBytes
+		if d.maxResultBytes > 0 {
+			limit = min(limit, d.maxResultBytes)
+		}
 		if asked > 0 {
 			// This page may fit the cap, but its result adds "truncated".
 			limit -= truncationRoom

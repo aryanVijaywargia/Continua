@@ -201,6 +201,23 @@ func TestFit(t *testing.T) {
 			},
 		},
 		{
+			name: "long strings share the cut, and a short one stays whole",
+			root: map[string]any{
+				"input":    envelope("span.input", strings.Repeat("i", 50_000)),
+				"metadata": envelope("span.metadata", strings.Repeat("m", 2000)),
+				"output":   envelope("span.output", strings.Repeat("o", 80_000)),
+			},
+			limit:    24_000,
+			wantPage: -1,
+			wantCut:  true,
+			check: func(t *testing.T, root map[string]any) {
+				text := func(field string) string { return root[field].(map[string]any)["text"].(string) }
+				assert.InDelta(t, len(text("input")), len(text("output")), 2)
+				assert.Greater(t, len(text("input")), 10_000)
+				assert.Len(t, text("metadata"), 2000)
+			},
+		},
+		{
 			name:     "an object of many small fields becomes cut text",
 			root:     map[string]any{"id": "t1", "metadata": fields(500)},
 			limit:    2000,
