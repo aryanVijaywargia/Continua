@@ -46,7 +46,8 @@ type Server struct {
 	// version is the build version that GET /api/health reports.
 	version BuildVersion
 	// aiService builds the AI service on the first /api/ai request, so nothing AI
-	// runs at start. It is nil when the /api/ai routes are off (config.AIConfig).
+	// runs at start. It is nil when the /api/ai routes and /v1/mcp are off
+	// (config.AIConfig).
 	aiService func() *ai.Service
 }
 

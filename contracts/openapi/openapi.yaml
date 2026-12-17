@@ -25,14 +25,18 @@ security:
 # internal/tools/registry_gen.go from it at `make generate`. Its fields are name
 # (snake_case), description (written for a model), readOnly and maxResultBytes (the cap
 # on a result). The inputs are the path and query parameters and the properties of the
-# JSON body; none is named project_id. They must be flat: no composition, no object
-# inside an object, no object without properties. On answer schemas, x-continua-entity
-# (trace, span or session) gives each such object a url deep link, and
-# x-continua-untrusted names the source of ingested data, such as span.output, that
-# reaches a model marked untrusted. Every free-form answer field (an object without
+# JSON body; none is named project_id or include_payload. They must be flat: no
+# composition, no object inside an object, no object without properties. On answer
+# schemas, x-continua-entity (trace, span or session) gives each such object a url deep
+# link, and x-continua-untrusted names the source of ingested data, such as span.output,
+# that reaches a model marked untrusted. Every free-form answer field (an object without
 # properties or with additional ones, or a value of any type) needs it, and so does a
-# string of free text, such as an error message. The package comment of tools/toolgen
-# has all the rules.
+# string of free text, such as an error message. MCP returns a marked field only when the
+# client asks for payloads; of a source named .error or .error_message it returns the
+# first 160 characters. An input that reads payload text, such as a pattern to search
+# for, needs x-continua-payload-free: the values that read none, or [] when each one
+# does. Without payloads, MCP takes no other value, because the answers would let a
+# client work out the text. The package comment of tools/toolgen has all the rules.
 
 paths:
   # Note: /api/health is routed directly in Chi router (public, no auth)
@@ -2579,6 +2583,7 @@ paths:
         - name: offset
           in: query
           description: Character offset in the payload text where the window starts.
+          x-continua-payload-free: []
           schema:
             type: integer
             minimum: 0
@@ -2588,6 +2593,7 @@ paths:
           description: >-
             Most characters to return in the window. A window also ends at 23000
             bytes of JSON text, so follow next_offset, not offset plus max_chars.
+          x-continua-payload-free: []
           schema:
             type: integer
             minimum: 1
@@ -2601,6 +2607,7 @@ paths:
             it is, such as `metadata.gen_ai.request.model`: the longest key that
             leads to a value wins. A string value is returned as its contents,
             any other value as indented JSON.
+          x-continua-payload-free: []
           schema:
             type: string
             maxLength: 500
@@ -2612,6 +2619,7 @@ paths:
             long line is cut to the text around each match. The search looks for
             no more matches after 3 seconds, and reads the first 256 KB of the
             text; `incomplete` reports both.
+          x-continua-payload-free: []
           schema:
             type: string
             maxLength: 500
@@ -2791,6 +2799,7 @@ paths:
         - name: fields
           in: query
           description: Span fields to search. All fields when not set.
+          x-continua-payload-free: [name, status_message]
           schema:
             type: array
             items:

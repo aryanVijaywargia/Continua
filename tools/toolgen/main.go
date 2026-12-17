@@ -13,11 +13,17 @@
 //
 // The tool's input is one object: the operation's path and query parameters, and the
 // properties of its JSON request body. The project_id query parameter is no input,
-// because the dispatcher sets the project, and no other input may be named project_id.
-// Generation fails when the input is not flat: a composition (oneOf, anyOf, allOf,
-// not, if) or a pattern keyword anywhere in it, an object inside an object, an object
-// without properties, a map (additionalProperties), an object in the path or the query
-// string, or a header or cookie parameter.
+// because the dispatcher sets the project, and no other input may be named project_id or
+// include_payload, which the MCP server adds. Generation fails when the input is not
+// flat: a composition (oneOf, anyOf, allOf, not, if) or a pattern keyword anywhere in
+// it, an object inside an object, an object without properties, a map
+// (additionalProperties), an object in the path or the query string, or a header or
+// cookie parameter.
+//
+// x-continua-payload-free on a parameter or a body property marks an input that reads
+// payload text. It lists the values that read none: some of the enum of an array, or []
+// for an input that a caller without payloads cannot use, which cannot be a required one.
+// Generation cannot tell which inputs read payload text: mark those by hand.
 //
 // A tool that takes limit and offset pages by offset; one that takes limit and after or
 // cursor pages by cursor. The dispatcher continues a cut page with them.
@@ -26,13 +32,15 @@
 // on a schema marks the objects that get a url deep link: a trace or a session needs an
 // id property, a span trace_id and span_id. x-continua-untrusted on a property names the
 // source of ingested data, such as span.output, which reaches a model in an envelope
-// that marks it untrusted. Generation checks every 2xx answer, and fails when one is
-// not application/json; when it is recursive, because a path cannot name every level
-// of it; when it holds free-form data (an object without properties or with additional
-// ones, or a value of any type) that is not marked untrusted; or when it has a field
-// that the dispatcher adds: truncated at the root, next_offset at the root of a tool
-// that pages by offset, url on an entity. It cannot tell which plain strings hold free
-// text, such as an error message: mark those by hand.
+// that marks it untrusted. A source that ends in .error or .error_message is error text:
+// MCP returns the start of it, and leaves every other marked field out until a client
+// asks for payloads. Generation checks every 2xx answer, and fails when one is not
+// application/json; when it is recursive, because a path cannot name every level of it;
+// when it holds free-form data (an object without properties or with additional ones, or
+// a value of any type) that is not marked untrusted; or when it has a field that the
+// dispatcher adds: truncated, content_trust and omitted_payloads at the root, next_offset
+// at the root of a tool that pages by offset, url on an entity. It cannot tell which
+// plain strings hold free text, such as an error message: mark those by hand.
 package main
 
 import (
@@ -87,7 +95,14 @@ type tool struct {
 	bodyParams          []string
 	inputSchema         []byte
 	paging              string
+	payloadInputs       []payloadInput
 	entities, untrusted []located
+}
+
+// payloadInput is an input that reads payload text, with the values that read none.
+type payloadInput struct {
+	name string
+	free []string
 }
 
 // located is an entity kind or an untrusted source, and where the answer holds it.
@@ -241,9 +256,12 @@ func parseExtension(v any) (tool, error) {
 func (d *doc) input(t *tool, item, op node) error {
 	properties := node{}
 	var required []string
-	add := func(name string, schema node, isRequired bool) error {
+	add := func(name string, schema node, isRequired bool, input node) error {
 		if name == "project_id" {
 			return errors.New("an input cannot be named project_id: the dispatcher sets the project")
+		}
+		if name == "include_payload" {
+			return errors.New("an input cannot be named include_payload: the MCP server adds it")
 		}
 		if _, ok := properties[name]; ok {
 			return fmt.Errorf("two inputs are named %q", name)
@@ -252,6 +270,15 @@ func (d *doc) input(t *tool, item, op node) error {
 		if isRequired {
 			required = append(required, name)
 		}
+		payloadFree, marked := input["x-continua-payload-free"]
+		if !marked {
+			return nil
+		}
+		free, err := freeValues(payloadFree, schema, isRequired)
+		if err != nil {
+			return fmt.Errorf("input %s: x-continua-payload-free: %w", name, err)
+		}
+		t.payloadInputs = append(t.payloadInputs, payloadInput{name: name, free: free})
 		return nil
 	}
 
@@ -283,7 +310,7 @@ func (d *doc) input(t *tool, item, op node) error {
 			return fmt.Errorf("parameter %s: a %s parameter cannot be a tool input", name, in)
 		}
 		isRequired, _ := p["required"].(bool)
-		if err := add(name, schema, isRequired || in == "path"); err != nil {
+		if err := add(name, schema, isRequired || in == "path", p); err != nil {
 			return err
 		}
 	}
@@ -299,7 +326,7 @@ func (d *doc) input(t *tool, item, op node) error {
 			return fmt.Errorf("body property %s: %w", name, err)
 		}
 		t.bodyParams = append(t.bodyParams, name)
-		if err := add(name, schema, slices.Contains(bodyRequired, any(name))); err != nil {
+		if err := add(name, schema, slices.Contains(bodyRequired, any(name)), raw); err != nil {
 			return err
 		}
 	}
@@ -307,12 +334,34 @@ func (d *doc) input(t *tool, item, op node) error {
 	slices.Sort(t.pathParams)
 	slices.Sort(t.queryParams)
 	slices.Sort(required)
+	slices.SortFunc(t.payloadInputs, func(a, b payloadInput) int { return strings.Compare(a.name, b.name) })
 	schema := node{"type": "object", "properties": properties, "additionalProperties": false}
 	if len(required) > 0 {
 		schema["required"] = required
 	}
 	t.inputSchema, err = json.Marshal(schema)
 	return err
+}
+
+// freeValues reads x-continua-payload-free of the input with the given schema.
+func freeValues(v any, schema node, isRequired bool) ([]string, error) {
+	list, ok := v.([]any)
+	if !ok {
+		return nil, errors.New("want a list of values")
+	}
+	if len(list) == 0 && isRequired {
+		return nil, errors.New("a required input needs a value that reads no payload text")
+	}
+	items, _ := schema["items"].(node)
+	free := make([]string, len(list))
+	for i, value := range list {
+		name, isString := value.(string)
+		if !isString || !hasType(schema, "array") || !slices.Contains(asList(items["enum"]), value) {
+			return nil, fmt.Errorf("%v is not a string in the enum of an array input", value)
+		}
+		free[i] = name
+	}
+	return free, nil
 }
 
 // parameters returns the operation's parameters and those of its path item that the
@@ -575,7 +624,7 @@ func (w *walker) checkRoot(schema node, paging string) error {
 	if !isObject(root) && len(props) == 0 {
 		return errors.New("the answer must be an object")
 	}
-	added := []string{"truncated"}
+	added := []string{"truncated", "content_trust", "omitted_payloads"}
 	if paging == "offset" {
 		added = append(added, "next_offset")
 	}
@@ -718,6 +767,17 @@ var Registry = []Tool{
 			}
 		}
 		fmt.Fprintf(&b, "InputSchema: json.RawMessage(%q),\n", t.inputSchema)
+		if len(t.payloadInputs) > 0 {
+			b.WriteString("PayloadInputs: []PayloadInput{\n")
+			for _, in := range t.payloadInputs {
+				if len(in.free) == 0 {
+					fmt.Fprintf(&b, "{Name: %q},\n", in.name)
+				} else {
+					fmt.Fprintf(&b, "{Name: %q, Free: %s},\n", in.name, goStrings(in.free))
+				}
+			}
+			b.WriteString("},\n")
+		}
 		renderLocated(&b, "Entities", "Entity", "Kind", t.entities)
 		renderLocated(&b, "Untrusted", "UntrustedField", "Source", t.untrusted)
 		b.WriteString("},\n")
