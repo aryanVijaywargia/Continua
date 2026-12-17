@@ -149,8 +149,9 @@ type shim struct {
 	agent    *agentOutput
 	upstream upstream
 	catalog  *catalog
-	// executorID is unique to this process, which is one pass over its runs.
-	executorID string
+	// executorID is unique to this process, and passID to the life of the agent, which can
+	// have more shims.
+	executorID, passID string
 	// ctx ends with the shim, and attached when the agent is gone, which ends the
 	// attachment.
 	ctx, attached context.Context
@@ -183,12 +184,12 @@ type shim struct {
 func Run(signalled, killed context.Context, cfg *Config) (exitCode int, err error) {
 	log := newLogger(cfg.Stderr)
 	defer log.close()
-	executor, err := newExecutor(cfg)
+	executor, passID, err := newExecutor(cfg)
 	if err != nil {
 		return 0, err
 	}
 	background, stop := context.WithCancel(context.Background())
-	s := newShim(background, cfg, log, executor)
+	s := newShim(background, cfg, log, executor, passID)
 	if cfg.URL != "" {
 		s.upstream = newRemote(s, cfg.URL, cfg.Header)
 	} else if s.upstream, err = startChild(cfg.Argv, cfg.Stderr, s.fromUpstream, s.upstreamEnded); err != nil {
@@ -215,6 +216,9 @@ func Run(signalled, killed context.Context, cfg *Config) (exitCode int, err erro
 	case <-s.attached.Done():
 	case <-s.upstream.ended():
 	}
+	for _, b := range s.passes.end() {
+		s.giveBack(b, b.recorded)
+	}
 
 	end := &ending{signalled, killed}
 	results, cancel := end.within(drainTimeout, 800*time.Millisecond)
@@ -240,7 +244,7 @@ func Run(signalled, killed context.Context, cfg *Config) (exitCode int, err erro
 	return exitCode, nil
 }
 
-func newShim(ctx context.Context, cfg *Config, log *logger, executor *contract.ExecutorRegisterRequest) *shim {
+func newShim(ctx context.Context, cfg *Config, log *logger, executor *contract.ExecutorRegisterRequest, passID string) *shim {
 	c := newClient(&cfg.Continua)
 	beginWait := cfg.BeginWait
 	if beginWait == 0 {
@@ -252,7 +256,7 @@ func newShim(ctx context.Context, cfg *Config, log *logger, executor *contract.E
 	return &shim{
 		cfg: cfg, log: log, client: c, link: newLink(c, log, cfg.FailOpen, beginWait, executor), agent: newAgentOutput(cfg.Stdout, detach),
 		attached: attached, detach: detach, beginWait: beginWait,
-		catalog: newCatalog(), executorID: executor.ExecutorId, ctx: ctx, answers: newTracker(), records: newTracker(), uploads: newTracker(),
+		catalog: newCatalog(), executorID: executor.ExecutorId, passID: passID, ctx: ctx, answers: newTracker(), records: newTracker(), uploads: newTracker(),
 		inFlight: map[string]*call{}, turn: first, passes: newPasses(),
 	}
 }
@@ -264,22 +268,19 @@ func newShim(ctx context.Context, cfg *Config, log *logger, executor *contract.E
 //
 // Of the processes that started the shim, continua gets only the pids and the start times.
 // They bind a shim without a run id to the run of `continua run`: many agents do not pass
-// CONTINUA_RUN_ID to the servers that they start. The parent, which is the agent, also names
-// the capture group of the runs.
-func newExecutor(cfg *Config) (*contract.ExecutorRegisterRequest, error) {
+// CONTINUA_RUN_ID to the servers that they start. One of them, the agent, names the pass of
+// the calls, and the capture group of the runs (findAgent).
+func newExecutor(cfg *Config) (executor *contract.ExecutorRegisterRequest, passID string, err error) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return nil, fmt.Errorf("find the working directory: %w", err)
+		return nil, "", fmt.Errorf("find the working directory: %w", err)
 	}
-	executor := &contract.ExecutorRegisterRequest{
+	executor = &contract.ExecutorRegisterRequest{
 		ExecutorId: uuid.NewString(), Kind: contract.ExecutorKindShim, Server: &cfg.Server, Cwd: cwd,
 		PidChain: ancestors(os.Getpid()), RunId: cfg.RunID,
 	}
-	if len(executor.PidChain) > 0 {
-		parent := executor.PidChain[0]
-		group := fmt.Sprintf("%d-%d", parent.Pid, parent.StartTime)
-		executor.CaptureGroup = &group
-	}
+	passID, group := findAgent(os.Getpid(), executor.PidChain, executor.ExecutorId)
+	executor.CaptureGroup = &group
 	if cfg.RunID != nil {
 		executor.PidChain = []contract.ProcessIdentity{} // it has its run
 	}
@@ -287,7 +288,7 @@ func newExecutor(cfg *Config) (*contract.ExecutorRegisterRequest, error) {
 	if cfg.URL != "" {
 		upstream, err := url.Parse(cfg.URL)
 		if err != nil {
-			return nil, errors.New("the URL of the MCP server is not valid") // the error has the URL
+			return nil, "", errors.New("the URL of the MCP server is not valid") // the error has the URL
 		}
 		shown := upstream.Scheme + "://" + upstream.Host
 		executor.UpstreamUrl = &shown
@@ -298,7 +299,7 @@ func newExecutor(cfg *Config) (*contract.ExecutorRegisterRequest, error) {
 	sum := sha256.Sum256([]byte(exact))
 	hash := hex.EncodeToString(sum[:])
 	executor.UpstreamSha256 = &hash
-	return executor, nil
+	return executor, passID, nil
 }
 
 // readLines calls handle for each line of r, with its newline, until r ends. A line can

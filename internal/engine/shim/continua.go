@@ -277,6 +277,13 @@ func (c *client) abandon(ctx context.Context, st *step, clientCallID string) err
 		&contract.CallAbandonRequest{ClientCallId: clientCallID}, nil)
 }
 
+// giveBack says that the agent did not get the recorded result of a step. Continua has the
+// result already, and so uses no other part of this end.
+func (c *client) giveBack(ctx context.Context, st *step, clientCallID string) error {
+	text, undelivered := "The agent did not get the recorded result.", true
+	return c.complete(ctx, st, &contract.CallCompleteRequest{ClientCallId: clientCallID, Error: &text, Undelivered: &undelivered})
+}
+
 func (c *client) putToolCatalog(ctx context.Context, run uuid.UUID, server string, catalog json.RawMessage) error {
 	return c.do(ctx, http.MethodPut, "/v1/runs/"+run.String()+"/tool-catalogs/"+url.PathEscape(server), catalog, nil)
 }

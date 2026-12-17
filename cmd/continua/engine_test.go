@@ -79,8 +79,26 @@ var testPrograms = map[string]func(){
 		os.Args = append([]string{"continua", "run"}, os.Args[2:]...)
 		main()
 	},
-	"agent":   toyAgent,
-	"command": toyCommand,
+	// An agent whose shim has the pipes of the test, which are the files 3 and 4.
+	"next agent": func() {
+		self, err := os.Executable()
+		if err != nil {
+			panic(err)
+		}
+		cmd := exec.Command(self, os.Args[1:]...)
+		cmd.Env = append(os.Environ(), testProgramEnv+"=wrap")
+		in, out := os.NewFile(3, "in"), os.NewFile(4, "out")
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, os.Stderr
+		if err := cmd.Start(); err != nil {
+			panic(err)
+		}
+		_, _ = in.Close(), out.Close() // or the test does not see that the shim closes them
+		_ = cmd.Wait()
+		os.Exit(cmd.ProcessState.ExitCode())
+	},
+	"agent":    toyAgent,
+	"sessions": sessionsAgent,
+	"command":  toyCommand,
 }
 
 // testProcess is a running program of testPrograms.

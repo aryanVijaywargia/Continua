@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -29,38 +30,64 @@ import (
 // argument is the environment of the servers: "all" for that of the agent, or "few" for the
 // variables that the Python SDK gives, without CONTINUA_RUN_ID.
 func toyAgent() {
+	for _, name := range strings.Split(os.Args[2], ",") {
+		session := openSession(name, os.Args[1] == "few", nil)
+		defer func() { _ = session.Close() }()
+		for range 2 {
+			printAppended(session, os.Args[3], name)
+		}
+	}
+}
+
+// sessionsAgent is an agent that opens an MCP session for each of its 4 equal calls. The first
+// argument is the file, and the rest the program that starts the shim.
+func sessionsAgent() {
+	for range 4 {
+		session := openSession("toy", true, os.Args[2:])
+		printAppended(session, os.Args[1], "one")
+		_ = session.Close()
+	}
+}
+
+// openSession starts the toy with this name behind a shim, which launcher starts. few is for
+// the environment of the Python SDK.
+func openSession(name string, few bool, launcher []string) *mcp.ClientSession {
 	self, err := os.Executable()
 	if err != nil {
 		panic(err)
 	}
-	ctx := context.Background()
-	for _, name := range strings.Split(os.Args[2], ",") {
-		cmd := exec.Command(self, "--name", name, "--", self)
-		if os.Args[1] == "few" {
-			for _, variable := range []string{"HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER", "CONTINUA_ENDPOINT"} {
-				cmd.Env = append(cmd.Env, variable+"="+os.Getenv(variable))
-			}
-		} else {
-			cmd.Env = os.Environ()
+	argv := append(slices.Clone(launcher), self, "--name", name, "--", self)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	if few {
+		for _, variable := range []string{"HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER", "CONTINUA_ENDPOINT"} {
+			cmd.Env = append(cmd.Env, variable+"="+os.Getenv(variable))
 		}
-		cmd.Env = append(cmd.Env, testProgramEnv+"=wrap")
-		cmd.Stderr = os.Stderr
-		session, err := mcp.NewClient(&mcp.Implementation{Name: "toy-agent"}, nil).
-			Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
-		if err != nil {
-			panic(err)
-		}
-		defer func() { _ = session.Close() }()
-		for range 2 {
-			result, err := session.CallTool(ctx, &mcp.CallToolParams{
-				Name: "append_line", Arguments: map[string]any{"path": os.Args[3], "line": name},
-			})
-			if err != nil {
-				panic(err)
-			}
-			fmt.Println(result.Content[0].(*mcp.TextContent).Text)
-		}
+	} else {
+		cmd.Env = os.Environ()
 	}
+	cmd.Env = append(cmd.Env, testProgramEnv+"=wrap")
+	cmd.Stderr = os.Stderr
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "toy-agent"}, nil).
+		Connect(context.Background(), &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		panic(err)
+	}
+	return session
+}
+
+// printAppended calls append_line and prints the texts of its result in one line.
+func printAppended(session *mcp.ClientSession, path, line string) {
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "append_line", Arguments: map[string]any{"path": path, "line": line},
+	})
+	if err != nil {
+		panic(err)
+	}
+	var texts []string
+	for _, content := range result.Content {
+		texts = append(texts, content.(*mcp.TextContent).Text)
+	}
+	fmt.Println(strings.Join(texts, " | "))
 }
 
 // printedSignals are the signals that the toy command prints.
@@ -150,6 +177,56 @@ func TestRunHasTheCallsOfEachShim(t *testing.T) {
 			assert.Len(t, groups, 1)
 		})
 	}
+}
+
+// An agent that opens a session for each call makes each of its calls. A script that starts
+// the agent again gets their results, and no call runs twice (#584). It is the same when a
+// program starts the shim.
+func TestRunOfAnAgentWithASessionForEachCall(t *testing.T) {
+	for name, launcher := range map[string][]string{
+		"the agent starts the shim": nil,
+		"env starts the shim":       {"env"},
+		"a shell starts the shim":   {"sh", "-c", `"$0" "$@"; exit $?`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lines, written := runSessions(t, launcher)
+			assert.Equal(t, slices.Repeat([]string{"appended one"}, 8), lines)
+			assert.Equal(t, 4, written)
+		})
+	}
+	// Each session has a program of its own between the agent and the shim. It looks like an
+	// agent that the agent starts again, so nothing tells a new call from a repeated one. The
+	// agent hears it. The first call of the second agent is a repeated one for sure.
+	t.Run("a proxy starts the shim", func(t *testing.T) {
+		lines, written := runSessions(t, []string{"sh", "-c", `cat | "$0" "$@" | cat`})
+		require.Len(t, lines, 8)
+		for i, line := range lines {
+			if i%4 == 0 {
+				assert.Equal(t, "appended one", line)
+			} else {
+				assert.Contains(t, line, "Continua cannot tell whether this agent made it. This call did not run.")
+			}
+		}
+		assert.Equal(t, 1, written)
+	})
+}
+
+// runSessions runs the sessions agent twice in one `continua run`. It returns what the agents
+// print, and how many lines they wrote.
+func runSessions(t *testing.T, launcher []string) (printed []string, written int) {
+	t.Helper()
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	t.Setenv("CONTINUA_ENDPOINT", server)
+	self, err := os.Executable()
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "counter")
+	a := startAgent(t, "run", append([]string{"sessions", "--", "sh", "-c", `"$0" "$@"; "$0" "$@"`, self, path}, launcher...)...)
+	for line := range a.lines {
+		printed = append(printed, strings.TrimSpace(line))
+	}
+	assert.Zero(t, a.exit())
+	return printed, len(linesOf(path))
 }
 
 // The command gets the input, and its output and exit code are those of `continua run`. The

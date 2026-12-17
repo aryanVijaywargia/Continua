@@ -362,7 +362,7 @@ func (b *beginning) leftOver(ctx context.Context) (a Answer, found bool, err err
 
 // maybeGot denies a call for an outcome that its agent may have got before.
 const maybeGot = "An equal call of this run ran before, and Continua cannot tell whether this agent made it. " +
-	"This call did not run. The next equal call gets the recorded result. " + MakeAgain
+	"This call did not run. The next equal call of this MCP client gets the recorded result. " + MakeAgain
 
 // replay gives the call the outcome that a gone agent left. An agent that got it itself would
 // lose a call that it wants, so one that may be the same agent is denied first.

@@ -48,6 +48,7 @@ func TestACallIsJournaled(t *testing.T) {
 
 	end := requireSent[map[string]json.RawMessage](t, f, "complete", 1)
 	assert.Equal(t, doneResult, string(end["result"]))
+	assert.Equal(t, "false", string(end["undelivered"]))
 	assert.Equal(t, "/v1/runs/"+f.run.String()+"/calls/1:complete", f.sent("complete")[0].path)
 }
 
@@ -139,12 +140,21 @@ func TestPasses(t *testing.T) {
 	assert.NotSame(t, left, p.begin(uuid.Nil, "k"))
 	assert.False(t, p.leave(left, true), "the first call still asks")
 	require.Same(t, left, p.begin(uuid.Nil, "k"))
-	assert.False(t, p.settle(left, true), "a call has it")
+	assert.False(t, p.settle(left, contract.CallActionExecute, nil), "a call has it")
 	assert.True(t, p.leave(left, true))
-	assert.False(t, p.settle(left, false), "the next call has to get the recorded answer")
+	assert.False(t, p.settle(left, contract.CallActionReplay, &step{}), "the next call has to get the recorded answer")
 	assert.True(t, p.leave(left, true))
-	assert.True(t, p.settle(left, true))
+	assert.True(t, p.settle(left, contract.CallActionExecute, nil))
 	assert.NotSame(t, left, p.begin(uuid.Nil, "k"), "it is abandoned")
+
+	// After the end of the session no next call gets a recorded result.
+	unread, unknown := p.begin(uuid.Nil, "unread"), p.begin(uuid.Nil, "unknown")
+	assert.True(t, p.keep(unread, &step{seq: 7}))
+	assert.True(t, p.leave(unknown, true))
+	assert.Equal(t, []*begun{unread}, p.end())
+	assert.Equal(t, int64(7), unread.recorded.seq)
+	assert.False(t, p.keep(p.begin(uuid.Nil, "late"), &step{}))
+	assert.True(t, p.settle(unknown, contract.CallActionReplay, &step{}))
 }
 
 // The shim counts a call for the run of the last one. When continua says that it belongs to
@@ -711,7 +721,7 @@ func TestRunID(t *testing.T) {
 func TestExecutorHasNoSecrets(t *testing.T) {
 	executor := func(cfg *Config) *contract.ExecutorRegisterRequest {
 		cfg.Server = "toy"
-		e, err := newExecutor(cfg)
+		e, _, err := newExecutor(cfg)
 		require.NoError(t, err)
 		return e
 	}
@@ -729,7 +739,7 @@ func TestExecutorHasNoSecrets(t *testing.T) {
 	assert.Equal(t, "https://mcp.example.com:8443", *remote.UpstreamUrl)
 	assert.Nil(t, remote.UpstreamArgv)
 	assert.Len(t, *remote.UpstreamSha256, 64)
-	_, err := newExecutor(&Config{URL: "https://u:pw@x:port/"})
+	_, _, err := newExecutor(&Config{URL: "https://u:pw@x:port/"})
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "pw")
 }
@@ -770,8 +780,112 @@ func TestTheAgentEndsDuringACall(t *testing.T) {
 	close(release)
 	assert.Equal(t, doneLine(1), s.next())
 	<-s.ended
-	assert.NotNil(t, requireSent[completeRequest](t, f, "complete", 1).Result)
+	end := requireSent[completeRequest](t, f, "complete", 1)
+	assert.NotNil(t, end.Result)
+	assert.True(t, *end.Undelivered)
 	requireSent[abandonRequest](t, f, "abandon", 1)
 	assert.Len(t, f.sent("begin"), 2, "a call after the end of the attachment has no begin")
 	assert.Len(t, server.received(methodToolsCall), 1)
+}
+
+// Continua learns that the agent did not get a result, because it can make the call again in
+// another session (#584).
+func TestAResultThatTheAgentDoesNotGet(t *testing.T) {
+	const (
+		cancel = `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`
+		ping   = `{"jsonrpc":"2.0","id":9,"method":"ping"}`
+	)
+	// hold answers each request of op, and lets the test act while the first one waits.
+	hold := func(f *fakeContinua, op, answer string) (held, release chan struct{}) {
+		held, release = make(chan struct{}), make(chan struct{})
+		f.answer = func(got string, n int, w http.ResponseWriter) bool {
+			if got != op {
+				return false
+			}
+			if n == 1 {
+				close(held)
+				<-release
+			}
+			_, _ = fmt.Fprintf(w, answer, f.run)
+			return true
+		}
+		return held, release
+	}
+	const recorded = `{"run_id":%q,"seq":1,"action":"replay","result":` + doneResult + `}`
+
+	t.Run("the session ends before the answer", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeContinua(t)
+		held, release := hold(f, "complete", "{}%.0s")
+		s := startShim(t, f, newDoneServer(t).URL)
+		s.call(1)
+		<-held
+		require.NoError(t, s.in.Close())
+		<-f.detached
+		close(release)
+		again := requireSent[completeRequest](t, f, "complete", 2)
+		assert.True(t, *again.Undelivered)
+		assert.NotNil(t, again.Result)
+	})
+	t.Run("the session ends before a recorded result", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeContinua(t)
+		held, release := hold(f, "begin", recorded)
+		s := startShim(t, f, newDoneServer(t).URL)
+		s.call(1)
+		<-held
+		require.NoError(t, s.in.Close())
+		<-f.detached
+		close(release)
+		end := requireSent[completeRequest](t, f, "complete", 1)
+		assert.True(t, *end.Undelivered)
+		assert.Equal(t, requireSent[beginRequest](t, f, "begin", 1).ClientCallId, end.ClientCallId)
+		assert.Equal(t, "/v1/runs/"+f.run.String()+"/calls/1:complete", f.sent("complete")[0].path)
+	})
+	t.Run("the session ends after a cancelled call", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeContinua(t)
+		held, release := hold(f, "begin", recorded)
+		s := startShim(t, f, newDoneServer(t).URL)
+		s.call(1)
+		<-held
+		s.send(cancel)
+		s.send(ping)
+		assert.Equal(t, doneLine(9), s.next())
+		close(release)
+		s.end()
+		assert.True(t, *requireSent[completeRequest](t, f, "complete", 1).Undelivered)
+	})
+}
+
+// The agent can have wanted a new call, so it sees that a result is recorded.
+func TestARecordedResultSaysSo(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ result, want string }{
+		{
+			`{"content":[{"type":"text","text":"<done>"}],"structuredContent":{"id":12345678901234567890}}`,
+			`{"content":[{"type":"text","text":"<done>"},{"type":"text","text":"Continua: It is recorded."}],"structuredContent":{"id":12345678901234567890}}`,
+		},
+		{`{}`, `{"content":[{"type":"text","text":"Continua: It is recorded."}]}`},
+		{`"no tool result"`, `"no tool result"`},
+	} {
+		f := newFakeContinua(t)
+		f.answer = func(op string, _ int, w http.ResponseWriter) bool {
+			if op == "begin" {
+				_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":1,"action":"replay","reason":"It is recorded.","result":%s}`, f.run, tt.result)
+			}
+			return op == "begin"
+		}
+		server := newDoneServer(t)
+		s := startShim(t, f, server.URL)
+		s.call(1)
+		line := s.next()
+		assert.JSONEq(t, `{"jsonrpc":"2.0","id":1,"result":`+tt.want+`}`, line)
+		if strings.Contains(tt.want, "12345678901234567890") {
+			assert.Contains(t, line, "12345678901234567890")
+		}
+		s.end()
+		assert.Empty(t, server.received(methodToolsCall))
+		assert.Empty(t, f.sent("complete"))
+	}
 }
