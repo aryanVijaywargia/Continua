@@ -45,3 +45,14 @@ func NewPool(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
 
 	return pgxpool.NewWithConfig(ctx, poolCfg)
 }
+
+// NewReadOnlyPool opens a pool on the database at url whose transactions are read-only:
+// Postgres refuses each write with SQLSTATE 25006. It applies no migration.
+func NewReadOnlyPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	poolCfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	poolCfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	return pgxpool.NewWithConfig(ctx, poolCfg)
+}

@@ -15,6 +15,8 @@ var ErrNotFound = errors.New("store: record not found")
 // use only this interface; internal/store/pg implements it on Postgres.
 type Store interface {
 	GetProject(ctx context.Context, id uuid.UUID) (Project, error)
+	// GetProjectByName fails with ErrNotFound when no project has the name.
+	GetProjectByName(ctx context.Context, name string) (Project, error)
 	// GetOrCreateProjectByName returns the project named name, and creates it when no
 	// project has that name. Concurrent calls for one new name create one project.
 	GetOrCreateProjectByName(ctx context.Context, name string) (Project, error)

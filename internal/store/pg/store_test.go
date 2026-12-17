@@ -2,8 +2,10 @@ package pg_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -45,4 +47,22 @@ func TestTryLock_HoldsTheLockUntilUnlock(t *testing.T) {
 	var unlocked bool
 	require.NoError(t, other.QueryRow(ctx, "SELECT pg_advisory_unlock($1)", key).Scan(&unlocked))
 	assert.True(t, unlocked)
+}
+
+// A store on NewReadOnlyPool reads, and Postgres refuses its writes.
+func TestNewReadOnlyPool_RefusesWrites(t *testing.T) {
+	ctx := context.Background()
+	project := testutil.CreateProject(t, pg.New(testutil.TestDB(t)))
+	pool, err := pg.NewReadOnlyPool(ctx, testutil.DatabaseURL(t))
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	reader := pg.New(pool)
+
+	found, err := reader.GetProjectByName(ctx, project.Name)
+	require.NoError(t, err)
+	assert.Equal(t, project.ID, found.ID)
+	_, err = reader.CreateProject(ctx, testutil.UniqueID("read-only"))
+	var pgErr *pgconn.PgError
+	require.True(t, errors.As(err, &pgErr), "want a Postgres error, got %v", err)
+	assert.Equal(t, "25006", pgErr.Code, "read_only_sql_transaction")
 }
