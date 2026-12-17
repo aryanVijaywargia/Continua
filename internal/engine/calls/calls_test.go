@@ -49,6 +49,10 @@ func newFixture(t *testing.T, grace time.Duration) *fixture {
 	t.Cleanup(f.engine.Close)
 	f.run, err = calls.CreateRun(ctx, f.engine, f.newRun(), nil)
 	require.NoError(t, err)
+	// The end of an attachment marks no step during the start grace, so a test begins after it.
+	liveness, err := f.engine.AwaitLiveness(ctx, "nobody")
+	require.NoError(t, err)
+	require.Equal(t, supervisor.LivenessGone, liveness)
 	return f
 }
 
@@ -1229,7 +1233,6 @@ func TestAnExecutorThatDiesWhileItsCallWaits(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t, shortGrace)
-		time.Sleep(2 * shortGrace)
 		shim := f.attach(t, "shim")
 
 		// Every write waits, as behind a large ingest batch.
@@ -1346,7 +1349,6 @@ func TestAFailedGroupCommitAnswersNobody(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t, shortGrace)
-		time.Sleep(2 * shortGrace)
 		shim := f.attach(t, "shim")
 		// SQLite checks this foreign key at the commit, and its parent never exists.
 		f.exec(t, `
