@@ -311,7 +311,7 @@ function TraceDetailBody({
   // selected (#657).
   const jumpToSpan = (spanId: string) => {
     showSpanInExecution(spanId);
-    requestReveal();
+    requestReveal(spanId);
     setIsNarrowStepOpen(true);
   };
 

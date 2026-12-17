@@ -118,8 +118,11 @@ export interface TraceDetailWorkspaceValue {
 
   // Actions.
   selectSpan: (spanId: string) => void;
-  /** Scrolls the step lists to the selected step once more (see revealRequest). */
-  requestReveal: () => void;
+  /**
+   * Opens the collapsed ancestors of the step and scrolls the step lists to the
+   * selected step once more (see revealRequest).
+   */
+  requestReveal: (spanId: string) => void;
   /** Removes the `span` URL param, so no step is selected. */
   clearSelection: () => void;
   /** Selects and, on mobile, switches the workspace to the summary tab. */

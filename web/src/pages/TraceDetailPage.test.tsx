@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -2099,6 +2099,52 @@ describe('TraceDetailPage tab in the URL', () => {
     expect(search.get('project_id')).toBe(PROJECT_ID);
     expect(sectionTab('Execution')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('heading', { name: 'refund.create' })).toBeInTheDocument();
+  });
+
+  it('scrolls back to the failed step on Jump to failure when it is already selected (#657)', async () => {
+    const user = userEvent.setup();
+    const spans = [
+      createSpan({ span_id: 'root', name: 'root', started_at: '2026-03-14T10:00:00.000Z' }),
+      ...Array.from({ length: 80 }, (_, index) =>
+        createSpan({
+          span_id: `step-${index}`,
+          name: `step ${index}`,
+          parent_span_id: 'root',
+          status: index === 79 ? 'FAILED' : 'COMPLETED',
+          started_at: new Date(Date.parse('2026-03-14T10:00:00.000Z') + index * 10).toISOString(),
+        })
+      ),
+    ];
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () => jsonResponse({ ...TRACE_DETAIL, status: 'FAILED' }),
+        spans: () => jsonResponse({ spans }),
+        timeline: () => jsonResponse({ events: [], trace_status: 'FAILED', has_more: false }),
+      })
+    );
+
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+
+    const banner = await screen.findByRole('region', { name: 'Failure' });
+    const stepList = () =>
+      screen
+        .getByRole('region', { name: 'Execution steps' })
+        .querySelector<HTMLElement>('.overflow-y-auto') as HTMLElement;
+    await waitFor(() => expect(stepList().scrollTop).toBeGreaterThan(0));
+
+    stepList().scrollTop = 0;
+    fireEvent.scroll(stepList());
+    await user.click(within(banner).getByRole('button', { name: 'Jump to failure' }));
+    await waitFor(() => expect(stepList().scrollTop).toBeGreaterThan(0));
+
+    // With its parent collapsed, the jump opens the parent and scrolls to the step.
+    stepList().scrollTop = 0;
+    fireEvent.scroll(stepList());
+    await user.click(screen.getByRole('button', { name: /^Collapse root/ }));
+    expect(screen.queryByRole('button', { name: 'Select step step 79' })).not.toBeInTheDocument();
+    await user.click(within(banner).getByRole('button', { name: 'Jump to failure' }));
+    await waitFor(() => expect(stepList().scrollTop).toBeGreaterThan(0));
+    expect(screen.getByRole('button', { name: 'Select step step 79' })).toBeInTheDocument();
   });
 
   it('shows a decision step on the Execution tab when it is picked from Metrics', async () => {
