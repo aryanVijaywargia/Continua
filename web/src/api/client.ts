@@ -1179,6 +1179,7 @@ export type AIRun = components['schemas']['AIRun'];
 export type AIRunContext = components['schemas']['AIRunContext'];
 export type AIRunEvent = components['schemas']['AIRunEvent'];
 export type AIRunRequest = components['schemas']['AIRunRequest'];
+export type AIRunFilters = components['schemas']['AIRunFilters'];
 export type AIRunMode = components['schemas']['AIRunMode'];
 export type AIThread = components['schemas']['AIThread'];
 export type AIThreadDetail = components['schemas']['AIThreadDetail'];
@@ -1220,6 +1221,24 @@ export async function createAIThread(scope: AIScope): Promise<AIThread> {
 
 export async function fetchAIThread(threadId: string, signal: AbortSignal): Promise<AIThreadDetail> {
   return fetchAPI<AIThreadDetail>(`/api/ai/threads/${threadId}`, { signal });
+}
+
+/** Deletes a chat with its runs. It stops an active run first. */
+export async function deleteAIThread(threadId: string): Promise<void> {
+  await requestAPI(`/api/ai/threads/${threadId}`, { method: 'DELETE' });
+}
+
+/** What a tool gave the model: seq is that of the tool.finished event. */
+export async function fetchAIStepResult(
+  runId: string,
+  seq: number,
+  signal: AbortSignal
+): Promise<unknown> {
+  const { result } = await fetchAPI<components['schemas']['AIStepResult']>(
+    `/api/ai/runs/${runId}/steps/${seq}/result`,
+    { signal }
+  );
+  return result;
 }
 
 /** Stops the run. It resolves after the end of the run. */

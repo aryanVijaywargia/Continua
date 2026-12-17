@@ -2,8 +2,17 @@ import {
   ApiError,
   type AIEntity,
   type AIRunEvent,
+  type AIRunFilters,
   type AIRunMode,
 } from '../../api/client';
+
+/** What the console calls each kind of record. */
+export const KIND_LABELS: Record<AIEntity['kind'], string> = {
+  trace: 'Trace',
+  span: 'Step',
+  session: 'Session',
+  run: 'Run',
+};
 
 /** A tool call of a run. It has no result fields until it ends. */
 export interface AIToolCall {
@@ -12,6 +21,11 @@ export interface AIToolCall {
   done: boolean;
   failed: boolean;
   summary: string;
+  args: AIRunEvent['args'];
+  /** The records that the result names. */
+  entities: AIEntity[];
+  /** The seq that the result has in the run. */
+  resultSeq?: number;
   durationMs?: number;
 }
 
@@ -23,6 +37,8 @@ export type AIRunPart =
 /** What the events of a run say, ready to show. */
 export interface AIRunView {
   question: string;
+  /** What the searches and counts of the run were limited to. */
+  filters: AIRunFilters;
   mode: AIRunMode;
   model: string;
   plan: string;
@@ -49,6 +65,7 @@ export function describeRun(events: AIRunEvent[]): AIRunView {
   const calls = new Map<number, AIToolCall>();
   const view: AIRunView = {
     question: '',
+    filters: {},
     mode: 'fast',
     model: '',
     plan: '',
@@ -66,6 +83,7 @@ export function describeRun(events: AIRunEvent[]): AIRunView {
     switch (event.type) {
       case 'run.started':
         view.question = event.text ?? '';
+        view.filters = event.filters ?? {};
         view.mode = event.mode ?? 'fast';
         view.model = event.model ?? '';
         limits = event.limits;
@@ -80,6 +98,8 @@ export function describeRun(events: AIRunEvent[]): AIRunView {
           done: false,
           failed: false,
           summary: '',
+          args: event.args,
+          entities: [],
         };
         calls.set(event.seq, call);
         if (last?.kind === 'tools') {
@@ -95,6 +115,8 @@ export function describeRun(events: AIRunEvent[]): AIRunView {
           call.done = true;
           call.failed = event.failed ?? false;
           call.summary = event.text ?? '';
+          call.entities = event.entities ?? [];
+          call.resultSeq = event.seq;
           call.durationMs = event.duration_ms;
         }
         break;

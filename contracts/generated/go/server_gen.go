@@ -58,6 +58,13 @@ const (
 	AIRunEventTypeUsage        AIRunEventType = "usage"
 )
 
+// Defines values for AIRunFiltersStatus.
+const (
+	AIRunFiltersStatusCompleted AIRunFiltersStatus = "completed"
+	AIRunFiltersStatusFailed    AIRunFiltersStatus = "failed"
+	AIRunFiltersStatusRunning   AIRunFiltersStatus = "running"
+)
+
 // Defines values for AIRunMode.
 const (
 	Fast AIRunMode = "fast"
@@ -719,16 +726,16 @@ const (
 
 // Defines values for ListTracesParamsEngineRunStatus.
 const (
-	Cancelled      ListTracesParamsEngineRunStatus = "cancelled"
-	Completed      ListTracesParamsEngineRunStatus = "completed"
-	ContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
-	Failed         ListTracesParamsEngineRunStatus = "failed"
-	Quarantined    ListTracesParamsEngineRunStatus = "quarantined"
-	Queued         ListTracesParamsEngineRunStatus = "queued"
-	Running        ListTracesParamsEngineRunStatus = "running"
-	Suspended      ListTracesParamsEngineRunStatus = "suspended"
-	Terminated     ListTracesParamsEngineRunStatus = "terminated"
-	Waiting        ListTracesParamsEngineRunStatus = "waiting"
+	ListTracesParamsEngineRunStatusCancelled      ListTracesParamsEngineRunStatus = "cancelled"
+	ListTracesParamsEngineRunStatusCompleted      ListTracesParamsEngineRunStatus = "completed"
+	ListTracesParamsEngineRunStatusContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
+	ListTracesParamsEngineRunStatusFailed         ListTracesParamsEngineRunStatus = "failed"
+	ListTracesParamsEngineRunStatusQuarantined    ListTracesParamsEngineRunStatus = "quarantined"
+	ListTracesParamsEngineRunStatusQueued         ListTracesParamsEngineRunStatus = "queued"
+	ListTracesParamsEngineRunStatusRunning        ListTracesParamsEngineRunStatus = "running"
+	ListTracesParamsEngineRunStatusSuspended      ListTracesParamsEngineRunStatus = "suspended"
+	ListTracesParamsEngineRunStatusTerminated     ListTracesParamsEngineRunStatus = "terminated"
+	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
 )
 
 // AICapabilities defines model for AICapabilities.
@@ -821,7 +828,8 @@ type AIRunContext struct {
 
 // AIRunEvent One event of a run. Each type has its own fields:
 //
-//   - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+//   - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`,
+//     and the `filters` of the request
 //   - `plan`: `text`, of a `pro` run
 //   - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
 //     looks at
@@ -845,7 +853,10 @@ type AIRunEvent struct {
 	DurationMs *int64                  `json:"duration_ms,omitempty"`
 	Entities   *[]AIEntity             `json:"entities,omitempty"`
 	Failed     *bool                   `json:"failed,omitempty"`
-	Limits     *AIRunLimits            `json:"limits,omitempty"`
+
+	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+	Filters *AIRunFilters `json:"filters,omitempty"`
+	Limits  *AIRunLimits  `json:"limits,omitempty"`
 
 	// Mode `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
 	Mode     *AIRunMode         `json:"mode,omitempty"`
@@ -874,6 +885,19 @@ type AIRunEventReason string
 // AIRunEventType defines model for AIRunEvent.Type.
 type AIRunEventType string
 
+// AIRunFilters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+type AIRunFilters struct {
+	// EngineOnly Keeps the traces of engine runs.
+	EngineOnly *bool `json:"engine_only,omitempty"`
+
+	// StartTimeFrom Keeps the traces that started at or after this time.
+	StartTimeFrom *time.Time          `json:"start_time_from,omitempty"`
+	Status        *AIRunFiltersStatus `json:"status,omitempty"`
+}
+
+// AIRunFiltersStatus defines model for AIRunFilters.Status.
+type AIRunFiltersStatus string
+
 // AIRunLimits defines model for AIRunLimits.
 type AIRunLimits struct {
 	InputTokens int64 `json:"input_tokens"`
@@ -889,6 +913,9 @@ type AIRunMode string
 type AIRunRequest struct {
 	// Context What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
 	Context *AIRunContext `json:"context,omitempty"`
+
+	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+	Filters *AIRunFilters `json:"filters,omitempty"`
 
 	// Message The question, of at most 32 KB.
 	Message string `json:"message"`
@@ -1047,6 +1074,12 @@ type AISettingsUpdate struct {
 	Model         *string `json:"model,omitempty"`
 	Provider      *string `json:"provider,omitempty"`
 	Redact        *bool   `json:"redact,omitempty"`
+}
+
+// AIStepResult defines model for AIStepResult.
+type AIStepResult struct {
+	// Result The JSON value that the tool returned, or an object with `error` when it failed.
+	Result interface{} `json:"result"`
 }
 
 // AIThread defines model for AIThread.
@@ -3535,6 +3568,12 @@ type StreamAIRunEventsParams struct {
 	After *int64 `form:"after,omitempty" json:"after,omitempty"`
 }
 
+// GetAIStepResultParams defines parameters for GetAIStepResult.
+type GetAIStepResultParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
 // GetAISemanticParams defines parameters for GetAISemantic.
 type GetAISemanticParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -4149,6 +4188,9 @@ type ServerInterface interface {
 	// Follow an AI run
 	// (GET /api/ai/runs/{id}/events)
 	StreamAIRunEvents(w http.ResponseWriter, r *http.Request, id AIRunId, params StreamAIRunEventsParams)
+	// Read the result of a tool call of an AI run
+	// (GET /api/ai/runs/{id}/steps/{seq}/result)
+	GetAIStepResult(w http.ResponseWriter, r *http.Request, id AIRunId, seq StepSeq, params GetAIStepResultParams)
 	// Read the settings and the index of the semantic search
 	// (GET /api/ai/semantic)
 	GetAISemantic(w http.ResponseWriter, r *http.Request, params GetAISemanticParams)
@@ -4410,6 +4452,12 @@ func (_ Unimplemented) CancelAIRun(w http.ResponseWriter, r *http.Request, id AI
 // Follow an AI run
 // (GET /api/ai/runs/{id}/events)
 func (_ Unimplemented) StreamAIRunEvents(w http.ResponseWriter, r *http.Request, id AIRunId, params StreamAIRunEventsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read the result of a tool call of an AI run
+// (GET /api/ai/runs/{id}/steps/{seq}/result)
+func (_ Unimplemented) GetAIStepResult(w http.ResponseWriter, r *http.Request, id AIRunId, seq StepSeq, params GetAIStepResultParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4997,6 +5045,57 @@ func (siw *ServerInterfaceWrapper) StreamAIRunEvents(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StreamAIRunEvents(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAIStepResult operation middleware
+func (siw *ServerInterfaceWrapper) GetAIStepResult(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id AIRunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "seq" -------------
+	var seq StepSeq
+
+	err = runtime.BindStyledParameterWithOptions("simple", "seq", chi.URLParam(r, "seq"), &seq, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "seq", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAIStepResultParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAIStepResult(w, r, id, seq, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8236,6 +8335,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/ai/runs/{id}/events", wrapper.StreamAIRunEvents)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/runs/{id}/steps/{seq}/result", wrapper.GetAIStepResult)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/ai/semantic", wrapper.GetAISemantic)

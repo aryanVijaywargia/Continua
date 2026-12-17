@@ -21,6 +21,7 @@ import (
 	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/tools"
 )
 
 // The modes of a run. Fast runs on the fast model, when one is configured.
@@ -100,6 +101,8 @@ type Request struct {
 	// Mode is ModeFast or ModePro.
 	Mode  string
 	Focus Focus
+	// Filters limits what the searches and counts of the run find.
+	Filters tools.TraceFilter
 }
 
 // Runner starts runs and keeps the active ones. Build it with NewRunner, which starts
@@ -204,6 +207,7 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 		thread:              thread,
 		question:            question,
 		focus:               focus,
+		filters:             req.Filters,
 		limits:              budget,
 		ledger:              newLedger(),
 		prompt:              promptFor(caps, focus, model.Semantic),

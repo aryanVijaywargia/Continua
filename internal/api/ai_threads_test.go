@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -264,7 +265,70 @@ func TestAISearchResultsCanBeCited(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{"span s1", "trace " + trace.ID.String()}, cited)
+
+	// The events name what a search found, and its whole result is one request away.
+	searched := slices.IndexFunc(events, func(event AIRunEvent) bool {
+		return event.Type == AIRunEventTypeToolFinished && *event.Tool == "search_spans"
+	})
+	result := callAI[AIStepResult](t, w, http.MethodGet,
+		fmt.Sprintf("/api/ai/runs/%s/steps/%d/result", events[searched].RunId, events[searched].Seq), "", http.StatusOK).Result
+	assert.Contains(t, fmt.Sprint(result), "card declined")
 	assert.Zero(t, events[len(events)-1].Usage.BadCitations)
+}
+
+// The filters of a request limit what its run finds, and not the next run of the thread.
+// They come back with the question. A count says how many groups it has.
+func TestAIRunFilters(t *testing.T) {
+	w := newAIWorld(t)
+	w.http.Start()
+	for name, status := range map[string]string{"good": "completed", "bad": "failed"} {
+		testutil.UpsertTrace(t, w.store, &store.UpsertTraceParams{
+			ProjectID: w.project.ID, TraceID: name, Name: &name, Status: status, StartTime: testutil.Ptr(time.Now().UTC()),
+		})
+	}
+	calls := llmtest.Turn{ToolCalls: []llm.ToolCall{
+		llmtest.Call("search_traces", `{}`),
+		llmtest.Call("aggregate", `{"entity":"traces","measures":["count"],"group_by":["name"],"start_time_from":"2020-01-01T00:00:00Z","start_time_to":"2100-01-01T00:00:00Z"}`),
+	}}
+	answer := llmtest.Turn{Text: []string{"Done."}}
+	w.models.model.Provider = llmtest.New(calls, answer, calls, answer, calls, answer)
+	runs := "/api/ai/threads/" + w.thread(t).Id.String() + "/runs"
+	for _, tt := range []struct {
+		filters string
+		found   []string
+		counted string
+	}{
+		{`{"status":"failed","start_time_from":"2020-01-01T00:00:00Z"}`, []string{"bad"}, "1 group"},
+		{`{"status":"completed"}`, []string{"good"}, "1 group"},
+		{`{}`, []string{"bad", "good"}, "2 groups"},
+	} {
+		body := `{"message":"What?","mode":"fast","filters":` + tt.filters + `}`
+		events := readEvents(t, w.request(context.Background(), t, http.MethodPost, runs, body, w.project.ID)).rest(t)
+		var found []string
+		for _, event := range events {
+			if event.Type != AIRunEventTypeToolFinished {
+				continue
+			}
+			if *event.Tool == "aggregate" {
+				assert.Equal(t, tt.counted, *event.Text)
+				continue
+			}
+			for _, entity := range *event.Entities {
+				found = append(found, *entity.Name)
+			}
+		}
+		assert.ElementsMatch(t, tt.found, found, tt.filters)
+		stored := "{}"
+		if events[0].Filters != nil {
+			data, err := json.Marshal(events[0].Filters)
+			require.NoError(t, err)
+			stored = string(data)
+		}
+		assert.JSONEq(t, tt.filters, stored)
+	}
+
+	refused := callAI[Error](t, w, http.MethodPost, runs, `{"message":"What?","mode":"fast","filters":{"status":"broken"}}`, http.StatusBadRequest)
+	assert.Contains(t, refused.Message, "filters.status")
 }
 
 // Clients that drop the stream and come back with the last seq get every event once and
@@ -475,6 +539,7 @@ func TestAIThreadsStayInTheirProject(t *testing.T) {
 		{http.MethodPost, "/api/ai/threads/" + thread.Id.String() + "/runs", askFast},
 		{http.MethodDelete, "/api/ai/threads/" + thread.Id.String(), ""},
 		{http.MethodGet, "/api/ai/runs/" + run.String() + "/events", ""},
+		{http.MethodGet, fmt.Sprintf("/api/ai/runs/%s/steps/%d/result", run, events[2].Seq), ""},
 		{http.MethodPost, "/api/ai/runs/" + run.String() + "/cancel", ""},
 	} {
 		resp := w.request(context.Background(), t, request.method, request.path, request.body, other.ID)
@@ -498,6 +563,7 @@ func TestAIThreadRoutesAreGated(t *testing.T) {
 		{http.MethodDelete, thread, ""},
 		{http.MethodPost, thread + "/runs", askFast},
 		{http.MethodGet, run + "/events", ""},
+		{http.MethodGet, run + "/steps/2/result", ""},
 		{http.MethodPost, run + "/cancel", ""},
 	}
 	off := newAIRouter(t, s, config.AIConfig{}, "")

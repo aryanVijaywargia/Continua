@@ -20,6 +20,7 @@ import (
 	"github.com/continua-ai/continua/internal/ai/llm"
 	"github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/tools"
 )
 
 const (
@@ -60,6 +61,8 @@ type details struct {
 	Provider string  `json:"provider,omitempty"`
 	Model    string  `json:"model,omitempty"`
 	Limits   *limits `json:"limits,omitempty"`
+	// Filters is nil when the user limited nothing.
+	Filters *tools.TraceFilter `json:"filters,omitempty"`
 	// ToolSeq is the seq of the step that started the tool call.
 	ToolSeq int64 `json:"tool_seq,omitempty"`
 	// Context reports a tool call that loads what the user looks at, not one of the model.
@@ -91,6 +94,7 @@ type run struct {
 	thread      store.AIThread
 	question    string
 	focus       Focus
+	filters     tools.TraceFilter
 	limits      limits
 	// redactor is nil when the project sends its data unredacted.
 	redactor *redact.Redactor
@@ -138,11 +142,13 @@ func (r *run) notify() {
 // create stores the run with its first step.
 func (r *run) create(ctx context.Context) error {
 	r.seq = 1
+	start := details{Mode: r.record.Mode, Provider: r.record.Provider, Model: r.record.Model, Limits: &r.limits}
+	if r.filters != (tools.TraceFilter{}) {
+		start.Filters = &r.filters
+	}
 	return r.store.CreateAIRun(ctx, &r.record, titleOf(r.question), &store.AIStep{
 		RunID: r.record.ID, Seq: r.seq, ThreadID: r.record.ThreadID, Kind: KindUser, Summary: r.question,
-		Data: encode(details{
-			Mode: r.record.Mode, Provider: r.record.Provider, Model: r.record.Model, Limits: &r.limits,
-		}),
+		Data:      encode(start),
 		CreatedAt: r.record.StartedAt,
 	})
 }

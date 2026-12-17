@@ -1804,6 +1804,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/runs/{id}/steps/{seq}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the result of a tool call of an AI run
+         * @description Returns what the tool gave the model, as the run stored it: cut to the size that
+         *     the model got, and redacted when the project redacts. `seq` is that of the
+         *     `tool.finished` event. The events leave the results out, because those of one run
+         *     can take megabytes.
+         *
+         */
+        get: operations["getAIStepResult"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/runs/{id}/cancel": {
         parameters: {
             query?: never;
@@ -2071,6 +2095,19 @@ export interface components {
             message: string;
             mode: components["schemas"]["AIRunMode"];
             context?: components["schemas"]["AIRunContext"];
+            filters?: components["schemas"]["AIRunFilters"];
+        };
+        /** @description Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited. */
+        AIRunFilters: {
+            /**
+             * Format: date-time
+             * @description Keeps the traces that started at or after this time.
+             */
+            start_time_from?: string;
+            /** @enum {string} */
+            status?: "running" | "completed" | "failed";
+            /** @description Keeps the traces of engine runs. */
+            engine_only?: boolean;
         };
         /** @description What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about. */
         AIRunContext: {
@@ -2083,7 +2120,8 @@ export interface components {
         };
         /** @description One event of a run. Each type has its own fields:
          *
-         *     - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+         *     - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`,
+         *       and the `filters` of the request
          *     - `plan`: `text`, of a `pro` run
          *     - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
          *       looks at
@@ -2117,6 +2155,7 @@ export interface components {
             provider?: string;
             model?: string;
             limits?: components["schemas"]["AIRunLimits"];
+            filters?: components["schemas"]["AIRunFilters"];
             tool?: string;
             /** @description The arguments of the tool call. */
             args?: {
@@ -2136,6 +2175,10 @@ export interface components {
             status?: components["schemas"]["AIRunStatus"];
             /** @enum {string} */
             reason?: "turns" | "tool_calls" | "input_tokens" | "output_tokens" | "context_window" | "time" | "daily_tokens";
+        };
+        AIStepResult: {
+            /** @description The JSON value that the tool returned, or an object with `error` when it failed. */
+            result: unknown | null;
         };
         AIEntity: {
             /** @enum {string} */
@@ -2555,7 +2598,7 @@ export interface components {
             /** @description Terminal workflow result payload when available. `summary_only` and
              *     `journal_expired` runs continue to return the retained terminal shell.
              *      */
-            result: unknown | null;
+            result: unknown;
             failure?: components["schemas"]["EngineFailureSummary"];
         };
         EngineHistoryEvent: {
@@ -8011,6 +8054,37 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["AIEventStream"];
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["AINotFound"];
+        };
+    };
+    getAIStepResult: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The id of the AI run */
+                id: components["parameters"]["AIRunId"];
+                /** @description The step's `seq` in the run */
+                seq: components["parameters"]["StepSeq"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIStepResult"];
+                };
+            };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["AINotFound"];
