@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -103,6 +105,42 @@ func TestFTSMetaFollowsWrites(t *testing.T) {
 		return nil
 	}))
 	assert.Equal(t, [][4]any{{"trace", "final", nil, "t-2"}, {"span", "final", nil, "s-2"}}, ftsRows(t, db))
+}
+
+// Each write transaction indexes its new rows, so the statement must search for them, also
+// with the statistics of a large file: with these, SQLite once read every span of the file.
+func TestIndexNewRowsReadsOnlyNewRows(t *testing.T) {
+	t.Parallel()
+	db := openFile(t, filepath.Join(t.TempDir(), "continua.db"))
+	db.SetMaxOpenConns(1)
+	require.NoError(t, sqlite.Migrate(context.Background(), db, "platform", schema.Platform))
+	_, err := db.Exec(`
+		ANALYZE;
+		DELETE FROM sqlite_stat1;
+		INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES
+			('traces', 'sqlite_autoindex_traces_1', '850 1'), ('traces', 'sqlite_autoindex_traces_2', '850 850 1'),
+			('spans', 'sqlite_autoindex_spans_1', '92839 1'), ('spans', 'sqlite_autoindex_spans_2', '92839 14 1');
+		ANALYZE sqlite_schema;`)
+	require.NoError(t, err)
+	source, err := os.ReadFile("../../../db/platform/queries/sqlite/search.sql")
+	require.NoError(t, err)
+	_, query, found := strings.Cut(string(source), "-- name: IndexNewRows :exec\n")
+	require.True(t, found)
+	query, _, _ = strings.Cut(query, ";\n")
+	// The comment of the query stands before it.
+	rows, err := db.Query("EXPLAIN QUERY PLAN " + query[strings.Index(query, "INSERT INTO"):])
+	require.NoError(t, err)
+	defer func() { require.NoError(t, rows.Close()) }()
+	var plan []string
+	for rows.Next() {
+		var id, parent, notUsed int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
+		plan = append(plan, detail)
+	}
+	require.NoError(t, rows.Err())
+	assert.Contains(t, plan, "SEARCH s USING INTEGER PRIMARY KEY (rowid>?)")
+	assert.Contains(t, plan, "SEARCH t USING INTEGER PRIMARY KEY (rowid>?)")
 }
 
 // openFileBefore returns a file with the migrations that come before this one.
