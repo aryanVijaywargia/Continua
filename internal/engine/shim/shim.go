@@ -44,7 +44,6 @@ import (
 	"github.com/google/uuid"
 
 	contract "github.com/continua-ai/continua/contracts/generated/go"
-	"github.com/continua-ai/continua/internal/ai/redact"
 )
 
 const (
@@ -193,8 +192,8 @@ func newShim(ctx context.Context, cfg *Config, log *logger, executor *contract.E
 
 // newExecutor is what continua learns about the shim: what its upstream is, for a user and
 // for the undo of a call, and no value of the environment. A command or a URL can hold a
-// secret. Continua gets a placeholder for each argument that looks like one, only the
-// scheme and the host of a URL, and the hash of the exact upstream to compare it by.
+// secret. Continua gets only the parts of a command that shownArgs shows, only the scheme
+// and the host of a URL, and the hash of the exact upstream to compare it by.
 //
 // The process chain, which binds a shim to the run of `continua run`, comes with #584.
 func newExecutor(cfg *Config) (*contract.ExecutorRegisterRequest, error) {
@@ -215,7 +214,7 @@ func newExecutor(cfg *Config) (*contract.ExecutorRegisterRequest, error) {
 		shown := upstream.Scheme + "://" + upstream.Host
 		executor.UpstreamUrl = &shown
 	} else {
-		shown := redact.New().RedactArgs(cfg.Argv)
+		shown := shownArgs(cfg.Argv)
 		executor.UpstreamArgv, exact = &shown, strings.Join(cfg.Argv, "\x00")
 	}
 	sum := sha256.Sum256([]byte(exact))

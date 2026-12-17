@@ -307,7 +307,7 @@ func TestWrapRecordsEachCall(t *testing.T) {
 	requireExecutor()
 	assert.True(t, executor.Attached)
 	assert.Equal(t, api.ExecutorKindShim, executor.Kind)
-	assert.Equal(t, []string{args[3], "--api-key", "[SECRET_1]"}, *executor.UpstreamArgv)
+	assert.Equal(t, []string{args[3], "--api-key", "[HIDDEN]"}, *executor.UpstreamArgv)
 	assert.Len(t, *executor.UpstreamSha256, 64)
 	cwd, err := os.Getwd()
 	require.NoError(t, err)

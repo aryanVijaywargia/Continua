@@ -142,13 +142,3 @@ func TestRedactKeepsJSONValid(t *testing.T) {
 	assert.NotContains(t, redacted, "MHcCAQEE")
 	assert.NotContains(t, redacted, "s3cret")
 }
-
-// A command line has a secret in the argument after its flag, which no pattern for text
-// finds.
-func TestRedactArgs(t *testing.T) {
-	assert.Equal(t,
-		[]string{"npx", "-y", "server", "--api-key", "[SECRET_1]", "--password", "[SECRET_2]", "--token=[SECRET_1]",
-			"postgres://me:[SECRET_2]@db/app", "--max-tokens", "4096", "--secret=", "x", "token", "/srv"},
-		redact.New().RedactArgs([]string{"npx", "-y", "server", "--api-key", "k1", "--password", "hunter2", "--token=k1",
-			"postgres://me:hunter2@db/app", "--max-tokens", "4096", "--secret=", "x", "token", "/srv"}))
-}

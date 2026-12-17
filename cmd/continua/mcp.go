@@ -41,8 +41,8 @@ Put this command in the MCP configuration of the agent, in place of the server:
   continua mcp wrap --name docs --url https://mcp.example.com/mcp --header 'Authorization: Bearer ${DOCS_TOKEN}'
 
 Every message passes through as it is. The server runs with the environment of the agent.
-Continua stores no value of the environment or of a header, and it shows an argument that
-looks like a secret as a placeholder.
+Continua stores no value of the environment or of a header. Of the command it stores the
+program, the names of the flags and plain words, and [HIDDEN] in place of the rest.
 
 Without a running Continua server, a tool call fails and does not run. With --fail-open
 it runs, and Continua does not have it.

@@ -361,7 +361,7 @@ func TestExecutorHasNoSecrets(t *testing.T) {
 	}
 	argv := []string{"npx", "server", "--api-key", "hunter2", "--token=t0psecret", "--port", "80"}
 	one := executor(&Config{Argv: argv})
-	assert.Equal(t, []string{"npx", "server", "--api-key", "[SECRET_1]", "--token=[SECRET_2]", "--port", "80"}, *one.UpstreamArgv)
+	assert.Equal(t, []string{"npx", "server", "--api-key", "[HIDDEN]", "--token=[HIDDEN]", "--port", "80"}, *one.UpstreamArgv)
 	argv[3] = "hunter3"
 	two := executor(&Config{Argv: argv})
 	assert.Equal(t, *one.UpstreamArgv, *two.UpstreamArgv)
