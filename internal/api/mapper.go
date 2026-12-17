@@ -102,10 +102,11 @@ func spanSearchHitToAPI(m *store.SpanMatch) SpanSearchHit {
 
 func projectToAPI(project *store.Project) Project {
 	return Project{
-		Id:        project.ID,
-		Name:      project.Name,
-		CreatedAt: project.CreatedAt,
-		UpdatedAt: project.UpdatedAt,
+		Id:          project.ID,
+		Name:        project.Name,
+		CreatedAt:   project.CreatedAt,
+		UpdatedAt:   project.UpdatedAt,
+		LastTraceAt: project.LastTraceAt,
 	}
 }
 
@@ -144,6 +145,10 @@ func traceDetailToAPIWithEngine(t *store.TraceRead, engine *EngineRunSummary) Tr
 
 	if trace.Engine == nil {
 		trace.Engine = projectedEngineRunSummaryFromTrace(t)
+	}
+	if trace.Engine == nil {
+		// The journal sets only this one of the trace's engine columns.
+		trace.RunId = openapiUUIDPtr(t.EngineRunID)
 	}
 
 	if t.TraceID != "" {

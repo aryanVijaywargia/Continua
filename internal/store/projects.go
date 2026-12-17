@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -33,4 +34,14 @@ func NormalizeProjectName(raw string) (string, error) {
 		return "", fmt.Errorf("%w: the name has more than %d characters", ErrInvalidProjectName, MaxProjectNameLength)
 	}
 	return name, nil
+}
+
+// LastTraceAt converts the last_trace_at column of the ListProjects queries, which
+// holds the Unix epoch for a project with no trace, to Project.LastTraceAt.
+func LastTraceAt(t time.Time) *time.Time {
+	if !t.After(time.Unix(0, 0)) {
+		return nil
+	}
+	t = t.UTC()
+	return &t
 }

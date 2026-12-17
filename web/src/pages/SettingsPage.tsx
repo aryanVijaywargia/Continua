@@ -80,7 +80,7 @@ export function SettingsPage() {
 
         <SettingsSection
           title="Operations"
-          description="Operator tools for maintaining engine projections."
+          description="Operator tools for the Go workflow engine, which needs Postgres."
         >
           <Link
             className="block rounded-[3px] border border-line-strong bg-panel px-3.5 py-2.5 hover:bg-hover"

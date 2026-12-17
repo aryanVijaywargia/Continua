@@ -7,7 +7,7 @@ Continua has two runtimes: a **platform server** (REST ingest, reads, engine ret
 the embedded React debugger) and a **durable engine worker runtime** (`continua-engine`)
 that executes workflows. The platform stores its data in SQLite at
 `$CONTINUA_HOME/continua.db` by default, or in Postgres when `DATABASE_URL` is set. The
-engine needs Postgres until the next release: it shares the platform's Postgres, and
+worker runtime needs Postgres: it shares the platform's Postgres, and
 without `DATABASE_URL` every `/v1/engine/*` request answers `501 engine_unavailable`. The
 platform's active request path is:
 
@@ -128,6 +128,9 @@ POST /v1/executors
 GET  /v1/executors/{id}
 GET  /v1/executors/{id}/attach
 ```
+
+The console shows the runs and their steps on the
+[Engine runs](/debugger/engine-runs#engine-v2-runs) page.
 
 Each call is a tool span in the trace of its run. A later ingest batch with the same span ID
 does not change that span.

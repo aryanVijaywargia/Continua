@@ -59,15 +59,12 @@ describe('describeEngineStatus', () => {
     });
   });
 
-  it('names a server without the engine (SQLite mode) as the next release', () => {
-    const unavailable = new ApiError(501, 'engine_unavailable', 'The engine is available in the next release.');
-    expect(isEngineUnavailable(unavailable)).toBe(true);
+});
+
+describe('isEngineUnavailable', () => {
+  it('tells a server without the Go workflow engine (SQLite mode) from other failures', () => {
+    expect(isEngineUnavailable(new ApiError(501, 'engine_unavailable', 'No engine.'))).toBe(true);
     expect(isEngineUnavailable(new ApiError(501, 'error', 'Not implemented'))).toBe(false);
-    expect(describeEngineStatus(undefined, unavailable)).toEqual({
-      tone: 'off',
-      label: 'Engine in next release',
-      short: 'Next release',
-    });
   });
 });
 
@@ -107,5 +104,26 @@ describe('engineHealthQueryOptions', () => {
 
   it('stops polling a server without the engine (501 engine_unavailable)', async () => {
     expect(await pollsAfter(501, 'engine_unavailable')).toBe(1);
+  });
+
+  it('keeps the answer of a server without the engine for the next page that mounts', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ code: 'engine_unavailable', message: 'no' }), { status: 501 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const mount = () => {
+      const observer = new QueryObserver(client, engineHealthQueryOptions('project-1', 1_000));
+      return { observer, unmount: observer.subscribe(() => {}) };
+    };
+    const shell = mount();
+    await vi.waitFor(() => expect(shell.observer.getCurrentResult().isError).toBe(true));
+
+    const page = mount();
+    expect(page.observer.getCurrentResult().isError).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    page.unmount();
+    shell.unmount();
   });
 });

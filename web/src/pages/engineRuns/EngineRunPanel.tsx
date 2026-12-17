@@ -1,7 +1,6 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import { useEffect, useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { X } from 'lucide-react';
 import {
   fetchEngineRunHistory,
   fetchTrace,
@@ -16,7 +15,6 @@ import {
 import { formatProjectionStateLabel } from '../../components/engineProjectionState';
 import { DateTime } from '../../components/ui/DateTime';
 import { StatusPill } from '../../components/ui/StatusPill';
-import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { isTerminalEngineStatus } from '../../utils/engineStateMachine';
 import { formatDuration, formatRelativeTime, formatTimestamp } from '../../utils/format';
 import { buildProjectPath } from '../../utils/projectSearchParams';
@@ -32,10 +30,9 @@ import {
   plural,
   type EngineHistoryTone,
 } from './engineRunsView';
+import { CloseButton, SelectedRunFrame } from './SelectedRunFrame';
 
 const HISTORY_PAGE_LIMIT = 200;
-/** Matches the `xl:` classes that put the panel beside the table. */
-const SIDE_BY_SIDE_QUERY = '(min-width: 1280px)';
 const ACTION_CLASS =
   'rounded-[3px] border px-3 py-[5px] text-[13px] hover:bg-hover disabled:cursor-not-allowed disabled:opacity-60';
 const NOTE_CLASS = 'm-0 text-xs text-fg-2';
@@ -63,8 +60,6 @@ export function EngineRunPanel({
   row?: Trace;
   traceId: string;
 }) {
-  const panelRef = useRef<HTMLElement>(null);
-  const sideBySide = useMediaQuery(SIDE_BY_SIDE_QUERY);
   const detailQuery = useQuery({
     queryKey: ['trace', traceId, projectId ?? null],
     queryFn: () => fetchTrace(traceId, projectId),
@@ -75,57 +70,32 @@ export function EngineRunPanel({
   });
   const trace = row ?? detailQuery.data;
 
-  useEffect(() => {
-    if (!sideBySide) {
-      panelRef.current?.scrollIntoView({ block: 'start' });
-    }
-  }, [sideBySide, traceId]);
-
   return (
-    <aside
-      ref={panelRef}
-      aria-label="Selected run"
-      className="min-w-0 scroll-mt-11 border-t border-line bg-panel xl:w-[380px] xl:shrink-0 xl:border-l xl:border-t-0"
-    >
-      <div className="xl:sticky xl:top-0 xl:max-h-screen xl:overflow-y-auto">
-        {trace?.engine ? (
-          <RunDetails
-            key={traceId}
-            engine={trace.engine}
-            failure={detailQuery.data?.engine?.failure}
-            projectId={projectId}
-            returnTo={returnTo}
-            startedAt={detailQuery.data?.engine?.created_at ?? trace.started_at}
-            traceId={trace.id}
-            onClose={onClose}
-          />
-        ) : (
-          <div className="flex items-start gap-2 px-4 py-3.5">
-            <p className="m-0 flex-1 text-sm text-fg-2">
-              {detailQuery.isPending
-                ? 'Loading the run…'
-                : detailQuery.isError
-                  ? `The run could not be loaded. ${queryErrorMessage(detailQuery.error)}`
-                  : 'This trace has no engine run.'}
-            </p>
-            <CloseButton onClick={onClose} />
-          </div>
-        )}
-      </div>
-    </aside>
-  );
-}
-
-function CloseButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-label="Close panel"
-      className="flex rounded p-0.5 text-fg-3 hover:bg-hover hover:text-fg"
-      onClick={onClick}
-    >
-      <X aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
-    </button>
+    <SelectedRunFrame selectedId={traceId}>
+      {trace?.engine ? (
+        <RunDetails
+          key={traceId}
+          engine={trace.engine}
+          failure={detailQuery.data?.engine?.failure}
+          projectId={projectId}
+          returnTo={returnTo}
+          startedAt={detailQuery.data?.engine?.created_at ?? trace.started_at}
+          traceId={trace.id}
+          onClose={onClose}
+        />
+      ) : (
+        <div className="flex items-start gap-2 px-4 py-3.5">
+          <p className="m-0 flex-1 text-sm text-fg-2">
+            {detailQuery.isPending
+              ? 'Loading the run…'
+              : detailQuery.isError
+                ? `The run could not be loaded. ${queryErrorMessage(detailQuery.error)}`
+                : 'This trace has no engine run.'}
+          </p>
+          <CloseButton onClick={onClose} />
+        </div>
+      )}
+    </SelectedRunFrame>
   );
 }
 

@@ -189,3 +189,43 @@ func TestListRunsFiltersAndPages(t *testing.T) {
 	_, err = f.j.GetRun(ctx, other.ID, open.ID)
 	assert.ErrorIs(t, err, journal.ErrNotFound)
 }
+
+// The list has the step counts of the runs on its page. A step whose result is an error
+// counts as failed.
+func TestListRunsCountsSteps(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	first := f.createRun(t, nil)
+	second := f.createRun(t, nil)
+	f.createRun(t, nil) // has no step
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		for _, step := range []struct {
+			run     uuid.UUID
+			key     string
+			status  journal.StepStatus
+			isError bool
+		}{
+			{first.ID, "a", journal.StepStatusCompleted, false},
+			{first.ID, "b", journal.StepStatusCompleted, true},
+			{first.ID, "c", journal.StepStatusFailed, false},
+			{first.ID, "d", journal.StepStatusInDoubt, false},
+			{second.ID, "a", journal.StepStatusRunning, false},
+		} {
+			st := newStep(step.run, step.key)
+			st.Status, st.IsError = step.status, step.isError
+			_, err := tx.InsertStep(ctx, st)
+			require.NoError(t, err)
+		}
+	})
+
+	list, err := f.j.ListRuns(ctx, journal.RunFilter{ProjectID: f.project, Limit: 10})
+	require.NoError(t, err)
+	assert.Equal(t, map[uuid.UUID]journal.StepCounts{
+		first.ID: {Total: 4, Failed: 2, InDoubt: 1}, second.ID: {Total: 1},
+	}, list.Steps)
+
+	list, err = f.j.ListRuns(ctx, journal.RunFilter{ProjectID: f.project, Limit: 1, Offset: 1})
+	require.NoError(t, err)
+	assert.Equal(t, map[uuid.UUID]journal.StepCounts{second.ID: {Total: 1}}, list.Steps)
+}
