@@ -5,12 +5,14 @@ SELECT * FROM projects WHERE id = $1;
 SELECT * FROM projects WHERE name = $1;
 
 -- name: ListProjects :many
--- last_trace_at is the sort key of the project's newest trace, or the Unix epoch when
--- the project has no trace (#704).
+-- last_trace_at is the sort key of the project's newest trace, read from the top of
+-- idx_traces_project_sort_time, or the Unix epoch when the project has no trace (#704).
 SELECT p.id, p.name, p.created_at, p.updated_at,
     COALESCE(
-        (SELECT MAX(COALESCE(t.start_time, t.server_received_at)) FROM traces t
-         WHERE t.project_id = p.id),
+        (SELECT COALESCE(t.start_time, t.server_received_at) FROM traces t
+         WHERE t.project_id = p.id
+         ORDER BY COALESCE(t.start_time, t.server_received_at) DESC
+         LIMIT 1),
         'epoch'::timestamptz
     )::timestamptz AS last_trace_at
 FROM projects p
