@@ -29,6 +29,10 @@
 // in the same transaction: after the grace, only the end of an attachment marks steps. If
 // the attachment ends while that transaction is open, the marking waits for it and finds
 // the step.
+//
+// Payload retention. A payload row stays when the runs that used it go, so the owner
+// deletes each one that no run, step or gate references: when the engine starts, and then
+// every 24 hours (#684). A server that never starts the engine deletes nothing.
 package supervisor
 
 import (
@@ -59,6 +63,10 @@ const (
 // markRetryInterval is how long the supervisor waits after a marking transaction failed,
 // for example because another program holds the file's write lock.
 const markRetryInterval = time.Second
+
+// payloadRetentionInterval is how often the owner of the engine deletes the payloads that
+// no row references.
+const payloadRetentionInterval = 24 * time.Hour
 
 // ErrOwnedElsewhere reports an engine write in a process that does not own the engine.
 var ErrOwnedElsewhere = errors.New("another continua process owns the engine of this home")
@@ -178,6 +186,7 @@ func (s *Supervisor) start(ctx context.Context) (err error) {
 	}
 	s.unlock = unlock
 	s.background.Go(s.endGrace)
+	s.background.Go(s.deletePayloads)
 	slog.Info("engine_started", "start_grace", s.grace, "steps_in_doubt", marked)
 	return nil
 }
@@ -348,6 +357,25 @@ func (s *Supervisor) endGrace() {
 	defer s.mu.Unlock()
 	s.settled = true
 	s.broadcast()
+}
+
+// deletePayloads deletes the payloads that no row references, when the engine starts and
+// then every payloadRetentionInterval, until the server stops. Only the owner writes the
+// journal, so only the owner deletes them.
+func (s *Supervisor) deletePayloads() {
+	for {
+		deleted, err := s.journal.DeleteUnreferencedPayloads(s.stopping)
+		if err != nil && s.stopping.Err() == nil {
+			slog.Error("engine_payload_retention_failed", "deleted", deleted, "err", err)
+		} else if deleted > 0 {
+			slog.Info("engine_payloads_deleted", "deleted", deleted)
+		}
+		select {
+		case <-time.After(payloadRetentionInterval):
+		case <-s.stopping.Done():
+			return
+		}
+	}
 }
 
 // markInDoubt marks the running write steps of executorID, or with "" those of every
