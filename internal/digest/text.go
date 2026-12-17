@@ -236,9 +236,9 @@ func WindowOf(text string, atoms [][]int, offset, maxChars, maxBytes int) Window
 	return window
 }
 
-// charOffset returns the offset, in the characters of WindowOf, of position at in text.
+// CharOffset returns the offset, in the characters of WindowOf, of position at in text.
 // The atoms are ASCII.
-func charOffset(text string, atoms [][]int, at int) int {
+func CharOffset(text string, atoms [][]int, at int) int {
 	offset := utf8.RuneCountInString(text[:at])
 	for _, atom := range atoms {
 		if atom[0] >= at {
@@ -279,7 +279,7 @@ func FindMatches(ctx context.Context, re *regexp.Regexp, text string, atoms [][]
 		from := runeStart(text, match[0]-snippetContext)
 		to := runeStart(text, end+snippetContext)
 		matches[i] = Match{
-			Offset:  charOffset(text, atoms, match[0]),
+			Offset:  CharOffset(text, atoms, match[0]),
 			Snippet: strings.Join(strings.Fields(clip(text, from, to)), " "),
 		}
 	}

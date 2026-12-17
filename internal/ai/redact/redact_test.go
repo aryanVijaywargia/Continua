@@ -2,9 +2,11 @@ package redact_test
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/ai/redact/redacttest"
@@ -38,6 +40,10 @@ var negatives = []struct {
 	{"output bound with a colon", "max_tokens: 4096"},
 	{"JSON with escapes", `{"msg":"line one\nline two \u00e9","n":1.50}`},
 	{"authorization scheme alone", "Authorization: Bearer"},
+	{"type of a token", "token: string"},
+	{"Python annotation", "def login(password: str = None)"},
+	{"fetch credentials", "credentials: include"},
+	{"git remote", "git clone git@github.com:acme/repo.git"},
 }
 
 func TestRedactCorpus(t *testing.T) {
@@ -57,6 +63,30 @@ func TestRedactCorpus(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tt.in, redact.New().Redact(tt.in))
 		})
+	}
+}
+
+// The digits of a rate or an average can pass for a card number.
+func TestRedactKeepsFractions(t *testing.T) {
+	t.Parallel()
+	for a := 1; a < 200; a++ {
+		for _, b := range []int{3, 7, 11, 13, 17, 200, 1e6 + 3} {
+			rate := strconv.FormatFloat(float64(a)/float64(b), 'g', -1, 64)
+			for _, text := range []string{
+				`{"rate": ` + rate + `, "rates": [` + rate + `, -` + rate + `]}`, "rate=" + rate + " then " + rate + " " + rate + ".",
+			} {
+				require.Equal(t, text, redact.New().Redact(text))
+			}
+		}
+	}
+	for text, want := range map[string]string{
+		`{"n": 4111111111111111, "x": 1.5e3}`:      `{"n": "[CARD_1]", "x": 1.5e3}`,
+		"rate 0.5454545454545454 4111111111111111": "rate 0.5454545454545454 [CARD_1]",
+		"item 1.4111 1111 1111 1111":               "item 1.[CARD_1]",
+		"call +1.4155550132":                       "call [PHONE_1]",
+		"call 415.555.0132":                        "call [PHONE_1]",
+	} {
+		assert.Equal(t, want, redact.New().Redact(text))
 	}
 }
 

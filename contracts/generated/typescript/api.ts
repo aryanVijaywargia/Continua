@@ -1166,7 +1166,8 @@ export interface paths {
          *     trace of its page. With a query, the traces with a field equal to it are first,
          *     then the traces that match in their own fields, then those that match in a span
          *     only; the best match is first in each group. New traces change the ranks, so with
-         *     a query a trace can move between two pages.
+         *     a query a trace can move between two pages. A tool of a project that redacts
+         *     gets all matches newest first.
          *
          *     A query matches, without case, as a part of the trace's name, trace_id, user id
          *     or session external id, or of a span's name, status message or span id. A query
@@ -6183,7 +6184,7 @@ export interface operations {
                 offset?: number;
                 /** @description Filter by session id (the id field of a session). */
                 session_id?: string;
-                /** @description Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character. */
+                /** @description Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. With redaction on, all are newest first. No NUL character. */
                 q?: string;
                 /** @description Sort traces by started time. Ignored when q is present. */
                 sort_by?: "started_at";

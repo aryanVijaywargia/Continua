@@ -3,6 +3,7 @@ package tools_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -91,6 +92,51 @@ func TestCall_RedactedSearchAnswersNoGuess(t *testing.T) {
 		"id": testutil.TraceByExternalID(t, w.store, w.project.ID, "even "+apiKey+" Aa").ID, "pattern": "sk-|Cd34|90Kl",
 	})
 	assert.Empty(t, found["matches"])
+}
+
+// The other ways in which an answer could tell that a secret holds the query: a visible id
+// that holds it by chance, words that stand apart in the visible text, and the order.
+func TestCall_RedactedSearchHidesWhereItMatched(t *testing.T) {
+	w := newWorld(t)
+	seed := func(id, user, message string, start time.Time) string {
+		w.seed(t, w.project.ID, &ingest.IngestRequest{
+			BatchKey: id + user,
+			Traces: []ingest.TraceInput{{
+				TraceID: id, SessionID: &id, UserID: &user, StartTime: &start,
+				SessionContext: ingest.SessionContextInput{Name: testutil.StrPtr("amazed corp"), UserID: &user},
+			}},
+			Spans: []ingest.SpanInput{{TraceID: id, SpanID: id, Name: "run", StatusMessage: &message, StartTime: start}},
+		})
+		return testutil.TraceByExternalID(t, w.store, w.project.ID, id).ID.String()
+	}
+	older := seed("older", "zed@example.com", "zed corp zed-corp@example.com zed@example.com", t0)
+	seed("newer", "nobody", "zed corp", t0.Add(time.Second))
+	part := older[24:27]
+	seed("older", "x"+part+"y@example.com", "zed corp", t0)
+
+	for name, args := range map[string][]string{
+		"list_traces": {"q", "traces"}, "search_traces": {"query", "traces"}, "list_sessions": {"q", "sessions"}, "search_spans": {"query", "spans"},
+	} {
+		found := func(query string) []any {
+			rows := []any{}
+			for _, item := range w.callRedacted(t, name, map[string]any{args[0]: query})[args[1]].([]any) {
+				row := item.(map[string]any)
+				for _, id := range []string{"external_id", "span_id", "session_external_id"} {
+					if row[id] != nil {
+						rows = append(rows, row[id])
+						break
+					}
+				}
+			}
+			return rows
+		}
+		assert.Equal(t, []any{"newer", "older"}, found("zed"), "%s is newest first", name)
+		assert.NotEqual(t, []any{"older"}, found("zed-corp"), name)
+		if args[1] == "traces" {
+			assert.Empty(t, found(part), name)
+			assert.Equal(t, []any{"older"}, found(older[24:]), name)
+		}
+	}
 }
 
 // A search finds what its result shows, page by page: a row that matches only in a secret
@@ -223,6 +269,45 @@ func TestCall_RedactedOffsets(t *testing.T) {
 		all.WriteString(read)
 	}
 	assert.Equal(t, whole, all.String())
+}
+
+// The windows of a text give it once at each cap of the result.
+func TestCall_CappedWindowsHoldTheWholeText(t *testing.T) {
+	w := newWorld(t)
+	var text strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&text, "w%03d \"é\" user%d@example.com ", i, i)
+	}
+	w.seed(t, w.project.ID, &ingest.IngestRequest{BatchKey: "caps", Spans: []ingest.SpanInput{{
+		TraceID: "t-baseline", SpanID: "s-caps", Name: "long", StartTime: t0, Output: text.String(),
+	}}})
+	found := w.call(t, "find_in_trace", map[string]any{"id": w.baseline.ID, "pattern": "w000"})["matches"].([]any)
+	for _, redacted := range []bool{true, false} {
+		want := text.String()
+		if redacted {
+			want = redact.New().Redact(want)
+		}
+		for _, limit := range []int{8000, 2000, 1024} {
+			args := map[string]any{
+				"id": w.baseline.ID, "span_uuid": found[0].(map[string]any)["span_uuid"], "json_path": "output", "offset": 0, "max_chars": 4000,
+			}
+			var read strings.Builder
+			for args["offset"] != nil {
+				options := []tools.Option{tools.CapResults(limit)}
+				if redacted {
+					options = append(options, tools.Redact(redact.New().Redact))
+				}
+				raw, err := tools.NewDispatcher(w.router, options...).Call(context.Background(), w.project.ID, "get_span", mustJSON(t, args))
+				require.NoError(t, err)
+				require.LessOrEqual(t, len(raw), limit)
+				var result map[string]any
+				require.NoError(t, json.Unmarshal(raw, &result))
+				read.WriteString(strings.TrimSuffix(result["text"].(map[string]any)["text"].(string), "…[cut]"))
+				args["offset"] = result["next_offset"]
+			}
+			assert.Equal(t, want, read.String(), "cap %d", limit)
+		}
+	}
 }
 
 // A value that only its key shows to be a secret stays one when json_path or a match

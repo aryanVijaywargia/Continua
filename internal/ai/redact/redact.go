@@ -53,7 +53,8 @@ const (
 // rule is one pattern. group is the submatch that holds the value to replace: 0 for the
 // whole match. keyGroup, when set, is the submatch that holds the key of a key-value
 // rule, and the value is replaced only when secretPair accepts the pair. valid, when
-// set, keeps a match that it rejects. words, when set, are in lower case, and each match
+// set, keeps a match that it rejects. digits marks a rule for numbers, which does not look
+// into a decimal fraction. words, when set, are in lower case, and each match
 // holds one of them: a text without them skips the rule, which takes most of the time of a
 // text with no secrets.
 type rule struct {
@@ -63,6 +64,7 @@ type rule struct {
 	group    int
 	keyGroup int
 	valid    func(string) bool
+	digits   bool
 }
 
 type patterns struct {
@@ -74,6 +76,8 @@ type patterns struct {
 	strongKey *regexp.Regexp
 	// placeholder matches what a Redactor writes in place of a value.
 	placeholder *regexp.Regexp
+	// fraction matches a number with a long fraction, such as 0.5454545454545454.
+	fraction *regexp.Regexp
 }
 
 // compiled holds the patterns. They compile on first use, so a server that never
@@ -85,6 +89,8 @@ var compiled = sync.OnceValue(func() *patterns {
 		secretKey:   regexp.MustCompile(`(?i)` + strongWords + `|` + tokenWords),
 		strongKey:   regexp.MustCompile(`(?i)` + strongWords),
 		placeholder: regexp.MustCompile(fmt.Sprintf(`\[(?:%s|%s|%s|%s)_\d+\]`, secret, email, phone, card)),
+		// A card number with spaces or dashes has at most 6 digits in a row.
+		fraction: regexp.MustCompile(`\b\d+\.\d{7,}(?:[eE][+\-]?\d+)?\b`),
 		text: []rule{
 			// "password": "...", the same inside a JSON string where the quotes are \", and
 			// 'password': '...' as Python prints a dict. The JSON path handles whole JSON
@@ -102,9 +108,9 @@ var compiled = sync.OnceValue(func() *patterns {
 			{kind: secret, words: []string{"sk-", "sk_", "rk_", "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "aiza", "xox"},
 				re: regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_\-]{16,}|[sr]k_(?:live|test)_[0-9A-Za-z]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}\b|` +
 					`gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AIza[0-9A-Za-z_\-]{35}|xox[abprs]-[A-Za-z0-9\-]{10,})`)},
-			{kind: email, words: []string{"@"}, re: regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}\b`)},
-			{kind: card, re: regexp.MustCompile(`\b(?:\d[ \-]?){12,18}\d\b`), valid: luhnCard},
-			{kind: phone, re: regexp.MustCompile(`(?:\+\d{1,3}[\s.\-]?)?(?:\(\d{3}\)|\b\d{3})[\s.\-]\d{3}[\s.\-]\d{4}\b|` +
+			{kind: email, words: []string{"@"}, re: regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}\b`), valid: notGitRemote},
+			{kind: card, digits: true, re: regexp.MustCompile(`\b(?:\d[ \-]?){12,18}\d\b`), valid: luhnCard},
+			{kind: phone, digits: true, re: regexp.MustCompile(`(?:\+\d{1,3}[\s.\-]?)?(?:\(\d{3}\)|\b\d{3})[\s.\-]\d{3}[\s.\-]\d{4}\b|` +
 				`\+[1-9](?:[\s.\-]?\d){7,14}\b`)},
 		},
 	}
@@ -155,7 +161,11 @@ func (r *Redactor) redactText(text string) string {
 }
 
 func (r *Redactor) apply(p *patterns, rule *rule, text string) string {
-	matches := rule.re.FindAllStringSubmatchIndex(maskEscapes(text), -1)
+	masked := maskEscapes(text)
+	if rule.digits {
+		masked = maskFractions(p, masked)
+	}
+	matches := rule.re.FindAllStringSubmatchIndex(masked, -1)
 	if matches == nil {
 		return text
 	}
@@ -207,6 +217,28 @@ func maskEscapes(text string) string {
 			b[j] = ' '
 		}
 		i += n - 1
+	}
+	return string(b)
+}
+
+// maskFractions returns text with a dot in place of each character of its numbers with a
+// long fraction. The digits of a rate such as 6/11 can pass for a card number. A number
+// after a + or with a second dot, such as +1.4155550132, is not a fraction.
+func maskFractions(p *patterns, text string) string {
+	matches := p.fraction.FindAllStringIndex(text, -1)
+	if matches == nil {
+		return text
+	}
+	b := []byte(text)
+	for _, at := range matches {
+		before, after := text[:at[0]], text[at[1]:]
+		if strings.HasSuffix(before, "+") || strings.HasSuffix(before, ".") ||
+			len(after) > 1 && after[0] == '.' && after[1] >= '0' && after[1] <= '9' {
+			continue
+		}
+		for i := at[0]; i < at[1]; i++ {
+			b[i] = '.'
+		}
 	}
 	return string(b)
 }
@@ -303,10 +335,14 @@ func (r *Redactor) jsonString(p *patterns, key, value string) string {
 }
 
 // jsonNumber returns the literal that replaces the number under key, or "" to keep it.
-// A number becomes a string only when it is redacted, such as a card number.
+// A number becomes a string only when it is redacted, such as a card number. One with a
+// fraction or an exponent is no card or phone number.
 func (r *Redactor) jsonNumber(p *patterns, key, number string) string {
 	if key != "" && p.secretKey.MatchString(key) && secretPair(p, key, number) {
 		return quote(r.placeholder(secret, number))
+	}
+	if strings.ContainsAny(number, ".eE") {
+		return ""
 	}
 	if redacted := r.redactText(number); redacted != number {
 		return quote(redacted)
@@ -336,15 +372,23 @@ func (r *Redactor) placeholder(k kind, value string) string {
 }
 
 // secretPair reports whether value, under a key named like a secret, is one. Any value
-// is, under a strong key such as password or api_key, except a literal such as true or
-// the scheme of an Authorization header. Under a token key, only a value with a letter
+// is, under a strong key such as password or api_key, except a literal such as true, a type
+// name, a mode of fetch credentials or the scheme of an Authorization header. Under a token key, only a value with a letter
 // is, which keeps token counts such as max_tokens=4096.
 func secretPair(p *patterns, key, value string) bool {
 	switch strings.ToLower(value) {
-	case "", "true", "false", "null", "none", "undefined", "bearer", "basic":
+	case "", "true", "false", "null", "none", "undefined", "bearer", "basic",
+		"string", "str", "bytes", "int", "integer", "number", "bool", "boolean", "object", "any",
+		"include", "omit", "same-origin":
 		return false
 	}
 	return p.strongKey.MatchString(key) || strings.ContainsFunc(value, unicode.IsLetter)
+}
+
+// notGitRemote rejects the user and host of a git remote, such as
+// git@github.com:acme/repo.git.
+func notGitRemote(value string) bool {
+	return !strings.HasPrefix(value, "git@")
 }
 
 // luhnCard reports a card number: 13 to 19 digits that pass the Luhn check, starting

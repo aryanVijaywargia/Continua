@@ -188,3 +188,32 @@ func TestNoCutShowsAPartOfASecret(t *testing.T) {
 		})
 	}
 }
+
+// A rate whose digits pass for a card number stays, as a number and in text.
+func TestRedactionKeepsRates(t *testing.T) {
+	s := testutil.NewStore(t)
+	project := testutil.CreateProject(t, s)
+	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	const rate, average = 6.0 / 11, 512.6722222222222
+	_, err := ingest.NewService(s, ingest.NewProcessor(s)).Ingest(context.Background(), project.ID, &ingest.IngestRequest{
+		BatchKey: "rates", Traces: []ingest.TraceInput{{TraceID: "t", StartTime: &start}},
+		Spans: []ingest.SpanInput{{
+			TraceID: "t", SpanID: "s", Name: "rates", StartTime: start, Input: map[string]any{"rate": rate, "average": average},
+			Output: fmt.Sprintf("rate %v, average %v, card 4111111111111111", rate, average),
+		}},
+	})
+	require.NoError(t, err)
+	w := &world{source: mcpserver.Source{
+		Router: api.NewInProcessRouter(api.NewServer(s, nil), middleware.NewLocalProjectResolver(s)), ProjectID: project.ID, Redact: true,
+	}}
+	trace := testutil.TraceByExternalID(t, s, project.ID, "t")
+	spans, err := s.ListSpanSummariesByTrace(context.Background(), store.BoundScope(project.ID), trace.ID)
+	require.NoError(t, err)
+	text, isError := call(t, w.connect(t, mcpserver.Options{}), "get_span", map[string]any{
+		"id": trace.ID, "span_uuid": spans[0].ID, "include_payload": true,
+	})
+	require.False(t, isError, text)
+	assert.Equal(t, 2, strings.Count(text, fmt.Sprint(rate)), text)
+	assert.Equal(t, 2, strings.Count(text, fmt.Sprint(average)), text)
+	assert.Contains(t, text, "card [CARD_1]")
+}

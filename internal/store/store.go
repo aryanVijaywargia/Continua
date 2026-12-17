@@ -46,6 +46,9 @@ type Store interface {
 	// SearchSpans returns the spans that match search, best match first. It fails as
 	// search.Validate does.
 	SearchSpans(ctx context.Context, search SpanSearch) ([]SpanMatch, error)
+	// SearchesPlainWords reports that the two searches above match the words of a text as
+	// punctuation, symbols and spaces split it. Postgres has its own words and stems.
+	SearchesPlainWords() bool
 
 	// ListSpanSummariesByTrace returns the spans of a trace without their payloads.
 	ListSpanSummariesByTrace(ctx context.Context, scope Scope, traceID uuid.UUID) ([]SpanSummary, error)

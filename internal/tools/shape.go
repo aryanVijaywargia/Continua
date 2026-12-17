@@ -8,9 +8,13 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"github.com/continua-ai/continua/internal/ai/redact"
+	"github.com/continua-ai/continua/internal/digest"
 )
 
 const (
@@ -233,6 +237,41 @@ func fit(root map[string]any, limit int) (page int, cut bool, err error) {
 		}
 		cut = true
 	}
+}
+
+// windowText returns the text of an answer that is a window of a longer text.
+func windowText(root map[string]any) (string, bool) {
+	text, ok := root["text"].(map[string]any)
+	if _, hasOffset := root["offset"]; !ok || !hasOffset {
+		return "", false
+	}
+	return text["text"].(string), true
+}
+
+// resumeWindow sets next_offset of a window that fit may have cut from window to the first
+// character that it lacks. The cut leaves no part of a placeholder.
+func (d *Dispatcher) resumeWindow(root map[string]any, window string) error {
+	text := root["text"].(map[string]any)
+	if text["text"] == window {
+		return nil
+	}
+	offset, err := root["offset"].(json.Number).Int64()
+	if err != nil {
+		return fmt.Errorf("read the offset: %w", err)
+	}
+	kept := strings.TrimSuffix(text["text"].(string), cutMark)
+	var placeholders [][]int
+	if d.redact != nil {
+		placeholders = redact.FindPlaceholders(window)
+	}
+	for _, at := range placeholders {
+		if at[0] < len(kept) && len(kept) < at[1] {
+			kept = window[:at[0]]
+		}
+	}
+	text["text"] = kept + cutMark
+	root["next_offset"] = int(offset) + digest.CharOffset(window, placeholders, len(kept))
+	return nil
 }
 
 // fairSize returns the size that the largest strings of parts must shrink to so that all
