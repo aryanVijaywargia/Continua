@@ -88,6 +88,7 @@ type Span struct {
 	Version                 *int64
 	CreatedAt               int64
 	UpdatedAt               int64
+	EngineOwned             int64
 }
 
 type SpanEvent struct {

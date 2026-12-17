@@ -987,7 +987,10 @@ ON CONFLICT (project_id, trace_id) DO UPDATE SET
     output_truncated = CASE WHEN excluded.output IS NULL THEN traces.output_truncated ELSE excluded.output_truncated END,
     output_original_size_bytes = CASE WHEN excluded.output IS NULL THEN traces.output_original_size_bytes ELSE excluded.output_original_size_bytes END,
     output_truncation_reason = CASE WHEN excluded.output IS NULL THEN traces.output_truncation_reason ELSE excluded.output_truncation_reason END,
+    -- The engine journal owns the status of a run's trace (#455). Only the journal sets
+    -- engine_run_id in this store.
     status = CASE
+        WHEN traces.engine_run_id IS NOT NULL THEN traces.status
         WHEN traces.status IN ('failed', 'error') THEN traces.status
         WHEN excluded.status = 'running' THEN traces.status
         ELSE excluded.status

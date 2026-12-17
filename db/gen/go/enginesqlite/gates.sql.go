@@ -11,6 +11,17 @@ import (
 	"github.com/google/uuid"
 )
 
+const cancelRunGates = `-- name: CancelRunGates :exec
+UPDATE engine_gates
+SET status = 'cancelled'
+WHERE run_id = ?1 AND status = 'pending'
+`
+
+func (q *Queries) CancelRunGates(ctx context.Context, runID uuid.UUID) error {
+	_, err := q.exec(ctx, q.cancelRunGatesStmt, cancelRunGates, runID)
+	return err
+}
+
 const countGates = `-- name: CountGates :one
 SELECT count(*) FROM engine_gates
 WHERE project_id = ?1
@@ -27,7 +38,7 @@ type CountGatesParams struct {
 }
 
 func (q *Queries) CountGates(ctx context.Context, arg CountGatesParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countGates,
+	row := q.queryRow(ctx, q.countGatesStmt, countGates,
 		arg.ProjectID,
 		arg.Status,
 		arg.Kind,
@@ -43,7 +54,7 @@ SELECT id, project_id, kind, status, run_id, seq, origin_run_id, server, tool, a
 `
 
 func (q *Queries) GetGate(ctx context.Context, id uuid.UUID) (EngineGate, error) {
-	row := q.db.QueryRowContext(ctx, getGate, id)
+	row := q.queryRow(ctx, q.getGateStmt, getGate, id)
 	var i EngineGate
 	err := row.Scan(
 		&i.ID,
@@ -88,7 +99,7 @@ type GetProjectGateParams struct {
 }
 
 func (q *Queries) GetProjectGate(ctx context.Context, arg GetProjectGateParams) (EngineGate, error) {
-	row := q.db.QueryRowContext(ctx, getProjectGate, arg.ID, arg.ProjectID)
+	row := q.queryRow(ctx, q.getProjectGateStmt, getProjectGate, arg.ID, arg.ProjectID)
 	var i EngineGate
 	err := row.Scan(
 		&i.ID,
@@ -173,7 +184,7 @@ type InsertGateParams struct {
 }
 
 func (q *Queries) InsertGate(ctx context.Context, arg InsertGateParams) (EngineGate, error) {
-	row := q.db.QueryRowContext(ctx, insertGate,
+	row := q.queryRow(ctx, q.insertGateStmt, insertGate,
 		arg.ID,
 		arg.ProjectID,
 		arg.Kind,
@@ -259,7 +270,7 @@ type ListGatesParams struct {
 // Newest first. A NULL filter matches every gate. The run filter binds as text, so
 // that it can be NULL; the run_id column is a uuid.UUID otherwise.
 func (q *Queries) ListGates(ctx context.Context, arg ListGatesParams) ([]EngineGate, error) {
-	rows, err := q.db.QueryContext(ctx, listGates,
+	rows, err := q.query(ctx, q.listGatesStmt, listGates,
 		arg.ProjectID,
 		arg.Status,
 		arg.Kind,
@@ -325,7 +336,7 @@ ORDER BY requested_at, id
 
 // The gates that the run holds or opened.
 func (q *Queries) ListRunGates(ctx context.Context, runID uuid.UUID) ([]EngineGate, error) {
-	rows, err := q.db.QueryContext(ctx, listRunGates, runID)
+	rows, err := q.query(ctx, q.listRunGatesStmt, listRunGates, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +430,7 @@ type UpdateGateParams struct {
 // decision and the step that consumed it. It writes nothing when the gate is not in
 // expected_status.
 func (q *Queries) UpdateGate(ctx context.Context, arg UpdateGateParams) (EngineGate, error) {
-	row := q.db.QueryRowContext(ctx, updateGate,
+	row := q.queryRow(ctx, q.updateGateStmt, updateGate,
 		arg.Status,
 		arg.RunID,
 		arg.Seq,

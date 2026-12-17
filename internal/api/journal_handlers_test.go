@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/store"
@@ -35,25 +36,16 @@ func TestEngineV2RoutesAnswerNotImplemented(t *testing.T) {
 	run := "/v1/runs/" + uuid.NewString()
 
 	routes := []struct{ method, path, operation string }{
-		{http.MethodPost, "/v1/runs", "createRun"},
-		{http.MethodGet, "/v1/runs", "listRuns"},
-		{http.MethodGet, run, "getRun"},
-		{http.MethodPost, run + "/finish", "finishRun"},
-		{http.MethodPost, run + "/cancel", "cancelRun"},
 		{http.MethodPost, run + "/fork", "forkRun"},
 		{http.MethodPost, run + "/release", "releaseRun"},
 		{http.MethodPost, run + "/bind", "bindRun"},
 		{http.MethodPut, run + "/tool-catalogs/github", "putRunToolCatalog"},
 		{http.MethodGet, run + "/tool-catalogs/github", "getRunToolCatalog"},
-		{http.MethodPost, run + "/calls:begin", "beginCall"},
 		{http.MethodPost, run + "/calls/7:claim", "claimCall"},
-		{http.MethodPost, run + "/calls/7:complete", "completeCall"},
 		{http.MethodPost, run + "/calls/7:abandon", "abandonCall"},
-		{http.MethodPost, "/v1/calls:resolve", "resolveCall"},
 		{http.MethodGet, run + "/undo", "getUndoPlan"},
 		{http.MethodPost, run + "/undo", "undoRun"},
 		{http.MethodPost, run + "/undo/7:done", "markUndoDone"},
-		{http.MethodGet, "/v1/payloads/" + strings.Repeat("ab", 32), "getPayload"},
 		{http.MethodGet, "/v1/gates", "listGates"},
 		{http.MethodGet, "/v1/gates/count", "countGates"},
 		{http.MethodGet, "/v1/gates/g_1", "getGate"},
@@ -276,7 +268,7 @@ func TestExecutorsOnAServerThatDoesNotOwnTheEngine(t *testing.T) {
 
 // The first read after an upgrade works: the server migrates the engine tables of the
 // older continua first. A server cannot do that while another one owns the engine, and
-// says so. Version 0 stands for an older continua: only version 1 exists.
+// says so. Version 0 stands for an older continua.
 func TestGetExecutorOnOlderTables(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -303,20 +295,39 @@ func TestGetExecutorOnOlderTables(t *testing.T) {
 }
 
 // A server that stores its data in Postgres has no engine v2, and says so.
-func TestExecutorsWithoutEngineV2(t *testing.T) {
+func TestServerWithoutEngineV2(t *testing.T) {
 	t.Parallel()
 	platformStore := testutil.NewStore(t)
 	router := newProjectRouter(NewServer(platformStore, nil), platformStore)
+	run := "/v1/runs/" + uuid.NewString()
 	for _, route := range [][2]string{
 		{http.MethodPost, "/v1/executors"},
 		{http.MethodGet, "/v1/executors/shim-1"},
 		{http.MethodGet, "/v1/executors/shim-1/attach"},
+		{http.MethodPost, "/v1/runs"},
+		{http.MethodGet, "/v1/runs"},
+		{http.MethodGet, run},
+		{http.MethodPost, run + "/finish"},
+		{http.MethodPost, run + "/cancel"},
+		{http.MethodPost, run + "/calls:begin"},
+		{http.MethodPost, run + "/calls/7:complete"},
+		{http.MethodPost, "/v1/calls:resolve"},
+		{http.MethodGet, "/v1/payloads/" + strings.Repeat("ab", 32)},
 	} {
 		rec := call(router, route[0], route[1], `{}`)
 		assert.Equal(t, http.StatusNotImplemented, rec.Code, route)
 		body := decodeJSONBody[Error](t, rec)
 		assert.Equal(t, errEngineUnavailable, body.Code, route)
 		assert.Contains(t, body.Message, "DATABASE_URL", route)
+
+		// A page on another site can send a text body without a preflight.
+		if route[0] == http.MethodPost {
+			req := httptest.NewRequest(route[0], route[1], strings.NewReader(`{}`))
+			req.Header.Set("Content-Type", "text/plain")
+			rec = httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusUnsupportedMediaType, rec.Code, route)
+		}
 	}
 }
 
@@ -334,6 +345,12 @@ func TestEngineV2ErrorCodes(t *testing.T) {
 		{journal.ErrNotFound, http.StatusNotFound, "not_found"},
 		{journal.ErrGateConflict, http.StatusConflict, "gate_conflict"},
 		{journal.ErrTraceHasRun, http.StatusConflict, "trace_has_run"},
+		{calls.ErrInvalidCall, http.StatusBadRequest, "invalid_request"},
+		{calls.ErrRunEnded, http.StatusConflict, "run_ended"},
+		{calls.ErrNotAttached, http.StatusConflict, "executor_not_attached"},
+		{calls.ErrCallIDReused, http.StatusConflict, "client_call_id_reused"},
+		{calls.ErrNotHeld, http.StatusConflict, "call_not_held"},
+		{journal.ErrPayloadTooLarge, http.StatusRequestEntityTooLarge, "payload_too_large"},
 		{supervisor.ErrStopping, http.StatusServiceUnavailable, "server_stopping"},
 		{&store.ConflictError{Code: "SQLITE_BUSY", Err: errors.New("busy")}, http.StatusServiceUnavailable, "engine_busy"},
 		{errors.New("disk I/O error"), http.StatusInternalServerError, "internal_error"},

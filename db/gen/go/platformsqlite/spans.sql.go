@@ -28,7 +28,7 @@ VALUES (
     ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?
 )
-RETURNING id, project_id, trace_id, span_id, parent_span_id, name, type, status, status_message, level, start_time, end_time, server_received_at, duration_ms, input, input_truncated, input_original_size_bytes, input_truncation_reason, output, output_truncated, output_original_size_bytes, output_truncation_reason, model, provider, prompt_tokens, completion_tokens, total_tokens, total_cost, metadata, sequence, depth, version, created_at, updated_at
+RETURNING id, project_id, trace_id, span_id, parent_span_id, name, type, status, status_message, level, start_time, end_time, server_received_at, duration_ms, input, input_truncated, input_original_size_bytes, input_truncation_reason, output, output_truncated, output_original_size_bytes, output_truncation_reason, model, provider, prompt_tokens, completion_tokens, total_tokens, total_cost, metadata, sequence, depth, version, created_at, updated_at, engine_owned
 `
 
 type CreateSpanParams struct {
@@ -139,6 +139,7 @@ func (q *Queries) CreateSpan(ctx context.Context, arg CreateSpanParams) (Span, e
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.EngineOwned,
 	)
 	return i, err
 }
@@ -376,7 +377,8 @@ ON CONFLICT (trace_id, span_id) DO UPDATE SET
     depth = COALESCE(excluded.depth, spans.depth),
     updated_at = max(spans.updated_at, excluded.updated_at),
     version = spans.version + 1
-RETURNING id, project_id, trace_id, span_id, parent_span_id, name, type, status, status_message, level, start_time, end_time, server_received_at, duration_ms, input, input_truncated, input_original_size_bytes, input_truncation_reason, output, output_truncated, output_original_size_bytes, output_truncation_reason, model, provider, prompt_tokens, completion_tokens, total_tokens, total_cost, metadata, sequence, depth, version, created_at, updated_at
+WHERE spans.engine_owned = 0
+RETURNING id, project_id, trace_id, span_id, parent_span_id, name, type, status, status_message, level, start_time, end_time, server_received_at, duration_ms, input, input_truncated, input_original_size_bytes, input_truncation_reason, output, output_truncated, output_original_size_bytes, output_truncation_reason, model, provider, prompt_tokens, completion_tokens, total_tokens, total_cost, metadata, sequence, depth, version, created_at, updated_at, engine_owned
 `
 
 type UpsertSpanParams struct {
@@ -433,6 +435,8 @@ type UpsertSpanParams struct {
 // timeline poll, and the SQLite write transaction excludes other writers, so a batch
 // that commits later binds a later time. updated_at never moves back, as in the span
 // triggers that bump the trace.
+// The engine journal owns the span of a step (#455). Nothing changes then, and the query
+// returns no row.
 func (q *Queries) UpsertSpan(ctx context.Context, arg UpsertSpanParams) (Span, error) {
 	row := q.queryRow(ctx, q.upsertSpanStmt, upsertSpan,
 		arg.ID,
@@ -502,6 +506,7 @@ func (q *Queries) UpsertSpan(ctx context.Context, arg UpsertSpanParams) (Span, e
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.EngineOwned,
 	)
 	return i, err
 }

@@ -1,0 +1,141 @@
+package calls
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf16"
+)
+
+// callKey names what c calls: "{server}/{tool}:{args_hash[0:16]}", or the name of an SDK
+// step. Calls of a run with the same call key are the same call, made again.
+func (c *Call) callKey(argsHash string) string {
+	if c.StepName != nil {
+		return *c.StepName
+	}
+	called := string(c.Kind)
+	if c.Tool != nil {
+		called = *c.Tool
+	}
+	if c.Server != nil {
+		called = *c.Server + "/" + called
+	}
+	return called + ":" + argsHash[:16]
+}
+
+// hashArgs returns the SHA-256, in lowercase hex, of the canonical JSON of args. A call
+// with the arguments null hashes as one with none, {}.
+func hashArgs(args json.RawMessage) (string, error) {
+	decoder := json.NewDecoder(bytes.NewReader(args))
+	decoder.UseNumber()
+	var v any
+	if err := decoder.Decode(&v); err != nil {
+		return "", fmt.Errorf("decode the arguments: %w", err)
+	}
+	if v == nil {
+		v = map[string]any{}
+	}
+	var canonical bytes.Buffer
+	writeCanonical(&canonical, v)
+	sum := sha256.Sum256(canonical.Bytes())
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// writeCanonical writes v, which a json.Decoder with UseNumber decoded, in the JSON
+// Canonicalization Scheme (RFC 8785).
+func writeCanonical(b *bytes.Buffer, v any) {
+	switch v := v.(type) {
+	case nil:
+		b.WriteString("null")
+	case bool:
+		b.WriteString(strconv.FormatBool(v))
+	case json.Number:
+		b.WriteString(canonicalNumber(v.String()))
+	case string:
+		writeCanonicalString(b, v)
+	case []any:
+		b.WriteByte('[')
+		for i, element := range v {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeCanonical(b, element)
+		}
+		b.WriteByte(']')
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for key := range v {
+			keys = append(keys, key)
+		}
+		// The scheme sorts keys by their UTF-16 code units.
+		slices.SortFunc(keys, func(a, b string) int {
+			return slices.Compare(utf16.Encode([]rune(a)), utf16.Encode([]rune(b)))
+		})
+		b.WriteByte('{')
+		for i, key := range keys {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeCanonicalString(b, key)
+			b.WriteByte(':')
+			writeCanonical(b, v[key])
+		}
+		b.WriteByte('}')
+	}
+}
+
+// canonicalNumber formats a JSON number as ECMAScript does. RFC 8785 rounds each number
+// to a double, and the calls for two large ids could then have one key: an integer that a
+// double cannot hold, and a number outside its range, keep their text.
+func canonicalNumber(text string) string {
+	f, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return text
+	}
+	if f == 0 {
+		return "0" // also for -0
+	}
+	digits := strconv.FormatFloat(f, 'f', -1, 64)
+	if isInteger := !strings.ContainsAny(text, ".eE"); isInteger && digits != text {
+		return text
+	}
+	if abs := math.Abs(f); abs < 1e-6 || abs >= 1e21 {
+		mantissa, exponent, _ := strings.Cut(strconv.FormatFloat(f, 'e', -1, 64), "e")
+		return mantissa + "e" + exponent[:1] + strings.TrimLeft(exponent[1:], "0")
+	}
+	return digits
+}
+
+func writeCanonicalString(b *bytes.Buffer, s string) {
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"', '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 {
+				fmt.Fprintf(b, `\u%04x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+}

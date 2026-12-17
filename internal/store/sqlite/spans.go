@@ -74,7 +74,8 @@ func (s *Store) GetSpanPayload(ctx context.Context, scope store.Scope, traceID, 
 }
 
 // UpsertSpan implements store.Tx. The cost is stored as sent, unrounded (#373). A
-// cost that is not a finite number fails: SQLite would store NaN as NULL.
+// cost that is not a finite number fails: SQLite would store NaN as NULL. A span that the
+// engine journal owns stays as it is.
 func (t *Tx) UpsertSpan(ctx context.Context, params *store.UpsertSpanParams) error {
 	if cost := params.TotalCost; cost != nil && (math.IsNaN(*cost) || math.IsInf(*cost, 0)) {
 		return fmt.Errorf("span %s: cost %v is not a finite number", params.SpanID, *cost)
@@ -111,6 +112,9 @@ func (t *Tx) UpsertSpan(ctx context.Context, params *store.UpsertSpanParams) err
 		Depth:                   intPtr[int64](params.Depth),
 		Now:                     t.now,
 	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	return err
 }
 

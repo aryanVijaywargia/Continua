@@ -11,6 +11,178 @@ import (
 	"github.com/google/uuid"
 )
 
+const countStepsInKeyRange = `-- name: CountStepsInKeyRange :one
+SELECT count(*) FROM engine_steps
+WHERE run_id = ?1 AND step_key >= ?2 AND step_key < ?3
+`
+
+type CountStepsInKeyRangeParams struct {
+	RunID   uuid.UUID
+	FromKey string
+	ToKey   string
+}
+
+// The steps whose step key is in [from_key, to_key).
+func (q *Queries) CountStepsInKeyRange(ctx context.Context, arg CountStepsInKeyRangeParams) (int64, error) {
+	row := q.queryRow(ctx, q.countStepsInKeyRangeStmt, countStepsInKeyRange, arg.RunID, arg.FromKey, arg.ToKey)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const getDeniedCall = `-- name: GetDeniedCall :one
+SELECT run_id, client_call_id, pass_id, seq FROM engine_denied_calls WHERE run_id = ? AND client_call_id = ?
+`
+
+type GetDeniedCallParams struct {
+	RunID        uuid.UUID
+	ClientCallID string
+}
+
+func (q *Queries) GetDeniedCall(ctx context.Context, arg GetDeniedCallParams) (EngineDeniedCall, error) {
+	row := q.queryRow(ctx, q.getDeniedCallStmt, getDeniedCall, arg.RunID, arg.ClientCallID)
+	var i EngineDeniedCall
+	err := row.Scan(
+		&i.RunID,
+		&i.ClientCallID,
+		&i.PassID,
+		&i.Seq,
+	)
+	return i, err
+}
+
+const getOldestOutcome = `-- name: GetOldestOutcome :one
+SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps
+WHERE engine_steps.run_id = ?1 AND engine_steps.executor_id = ?2
+  AND engine_steps.status IN ('completed', 'replayed', 'failed')
+  AND engine_steps.args_hash = ?3 AND engine_steps.tool IS ?4
+  AND engine_steps.step_name IS ?5 AND engine_steps.server IS ?6
+  AND engine_steps.kind = ?7 AND engine_steps.pass_id <> ?8
+  AND (SELECT count(*) FROM engine_taken_calls
+       WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
+         AND engine_taken_calls.pass_id = ?8) = 0
+ORDER BY engine_steps.seq
+LIMIT 1
+`
+
+type GetOldestOutcomeParams struct {
+	RunID      uuid.UUID
+	ExecutorID *string
+	ArgsHash   *string
+	Tool       *string
+	StepName   *string
+	Server     *string
+	Kind       string
+	PassID     *string
+}
+
+// The executor's oldest step with an outcome for a call, that the pass never had. The index
+// has the steps of a call in seq order, so the search ends at the first one.
+func (q *Queries) GetOldestOutcome(ctx context.Context, arg GetOldestOutcomeParams) (EngineStep, error) {
+	row := q.queryRow(ctx, q.getOldestOutcomeStmt, getOldestOutcome,
+		arg.RunID,
+		arg.ExecutorID,
+		arg.ArgsHash,
+		arg.Tool,
+		arg.StepName,
+		arg.Server,
+		arg.Kind,
+		arg.PassID,
+	)
+	var i EngineStep
+	err := row.Scan(
+		&i.RunID,
+		&i.Seq,
+		&i.StepKey,
+		&i.PassID,
+		&i.Occurrence,
+		&i.Kind,
+		&i.Server,
+		&i.Tool,
+		&i.StepName,
+		&i.ArgsHash,
+		&i.Effect,
+		&i.Status,
+		&i.InputRef,
+		&i.EffectiveInputRef,
+		&i.OutputRef,
+		&i.IsError,
+		&i.Error,
+		&i.Attempt,
+		&i.ClientCallID,
+		&i.JsonrpcID,
+		&i.ExecutorID,
+		&i.SourceRunID,
+		&i.SourceSeq,
+		&i.Resumed,
+		&i.Diverged,
+		&i.GateID,
+		&i.CompensatesSeq,
+		&i.CompletionOrder,
+		&i.UndoState,
+		&i.UndoSpec,
+		&i.PolicyVersion,
+		&i.PolicyRule,
+		&i.SpanID,
+		&i.StartedAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
+const getPassCall = `-- name: GetPassCall :one
+SELECT seq FROM engine_pass_calls
+WHERE run_id = ?1 AND pass_id = ?2 AND called = ?3
+  AND began = ?4 AND args_hash = ?5
+`
+
+type GetPassCallParams struct {
+	RunID    uuid.UUID
+	PassID   string
+	Called   string
+	Began    int64
+	ArgsHash string
+}
+
+func (q *Queries) GetPassCall(ctx context.Context, arg GetPassCallParams) (int64, error) {
+	row := q.queryRow(ctx, q.getPassCallStmt, getPassCall,
+		arg.RunID,
+		arg.PassID,
+		arg.Called,
+		arg.Began,
+		arg.ArgsHash,
+	)
+	var seq int64
+	err := row.Scan(&seq)
+	return seq, err
+}
+
+const getPassCallWithAnyArgs = `-- name: GetPassCallWithAnyArgs :one
+SELECT seq FROM engine_pass_calls
+WHERE run_id = ?1 AND pass_id = ?2 AND called = ?3
+  AND began = ?4
+LIMIT 1
+`
+
+type GetPassCallWithAnyArgsParams struct {
+	RunID  uuid.UUID
+	PassID string
+	Called string
+	Began  int64
+}
+
+func (q *Queries) GetPassCallWithAnyArgs(ctx context.Context, arg GetPassCallWithAnyArgsParams) (int64, error) {
+	row := q.queryRow(ctx, q.getPassCallWithAnyArgsStmt, getPassCallWithAnyArgs,
+		arg.RunID,
+		arg.PassID,
+		arg.Called,
+		arg.Began,
+	)
+	var seq int64
+	err := row.Scan(&seq)
+	return seq, err
+}
+
 const getStep = `-- name: GetStep :one
 SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps WHERE run_id = ? AND seq = ?
 `
@@ -21,7 +193,7 @@ type GetStepParams struct {
 }
 
 func (q *Queries) GetStep(ctx context.Context, arg GetStepParams) (EngineStep, error) {
-	row := q.db.QueryRowContext(ctx, getStep, arg.RunID, arg.Seq)
+	row := q.queryRow(ctx, q.getStepStmt, getStep, arg.RunID, arg.Seq)
 	var i EngineStep
 	err := row.Scan(
 		&i.RunID,
@@ -73,7 +245,7 @@ type GetStepByClientCallIDParams struct {
 }
 
 func (q *Queries) GetStepByClientCallID(ctx context.Context, arg GetStepByClientCallIDParams) (EngineStep, error) {
-	row := q.db.QueryRowContext(ctx, getStepByClientCallID, arg.RunID, arg.ClientCallID)
+	row := q.queryRow(ctx, q.getStepByClientCallIDStmt, getStepByClientCallID, arg.RunID, arg.ClientCallID)
 	var i EngineStep
 	err := row.Scan(
 		&i.RunID,
@@ -125,7 +297,7 @@ type GetStepByKeyParams struct {
 }
 
 func (q *Queries) GetStepByKey(ctx context.Context, arg GetStepByKeyParams) (EngineStep, error) {
-	row := q.db.QueryRowContext(ctx, getStepByKey, arg.RunID, arg.StepKey)
+	row := q.queryRow(ctx, q.getStepByKeyStmt, getStepByKey, arg.RunID, arg.StepKey)
 	var i EngineStep
 	err := row.Scan(
 		&i.RunID,
@@ -165,6 +337,76 @@ func (q *Queries) GetStepByKey(ctx context.Context, arg GetStepByKeyParams) (Eng
 		&i.EndedAt,
 	)
 	return i, err
+}
+
+const getTakenCall = `-- name: GetTakenCall :one
+SELECT run_id, client_call_id, pass_id, seq FROM engine_taken_calls WHERE run_id = ? AND client_call_id = ?
+`
+
+type GetTakenCallParams struct {
+	RunID        uuid.UUID
+	ClientCallID string
+}
+
+func (q *Queries) GetTakenCall(ctx context.Context, arg GetTakenCallParams) (EngineTakenCall, error) {
+	row := q.queryRow(ctx, q.getTakenCallStmt, getTakenCall, arg.RunID, arg.ClientCallID)
+	var i EngineTakenCall
+	err := row.Scan(
+		&i.RunID,
+		&i.ClientCallID,
+		&i.PassID,
+		&i.Seq,
+	)
+	return i, err
+}
+
+const insertDeniedCall = `-- name: InsertDeniedCall :exec
+INSERT INTO engine_denied_calls (run_id, client_call_id, pass_id, seq)
+VALUES (?1, ?2, ?3, ?4)
+`
+
+type InsertDeniedCallParams struct {
+	RunID        uuid.UUID
+	ClientCallID string
+	PassID       string
+	Seq          int64
+}
+
+func (q *Queries) InsertDeniedCall(ctx context.Context, arg InsertDeniedCallParams) error {
+	_, err := q.exec(ctx, q.insertDeniedCallStmt, insertDeniedCall,
+		arg.RunID,
+		arg.ClientCallID,
+		arg.PassID,
+		arg.Seq,
+	)
+	return err
+}
+
+const insertPassCall = `-- name: InsertPassCall :exec
+INSERT INTO engine_pass_calls (run_id, pass_id, called, began, args_hash, seq)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+ON CONFLICT DO NOTHING
+`
+
+type InsertPassCallParams struct {
+	RunID    uuid.UUID
+	PassID   string
+	Called   string
+	Began    int64
+	ArgsHash string
+	Seq      int64
+}
+
+func (q *Queries) InsertPassCall(ctx context.Context, arg InsertPassCallParams) error {
+	_, err := q.exec(ctx, q.insertPassCallStmt, insertPassCall,
+		arg.RunID,
+		arg.PassID,
+		arg.Called,
+		arg.Began,
+		arg.ArgsHash,
+		arg.Seq,
+	)
+	return err
 }
 
 const insertStep = `-- name: InsertStep :one
@@ -227,7 +469,7 @@ type InsertStepParams struct {
 }
 
 func (q *Queries) InsertStep(ctx context.Context, arg InsertStepParams) (EngineStep, error) {
-	row := q.db.QueryRowContext(ctx, insertStep,
+	row := q.queryRow(ctx, q.insertStepStmt, insertStep,
 		arg.RunID,
 		arg.Seq,
 		arg.StepKey,
@@ -305,12 +547,106 @@ func (q *Queries) InsertStep(ctx context.Context, arg InsertStepParams) (EngineS
 	return i, err
 }
 
+const insertTakenCall = `-- name: InsertTakenCall :exec
+INSERT INTO engine_taken_calls (run_id, client_call_id, pass_id, seq)
+VALUES (?1, ?2, ?3, ?4)
+`
+
+type InsertTakenCallParams struct {
+	RunID        uuid.UUID
+	ClientCallID string
+	PassID       string
+	Seq          int64
+}
+
+func (q *Queries) InsertTakenCall(ctx context.Context, arg InsertTakenCallParams) error {
+	_, err := q.exec(ctx, q.insertTakenCallStmt, insertTakenCall,
+		arg.RunID,
+		arg.ClientCallID,
+		arg.PassID,
+		arg.Seq,
+	)
+	return err
+}
+
+const listOpenWrites = `-- name: ListOpenWrites :many
+SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps
+WHERE run_id = ?1 AND status IN ('running', 'in_doubt') AND effect = 'write'
+  AND step_key >= ?2 AND step_key < ?3
+ORDER BY seq
+`
+
+type ListOpenWritesParams struct {
+	RunID   uuid.UUID
+	FromKey string
+	ToKey   string
+}
+
+func (q *Queries) ListOpenWrites(ctx context.Context, arg ListOpenWritesParams) ([]EngineStep, error) {
+	rows, err := q.query(ctx, q.listOpenWritesStmt, listOpenWrites, arg.RunID, arg.FromKey, arg.ToKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineStep{}
+	for rows.Next() {
+		var i EngineStep
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Seq,
+			&i.StepKey,
+			&i.PassID,
+			&i.Occurrence,
+			&i.Kind,
+			&i.Server,
+			&i.Tool,
+			&i.StepName,
+			&i.ArgsHash,
+			&i.Effect,
+			&i.Status,
+			&i.InputRef,
+			&i.EffectiveInputRef,
+			&i.OutputRef,
+			&i.IsError,
+			&i.Error,
+			&i.Attempt,
+			&i.ClientCallID,
+			&i.JsonrpcID,
+			&i.ExecutorID,
+			&i.SourceRunID,
+			&i.SourceSeq,
+			&i.Resumed,
+			&i.Diverged,
+			&i.GateID,
+			&i.CompensatesSeq,
+			&i.CompletionOrder,
+			&i.UndoState,
+			&i.UndoSpec,
+			&i.PolicyVersion,
+			&i.PolicyRule,
+			&i.SpanID,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunSteps = `-- name: ListRunSteps :many
 SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps WHERE run_id = ? ORDER BY seq
 `
 
 func (q *Queries) ListRunSteps(ctx context.Context, runID uuid.UUID) ([]EngineStep, error) {
-	rows, err := q.db.QueryContext(ctx, listRunSteps, runID)
+	rows, err := q.query(ctx, q.listRunStepsStmt, listRunSteps, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +711,7 @@ WHERE status = 'running' AND effect = 'write' AND executor_id IS NOT NULL
 
 // The executors that have a running write step.
 func (q *Queries) ListRunningExecutors(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listRunningExecutors)
+	rows, err := q.query(ctx, q.listRunningExecutorsStmt, listRunningExecutors)
 	if err != nil {
 		return nil, err
 	}
@@ -397,6 +733,265 @@ func (q *Queries) ListRunningExecutors(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const listStepsByOccurrence = `-- name: ListStepsByOccurrence :many
+SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps
+WHERE engine_steps.run_id = ?1 AND engine_steps.occurrence = ?2
+  AND engine_steps.step_key >= ?3 AND engine_steps.step_key < ?4
+  AND engine_steps.pass_id <> ?5
+  AND (SELECT count(*) FROM engine_taken_calls
+       WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
+         AND engine_taken_calls.pass_id = ?5) = 0
+ORDER BY seq
+`
+
+type ListStepsByOccurrenceParams struct {
+	RunID      uuid.UUID
+	Occurrence *int64
+	FromKey    string
+	ToKey      string
+	PassID     *string
+}
+
+// Not those that the pass has or had: a pass gets a step once. (A count, because sqlc does
+// not see the parameters in a NOT EXISTS.)
+func (q *Queries) ListStepsByOccurrence(ctx context.Context, arg ListStepsByOccurrenceParams) ([]EngineStep, error) {
+	rows, err := q.query(ctx, q.listStepsByOccurrenceStmt, listStepsByOccurrence,
+		arg.RunID,
+		arg.Occurrence,
+		arg.FromKey,
+		arg.ToKey,
+		arg.PassID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineStep{}
+	for rows.Next() {
+		var i EngineStep
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Seq,
+			&i.StepKey,
+			&i.PassID,
+			&i.Occurrence,
+			&i.Kind,
+			&i.Server,
+			&i.Tool,
+			&i.StepName,
+			&i.ArgsHash,
+			&i.Effect,
+			&i.Status,
+			&i.InputRef,
+			&i.EffectiveInputRef,
+			&i.OutputRef,
+			&i.IsError,
+			&i.Error,
+			&i.Attempt,
+			&i.ClientCallID,
+			&i.JsonrpcID,
+			&i.ExecutorID,
+			&i.SourceRunID,
+			&i.SourceSeq,
+			&i.Resumed,
+			&i.Diverged,
+			&i.GateID,
+			&i.CompensatesSeq,
+			&i.CompletionOrder,
+			&i.UndoState,
+			&i.UndoSpec,
+			&i.PolicyVersion,
+			&i.PolicyRule,
+			&i.SpanID,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStepsDenied = `-- name: ListStepsDenied :many
+SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps
+WHERE engine_steps.run_id = ?1
+  AND engine_steps.seq IN (
+      SELECT engine_denied_calls.seq FROM engine_denied_calls
+      WHERE engine_denied_calls.run_id = ?1 AND engine_denied_calls.pass_id = ?2)
+  AND +engine_steps.step_key >= CAST(?3 AS TEXT)
+  AND +engine_steps.step_key < CAST(?4 AS TEXT)
+ORDER BY seq
+`
+
+type ListStepsDeniedParams struct {
+	RunID   uuid.UUID
+	PassID  string
+	FromKey string
+	ToKey   string
+}
+
+// The steps for which the pass was denied. They are few, unlike the steps of a call key:
+// the + keeps SQLite from searching by the key.
+func (q *Queries) ListStepsDenied(ctx context.Context, arg ListStepsDeniedParams) ([]EngineStep, error) {
+	rows, err := q.query(ctx, q.listStepsDeniedStmt, listStepsDenied,
+		arg.RunID,
+		arg.PassID,
+		arg.FromKey,
+		arg.ToKey,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineStep{}
+	for rows.Next() {
+		var i EngineStep
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Seq,
+			&i.StepKey,
+			&i.PassID,
+			&i.Occurrence,
+			&i.Kind,
+			&i.Server,
+			&i.Tool,
+			&i.StepName,
+			&i.ArgsHash,
+			&i.Effect,
+			&i.Status,
+			&i.InputRef,
+			&i.EffectiveInputRef,
+			&i.OutputRef,
+			&i.IsError,
+			&i.Error,
+			&i.Attempt,
+			&i.ClientCallID,
+			&i.JsonrpcID,
+			&i.ExecutorID,
+			&i.SourceRunID,
+			&i.SourceSeq,
+			&i.Resumed,
+			&i.Diverged,
+			&i.GateID,
+			&i.CompensatesSeq,
+			&i.CompletionOrder,
+			&i.UndoState,
+			&i.UndoSpec,
+			&i.PolicyVersion,
+			&i.PolicyRule,
+			&i.SpanID,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStepsOwed = `-- name: ListStepsOwed :many
+SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps
+WHERE engine_steps.run_id = ?1
+  AND engine_steps.seq IN (
+      SELECT engine_denied_calls.seq FROM engine_denied_calls
+      WHERE engine_denied_calls.run_id = ?1 AND engine_denied_calls.pass_id = ?2)
+  AND +engine_steps.step_key >= CAST(?3 AS TEXT)
+  AND +engine_steps.step_key < CAST(?4 AS TEXT)
+  AND (engine_steps.pass_id <> ?2 OR engine_steps.resumed = 0)
+  AND (SELECT count(*) FROM engine_taken_calls
+       WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
+         AND engine_taken_calls.pass_id = ?2) = 0
+ORDER BY seq
+`
+
+type ListStepsOwedParams struct {
+	RunID   uuid.UUID
+	PassID  string
+	FromKey string
+	ToKey   string
+}
+
+// ListStepsDenied without the steps whose outcome the pass got: it resumed them, or had
+// them before. A pass that began the step itself and was denied for it is owed it too: its
+// agent saw a denial, and the outcome can come from somebody else.
+func (q *Queries) ListStepsOwed(ctx context.Context, arg ListStepsOwedParams) ([]EngineStep, error) {
+	rows, err := q.query(ctx, q.listStepsOwedStmt, listStepsOwed,
+		arg.RunID,
+		arg.PassID,
+		arg.FromKey,
+		arg.ToKey,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineStep{}
+	for rows.Next() {
+		var i EngineStep
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Seq,
+			&i.StepKey,
+			&i.PassID,
+			&i.Occurrence,
+			&i.Kind,
+			&i.Server,
+			&i.Tool,
+			&i.StepName,
+			&i.ArgsHash,
+			&i.Effect,
+			&i.Status,
+			&i.InputRef,
+			&i.EffectiveInputRef,
+			&i.OutputRef,
+			&i.IsError,
+			&i.Error,
+			&i.Attempt,
+			&i.ClientCallID,
+			&i.JsonrpcID,
+			&i.ExecutorID,
+			&i.SourceRunID,
+			&i.SourceSeq,
+			&i.Resumed,
+			&i.Diverged,
+			&i.GateID,
+			&i.CompensatesSeq,
+			&i.CompletionOrder,
+			&i.UndoState,
+			&i.UndoSpec,
+			&i.PolicyVersion,
+			&i.PolicyRule,
+			&i.SpanID,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markStepsInDoubt = `-- name: MarkStepsInDoubt :execrows
 UPDATE engine_steps
 SET status = 'in_doubt'
@@ -406,7 +1001,7 @@ WHERE status = 'running' AND effect = 'write' AND executor_id IS ?1
 // The running write steps of one executor, or with a NULL executor_id those that no
 // executor ran.
 func (q *Queries) MarkStepsInDoubt(ctx context.Context, executorID *string) (int64, error) {
-	result, err := q.db.ExecContext(ctx, markStepsInDoubt, executorID)
+	result, err := q.exec(ctx, q.markStepsInDoubtStmt, markStepsInDoubt, executorID)
 	if err != nil {
 		return 0, err
 	}
@@ -418,10 +1013,32 @@ SELECT CAST(coalesce(max(completion_order), 0) + 1 AS INTEGER) FROM engine_steps
 `
 
 func (q *Queries) NextCompletionOrder(ctx context.Context, runID uuid.UUID) (int64, error) {
-	row := q.db.QueryRowContext(ctx, nextCompletionOrder, runID)
+	row := q.queryRow(ctx, q.nextCompletionOrderStmt, nextCompletionOrder, runID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const nextExecutorWithOutcomes = `-- name: NextExecutorWithOutcomes :one
+SELECT CAST(executor_id AS TEXT) FROM engine_steps
+WHERE run_id = ?1 AND executor_id > ?2
+  AND status IN ('completed', 'replayed', 'failed')
+ORDER BY executor_id
+LIMIT 1
+`
+
+type NextExecutorWithOutcomesParams struct {
+	RunID           uuid.UUID
+	AfterExecutorID *string
+}
+
+// The executors of a run one by one, each with one search: a run has few of them, and
+// each can have thousands of steps.
+func (q *Queries) NextExecutorWithOutcomes(ctx context.Context, arg NextExecutorWithOutcomesParams) (string, error) {
+	row := q.queryRow(ctx, q.nextExecutorWithOutcomesStmt, nextExecutorWithOutcomes, arg.RunID, arg.AfterExecutorID)
+	var executor_id string
+	err := row.Scan(&executor_id)
+	return executor_id, err
 }
 
 const nextStepSeq = `-- name: NextStepSeq :one
@@ -429,7 +1046,7 @@ SELECT CAST(coalesce(max(seq), 0) + 1 AS INTEGER) FROM engine_steps WHERE run_id
 `
 
 func (q *Queries) NextStepSeq(ctx context.Context, runID uuid.UUID) (int64, error) {
-	row := q.db.QueryRowContext(ctx, nextStepSeq, runID)
+	row := q.queryRow(ctx, q.nextStepSeqStmt, nextStepSeq, runID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -439,35 +1056,41 @@ const updateStep = `-- name: UpdateStep :one
 UPDATE engine_steps
 SET pass_id = ?1,
     occurrence = ?2,
-    status = ?3,
-    effective_input_ref = ?4,
-    output_ref = ?5,
-    is_error = ?6,
-    error = ?7,
-    attempt = ?8,
-    client_call_id = ?9,
-    jsonrpc_id = ?10,
-    executor_id = ?11,
-    source_run_id = ?12,
-    source_seq = ?13,
-    resumed = ?14,
-    diverged = ?15,
-    gate_id = ?16,
-    completion_order = ?17,
-    undo_state = ?18,
-    undo_spec = ?19,
-    policy_version = ?20,
-    policy_rule = ?21,
-    started_at = ?22,
-    ended_at = ?23
-WHERE run_id = ?24 AND seq = ?25
+    args_hash = ?3,
+    effect = ?4,
+    status = ?5,
+    input_ref = ?6,
+    effective_input_ref = ?7,
+    output_ref = ?8,
+    is_error = ?9,
+    error = ?10,
+    attempt = ?11,
+    client_call_id = ?12,
+    jsonrpc_id = ?13,
+    executor_id = ?14,
+    source_run_id = ?15,
+    source_seq = ?16,
+    resumed = ?17,
+    diverged = ?18,
+    gate_id = ?19,
+    completion_order = ?20,
+    undo_state = ?21,
+    undo_spec = ?22,
+    policy_version = ?23,
+    policy_rule = ?24,
+    started_at = ?25,
+    ended_at = ?26
+WHERE run_id = ?27 AND seq = ?28
 RETURNING run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at
 `
 
 type UpdateStepParams struct {
 	PassID            *string
 	Occurrence        *int64
+	ArgsHash          *string
+	Effect            string
 	Status            string
+	InputRef          *string
 	EffectiveInputRef *string
 	OutputRef         *string
 	IsError           int64
@@ -494,10 +1117,13 @@ type UpdateStepParams struct {
 
 // Writes the columns that change after a step begins.
 func (q *Queries) UpdateStep(ctx context.Context, arg UpdateStepParams) (EngineStep, error) {
-	row := q.db.QueryRowContext(ctx, updateStep,
+	row := q.queryRow(ctx, q.updateStepStmt, updateStep,
 		arg.PassID,
 		arg.Occurrence,
+		arg.ArgsHash,
+		arg.Effect,
 		arg.Status,
+		arg.InputRef,
 		arg.EffectiveInputRef,
 		arg.OutputRef,
 		arg.IsError,

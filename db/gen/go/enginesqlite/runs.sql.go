@@ -27,7 +27,7 @@ type CountRunsParams struct {
 }
 
 func (q *Queries) CountRuns(ctx context.Context, arg CountRunsParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countRuns,
+	row := q.queryRow(ctx, q.countRunsStmt, countRuns,
 		arg.ProjectID,
 		arg.Status,
 		arg.Origin,
@@ -83,7 +83,7 @@ type CreateRunParams struct {
 }
 
 func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (EngineRun, error) {
-	row := q.db.QueryRowContext(ctx, createRun,
+	row := q.queryRow(ctx, q.createRunStmt, createRun,
 		arg.ID,
 		arg.ProjectID,
 		arg.Origin,
@@ -140,6 +140,32 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (EngineRun
 	return i, err
 }
 
+const endRunTrace = `-- name: EndRunTrace :exec
+UPDATE traces
+SET status = ?1,
+    end_time = max(COALESCE(end_time, CAST(?2 AS INTEGER)), CAST(?2 AS INTEGER)),
+    updated_at = max(updated_at, CAST(?3 AS INTEGER)),
+    version = version + 1
+WHERE id = ?4
+`
+
+type EndRunTraceParams struct {
+	Status  string
+	EndedAt int64
+	Now     int64
+	TraceID uuid.UUID
+}
+
+func (q *Queries) EndRunTrace(ctx context.Context, arg EndRunTraceParams) error {
+	_, err := q.exec(ctx, q.endRunTraceStmt, endRunTrace,
+		arg.Status,
+		arg.EndedAt,
+		arg.Now,
+		arg.TraceID,
+	)
+	return err
+}
+
 const getProjectRun = `-- name: GetProjectRun :one
 SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs WHERE id = ?1 AND project_id = ?2
 `
@@ -150,7 +176,7 @@ type GetProjectRunParams struct {
 }
 
 func (q *Queries) GetProjectRun(ctx context.Context, arg GetProjectRunParams) (EngineRun, error) {
-	row := q.db.QueryRowContext(ctx, getProjectRun, arg.ID, arg.ProjectID)
+	row := q.queryRow(ctx, q.getProjectRunStmt, getProjectRun, arg.ID, arg.ProjectID)
 	var i EngineRun
 	err := row.Scan(
 		&i.ID,
@@ -187,7 +213,7 @@ SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, repla
 `
 
 func (q *Queries) GetRun(ctx context.Context, id uuid.UUID) (EngineRun, error) {
-	row := q.db.QueryRowContext(ctx, getRun, id)
+	row := q.queryRow(ctx, q.getRunStmt, getRun, id)
 	var i EngineRun
 	err := row.Scan(
 		&i.ID,
@@ -231,7 +257,52 @@ type GetRunByKeyParams struct {
 }
 
 func (q *Queries) GetRunByKey(ctx context.Context, arg GetRunByKeyParams) (EngineRun, error) {
-	row := q.db.QueryRowContext(ctx, getRunByKey, arg.ProjectID, arg.Name, arg.RunKey)
+	row := q.queryRow(ctx, q.getRunByKeyStmt, getRunByKey, arg.ProjectID, arg.Name, arg.RunKey)
+	var i EngineRun
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Origin,
+		&i.Name,
+		&i.RunKey,
+		&i.Status,
+		&i.Mode,
+		&i.SourceRunID,
+		&i.ReplayThroughSeq,
+		&i.ReplayReleased,
+		&i.Overrides,
+		&i.CaptureGroup,
+		&i.Launch,
+		&i.ProcessPid,
+		&i.ProcessStartTime,
+		&i.PolicyVersion,
+		&i.ToolCatalogRef,
+		&i.TraceID,
+		&i.SessionID,
+		&i.OutputRef,
+		&i.Error,
+		&i.LastCallAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
+const getRunByTraceID = `-- name: GetRunByTraceID :one
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
+WHERE trace_id = (SELECT traces.id FROM traces
+                  WHERE traces.project_id = ?1 AND traces.trace_id = ?2)
+`
+
+type GetRunByTraceIDParams struct {
+	ProjectID       uuid.UUID
+	ExternalTraceID string
+}
+
+// The run of the project's trace with this external trace id.
+func (q *Queries) GetRunByTraceID(ctx context.Context, arg GetRunByTraceIDParams) (EngineRun, error) {
+	row := q.queryRow(ctx, q.getRunByTraceIDStmt, getRunByTraceID, arg.ProjectID, arg.ExternalTraceID)
 	var i EngineRun
 	err := row.Scan(
 		&i.ID,
@@ -284,7 +355,7 @@ type ListRunsParams struct {
 
 // Newest first. A NULL filter matches every run.
 func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]EngineRun, error) {
-	rows, err := q.db.QueryContext(ctx, listRuns,
+	rows, err := q.query(ctx, q.listRunsStmt, listRuns,
 		arg.ProjectID,
 		arg.Status,
 		arg.Origin,
@@ -339,6 +410,44 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]EngineRun
 	return items, nil
 }
 
+const setRunLastCall = `-- name: SetRunLastCall :exec
+UPDATE engine_runs
+SET last_call_at = ?1, updated_at = ?1
+WHERE id = ?2
+`
+
+type SetRunLastCallParams struct {
+	Now *int64
+	ID  uuid.UUID
+}
+
+func (q *Queries) SetRunLastCall(ctx context.Context, arg SetRunLastCallParams) error {
+	_, err := q.exec(ctx, q.setRunLastCallStmt, setRunLastCall, arg.Now, arg.ID)
+	return err
+}
+
+const startRunTrace = `-- name: StartRunTrace :exec
+UPDATE traces
+SET engine_run_id = ?1,
+    status = 'running',
+    updated_at = max(updated_at, CAST(?2 AS INTEGER)),
+    version = version + 1
+WHERE id = ?3
+`
+
+type StartRunTraceParams struct {
+	RunID   *uuid.UUID
+	Now     int64
+	TraceID uuid.UUID
+}
+
+// Gives the trace to the run: from now on ingest does not change its status
+// (../sqlite/traces.sql, UpsertTrace).
+func (q *Queries) StartRunTrace(ctx context.Context, arg StartRunTraceParams) error {
+	_, err := q.exec(ctx, q.startRunTraceStmt, startRunTrace, arg.RunID, arg.Now, arg.TraceID)
+	return err
+}
+
 const updateRun = `-- name: UpdateRun :one
 UPDATE engine_runs
 SET status = ?1,
@@ -381,7 +490,7 @@ type UpdateRunParams struct {
 
 // Writes the columns that change after a run is created.
 func (q *Queries) UpdateRun(ctx context.Context, arg UpdateRunParams) (EngineRun, error) {
-	row := q.db.QueryRowContext(ctx, updateRun,
+	row := q.queryRow(ctx, q.updateRunStmt, updateRun,
 		arg.Status,
 		arg.ReplayReleased,
 		arg.Overrides,
