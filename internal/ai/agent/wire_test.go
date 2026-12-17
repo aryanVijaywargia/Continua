@@ -35,6 +35,7 @@ type wire struct {
 	thoughts map[string]string
 	problems []string
 	elided   bool
+	full     bool
 }
 
 func (w *wire) problem(format string, args ...any) {
@@ -99,6 +100,7 @@ func (w *wire) anthropic(rw http.ResponseWriter, r *http.Request) {
 				if strings.TrimSpace(block.Text) == "" {
 					w.problem("message %d has the blank text %q", i, block.Text)
 				}
+				w.full = w.full || block.Text == callsDropped
 			case "tool_use":
 				calls = append(calls, block.ID)
 				if _, ok := block.Input.(map[string]any); !ok {
@@ -197,6 +199,7 @@ func (w *wire) openAI(rw http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(message.Content) == "" && len(message.ToolCalls) == 0 {
 			w.problem("message %d is empty", i)
 		}
+		w.full = w.full || message.Content == callsDropped
 		for _, call := range message.ToolCalls {
 			open = append(open, call.ID)
 			var args map[string]any
@@ -251,6 +254,9 @@ func TestRequestsKeepTheRulesOfTheAPI(t *testing.T) {
 		"a plan with only thinking, then elision": {ModePro, 16_000, []wireTurn{
 			{thinks: true, stop: "max_tokens"}, sessions("a"), sessions("b"), sessions("c"), sessions("d"), {text: "Answer."},
 		}, true},
+		"a full window": {ModePro, 8192, []wireTurn{
+			{thinks: true, text: "1. Read."}, {thinks: true, text: "So far.", calls: []wireCall{{"a", "list_sessions", `{}`}}},
+		}, true},
 		"a plan that calls a tool": {ModePro, 200_000, []wireTurn{
 			{thinks: true, calls: []wireCall{{"a", "list_spans", spans}}}, {text: "Answer."},
 		}, false},
@@ -293,6 +299,7 @@ func TestRequestsKeepTheRulesOfTheAPI(t *testing.T) {
 				}
 				assert.Empty(t, server.problems)
 				assert.Equal(t, tc.elides, server.elided)
+				assert.Equal(t, name == "a full window", server.full)
 				assert.Greater(t, server.requests, len(tc.turns))
 			})
 		}

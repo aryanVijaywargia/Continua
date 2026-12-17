@@ -302,7 +302,7 @@ func TestModelNeedsConsentForARemoteHost(t *testing.T) {
 }
 
 // Recheck follows the settings that can stop a run that works already.
-func TestRecheckFollowsTheConsentAndTheDailyCap(t *testing.T) {
+func TestRecheckFollowsTheSettings(t *testing.T) {
 	ctx := context.Background()
 	project := uuid.New()
 	svc, s := newService(t, config.AIConfig{Provider: "openai", Model: "m"})
@@ -311,12 +311,21 @@ func TestRecheckFollowsTheConsentAndTheDailyCap(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, svc.Update(ctx, project, ai.Update{DailyTokenCap: ptr(int64(50_000))}))
-	require.NoError(t, svc.Recheck(ctx, &model))
+	require.NoError(t, svc.Recheck(ctx, project, &model))
 	assert.Equal(t, int64(50_000), model.DailyTokenCap)
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Redact: ptr(false)}))
+	require.NoError(t, svc.Recheck(ctx, project, &model))
+	unredacted, err := svc.Model(ctx, project, false)
+	require.NoError(t, err)
+	require.NoError(t, svc.Recheck(ctx, project, &unredacted))
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Redact: ptr(true)}))
+	require.NoError(t, svc.Recheck(ctx, project, &model))
+	require.ErrorContains(t, svc.Recheck(ctx, project, &unredacted), "redaction")
 
 	require.NoError(t, s.PutAISettings(ctx, map[string]string{"consent/api.openai.com": ""}))
 	var consentErr *ai.ConsentError
-	require.ErrorAs(t, svc.Recheck(ctx, &model), &consentErr)
+	require.ErrorAs(t, svc.Recheck(ctx, project, &model), &consentErr)
 	assert.Equal(t, "api.openai.com", consentErr.Host)
 }
 

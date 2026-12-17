@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -64,7 +65,7 @@ type models struct {
 
 func (m *models) Model(context.Context, uuid.UUID, bool) (ai.Model, error) { return m.model, nil }
 
-func (m *models) Recheck(context.Context, *ai.Model) error {
+func (m *models) Recheck(context.Context, uuid.UUID, *ai.Model) error {
 	if m.recheck == nil {
 		return nil
 	}
@@ -220,6 +221,15 @@ func allText(req *llm.Request) string {
 		}
 	}
 	return b.String()
+}
+
+// listSessions returns a turn with text and calls of list_sessions.
+func listSessions(calls int) llmtest.Turn {
+	turn := llmtest.Turn{Text: []string{"What I know so far."}}
+	for range calls {
+		turn.ToolCalls = append(turn.ToolCalls, llmtest.Call("list_sessions", fmt.Sprintf(`{"user_id":%q}`, uuid.New())))
+	}
+	return turn
 }
 
 func fast(message string) *Request { return &Request{Message: message, Mode: ModeFast} }
@@ -404,6 +414,26 @@ type panickyStore struct{ store.Store }
 
 func (panickyStore) SaveAIRun(context.Context, *store.AIRun, *store.AIUsage, ...store.AIStep) error {
 	panic("boom")
+}
+
+// pickyStore refuses a run with an error of the provider.
+type pickyStore struct{ store.Store }
+
+func (s pickyStore) SaveAIRun(ctx context.Context, run *store.AIRun, usage *store.AIUsage, steps ...store.AIStep) error {
+	if strings.Contains(run.Error, "model API") {
+		return errors.New("invalid text")
+	}
+	return s.Store.SaveAIRun(ctx, run, usage, steps...)
+}
+
+func TestARunEndsWhenItsErrorCannotBeStored(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, llmtest.Turn{Err: &llm.APIError{StatusCode: 500, Message: "overloaded"}})
+	w.store = pickyStore{w.store}
+	run, steps := w.ask(t, fast("Why?"))
+	assert.Equal(t, statusFailed, run.Status)
+	assert.Contains(t, run.Error, "see the server log")
+	assert.Equal(t, []string{KindUser, KindError, KindFinish}, kinds(steps))
 }
 
 // No panic of a run reaches the process, which also takes the ingest. The text of the
@@ -680,15 +710,11 @@ func TestResultsOfATurnShareTheRoom(t *testing.T) {
 		calls, window int
 	}{
 		{ModeFast, 6, 200_000}, {ModePro, 20, 200_000}, {ModePro, 60, 200_000},
-		{ModeFast, 6, 8192}, {ModePro, 20, 8192}, {ModePro, 60, 8192},
+		{ModeFast, 6, 8192}, {ModePro, 20, 16_384}, {ModePro, 60, 16_384},
 	} {
 		t.Run(fmt.Sprintf("%d calls in %d tokens", tc.calls, tc.window), func(t *testing.T) {
 			t.Parallel()
-			asks := llmtest.Turn{Text: []string{"So far so good."}}
-			for range tc.calls {
-				asks.ToolCalls = append(asks.ToolCalls, llmtest.Call("list_sessions", fmt.Sprintf(`{"user_id":%q}`, uuid.New())))
-			}
-			turns := []llmtest.Turn{asks, {Text: []string{"Done."}}}
+			turns := []llmtest.Turn{listSessions(tc.calls), {Text: []string{"Done."}}}
 			if tc.mode == ModePro {
 				turns = append([]llmtest.Turn{{Text: []string{"1. Read."}}}, turns...)
 			}
@@ -735,16 +761,45 @@ func TestResultsOfATurnShareTheRoom(t *testing.T) {
 
 // A full context window ends the run with one last turn, also when the model goes on to
 // ask for too much.
+func TestRequestsFitWithoutGoodUsage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// reported is what the provider reports as input tokens.
+		reported int
+		// dataBytes is the true number of bytes to a token of recorded data.
+		dataBytes int
+	}{
+		{"no usage, dense data", 0, 2},
+		{"usage without the cached tokens", 100, bytesPerToken},
+	} {
+		for _, window := range []int{32_768, 200_000} {
+			t.Run(fmt.Sprintf("%s in %d tokens", tc.name, window), func(t *testing.T) {
+				t.Parallel()
+				asks := listSessions(6)
+				asks.Usage.InputTokens = tc.reported
+				w := newWorld(t, slices.Repeat([]llmtest.Turn{asks}, 30)...)
+				w.script.Caps.ContextWindow = window
+				w.limits[ModePro] = limits{30, 100, 1 << 40, 60}
+				w.api.HandleFunc("GET /api/sessions", func(rw http.ResponseWriter, _ *http.Request) {
+					answer(rw, http.StatusOK, map[string]any{"sessions": []any{map[string]any{"id": uuid.New(), "name": strings.Repeat("n", 30_000)}}})
+				})
+				w.ask(t, &Request{Message: "Why?", Mode: ModePro})
+				for i, request := range w.script.Requests() {
+					tokens := promptBytes()/bytesPerToken + sizeOf(request.Messages)/tc.dataBytes
+					assert.LessOrEqual(t, tokens+request.MaxTokens, window, "request %d", i)
+				}
+			})
+		}
+	}
+}
+
 func TestAFullWindowEndsTheRun(t *testing.T) {
 	t.Parallel()
 	for _, calls := range []int{1, 20, 60} {
 		t.Run(fmt.Sprintf("%d calls", calls), func(t *testing.T) {
 			t.Parallel()
-			asks := llmtest.Turn{Text: []string{"What I know so far."}}
-			for range calls {
-				asks.ToolCalls = append(asks.ToolCalls, llmtest.Call("list_sessions", fmt.Sprintf(`{"user_id":%q}`, uuid.New())))
-			}
-			w := newWorld(t, slices.Repeat([]llmtest.Turn{asks}, 30)...)
+			w := newWorld(t, slices.Repeat([]llmtest.Turn{listSessions(calls)}, 30)...)
 			w.script.Caps.ContextWindow = 8192
 			w.api.HandleFunc("GET /api/sessions", func(rw http.ResponseWriter, _ *http.Request) {
 				answer(rw, http.StatusOK, map[string]any{"sessions": []any{map[string]any{"id": uuid.New(), "name": strings.Repeat("n", 9000)}}})
@@ -756,6 +811,9 @@ func TestAFullWindowEndsTheRun(t *testing.T) {
 			last := requests[len(requests)-1]
 			assert.True(t, last.NoToolCalls)
 			assert.GreaterOrEqual(t, last.MaxTokens, 1000)
+			if calls == 1 {
+				assert.Contains(t, allText(&last), "nnnn", "the answer needs the results, not their stubs")
+			}
 		})
 	}
 }
@@ -845,7 +903,7 @@ func TestAnEmptyLastTurnIsNoAnswer(t *testing.T) {
 
 // Postgres refuses the NUL character, which JSON can carry in a question, a title, the
 // text of a model and the arguments of a call.
-func TestNULIsReplaced(t *testing.T) {
+func TestInvalidTextIsReplaced(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	w := newWorld(t,
@@ -867,10 +925,10 @@ func TestNULIsReplaced(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "a\uFFFDb", thread.Title)
 
-	w.script = llmtest.New(llmtest.Turn{Err: &llm.APIError{StatusCode: 500, Message: "a\x00b"}})
+	w.script = llmtest.New(llmtest.Turn{Err: &llm.APIError{StatusCode: 500, Message: "a\x00b \xe9chec"}})
 	w.models.model.Provider = w.script
 	run, _ = w.ask(t, fast("Why?"))
-	assert.Contains(t, run.Error, "a\uFFFDb")
+	assert.Contains(t, run.Error, "a\uFFFDb \uFFFDchec")
 }
 
 // A run asks before each request if the user still agrees to send data to the provider.

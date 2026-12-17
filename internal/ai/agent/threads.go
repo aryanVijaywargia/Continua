@@ -22,7 +22,7 @@ const (
 // CreateThread stores a new thread. Every scope but ScopeProject needs the id of its
 // trace, session or engine run. A thread without a title gets one from its first message.
 func (r *Runner) CreateThread(ctx context.Context, projectID uuid.UUID, scopeKind string, scopeID uuid.UUID, title string) (store.AIThread, error) {
-	thread := store.AIThread{ProjectID: projectID, ScopeKind: scopeKind, Title: strings.TrimSpace(replaceNUL(title))}
+	thread := store.AIThread{ProjectID: projectID, ScopeKind: scopeKind, Title: strings.TrimSpace(validText(title))}
 	switch scopeKind {
 	case ScopeProject:
 		if scopeID != uuid.Nil {

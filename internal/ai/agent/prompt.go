@@ -42,6 +42,8 @@ const (
 	planStart = "Now follow the plan. Change it when the data says so."
 	// lastTurnRequest asks for the answer when a budget ended.
 	lastTurnRequest = "You cannot call more tools. Answer the question now with what you have, and say what you could not check."
+	// callsDropped stands for the model's calls when their results have no room.
+	callsDropped = "(I asked for more tool results, but this conversation has no room for them.)"
 	// oldPlaceholders warns of what earlier runs wrote with their own redactor.
 	oldPlaceholders = "A placeholder such as [SECRET_1] in your earlier answers, or in the entities that this conversation read before, can stand for another value now."
 	// noToolsNotice tells a model without tool calls what it has.

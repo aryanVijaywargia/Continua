@@ -68,7 +68,7 @@ var (
 // Models gives out the configured model. *ai.Service implements it.
 type Models interface {
 	Model(ctx context.Context, projectID uuid.UUID, fast bool) (ai.Model, error)
-	Recheck(ctx context.Context, model *ai.Model) error
+	Recheck(ctx context.Context, projectID uuid.UUID, model *ai.Model) error
 }
 
 // limits bound the work of one run.
@@ -166,7 +166,7 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 	if !ok {
 		return store.AIRun{}, fmt.Errorf("%w: mode %q: want %s or %s", ErrInvalidRequest, req.Mode, ModeFast, ModePro)
 	}
-	question := replaceNUL(req.Message)
+	question := validText(req.Message)
 	if strings.TrimSpace(question) == "" || len(question) > maxMessage {
 		return store.AIRun{}, fmt.Errorf("%w: the message must have 1 to %d bytes of text", ErrInvalidRequest, maxMessage)
 	}
@@ -197,22 +197,23 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 		return store.AIRun{}, fmt.Errorf("new run id: %w", err)
 	}
 	job := &run{
-		store:         r.store,
-		models:        r.models,
-		model:         model,
-		router:        r.router,
-		toolTimeout:   r.toolTimeout,
-		projectID:     projectID,
-		thread:        thread,
-		question:      question,
-		focus:         focus,
-		limits:        budget,
-		ledger:        newLedger(),
-		promptBytes:   len(systemPrompt),
-		tokensPerByte: 1.0 / bytesPerToken,
-		past:          map[string]pastCall{},
-		changed:       make(chan struct{}),
-		done:          make(chan struct{}),
+		store:               r.store,
+		models:              r.models,
+		model:               model,
+		router:              r.router,
+		toolTimeout:         r.toolTimeout,
+		projectID:           projectID,
+		thread:              thread,
+		question:            question,
+		focus:               focus,
+		limits:              budget,
+		ledger:              newLedger(),
+		promptBytes:         len(systemPrompt),
+		promptTokensPerByte: 1.0 / bytesPerToken,
+		tokensPerByte:       1.0 / bytesPerToken,
+		past:                map[string]pastCall{},
+		changed:             make(chan struct{}),
+		done:                make(chan struct{}),
 		record: store.AIRun{
 			ID: id, ThreadID: threadID, Mode: req.Mode, Status: statusRunning,
 			Provider: model.ProviderName, Model: model.Name, StartedAt: time.Now().UTC(),
@@ -403,9 +404,9 @@ func today() string {
 	return time.Now().UTC().Format(time.DateOnly)
 }
 
-// replaceNUL replaces the NUL character, which Postgres refuses in a text.
-func replaceNUL(text string) string {
-	return strings.ReplaceAll(text, "\x00", "\uFFFD")
+// validText replaces what Postgres refuses in a text: the NUL character and invalid UTF-8.
+func validText(text string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(text, "\x00", "\uFFFD"), "\uFFFD")
 }
 
 // titleOf returns the first line of message as the title of a thread.

@@ -376,14 +376,17 @@ func (s *Service) Model(ctx context.Context, projectID uuid.UUID, fast bool) (Mo
 
 // Recheck reads the settings that can stop a run on m again: it sets DailyTokenCap, and
 // it fails with a *ConsentError when the user no longer agrees to send data to
-// RemoteHost.
-func (s *Service) Recheck(ctx context.Context, m *Model) error {
+// RemoteHost. It also fails when redaction is on now for the project, but off in m.
+func (s *Service) Recheck(ctx context.Context, projectID uuid.UUID, m *Model) error {
 	cfg, err := s.load(ctx)
 	if err != nil {
 		return err
 	}
 	if m.RemoteHost != "" && cfg.stored[consentPrefix+m.RemoteHost] == "" {
 		return &ConsentError{Host: m.RemoteHost}
+	}
+	if !m.Redact && redacts(cfg.stored, projectID) {
+		return errors.New("redaction is on now, and this run sends its data unredacted: ask again")
 	}
 	m.DailyTokenCap, err = cfg.dailyTokenCap()
 	return err

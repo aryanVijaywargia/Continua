@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,17 +65,25 @@ func callsOf(message *llm.Message) []llm.ToolCall {
 }
 
 // callTools makes the model's calls, as far as the limits of the run and the room for
-// their results allow, and adds a result for each one to the conversation.
+// their results allow, and adds a result for each one to the conversation. Without room for
+// one result it drops the calls, and sets r.full.
 func (r *run) callTools(ctx context.Context, calls []llm.ToolCall) error {
 	results := make([]llm.Part, len(calls))
 	refuse := func(i int, why string) {
 		results[i] = llm.ToolResult{CallID: calls[i].ID, Content: string(encode(toolError{why})), IsError: true}
 	}
+	request := r.messages[:r.sent]
 	r.elide()
-	room := r.room()
-	r.full = room < minResult
 	// The refusals take room too.
-	room -= len(calls) * len(noRoom)
+	room := r.room() - len(calls)*len(noRoom)
+	if r.full = room < minResult; r.full {
+		// The next turn is the last one. It answers from the results of the last request, which
+		// fitted, and not from their stubs.
+		r.messages = append(slices.Clip(request), llm.Message{
+			Role: llm.RoleAssistant, Parts: []llm.Part{llm.Text{Text: callsDropped}},
+		})
+		return nil
+	}
 	allowed := r.limits.ToolCalls - r.record.ToolCalls
 	if r.timeIsUp() {
 		allowed = 0

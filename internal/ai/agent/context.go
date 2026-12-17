@@ -18,9 +18,9 @@ const (
 	// bytesPerToken estimates tokens until the provider reports some: JSON with ids has
 	// about 3 bytes to a token, and prose about 4.
 	bytesPerToken = 3
-	// minTokensPerByte is the lowest ratio taken from a provider's report. Some local
-	// servers leave the cached tokens out.
-	minTokensPerByte = 0.2
+	// dataBytesPerToken is the careful estimate for the messages of a provider that reports
+	// no tokens: results that are mostly ids and numbers have about 2 bytes to a token.
+	dataBytesPerToken = 2
 	// maxLedger bounds the entities of earlier runs that a follow-up shows the model.
 	maxLedger = 100
 	// maxStubRefs bounds the entities in the stub of an elided result.
@@ -260,16 +260,18 @@ func (r *run) room() int {
 		window /= 2
 	}
 	left := max(min(window, r.limits.InputTokens-r.record.InputTokens-used), 0)
-	return int(float64(left) / max(r.tokensPerByte, 1.0/bytesPerToken))
+	return int(float64(left) / r.tokensPerByte)
+}
+
+// outputRoom returns the output tokens that the next turn can have. It leaves 5% of the
+// context window to an estimate that is too low.
+func (r *run) outputRoom() int {
+	return min(r.maxOutput(), r.model.Capabilities().ContextWindow*95/100-int(r.estimate()))
 }
 
 // estimate returns the input tokens of the next request.
 func (r *run) estimate() int64 {
-	return r.tokens(r.promptBytes + sizeOf(r.messages))
-}
-
-func (r *run) tokens(size int) int64 {
-	return int64(float64(size) * r.tokensPerByte)
+	return int64(float64(r.promptBytes)*r.promptTokensPerByte + float64(sizeOf(r.messages))*r.tokensPerByte)
 }
 
 // sizeOf returns the bytes of text in messages.

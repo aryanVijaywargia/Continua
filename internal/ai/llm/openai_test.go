@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -159,6 +161,19 @@ func TestOpenAIReportsErrors(t *testing.T) {
 		var apiErr *llm.APIError
 		require.ErrorAs(t, err, &apiErr)
 		assert.Equal(t, &llm.APIError{StatusCode: http.StatusNotFound, Message: `model "qwen3:32b" not found, try pulling it first`}, apiErr)
+	})
+
+	t.Run("a long page is cut between two characters", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, "x"+strings.Repeat("é", 400))
+		}))
+		t.Cleanup(srv.Close)
+		_, err := newProvider(t, "ollama", srv.URL+"/v1").Stream(context.Background(), request)
+		var apiErr *llm.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, "x"+strings.Repeat("é", 149), apiErr.Message)
 	})
 
 	t.Run("an error chunk ends the stream", func(t *testing.T) {

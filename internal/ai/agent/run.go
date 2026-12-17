@@ -106,8 +106,10 @@ type run struct {
 	sent     int
 	// promptBytes is the size of the system prompt and the toolset.
 	promptBytes int
-	// tokensPerByte is the ratio of the last request, to estimate the next one.
-	tokensPerByte float64
+	// promptTokensPerByte and tokensPerByte estimate the tokens of the prompt and of the
+	// messages in the next request. Both are the ratio of the last request when the
+	// provider reported its tokens.
+	promptTokensPerByte, tokensPerByte float64
 	// past holds the tool calls by call id, for elision.
 	past map[string]pastCall
 	// full reports that the context window has no room for another tool result.
@@ -153,15 +155,15 @@ func (r *run) save(ctx context.Context, tokens *store.AIUsage, steps ...store.AI
 	defer stop()
 	now := time.Now().UTC()
 	for i := range steps {
-		r.seq++
-		steps[i].Seq = r.seq
+		steps[i].Seq = r.seq + int64(i) + 1
 		steps[i].RunID, steps[i].ThreadID, steps[i].CreatedAt = r.record.ID, r.record.ThreadID, now
-		steps[i].Tool, steps[i].Summary = replaceNUL(steps[i].Tool), replaceNUL(steps[i].Summary)
+		steps[i].Tool, steps[i].Summary = validText(steps[i].Tool), validText(steps[i].Summary)
 	}
-	r.record.Error = replaceNUL(r.record.Error)
+	r.record.Error = validText(r.record.Error)
 	if err := r.store.SaveAIRun(ctx, &r.record, tokens, steps...); err != nil {
 		return fmt.Errorf("store the run: %w", err)
 	}
+	r.seq += int64(len(steps))
 	r.notify()
 	return nil
 }
@@ -175,21 +177,26 @@ func panicError(ctx context.Context, p any) error {
 	return errors.New("internal error: see the server log")
 }
 
-// execute works on the run and stores how it ended.
+// execute works on the run and stores how it ended. When that fails, it tries once more
+// with a fixed error text, so that no run stays running because of what its error holds.
 func (r *run) execute(ctx context.Context) {
 	reason, err := r.work(ctx)
-	if err := r.finish(ctx, reason, err); err != nil {
-		slog.ErrorContext(ctx, "end an AI run", "run_id", r.record.ID, "status", r.record.Status, "err", err)
+	reason = r.finish(ctx, reason, err)
+	if err = r.saveEnd(ctx, reason); err == nil {
+		return
+	}
+	slog.ErrorContext(ctx, "end an AI run", "run_id", r.record.ID, "status", r.record.Status, "err", err)
+	if r.record.Error != "" {
+		r.record.Error = "the run failed, and its error could not be stored: see the server log"
+	}
+	if err := r.saveEnd(ctx, reason); err != nil {
+		slog.ErrorContext(ctx, "end an AI run again", "run_id", r.record.ID, "status", r.record.Status, "err", err)
 	}
 }
 
-// finish stores how the run ended: with reason or err, as work returned them.
-func (r *run) finish(ctx context.Context, reason string, err error) (saveErr error) {
-	defer func() {
-		if p := recover(); p != nil {
-			saveErr = panicError(ctx, p)
-		}
-	}()
+// finish sets how the run ended, with reason or err as work returned them, and returns the
+// limit that ended it, or "".
+func (r *run) finish(ctx context.Context, reason string, err error) string {
 	cause := context.Cause(ctx)
 	switch {
 	case err == nil && reason == "":
@@ -208,6 +215,16 @@ func (r *run) finish(ctx context.Context, reason string, err error) (saveErr err
 	}
 	finished := time.Now().UTC()
 	r.record.FinishedAt = &finished
+	return reason
+}
+
+// saveEnd stores the end of the run, as finish set it.
+func (r *run) saveEnd(ctx context.Context, reason string) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = panicError(ctx, p)
+		}
+	}()
 	var steps []store.AIStep
 	if r.record.Error != "" {
 		steps = append(steps, store.AIStep{Kind: KindError, Summary: r.record.Error})
@@ -240,7 +257,7 @@ func (r *run) work(ctx context.Context) (reason string, err error) {
 	}
 	plan := r.record.Mode == ModePro
 	for {
-		if err := r.models.Recheck(ctx, &r.model); err != nil {
+		if err := r.models.Recheck(ctx, r.projectID, &r.model); err != nil {
 			return "", err
 		}
 		if over, err := overDailyCap(ctx, r.store, &r.model); err != nil {
@@ -316,16 +333,14 @@ func (r *run) timeIsUp() bool {
 // turn sends the conversation to the model, stores its text as steps of the kind while
 // it streams, and adds its message to the conversation.
 func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (llm.Turn, error) {
-	window := r.model.Capabilities().ContextWindow
-	maxTokens := min(r.maxOutput(), window-int(r.estimate()))
+	maxTokens := r.outputRoom()
 	if maxTokens <= 0 {
-		return llm.Turn{}, fmt.Errorf("the conversation does not fit in the context window of the model, %d tokens", window)
+		return llm.Turn{}, fmt.Errorf("the conversation does not fit in the context window of the model, %d tokens", r.model.Capabilities().ContextWindow)
 	}
 	r.turns++
 	request := &llm.Request{
 		System: systemPrompt, Messages: r.messages, Tools: r.toolset, NoToolCalls: noToolCalls, MaxTokens: maxTokens,
 	}
-	requestBytes := r.promptBytes + sizeOf(r.messages)
 	if r.model.RemoteHost != "" {
 		// The provider wrote the assistant messages itself, except the answers of earlier
 		// runs, which the first request holds.
@@ -345,7 +360,7 @@ func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (llm.Turn
 	}
 	defer func() { _ = stream.Close() }()
 	turn, textBytes, err := r.read(ctx, stop, stream, kind)
-	if usageErr := r.count(ctx, &turn.Usage, requestBytes, textBytes); usageErr != nil && err == nil {
+	if usageErr := r.count(ctx, &turn.Usage, textBytes); usageErr != nil && err == nil {
 		err = usageErr
 	}
 	if err != nil {
@@ -388,7 +403,7 @@ func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (llm.Turn
 // jsonEscape matches each escape sequence of a JSON text.
 var jsonEscape = regexp.MustCompile(`\\(?:u0000|.)`)
 
-// replaceNULEscape is replaceNUL for a match of jsonEscape.
+// replaceNULEscape is validText for a match of jsonEscape.
 func replaceNULEscape(escape []byte) []byte {
 	if string(escape) == `\u0000` {
 		return []byte(`\ufffd`)
@@ -476,15 +491,19 @@ func (r *run) saveText(ctx context.Context, kind, text string, final bool) (stri
 	return checked.rest, r.save(ctx, nil, append(steps, store.AIStep{Kind: kind, Summary: checked.text})...)
 }
 
-// count stores the tokens of a turn. A provider that reports none, or a stream that
-// broke, gets an estimate, so the limits and the daily cap still hold.
-func (r *run) count(ctx context.Context, used *llm.Usage, requestBytes, textBytes int) error {
+// count stores the tokens of a turn, before its message joins the conversation. A provider
+// that reports none, or a stream that broke, gets an estimate, so the limits and the daily
+// cap still hold.
+func (r *run) count(ctx context.Context, used *llm.Usage, textBytes int) error {
 	input, output := int64(used.InputTokens), int64(used.OutputTokens)
 	if input == 0 {
-		input = r.tokens(requestBytes)
-		output = max(output, r.tokens(textBytes))
+		input = r.estimate()
+		output = max(output, int64(textBytes/bytesPerToken))
+		r.tokensPerByte = 1.0 / dataBytesPerToken
 	} else {
-		r.tokensPerByte = max(float64(input)/float64(requestBytes), minTokensPerByte)
+		// Some local servers leave the cached tokens out.
+		r.tokensPerByte = max(float64(input)/float64(r.promptBytes+sizeOf(r.messages)), 1.0/bytesPerToken)
+		r.promptTokensPerByte = r.tokensPerByte
 	}
 	r.record.InputTokens += input
 	r.record.OutputTokens += output

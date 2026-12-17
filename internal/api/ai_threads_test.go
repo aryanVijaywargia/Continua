@@ -36,7 +36,7 @@ func (m *scriptedModels) Model(context.Context, uuid.UUID, bool) (ai.Model, erro
 	return m.model, nil
 }
 
-func (m *scriptedModels) Recheck(context.Context, *ai.Model) error { return nil }
+func (m *scriptedModels) Recheck(context.Context, uuid.UUID, *ai.Model) error { return nil }
 
 // aiWorld is an HTTP server with a scripted model, on the production router.
 type aiWorld struct {
