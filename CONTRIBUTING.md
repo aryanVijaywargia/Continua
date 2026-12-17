@@ -35,16 +35,24 @@ arm64: 6 archives and a checksum file. Each binary embeds the web UI.
   installs them into temporary environments and runs them. See [Python package](#python-package).
 - `.github/workflows/release.yml` runs the snapshot build and these checks on each pull
   request. A pushed `v*` tag also publishes the archives as a GitHub release, after the
-  checks pass, and opens a pull request that updates the Homebrew cask `Casks/continua.rb`.
-  Merge that pull request to release the cask.
+  checks pass, opens a pull request that updates the Homebrew cask `Casks/continua.rb`, and
+  uploads the Python packages to PyPI. Merge that pull request to release the cask.
 
-**Before the first `v*` tag**, turn on Settings > Actions > General > "Allow GitHub Actions
-to create and approve pull requests". The rulesets on main take changes only through a pull
-request, and without this setting GitHub Actions cannot open one: the tag still publishes the
-GitHub release and pushes the cask branch, but then the Publish job fails.
+**Before the first `v*` tag**, the repository owner does these two steps:
 
-**After the first release**, remove the notes that say there is no release yet: run
-`git grep -n 'first release'` and check the README, `docs-site/` and `sdks/python/README.md`.
+1. Turn on Settings > Actions > General > "Allow GitHub Actions to create and approve pull
+   requests". The rulesets on main take changes only through a pull request, and without this
+   setting GitHub Actions cannot open one: the tag still publishes the GitHub release and
+   pushes the cask branch, but then the `publish` job fails and nothing goes to PyPI.
+2. On PyPI, add a trusted publisher to the project `continua-sdk`: owner `aryanVijaywargia`,
+   repository `Continua`, workflow `release.yml`, environment `pypi`. Remove the publisher for
+   `python-sdk-release.yml`, if there is one. That workflow is gone from main, but a
+   `python-sdk-v*` tag on an older commit or on `hosted` still runs it, and it would publish a
+   package without the binary.
+
+**After the first release**, remove the notes that say there is no release yet, or that PyPI has
+only 0.1.0: run `git grep -nE 'first release|on PyPI|PyPI still'` and check the README,
+`docs-site/` and `sdks/python/README.md`.
 
 ### Python package
 
@@ -64,25 +72,20 @@ release workflow stops before it publishes anything when the two differ. For eac
    is `0.3.0rc1`.
 2. Push the tag `v<version>` on that commit of main.
 
-**PyPI.** The release workflow builds and tests the wheels, but does not publish them. These
-steps are for the repository owner. They need the Actions pull-request setting above: without
-it the `publish` job fails, and GitHub then skips every job that needs `publish`.
+**PyPI.** The package is `continua-sdk`: `pip install continua-sdk` gives `import continua` and
+the `continua` command. The PyPI project `continua` belongs to another author.
 
-1. Choose the PyPI name. The package is `continua-sdk`, which this repository published as
-   0.1.0. The PyPI project `continua` belongs to another author, so `pip install continua`
-   does not install this package. For another name, change `name` in `pyproject.toml` and
-   `PACKAGE` in `wheel_smoke.py`.
-2. On PyPI, add a trusted publisher to the project, for the workflow `release.yml` and the
-   environment `pypi` of this repository.
-3. Add two jobs to `release.yml`. The first needs `publish` and has no `id-token` permission.
-   It downloads the archives of the release, checks them against the checksum file, runs
-   `build_wheels.py`, and uploads the 8 files as an artifact. The second needs the first, has
-   only `id-token: write` and the environment `pypi`, and runs `uv publish` on that artifact.
-   So no build code runs in the job that can publish. Do not publish the `snapshot-wheels`
-   artifact: its wheels have the version of the release, but a snapshot binary.
-4. Delete `.github/workflows/python-sdk-release.yml` in the same pull request. A `python-sdk-v*`
-   tag publishes only the pure-Python package, without a check that a binary of that version
-   exists.
+After the `publish` job, `release-wheels` downloads the archives of the GitHub release, checks
+them against the checksum file, and builds the 8 files. Then `pypi` uploads them with trusted
+publishing. Only a `v*` tag pushed to this repository runs these two jobs.
+
+- A pre-release tag such as `v0.3.0-rc.1` also uploads to PyPI. `pip install continua-sdk`
+  keeps the latest final version, and `pip install --pre continua-sdk` takes the pre-release.
+- When `release-wheels` or `pypi` fails, use "Re-run failed jobs". PyPI ignores the files that
+  it already has and takes the rest. "Re-run all jobs" does not work: `publish` fails, because
+  the GitHub release already has its archives.
+- PyPI never takes other contents for a file name that it has. To fix a published package,
+  release a new version.
 
 ## PR checklist
 
