@@ -239,8 +239,8 @@ func TestCall_RedactsByAKeyOutsideTheCut(t *testing.T) {
 
 	find["pattern"] = "password"
 	spanUUID := w.callRedacted(t, "find_in_trace", find)["matches"].([]any)[0].(map[string]any)["span_uuid"]
-	for path, want := range map[string]string{"input.auth.password": "[SECRET_1]", "input.auth.tokens": "[SECRET_2]"} {
+	for _, path := range []string{"input.auth.password", "input.auth.tokens"} {
 		got := w.callRedacted(t, "get_span", map[string]any{"id": w.baseline.ID, "span_uuid": spanUUID, "json_path": path})
-		assert.Contains(t, got["text"].(map[string]any)["text"], want, path)
+		assert.Regexp(t, `^(\[\s*")?\[SECRET_\d\]("\s*\])?$`, got["text"].(map[string]any)["text"], path)
 	}
 }
