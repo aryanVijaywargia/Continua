@@ -20,6 +20,8 @@ on:
       - .goreleaser.yaml
       - Casks/**
       - deploy/docker/**
+      # install-smoke.sh runs the code in this page.
+      - docs-site/guides/quickstart.mdx
       - install.sh
       - scripts/docker-smoke.sh
       - scripts/install-smoke.sh
