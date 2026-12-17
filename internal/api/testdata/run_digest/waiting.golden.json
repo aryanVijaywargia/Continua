@@ -1,0 +1,134 @@
+{
+  "calls": [
+    {
+      "effect": "write",
+      "gate": {
+        "kind": "in_doubt",
+        "requested_at": "2026-03-07T10:00:05Z",
+        "status": "expired"
+      },
+      "kind": "mcp",
+      "name": "github/merge",
+      "seq": 1,
+      "span_id": "span-1",
+      "span_uuid": "01930000-0000-7000-8000-000000000021",
+      "status": "in_doubt",
+      "trace_id": "01930000-0000-7000-8000-000000000001"
+    },
+    {
+      "duration_ms": 2000,
+      "effect": "write",
+      "kind": "mcp",
+      "name": "github/merge",
+      "seq": 2,
+      "span_id": "span-2",
+      "status": "abandoned",
+      "trace_id": "01930000-0000-7000-8000-000000000001"
+    },
+    {
+      "effect": "write",
+      "gate": {
+        "expires_at": "2026-03-07T10:05:20Z",
+        "kind": "approval",
+        "policy_rule": "github/merge",
+        "requested_at": "2026-03-07T10:00:20Z",
+        "status": "pending"
+      },
+      "kind": "mcp",
+      "name": "github/merge",
+      "seq": 3,
+      "span_id": "span-3",
+      "status": "awaiting_gate",
+      "trace_id": "01930000-0000-7000-8000-000000000001"
+    },
+    {
+      "duration_ms": 90000,
+      "effect": "read",
+      "kind": "mcp",
+      "name": "github/search",
+      "seq": 4,
+      "span_id": "span-4",
+      "status": "running",
+      "trace_id": "01930000-0000-7000-8000-000000000001"
+    }
+  ],
+  "calls_omitted": 0,
+  "notable_calls": [
+    {
+      "effect": "write",
+      "gate": {
+        "kind": "in_doubt",
+        "requested_at": "2026-03-07T10:00:05Z",
+        "status": "expired"
+      },
+      "kind": "mcp",
+      "name": "github/merge",
+      "seq": 1,
+      "span_id": "span-1",
+      "span_uuid": "01930000-0000-7000-8000-000000000021",
+      "status": "in_doubt",
+      "trace_id": "01930000-0000-7000-8000-000000000001"
+    },
+    {
+      "effect": "write",
+      "gate": {
+        "expires_at": "2026-03-07T10:05:20Z",
+        "kind": "approval",
+        "policy_rule": "github/merge",
+        "requested_at": "2026-03-07T10:00:20Z",
+        "status": "pending"
+      },
+      "kind": "mcp",
+      "name": "github/merge",
+      "seq": 3,
+      "span_id": "span-3",
+      "status": "awaiting_gate",
+      "trace_id": "01930000-0000-7000-8000-000000000001"
+    },
+    {
+      "duration_ms": 90000,
+      "effect": "read",
+      "kind": "mcp",
+      "name": "github/search",
+      "seq": 4,
+      "span_id": "span-4",
+      "status": "running",
+      "trace_id": "01930000-0000-7000-8000-000000000001"
+    }
+  ],
+  "run": {
+    "duration_ms": 120000,
+    "id": "01930000-0000-7000-8000-000000000002",
+    "last_call_at": "2026-03-07T10:00:40Z",
+    "mode": "live",
+    "name": "release agent",
+    "origin": "gateway",
+    "started_at": "2026-03-07T10:00:00Z",
+    "status": "waiting_gate",
+    "trace_id": "01930000-0000-7000-8000-000000000001"
+  },
+  "totals": {
+    "abandoned_count": 1,
+    "call_count": 4,
+    "cost_usd": 0.25,
+    "diverged_count": 0,
+    "failed_count": 0,
+    "gate_count": 2,
+    "in_doubt_count": 1,
+    "open_count": 2,
+    "pending_gate_count": 1,
+    "replayed_count": 0,
+    "resumed_count": 0,
+    "tokens_in": 100,
+    "tokens_out": 20,
+    "write_count": 3
+  },
+  "trace": {
+    "id": "01930000-0000-7000-8000-000000000001",
+    "name": "release agent",
+    "run_id": "01930000-0000-7000-8000-000000000002",
+    "started_at": "2026-03-07T10:00:00Z",
+    "status": "RUNNING",
+    "trace_id": "external"
+  }
+}
