@@ -1,0 +1,83 @@
+{
+  "input": {
+    "trace_status": "COMPLETED",
+    "trace_started_at": "2026-03-14T10:00:00Z",
+    "now": "2026-03-14T10:30:00Z",
+    "spans": [
+      {
+        "id": "00000000-0000-4000-8000-000000000011",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "root",
+        "name": "root",
+        "kind": "AGENT",
+        "status": "COMPLETED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:00:00Z",
+        "ended_at": "2026-03-14T10:01:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "tool",
+        "name": "tool",
+        "kind": "TOOL",
+        "status": "COMPLETED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:00:10Z",
+        "ended_at": "2026-03-14T10:00:50Z",
+        "parent_span_id": "root"
+      }
+    ],
+    "events": [
+      {
+        "id": "warned",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "log",
+        "timestamp": "2026-03-14T10:00:20Z",
+        "source": "explicit",
+        "span_id": "tool",
+        "level": "warning",
+        "message": "slow"
+      },
+      {
+        "id": "wait",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "event_type": "wait",
+        "timestamp": "2026-03-14T10:00:20Z",
+        "source": "explicit",
+        "span_id": "tool",
+        "payload": {
+          "wait_kind": "model_response",
+          "phase": "entered",
+          "wait_id": "w1"
+        }
+      }
+    ]
+  },
+  "expected": {
+    "failure": {
+      "failed_span_count": 0,
+      "error_event_count": 0,
+      "breadcrumb_path": [],
+      "inline_error_previews": {}
+    },
+    "stale": {
+      "should_display": false,
+      "latest_activity_at": "2026-03-14T10:00:20Z",
+      "runtime_ms": 1800000,
+      "inactivity_ms": 1780000
+    },
+    "retry_safety": {
+      "spans": {},
+      "trace": {
+        "classification": "unknown",
+        "reason": "no_effect_events"
+      }
+    },
+    "open_waits": [
+      "wait"
+    ]
+  }
+}

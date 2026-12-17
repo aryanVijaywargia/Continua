@@ -7,8 +7,10 @@ description: "The continua-sdk Python package: what it does and how its pieces f
 spans, sessions, events, and engine control requests to a Continua server.
 
 <Note>
-  This is the client library only. It does not install or run the Go server or the debugger
-  UI. See [Installation](/guides/installation) for the server.
+  An install from a checkout, or of 0.1.0 from PyPI, is the client library only: it does not
+  contain the Go server or the debugger UI. See [Installation](/guides/installation) for the
+  server. The release build also makes wheels that contain the server, for macOS, Linux and
+  Windows on amd64 and arm64. They are not on PyPI yet.
 </Note>
 
 ## Package metadata
@@ -19,7 +21,7 @@ spans, sessions, events, and engine control requests to a Continua server.
 | Import name | `continua` |
 | Version | `0.2.0` |
 | Python | `>= 3.10` |
-| Dependencies | `httpx >= 0.25`, `pydantic >= 2.0` |
+| Dependencies | `httpx >= 0.28.1`, `pydantic >= 2.13.5` |
 
 ## What's exported
 

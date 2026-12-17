@@ -52,8 +52,8 @@ const (
 
 // Defines values for CompareMatchSource.
 const (
-	Heuristic CompareMatchSource = "heuristic"
-	StableId  CompareMatchSource = "stable_id"
+	CompareMatchSourceHeuristic CompareMatchSource = "heuristic"
+	CompareMatchSourceStableId  CompareMatchSource = "stable_id"
 )
 
 // Defines values for CompareSemanticEventType.
@@ -272,6 +272,13 @@ const (
 	PolicyVerdictRequireApproval PolicyVerdict = "require_approval"
 )
 
+// Defines values for RetrySafetyClassification.
+const (
+	RetrySafetyClassificationRetryable RetrySafetyClassification = "retryable"
+	RetrySafetyClassificationUnknown   RetrySafetyClassification = "unknown"
+	RetrySafetyClassificationUnsafe    RetrySafetyClassification = "unsafe"
+)
+
 // Defines values for RunMode.
 const (
 	RunModeLive   RunMode = "live"
@@ -409,6 +416,83 @@ const (
 	TraceDetailStatusCOMPLETED TraceDetailStatus = "COMPLETED"
 	TraceDetailStatusFAILED    TraceDetailStatus = "FAILED"
 	TraceDetailStatusRUNNING   TraceDetailStatus = "RUNNING"
+)
+
+// Defines values for TraceDigestRetrySafetyReason.
+const (
+	MalformedEffectPayload       TraceDigestRetrySafetyReason = "malformed_effect_payload"
+	MutatingIdempotentMissingKey TraceDigestRetrySafetyReason = "mutating_idempotent_missing_key"
+	MutatingIdempotentWithKey    TraceDigestRetrySafetyReason = "mutating_idempotent_with_key"
+	MutatingMissingIdempotent    TraceDigestRetrySafetyReason = "mutating_missing_idempotent"
+	MutatingNonIdempotent        TraceDigestRetrySafetyReason = "mutating_non_idempotent"
+	NoEffectEvents               TraceDigestRetrySafetyReason = "no_effect_events"
+	ReadOnlyEffect               TraceDigestRetrySafetyReason = "read_only_effect"
+)
+
+// Defines values for TraceDigestSpanKind.
+const (
+	AGENT      TraceDigestSpanKind = "AGENT"
+	CHAIN      TraceDigestSpanKind = "CHAIN"
+	CUSTOM     TraceDigestSpanKind = "CUSTOM"
+	EMBEDDING  TraceDigestSpanKind = "EMBEDDING"
+	EVALUATOR  TraceDigestSpanKind = "EVALUATOR"
+	GENERATION TraceDigestSpanKind = "GENERATION"
+	GUARDRAIL  TraceDigestSpanKind = "GUARDRAIL"
+	LLM        TraceDigestSpanKind = "LLM"
+	RETRIEVAL  TraceDigestSpanKind = "RETRIEVAL"
+	TOOL       TraceDigestSpanKind = "TOOL"
+)
+
+// Defines values for TraceDigestSpanStatus.
+const (
+	TraceDigestSpanStatusCOMPLETED TraceDigestSpanStatus = "COMPLETED"
+	TraceDigestSpanStatusFAILED    TraceDigestSpanStatus = "FAILED"
+	TraceDigestSpanStatusSCHEDULED TraceDigestSpanStatus = "SCHEDULED"
+	TraceDigestSpanStatusSTARTED   TraceDigestSpanStatus = "STARTED"
+)
+
+// Defines values for TraceDigestTraceStatus.
+const (
+	TraceDigestTraceStatusCOMPLETED TraceDigestTraceStatus = "COMPLETED"
+	TraceDigestTraceStatusFAILED    TraceDigestTraceStatus = "FAILED"
+	TraceDigestTraceStatusRUNNING   TraceDigestTraceStatus = "RUNNING"
+)
+
+// Defines values for TraceDigestWaitStallBasis.
+const (
+	TraceDigestWaitStallBasisDeclared  TraceDigestWaitStallBasis = "declared"
+	TraceDigestWaitStallBasisHeuristic TraceDigestWaitStallBasis = "heuristic"
+	TraceDigestWaitStallBasisInferred  TraceDigestWaitStallBasis = "inferred"
+)
+
+// Defines values for TraceDigestWaitStallClassification.
+const (
+	TraceDigestWaitStallClassificationActivelyExecuting TraceDigestWaitStallClassification = "actively_executing"
+	TraceDigestWaitStallClassificationDeclaredWait      TraceDigestWaitStallClassification = "declared_wait"
+	TraceDigestWaitStallClassificationPossiblyStalled   TraceDigestWaitStallClassification = "possibly_stalled"
+	TraceDigestWaitStallClassificationUnknown           TraceDigestWaitStallClassification = "unknown"
+	TraceDigestWaitStallClassificationWaitingOnModel    TraceDigestWaitStallClassification = "waiting_on_model"
+	TraceDigestWaitStallClassificationWaitingOnTool     TraceDigestWaitStallClassification = "waiting_on_tool"
+)
+
+// Defines values for TraceDigestWaitStallReason.
+const (
+	InsufficientRunningEvidence   TraceDigestWaitStallReason = "insufficient_running_evidence"
+	OpenDeclaredWait              TraceDigestWaitStallReason = "open_declared_wait"
+	OpenGenericSpan               TraceDigestWaitStallReason = "open_generic_span"
+	OpenModelSpan                 TraceDigestWaitStallReason = "open_model_span"
+	OpenToolSpan                  TraceDigestWaitStallReason = "open_tool_span"
+	RecentActivityWithoutOpenSpan TraceDigestWaitStallReason = "recent_activity_without_open_span"
+	StaleWithoutStrongerSignal    TraceDigestWaitStallReason = "stale_without_stronger_signal"
+)
+
+// Defines values for TraceFindField.
+const (
+	TraceFindFieldInput         TraceFindField = "input"
+	TraceFindFieldMetadata      TraceFindField = "metadata"
+	TraceFindFieldName          TraceFindField = "name"
+	TraceFindFieldOutput        TraceFindField = "output"
+	TraceFindFieldStatusMessage TraceFindField = "status_message"
 )
 
 // Defines values for UndoDoneOutcome.
@@ -1795,6 +1879,9 @@ type PutPolicyRequest struct {
 	Doc PolicyDocument `json:"doc"`
 }
 
+// RetrySafetyClassification defines model for RetrySafetyClassification.
+type RetrySafetyClassification string
+
 // Run defines model for Run.
 type Run struct {
 	CaptureGroup *string            `json:"capture_group,omitempty"`
@@ -2239,14 +2326,31 @@ type SpanList struct {
 	Spans []Span `json:"spans"`
 }
 
-// SpanPayload defines model for SpanPayload.
+// SpanPayload The payloads of one span. A request with window parameters gets text,
+// offset, total_chars and next_offset instead of input, output and
+// metadata.
 type SpanPayload struct {
+	// Incomplete Present with grep. True when grep did not search all the text, so matching lines can be missing, even when text is empty. Use a simpler pattern, or json_path to search less text.
+	Incomplete *bool `json:"incomplete,omitempty"`
+
 	// Input Span input payload (any valid JSON)
 	Input    interface{}             `json:"input,omitempty"`
 	Metadata *map[string]interface{} `json:"metadata,omitempty"`
 
+	// NextOffset Offset of the next window. Absent when the window reaches the end.
+	NextOffset *int `json:"next_offset,omitempty"`
+
+	// Offset Character offset of the window in the payload text
+	Offset *int `json:"offset,omitempty"`
+
 	// Output Span output payload (any valid JSON)
 	Output interface{} `json:"output,omitempty"`
+
+	// Text The window of the payload text
+	Text *string `json:"text,omitempty"`
+
+	// TotalChars Length of the whole payload text in characters
+	TotalChars *int `json:"total_chars,omitempty"`
 }
 
 // StepEffect defines model for StepEffect.
@@ -2394,6 +2498,176 @@ type TraceDetail struct {
 
 // TraceDetailStatus defines model for TraceDetail.Status.
 type TraceDetailStatus string
+
+// TraceDigest Compact outline of one trace. It carries no payload text.
+type TraceDigest struct {
+	// FailingSpans Failed spans, earliest failure first. totals.failed_span_count counts all of them.
+	FailingSpans []TraceDigestSpan `json:"failing_spans"`
+
+	// Failure The earliest failed span. Present when a span failed.
+	Failure *TraceDigestFailure `json:"failure,omitempty"`
+
+	// RetrySafety Whether a retry of the failed trace could repeat an external side effect, from the recorded effect events. Present when the trace failed.
+	RetrySafety *TraceDigestRetrySafety `json:"retry_safety,omitempty"`
+
+	// RootCauseCandidates Failed spans with no failed child span, earliest failure first. When the failed spans are all in a parent cycle, the earliest one.
+	RootCauseCandidates []TraceDigestSpan `json:"root_cause_candidates"`
+
+	// SlowestPath The slowest root span, then the slowest child at each level, without error previews. A long path keeps the root and its last five spans.
+	SlowestPath []TraceDigestSpan `json:"slowest_path"`
+
+	// SlowestPathOmitted Number of spans left out of slowest_path after the root
+	SlowestPathOmitted int               `json:"slowest_path_omitted"`
+	Totals             TraceDigestTotals `json:"totals"`
+	Trace              TraceDigestTrace  `json:"trace"`
+
+	// WaitStall What a running trace waits on. Present when the trace is running.
+	WaitStall *TraceDigestWaitStall `json:"wait_stall,omitempty"`
+}
+
+// TraceDigestFailure The earliest failed span. Present when a span failed.
+type TraceDigestFailure struct {
+	// Breadcrumb The failed span's ancestors from the root, then the failed span, without error previews. A long one keeps the root and the last five spans.
+	Breadcrumb []TraceDigestSpan `json:"breadcrumb"`
+
+	// BreadcrumbOmitted Number of spans left out of breadcrumb after the root
+	BreadcrumbOmitted int             `json:"breadcrumb_omitted"`
+	FailedAt          *time.Time      `json:"failed_at,omitempty"`
+	Span              TraceDigestSpan `json:"span"`
+}
+
+// TraceDigestRetrySafety Whether a retry of the failed trace could repeat an external side effect, from the recorded effect events. Present when the trace failed.
+type TraceDigestRetrySafety struct {
+	Classification RetrySafetyClassification `json:"classification"`
+	EffectKind     *string                   `json:"effect_kind,omitempty"`
+
+	// EventId The effect event that decided the classification
+	EventId     *string                      `json:"event_id,omitempty"`
+	Explanation string                       `json:"explanation"`
+	Reason      TraceDigestRetrySafetyReason `json:"reason"`
+	Span        *TraceDigestSpan             `json:"span,omitempty"`
+}
+
+// TraceDigestRetrySafetyReason defines model for TraceDigestRetrySafety.Reason.
+type TraceDigestRetrySafetyReason string
+
+// TraceDigestSpan defines model for TraceDigestSpan.
+type TraceDigestSpan struct {
+	// DurationMs For an open span of a running trace, the time since it started. Absent for an open span of a trace that has ended.
+	DurationMs *int64 `json:"duration_ms,omitempty"`
+
+	// ErrorPreview First line of the span's error, at most 120 characters
+	ErrorPreview *string             `json:"error_preview,omitempty"`
+	Kind         TraceDigestSpanKind `json:"kind"`
+
+	// Name The span's name, at most 100 characters of it
+	Name        string                     `json:"name"`
+	RetrySafety *RetrySafetyClassification `json:"retry_safety,omitempty"`
+
+	// SpanId External span identifier
+	SpanId string `json:"span_id"`
+
+	// SpanUuid Internal span UUID, the span_uuid that getSpanPayload takes
+	SpanUuid openapi_types.UUID    `json:"span_uuid"`
+	Status   TraceDigestSpanStatus `json:"status"`
+
+	// TraceId Internal trace UUID
+	TraceId openapi_types.UUID `json:"trace_id"`
+}
+
+// TraceDigestSpanKind defines model for TraceDigestSpan.Kind.
+type TraceDigestSpanKind string
+
+// TraceDigestSpanStatus defines model for TraceDigestSpan.Status.
+type TraceDigestSpanStatus string
+
+// TraceDigestTotals defines model for TraceDigestTotals.
+type TraceDigestTotals struct {
+	CostUsd *float32 `json:"cost_usd,omitempty"`
+
+	// ErrorEventCount Error, exception and span-failed events, and events with level error
+	ErrorEventCount int   `json:"error_event_count"`
+	FailedSpanCount int   `json:"failed_span_count"`
+	SpanCount       int   `json:"span_count"`
+	TokensIn        int64 `json:"tokens_in"`
+	TokensOut       int64 `json:"tokens_out"`
+}
+
+// TraceDigestTrace defines model for TraceDigestTrace.
+type TraceDigestTrace struct {
+	DurationMs *int64                 `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time             `json:"ended_at,omitempty"`
+	Id         openapi_types.UUID     `json:"id"`
+	Name       string                 `json:"name"`
+	StartedAt  *time.Time             `json:"started_at,omitempty"`
+	Status     TraceDigestTraceStatus `json:"status"`
+
+	// TraceId External trace identifier the producer sent
+	TraceId *string `json:"trace_id,omitempty"`
+}
+
+// TraceDigestTraceStatus defines model for TraceDigestTrace.Status.
+type TraceDigestTraceStatus string
+
+// TraceDigestWaitStall What a running trace waits on. Present when the trace is running.
+type TraceDigestWaitStall struct {
+	Basis          TraceDigestWaitStallBasis          `json:"basis"`
+	Classification TraceDigestWaitStallClassification `json:"classification"`
+
+	// EventId The wait event that decided the classification
+	EventId          *string                    `json:"event_id,omitempty"`
+	InactivityMs     *int64                     `json:"inactivity_ms,omitempty"`
+	LatestActivityAt *time.Time                 `json:"latest_activity_at,omitempty"`
+	Reason           TraceDigestWaitStallReason `json:"reason"`
+	RuntimeMs        *int64                     `json:"runtime_ms,omitempty"`
+	Span             *TraceDigestSpan           `json:"span,omitempty"`
+
+	// WaitKind The kind of the declared wait
+	WaitKind *string `json:"wait_kind,omitempty"`
+}
+
+// TraceDigestWaitStallBasis defines model for TraceDigestWaitStall.Basis.
+type TraceDigestWaitStallBasis string
+
+// TraceDigestWaitStallClassification defines model for TraceDigestWaitStall.Classification.
+type TraceDigestWaitStallClassification string
+
+// TraceDigestWaitStallReason defines model for TraceDigestWaitStall.Reason.
+type TraceDigestWaitStallReason string
+
+// TraceFindField defines model for TraceFindField.
+type TraceFindField string
+
+// TraceFindMatch defines model for TraceFindMatch.
+type TraceFindMatch struct {
+	Field TraceFindField `json:"field"`
+
+	// Offset Character offset of the match in the field's text. For input, output and metadata, this is an offset that getSpanPayload takes with json_path set to the field.
+	Offset int `json:"offset"`
+
+	// Snippet The match with the text around it, whitespace collapsed
+	Snippet string `json:"snippet"`
+
+	// SpanId External span identifier
+	SpanId   string `json:"span_id"`
+	SpanName string `json:"span_name"`
+
+	// SpanUuid Internal span UUID, the span_uuid that getSpanPayload takes
+	SpanUuid openapi_types.UUID `json:"span_uuid"`
+
+	// TraceId Internal trace UUID
+	TraceId openapi_types.UUID `json:"trace_id"`
+}
+
+// TraceFindResult defines model for TraceFindResult.
+type TraceFindResult struct {
+	// HasMore True when the trace has more matches than limit
+	HasMore bool `json:"has_more"`
+
+	// Incomplete True when the search did not read all the text, so matches can be missing. Use a simpler pattern or fewer fields.
+	Incomplete bool             `json:"incomplete"`
+	Matches    []TraceFindMatch `json:"matches"`
+}
 
 // TraceList defines model for TraceList.
 type TraceList struct {
@@ -2686,6 +2960,12 @@ type GetTraceParams struct {
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
+// GetTraceDigestParams defines parameters for GetTraceDigest.
+type GetTraceDigestParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
 // GetTraceEventsParams defines parameters for GetTraceEvents.
 type GetTraceEventsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -2695,6 +2975,21 @@ type GetTraceEventsParams struct {
 	After *string `form:"after,omitempty" json:"after,omitempty"`
 
 	// Limit Maximum number of timeline events to return
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// FindInTraceParams defines parameters for FindInTrace.
+type FindInTraceParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// Pattern RE2 regular expression, where ^ and $ match at line starts and ends. Use (?i) for a case-insensitive match.
+	Pattern string `form:"pattern" json:"pattern"`
+
+	// Fields Span fields to search. All fields when not set.
+	Fields *[]TraceFindField `form:"fields,omitempty" json:"fields,omitempty"`
+
+	// Limit Most matches to return.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
@@ -2708,6 +3003,18 @@ type ListSpansByTraceParams struct {
 type GetSpanPayloadParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// Offset Character offset in the payload text where the window starts.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+
+	// MaxChars Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars.
+	MaxChars *int `form:"max_chars,omitempty" json:"max_chars,omitempty"`
+
+	// JsonPath Dotted path into {input, output, metadata}, for example `output.choices.0.message.content`. Write a key that holds dots as it is, such as `metadata.gen_ai.request.model`: the longest key that leads to a value wins. A string value is returned as its contents, any other value as indented JSON.
+	JsonPath *string `form:"json_path,omitempty" json:"json_path,omitempty"`
+
+	// Grep RE2 regular expression, where ^ and $ match at line starts and ends. Only the matching lines of the payload text are returned; a long line is cut to the text around each match. The search looks for no more matches after 3 seconds, and reads the first 256 KB of the text; `incomplete` reports both.
+	Grep *string `form:"grep,omitempty" json:"grep,omitempty"`
 }
 
 // GetEngineRunHistoryParams defines parameters for GetEngineRunHistory.
@@ -3065,9 +3372,15 @@ type ServerInterface interface {
 	// Get a trace by ID
 	// (GET /api/traces/{id})
 	GetTrace(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetTraceParams)
+	// Get a compact outline of one trace
+	// (GET /api/traces/{id}/digest)
+	GetTraceDigest(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetTraceDigestParams)
 	// List timeline events for a trace
 	// (GET /api/traces/{id}/events)
 	GetTraceEvents(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetTraceEventsParams)
+	// Find text in the spans of one trace
+	// (GET /api/traces/{id}/find)
+	FindInTrace(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params FindInTraceParams)
 	// List spans for a trace
 	// (GET /api/traces/{id}/spans)
 	ListSpansByTrace(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params ListSpansByTraceParams)
@@ -3317,9 +3630,21 @@ func (_ Unimplemented) GetTrace(w http.ResponseWriter, r *http.Request, id opena
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// Get a compact outline of one trace
+// (GET /api/traces/{id}/digest)
+func (_ Unimplemented) GetTraceDigest(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetTraceDigestParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // List timeline events for a trace
 // (GET /api/traces/{id}/events)
 func (_ Unimplemented) GetTraceEvents(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetTraceEventsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Find text in the spans of one trace
+// (GET /api/traces/{id}/find)
+func (_ Unimplemented) FindInTrace(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params FindInTraceParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4346,6 +4671,48 @@ func (siw *ServerInterfaceWrapper) GetTrace(w http.ResponseWriter, r *http.Reque
 	handler.ServeHTTP(w, r)
 }
 
+// GetTraceDigest operation middleware
+func (siw *ServerInterfaceWrapper) GetTraceDigest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTraceDigestParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTraceDigest(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetTraceEvents operation middleware
 func (siw *ServerInterfaceWrapper) GetTraceEvents(w http.ResponseWriter, r *http.Request) {
 
@@ -4395,6 +4762,79 @@ func (siw *ServerInterfaceWrapper) GetTraceEvents(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetTraceEvents(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FindInTrace operation middleware
+func (siw *ServerInterfaceWrapper) FindInTrace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FindInTraceParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	// ------------- Required query parameter "pattern" -------------
+
+	if paramValue := r.URL.Query().Get("pattern"); paramValue != "" {
+
+	} else {
+		siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pattern"})
+		return
+	}
+
+	err = runtime.BindQueryParameter("form", true, true, "pattern", r.URL.Query(), &params.Pattern)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pattern", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "fields" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "fields", r.URL.Query(), &params.Fields)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fields", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FindInTrace(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4483,6 +4923,38 @@ func (siw *ServerInterfaceWrapper) GetSpanPayload(w http.ResponseWriter, r *http
 	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "offset", r.URL.Query(), &params.Offset)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "max_chars" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "max_chars", r.URL.Query(), &params.MaxChars)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "max_chars", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "json_path" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "json_path", r.URL.Query(), &params.JsonPath)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "json_path", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "grep" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "grep", r.URL.Query(), &params.Grep)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "grep", Err: err})
 		return
 	}
 
@@ -6358,7 +6830,13 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/traces/{id}", wrapper.GetTrace)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/traces/{id}/digest", wrapper.GetTraceDigest)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/traces/{id}/events", wrapper.GetTraceEvents)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/traces/{id}/find", wrapper.FindInTrace)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/traces/{id}/spans", wrapper.ListSpansByTrace)

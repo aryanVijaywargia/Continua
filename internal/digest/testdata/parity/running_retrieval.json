@@ -1,0 +1,65 @@
+{
+  "input": {
+    "trace_status": "RUNNING",
+    "trace_started_at": "2026-03-14T10:00:00Z",
+    "now": "2026-03-14T10:40:00Z",
+    "spans": [
+      {
+        "id": "00000000-0000-4000-8000-000000000024",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "agent",
+        "name": "agent",
+        "kind": "AGENT",
+        "status": "STARTED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:01:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000025",
+        "trace_id": "00000000-0000-4000-8000-000000000000",
+        "span_id": "search",
+        "parent_span_id": "agent",
+        "name": "search",
+        "kind": "RETRIEVAL",
+        "status": "STARTED",
+        "has_input": false,
+        "has_output": false,
+        "started_at": "2026-03-14T10:02:00Z"
+      }
+    ],
+    "events": []
+  },
+  "expected": {
+    "failure": {
+      "failed_span_count": 0,
+      "error_event_count": 0,
+      "breadcrumb_path": [],
+      "inline_error_previews": {}
+    },
+    "stale": {
+      "should_display": true,
+      "latest_activity_at": "2026-03-14T10:02:00Z",
+      "runtime_ms": 2400000,
+      "inactivity_ms": 2280000
+    },
+    "retry_safety": {
+      "spans": {},
+      "trace": {
+        "classification": "unknown",
+        "reason": "no_effect_events"
+      }
+    },
+    "wait_stall": {
+      "classification": "actively_executing",
+      "basis": "heuristic",
+      "reason": "open_generic_span",
+      "decisive_span_id": "search",
+      "decisive_span_name": "search",
+      "latest_activity_at": "2026-03-14T10:02:00Z",
+      "runtime_ms": 2400000,
+      "inactivity_ms": 2280000
+    },
+    "open_waits": []
+  }
+}

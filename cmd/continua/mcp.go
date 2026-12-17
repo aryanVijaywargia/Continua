@@ -19,14 +19,15 @@ import (
 	"github.com/continua-ai/continua/internal/engine/shim"
 )
 
-// mcpCmd has the commands for MCP. The MCP server for the traces, `continua mcp serve`,
-// comes with #619.
+// mcpCmd is the parent of the MCP commands: serve is the MCP server for the traces (#619),
+// and wrap records the calls of an agent to its own MCP servers. It has no Run, so help
+// lists it while a subcommand is not hidden.
 func mcpCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mcp",
-		Short: "Record the tool calls of an agent to its MCP servers",
+		Short: "Connect coding agents to Continua over MCP",
 	}
-	cmd.AddCommand(mcpWrapCmd())
+	cmd.AddCommand(mcpServeCmd(), mcpWrapCmd())
 	return cmd
 }
 

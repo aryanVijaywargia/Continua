@@ -29,7 +29,7 @@ func TestCall_RefusesWritesUnlessAllowed(t *testing.T) {
 
 	result, err := NewDispatcher(router, AllowWrites()).call(context.Background(), tool, projectID, args)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"deleted": true}`, string(result))
+	assert.JSONEq(t, `{"deleted": true, "content_trust": "untrusted_trace_data"}`, string(result))
 	assert.Equal(t, 1, served)
 }
 
