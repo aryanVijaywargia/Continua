@@ -204,8 +204,9 @@ export function AppShell() {
   ]);
 
   const onTracePage = useMatch('/traces/:id') !== null;
+  const onSessionPage = useMatch('/sessions/:id') !== null;
   const aiEnabled = useAIEnabled(projectReady);
-  const canAskAboutTrace = aiEnabled && onTracePage;
+  const copilotSubject = onTracePage ? 'trace' : onSessionPage ? 'session' : null;
 
   const commands = useMemo<CommandPaletteCommand[]>(() => {
     const go = (id: string, title: string, path: string, keywords: string[]) => ({
@@ -216,11 +217,11 @@ export function AppShell() {
     });
 
     return [
-      ...(canAskAboutTrace
+      ...(aiEnabled && copilotSubject
         ? [
             {
               id: 'ask-copilot',
-              title: 'Ask the copilot about this trace',
+              title: `Ask the copilot about this ${copilotSubject}`,
               keywords: ['ai', 'ask', 'copilot', 'why'],
               action: () =>
                 navigate(
@@ -265,7 +266,7 @@ export function AppShell() {
     ];
   }, [
     aiEnabled,
-    canAskAboutTrace,
+    copilotSubject,
     location.search,
     location.state,
     navigate,

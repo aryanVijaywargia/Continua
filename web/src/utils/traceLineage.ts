@@ -26,8 +26,9 @@ export function buildTraceLineageChain(
 
 /**
  * Validates a `location.state.returnTo` value against the destinations the
- * trace-detail page is allowed to link back to; anything else falls back to
- * the traces list.
+ * trace-detail page is allowed to link back to: the lists, a session, another
+ * trace and Investigate, whose evidence chips open a trace. Anything else falls
+ * back to the traces list.
  */
 export function getReturnToDestination(state: unknown): string {
   if (
@@ -42,6 +43,9 @@ export function getReturnToDestination(state: unknown): string {
   const { returnTo } = state;
   return returnTo === '/traces' ||
     returnTo.startsWith('/traces?') ||
+    returnTo.startsWith('/traces/') ||
+    returnTo === '/investigate' ||
+    returnTo.startsWith('/investigate?') ||
     returnTo === '/engine/runs' ||
     returnTo.startsWith('/engine/runs?') ||
     returnTo.startsWith('/sessions/')

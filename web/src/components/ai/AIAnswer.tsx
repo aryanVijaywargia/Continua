@@ -2,7 +2,7 @@ import type { Token, Tokens } from 'marked';
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AIEntity } from '../../api/client';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
-import { EvidenceChip, type OpenTrace } from './EvidenceChip';
+import { EvidenceChip, type OpenRecord } from './EvidenceChip';
 import { parseMarkdown, withoutMarks } from './markdown';
 
 /** The shortest time between two parses of an answer that grows, in milliseconds. */
@@ -10,7 +10,7 @@ const PARSE_INTERVAL_MS = 300;
 
 interface AIAnswerProps {
   evidence: ReadonlyMap<string, AIEntity>;
-  openTrace?: OpenTrace;
+  openRecord?: OpenRecord;
   text: string;
 }
 
@@ -48,7 +48,7 @@ function useThrottled<T>(value: T, intervalMs: number): T {
   return shown;
 }
 
-function Markdown({ evidence, openTrace, text }: AIAnswerProps) {
+function Markdown({ evidence, openRecord, text }: AIAnswerProps) {
   const tokens = useMemo(() => parseMarkdown(text), [text]);
 
   const renderAll = (children: Token[] | undefined): ReactNode =>
@@ -134,7 +134,7 @@ function Markdown({ evidence, openTrace, text }: AIAnswerProps) {
       case 'citation': {
         const entity = evidence.get(token.verified);
         return entity ? (
-          <EvidenceChip entity={entity} openTrace={openTrace} />
+          <EvidenceChip entity={entity} openRecord={openRecord} />
         ) : (
           <UnverifiedCitation name={token.verified ?? token.name} />
         );
