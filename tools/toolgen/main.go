@@ -20,6 +20,9 @@
 // (additionalProperties), an object in the path or the query string, or a header or
 // cookie parameter.
 //
+// x-continua-tool-value on a query parameter is the value that the tool always sends. The
+// parameter is no input then.
+//
 // x-continua-payload-free on a parameter or a body property marks an input that reads
 // payload text. It lists the values that read none: some of the enum of an array, or []
 // for an input that a caller without payloads cannot use, which cannot be a required one.
@@ -28,11 +31,11 @@
 // A tool that takes limit and offset pages by offset; one that takes limit and after or
 // cursor pages by cursor. The dispatcher continues a cut page with them.
 //
-// Two schema extensions shape the answers. x-continua-entity (trace, span or session)
+// Two schema extensions shape the answers. x-continua-entity (trace, span, session or run)
 // on a schema marks the objects that get a url deep link: a trace or a session needs an
-// id property, a span trace_id and span_id. x-continua-untrusted on a property names the
-// source of ingested data, such as span.output, which reaches a model in an envelope
-// that marks it untrusted. A source that ends in .error or .error_message is error text:
+// id property, a span trace_id and span_id, and an engine run id and trace_id.
+// x-continua-untrusted on a property names the source of ingested data, such as
+// span.output, which reaches a model in an envelope that marks it untrusted. A source that ends in .error or .error_message is error text:
 // MCP returns the start of it, and leaves every other marked field out until a client
 // asks for payloads. Generation checks every 2xx answer, and fails when one is not
 // application/json; when it is recursive, because a path cannot name every level of it;
@@ -92,6 +95,7 @@ type tool struct {
 	method, path        string
 	pathParams          []string
 	queryParams         []string
+	fixed               map[string]string
 	bodyParams          []string
 	inputSchema         []byte
 	paging              string
@@ -300,6 +304,16 @@ func (d *doc) input(t *tool, item, op node) error {
 		}
 		if description, ok := p["description"].(string); ok {
 			schema["description"] = strings.TrimSpace(description)
+		}
+		if value, ok := p["x-continua-tool-value"]; ok {
+			if in != "query" || isObject(schema) || hasType(schema, "array") {
+				return fmt.Errorf("parameter %s: x-continua-tool-value needs a scalar query parameter", name)
+			}
+			if t.fixed == nil {
+				t.fixed = map[string]string{}
+			}
+			t.fixed[name] = fmt.Sprint(value)
+			continue
 		}
 		switch in {
 		case "path":
@@ -608,6 +622,7 @@ var entityFields = map[string][]string{
 	"trace":   {"id"},
 	"session": {"id"},
 	"span":    {"trace_id", "span_id"},
+	"run":     {"id", "trace_id"},
 }
 
 // checkRoot fails when the root of an answer is not an object, which the dispatcher
@@ -651,7 +666,7 @@ func (w *walker) walk(schema node, path []string) error {
 	if kind, ok := schema["x-continua-entity"]; ok {
 		fields, known := entityFields[fmt.Sprint(kind)]
 		if !known {
-			return fmt.Errorf("x-continua-entity %v: want trace, span or session", kind)
+			return fmt.Errorf("x-continua-entity %v: want trace, span, session or run", kind)
 		}
 		props, err := w.properties(schema)
 		if err != nil {
@@ -765,6 +780,13 @@ var Registry = []Tool{
 			if len(f.list) > 0 {
 				fmt.Fprintf(&b, "%s: %s,\n", f.field, goStrings(f.list))
 			}
+		}
+		if len(t.fixed) > 0 {
+			b.WriteString("Fixed: map[string]string{\n")
+			for _, name := range slices.Sorted(maps.Keys(t.fixed)) {
+				fmt.Fprintf(&b, "%q: %q,\n", name, t.fixed[name])
+			}
+			b.WriteString("},\n")
 		}
 		fmt.Fprintf(&b, "InputSchema: json.RawMessage(%q),\n", t.inputSchema)
 		if len(t.payloadInputs) > 0 {

@@ -29,18 +29,21 @@ type Ref struct {
 }
 
 // URL returns the console link of the entity, in its project: /traces/{id},
-// /sessions/{id}, or /traces/{trace_id}?span={span_id} for a span. An engine run links
-// to its trace.
+// /sessions/{id}, /traces/{trace_id}?span={span_id} for a span, or /engine/runs?run={id}
+// for an engine run. The page of the runs on Postgres selects a run by its trace (#462).
 func (r *Ref) URL(projectID uuid.UUID) string {
 	query := url.Values{"project_id": {projectID.String()}}
+	if r.Kind == "run" {
+		query.Set("run", r.ID)
+		query.Set("trace", r.TraceID)
+		return "/engine/runs?" + query.Encode()
+	}
 	page, id := "/traces/", r.ID
 	switch r.Kind {
 	case "session":
 		page = "/sessions/"
 	case "span":
 		query.Set("span", r.ID)
-		id = r.TraceID
-	case "run":
 		id = r.TraceID
 	}
 	return page + url.PathEscape(id) + "?" + query.Encode()
@@ -52,16 +55,20 @@ func entityRef(kind string, obj map[string]any) (Ref, bool) {
 	ref := Ref{Kind: kind}
 	ref.Name, _ = obj["name"].(string)
 	ref.Status, _ = obj["status"].(string)
-	if kind != "span" {
+	if kind == "trace" || kind == "session" {
 		ref.ID, _ = obj["id"].(string)
 		return ref, ref.ID != ""
+	}
+	ref.TraceID, _ = obj["trace_id"].(string)
+	if kind == "run" {
+		ref.ID, _ = obj["id"].(string)
+		return ref, ref.ID != "" && ref.TraceID != ""
 	}
 	if ref.Name == "" {
 		// A timeline event has the name of its span.
 		ref.Name, _ = obj["span_name"].(string)
 	}
 	ref.ID, _ = obj["span_id"].(string)
-	ref.TraceID, _ = obj["trace_id"].(string)
 	return ref, ref.ID != "" && ref.TraceID != ""
 }
 
@@ -96,10 +103,16 @@ func (t *Tool) Refs(result json.RawMessage) ([]Ref, error) {
 				return v
 			}
 			add(ref)
-			if engine, ok := obj["engine"].(map[string]any); ok && e.Kind == "trace" {
+			if e.Kind != "trace" {
+				return v
+			}
+			if engine, ok := obj["engine"].(map[string]any); ok {
 				if run, ok := engineRunRef(ref.ID, engine); ok {
 					add(run)
 				}
+			}
+			if id, _ := obj["run_id"].(string); id != "" {
+				add(Ref{Kind: "run", TraceID: ref.ID, ID: id, Name: ref.Name})
 			}
 			return v
 		})

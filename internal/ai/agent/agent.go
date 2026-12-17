@@ -93,6 +93,8 @@ type Focus struct {
 	// SpanID is the span_id of the selected span of the trace.
 	SpanID    string
 	SessionID uuid.UUID
+	// RunID is an engine run.
+	RunID uuid.UUID
 }
 
 // Request is one user message.
@@ -184,7 +186,7 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 		return store.AIRun{}, err
 	}
 	caps := model.Capabilities()
-	if !caps.Tools && (req.Mode == ModePro || focus.TraceID == uuid.Nil && focus.SessionID == uuid.Nil) {
+	if !caps.Tools && (req.Mode == ModePro || !focus.hasEntity()) {
 		return store.AIRun{}, ErrNeedsTools
 	}
 	if over, err := ai.OverDailyCap(ctx, r.store, model.DailyTokenCap, 1); err != nil {
@@ -247,25 +249,30 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 	return started, nil
 }
 
-// focusOf returns focus, with the trace or the session of the thread's scope when the
-// user names none.
+// hasEntity reports whether the focus puts data into the first turn.
+func (f *Focus) hasEntity() bool {
+	return f.TraceID != uuid.Nil || f.SessionID != uuid.Nil || f.RunID != uuid.Nil
+}
+
+// focusOf returns focus, with the entity of the thread's scope when the user names none.
 func focusOf(thread *store.AIThread, focus Focus) (Focus, error) {
 	if focus.SpanID != "" && focus.TraceID == uuid.Nil {
 		return Focus{}, fmt.Errorf("%w: a span_id needs its trace_id", ErrInvalidRequest)
 	}
-	if focus.TraceID != uuid.Nil || focus.SessionID != uuid.Nil {
+	if focus.hasEntity() || thread.ScopeKind == ScopeProject {
 		return focus, nil
 	}
+	id, err := uuid.Parse(thread.ScopeID)
+	if err != nil {
+		return Focus{}, fmt.Errorf("the scope of the thread: %w", err)
+	}
 	switch thread.ScopeKind {
-	case ScopeTrace, ScopeSession:
-		id, err := uuid.Parse(thread.ScopeID)
-		if err != nil {
-			return Focus{}, fmt.Errorf("the scope of the thread: %w", err)
-		}
-		if thread.ScopeKind == ScopeTrace {
-			return Focus{TraceID: id}, nil
-		}
-		return Focus{SessionID: id}, nil
+	case ScopeTrace:
+		focus.TraceID = id
+	case ScopeSession:
+		focus.SessionID = id
+	case ScopeRun:
+		focus.RunID = id
 	}
 	return focus, nil
 }

@@ -1,4 +1,5 @@
-// Package digest builds agent-sized views of one trace. Its analyses are a Go port
+// Package digest builds agent-sized views of one trace, and of one engine run from its
+// journal (run.go). The analyses of a trace are a Go port
 // of the debugger's: web/src/utils/failureAnalysis.ts, retrySafety.ts and
 // waitStallAnalysis.ts. Given the spans and timeline events that the API returns,
 // both give the same findings; the Go and Vitest parity tests run the fixtures in
@@ -287,8 +288,9 @@ func (a *analyzer) slowestPath() []*Span {
 	return path
 }
 
-// duration is the time the span took, or has taken so far in a running trace. It is
-// nil for a span that did not start, or that a finished trace left open.
+// duration is the time the span took, or has taken so far in a running trace, and 0 when
+// a clock went back. It is nil for a span that did not start, or that a finished trace
+// left open.
 func (a *analyzer) duration(span *Span) *time.Duration {
 	var took time.Duration
 	switch {
@@ -303,6 +305,7 @@ func (a *analyzer) duration(span *Span) *time.Duration {
 	default:
 		return nil
 	}
+	took = max(took, 0)
 	return &took
 }
 

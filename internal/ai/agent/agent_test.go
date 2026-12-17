@@ -1161,6 +1161,43 @@ func TestScopeOfTheThreadIsTheFocus(t *testing.T) {
 	}
 }
 
+// A run that looks at an engine run has its digest in the context, and can cite it. The
+// thread is about it or the user names it.
+func TestTheDigestOfAnEngineRunIsTheContext(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	runID := uuid.New()
+	cited := "The merge failed [[run:" + runID.String() + "]]."
+	for _, window := range []int{smallWindow, 200_000} {
+		w := newWorld(t, llmtest.Turn{Text: []string{cited}}, llmtest.Turn{Text: []string{cited}})
+		w.script.Caps.ContextWindow = window
+		w.api.HandleFunc("GET /v1/runs/{id}/digest", func(rw http.ResponseWriter, r *http.Request) {
+			answer(rw, http.StatusOK, map[string]any{
+				"run":   map[string]any{"id": r.PathValue("id"), "trace_id": traceID, "name": "release", "status": "failed"},
+				"calls": []any{map[string]any{"trace_id": traceID, "span_id": "s1", "name": "github/merge", "status": "failed"}},
+			})
+		})
+		about, err := w.CreateThread(ctx, w.project.ID, ScopeRun, runID, "")
+		require.NoError(t, err)
+		named := fast("Why?")
+		named.Focus.RunID = runID
+		for _, ask := range []struct {
+			thread uuid.UUID
+			req    *Request
+		}{{about.ID, fast("Why?")}, {w.thread.ID, named}} {
+			started, err := w.Start(ctx, w.project.ID, ask.thread, ask.req)
+			require.NoError(t, err)
+			run, steps := w.end(t, started.ID)
+			assert.Empty(t, run.Error)
+			assert.Equal(t, cited, textOf(steps), "the citation is of an entity that the run read")
+		}
+		for _, request := range w.script.Requests() {
+			assert.Contains(t, allText(&request), "get_run_digest")
+			assert.Contains(t, allText(&request), "github/merge")
+		}
+	}
+}
+
 func TestInvalidRequests(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

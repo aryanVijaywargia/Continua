@@ -294,6 +294,12 @@ func TestGetExecutorOnOlderTables(t *testing.T) {
 	rec = call(other, http.MethodGet, "/v1/executors/shim-1", "")
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Equal(t, "engine_schema_outdated", decodeJSONBody[Error](t, rec).Code)
+
+	// A server that only reads cannot migrate them either.
+	reader := newProjectRouter(NewReadServer(owner.store, testutil.Journal(owner.store)), owner.store)
+	rec = call(reader, http.MethodGet, "/v1/runs", "")
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Contains(t, decodeJSONBody[Error](t, rec).Message, "this command only reads")
 }
 
 // A server that stores its data in Postgres has no engine v2, and says so.
@@ -309,6 +315,7 @@ func TestServerWithoutEngineV2(t *testing.T) {
 		{http.MethodPost, "/v1/runs"},
 		{http.MethodGet, "/v1/runs"},
 		{http.MethodGet, run},
+		{http.MethodGet, run + "/digest"},
 		{http.MethodPost, run + "/finish"},
 		{http.MethodPost, run + "/cancel"},
 		{http.MethodPost, run + "/calls:begin"},

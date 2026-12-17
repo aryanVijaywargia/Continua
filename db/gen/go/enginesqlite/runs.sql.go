@@ -17,13 +17,17 @@ WHERE project_id = ?1
   AND (status = ?2 OR ?2 IS NULL)
   AND (origin = ?3 OR ?3 IS NULL)
   AND (name = ?4 OR ?4 IS NULL)
+  AND (created_at >= ?5 OR ?5 IS NULL)
+  AND ((ended_at IS NOT NULL) = CAST(?6 AS INTEGER) OR ?6 IS NULL)
 `
 
 type CountRunsParams struct {
-	ProjectID uuid.UUID
-	Status    *string
-	Origin    *string
-	Name      *string
+	ProjectID   uuid.UUID
+	Status      *string
+	Origin      *string
+	Name        *string
+	CreatedFrom *int64
+	Ended       *int64
 }
 
 func (q *Queries) CountRuns(ctx context.Context, arg CountRunsParams) (int64, error) {
@@ -32,6 +36,8 @@ func (q *Queries) CountRuns(ctx context.Context, arg CountRunsParams) (int64, er
 		arg.Status,
 		arg.Origin,
 		arg.Name,
+		arg.CreatedFrom,
+		arg.Ended,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -340,17 +346,21 @@ WHERE project_id = ?1
   AND (status = ?2 OR ?2 IS NULL)
   AND (origin = ?3 OR ?3 IS NULL)
   AND (name = ?4 OR ?4 IS NULL)
+  AND (created_at >= ?5 OR ?5 IS NULL)
+  AND ((ended_at IS NOT NULL) = CAST(?6 AS INTEGER) OR ?6 IS NULL)
 ORDER BY created_at DESC, id DESC
-LIMIT ?6 OFFSET ?5
+LIMIT ?8 OFFSET ?7
 `
 
 type ListRunsParams struct {
-	ProjectID  uuid.UUID
-	Status     *string
-	Origin     *string
-	Name       *string
-	PageOffset int64
-	PageLimit  int64
+	ProjectID   uuid.UUID
+	Status      *string
+	Origin      *string
+	Name        *string
+	CreatedFrom *int64
+	Ended       *int64
+	PageOffset  int64
+	PageLimit   int64
 }
 
 // Newest first. A NULL filter matches every run.
@@ -360,6 +370,8 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]EngineRun
 		arg.Status,
 		arg.Origin,
 		arg.Name,
+		arg.CreatedFrom,
+		arg.Ended,
 		arg.PageOffset,
 		arg.PageLimit,
 	)

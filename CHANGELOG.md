@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Redesign operator console with M3 editorial design language: top-nav layout replacing sidebar, Inter 900 bold headlines, landing page replica of ux_design.html, full M3 color token system, and Material Symbols icons
 
 ### Added
+- `GET /v1/runs/{id}/digest` returns a compact outline of an engine v2 run: its failure, calls in doubt, gates, replay, undo state and totals. It is also the tool `get_run_digest`, and `GET /v1/runs` is the tool `list_runs`. An AI thread or run can be about an engine run, and is deleted with the trace of the run (#617)
 - Semantic search in the AI preview (`CONTINUA_AI_PREVIEW=1`), off until you turn it on in Settings: `mode` `semantic` or `hybrid` on `POST /api/traces/search` and `POST /api/spans/search`, and so on the tools `search_traces` and `search_spans`, finds traces and spans by meaning with an embedding model of OpenAI, OpenRouter, Ollama or another OpenAI-compatible server. It needs the SQLite store (#618)
 - AI preview: runs in the small context window of a local model make tool calls, with a shorter prompt and fewer tools. The connection test also measures the fast model, and reads the context window from Ollama, LM Studio and the llama.cpp server. An AI thread is deleted with each trace or session that it read (#702)
 - The Engine runs page lists engine v2 runs with their steps, and the trace page loads the full payload of a step from the journal (#586)

@@ -35,7 +35,8 @@ const (
 	// maxStubRefs bounds the entities in the stub of an elided result.
 	maxStubRefs = 30
 	// minOutline is the room, in bytes, that a digest or a session narrative in the first
-	// message gets at least. The smallest digest of a trace needs 2.9 KB in the worst case.
+	// message gets at least. The smallest digest of a trace needs 2.9 KB in the worst case,
+	// and that of an engine run keeps at least its totals, its failure and its first notable call.
 	minOutline = 3 << 10
 	// framing is the room, in bytes, for the text around those results: the calls, the
 	// selected span, and the notices.
@@ -146,6 +147,9 @@ func (r *run) focusCalls(ctx context.Context) ([]toolCall, error) {
 	}
 	if r.focus.TraceID != uuid.Nil {
 		add("get_trace_digest", minOutline, map[string]any{"id": r.focus.TraceID})
+	}
+	if r.focus.RunID != uuid.Nil {
+		add("get_run_digest", minOutline, map[string]any{"id": r.focus.RunID})
 	}
 	if r.focus.SpanID == "" {
 		return calls, nil
