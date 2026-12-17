@@ -3,6 +3,8 @@
 -- rowid above every other row of its table, and fts_meta loses the row of each deleted
 -- trace and span, so the new rows are those above the largest rowid that fts_meta holds
 -- (for a trace, below the smallest, because its rowid is negated there).
+-- CROSS JOIN makes SQLite find the new spans first. With the statistics of a large file it
+-- would else read the spans of every trace.
 INSERT INTO fts_meta (rowid, kind, trace_rowid, span_rowid, name, status_message, ids)
 SELECT -t.rowid, 'trace', t.rowid, NULL, t.name, NULL, concat_ws(' ', t.trace_id, t.user_id, sess.external_id)
 FROM traces t
@@ -11,5 +13,5 @@ WHERE t.rowid > (SELECT COALESCE(-MIN(first.rowid), 0) FROM (SELECT rowid FROM f
 UNION ALL
 SELECT s.rowid, 'span', t.rowid, s.rowid, s.name, s.status_message, s.span_id
 FROM spans s
-JOIN traces t ON t.id = s.trace_id
+CROSS JOIN traces t ON t.id = s.trace_id
 WHERE s.rowid > (SELECT COALESCE(MAX(last.rowid), 0) FROM (SELECT rowid FROM fts_meta ORDER BY rowid DESC LIMIT 1) AS last WHERE last.rowid > 0);
