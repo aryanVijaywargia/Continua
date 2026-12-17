@@ -1131,6 +1131,7 @@ export async function fetchJournalPayload(sha256: string): Promise<JsonValue> {
 export type AISettings = components['schemas']['AISettings'];
 export type AISettingsUpdate = components['schemas']['AISettingsUpdate'];
 export type AICapabilities = components['schemas']['AICapabilities'];
+export type AISettingsTest = components['schemas']['AISettingsTest'];
 
 /** The AI settings of the page's project. A server without AI answers 404. */
 export async function fetchAISettings(): Promise<AISettings> {
@@ -1145,9 +1146,9 @@ export async function updateAISettings(update: AISettingsUpdate): Promise<AISett
   });
 }
 
-/** Sends one small request to the configured model and returns what it can do. */
-export async function testAISettings(): Promise<AICapabilities> {
-  return fetchAPI<AICapabilities>('/api/ai/settings/test', withJsonBody());
+/** Sends one small request to each configured model and returns what it can do. */
+export async function testAISettings(): Promise<AISettingsTest> {
+  return fetchAPI<AISettingsTest>('/api/ai/settings/test', withJsonBody());
 }
 
 export type AIEntity = components['schemas']['AIEntity'];

@@ -85,6 +85,8 @@ type Store interface {
 	// value deletes the key.
 	PutAISettings(ctx context.Context, values map[string]string) error
 
+	// CreateAIThread stores a new thread. A thread goes with its project, with the trace or
+	// session that it is about, and with each one that its steps read (AIStep.SourceIDs).
 	CreateAIThread(ctx context.Context, thread *AIThread) error
 	// GetAIThread fails with ErrNotFound when the project has no such thread.
 	GetAIThread(ctx context.Context, scope Scope, id uuid.UUID) (AIThread, error)

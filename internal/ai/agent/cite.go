@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/tools"
 )
 
@@ -80,7 +81,9 @@ type checked struct {
 }
 
 // check rewrites the citations in text: a known one to its full form, an unknown one to
-// [[unverified:…]]. final reports that no text follows, so nothing is held back.
+// [[unverified:…]]. A known one whose id holds a placeholder of the redaction is
+// unverified too, because nobody can look it up, but it is not bad: the model copied what
+// it read. final reports that no text follows, so nothing is held back.
 func (l *ledger) check(text string, final bool) checked {
 	var out checked
 	var b strings.Builder
@@ -97,19 +100,28 @@ func (l *ledger) check(text string, final bool) checked {
 		b.WriteString(text[:start])
 		text = text[start:]
 		body, after, closed := strings.Cut(text[2:], "]]")
-		broken := len(body) > maxCitation || strings.ContainsAny(body, "[\n")
-		if !closed && !broken && !final {
+		// The "]" of an id that ends with one, such as [EMAIL_1], comes before the "]]".
+		open := closed && strings.Count(body, "[") > strings.Count(body, "]")
+		if open && strings.HasPrefix(after, "]") {
+			body, after = body+"]", after[1:]
+		}
+		broken := len(body) > maxCitation || strings.Contains(body, "[[") || strings.Contains(body, "\n")
+		if (!closed || open && after == "") && !broken && !final {
 			out.text, out.rest = b.String(), text
 			return out
 		}
 		if closed && !broken {
 			if key, ok := l.find(body); ok {
+				text = after
+				if len(redact.FindPlaceholders(citation(key))) > 0 {
+					b.WriteString("[[" + unverified + strings.TrimSpace(body) + "]]")
+					continue
+				}
 				b.WriteString(citation(key))
 				if !l.cited[key] {
 					l.cited[key] = true
 					out.cited = append(out.cited, l.refs[key])
 				}
-				text = after
 				continue
 			}
 		}
