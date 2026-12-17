@@ -118,7 +118,15 @@ func wrapArgs(t *testing.T, toyArgs ...string) []string {
 // startWrapped starts the toy behind the shim, with the run of the calls or "".
 func startWrapped(t *testing.T, endpoint, run string, args ...string) *testAgent {
 	t.Helper()
-	return startAgent(t, wrapEnv(endpoint, run), "wrap", args...)
+	return startWrappedWith(t, wrapEnv(endpoint, run), args...)
+}
+
+// startWrappedWith is startWrapped with any environment. A call waits long for continua, as
+// the tests run beside each other, also on a slow machine. A test of a continua that is away
+// gives a shorter --begin-wait.
+func startWrappedWith(t *testing.T, env []string, args ...string) *testAgent {
+	t.Helper()
+	return startAgent(t, env, "wrap", append([]string{"--begin-wait", "30s"}, args...)...)
 }
 
 func wrapEnv(endpoint, run string) []string {
@@ -376,7 +384,7 @@ func TestWrapARemoteServer(t *testing.T) {
 	}))
 	t.Cleanup(remote.Close)
 	proxy := newContinuaProxy(t, server)
-	a := startAgent(t, append(wrapEnv(proxy.URL, ""), "TOY_TOKEN=header-secret"), "wrap", "--name", "remote", "--url", remote.URL+"/path-secret", "--header", "Authorization: Bearer ${TOY_TOKEN}")
+	a := startWrappedWith(t, append(wrapEnv(proxy.URL, ""), "TOY_TOKEN=header-secret"), "--name", "remote", "--url", remote.URL+"/path-secret", "--header", "Authorization: Bearer ${TOY_TOKEN}")
 	a.call(1, "any", `{}`)
 	assert.Equal(t, "remote", a.nextResult(1, false))
 	steps := requireSteps(t, server, onlyRun(t, server).Id, "completed")
@@ -394,7 +402,7 @@ func TestWrapSendsNoSecrets(t *testing.T) {
 	_, server := startServerProcess(t, serverEnv(t)...)
 	proxy := newContinuaProxy(t, server)
 	env := append(wrapEnv(proxy.URL, ""), "A_SECRET=environment-secret")
-	a := startAgent(t, env, "wrap", wrapArgs(t, "--api-key", "argument-secret")...)
+	a := startWrappedWith(t, env, wrapArgs(t, "--api-key", "argument-secret")...)
 	a.call(1, "read_file", `{"path":"/no/such"}`)
 	a.nextResult(1, true)
 	assert.Zero(t, a.exit())
@@ -431,10 +439,11 @@ func TestWrapConnectsToAContinuaThatStartsLater(t *testing.T) {
 	t.Parallel()
 	proxy := newContinuaProxy(t, "")
 	path := filepath.Join(t.TempDir(), "counter")
-	a := startWrapped(t, proxy.URL, "", append([]string{"--begin-wait", "2s"}, wrapArgs(t)...)...)
+	a := startWrapped(t, proxy.URL, "", append([]string{"--begin-wait", "5s"}, wrapArgs(t)...)...)
 	a.call(1, "append_line", appendArgs(path, "lost"))
 	a.nextResult(1, true)
 	_, server := startServerProcess(t, serverEnv(t)...)
+	requireRegistered(t, server, "starts-the-engine") // so that the call does not wait for it
 	proxy.setTarget(t, server)
 	a.call(2, "append_line", appendArgs(path, "kept"))
 	assert.Equal(t, "appended kept", a.nextResult(2, false))
@@ -448,7 +457,7 @@ func TestWrapFailOpen(t *testing.T) {
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
 	path := filepath.Join(t.TempDir(), "counter")
-	const wait = 2 * time.Second
+	const wait = 5 * time.Second
 	a := startWrapped(t, down.URL, "", append([]string{"--fail-open", "--begin-wait", wait.String()}, wrapArgs(t)...)...)
 	a.call(1, "append_line", appendArgs(path, "one"))
 	assert.Equal(t, "appended one", a.nextResult(1, false))
@@ -541,6 +550,7 @@ func TestWrapTakesOverALostBegin(t *testing.T) {
 			proxy.CloseClientConnections()
 			assert.Contains(t, a.nextResult(1, true), "This call was not sent to the MCP server")
 			_, server := startServerProcess(t, env...)
+			requireRegistered(t, server, "starts-the-engine") // so that the call does not wait for it
 			proxy.setTarget(t, server)
 			return server
 		}},
@@ -557,7 +567,7 @@ func TestWrapTakesOverALostBegin(t *testing.T) {
 			run := createRun(t, server)
 			proxy := newContinuaProxy(t, server)
 			path := filepath.Join(t.TempDir(), "counter")
-			args := append([]string{"--begin-wait", "2s"}, wrapArgs(t)...)
+			args := append([]string{"--begin-wait", "5s"}, wrapArgs(t)...)
 			a := startWrapped(t, proxy.URL, run.Id.String(), args...)
 			a.call(1, "append_line", appendArgs(path, "one"))
 			assert.Equal(t, "appended one", a.nextResult(1, false))
@@ -587,8 +597,10 @@ func TestWrapDropsItsAttachment(t *testing.T) {
 	t.Parallel()
 	_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
 	run := createRun(t, server)
+	write, release := heldArgs(t, filepath.Join(t.TempDir(), "counter"))
+	defer release() // the toy ends then
 	a := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
-	a.call(1, "append_line", fmt.Sprintf(`{"path":%q,"line":"one","sleep_ms":1000}`, filepath.Join(t.TempDir(), "counter")))
+	a.call(1, "append_line", write)
 	requireSteps(t, server, run.Id, "running")
 	require.NoError(t, a.cmd.Process.Kill())
 	killed := time.Now()

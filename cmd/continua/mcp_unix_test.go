@@ -44,12 +44,11 @@ func TestWrapLeavesNoServerBehind(t *testing.T) {
 		"direct":     nil,
 		"a launcher": {"sh", "-c", `"$0" "$@"; exit $?`},
 	}
-	// Only the cases run beside each other, and no other test: the shim has 2 seconds.
+	// Nothing runs beside these cases: the shim has 2 seconds.
 	_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
 	for _, tt := range tests {
 		for name, launcher := range launchers {
 			t.Run(tt.name+", "+name, func(t *testing.T) {
-				t.Parallel()
 				run := createRun(t, server)
 				a, pid := startStaying(t, server, run.Id.String(), launcher)
 				tt.end(t, a)
