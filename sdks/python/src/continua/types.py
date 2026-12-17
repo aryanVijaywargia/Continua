@@ -1288,7 +1288,7 @@ class CallBeginRequest(BaseModel):
     )
     occurrence: int = Field(
         ...,
-        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new run. The server does not\ncount it. Only a call that went upstream, or that got a recorded result,\ncounts: an agent makes a call that did not run again, and a later pass makes\nthe two once.\n",
+        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new run. The server does not\ncount it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once.\n",
         ge=1,
     )
     jsonrpc_id: str | None = Field(

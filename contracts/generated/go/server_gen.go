@@ -603,9 +603,8 @@ type CallBeginRequest struct {
 
 	// Occurrence The caller counts it: the number of earlier calls in this pass with the same
 	// call key, plus one. It starts again at 1 in a new run. The server does not
-	// count it. Only a call that went upstream, or that got a recorded result,
-	// counts: an agent makes a call that did not run again, and a later pass makes
-	// the two once.
+	// count it. A denied call counts too. A call that the caller abandoned does not:
+	// an agent makes it again, and a later pass makes the two once.
 	Occurrence int32 `json:"occurrence"`
 
 	// PassId One pass of a caller over the run, such as one shim process or one SDK attempt
