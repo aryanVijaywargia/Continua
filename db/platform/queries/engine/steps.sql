@@ -116,7 +116,9 @@ WHERE engine_steps.run_id = sqlc.arg(run_id)
 ORDER BY seq;
 
 -- name: ListStepsOwed :many
--- ListStepsDenied without the steps that the pass has or had.
+-- ListStepsDenied without the steps whose outcome the pass got: it resumed them, or had
+-- them before. A pass that began the step itself and was denied for it is owed it too: its
+-- agent saw a denial, and the outcome can come from somebody else.
 SELECT * FROM engine_steps
 WHERE engine_steps.run_id = sqlc.arg(run_id)
   AND engine_steps.seq IN (
@@ -124,7 +126,7 @@ WHERE engine_steps.run_id = sqlc.arg(run_id)
       WHERE engine_denied_calls.run_id = sqlc.arg(run_id) AND engine_denied_calls.pass_id = sqlc.arg(pass_id))
   AND +engine_steps.step_key >= CAST(sqlc.arg(from_key) AS TEXT)
   AND +engine_steps.step_key < CAST(sqlc.arg(to_key) AS TEXT)
-  AND engine_steps.pass_id <> sqlc.arg(pass_id)
+  AND (engine_steps.pass_id <> sqlc.arg(pass_id) OR engine_steps.resumed = 0)
   AND (SELECT count(*) FROM engine_taken_calls
        WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
          AND engine_taken_calls.pass_id = sqlc.arg(pass_id)) = 0

@@ -366,8 +366,8 @@ func (r reader) StepsDenied(ctx context.Context, c *PassCall) ([]Step, error) {
 	return stepsWithCallKey(rows, c.Key)
 }
 
-// StepsOwed returns those of StepsDenied whose outcome the pass is owed: it did not make
-// their call itself, and has not taken them over.
+// StepsOwed returns those of StepsDenied whose outcome the pass is owed: no call of the
+// pass got it after the denial.
 func (r reader) StepsOwed(ctx context.Context, c *PassCall) ([]Step, error) {
 	from, to := stepKeys(c.Key)
 	rows, err := r.q.ListStepsOwed(ctx, enginesqlite.ListStepsOwedParams{

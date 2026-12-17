@@ -835,7 +835,7 @@ WHERE engine_steps.run_id = ?1
       WHERE engine_denied_calls.run_id = ?1 AND engine_denied_calls.pass_id = ?2)
   AND +engine_steps.step_key >= CAST(?3 AS TEXT)
   AND +engine_steps.step_key < CAST(?4 AS TEXT)
-  AND engine_steps.pass_id <> ?2
+  AND (engine_steps.pass_id <> ?2 OR engine_steps.resumed = 0)
   AND (SELECT count(*) FROM engine_taken_calls
        WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
          AND engine_taken_calls.pass_id = ?2) = 0
@@ -849,7 +849,9 @@ type ListStepsOwedParams struct {
 	ToKey   string
 }
 
-// ListStepsDenied without the steps that the pass has or had.
+// ListStepsDenied without the steps whose outcome the pass got: it resumed them, or had
+// them before. A pass that began the step itself and was denied for it is owed it too: its
+// agent saw a denial, and the outcome can come from somebody else.
 func (q *Queries) ListStepsOwed(ctx context.Context, arg ListStepsOwedParams) ([]EngineStep, error) {
 	rows, err := q.query(ctx, q.listStepsOwedStmt, listStepsOwed,
 		arg.RunID,

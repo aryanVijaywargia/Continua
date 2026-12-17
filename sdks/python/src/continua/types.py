@@ -1283,12 +1283,12 @@ class CallBeginRequest(BaseModel):
     )
     pass_id: str = Field(
         ...,
-        description="One pass of a caller over the run, such as one shim process or one SDK attempt.\nEach pass has its own executor: the server resumes the steps of a pass only\nafter the attachment of its executor ended, so a new pass with the executor of\nthe earlier one runs all its calls again.\n",
+        description="One pass of a caller over the run, such as one shim process or one SDK attempt.\nEach pass has its own executor: the server resumes the steps of a pass only\nafter the attachment of its executor ended, so a new pass with the executor of\nthe earlier one runs all its calls again. The server sees the end of an\nattachment a little after the executor closes it. A program that starts its\nnext pass itself waits a moment before its first call.\n",
         min_length=1,
     )
     occurrence: int = Field(
         ...,
-        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new pass. The server does not\ncount it. A caller that compares arguments in its own way, such as by their\ntext, can count other numbers than by the `args_hash` of the server. A new pass\nstill gets each recorded result once.\n",
+        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new pass. The server does not\ncount it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once.\n\nA caller that compares arguments in its own way, such as by their text, can\ncount other numbers than by the `args_hash` of the server. A new pass still gets\neach recorded result once.\n",
         ge=1,
     )
     jsonrpc_id: str | None = Field(

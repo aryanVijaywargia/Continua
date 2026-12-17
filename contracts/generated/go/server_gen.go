@@ -603,15 +603,20 @@ type CallBeginRequest struct {
 
 	// Occurrence The caller counts it: the number of earlier calls in this pass with the same
 	// call key, plus one. It starts again at 1 in a new pass. The server does not
-	// count it. A caller that compares arguments in its own way, such as by their
-	// text, can count other numbers than by the `args_hash` of the server. A new pass
-	// still gets each recorded result once.
+	// count it. A denied call counts too. A call that the caller abandoned does not:
+	// an agent makes it again, and a later pass makes the two once.
+	//
+	// A caller that compares arguments in its own way, such as by their text, can
+	// count other numbers than by the `args_hash` of the server. A new pass still gets
+	// each recorded result once.
 	Occurrence int32 `json:"occurrence"`
 
 	// PassId One pass of a caller over the run, such as one shim process or one SDK attempt.
 	// Each pass has its own executor: the server resumes the steps of a pass only
 	// after the attachment of its executor ended, so a new pass with the executor of
-	// the earlier one runs all its calls again.
+	// the earlier one runs all its calls again. The server sees the end of an
+	// attachment a little after the executor closes it. A program that starts its
+	// next pass itself waits a moment before its first call.
 	PassId string `json:"pass_id"`
 
 	// Server The MCP server name. Required for kind `mcp`.

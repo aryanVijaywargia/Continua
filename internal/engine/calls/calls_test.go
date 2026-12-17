@@ -690,8 +690,67 @@ func TestAWriteInDoubtOfALivePass(t *testing.T) {
 		assert.Equal(t, began.Step.Seq, answer.Step.Seq)
 	}
 	f.complete(t, &began, c.ClientCallID, `"done"`)
-	assert.Equal(t, calls.ActionExecute, f.begin(t, first.mergeCall(`{}`)).Action,
-		"the first pass had the result itself, so its next call is a new one")
+	// Each denied pass gets the result once, also the one whose step it is: its agent saw
+	// only the denial, or an error, when the result came from somebody else.
+	for _, pass := range []*agent{first, second} {
+		answer := f.begin(t, pass.mergeCall(`{}`))
+		assert.Equal(t, calls.ActionReplay, answer.Action)
+		assert.Equal(t, began.Step.Seq, answer.Step.Seq)
+	}
+	for _, pass := range []*agent{first, second} {
+		assert.Equal(t, calls.ActionExecute, f.begin(t, pass.mergeCall(`{}`)).Action)
+	}
+}
+
+// A call that its caller abandoned did not run, and does not count as an occurrence: the
+// agent makes it again with the same number. Only the one that ran has a result for later
+// passes, also when a caller counted both.
+func TestAbandonedCalls(t *testing.T) {
+	t.Parallel()
+	const abandon = `UPDATE engine_steps SET status = 'abandoned', ended_at = started_at WHERE seq = 1`
+	for _, occurrence := range []int64{1, 2} {
+		t.Run(fmt.Sprintf("the call after it has occurrence %d", occurrence), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, shortGrace)
+			first := f.attach(t, "shim-1")
+			f.begin(t, first.mergeCall(`{}`))
+			f.exec(t, abandon)
+			c := first.mergeCall(`{}`)
+			c.Occurrence = occurrence
+			ran := f.begin(t, c)
+			require.Equal(t, calls.ActionExecute, ran.Action)
+			f.complete(t, &ran, c.ClientCallID, `"done"`)
+			first.die()
+
+			second := f.attach(t, "shim-2")
+			answer := f.begin(t, second.mergeCall(`{}`))
+			assert.Equal(t, calls.ActionReplay, answer.Action)
+			assert.Equal(t, ran.Step.Seq, answer.Step.Seq)
+			assert.Equal(t, calls.ActionExecute, f.begin(t, second.mergeCall(`{}`)).Action)
+		})
+	}
+
+	t.Run("a pass was denied for it", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, shortGrace)
+		first := f.attach(t, "shim-1")
+		f.begin(t, first.mergeCall(`{}`))
+		first.die()
+		second := f.attach(t, "shim-2")
+		denied := second.mergeCall(`{}`)
+		require.Equal(t, calls.ActionDeny, f.begin(t, denied).Action)
+		f.exec(t, abandon)
+
+		assert.Equal(t, calls.ActionDeny, f.begin(t, denied).Action)
+		again := second.mergeCall(`{}`)
+		ran := f.begin(t, again)
+		require.Equal(t, calls.ActionExecute, ran.Action)
+		f.complete(t, &ran, again.ClientCallID, `"done"`)
+		second.die()
+		answer := f.begin(t, f.attach(t, "shim-3").mergeCall(`{}`))
+		assert.Equal(t, calls.ActionReplay, answer.Action)
+		assert.Equal(t, ran.Step.Seq, answer.Step.Seq)
+	})
 }
 
 // The step key holds 64 bits of the hash of the arguments. Calls with other arguments that
@@ -830,7 +889,7 @@ func TestANamedWriteAfterADenial(t *testing.T) {
 			if tt.want == calls.ActionReplay {
 				assert.Equal(t, `"charged 1"`, string(answer.Value))
 			} else {
-				assert.Contains(t, answer.Reason, "other arguments")
+				assert.Contains(t, answer.Reason, "no longer be told apart")
 			}
 		}
 	}

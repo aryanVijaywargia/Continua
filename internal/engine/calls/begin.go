@@ -101,15 +101,15 @@ func (b *beginning) answerDenied(ctx context.Context, st *journal.Step) (Answer,
 	case !hasOutcome(st):
 		return b.answerFor(ctx, st)
 	case !b.sameArgs(st):
-		return deny(st, otherArguments), nil
+		return deny(st, notToldApart), nil
 	}
 	return deny(st, "The same call was in doubt when this one began, so this one was denied. "+
 		"Its outcome is known now. Make the call again."), nil
 }
 
-// otherArguments denies a write with a name in a pass that was denied for that name.
-const otherArguments = "A step with this name was in doubt in this pass. It had other arguments, so this call may be " +
-	"that step or another one. No call with other arguments runs in this pass. Start the program again."
+// notToldApart denies a write with a name in a pass that was denied for that name.
+const notToldApart = "A step with this name was in doubt when this pass called it, so the calls of that name can no " +
+	"longer be told apart. This call may have run before, so it does not run in this pass. Start the program again."
 
 // sameOccurrence gives the call the step that an earlier pass left for it: the first one
 // with its call key and occurrence whose executor is gone. A step with a name is the same
@@ -171,7 +171,8 @@ func (b *beginning) gone(executorID string) (bool, error) {
 
 // owed gives the call the outcome of a step for which the pass was denied: the agent makes
 // the denied call again, and counts it as another occurrence. The executor of the step can
-// be live, because it attached again to report the outcome.
+// be live, because it attached again to report the outcome, and it can be this one: only
+// the server knows then that the outcome arrived.
 func (b *beginning) owed(ctx context.Context) (a Answer, found bool, err error) {
 	steps, err := b.tx.StepsOwed(ctx, b.lookup)
 	if err != nil {
@@ -300,7 +301,7 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 	}
 	for i := range denied {
 		if b.sameCall(&denied[i]) {
-			a, err := b.deny(ctx, &denied[i], otherArguments)
+			a, err := b.deny(ctx, &denied[i], notToldApart)
 			return a, true, err
 		}
 	}
