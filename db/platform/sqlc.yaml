@@ -82,6 +82,8 @@ sql:
             go_type: "github.com/google/uuid.UUID"
           - column: "engine_taken_calls.run_id"
             go_type: "github.com/google/uuid.UUID"
+          - column: "engine_denied_calls.run_id"
+            go_type: "github.com/google/uuid.UUID"
           - column: "spans.id"
             go_type: "github.com/google/uuid.UUID"
           - column: "spans.project_id"

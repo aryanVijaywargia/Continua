@@ -13,14 +13,24 @@
 // Resume. A pass is one caller's walk through the run, and it counts its own calls: the
 // second identical call of a pass has occurrence 2. When a pass dies, the next pass makes
 // the same calls again and takes the steps of the dead one over, call key by call key and
-// occurrence by occurrence. A pass is dead when its executor is gone for the supervisor.
-// The steps of a pass whose executor lives, or may still attach again, are not touched:
-// two agents that work in one run at the same time both run their calls.
+// occurrence by occurrence. What is left at other occurrences goes to the calls that find
+// none at their own. A pass gets a step once. A pass is dead when its executor is gone for
+// the supervisor. The steps of a pass whose executor lives, or may still attach again, are
+// not touched: two agents that work in one run at the same time both run their calls.
 //
 // A write runs at most once without a decision of a user. A write that ran when its
 // executor died may have reached the upstream, so nobody gets Execute for it again, and
 // no further call with its key runs in the run while it is in doubt: an agent that
-// retries after the denial would otherwise run it twice. A read that ran may run again.
+// retries after the denial would otherwise run it twice. The journal keeps each denied
+// call. It stays denied, and its pass is owed the outcome of the step: when a late result
+// settles the step, the next equal call of the pass gets it, also while the executor of
+// the step is attached again. A read that ran may run again.
+//
+// A step with a name is the same with any arguments: a new pass that calls it with others
+// gets the recorded outcome. After a pass was denied for a name, its numbers no longer
+// match those of earlier passes, because it counted the denied call too. The pass then gets
+// outcomes of that name for equal arguments only, and no other write with the name runs in
+// it.
 package calls
 
 import (
@@ -215,8 +225,7 @@ func begin(
 			if ended(&run) {
 				return runEnded(&run)
 			}
-			b := beginning{tx: tx, liveness: engine.Liveness, run: &run, call: prepared}
-			answer, err = b.answer(ctx)
+			answer, err = newBeginning(tx, engine, &run, prepared).answer(ctx)
 			return err
 		})
 		if errors.As(err, &undecided) {

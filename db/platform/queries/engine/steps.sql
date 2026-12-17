@@ -41,7 +41,10 @@ SELECT * FROM engine_steps WHERE run_id = ? ORDER BY seq;
 UPDATE engine_steps
 SET pass_id = sqlc.narg(pass_id),
     occurrence = sqlc.narg(occurrence),
+    args_hash = sqlc.narg(args_hash),
+    effect = sqlc.arg(effect),
     status = sqlc.arg(status),
+    input_ref = sqlc.narg(input_ref),
     effective_input_ref = sqlc.narg(effective_input_ref),
     output_ref = sqlc.narg(output_ref),
     is_error = sqlc.arg(is_error),
@@ -83,25 +86,84 @@ SELECT count(*) FROM engine_steps
 WHERE run_id = sqlc.arg(run_id) AND step_key >= sqlc.arg(from_key) AND step_key < sqlc.arg(to_key);
 
 -- name: ListStepsByOccurrence :many
+-- Not those that the pass has or had: a pass gets a step once. (A count, because sqlc does
+-- not see the parameters in a NOT EXISTS.)
 SELECT * FROM engine_steps
-WHERE run_id = sqlc.arg(run_id) AND occurrence = sqlc.arg(occurrence)
+WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.occurrence = sqlc.arg(occurrence)
+  AND engine_steps.step_key >= sqlc.arg(from_key) AND engine_steps.step_key < sqlc.arg(to_key)
+  AND engine_steps.pass_id <> sqlc.arg(pass_id)
+  AND (SELECT count(*) FROM engine_taken_calls
+       WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
+         AND engine_taken_calls.pass_id = sqlc.arg(pass_id)) = 0
+ORDER BY seq;
+
+-- name: ListOpenWrites :many
+SELECT * FROM engine_steps
+WHERE run_id = sqlc.arg(run_id) AND status IN ('running', 'in_doubt') AND effect = 'write'
   AND step_key >= sqlc.arg(from_key) AND step_key < sqlc.arg(to_key)
 ORDER BY seq;
 
--- name: ListStepsInDoubt :many
+-- name: ListStepsDenied :many
+-- The steps for which the pass was denied. They are few, unlike the steps of a call key:
+-- the + keeps SQLite from searching by the key.
 SELECT * FROM engine_steps
-WHERE run_id = sqlc.arg(run_id) AND status = 'in_doubt'
-  AND step_key >= sqlc.arg(from_key) AND step_key < sqlc.arg(to_key)
+WHERE engine_steps.run_id = sqlc.arg(run_id)
+  AND engine_steps.seq IN (
+      SELECT engine_denied_calls.seq FROM engine_denied_calls
+      WHERE engine_denied_calls.run_id = sqlc.arg(run_id) AND engine_denied_calls.pass_id = sqlc.arg(pass_id))
+  AND +engine_steps.step_key >= CAST(sqlc.arg(from_key) AS TEXT)
+  AND +engine_steps.step_key < CAST(sqlc.arg(to_key) AS TEXT)
 ORDER BY seq;
+
+-- name: ListStepsOwed :many
+-- ListStepsDenied without the steps that the pass has or had.
+SELECT * FROM engine_steps
+WHERE engine_steps.run_id = sqlc.arg(run_id)
+  AND engine_steps.seq IN (
+      SELECT engine_denied_calls.seq FROM engine_denied_calls
+      WHERE engine_denied_calls.run_id = sqlc.arg(run_id) AND engine_denied_calls.pass_id = sqlc.arg(pass_id))
+  AND +engine_steps.step_key >= CAST(sqlc.arg(from_key) AS TEXT)
+  AND +engine_steps.step_key < CAST(sqlc.arg(to_key) AS TEXT)
+  AND engine_steps.pass_id <> sqlc.arg(pass_id)
+  AND (SELECT count(*) FROM engine_taken_calls
+       WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
+         AND engine_taken_calls.pass_id = sqlc.arg(pass_id)) = 0
+ORDER BY seq;
+
+-- name: NextExecutorWithResults :one
+-- The executors of a run one by one, each with one search: a run has few of them, and
+-- each can have thousands of steps.
+SELECT CAST(executor_id AS TEXT) FROM engine_steps
+WHERE run_id = sqlc.arg(run_id) AND executor_id > sqlc.arg(after_executor_id)
+  AND status IN ('completed', 'replayed')
+ORDER BY executor_id
+LIMIT 1;
+
+-- name: GetOldestResult :one
+-- The executor's oldest step with a result for a call, that the pass never had.
+SELECT * FROM engine_steps
+WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.seq = (
+    SELECT min(result.seq) FROM engine_steps AS result
+    WHERE result.run_id = sqlc.arg(run_id) AND result.executor_id = sqlc.arg(executor_id)
+      AND result.status IN ('completed', 'replayed')
+      AND result.step_key >= sqlc.arg(from_key) AND result.step_key < sqlc.arg(to_key)
+      AND result.kind = sqlc.arg(kind) AND result.server IS sqlc.narg(server)
+      AND result.tool IS sqlc.narg(tool) AND result.step_name IS sqlc.narg(step_name)
+      AND result.args_hash = sqlc.arg(args_hash) AND result.pass_id <> sqlc.arg(pass_id)
+      AND (SELECT count(*) FROM engine_taken_calls
+           WHERE engine_taken_calls.run_id = result.run_id AND engine_taken_calls.seq = result.seq
+             AND engine_taken_calls.pass_id = sqlc.arg(pass_id)) = 0);
 
 -- name: InsertTakenCall :exec
-INSERT INTO engine_taken_calls (run_id, client_call_id, seq)
-VALUES (sqlc.arg(run_id), sqlc.arg(client_call_id), sqlc.arg(seq));
+INSERT INTO engine_taken_calls (run_id, client_call_id, pass_id, seq)
+VALUES (sqlc.arg(run_id), sqlc.arg(client_call_id), sqlc.arg(pass_id), sqlc.arg(seq));
 
--- name: GetTakenStep :one
--- The step that a call of an earlier pass had before a later pass took it over.
-SELECT engine_steps.* FROM engine_steps
-JOIN engine_taken_calls ON engine_taken_calls.run_id = engine_steps.run_id
-    AND engine_taken_calls.seq = engine_steps.seq
-WHERE engine_taken_calls.run_id = sqlc.arg(run_id)
-  AND engine_taken_calls.client_call_id = sqlc.arg(client_call_id);
+-- name: GetTakenCall :one
+SELECT * FROM engine_taken_calls WHERE run_id = ? AND client_call_id = ?;
+
+-- name: InsertDeniedCall :exec
+INSERT INTO engine_denied_calls (run_id, client_call_id, pass_id, seq)
+VALUES (sqlc.arg(run_id), sqlc.arg(client_call_id), sqlc.arg(pass_id), sqlc.arg(seq));
+
+-- name: GetDeniedCall :one
+SELECT * FROM engine_denied_calls WHERE run_id = ? AND client_call_id = ?;

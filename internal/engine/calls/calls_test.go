@@ -105,6 +105,16 @@ func (a *agent) readCall(args string) *calls.Call {
 	return c
 }
 
+// stepCall returns the agent's next call of the SDK step with this name, a write.
+func (a *agent) stepCall(name, args string) *calls.Call {
+	c := a.mergeCall(args)
+	a.occurrence[args]--
+	a.occurrence[name]++
+	c.Kind, c.Server, c.Tool, c.StepName = journal.StepKindStep, nil, nil, &name
+	c.Occurrence = a.occurrence[name]
+	return c
+}
+
 func (f *fixture) begin(t *testing.T, c *calls.Call) calls.Answer {
 	t.Helper()
 	answer, err := calls.Begin(context.Background(), f.engine, f.project, f.run.ID, c)
@@ -510,23 +520,329 @@ func TestANewPassGetsTheRecordedError(t *testing.T) {
 func TestStepsWithNames(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, shortGrace)
-	named := func(a *agent, name, args string) *calls.Call {
-		c := a.mergeCall(args)
-		c.Kind, c.Server, c.Tool, c.StepName, c.Occurrence = journal.StepKindStep, nil, nil, &name, 1
-		return c
-	}
 	var up upstream
 	first := f.attach(t, "sdk-1")
-	up.run(t, f, named(first, "charge#1", `{"n":1}`))
-	up.run(t, f, named(first, "charge", `{"n":2}`))
+	up.run(t, f, first.stepCall("charge#1", `{"n":1}`))
+	up.run(t, f, first.stepCall("charge", `{"n":2}`))
 	first.die()
 	assert.Equal(t, []string{"charge#1#1", "charge#2"}, f.stepKeys(t))
 
 	second := f.attach(t, "sdk-2")
-	answer := up.run(t, f, named(second, "charge", `{"n":3}`))
+	answer := up.run(t, f, second.stepCall("charge", `{"n":3}`))
 	assert.Equal(t, calls.ActionReplay, answer.Action)
 	assert.JSONEq(t, `{"call":2}`, string(answer.Value))
 	assert.Equal(t, 2, up.calls)
+}
+
+// A call that was denied because an equal write was in doubt does not run later, when the
+// result of that write is known: the agent that tries again gets the result. It does so
+// whether the pass that made the write stays away or attaches again (#455).
+func TestARetryAfterADenialNeverRuns(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name                        string
+		backBefore, backAfterResult bool
+	}{
+		{name: "the first pass stays away"},
+		{name: "the first pass is back before its result", backBefore: true},
+		{name: "the first pass is back after its result", backAfterResult: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, shortGrace)
+			first := f.attach(t, "shim-1")
+			lost := first.mergeCall(`{"pr":1}`)
+			began := f.begin(t, lost)
+			require.Equal(t, calls.ActionExecute, began.Action)
+			first.die()
+
+			second := f.attach(t, "shim-2")
+			denied := second.mergeCall(`{"pr":1}`)
+			require.Equal(t, calls.ActionDeny, f.begin(t, denied).Action)
+			if tt.backBefore {
+				f.attach(t, "shim-1")
+			}
+			for _, c := range []*calls.Call{denied, second.mergeCall(`{"pr":1}`)} {
+				answer := f.begin(t, c)
+				assert.Equal(t, calls.ActionDeny, answer.Action)
+				assert.Contains(t, answer.Reason, "may have run")
+			}
+
+			done := f.complete(t, &began, lost.ClientCallID, `{"merged":true}`)
+			if tt.backAfterResult {
+				f.attach(t, "shim-1")
+			}
+			assert.Equal(t, calls.ActionDeny, f.begin(t, denied).Action, "a denied call stays denied")
+			retry := second.mergeCall(`{"pr":1}`)
+			for range 2 {
+				answer := f.begin(t, retry)
+				assert.Equal(t, calls.ActionReplay, answer.Action)
+				assert.JSONEq(t, `{"merged":true}`, string(answer.Value))
+				assert.Equal(t, began.Step.Seq, answer.Step.Seq)
+				assert.True(t, answer.Step.Resumed)
+			}
+			assert.Contains(t, f.begin(t, denied).Reason, "Make the call again")
+
+			// The first pass does not lose its result to the second.
+			again := f.complete(t, &began, lost.ClientCallID, `{"merged":true}`)
+			assert.Equal(t, done.Output, again.Output)
+			if tt.backBefore || tt.backAfterResult {
+				assert.Equal(t, calls.ActionReplay, f.begin(t, lost).Action)
+			}
+			assert.Equal(t, calls.ActionExecute, f.begin(t, second.mergeCall(`{"pr":1}`)).Action, "a further call is new")
+		})
+	}
+}
+
+// The late error of a write in doubt is its outcome too: the pass that was denied gets it
+// once, and its agent then decides with it.
+func TestALateErrorAfterADenial(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	first := f.attach(t, "shim-1")
+	lost := first.mergeCall(`{}`)
+	began := f.begin(t, lost)
+	first.die()
+	second := f.attach(t, "shim-2")
+	require.Equal(t, calls.ActionDeny, f.begin(t, second.mergeCall(`{}`)).Action)
+
+	f.attach(t, "shim-1")
+	refused := "connection refused"
+	_, err := calls.Complete(context.Background(), f.engine, f.project, f.run.ID, began.Step.Seq,
+		&calls.Completion{ClientCallID: lost.ClientCallID, Error: &refused})
+	require.NoError(t, err)
+	c := second.mergeCall(`{}`)
+	for range 2 {
+		answer := f.begin(t, c)
+		assert.Equal(t, calls.ActionDeny, answer.Action)
+		assert.Equal(t, refused, answer.Reason)
+	}
+	assert.Equal(t, calls.ActionExecute, f.begin(t, second.mergeCall(`{}`)).Action)
+}
+
+// A new pass gets every result that the dead passes left for a call, also when denials
+// moved their numbers: the occurrence of a step is then not the number that the new pass
+// counts.
+func TestANewPassGetsResultsOfOtherOccurrences(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	first := f.attach(t, "shim-1")
+	lost := first.mergeCall(`{}`)
+	began := f.begin(t, lost)
+	first.die()
+	second := f.attach(t, "shim-2")
+	for range 2 {
+		require.Equal(t, calls.ActionDeny, f.begin(t, second.mergeCall(`{}`)).Action)
+	}
+	f.complete(t, &began, lost.ClientCallID, `"first"`)
+	require.Equal(t, calls.ActionReplay, f.begin(t, second.mergeCall(`{}`)).Action)
+	c := second.mergeCall(`{}`)
+	answer := f.begin(t, c)
+	require.Equal(t, calls.ActionExecute, answer.Action)
+	require.Equal(t, int64(4), *answer.Step.Occurrence)
+	f.complete(t, &answer, c.ClientCallID, `"second"`)
+	second.die()
+
+	third := f.attach(t, "shim-3")
+	for _, want := range []string{`"first"`, `"second"`} {
+		c := third.mergeCall(`{}`)
+		for range 2 {
+			answer := f.begin(t, c)
+			assert.Equal(t, calls.ActionReplay, answer.Action)
+			assert.Equal(t, want, string(answer.Value))
+		}
+	}
+	assert.Equal(t, calls.ActionExecute, f.begin(t, third.mergeCall(`{}`)).Action)
+}
+
+// A pass whose connection broke had the result of its own call. It does not get it as the
+// result of its next one when the pass that took the step over dies.
+func TestAPassDoesNotGetAStepTwice(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	var up upstream
+	first := f.attach(t, "shim-1")
+	up.run(t, f, first.mergeCall(`{}`))
+	first.die()
+	second := f.attach(t, "shim-2")
+	require.Equal(t, calls.ActionReplay, up.run(t, f, second.mergeCall(`{}`)).Action)
+	f.attach(t, "shim-1")
+	second.die()
+	assert.Equal(t, calls.ActionExecute, up.run(t, f, first.mergeCall(`{}`)).Action)
+}
+
+// Both passes live, and one waits for the result of its write that a broken connection put
+// in doubt: the other pass does not run the same write beside it.
+func TestAWriteInDoubtOfALivePass(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	first := f.attach(t, "shim-1")
+	c := first.mergeCall(`{}`)
+	began := f.begin(t, c)
+	first.die()
+	f.attach(t, "shim-1")
+
+	second := f.attach(t, "shim-2")
+	for _, other := range []*calls.Call{second.mergeCall(`{}`), first.mergeCall(`{}`)} {
+		answer := f.begin(t, other)
+		assert.Equal(t, calls.ActionDeny, answer.Action)
+		assert.Equal(t, began.Step.Seq, answer.Step.Seq)
+	}
+	f.complete(t, &began, c.ClientCallID, `"done"`)
+	assert.Equal(t, calls.ActionExecute, f.begin(t, first.mergeCall(`{}`)).Action,
+		"the first pass had the result itself, so its next call is a new one")
+}
+
+// The step key holds 64 bits of the hash of the arguments. Calls with other arguments that
+// share them are other calls.
+func TestCallsWhoseStepKeysCollide(t *testing.T) {
+	t.Parallel()
+	for _, status := range []journal.StepStatus{journal.StepStatusCompleted, journal.StepStatusInDoubt} {
+		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, shortGrace)
+			first := f.attach(t, "shim-1")
+			c := first.mergeCall(`{"pr":1}`)
+			began := f.begin(t, c)
+			if status == journal.StepStatusCompleted {
+				f.complete(t, &began, c.ClientCallID, `{}`)
+			}
+			first.die()
+			require.Equal(t, status, f.detail(t).Steps[0].Status)
+			f.exec(t, `UPDATE engine_steps SET args_hash = substr(args_hash, 1, 16) || printf('%048d', 0)`)
+
+			answer := f.begin(t, f.attach(t, "shim-2").mergeCall(`{"pr":1}`))
+			assert.Equal(t, calls.ActionExecute, answer.Action)
+			assert.Equal(t, strings.TrimSuffix(began.Step.StepKey, "1")+"2", answer.Step.StepKey)
+		})
+	}
+}
+
+// An SDK step is its name and number, so a new pass that calls it with other arguments
+// gets its recorded result, and the step shows that they differed.
+func TestANamedStepWithOtherArguments(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	var up upstream
+	first := f.attach(t, "sdk-1")
+	up.run(t, f, first.stepCall("charge", `{"at":1}`))
+	first.die()
+
+	for i, tt := range []struct {
+		args     string
+		diverged bool
+	}{{`{"at":2}`, true}, {`{"at":1}`, false}} {
+		pass := f.attach(t, fmt.Sprintf("sdk-%d", i+2))
+		c := pass.stepCall("charge", tt.args)
+		for range 2 {
+			answer := up.run(t, f, c)
+			assert.Equal(t, calls.ActionReplay, answer.Action)
+			assert.JSONEq(t, `{"call":1}`, string(answer.Value))
+			assert.Equal(t, tt.diverged, answer.Step.Diverged)
+			assert.JSONEq(t, `{"at":1}`, string(answer.Step.Input.Value), "the arguments that gave the result")
+		}
+		pass.die()
+	}
+	assert.Equal(t, 1, up.calls)
+}
+
+// A named read that runs again runs with the arguments of the call that runs it, and the
+// journal and the span show those.
+func TestANamedReadRunsAgainWithItsNewArguments(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	read, write := journal.StepEffectRead, journal.StepEffectWrite
+	first := f.attach(t, "sdk-1")
+	c := first.stepCall("fetch", `{"at":1}`)
+	c.EffectHint = &read
+	began := f.begin(t, c)
+	first.die()
+
+	second := f.attach(t, "sdk-2")
+	c = second.stepCall("fetch", `{"at":2}`)
+	c.EffectHint = &write
+	for range 2 {
+		answer := f.begin(t, c)
+		assert.Equal(t, calls.ActionExecute, answer.Action)
+		assert.JSONEq(t, `{"at":2}`, string(answer.Value))
+		assert.Equal(t, began.Step.Seq, answer.Step.Seq)
+		assert.True(t, answer.Step.Diverged)
+	}
+	span, err := f.db.GetSpanPayload(context.Background(), store.BoundScope(f.project), f.run.TraceID, f.spans(t)[0].ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"at":2}`, string(span.Input))
+	assert.Contains(t, string(span.Metadata), `"effect":"write"`)
+
+	// The new pass said that the step writes, so it is in doubt when that pass dies.
+	second.die()
+	assert.Equal(t, calls.ActionDeny, f.begin(t, f.attach(t, "sdk-3").stepCall("fetch", `{"at":2}`)).Action)
+}
+
+// A read that the new pass calls a write does not run again beside an equal write in doubt.
+func TestAReadDoesNotRunAgainAsAWriteInDoubt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	first := f.attach(t, "sdk-1")
+	f.begin(t, first.stepCall("sync", `{}`))
+	c := first.stepCall("sync", `{}`)
+	read := journal.StepEffectRead
+	c.EffectHint = &read
+	f.begin(t, c)
+	first.die()
+
+	second := f.attach(t, "sdk-2")
+	for range 2 {
+		assert.Equal(t, calls.ActionDeny, f.begin(t, second.stepCall("sync", `{}`)).Action)
+	}
+}
+
+// After a pass was denied for a step name, it counted one call more than the earlier pass,
+// so the number of a call says nothing: the pass gets recorded outcomes for equal arguments
+// only, and no other write with the name runs in it. The next pass counts from 1 again.
+func TestANamedWriteAfterADenial(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	first := f.attach(t, "sdk-1")
+	lost := first.stepCall("charge", `{"user":1}`)
+	began := f.begin(t, lost)
+	other := first.stepCall("charge", `{"user":2,"at":1}`)
+	answer := f.begin(t, other)
+	f.complete(t, &answer, other.ClientCallID, `"charged 2"`)
+	first.die()
+
+	second := f.attach(t, "sdk-2")
+	user1, user2 := `{"user":1}`, `{"user":2,"at":2}`
+	for _, args := range []string{user1, user1, user2} {
+		answer := f.begin(t, second.stepCall("charge", args))
+		assert.Equal(t, calls.ActionDeny, answer.Action)
+		assert.Contains(t, answer.Reason, "may have run")
+	}
+	f.complete(t, &began, lost.ClientCallID, `"charged 1"`)
+	for _, tt := range []struct {
+		args string
+		want calls.Action
+	}{{user2, calls.ActionDeny}, {user1, calls.ActionReplay}, {user2, calls.ActionDeny}} {
+		c := second.stepCall("charge", tt.args)
+		for range 2 {
+			answer := f.begin(t, c)
+			assert.Equal(t, tt.want, answer.Action)
+			if tt.want == calls.ActionReplay {
+				assert.Equal(t, `"charged 1"`, string(answer.Value))
+			} else {
+				assert.Contains(t, answer.Reason, "other arguments")
+			}
+		}
+	}
+	second.die()
+
+	third := f.attach(t, "sdk-3")
+	for _, tt := range []struct{ args, want string }{{user1, `"charged 1"`}, {user2, `"charged 2"`}} {
+		answer := f.begin(t, third.stepCall("charge", tt.args))
+		assert.Equal(t, calls.ActionReplay, answer.Action)
+		assert.Equal(t, tt.want, string(answer.Value))
+	}
+	assert.Equal(t, calls.ActionExecute, f.begin(t, third.stepCall("charge", `{"user":3}`)).Action)
 }
 
 // The server runs a call only for an executor that is attached in the transaction that
@@ -607,6 +923,41 @@ func TestANewPassDuringTheStartGrace(t *testing.T) {
 					want = time.Second
 				}
 				assert.Equal(t, want, time.Since(start))
+			})
+		})
+	}
+}
+
+// During the start grace, a write of the old pass still runs for all that the journal knows.
+// An equal write of the new pass waits until it is in doubt or its pass is back, whatever
+// occurrence the passes counted.
+func TestAnEqualWriteDuringTheStartGrace(t *testing.T) {
+	t.Parallel()
+	for _, comesBack := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the old pass comes back %v", comesBack), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				const grace = 3 * time.Second
+				f := newFixture(t, grace)
+				running := f.attach(t, "shim-1").mergeCall(`{}`)
+				running.Occurrence = 2
+				require.Equal(t, calls.ActionExecute, f.begin(t, running).Action)
+
+				f.engine.Close()
+				f.engine = supervisor.New(f.db, grace)
+				defer f.engine.Close()
+				second := f.attach(t, "shim-2")
+				want := calls.ActionDeny
+				var wg sync.WaitGroup
+				defer wg.Wait()
+				if comesBack {
+					want = calls.ActionExecute
+					wg.Go(func() {
+						time.Sleep(time.Second)
+						f.attach(t, "shim-1")
+					})
+				}
+				assert.Equal(t, want, f.begin(t, second.mergeCall(`{}`)).Action)
 			})
 		})
 	}

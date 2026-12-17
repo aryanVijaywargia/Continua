@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 )
@@ -17,6 +19,15 @@ type beginning struct {
 	liveness func(executorID string) supervisor.Liveness
 	run      *journal.Run
 	call     *newCall
+	// lookup is the call for the lookups of the steps of other passes.
+	lookup *journal.PassCall
+}
+
+func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Run, c *newCall) *beginning {
+	return &beginning{tx: tx, liveness: engine.Liveness, run: run, call: c, lookup: &journal.PassCall{
+		RunID: run.ID, PassID: c.PassID, Key: c.key, Kind: c.Kind, Server: c.Server, Tool: c.Tool,
+		StepName: c.StepName, ArgsHash: c.argsHash,
+	}}
 }
 
 // answer finds or makes the step of the call, and answers for it.
@@ -27,85 +38,119 @@ func (b *beginning) answer(ctx context.Context) (Answer, error) {
 	if err := b.tx.TouchRun(ctx, b.run.ID); err != nil {
 		return Answer{}, err
 	}
-	if a, found, err := b.resumed(ctx); found || err != nil {
-		return a, err
-	}
-	if a, found, err := b.heldUp(ctx); found || err != nil {
-		return a, err
+	for _, find := range []func(context.Context) (Answer, bool, error){
+		b.sameOccurrence, b.owed, b.leftOver, b.heldUp,
+	} {
+		if a, found, err := find(ctx); found || err != nil {
+			return a, err
+		}
 	}
 	return b.begun(ctx)
 }
 
-// repeated answers a begin that the caller sent before, for the step as it is. It changes
-// nothing and takes no decision: only a claim does (#588).
+// repeated answers a begin that the caller sent before, for its step as it is now. It
+// changes nothing and takes no decision: only a claim does (#588).
 func (b *beginning) repeated(ctx context.Context) (a Answer, found bool, err error) {
-	st, err := b.tx.TakenStep(ctx, b.run.ID, b.call.ClientCallID)
-	if err == nil {
-		return deny(&st, "A later pass of the run took this call over."), true, nil
+	for _, known := range []struct {
+		step   func(ctx context.Context, runID uuid.UUID, clientCallID string) (journal.Step, error)
+		answer func(context.Context, *journal.Step) (Answer, error)
+	}{
+		{b.tx.StepByClientCallID, b.answerHolder},
+		{b.tx.TakenStep, b.answerFormerHolder},
+		{b.tx.DeniedStep, b.answerDenied},
+	} {
+		st, err := known.step(ctx, b.run.ID, b.call.ClientCallID)
+		if errors.Is(err, journal.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return Answer{}, false, err
+		}
+		if !b.sameCall(&st) {
+			return Answer{}, false, b.reused()
+		}
+		a, err := known.answer(ctx, &st)
+		return a, true, err
 	}
-	if !errors.Is(err, journal.ErrNotFound) {
-		return Answer{}, false, err
-	}
-	st, err = b.tx.StepByClientCallID(ctx, b.run.ID, b.call.ClientCallID)
-	if errors.Is(err, journal.ErrNotFound) {
-		return Answer{}, false, nil
-	}
-	if err != nil {
-		return Answer{}, false, err
-	}
-	// Another call with this id would get the answer of this one.
-	if !equal(st.ExecutorID, &b.call.ExecutorID) || !equal(st.PassID, &b.call.PassID) ||
-		!equal(st.Occurrence, &b.call.Occurrence) || !equal(st.ArgsHash, &b.call.argsHash) || !b.sameCallee(&st) {
-		return Answer{}, false, fmt.Errorf("%s of run %s: %w", b.call.ClientCallID, b.run.ID, ErrCallIDReused)
-	}
-	a, err = b.answerFor(ctx, &st)
-	return a, true, err
+	return Answer{}, false, nil
 }
 
-// resumed gives the call the step that an earlier pass left for it: the first one with its
-// call key and occurrence whose executor is gone.
-func (b *beginning) resumed(ctx context.Context) (a Answer, found bool, err error) {
-	steps, err := b.tx.StepsByOccurrence(ctx, b.run.ID, b.call.key, b.call.Occurrence)
+// reused reports that another call has the id of this one, and would get its answer.
+func (b *beginning) reused() error {
+	return fmt.Errorf("%s of run %s: %w", b.call.ClientCallID, b.run.ID, ErrCallIDReused)
+}
+
+func (b *beginning) answerHolder(ctx context.Context, st *journal.Step) (Answer, error) {
+	// A step that the call resumed keeps the occurrence that the earlier pass counted.
+	if !equal(st.ExecutorID, &b.call.ExecutorID) || !equal(st.PassID, &b.call.PassID) ||
+		!st.Resumed && !equal(st.Occurrence, &b.call.Occurrence) {
+		return Answer{}, b.reused()
+	}
+	return b.answerFor(ctx, st)
+}
+
+func (b *beginning) answerFormerHolder(ctx context.Context, st *journal.Step) (Answer, error) {
+	if hasOutcome(st) && b.sameArgs(st) {
+		return b.answerFor(ctx, st)
+	}
+	return deny(st, "A later pass of the run took this call over."), nil
+}
+
+func (b *beginning) answerDenied(ctx context.Context, st *journal.Step) (Answer, error) {
+	switch {
+	case !hasOutcome(st):
+		return b.answerFor(ctx, st)
+	case !b.sameArgs(st):
+		return deny(st, otherArguments), nil
+	}
+	return deny(st, "The same call was in doubt when this one began, so this one was denied. "+
+		"Its outcome is known now. Make the call again."), nil
+}
+
+// otherArguments denies a write with a name in a pass that was denied for that name.
+const otherArguments = "A step with this name was in doubt in this pass. It had other arguments, so this call may be " +
+	"that step or another one. No call with other arguments runs in this pass. Start the program again."
+
+// sameOccurrence gives the call the step that an earlier pass left for it: the first one
+// with its call key and occurrence whose executor is gone. A step with a name is the same
+// with other arguments too, unless the pass was denied for that name: it then counted the
+// denied calls, so its numbers are no longer those of the earlier pass.
+func (b *beginning) sameOccurrence(ctx context.Context) (a Answer, found bool, err error) {
+	steps, err := b.tx.StepsByOccurrence(ctx, b.lookup, b.call.Occurrence)
 	if err != nil {
 		return Answer{}, false, err
 	}
 	for i := range steps {
 		st := &steps[i]
-		if st.ExecutorID == nil || !b.sameCallee(st) {
+		if st.ExecutorID == nil || !b.sameCall(st) {
 			continue
 		}
-		switch b.liveness(*st.ExecutorID) {
-		case supervisor.LivenessLive:
+		if !b.sameArgs(st) {
+			if denied, err := b.tx.StepsDenied(ctx, b.lookup); err != nil {
+				return Answer{}, false, err
+			} else if len(denied) > 0 {
+				continue
+			}
+		}
+		if gone, err := b.gone(*st.ExecutorID); err != nil {
+			return Answer{}, false, err
+		} else if !gone {
 			continue
-		case supervisor.LivenessUnknown:
-			return Answer{}, false, undecidedError{executorID: *st.ExecutorID}
-		case supervisor.LivenessGone:
 		}
 		switch st.Status {
-		case journal.StepStatusCompleted, journal.StepStatusReplayed:
-			st.Resumed = true
-			a, err := b.take(ctx, st)
+		case journal.StepStatusCompleted, journal.StepStatusReplayed, journal.StepStatusFailed:
+			a, err := b.resume(ctx, st)
 			return a, true, err
 		case journal.StepStatusRunning:
-			if st.Effect != journal.StepEffectRead {
-				// A gone executor has no running write: the supervisor marked it.
-				return Answer{}, false, fmt.Errorf("step %d of run %s runs without an executor", st.Seq, st.RunID)
+			// The call can be a write for this pass.
+			if a, found, err := b.heldUp(ctx); found || err != nil {
+				return a, found, err
 			}
-			now := b.tx.Now()
-			st.Attempt++
-			st.StartedAt = &now
-			a, err := b.take(ctx, st)
-			if err != nil {
-				return Answer{}, false, err
-			}
-			err = b.tx.UpdateStepSpan(ctx, b.run.TraceID, st.SpanID, &journal.SpanState{Status: spanRunning, StartTime: now})
-			return a, true, err
-		case journal.StepStatusFailed:
-			a, err := b.take(ctx, st)
+			a, err := b.runAgain(ctx, st)
 			return a, true, err
 		case journal.StepStatusInDoubt:
 			// The step stays with its call, whose late result can still settle it.
-			a, err := b.answerFor(ctx, st)
+			a, err := b.deny(ctx, st, inDoubt)
 			return a, true, err
 		case journal.StepStatusAwaitingGate, journal.StepStatusPending, journal.StepStatusAbandoned,
 			journal.StepStatusSuperseded:
@@ -113,6 +158,97 @@ func (b *beginning) resumed(ctx context.Context) (a Answer, found bool, err erro
 		}
 	}
 	return Answer{}, false, nil
+}
+
+// gone reports whether the executor is gone. It fails while nobody knows.
+func (b *beginning) gone(executorID string) (bool, error) {
+	liveness := b.liveness(executorID)
+	if liveness == supervisor.LivenessUnknown {
+		return false, undecidedError{executorID: executorID}
+	}
+	return liveness == supervisor.LivenessGone, nil
+}
+
+// owed gives the call the outcome of a step for which the pass was denied: the agent makes
+// the denied call again, and counts it as another occurrence. The executor of the step can
+// be live, because it attached again to report the outcome.
+func (b *beginning) owed(ctx context.Context) (a Answer, found bool, err error) {
+	steps, err := b.tx.StepsOwed(ctx, b.lookup)
+	if err != nil {
+		return Answer{}, false, err
+	}
+	for i := range steps {
+		if st := &steps[i]; b.sameCall(st) && b.sameArgs(st) && hasOutcome(st) {
+			a, err := b.resume(ctx, st)
+			return a, true, err
+		}
+	}
+	return Answer{}, false, nil
+}
+
+// leftOver gives the call the oldest result that a dead pass left for it at any other
+// occurrence. Passes do not count the same: a pass that was denied made its call more
+// often, and two passes that lived at the same time had the same numbers.
+func (b *beginning) leftOver(ctx context.Context) (a Answer, found bool, err error) {
+	var oldest *journal.Step
+	for executorID := ""; ; {
+		executorID, err = b.tx.NextExecutorWithResults(ctx, b.run.ID, executorID)
+		if errors.Is(err, journal.ErrNotFound) {
+			break
+		}
+		if err != nil {
+			return Answer{}, false, err
+		}
+		if b.liveness(executorID) == supervisor.LivenessLive {
+			continue
+		}
+		st, err := b.tx.OldestResult(ctx, b.lookup, executorID)
+		if errors.Is(err, journal.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return Answer{}, false, err
+		}
+		if gone, err := b.gone(executorID); err != nil {
+			return Answer{}, false, err
+		} else if gone && (oldest == nil || st.Seq < oldest.Seq) {
+			oldest = &st
+		}
+	}
+	if oldest == nil {
+		return Answer{}, false, nil
+	}
+	a, err = b.resume(ctx, oldest)
+	return a, true, err
+}
+
+// resume gives the call the outcome of a step of an earlier pass.
+func (b *beginning) resume(ctx context.Context, st *journal.Step) (Answer, error) {
+	st.Resumed, st.Diverged = true, !b.sameArgs(st)
+	return b.take(ctx, st)
+}
+
+// runAgain gives the call a read that ran when its executor died. The read runs with the
+// arguments and the effect of this call: those of a step with a name can differ.
+func (b *beginning) runAgain(ctx context.Context, st *journal.Step) (Answer, error) {
+	if st.Effect != journal.StepEffectRead {
+		// A gone executor has no running write: the supervisor marked it.
+		return Answer{}, fmt.Errorf("step %d of run %s runs without an executor", st.Seq, st.RunID)
+	}
+	input, err := b.tx.PutPayload(ctx, b.call.input)
+	if err != nil {
+		return Answer{}, err
+	}
+	now := b.tx.Now()
+	st.Diverged = !b.sameArgs(st)
+	st.Input, st.ArgsHash, st.Effect = &input, &b.call.argsHash, b.call.effect()
+	st.Attempt++
+	st.StartedAt = &now
+	a, err := b.take(ctx, st)
+	if err != nil {
+		return Answer{}, err
+	}
+	return a, b.openSpan(ctx, st, now)
 }
 
 // take gives the step to the call, so no other pass resumes it.
@@ -129,41 +265,73 @@ func (b *beginning) take(ctx context.Context, st *journal.Step) (Answer, error) 
 	return b.answerFor(ctx, &updated)
 }
 
-// heldUp denies a write while an identical call of a dead pass is in doubt.
+// heldUp denies a write while an equal write of the run is in doubt, also when the executor
+// of that one is live again: its result is still not known. It fails while nobody knows
+// whether an equal write that runs is in doubt. A step with a name is equal with any
+// arguments, and after a denial nothing tells the calls of that name in the pass apart:
+// those that found no outcome with their arguments stay denied until the next pass.
 func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error) {
 	if b.call.effect() != journal.StepEffectWrite {
 		return Answer{}, false, nil
 	}
-	steps, err := b.tx.StepsInDoubt(ctx, b.run.ID, b.call.key)
+	open, err := b.tx.OpenWrites(ctx, b.lookup)
 	if err != nil {
 		return Answer{}, false, err
 	}
-	for i := range steps {
-		st := &steps[i]
-		if !b.sameCallee(st) {
-			continue
-		}
-		if st.ExecutorID != nil {
-			switch b.liveness(*st.ExecutorID) {
-			case supervisor.LivenessLive:
-				// It attached again and reports the result itself.
-				continue
-			case supervisor.LivenessUnknown:
-				return Answer{}, false, undecidedError{executorID: *st.ExecutorID}
-			case supervisor.LivenessGone:
+	for i := range open {
+		st := &open[i]
+		switch {
+		case !b.sameCall(st):
+		case st.Status == journal.StepStatusInDoubt:
+			a, err := b.deny(ctx, st, inDoubt)
+			return a, true, err
+		case st.ExecutorID != nil:
+			if _, err := b.gone(*st.ExecutorID); err != nil {
+				return Answer{}, false, err
 			}
 		}
-		a, err := b.answerFor(ctx, st)
-		return a, true, err
+	}
+	if b.call.StepName == nil {
+		return Answer{}, false, nil
+	}
+	denied, err := b.tx.StepsDenied(ctx, b.lookup)
+	if err != nil {
+		return Answer{}, false, err
+	}
+	for i := range denied {
+		if b.sameCall(&denied[i]) {
+			a, err := b.deny(ctx, &denied[i], otherArguments)
+			return a, true, err
+		}
 	}
 	return Answer{}, false, nil
 }
 
-// sameCallee reports whether the step called the same server and tool, or SDK step. Two
-// of them can have one call key, because a name can have the separators of the key.
-func (b *beginning) sameCallee(st *journal.Step) bool {
+// deny denies the call because of the step, for good: a begin that the caller sends again
+// gets no other answer.
+func (b *beginning) deny(ctx context.Context, st *journal.Step, reason string) (Answer, error) {
+	return deny(st, reason), b.tx.DenyCall(ctx, st, b.call.ClientCallID, b.call.PassID)
+}
+
+// sameCall reports whether the step is for the same call: the same SDK step, or the same
+// tool with the same arguments. Two other calls can have one call key, because a name can
+// have the separators of the key and the key has only a part of the hash.
+func (b *beginning) sameCall(st *journal.Step) bool {
 	c := b.call
-	return st.Kind == c.Kind && equal(st.Server, c.Server) && equal(st.Tool, c.Tool) && equal(st.StepName, c.StepName)
+	return st.Kind == c.Kind && equal(st.Server, c.Server) && equal(st.Tool, c.Tool) &&
+		equal(st.StepName, c.StepName) && (c.StepName != nil || b.sameArgs(st))
+}
+
+func (b *beginning) sameArgs(st *journal.Step) bool { return equal(st.ArgsHash, &b.call.argsHash) }
+
+// hasOutcome reports whether the call of the step ended, with a result or an error.
+func hasOutcome(st *journal.Step) bool {
+	switch st.Status {
+	case journal.StepStatusCompleted, journal.StepStatusReplayed, journal.StepStatusFailed:
+		return true
+	default:
+		return false
+	}
 }
 
 func equal[T comparable](a, b *T) bool {
@@ -245,13 +413,16 @@ func (b *beginning) openSpan(ctx context.Context, st *journal.Step, now time.Tim
 	case journal.StepKindStep, journal.StepKindUndo:
 	}
 	parentTrace, parentSpan := c.Trace.parent()
-	return b.tx.InsertStepSpan(ctx, &journal.StepSpan{
+	return b.tx.OpenStepSpan(ctx, &journal.StepSpan{
 		ProjectID: b.run.ProjectID, TraceID: b.run.TraceID, SpanID: st.SpanID,
 		ParentTraceID: parentTrace, ParentSpanID: parentSpan, Name: name, Type: spanType,
 		Input: c.span, Metadata: metadata, Sequence: st.Seq,
 		SpanState: journal.SpanState{Status: spanRunning, StartTime: now},
 	})
 }
+
+// inDoubt denies a call for a step in doubt.
+const inDoubt = "This call may have run, but its result was lost. It does not run again. Check whether it took effect."
 
 // answerFor answers for a step as it is.
 func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, error) {
@@ -270,8 +441,7 @@ func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, er
 		}
 		return deny(st, reason), nil
 	case journal.StepStatusInDoubt:
-		return deny(st, "This call may have run, but its result was lost. It does not run again. "+
-			"Check whether it took effect."), nil
+		return deny(st, inDoubt), nil
 	case journal.StepStatusAbandoned:
 		return deny(st, "The caller gave this call up before it ran."), nil
 	case journal.StepStatusSuperseded:
