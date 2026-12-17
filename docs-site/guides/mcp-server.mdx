@@ -232,6 +232,29 @@ one such as Ollama's `nomic-embed-text`.
 It works over `/v1/mcp` on the default SQLite store, from the same machine or with
 `CONTINUA_AUTH_TOKEN` set. `continua mcp serve` and `continua tools` search by keyword only.
 
+## Search in payloads
+
+With `in_payloads` set to `true`, `search_spans` matches the words of the query in the input
+and output of each span, not in names, status messages and ids. It needs the default SQLite
+store, and it takes no `mode` other than `keyword`.
+
+- The first such search of a project starts a keyword index of its payload text. Each search
+  first reads unread and changed spans for up to 2 seconds, and `index_coverage` in the answer
+  tells how much of the project the index has read. Under 1, matches can be missing.
+- The index reads the first 16 KB of the input and of the output of each span. Words past
+  that point are not found.
+- A span matches when it has every word of the query. The index keeps no word positions, so
+  `user_1` matches a span with `user` and `1` anywhere in its payloads.
+- On 100,000 spans, the index took about 11 MB, and reading them all took about 20 seconds,
+  or 50 seconds with redaction. Ingest goes on meanwhile.
+- With **Redact secrets and PII** on, the index holds the redacted text, so no search can
+  find a secret or tell what it holds. When you change the setting, the next search builds
+  the index again.
+- `continua mcp serve` opens the database read-only. It searches the index that the server
+  built, and does not add to it. The server's own `/v1/mcp` adds to it.
+- With `--no-payloads`, the argument does not exist.
+- A project that never searches payloads has no index, and its ingest does no extra work.
+
 ## Traces can hold hostile text
 
 The traced program writes everything in a trace: the payloads, and also the names, ids, tags

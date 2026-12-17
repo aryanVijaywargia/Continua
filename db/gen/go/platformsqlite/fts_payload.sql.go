@@ -221,7 +221,6 @@ func (q *Queries) ListStalePayloadSpans(ctx context.Context, arg ListStalePayloa
 
 const putPayloadDoc = `-- name: PutPayloadDoc :exec
 INSERT INTO fts_payload_docs (span_rowid, project_id) VALUES (?, ?)
-ON CONFLICT (span_rowid) DO UPDATE SET stale = 0
 `
 
 type PutPayloadDocParams struct {
@@ -231,19 +230,5 @@ type PutPayloadDocParams struct {
 
 func (q *Queries) PutPayloadDoc(ctx context.Context, arg PutPayloadDocParams) error {
 	_, err := q.exec(ctx, q.putPayloadDocStmt, putPayloadDoc, arg.SpanRowid, arg.ProjectID)
-	return err
-}
-
-const putPayloadText = `-- name: PutPayloadText :exec
-INSERT OR REPLACE INTO fts_payload (rowid, text) SELECT CAST(?1 AS INTEGER), CAST(?2 AS TEXT)
-`
-
-type PutPayloadTextParams struct {
-	SpanRowid int64
-	Text      string
-}
-
-func (q *Queries) PutPayloadText(ctx context.Context, arg PutPayloadTextParams) error {
-	_, err := q.exec(ctx, q.putPayloadTextStmt, putPayloadText, arg.SpanRowid, arg.Text)
 	return err
 }

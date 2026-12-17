@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -16,10 +17,16 @@ import (
 
 const (
 	// payloadBatch is how many rowids of spans, and how many changed spans, one batch of the
-	// payload index reads at most. Those of other projects count too.
-	payloadBatch = 500
+	// payload index reads at most. Those of other projects count too. A batch of 200 holds
+	// the write lock for about 30 ms with redaction.
+	payloadBatch = 200
+	// payloadYield is how many times the duration of a batch the catch-up waits after it, so
+	// that an ingest gets the write lock: with 2, ingest goes on at about 10,000 spans/s.
+	payloadYield = 2
 	// payloadDeleteBatch is how many documents one write transaction deletes.
 	payloadDeleteBatch = 2000
+	// payloadMergePages is how many pages of the payload index a batch merges at most.
+	payloadMergePages = 500
 )
 
 var _ store.PayloadStore = (*Store)(nil)
@@ -38,13 +45,22 @@ func (s *Store) IndexPayloads(
 			return coverage, err
 		}
 		// Each call reads one batch at least.
-		for done, deadline := false, time.Now().Add(budget); !done; done = done || !time.Now().Before(deadline) {
+		for done, deadline := false, time.Now().Add(budget); !done; {
+			start := time.Now()
 			err := s.writeTx(ctx, func(tx *Tx) (err error) {
 				done, err = tx.indexPayloadBatch(ctx, projectID, redacted, clean)
 				return err
 			})
 			if err != nil {
 				return 0, fmt.Errorf("index payload text: %w", err)
+			}
+			if done || time.Since(start)*(payloadYield+1) > time.Until(deadline) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return 0, fmt.Errorf("index payload text: %w", ctx.Err())
+			case <-time.After(time.Since(start) * payloadYield):
 			}
 		}
 	}
@@ -118,15 +134,15 @@ func (t *Tx) indexPayloadBatch(
 	if err != nil {
 		return false, fmt.Errorf("list the new spans: %w", err)
 	}
+	texts := make(map[int64]string, len(stale)+len(fresh))
 	for _, span := range stale {
-		if err := t.putPayload(ctx, projectID, span.RowID, store.PayloadText(clean, span.Input, span.Output)); err != nil {
-			return false, err
-		}
+		texts[span.RowID] = store.PayloadText(clean, span.Input, span.Output)
 	}
 	for _, span := range fresh {
-		if err := t.putPayload(ctx, projectID, span.RowID, store.PayloadText(clean, span.Input, span.Output)); err != nil {
-			return false, err
-		}
+		texts[span.RowID] = store.PayloadText(clean, span.Input, span.Output)
+	}
+	if err := t.putPayloads(ctx, projectID, texts); err != nil {
+		return false, err
 	}
 	err = t.q.AdvancePayloadState(ctx, platformsqlite.AdvancePayloadStateParams{
 		SpansThrough: max(through, state.SpansThrough), RowsRead: int64(len(fresh)), ProjectID: projectID,
@@ -137,19 +153,45 @@ func (t *Tx) indexPayloadBatch(
 	return len(stale) < payloadBatch && through >= last, nil
 }
 
-// putPayload stores the text of a span. A span without text has no document.
-func (t *Tx) putPayload(ctx context.Context, projectID uuid.UUID, rowid int64, text string) error {
-	if strings.TrimSpace(text) == "" {
+// putPayloadTexts writes a JSON array of [span rowid, text] pairs to fts_payload. FTS5
+// flushes the text that it holds in memory to a new segment at the start of each statement
+// in a transaction, and with a statement for each span, the merges of those segments made
+// a batch of 500 spans take seconds. sqlc reads no parameter of json_each.
+const putPayloadTexts = `INSERT INTO fts_payload (rowid, text)
+	SELECT CAST(json_extract(j.value, '$[0]') AS INTEGER), CAST(json_extract(j.value, '$[1]') AS TEXT)
+	FROM json_each(?) AS j`
+
+// putPayloads stores the text of each span, by rowid. A span without text has no
+// document. The text goes last, in one statement: each write to fts_payload_docs, whose
+// triggers write to fts_payload, would also flush it.
+func (t *Tx) putPayloads(ctx context.Context, projectID uuid.UUID, texts map[int64]string) error {
+	for rowid, text := range texts {
+		// The delete takes the text of an earlier document with it.
 		if err := t.q.DeletePayloadDoc(ctx, rowid); err != nil {
 			return fmt.Errorf("delete a payload document: %w", err)
 		}
-		return nil
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		if err := t.q.PutPayloadDoc(ctx, platformsqlite.PutPayloadDocParams{SpanRowid: rowid, ProjectID: projectID}); err != nil {
+			return fmt.Errorf("store a payload document: %w", err)
+		}
 	}
-	if err := t.q.PutPayloadText(ctx, platformsqlite.PutPayloadTextParams{SpanRowid: rowid, Text: text}); err != nil {
+	pairs := make([][2]any, 0, len(texts))
+	for rowid, text := range texts {
+		if strings.TrimSpace(text) != "" {
+			pairs = append(pairs, [2]any{rowid, text})
+		}
+	}
+	encoded, err := json.Marshal(pairs)
+	if err != nil {
+		return fmt.Errorf("encode payload text: %w", err)
+	}
+	if _, err := t.sql.ExecContext(ctx, putPayloadTexts, string(encoded)); err != nil {
 		return fmt.Errorf("index payload text: %w", err)
 	}
-	if err := t.q.PutPayloadDoc(ctx, platformsqlite.PutPayloadDocParams{SpanRowid: rowid, ProjectID: projectID}); err != nil {
-		return fmt.Errorf("store a payload document: %w", err)
+	if _, err := t.sql.ExecContext(ctx, "INSERT INTO fts_payload (fts_payload, rank) VALUES ('merge', ?)", payloadMergePages); err != nil {
+		return fmt.Errorf("merge the payload index: %w", err)
 	}
 	return nil
 }

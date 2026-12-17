@@ -5,15 +5,24 @@
 -- text redacted before it goes into the index, so no search can match a hidden value.
 --
 -- The table is contentless, so it holds the index of the words and not the text, and
--- contentless_delete lets a row go. A row has the rowid of its span. It has the first
--- bytes of the span's input and output (store.MaxPayloadText each).
+-- contentless_delete lets a row go. detail=none keeps only which rows have a word, not
+-- where: with the positions, the index of 100,000 spans was several times larger, and its
+-- merges took a minute. A row has the rowid of its span. It has the first bytes of the
+-- span's input and output (store.MaxPayloadText each).
 
 CREATE VIRTUAL TABLE fts_payload USING fts5(
     text,
     content = '',
     contentless_delete = 1,
+    detail = none,
     tokenize = 'unicode61 remove_diacritics 2'
 );
+
+-- FTS5 merges its segments as a write adds them, and with this much text one merge can hold
+-- the write lock for seconds. The catch-up merges a bounded number of pages after each
+-- batch instead (internal/store/sqlite/payload.go).
+INSERT INTO fts_payload (fts_payload, rank) VALUES ('automerge', 0);
+INSERT INTO fts_payload (fts_payload, rank) VALUES ('crisismerge', 1000);
 
 -- One row for each project with an index. A search whose redaction differs from the row's
 -- starts the index again.
@@ -64,7 +73,9 @@ END;
 
 -- A new row takes the rowid after the largest one, so after a delete at the end of the
 -- table it can have a rowid that an index has read. The cursors move back to the new end.
+-- Without an index anywhere in the file, a delete only finds two empty tables.
 CREATE TRIGGER spans_payload_delete AFTER DELETE ON spans
+WHEN EXISTS (SELECT 1 FROM fts_payload_state) OR EXISTS (SELECT 1 FROM fts_payload_docs)
 BEGIN
     DELETE FROM fts_payload_docs WHERE span_rowid = OLD.rowid;
     UPDATE fts_payload_state SET rows_read = rows_read - 1

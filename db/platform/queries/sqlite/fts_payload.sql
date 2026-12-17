@@ -35,12 +35,8 @@ FROM spans s
 WHERE s.rowid > CAST(sqlc.arg(after) AS INTEGER) AND s.rowid <= CAST(sqlc.arg(through) AS INTEGER) AND s.project_id = sqlc.arg(project_id)
 ORDER BY s.rowid;
 
--- name: PutPayloadText :exec
-INSERT OR REPLACE INTO fts_payload (rowid, text) SELECT CAST(sqlc.arg(span_rowid) AS INTEGER), CAST(sqlc.arg(text) AS TEXT);
-
 -- name: PutPayloadDoc :exec
-INSERT INTO fts_payload_docs (span_rowid, project_id) VALUES (?, ?)
-ON CONFLICT (span_rowid) DO UPDATE SET stale = 0;
+INSERT INTO fts_payload_docs (span_rowid, project_id) VALUES (?, ?);
 
 -- name: DeletePayloadDoc :exec
 DELETE FROM fts_payload_docs WHERE span_rowid = ?;

@@ -252,15 +252,28 @@ func ftsQuery(query string) string {
 	return `"` + strings.Join(words, `" "`) + `"`
 }
 
+// ftsTokens returns the fts_payload query of a search query: each token of its words, as
+// ftsQuery splits them, once. fts_payload keeps no positions (detail=none), so it has no
+// phrases: "user_1" matches a row with "user" and "1" anywhere.
+func ftsTokens(query string) string {
+	tokens := strings.FieldsFunc(query, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
+	})
+	slices.SortFunc(tokens, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	tokens = slices.CompactFunc(tokens, strings.EqualFold)
+	return `"` + strings.Join(tokens, `" "`) + `"`
+}
+
 // SearchesPlainWords implements store.Store.
 func (s *Store) SearchesPlainWords() bool { return true }
 
-// SearchSpans implements store.Store. With search.InPayloads, fts_payload finds the query's
-// words in the payload text, and ranks the spans by bm25. Else fts_meta finds them in a span's name,
+// SearchSpans implements store.Store. fts_meta finds the query's words in a span's name,
 // status message or span_id, and ranks the spans by bm25. The query also matches one of
 // the three as a substring whose ASCII letters fold case: "timeout" matches
 // "ReadTimeoutError", and a pasted part of an id finds its span. Such a span has no
-// snippet and ranks after the spans whose words match. Ties go to the newest span.
+// snippet and ranks after the spans whose words match. Ties go to the newest span. With
+// search.InPayloads, fts_payload finds the words in the payload text instead, with no
+// substring match and no snippet.
 //
 //nolint:gocritic // hugeParam: store.Store takes SpanSearch by value.
 func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]store.SpanMatch, error) {
@@ -278,7 +291,8 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 		sql.Named("offset", search.Offset),
 	}
 	var with, from, snippet, orderBy string
-	if search.Near != nil {
+	switch {
+	case search.Near != nil:
 		args = append(args, sql.Named("near", vecBlob(search.Near)))
 		// The vectors are the inner loop, so a filter drops a span before its vector is read.
 		from = `(SELECT doc_id FROM span_vec_docs WHERE project_id = @project_id) AS d
@@ -286,8 +300,8 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 			CROSS JOIN traces t ON t.id = s.trace_id
 			CROSS JOIN span_vec v ON v.doc_id = d.doc_id`
 		snippet, orderBy = "NULL", "vec_distance_cosine(v.embedding, @near), s.start_time DESC, s.id DESC"
-	} else if search.InPayloads {
-		args = append(args, sql.Named("match", ftsQuery(query)), sql.Named("redacted", search.PayloadsRedacted))
+	case search.InPayloads:
+		args = append(args, sql.Named("match", ftsTokens(query)), sql.Named("redacted", search.PayloadsRedacted))
 		// The index holds no text, so the caller makes the snippets. A document past the
 		// cursor can be one of an index of the other form, which a delete left behind.
 		with = `WITH found AS MATERIALIZED (
@@ -303,7 +317,7 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 		if !search.Unranked {
 			orderBy = "found.rank, " + orderBy
 		}
-	} else {
+	default:
 		args = append(args, sql.Named("match", ftsQuery(query)), sql.Named("pattern", containsPattern(query)))
 		// found holds each matching span once: the spans whose words match, then those that
 		// only contain the query. The CROSS JOINs keep it the outer loop. With 43 filters or

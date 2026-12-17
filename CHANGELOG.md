@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `in_payloads` on `POST /api/spans/search` and the tool `search_spans` matches the words of the query in the input and output of the spans. It needs the SQLite store; Postgres answers 501 `payload_search_unsupported`. The first such search of a project starts a keyword index of its payload text, which each search brings up to date for up to 2 seconds; `index_coverage` tells how much it has read. With redaction on, the index holds redacted text. An MCP server with `--no-payloads` does not take the argument (#624)
+
 ### Fixed
 - The trace digest of an engine v2 run does not count a call abandoned before it went upstream as a failed span, an error event or a root cause; `totals.abandoned_call_count` counts such calls. The digest knows them by their status message until #710 marks them (#710)
 

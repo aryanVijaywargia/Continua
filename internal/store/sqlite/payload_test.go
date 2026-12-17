@@ -135,6 +135,8 @@ func TestPayloadSearchRanks(t *testing.T) {
 	w.span(t, w.project, w.trace, "often", `"timeout timeout"`, `"timeout"`)
 	require.Equal(t, 1.0, w.index(t, false, nil))
 	assert.Equal(t, []string{"often", "once"}, w.find(t, w.project, "timeout", false))
+	assert.Equal(t, []string{"once"}, w.find(t, w.project, "dilute,other-words", false), "punctuation splits words")
+	assert.Empty(t, w.find(t, w.project, ".,;", false))
 
 	matches, err := w.store.SearchSpans(context.Background(), store.SpanSearch{
 		Scope: store.BoundScope(w.project), Query: "timeout", Limit: 50, InPayloads: true,
@@ -243,7 +245,7 @@ func TestPayloadIndexGoesOnFromTheLastBatch(t *testing.T) {
 
 	coverage, err := w.store.IndexPayloads(context.Background(), w.project, false, nil, time.Nanosecond)
 	require.NoError(t, err)
-	assert.InDelta(t, 500.0/1200, coverage, 0.01, "one batch")
+	assert.InDelta(t, 200.0/1200, coverage, 0.01, "one batch")
 	assert.Len(t, w.find(t, w.project, "common", false), 50)
 	assert.Equal(t, 1.0, w.index(t, false, nil))
 	assert.Equal(t, []string{"s1199"}, w.find(t, w.project, "word1199", false))
