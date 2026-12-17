@@ -212,6 +212,27 @@ func TestEngineSpansMigration(t *testing.T) {
 	assert.Equal(t, [][4]any{{"trace", nil, nil, "t"}, {"span", "later", nil, "s-1"}}, ftsRows(t, db))
 }
 
+// A thread that a file had before its sources were known (#702) goes with the trace that it
+// is about.
+func TestAIThreadSourcesMigration(t *testing.T) {
+	t.Parallel()
+	db := openFileBefore(t, "0009_ai_thread_sources.sql")
+	projectID, trace := newTrace(t, platformsqlite.New(db))
+	for _, scope := range [][2]string{{"trace", trace.ID.String()}, {"project", ""}} {
+		_, err := db.Exec(`
+			INSERT INTO ai_threads (id, project_id, scope_kind, scope_id, title, created_at, updated_at)
+			VALUES (?, ?, ?, ?, '', ?5, ?5)`, uuid.NewString(), projectID.String(), scope[0], scope[1], t0)
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, sqlite.Migrate(context.Background(), db, "platform", schema.Platform))
+	_, err := db.Exec("DELETE FROM traces WHERE id = ?", trace.ID.String())
+	require.NoError(t, err)
+	var left string
+	require.NoError(t, db.QueryRow("SELECT group_concat(scope_kind) FROM ai_threads").Scan(&left))
+	assert.Equal(t, "project", left)
+}
+
 // Both searches rank the rows whose words match by bm25, and the span search marks the
 // matched words of its snippet.
 func TestSearchRanksByBM25(t *testing.T) {

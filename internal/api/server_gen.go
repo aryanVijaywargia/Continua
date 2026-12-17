@@ -729,13 +729,13 @@ type AICapabilities struct {
 	// Cache Whether the provider caches the start of a request.
 	Cache bool `json:"cache"`
 
-	// ContextWindow The tokens that a request can hold.
+	// ContextWindow The tokens that a request and its answer can hold. A connection test reads it from a local server; without one, it is the provider's default.
 	ContextWindow int `json:"context_window"`
 
 	// ParallelTools Whether the model calls more than one tool in one turn.
 	ParallelTools bool `json:"parallel_tools"`
 
-	// TestedAt When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.
+	// TestedAt When a connection test measured this model at this endpoint. Without it, the values are the provider's defaults.
 	TestedAt *time.Time `json:"tested_at,omitempty"`
 
 	// Tools Whether the model calls tools.
@@ -919,7 +919,8 @@ type AISettings struct {
 	ConsentRequired bool `json:"consent_required"`
 
 	// DailyTokenCap The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.
-	DailyTokenCap int64 `json:"daily_token_cap"`
+	DailyTokenCap    int64           `json:"daily_token_cap"`
+	FastCapabilities *AICapabilities `json:"fast_capabilities,omitempty"`
 
 	// FastModel The model for small, quick steps. When it is empty, `model` serves them.
 	FastModel string `json:"fast_model"`
@@ -939,6 +940,25 @@ type AISettings struct {
 
 	// RemoteHost The host of the provider when it is not this machine; empty for a local model.
 	RemoteHost string `json:"remote_host"`
+}
+
+// AISettingsTest defines model for AISettingsTest.
+type AISettingsTest struct {
+	// Cache Whether the provider caches the start of a request.
+	Cache bool `json:"cache"`
+
+	// ContextWindow The tokens that a request and its answer can hold. A connection test reads it from a local server; without one, it is the provider's default.
+	ContextWindow    int             `json:"context_window"`
+	FastCapabilities *AICapabilities `json:"fast_capabilities,omitempty"`
+
+	// ParallelTools Whether the model calls more than one tool in one turn.
+	ParallelTools bool `json:"parallel_tools"`
+
+	// TestedAt When a connection test measured this model at this endpoint. Without it, the values are the provider's defaults.
+	TestedAt *time.Time `json:"tested_at,omitempty"`
+
+	// Tools Whether the model calls tools.
+	Tools bool `json:"tools"`
 }
 
 // AISettingsUpdate defines model for AISettingsUpdate.

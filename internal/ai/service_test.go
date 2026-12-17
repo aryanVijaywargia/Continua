@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,18 +58,19 @@ func TestSettingsTakeTheEnvironmentFirst(t *testing.T) {
 	settings, err := svc.Settings(ctx, project)
 	require.NoError(t, err)
 	assert.Equal(t, ai.Settings{
-		Provider:        "anthropic",
-		BaseURL:         "https://api.anthropic.com",
-		Model:           "claude-opus-5-5",
-		FastModel:       "claude-haiku-5-5",
-		FromEnv:         []string{"provider", "model", "api_key"},
-		KeySource:       ai.KeyFromEnv,
-		KeyLast4:        "wxyz",
-		Redact:          true,
-		RemoteHost:      "api.anthropic.com",
-		ConsentRequired: true,
-		Capabilities:    &ai.Capabilities{Caps: llm.Caps{Tools: true, ParallelTools: true, ContextWindow: 200_000, Cache: true}},
-		DailyTokenCap:   ai.DefaultDailyTokenCap,
+		Provider:         "anthropic",
+		BaseURL:          "https://api.anthropic.com",
+		Model:            "claude-opus-5-5",
+		FastModel:        "claude-haiku-5-5",
+		FromEnv:          []string{"provider", "model", "api_key"},
+		KeySource:        ai.KeyFromEnv,
+		KeyLast4:         "wxyz",
+		Redact:           true,
+		RemoteHost:       "api.anthropic.com",
+		ConsentRequired:  true,
+		Capabilities:     &ai.Capabilities{Caps: llm.Caps{Tools: true, ParallelTools: true, ContextWindow: 200_000, Cache: true}},
+		FastCapabilities: &ai.Capabilities{Caps: llm.Caps{Tools: true, ParallelTools: true, ContextWindow: 200_000, Cache: true}},
+		DailyTokenCap:    ai.DefaultDailyTokenCap,
 	}, settings)
 }
 
@@ -213,7 +215,7 @@ func TestTestMeasuresToolUse(t *testing.T) {
 		svc, _ := newService(t, config.AIConfig{})
 		require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("ollama"), BaseURL: ptr(srv.URL + "/v1"), Model: ptr("qwen3:8b")}))
 
-		caps, err := svc.Test(ctx)
+		caps, _, err := svc.Test(ctx)
 		require.NoError(t, err)
 		assert.Contains(t, <-requests, `"name":"ping"`)
 		assert.True(t, caps.Tools)
@@ -236,17 +238,63 @@ func TestTestMeasuresToolUse(t *testing.T) {
 		srv, _ := replay(t, http.StatusOK, textOnly)
 		svc, _ := newService(t, config.AIConfig{Provider: "lmstudio", BaseURL: srv.URL + "/v1", Model: "gemma-3"})
 
-		caps, err := svc.Test(ctx)
+		caps, _, err := svc.Test(ctx)
 		require.NoError(t, err)
 		assert.False(t, caps.Tools)
 		assert.False(t, caps.ParallelTools)
+	})
+
+	t.Run("a fast model of its own", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/ps" {
+				_, _ = io.WriteString(w, `{"models":[{"name":"qwen3:32b","context_length":32768},{"name":"qwen3:4b","context_length":4096}]}`)
+				return
+			}
+			data, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "text/event-stream")
+			if strings.Contains(string(data), "qwen3:4b") {
+				_, _ = io.WriteString(w, textOnly)
+				return
+			}
+			_, _ = io.WriteString(w, twoPings)
+		}))
+		t.Cleanup(srv.Close)
+		svc, _ := newService(t, config.AIConfig{})
+		require.NoError(t, svc.Update(ctx, project, ai.Update{
+			Provider: ptr("ollama"), BaseURL: ptr(srv.URL + "/v1"), Model: ptr("qwen3:32b"), FastModel: ptr("qwen3:4b"),
+		}))
+		settings, err := svc.Settings(ctx, project)
+		require.NoError(t, err)
+		assert.Equal(t, &ai.Capabilities{Caps: llm.Caps{ContextWindow: 8192}}, settings.FastCapabilities)
+
+		main, fast, err := svc.Test(ctx)
+		require.NoError(t, err)
+		require.NotNil(t, fast)
+		assert.Equal(t, llm.Caps{Tools: true, ParallelTools: true, ContextWindow: 32768}, main.Caps)
+		assert.Equal(t, llm.Caps{ContextWindow: 4096}, fast.Caps)
+		settings, err = svc.Settings(ctx, project)
+		require.NoError(t, err)
+		assert.Equal(t, &main, settings.Capabilities)
+		assert.Equal(t, fast, settings.FastCapabilities)
+
+		for useFast, want := range map[bool]llm.Caps{false: main.Caps, true: fast.Caps} {
+			model, err := svc.Model(ctx, project, useFast)
+			require.NoError(t, err)
+			assert.Equal(t, want, model.Capabilities())
+		}
+
+		require.NoError(t, svc.Update(ctx, project, ai.Update{Model: ptr("qwen3:4b"), FastModel: ptr("")}))
+		settings, err = svc.Settings(ctx, project)
+		require.NoError(t, err)
+		assert.Equal(t, fast, settings.Capabilities, "the test of the fast model counts for the model too")
+		assert.Nil(t, settings.FastCapabilities)
 	})
 
 	t.Run("a provider error", func(t *testing.T) {
 		srv, _ := replay(t, http.StatusNotFound, `{"error":{"message":"model \"qwen3:32b\" not found"}}`)
 		svc, _ := newService(t, config.AIConfig{Provider: "ollama", BaseURL: srv.URL + "/v1", Model: "qwen3:32b"})
 
-		_, err := svc.Test(ctx)
+		_, _, err := svc.Test(ctx)
 		require.ErrorIs(t, err, ai.ErrProvider)
 		var apiErr *llm.APIError
 		require.ErrorAs(t, err, &apiErr)
@@ -255,11 +303,11 @@ func TestTestMeasuresToolUse(t *testing.T) {
 
 	t.Run("no model or no key", func(t *testing.T) {
 		svc, _ := newService(t, config.AIConfig{Provider: "ollama"})
-		_, err := svc.Test(ctx)
+		_, _, err := svc.Test(ctx)
 		require.ErrorIs(t, err, ai.ErrNotConfigured)
 
 		svc, _ = newService(t, config.AIConfig{Provider: "anthropic", Model: "claude-opus-5-5"})
-		_, err = svc.Test(ctx)
+		_, _, err = svc.Test(ctx)
 		require.ErrorIs(t, err, ai.ErrNotConfigured)
 	})
 }
@@ -276,7 +324,7 @@ func TestModelNeedsConsentForARemoteHost(t *testing.T) {
 	var consentErr *ai.ConsentError
 	require.ErrorAs(t, err, &consentErr)
 	assert.Equal(t, "api.openai.com", consentErr.Host)
-	_, err = svc.Test(ctx)
+	_, _, err = svc.Test(ctx)
 	require.ErrorAs(t, err, &consentErr, "a test sends the key, so it needs consent too")
 
 	require.NoError(t, svc.Update(ctx, project, ai.Update{ConsentHost: ptr("api.openai.com")}))

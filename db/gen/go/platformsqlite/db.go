@@ -27,6 +27,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.aITokensOnStmt, err = db.PrepareContext(ctx, aITokensOn); err != nil {
 		return nil, fmt.Errorf("error preparing query AITokensOn: %w", err)
 	}
+	if q.addAIThreadSourceStmt, err = db.PrepareContext(ctx, addAIThreadSource); err != nil {
+		return nil, fmt.Errorf("error preparing query AddAIThreadSource: %w", err)
+	}
 	if q.addAIUsageStmt, err = db.PrepareContext(ctx, addAIUsage); err != nil {
 		return nil, fmt.Errorf("error preparing query AddAIUsage: %w", err)
 	}
@@ -230,6 +233,11 @@ func (q *Queries) Close() error {
 	if q.aITokensOnStmt != nil {
 		if cerr := q.aITokensOnStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing aITokensOnStmt: %w", cerr)
+		}
+	}
+	if q.addAIThreadSourceStmt != nil {
+		if cerr := q.addAIThreadSourceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing addAIThreadSourceStmt: %w", cerr)
 		}
 	}
 	if q.addAIUsageStmt != nil {
@@ -597,6 +605,7 @@ type Queries struct {
 	db                                     DBTX
 	tx                                     *sql.Tx
 	aITokensOnStmt                         *sql.Stmt
+	addAIThreadSourceStmt                  *sql.Stmt
 	addAIUsageStmt                         *sql.Stmt
 	claimBatchStmt                         *sql.Stmt
 	countSessionsStmt                      *sql.Stmt
@@ -669,6 +678,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		db:                                     tx,
 		tx:                                     tx,
 		aITokensOnStmt:                         q.aITokensOnStmt,
+		addAIThreadSourceStmt:                  q.addAIThreadSourceStmt,
 		addAIUsageStmt:                         q.addAIUsageStmt,
 		claimBatchStmt:                         q.claimBatchStmt,
 		countSessionsStmt:                      q.countSessionsStmt,

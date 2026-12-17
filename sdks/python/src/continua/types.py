@@ -39,14 +39,25 @@ class AICapabilities(BaseModel):
     parallel_tools: bool = Field(
         ..., description="Whether the model calls more than one tool in one turn."
     )
-    context_window: int = Field(..., description="The tokens that a request can hold.")
+    context_window: int = Field(
+        ...,
+        description="The tokens that a request and its answer can hold. A connection test reads it from a local server; without one, it is the provider's default.",
+    )
     cache: bool = Field(
         ..., description="Whether the provider caches the start of a request."
     )
     tested_at: AwareDatetime | None = Field(
         None,
-        description="When a connection test measured `tools` and `parallel_tools` for this provider, endpoint and model. Without it, they are the provider's defaults.",
+        description="When a connection test measured this model at this endpoint. Without it, the values are the provider's defaults.",
     )
+
+
+class AISettingsTest(AICapabilities):
+    """
+    What the model can do, and the fast model when it is another one.
+    """
+
+    fast_capabilities: AICapabilities | None = None
 
 
 class AIProviderInfo(BaseModel):
@@ -2344,6 +2355,7 @@ class AISettings(BaseModel):
         description="Whether the user must agree before data goes to `remote_host`.",
     )
     capabilities: AICapabilities | None = None
+    fast_capabilities: AICapabilities | None = None
     daily_token_cap: int = Field(
         ...,
         description="The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.",

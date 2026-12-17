@@ -63,6 +63,9 @@ type AIStep struct {
 	Data       json.RawMessage
 	DurationMS *int64
 	CreatedAt  time.Time
+	// SourceIDs are the traces and sessions whose data the step holds. The thread is
+	// deleted with the first of them. The reads leave them out.
+	SourceIDs []uuid.UUID
 }
 
 // AIUsage is the tokens that a model used on a UTC day, written as 2006-01-02.

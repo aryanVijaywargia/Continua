@@ -21,8 +21,12 @@ const (
 	// truncationRoom is the space that fit leaves free under the cap for the fields
 	// that report a cut: truncated and next_offset.
 	truncationRoom = 64
-	// minCutString is the length that fit cuts a long string down to at most.
-	minCutString = 256
+	// minCutString is the length that fit cuts a long string down to at most, and
+	// minTinyString the one when the result does not fit with that.
+	minCutString  = 256
+	minTinyString = 64
+	// flatSource is the source of an object that flatten made text of.
+	flatSource = "result"
 	// cutMark ends a string that was cut.
 	cutMark = "…[cut]"
 	// maxErrorChars is the length of error text in a result without payloads.
@@ -181,7 +185,8 @@ func visit(v any, path []string, fn func(any) any) any {
 
 // fit cuts root until its encoding is at most limit bytes, with truncationRoom to
 // spare once it cuts anything. Each round cuts the largest part: an array loses items
-// from its end (it keeps one), a string loses its tail (it keeps minCutString bytes).
+// from its end (it keeps one), a string loses its tail (it keeps minCutString bytes, or
+// minTinyString when nothing else is left to cut).
 // Strings share a cut: the longest ones end at about one length, so of a large input
 // and a large output the model reads a part of each.
 // When no part is left, flatten turns an object into text that the next round cuts.
@@ -190,6 +195,7 @@ func visit(v any, path []string, fn func(any) any) any {
 // tool, or -1 when no top-level array was cut. fit fails when root still does not fit.
 func fit(root map[string]any, limit int) (page int, cut bool, err error) {
 	page = -1
+	minString := minCutString
 	for {
 		size, err := encodedLen(root)
 		if err != nil {
@@ -210,19 +216,22 @@ func fit(root map[string]any, limit int) (page int, cut bool, err error) {
 					root[k+"_truncated"] = true
 				}
 			}
-			if err := collect(root[k], set, true, &parts); err != nil {
+			if err := collect(root[k], set, true, minString, &parts); err != nil {
 				return -1, false, err
 			}
 		}
 		if len(parts) == 0 {
-			flattened, err := flatten(root, size-target)
-			if err != nil {
+			flattened, err := flatten(root, size-target, minString)
+			switch {
+			case err != nil:
 				return -1, false, err
-			}
-			if !flattened {
+			case flattened:
+				cut = true
+			case minString > minTinyString:
+				minString = minTinyString
+			default:
 				return -1, false, fmt.Errorf("the result of %d bytes does not fit in %d", size, limit)
 			}
-			cut = true
 			continue
 		}
 		largest := parts[0]
@@ -306,16 +315,17 @@ func fairSize(parts []part, excess int) int {
 
 // flatten replaces one object below root with its JSON text in an untrusted envelope,
 // whose text fit can cut. It goes down through the largest containers, and stops at the
-// object where no container alone is over excess. It reports false when it finds none.
-func flatten(root map[string]any, excess int) (bool, error) {
+// object where no container alone is over excess. The ids of the object stay beside the
+// text, so that Refs still finds the entity. It reports false when it finds none.
+func flatten(root map[string]any, excess, minString int) (bool, error) {
 	var current any = root
 	set := func(any) {}
 	for depth := 0; ; depth++ {
-		child, size, setChild, err := largestContainer(current)
+		child, size, setChild, err := largestContainer(current, minString)
 		if err != nil {
 			return false, err
 		}
-		_, isObject := current.(map[string]any)
+		object, isObject := current.(map[string]any)
 		if child != nil && (depth == 0 || !isObject || size > excess) {
 			current, set = child, setChild
 			continue
@@ -323,11 +333,19 @@ func flatten(root map[string]any, excess int) (bool, error) {
 		if depth == 0 || !isObject {
 			return false, nil
 		}
-		text, err := encode(current)
+		flat := map[string]any{}
+		for _, name := range []string{"id", "trace_id", "span_id", "run_id"} {
+			if id, ok := object[name].(string); ok {
+				flat[name] = id
+				delete(object, name)
+			}
+		}
+		text, err := encode(object)
 		if err != nil {
 			return false, err
 		}
-		set(envelope("result", string(text)))
+		maps.Copy(flat, envelope(flatSource, string(text)))
+		set(flat)
 		return true, nil
 	}
 }
@@ -335,8 +353,8 @@ func flatten(root map[string]any, excess int) (bool, error) {
 // largestContainer returns the largest object or array directly in v, with its size and
 // a function that replaces it, or nil. It skips an envelope, which must stay whole, and
 // a container so small that its envelope would save nothing.
-func largestContainer(v any) (child any, size int, set func(any), err error) {
-	size = 2 * minCutString
+func largestContainer(v any, minString int) (child any, size int, set func(any), err error) {
+	size = 2 * minString
 	consider := func(c any, setC func(any)) error {
 		switch x := c.(type) {
 		case map[string]any:
@@ -382,16 +400,18 @@ type part struct {
 	set   func(any)
 	// page reports a top-level array.
 	page bool
+	// minString is the length that a string keeps at least.
+	minString int
 }
 
 // collect appends the parts of v that fit may cut, in a fixed order: arrays with more
-// than one item and strings longer than minCutString with its mark. top reports that v
+// than one item and strings longer than minString with its mark. top reports that v
 // is a property of the answer's root.
-func collect(v any, set func(any), top bool, parts *[]part) error {
+func collect(v any, set func(any), top bool, minString int, parts *[]part) error {
 	switch x := v.(type) {
 	case map[string]any:
 		for _, k := range slices.Sorted(maps.Keys(x)) {
-			if err := collect(x[k], func(n any) { x[k] = n }, false, parts); err != nil {
+			if err := collect(x[k], func(n any) { x[k] = n }, false, minString, parts); err != nil {
 				return err
 			}
 		}
@@ -404,17 +424,17 @@ func collect(v any, set func(any), top bool, parts *[]part) error {
 			*parts = append(*parts, part{value: x, size: size, set: set, page: top})
 		}
 		for i := range x {
-			if err := collect(x[i], func(n any) { x[i] = n }, false, parts); err != nil {
+			if err := collect(x[i], func(n any) { x[i] = n }, false, minString, parts); err != nil {
 				return err
 			}
 		}
 	case string:
-		if len(x) > minCutString+len(cutMark) {
+		if len(x) > minString+len(cutMark) {
 			size, err := encodedLen(x)
 			if err != nil {
 				return err
 			}
-			*parts = append(*parts, part{value: x, size: size, set: set})
+			*parts = append(*parts, part{value: x, size: size, set: set, minString: minString})
 		}
 	}
 	return nil
@@ -432,12 +452,12 @@ func (p part) cut(excess int) (int, error) {
 		}
 		// Escapes make the encoded text longer than s, so the search measures it.
 		var err error
-		tooLong := sort.Search(len(s)-minCutString, func(i int) bool {
-			size, encodeErr := encodedLen(prefix(minCutString + i))
+		tooLong := sort.Search(len(s)-p.minString, func(i int) bool {
+			size, encodeErr := encodedLen(prefix(p.minString + i))
 			err = errors.Join(err, encodeErr)
 			return size > p.size-excess
 		})
-		p.set(prefix(minCutString + max(tooLong-1, 0)))
+		p.set(prefix(p.minString + max(tooLong-1, 0)))
 		return 0, err
 	}
 	items := p.value.([]any)
