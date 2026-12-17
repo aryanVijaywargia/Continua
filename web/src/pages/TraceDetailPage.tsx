@@ -490,7 +490,11 @@ function TraceDetailBody({
       </div>
 
       {copilotOpen ? (
-        <TraceCopilotPanel onClose={() => setCopilotOpen(false)} onOpenStep={jumpToSpan} />
+        <TraceCopilotPanel
+          key={trace.id}
+          onClose={() => setCopilotOpen(false)}
+          onOpenStep={jumpToSpan}
+        />
       ) : null}
 
       {isMediumUp && isTraceContextOpen ? (
