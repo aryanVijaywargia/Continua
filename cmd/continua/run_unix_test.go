@@ -164,6 +164,21 @@ func (a *testAgent) until(text string) string {
 	return got
 }
 
+// retype types line until the output has want, and returns the output up to it.
+func (a *testAgent) retype(line, want string) string {
+	a.t.Helper()
+	var got string
+	for range 30 {
+		a.send(line)
+		var found bool
+		if got, found = a.within(want, time.Second); found {
+			return got
+		}
+	}
+	require.FailNow(a.t, "the terminal does not answer", "%q gets no %q:\n%s", line, want, got)
+	return ""
+}
+
 // within returns the output up to a line with this text, and whether that line came in d.
 func (a *testAgent) within(text string, d time.Duration) (string, bool) {
 	var got strings.Builder
@@ -223,26 +238,22 @@ func TestRunIsAJob(t *testing.T) {
 	self, err := os.Executable()
 	require.NoError(t, err)
 	a := startInTerminal(t, server, "run", "bash", "--norc", "--noprofile", "--noediting", "-i")
-	// The terminal shows what the user types at once, and bash can drop what comes before it
-	// is ready. Only bash prints the sum.
-	for try := 0; ; try++ {
-		a.send(`echo "ready $((40+2))"`)
-		if _, ready := a.within("ready 42", time.Second); ready {
-			break
-		}
-		require.Less(t, try, 30, "bash does not answer")
-	}
+	// bash 5 drops what the user types before its prompt: at its start, and when it takes the
+	// terminal back from a job. The terminal shows the typed line at once, so only bash prints
+	// the sum.
+	ready := func() { a.retype(`echo "ready $((40+2))"`, "ready 42") }
+	ready()
 	a.send("'" + self + "' command -- '" + self + "'")
 	a.until("run: ")
 	for range 2 {
 		a.press('Z')
 		a.until("Stopped")
+		ready()
 		a.send("fg")
-		a.send("hello")
-		a.until("line: hello")
+		a.retype("hello", "line: hello") // bash can drop it too, when it gives the job the terminal
 	}
 	a.send("exit 0")
-	a.send("echo code $?; exit")
-	a.until("code 0")
+	assert.Contains(t, a.retype(`echo "co""de $?"`, "code "), "code 0")
+	a.send("exit")
 	assert.Equal(t, api.RunStatusCompleted, onlyRun(t, server).Status)
 }
