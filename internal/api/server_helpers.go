@@ -199,7 +199,7 @@ func traceFilterFromParams(scope store.Scope, params *ListTracesParams, limit, o
 	}
 
 	if params.Q != nil {
-		filter.Query = *params.Q
+		filter.Query = strings.TrimSpace(*params.Q)
 	}
 	if params.Status != nil {
 		filter.Status = string(*params.Status)

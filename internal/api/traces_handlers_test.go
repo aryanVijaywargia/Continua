@@ -1,10 +1,15 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -1234,6 +1239,183 @@ func insertTimelineEvent(
 		Message:   &message,
 		Payload:   payloadBytes,
 	})
+}
+
+func TestSearchTracesAndSpans(t *testing.T) {
+	s := testutil.NewStore(t)
+	projectID := testutil.CreateProject(t, s).ID
+	router := newProjectRouter(NewServer(s, nil), s)
+	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	traces := make([]store.Trace, 3)
+	for i := range traces {
+		at := start.Add(time.Duration(i) * time.Minute)
+		end := at.Add(2 * time.Second)
+		traces[i] = testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
+			ProjectID: projectID, TraceID: fmt.Sprintf("ext-%d", i), Name: testutil.Ptr("checkout"),
+			Status: "failed", StartTime: &at, EndTime: &end,
+		})
+		testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
+			ProjectID: projectID, TraceID: traces[i].ID, SpanID: fmt.Sprintf("span-%d", i), Name: "charge",
+			Type: "default", Status: "failed", StatusMessage: testutil.Ptr("card declined"), Level: "default",
+			StartTime: at, PromptTokens: testutil.Ptr[int64](7), TotalCost: testutil.Ptr(0.5),
+		})
+	}
+	post := func(path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path+"?project_id="+projectID.String(), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := post("/api/traces/search", `{"query":"checkout","limit":2,"filters":[{"field":"status","op":"eq","value":"failed"},{"field":"duration_ms","op":"gte","value":2000}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	page := decodeJSONBody[TraceSearchResponse](t, rec)
+	require.Len(t, page.Traces, 2)
+	assert.Equal(t, 3, page.Total)
+	hit := page.Traces[0]
+	assert.Equal(t, traces[2].ID, hit.Id)
+	assert.Equal(t, "ext-2", hit.TraceId)
+	assert.Equal(t, TraceSearchHitStatus("FAILED"), hit.Status)
+	assert.Equal(t, testutil.Ptr(1), hit.TotalSpans)
+	assert.Equal(t, testutil.Ptr(1), hit.ErrorCount)
+	assert.Equal(t, testutil.Ptr[int64](7), hit.TotalTokensIn)
+	assert.Equal(t, testutil.Ptr[float32](0.5), hit.TotalCostUsd)
+	require.NotNil(t, page.NextCursor)
+	rec = post("/api/traces/search", fmt.Sprintf(`{"query":"checkout","limit":2,"cursor":%q}`, *page.NextCursor))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	last := decodeJSONBody[TraceSearchResponse](t, rec)
+	require.Len(t, last.Traces, 1)
+	assert.Equal(t, traces[0].ID, last.Traces[0].Id)
+	assert.Nil(t, last.NextCursor)
+
+	rec = post("/api/spans/search", `{"query":"declined","limit":2,"filters":[{"field":"kind","op":"eq","value":"custom"}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	spans := decodeJSONBody[SpanSearchResponse](t, rec)
+	require.Len(t, spans.Spans, 2)
+	span := spans.Spans[0]
+	assert.Equal(t, traces[2].ID, span.TraceId)
+	assert.Equal(t, "span-2", span.SpanId)
+	assert.Equal(t, SpanSearchHitKind("CUSTOM"), span.Kind)
+	assert.Equal(t, SpanSearchHitStatus("FAILED"), span.Status)
+	assert.Equal(t, testutil.Ptr("card declined"), span.ErrorMessage)
+	require.NotNil(t, span.Snippet)
+	assert.Contains(t, *span.Snippet, "«declined»")
+	require.NotNil(t, spans.NextCursor)
+	rec = post("/api/spans/search", fmt.Sprintf(`{"query":"declined","limit":2,"cursor":%q}`, *spans.NextCursor))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	lastSpans := decodeJSONBody[SpanSearchResponse](t, rec)
+	require.Len(t, lastSpans.Spans, 1)
+	assert.Equal(t, traces[0].ID, lastSpans.Spans[0].TraceId)
+	assert.Nil(t, lastSpans.NextCursor)
+
+	rejected := []struct{ path, body, code string }{
+		{"/api/traces/search", `{"filters":[{"field":"color","op":"eq","value":"red"}]}`, "invalid_filter"},
+		{"/api/traces/search", `{"filters":[{"field":"name","op":"gte","value":"a"}]}`, "invalid_filter"},
+		{"/api/traces/search", `{"cursor":"not a cursor"}`, "invalid_cursor"},
+		{"/api/spans/search", `{"query":"x","filters":[{"field":"tags","op":"eq","value":"a"}]}`, "invalid_filter"},
+		{"/api/spans/search", `{"query":"x","cursor":"LTE"}`, "invalid_cursor"}, // "-1"
+		{"/api/spans/search", `{"query":"  "}`, "invalid_request"},
+		{"/api/spans/search", `{"query":"a\u0000b"}`, "invalid_request"},
+		{"/api/traces/search", `{"query":"a\u0000b"}`, "invalid_request"},
+		{"/api/spans/search", `{"query":"` + strings.Repeat("é", 1001) + `"}`, "invalid_request"},
+		{"/api/traces/search", `{"query":"` + strings.Repeat("é", 1001) + `"}`, "invalid_request"},
+		{"/api/traces/search", `{"filters":[` + strings.Repeat(`{"field":"name","op":"exists"},`, 50) + `{"field":"name","op":"exists"}]}`, "invalid_filter"},
+		{"/api/traces/search", `{"filters":[{"field":"trace_status","op":"eq","value":"failed"}]}`, "invalid_filter"},
+		// A start before 4713 BC, which Postgres does not take.
+		{"/api/traces/search", `{"cursor":` + strconv.Quote(*encodeSearchCursor("-300000000000000000/" + traces[0].ID.String())) + `}`, "invalid_cursor"},
+		// A cursor of a search with a query does not fit one without, and the reverse.
+		{"/api/traces/search", `{"cursor":` + strconv.Quote(*page.NextCursor) + `}`, "invalid_cursor"},
+	}
+	for _, tt := range rejected {
+		rec := post(tt.path, tt.body)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, tt.body)
+		assert.Equal(t, tt.code, decodeJSONBody[Error](t, rec).Code, tt.body)
+	}
+	for _, q := range []string{"a%00b", strings.Repeat("a", 1001)} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/traces?q="+q+"&project_id="+projectID.String(), http.NoBody))
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Equal(t, "invalid_request", decodeJSONBody[Error](t, rec).Code)
+	}
+
+	// Each endpoint trims the query, so the limit counts the trimmed text.
+	padded := strings.Repeat(" ", 1000) + "checkout "
+	assert.Equal(t, http.StatusOK, post("/api/traces/search", `{"query":"`+padded+`"}`).Code)
+	assert.Equal(t, http.StatusOK, post("/api/spans/search", `{"query":"`+padded+`"}`).Code)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/traces?q="+url.QueryEscape(padded)+"&project_id="+projectID.String(), http.NoBody))
+	assert.Equal(t, http.StatusOK, rec.Code)
+
+	// The largest search that the limits let pass.
+	names := `"` + strings.Repeat("é", 1000) + `"` + strings.Repeat(`,"checkout"`, 499)
+	body := `{"query":"` + strings.Repeat("a ", 500) + `","filters":[{"field":"name","op":"in","value":[` + names + `]}` +
+		strings.Repeat(`,{"field":"name","op":"in","value":[`+names+`]}`, 49) + `]}`
+	for _, path := range []string{"/api/traces/search", "/api/spans/search"} {
+		assert.Equal(t, http.StatusOK, post(path, body).Code, path)
+	}
+}
+
+// Without a query, a trace that arrives between two requests shifts no page: the pages
+// give each trace that was there at the first request once.
+func TestSearchThatRunsOutOfTimeAsksForANarrowerOne(t *testing.T) {
+	s := testutil.NewStore(t)
+	server := NewServer(s, nil)
+	ctx := context.WithValue(context.Background(), middleware.ProjectIDKey, testutil.CreateProject(t, s).ID)
+	ctx, cancel := context.WithDeadline(ctx, time.Now())
+	defer cancel()
+	searches := map[string]func(http.ResponseWriter, *http.Request){
+		"list": func(w http.ResponseWriter, r *http.Request) {
+			server.ListTraces(w, r, ListTracesParams{Q: testutil.Ptr("checkout")})
+		},
+		"traces": func(w http.ResponseWriter, r *http.Request) { server.SearchTraces(w, r, SearchTracesParams{}) },
+		"spans":  func(w http.ResponseWriter, r *http.Request) { server.SearchSpans(w, r, SearchSpansParams{}) },
+	}
+	for name, search := range searches {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"query":"checkout"}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		search(rec, req.WithContext(ctx))
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, name)
+		resp := decodeJSONBody[Error](t, rec)
+		assert.Equal(t, "search_too_broad", resp.Code, name)
+		assert.Contains(t, resp.Message, "rarer words", name)
+	}
+}
+
+func TestSearchTracesPagesStayInPlace(t *testing.T) {
+	s := testutil.NewStore(t)
+	projectID := testutil.CreateProject(t, s).ID
+	router := newProjectRouter(NewServer(s, nil), s)
+	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	seed := func(i int) {
+		testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
+			ProjectID: projectID, TraceID: fmt.Sprintf("t%d", i), StartTime: testutil.Ptr(start.Add(time.Duration(i) * time.Minute)),
+		})
+	}
+	for i := range 5 {
+		seed(i)
+	}
+	got := make([]string, 0, 5)
+	var cursor *string
+	for page := range 3 {
+		body, err := json.Marshal(TraceSearchRequest{Limit: testutil.Ptr(2), Cursor: cursor})
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/api/traces/search?project_id="+projectID.String(), bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		resp := decodeJSONBody[TraceSearchResponse](t, rec)
+		for i := range resp.Traces {
+			got = append(got, resp.Traces[i].TraceId)
+		}
+		cursor = resp.NextCursor
+		assert.Equal(t, page == 2, cursor == nil)
+		seed(10 + page)
+	}
+	assert.Equal(t, []string{"t4", "t3", "t2", "t1", "t0"}, got)
 }
 
 func decodeJSONBody[T any](t *testing.T, rec *httptest.ResponseRecorder) T {

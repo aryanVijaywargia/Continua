@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
 	"github.com/continua-ai/continua/db/schema"
 	"github.com/continua-ai/continua/internal/store"
 )
@@ -100,6 +101,9 @@ func (s *Store) ExportTrace(ctx context.Context, ref, dest string) (export Trace
 				return TraceExport{}, fmt.Errorf("count the %s of trace %s: %w", c.table, trace.id, err)
 			}
 		}
+	}
+	if err := platformsqlite.New(tx).IndexNewRows(ctx); err != nil {
+		return TraceExport{}, fmt.Errorf("index the export of trace %s: %w", trace.id, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return TraceExport{}, fmt.Errorf("commit the export of trace %s: %w", trace.id, err)

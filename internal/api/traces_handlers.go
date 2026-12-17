@@ -3,16 +3,19 @@ package api
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/continua-ai/continua/internal/digest"
@@ -34,6 +37,10 @@ const (
 	// searchTimeout bounds find and grep. A search looks at it between matches, so it
 	// can end some seconds later.
 	searchTimeout = 3 * time.Second
+
+	// queryTimeout bounds a search over the traces or the spans of a project. A word in
+	// each of 1,000,000 spans, with 50 filters, took 8 s on SQLite.
+	queryTimeout = 15 * time.Second
 )
 
 // errInvalidPayloadWindow marks a getSpanPayload window parameter that the client
@@ -71,14 +78,11 @@ func (s *Server) ListTraces(w http.ResponseWriter, r *http.Request, params ListT
 	filter := traceFilterFromParams(scope, &params, limit, offset)
 	switch {
 	case traceNeedsDynamicQuery(&filter):
-		result, err := s.store.ListTracesFiltered(r.Context(), filter)
+		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+		defer cancel()
+		result, err := s.store.ListTracesFiltered(ctx, filter)
 		if err != nil {
-			var filterErr *store.TraceFilterValidationError
-			if errors.As(err, &filterErr) {
-				writeError(w, http.StatusBadRequest, "invalid_request", filterErr.Error())
-				return
-			}
-			writeError(w, http.StatusInternalServerError, "internal_error", "Failed to search traces")
+			writeSearchError(w, err, "Failed to search traces")
 			return
 		}
 		traces = result.Traces
@@ -122,6 +126,205 @@ func (s *Server) ListTraces(w http.ResponseWriter, r *http.Request, params ListT
 		Total:  int(total),
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// SearchTraces finds traces with typed filters and an optional keyword query.
+//
+//nolint:gocritic // Signature is generated from the OpenAPI contract.
+func (s *Server) SearchTraces(w http.ResponseWriter, r *http.Request, _ SearchTracesParams) {
+	scope, ok := scopeFromRequest(w, r)
+	if !ok {
+		return
+	}
+	var req TraceSearchRequest
+	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	limit := normalizeLimit(req.Limit, defaultSearchLimit, maxSearchLimit)
+	// One trace past the page tells whether another page follows.
+	filter := store.TraceFilter{
+		Scope:   scope,
+		Query:   strings.TrimSpace(deref(req.Query)),
+		Filters: storeFilters(req.Filters),
+		ByRank:  true,
+		Limit:   limit + 1,
+	}
+	// Without a query the order does not change, so the next page starts after the last
+	// trace of this one, also when new traces arrive between the two requests. A rank
+	// changes with each new trace, so with a query a page starts at an offset.
+	var err error
+	if filter.Query == "" {
+		filter.After, err = parsePositionCursor(req.Cursor)
+	} else {
+		filter.Offset, err = parseOffsetCursor(req.Cursor)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_cursor", err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	result, err := s.store.ListTracesFiltered(ctx, filter)
+	if err != nil {
+		writeSearchError(w, err, "Failed to search traces")
+		return
+	}
+
+	resp := TraceSearchResponse{Total: int(result.Total)}
+	if len(result.Traces) > int(limit) {
+		result.Traces = result.Traces[:limit]
+		if filter.Query == "" {
+			resp.NextCursor = positionCursor(&result.Traces[limit-1])
+		} else {
+			resp.NextCursor = offsetCursor(filter.Offset + limit)
+		}
+	}
+	resp.Traces = make([]TraceSearchHit, len(result.Traces))
+	for i := range result.Traces {
+		resp.Traces[i] = traceSearchHitToAPI(&result.Traces[i])
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// SearchSpans finds spans by keyword, with the filters of SearchTraces.
+//
+//nolint:gocritic // Signature is generated from the OpenAPI contract.
+func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpansParams) {
+	scope, ok := scopeFromRequest(w, r)
+	if !ok {
+		return
+	}
+	var req SpanSearchRequest
+	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	query := strings.TrimSpace(req.Query)
+	if query == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "query is required")
+		return
+	}
+	offset, err := parseOffsetCursor(req.Cursor)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_cursor", err.Error())
+		return
+	}
+
+	limit := normalizeLimit(req.Limit, defaultSearchLimit, maxSearchLimit)
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	// One span past the page tells whether another page follows.
+	matches, err := s.store.SearchSpans(ctx, store.SpanSearch{
+		Scope:   scope,
+		Query:   query,
+		Filters: storeFilters(req.Filters),
+		Limit:   limit + 1,
+		Offset:  offset,
+	})
+	if err != nil {
+		writeSearchError(w, err, "Failed to search spans")
+		return
+	}
+
+	var resp SpanSearchResponse
+	if len(matches) > int(limit) {
+		matches = matches[:limit]
+		resp.NextCursor = offsetCursor(offset + limit)
+	}
+	resp.Spans = make([]SpanSearchHit, len(matches))
+	for i := range matches {
+		resp.Spans[i] = spanSearchHitToAPI(&matches[i])
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// storeFilters converts the filters of a search request.
+func storeFilters(filters *[]SearchFilter) []store.Filter {
+	converted := make([]store.Filter, len(derefSlice(filters)))
+	for i, f := range derefSlice(filters) {
+		converted[i] = store.Filter{Field: store.FilterField(f.Field), Op: store.FilterOp(f.Op), Value: f.Value}
+	}
+	return converted
+}
+
+// writeSearchError answers a search that the store rejected with 400, one that ran into
+// queryTimeout with 422, and any other error with 500. The same search would run into the
+// timeout again, so the answer is not a 503, which asks for a retry.
+func writeSearchError(w http.ResponseWriter, err error, message string) {
+	var filterErr *store.FilterError
+	var traceFilterErr *store.TraceFilterValidationError
+	switch {
+	case errors.As(err, &filterErr):
+		writeError(w, http.StatusBadRequest, "invalid_filter", filterErr.Error())
+	case errors.As(err, &traceFilterErr), errors.Is(err, store.ErrInvalidQuery):
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	case errors.Is(err, context.DeadlineExceeded):
+		writeError(w, http.StatusUnprocessableEntity, "search_too_broad", fmt.Sprintf(
+			"The search took longer than %s. Narrow it: use fewer or rarer words, such as an error name or an id.", queryTimeout))
+	default:
+		writeError(w, http.StatusInternalServerError, "internal_error", message)
+	}
+}
+
+// A search cursor is base64url text, opaque to a client: the offset of the next page, or
+// the start in microseconds and the id of the last trace of the page.
+
+var errInvalidSearchCursor = errors.New("invalid cursor")
+
+func offsetCursor(offset int32) *string {
+	return encodeSearchCursor(strconv.Itoa(int(offset)))
+}
+
+func positionCursor(last *store.TraceRead) *string {
+	return encodeSearchCursor(strconv.FormatInt(traceStartedAt(last).UnixMicro(), 10) + "/" + last.ID.String())
+}
+
+func encodeSearchCursor(text string) *string {
+	cursor := base64.RawURLEncoding.EncodeToString([]byte(text))
+	return &cursor
+}
+
+// parseOffsetCursor returns the offset of an offsetCursor: 0 for no cursor.
+func parseOffsetCursor(cursor *string) (int32, error) {
+	if deref(cursor) == "" {
+		return 0, nil
+	}
+	text, err := base64.RawURLEncoding.DecodeString(*cursor)
+	if err != nil {
+		return 0, errInvalidSearchCursor
+	}
+	offset, err := strconv.ParseUint(string(text), 10, 31)
+	if err != nil {
+		return 0, errInvalidSearchCursor
+	}
+	return int32(offset), nil
+}
+
+// parsePositionCursor returns the trace of a positionCursor: nil for no cursor.
+func parsePositionCursor(cursor *string) (*store.TracePosition, error) {
+	if deref(cursor) == "" {
+		return nil, nil
+	}
+	text, err := base64.RawURLEncoding.DecodeString(*cursor)
+	if err != nil {
+		return nil, errInvalidSearchCursor
+	}
+	start, id, _ := strings.Cut(string(text), "/")
+	micros, err := strconv.ParseInt(start, 10, 64)
+	if err != nil {
+		return nil, errInvalidSearchCursor
+	}
+	startedAt := time.UnixMicro(micros).UTC()
+	// No trace starts before year 0, the first of RFC 3339. Postgres takes no time before
+	// 4713 BC.
+	if startedAt.Year() < 0 {
+		return nil, errInvalidSearchCursor
+	}
+	traceID, err := uuid.Parse(id)
+	if err != nil {
+		return nil, errInvalidSearchCursor
+	}
+	return &store.TracePosition{StartedAt: startedAt, ID: traceID}, nil
 }
 
 // GetTrace returns a trace by ID.
