@@ -86,6 +86,12 @@ The SDK never raises export errors into your code. When the server rejects a req
 drops that request and logs an `ERROR` record on the `continua` logger. The record gives
 the number of traces, spans, and events that were dropped, and the server's message.
 
+One value that JSON cannot encode does not drop a batch. The SDK converts the value when
+it sends the record: see
+[Values that JSON cannot encode](/sdk/python/span-events#values-that-json-cannot-encode).
+If one record still cannot be encoded, the SDK drops only that record and logs an `ERROR`
+record. It sends the rest of the batch.
+
 ## See also
 
 - [Ingest lifecycle](/concepts/ingest-lifecycle): the server-side write path.
