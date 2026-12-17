@@ -892,7 +892,9 @@ export interface paths {
         /**
          * Get a full journal payload by hash
          * @description Returns the stored bytes of a payload that a `PayloadRef` names by `sha256`:
-         *     the full value, never truncated. Spans keep only a truncated copy.
+         *     the full value, never truncated. Spans keep only a truncated copy. The hash alone
+         *     selects the payload, whatever project its run is in: Continua has one trusted
+         *     operator.
          *
          */
         get: operations["getPayload"];
@@ -2039,6 +2041,11 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: date-time
+             * @description Time of the project's newest trace (its start time, or the time the server received it when it has none). Absent when the project has no trace. The console opens the project with the newest trace when the URL names none.
+             */
+            last_trace_at?: string;
         };
         ProjectList: {
             projects: components["schemas"]["Project"][];
@@ -2317,6 +2324,11 @@ export interface components {
             output_original_size_bytes?: number;
             output_truncation_reason?: string;
             engine?: components["schemas"]["EngineRunSummary"];
+            /**
+             * Format: uuid
+             * @description The engine v2 run whose trace this is (getRun), if it has one
+             */
+            run_id?: string;
         };
         EngineStartSession: {
             key?: string;
@@ -3470,6 +3482,14 @@ export interface components {
             ended_at?: string;
             /** Format: date-time */
             last_call_at?: string;
+            /** @description Only listRuns sends it. getRun returns the steps. */
+            step_counts?: components["schemas"]["RunStepCounts"];
+        };
+        RunStepCounts: {
+            total: number;
+            /** @description The steps that failed or returned an error result */
+            failed: number;
+            in_doubt: number;
         };
         RunList: {
             runs: components["schemas"]["Run"][];

@@ -26,6 +26,7 @@ import {
   createTimelineEvent,
   resetTestEntityCounter,
 } from '../test/traceFixtures';
+import { EngineRunsPage } from './EngineRunsPage';
 import { TraceDetailPage } from './TraceDetailPage';
 import { SessionComparePage } from './SessionComparePage';
 import { SessionDetailPage } from './SessionDetailPage';
@@ -382,6 +383,7 @@ export function renderTraceRoutes(
       { path: '/sessions', element: <SessionsPage /> },
       { path: '/sessions/:id', element: <SessionDetailPage /> },
       { path: '/sessions/:id/compare', element: <SessionComparePage /> },
+      { path: '/engine/runs', element: <EngineRunsPage /> },
       { path: '/settings', element: <SettingsPage /> },
       { path: '/investigate/:threadId?', element: <InvestigateRoute /> },
     ],

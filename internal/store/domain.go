@@ -257,6 +257,10 @@ type Project struct {
 	Name      string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// LastTraceAt is the sort key (start time, else server receive time) of the
+	// project's newest trace. Only ListProjects sets it, and it is nil when the
+	// project has no trace.
+	LastTraceAt *time.Time
 }
 
 // Session is one row of the sessions table.

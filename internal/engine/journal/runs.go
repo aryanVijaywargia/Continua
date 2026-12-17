@@ -123,7 +123,9 @@ type RunFilter struct {
 
 // RunList is one page of runs, and the number of runs that the filter selects.
 type RunList struct {
-	Runs  []Run
+	Runs []Run
+	// Steps has the step counts of each run of the page that has a step.
+	Steps map[uuid.UUID]StepCounts
 	Total int
 }
 
@@ -333,14 +335,17 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) (RunList, error) {
 			return RunList{}, fmt.Errorf("count runs: %w", err)
 		}
 		list := RunList{Runs: make([]Run, 0, len(rows)), Total: int(total)}
+		ids := make([]uuid.UUID, 0, len(rows))
 		for i := range rows {
 			run, err := runFromRow(&rows[i])
 			if err != nil {
 				return RunList{}, err
 			}
 			list.Runs = append(list.Runs, run)
+			ids = append(ids, run.ID)
 		}
-		return list, nil
+		list.Steps, err = r.countSteps(ctx, ids)
+		return list, err
 	})
 }
 

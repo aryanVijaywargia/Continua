@@ -500,3 +500,45 @@ func sessionExternalIDs(sessions []store.SessionWithCount) []string {
 	}
 	return ids
 }
+
+// ListProjects sets LastTraceAt to the start time of the project's newest trace, and
+// leaves it nil for a project with no trace (#704).
+func TestStores_ListProjectsReportsLastTraceAt(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	empty := testutil.CreateProject(t, s)
+	withTrace := testutil.CreateProject(t, s)
+	seedTrace(t, s, withTrace.ID)
+	later := t0.Add(time.Hour)
+	upsertTrace(t, s, withTrace.ID, &later)
+	upsertTrace(t, s, withTrace.ID, &t0)
+	// A trace with no start time sorts by the time the server received it.
+	noStart := testutil.CreateProject(t, s)
+	beforeReceive := time.Now().Add(-time.Second)
+	upsertTrace(t, s, noStart.ID, nil)
+
+	projects, err := s.ListProjects(ctx, 500, 0)
+	require.NoError(t, err)
+	byID := make(map[uuid.UUID]store.Project, len(projects))
+	for _, project := range projects {
+		byID[project.ID] = project
+	}
+	require.Contains(t, byID, empty.ID)
+	assert.Nil(t, byID[empty.ID].LastTraceAt)
+	require.NotNil(t, byID[withTrace.ID].LastTraceAt)
+	assert.True(t, later.Equal(*byID[withTrace.ID].LastTraceAt), "got %v", byID[withTrace.ID].LastTraceAt)
+	require.NotNil(t, byID[noStart.ID].LastTraceAt)
+	assert.True(t, byID[noStart.ID].LastTraceAt.After(beforeReceive), "got %v", byID[noStart.ID].LastTraceAt)
+}
+
+// upsertTrace writes a completed trace with the start time, as ingest does.
+func upsertTrace(t *testing.T, s store.Store, projectID uuid.UUID, start *time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, s.WithTx(ctx, func(tx store.Tx) error {
+		_, err := tx.UpsertTrace(ctx, &store.UpsertTraceParams{
+			ProjectID: projectID, TraceID: testutil.UniqueID("trace"), Status: "completed", StartTime: start,
+		})
+		return err
+	}))
+}

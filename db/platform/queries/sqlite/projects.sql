@@ -5,8 +5,15 @@ SELECT * FROM projects WHERE id = ?;
 SELECT * FROM projects WHERE name = ?;
 
 -- name: ListProjects :many
-SELECT * FROM projects
-ORDER BY created_at DESC
+-- last_trace_at is the sort key of the project's newest trace, read from the top of
+-- idx_traces_project_time, or 0 (the Unix epoch) when the project has no trace (#704).
+SELECT p.id, p.name, p.created_at, p.updated_at,
+    CAST(COALESCE((SELECT COALESCE(t.start_time, t.server_received_at) FROM traces t
+     WHERE t.project_id = p.id
+     ORDER BY COALESCE(t.start_time, t.server_received_at) DESC
+     LIMIT 1), 0) AS INTEGER) AS last_trace_at
+FROM projects p
+ORDER BY p.created_at DESC
 LIMIT ? OFFSET ?;
 
 -- name: CreateProject :one

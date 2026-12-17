@@ -15,7 +15,7 @@ The server reads configuration from environment variables (see
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `CONTINUA_HOME` | `~/.continua` | Directory of the SQLite file `continua.db`, which holds the data when `DATABASE_URL` is not set. The server creates the directory with mode `0700` and the file with mode `0600` |
-| `DATABASE_URL` | unset | Postgres connection string. When it is set, the server stores its data in Postgres and serves the durable engine, which needs Postgres until the next release. Without it, every `/v1/engine/*` request answers `501 engine_unavailable` |
+| `DATABASE_URL` | unset | Postgres connection string. When it is set, the server stores its data in Postgres and serves the Go workflow engine, which needs Postgres. Without it, every `/v1/engine/*` request answers `501 engine_unavailable` |
 | `HOST` | `127.0.0.1` | Server bind host |
 | `CONTINUA_AUTH_TOKEN` | unset | Bearer token every API request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. See [Auth](#auth) |
 | `PORT` | `8080` | Server bind port. When `PORT` is not set and `8080` is in use, the server takes the next free port up to `8090` and prints its URL. When `PORT` is set, the server uses only that port |
@@ -294,8 +294,8 @@ debugger console, enter the same value on the **Enter access token** screen.
 
 ### Requests fail with `501 engine_unavailable`
 
-The server stores its data in SQLite, and the durable engine needs Postgres until the next
-release. Start the server with `DATABASE_URL` set to a Postgres database to use the engine.
+The server stores its data in SQLite, and the Go workflow engine needs Postgres. Start the
+server with `DATABASE_URL` set to a Postgres database to run Go workflows.
 
 ### Requests fail with `403 host_not_allowed` or `403 origin_not_allowed`
 

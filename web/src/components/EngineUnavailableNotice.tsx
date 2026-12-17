@@ -1,11 +1,12 @@
 import { Workflow } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { buildProjectPath } from '../utils/projectSearchParams';
 
 /**
- * Takes the place of an engine page on a server without the engine: one that
- * stores its data in SQLite (no DATABASE_URL). The engine needs Postgres
- * until the next release.
+ * Takes the place of a Go workflow engine page on a server that stores its data
+ * in SQLite (no DATABASE_URL). The runs of that server are in the journal.
  */
-export function EngineUnavailableNotice() {
+export function EngineUnavailableNotice({ projectId }: { projectId?: string }) {
   return (
     <section
       data-state="engine-unavailable"
@@ -15,12 +16,18 @@ export function EngineUnavailableNotice() {
         <Workflow aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.5} />
       </span>
       <h2 className="font-condensed text-base font-semibold text-fg">
-        The engine is available in the next release
+        This page is for the Go workflow engine
       </h2>
       <p className="max-w-[430px] text-[13px] leading-[1.6] text-fg-2">
-        This server stores its data in SQLite. Durable engine runs still need Postgres: to use
-        them now, start the server with <code className="font-mono text-xs">DATABASE_URL</code>{' '}
-        set.
+        This server stores its data in SQLite and shows the runs that it records on the{' '}
+        <Link
+          className="text-accent hover:underline"
+          to={buildProjectPath('/engine/runs', projectId)}
+        >
+          Engine runs page
+        </Link>
+        . Go workflows need Postgres: to run them, start the server with{' '}
+        <code className="font-mono text-xs">DATABASE_URL</code> set.
       </p>
     </section>
   );

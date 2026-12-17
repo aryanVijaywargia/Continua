@@ -110,8 +110,13 @@ func (q *Queries) GetProjectByName(ctx context.Context, name string) (Project, e
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, name, created_at, updated_at FROM projects
-ORDER BY created_at DESC
+SELECT p.id, p.name, p.created_at, p.updated_at,
+    CAST(COALESCE((SELECT COALESCE(t.start_time, t.server_received_at) FROM traces t
+     WHERE t.project_id = p.id
+     ORDER BY COALESCE(t.start_time, t.server_received_at) DESC
+     LIMIT 1), 0) AS INTEGER) AS last_trace_at
+FROM projects p
+ORDER BY p.created_at DESC
 LIMIT ? OFFSET ?
 `
 
@@ -120,20 +125,31 @@ type ListProjectsParams struct {
 	Offset int64
 }
 
-func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error) {
+type ListProjectsRow struct {
+	ID          uuid.UUID
+	Name        string
+	CreatedAt   int64
+	UpdatedAt   int64
+	LastTraceAt int64
+}
+
+// last_trace_at is the sort key of the project's newest trace, read from the top of
+// idx_traces_project_time, or 0 (the Unix epoch) when the project has no trace (#704).
+func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]ListProjectsRow, error) {
 	rows, err := q.query(ctx, q.listProjectsStmt, listProjects, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Project{}
+	items := []ListProjectsRow{}
 	for rows.Next() {
-		var i Project
+		var i ListProjectsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.LastTraceAt,
 		); err != nil {
 			return nil, err
 		}

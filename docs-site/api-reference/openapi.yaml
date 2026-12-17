@@ -1710,7 +1710,9 @@ paths:
       summary: Get a full journal payload by hash
       description: |
         Returns the stored bytes of a payload that a `PayloadRef` names by `sha256`:
-        the full value, never truncated. Spans keep only a truncated copy.
+        the full value, never truncated. Spans keep only a truncated copy. The hash alone
+        selects the payload, whatever project its run is in: Continua has one trusted
+        operator.
       tags:
         - Runs
       parameters:
@@ -4264,6 +4266,10 @@ components:
         updated_at:
           type: string
           format: date-time
+        last_trace_at:
+          type: string
+          format: date-time
+          description: Time of the project's newest trace (its start time, or the time the server received it when it has none). Absent when the project has no trace. The console opens the project with the newest trace when the URL names none.
     ProjectList:
       type: object
       required:
@@ -4872,6 +4878,10 @@ components:
               type: string
             engine:
               $ref: '#/components/schemas/EngineRunSummary'
+            run_id:
+              type: string
+              format: uuid
+              description: The engine v2 run whose trace this is (getRun), if it has one
     EngineStartSession:
       type: object
       properties:
@@ -7350,6 +7360,23 @@ components:
         last_call_at:
           type: string
           format: date-time
+        step_counts:
+          $ref: '#/components/schemas/RunStepCounts'
+          description: Only listRuns sends it. getRun returns the steps.
+    RunStepCounts:
+      type: object
+      required:
+        - total
+        - failed
+        - in_doubt
+      properties:
+        total:
+          type: integer
+        failed:
+          type: integer
+          description: The steps that failed or returned an error result
+        in_doubt:
+          type: integer
     RunList:
       type: object
       required:

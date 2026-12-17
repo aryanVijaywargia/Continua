@@ -1,7 +1,23 @@
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { ChevronDown, Menu, Moon, Sun, X } from 'lucide-react';
-import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
+import {
+  Link,
+  NavLink,
+  Outlet,
+  useLocation,
+  useMatch,
+  useNavigate,
+  useNavigationType,
+} from 'react-router-dom';
 import { fetchProjects, type Project } from '../api/client';
 import { useAIEnabled } from '../hooks/useAIEnabled';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -12,6 +28,7 @@ import { CommandPalette, type CommandPaletteCommand } from './CommandPalette';
 import {
   describeEngineStatus,
   engineHealthQueryOptions,
+  isEngineUnavailable,
   type EngineStatus,
 } from './ui/engineStatus';
 import { EngineStatusPill } from './ui/EngineStatusPill';
@@ -21,6 +38,7 @@ import {
   getProjectIdFromSearchParams,
   mergeProjectIntoSearch,
 } from '../utils/projectSearchParams';
+import { pickStartProject } from '../utils/startProject';
 import { serializeCopilotParam } from '../utils/traceDetailSearchParams';
 
 interface NavItem {
@@ -72,7 +90,7 @@ const SETTINGS_NAV: NavItem = {
 const LIST_PAGE_PATTERN = /^\/(traces|sessions|engine\/runs)$/;
 /**
  * List URL keys that name a record of one project (a session, an engine run,
- * the selected trace), or a page of one project's list.
+ * the selected trace or run), or a page of one project's list.
  */
 const PROJECT_BOUND_LIST_PARAMS = [
   'session_id',
@@ -80,6 +98,7 @@ const PROJECT_BOUND_LIST_PARAMS = [
   'engine_parent_run_id',
   'engine_root_run_id',
   'trace',
+  'run',
   'offset',
 ];
 
@@ -118,6 +137,8 @@ function projectSwitchPath(pathname: string, search: string, projectId: string):
 export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
+  const navigationType = useNavigationType();
+  const shownPathname = useRef(location.pathname);
   const { resolvedTheme, setMode, toggleTheme } = useTheme();
   const isWide = useMediaQuery(WIDE_MEDIA_QUERY);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -132,10 +153,23 @@ export function AppShell() {
   const projects = projectsQuery.data?.projects ?? EMPTY_PROJECTS;
   const preferredProjectId = currentProjectId ?? lastProjectId;
   const selectedProjectId = (
-    projects.find((project) => project.id === preferredProjectId) ?? projects[0]
+    projects.find((project) => project.id === preferredProjectId) ?? pickStartProject(projects)
   )?.id;
   const projectReady =
     selectedProjectId !== undefined && currentProjectId === selectedProjectId;
+
+  // A link to another page opens it at its top. Back and forward keep the scroll
+  // position that the browser restores, and a change of the search alone (a tab, a
+  // filter, a selected row) stays where it is.
+  useLayoutEffect(() => {
+    if (shownPathname.current === location.pathname) {
+      return;
+    }
+    shownPathname.current = location.pathname;
+    if (navigationType === 'PUSH') {
+      window.scrollTo(0, 0);
+    }
+  }, [location.pathname, navigationType]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -255,7 +289,9 @@ export function AppShell() {
     ...engineHealthQueryOptions(currentProjectId, ENGINE_STATUS_POLL_MS),
     enabled: projectReady,
   });
-  const engineStatus = describeEngineStatus(engineHealthQuery.data, engineHealthQuery.error);
+  const engineStatus = isEngineUnavailable(engineHealthQuery.error)
+    ? undefined
+    : describeEngineStatus(engineHealthQuery.data, engineHealthQuery.error);
 
   const handleProjectChange = (projectId: string) => {
     navigate(projectSwitchPath(location.pathname, location.search, projectId));
@@ -463,7 +499,7 @@ function RailNav({
   projectId,
 }: {
   aiEnabled: boolean;
-  engineStatus: EngineStatus;
+  engineStatus?: EngineStatus;
   label: string;
   projectId?: string;
 }) {
@@ -486,13 +522,15 @@ function RailNav({
         <RailLink item={ENGINE_RUNS_NAV} projectId={projectId} />
       </div>
       <div className="mt-auto flex flex-col gap-px">
-        <NavLink
-          to={buildProjectPath('/tools/engine-health', projectId)}
-          title="Open engine health"
-          className={RAIL_LINK_CLASS}
-        >
-          <EngineStatusPill status={engineStatus} />
-        </NavLink>
+        {engineStatus ? (
+          <NavLink
+            to={buildProjectPath('/tools/engine-health', projectId)}
+            title="Open engine health"
+            className={RAIL_LINK_CLASS}
+          >
+            <EngineStatusPill status={engineStatus} />
+          </NavLink>
+        ) : null}
         <RailLink item={SETTINGS_NAV} projectId={projectId} />
       </div>
     </nav>
