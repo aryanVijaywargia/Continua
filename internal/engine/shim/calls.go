@@ -35,6 +35,8 @@ type call struct {
 	// waiting ends when the agent cancels the call before it went upstream.
 	waiting context.Context
 	stop    context.CancelFunc
+	// unread has the answer to a begin that was on its way when the agent cancelled the call.
+	unread <-chan sentBegin
 	// finished ends the wait of the shim for an answer, once.
 	finished sync.Once
 
@@ -205,7 +207,7 @@ func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
 		}
 		if attempt == nil {
 			c.request.Occurrence, c.request.OccurrenceRunId = c.begun.occurrence, nilIfZero(c.begun.run)
-			if answer, attempt = s.client.begin(ctx, &c.request); attempt == nil {
+			if answer, attempt = s.sendBegin(ctx, deadline, c); attempt == nil {
 				return answer, false, nil
 			}
 			if run, changed := runChanged(attempt); changed && n < maxRecounts {
@@ -226,6 +228,37 @@ func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
 			return nil, away, err
 		}
 	}
+}
+
+// sentBegin is the outcome of one begin request.
+type sentBegin struct {
+	answer *beginAnswer
+	err    error
+}
+
+// sendBegin sends the begin of the call once. The cancel of the agent does not stop the
+// request: continua can give it a step, and only its answer lets the shim abandon that step
+// or give back a recorded result. A new begin would need the attachment, which the end of the
+// session takes away. So the answer goes to the settle of the begin (c.unread).
+func (s *shim) sendBegin(ctx context.Context, deadline time.Time, c *call) (*beginAnswer, error) {
+	sending, stop := context.WithDeadline(s.ctx, deadline)
+	sent := make(chan sentBegin, 1)
+	go func() {
+		defer stop()
+		answer, err := s.client.begin(sending, &c.request)
+		sent <- sentBegin{answer, err}
+	}()
+	select {
+	case r := <-sent:
+		return r.answer, r.err
+	case <-ctx.Done():
+	}
+	if c.waiting.Err() == nil {
+		r := <-sent // the time is over, for the request too
+		return r.answer, r.err
+	}
+	c.unread = sent
+	return nil, &sendError{cause: c.waiting.Err(), connected: true}
 }
 
 // notBegun handles a call without an answer to its begin. Without FailOpen it does not go
@@ -477,12 +510,25 @@ func (s *shim) settleBegin(c *call) {
 	}
 	var unused *step
 	end := s.client.abandon
+	unread := c.unread
 	s.inBackground(s.notRun(c), func(ctx context.Context) error {
 		if unused == nil {
-			if err := s.link.ready(ctx); err != nil {
-				return err
+			var answer *beginAnswer
+			var err error
+			if unread != nil {
+				r := <-unread
+				unread = nil
+				if unreachable(r.err) {
+					s.passes.settle(c.begun, "", nil) // continua does not have the begin
+					return nil
+				}
+				answer, err = r.answer, r.err
+			} else {
+				if err := s.link.ready(ctx); err != nil {
+					return err
+				}
+				answer, err = s.client.begin(ctx, &c.request)
 			}
-			answer, err := s.client.begin(ctx, &c.request)
 			if _, changed := runChanged(err); changed {
 				s.passes.settle(c.begun, "", nil) // the run does not have the begin
 				return nil

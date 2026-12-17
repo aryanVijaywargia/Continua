@@ -940,8 +940,11 @@ func TestAResultThatTheAgentDoesNotGet(t *testing.T) {
 		s.send(cancel)
 		s.send(ping)
 		assert.Equal(t, doneLine(9), s.next())
+		// The answer to the begin comes after the end of the session, which ends the
+		// attachment that a new begin would need.
+		require.NoError(t, s.in.Close())
+		<-f.detached
 		close(release)
-		s.end()
 		assert.True(t, *requireSent[completeRequest](t, f, "complete", 1).Undelivered)
 	})
 }
