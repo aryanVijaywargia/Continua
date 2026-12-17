@@ -106,10 +106,10 @@ type run struct {
 	sent     int
 	// promptBytes is the size of the system prompt and the toolset.
 	promptBytes int
-	// promptTokensPerByte and tokensPerByte estimate the tokens of the prompt and of the
-	// messages in the next request. Both are the ratio of the last request when the
-	// provider reported its tokens.
-	promptTokensPerByte, tokensPerByte float64
+	// tokensPerByte estimates the tokens of the next request, and resultTokensPerByte those
+	// of its tool results. Both are the ratio of the last request when the provider reported
+	// its tokens.
+	tokensPerByte, resultTokensPerByte float64
 	// past holds the tool calls by call id, for elision.
 	past map[string]pastCall
 	// full reports that the context window has no room for another tool result.
@@ -499,11 +499,11 @@ func (r *run) count(ctx context.Context, used *llm.Usage, textBytes int) error {
 	if input == 0 {
 		input = r.estimate()
 		output = max(output, int64(textBytes/bytesPerToken))
-		r.tokensPerByte = 1.0 / dataBytesPerToken
+		r.resultTokensPerByte = 1.0 / resultBytesPerToken
 	} else {
 		// Some local servers leave the cached tokens out.
 		r.tokensPerByte = max(float64(input)/float64(r.promptBytes+sizeOf(r.messages)), 1.0/bytesPerToken)
-		r.promptTokensPerByte = r.tokensPerByte
+		r.resultTokensPerByte = r.tokensPerByte
 	}
 	r.record.InputTokens += input
 	r.record.OutputTokens += output

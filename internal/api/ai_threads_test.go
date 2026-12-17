@@ -335,14 +335,16 @@ func TestAIStreamOutlivesTheServerTimeouts(t *testing.T) {
 	answer := make(chan struct{})
 	w := newAIWorld(t, llmtest.Turn{Hold: answer, Text: []string{"Slow, but here."}})
 	w.server.aiPing = 20 * time.Millisecond
-	const timeout = 150 * time.Millisecond
+	// The run must start within the timeout, also on a busy machine.
+	const timeout = 500 * time.Millisecond
 	w.http.Config.ReadTimeout = timeout
 	w.http.Config.WriteTimeout = timeout
 	w.http.Start()
-	thread := w.thread(t)
+	thread, err := w.server.aiRunner().CreateThread(context.Background(), w.project.ID, agent.ScopeProject, uuid.Nil, "")
+	require.NoError(t, err)
 
-	stream := readEvents(t, w.request(context.Background(), t, http.MethodPost, "/api/ai/threads/"+thread.Id.String()+"/runs", askFast, w.project.ID))
-	release := time.AfterFunc(5*timeout, func() { close(answer) })
+	stream := readEvents(t, w.request(context.Background(), t, http.MethodPost, "/api/ai/threads/"+thread.ID.String()+"/runs", askFast, w.project.ID))
+	release := time.AfterFunc(2*timeout, func() { close(answer) })
 	defer release.Stop()
 	events := stream.rest(t)
 

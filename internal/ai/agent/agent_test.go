@@ -776,8 +776,8 @@ func TestRequestsFitWithoutGoodUsage(t *testing.T) {
 		name string
 		// reported is what the provider reports as input tokens.
 		reported int
-		// dataBytes is the true number of bytes to a token of recorded data.
-		dataBytes int
+		// messageBytes is the true number of bytes to a token of the messages.
+		messageBytes int
 	}{
 		{"no usage, dense data", 0, 2},
 		{"usage without the cached tokens", 100, bytesPerToken},
@@ -795,7 +795,7 @@ func TestRequestsFitWithoutGoodUsage(t *testing.T) {
 				})
 				w.ask(t, &Request{Message: "Why?", Mode: ModePro})
 				for i, request := range w.script.Requests() {
-					tokens := promptBytes()/bytesPerToken + sizeOf(request.Messages)/tc.dataBytes
+					tokens := promptBytes()/bytesPerToken + sizeOf(request.Messages)/tc.messageBytes
 					assert.LessOrEqual(t, tokens+request.MaxTokens, window, "request %d", i)
 				}
 			})
@@ -840,7 +840,8 @@ func TestTheFirstRequestFitsASmallWindow(t *testing.T) {
 			t.Parallel()
 			call := llmtest.Call("list_spans", fmt.Sprintf(`{"id":%q}`, traceID))
 			answered := llmtest.Turn{Text: []string{strings.Repeat("It failed. ", 100)}}
-			w := newWorld(t, llmtest.Turn{ToolCalls: []llm.ToolCall{call}}, answered, answered)
+			again := llmtest.Turn{Text: []string{"It failed."}}
+			w := newWorld(t, llmtest.Turn{ToolCalls: []llm.ToolCall{call}}, answered, again, again, again)
 			w.api = http.NewServeMux()
 			w.router = w.api
 			spans := make([]any, 100)
@@ -854,18 +855,21 @@ func TestTheFirstRequestFitsASmallWindow(t *testing.T) {
 			}
 			w.ask(t, fast("Why did it fail?"))
 			w.script.Caps.ContextWindow = window
-			run, _ := w.ask(t, &Request{Message: "Are you sure?", Mode: ModeFast, Focus: Focus{TraceID: traceID}})
-
-			assert.Equal(t, status, run.Status, run.Error)
+			for _, mode := range []string{ModeFast, ModePro} {
+				run, _ := w.ask(t, &Request{Message: "Are you sure?", Mode: mode, Focus: Focus{TraceID: traceID}})
+				assert.Equal(t, status, run.Status, run.Error)
+			}
 			requests := w.script.Requests()
-			require.Len(t, requests, 3)
-			assert.LessOrEqual(t, (promptBytes()+sizeOf(requests[2].Messages))/bytesPerToken+requests[2].MaxTokens, window)
-			assert.Contains(t, allText(&requests[2]), `"failing_spans":[{`)
+			require.Len(t, requests, 5)
+			for _, request := range requests[2:] {
+				assert.LessOrEqual(t, (promptBytes()+sizeOf(request.Messages))/bytesPerToken+request.MaxTokens, window)
+				assert.Contains(t, allText(&request), `"failing_spans":[{`)
+			}
 
-			run, _ = w.ask(t, fast(strings.Repeat("What is this? ", 1000)))
+			run, _ := w.ask(t, fast(strings.Repeat("What is this? ", 1000)))
 			assert.Equal(t, statusFailed, run.Status)
 			assert.Contains(t, run.Error, "does not fit in the context window")
-			assert.Len(t, w.script.Requests(), 3)
+			assert.Len(t, w.script.Requests(), 5)
 		})
 	}
 }
@@ -1028,8 +1032,8 @@ func TestElideDropsEveryReasoningPart(t *testing.T) {
 		model:         ai.Model{Provider: &llmtest.Provider{Caps: llm.Caps{ContextWindow: 1000}}},
 		messages:      before,
 		sent:          3,
-		tokensPerByte: 1,
-		past:          map[string]pastCall{"a": {tool: "get_trace"}, "b": {tool: "get_trace"}},
+		tokensPerByte: 1, resultTokensPerByte: 1,
+		past: map[string]pastCall{"a": {tool: "get_trace"}, "b": {tool: "get_trace"}},
 	}
 	r.elide()
 	for _, message := range r.messages {

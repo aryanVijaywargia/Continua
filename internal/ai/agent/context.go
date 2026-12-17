@@ -18,9 +18,9 @@ const (
 	// bytesPerToken estimates tokens until the provider reports some: JSON with ids has
 	// about 3 bytes to a token, and prose about 4.
 	bytesPerToken = 3
-	// dataBytesPerToken is the careful estimate for the messages of a provider that reports
-	// no tokens: results that are mostly ids and numbers have about 2 bytes to a token.
-	dataBytesPerToken = 2
+	// resultBytesPerToken is the careful estimate for the tool results when a provider
+	// reports no tokens: results that are mostly ids and numbers have about 2.
+	resultBytesPerToken = 2
 	// maxLedger bounds the entities of earlier runs that a follow-up shows the model.
 	maxLedger = 100
 	// maxStubRefs bounds the entities in the stub of an elided result.
@@ -260,7 +260,7 @@ func (r *run) room() int {
 		window /= 2
 	}
 	left := max(min(window, r.limits.InputTokens-r.record.InputTokens-used), 0)
-	return int(float64(left) / r.tokensPerByte)
+	return int(float64(left) / r.resultTokensPerByte)
 }
 
 // outputRoom returns the output tokens that the next turn can have. It leaves 5% of the
@@ -271,7 +271,16 @@ func (r *run) outputRoom() int {
 
 // estimate returns the input tokens of the next request.
 func (r *run) estimate() int64 {
-	return int64(float64(r.promptBytes)*r.promptTokensPerByte + float64(sizeOf(r.messages))*r.tokensPerByte)
+	results := 0
+	for _, message := range r.messages {
+		for _, part := range message.Parts {
+			if result, ok := part.(llm.ToolResult); ok {
+				results += len(result.Content)
+			}
+		}
+	}
+	rest := r.promptBytes + sizeOf(r.messages) - results
+	return int64(float64(rest)*r.tokensPerByte + float64(results)*r.resultTokensPerByte)
 }
 
 // sizeOf returns the bytes of text in messages.
