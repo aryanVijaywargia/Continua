@@ -18,6 +18,9 @@ type SessionFilter struct {
 	SortDir SortDirection
 	Limit   int32
 	Offset  int32
+	// Unranked orders the sessions that match the Query as those of a filter without one, so
+	// the order does not tell where the Query matched.
+	Unranked bool
 }
 
 // SessionSearchResult contains session rows and the filtered total.

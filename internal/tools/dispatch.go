@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"github.com/continua-ai/continua/internal/ai/redact"
 )
 
 // ErrUnknownTool reports a call of a name that no tool has.
@@ -78,10 +80,11 @@ func LinkBase(base string) Option {
 	return func(d *Dispatcher) { d.linkBase = base }
 }
 
-// Redact passes each answer, a JSON document, through redact before it is shaped, so
-// that no cut splits a secret and no url holds one.
-func Redact(redact func(string) string) Option {
-	return func(d *Dispatcher) { d.redact = redact }
+// Redact passes each answer, a JSON document, through clean before it is shaped, so
+// that no cut splits a secret and no url holds one. The API handlers that cut, mark or
+// search text get clean too (redact.NewContext) and use it before they do.
+func Redact(clean func(string) string) Option {
+	return func(d *Dispatcher) { d.redact = clean }
 }
 
 // OmitPayloads leaves every untrusted field out of the results, except error text,
@@ -112,7 +115,8 @@ func NewDispatcher(router http.Handler, opts ...Option) *Dispatcher {
 // cut page of an offset-paged tool lost items, next_offset is the offset of the first
 // one, counted in items. A cursor cannot resume inside a page, so a cursor-paged tool is
 // called again with a smaller limit until its page fits, and the API's own next_cursor
-// resumes after that page.
+// resumes after that page. The next_offset of a window of text is the first character
+// that the cut window lacks.
 func (d *Dispatcher) Call(ctx context.Context, projectID uuid.UUID, name string, args json.RawMessage) (json.RawMessage, error) {
 	tool, ok := Lookup(name)
 	if !ok {
@@ -149,9 +153,15 @@ func (d *Dispatcher) call(ctx context.Context, tool *Tool, projectID uuid.UUID, 
 			// This page may fit the cap, but its result adds "truncated".
 			limit -= truncationRoom
 		}
+		window, isWindow := windowText(root)
 		page, cut, err := fit(root, limit)
 		if err != nil {
 			return nil, fmt.Errorf("tool %s: %w", name, err)
+		}
+		if cut && isWindow {
+			if err := d.resumeWindow(root, window); err != nil {
+				return nil, fmt.Errorf("tool %s: %w", name, err)
+			}
 		}
 		if page >= 0 && tool.Paging == pagingCursor {
 			if asked == 1 {
@@ -245,6 +255,9 @@ func (d *Dispatcher) serve(ctx context.Context, t *Tool, projectID uuid.UUID, in
 			return nil, fmt.Errorf("%w: %w", ErrInvalidArguments, err)
 		}
 		body = bytes.NewReader(encoded)
+	}
+	if d.redact != nil {
+		ctx = redact.NewContext(ctx, d.redact)
 	}
 	// The loopback host passes the router's Host check, as a local client does.
 	req, err := http.NewRequestWithContext(ctx, t.Method, "http://localhost"+path+"?"+query.Encode(), body)

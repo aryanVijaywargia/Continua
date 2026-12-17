@@ -46,7 +46,7 @@ func buildSessionQueryPlan(filter *store.SessionFilter) sessionQueryPlan {
 		hasSearch:   hasSearch,
 	}
 
-	if hasSearch {
+	if hasSearch && !filter.Unranked {
 		plan.exactArgNum = len(plan.listArgs) + 1
 		plan.listArgs = append(plan.listArgs, trimmedQuery)
 		plan.prefixArgNum = len(plan.listArgs) + 1
@@ -57,7 +57,7 @@ func buildSessionQueryPlan(filter *store.SessionFilter) sessionQueryPlan {
 }
 
 func buildSessionOrderBy(filter *store.SessionFilter, plan *sessionQueryPlan) string {
-	if plan.hasSearch {
+	if plan.hasSearch && !filter.Unranked {
 		return fmt.Sprintf(`CASE
 			WHEN LOWER(s.id::text) = LOWER($%d) THEN 0
 			WHEN LOWER(s.external_id) = LOWER($%d) THEN 1

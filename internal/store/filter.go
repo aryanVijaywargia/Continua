@@ -265,11 +265,7 @@ func (f *Filter) condition(field FilterField) (Condition, error) {
 	}
 	ops := filterOps[spec.typ]
 	if !slices.Contains(ops, f.Op) {
-		names := make([]string, len(ops))
-		for i, op := range ops {
-			names[i] = string(op)
-		}
-		return Condition{}, fmt.Errorf("field %s takes the ops %s, not %q", f.Field, strings.Join(names, ", "), f.Op)
+		return Condition{}, fmt.Errorf("field %s takes the ops %s, not %q", f.Field, JoinNames(ops), f.Op)
 	}
 
 	condition := Condition{Field: field, Op: f.Op}

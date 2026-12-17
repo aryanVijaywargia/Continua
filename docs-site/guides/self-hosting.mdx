@@ -264,8 +264,9 @@ database operation.
 curl https://your-continua-host/api/health
 ```
 
-Returns `{"status":"ok","version":"<version>"}` when the server is up, with the version
-that `continua version` prints. It needs no token, even when `CONTINUA_AUTH_TOKEN` is set.
+Returns `{"status":"ok","version":"<version>","ai":false}` when the server is up, with the
+version that `continua version` prints. `ai` is `true` when the AI preview is on.
+It needs no token, even when `CONTINUA_AUTH_TOKEN` is set.
 
 ## Troubleshooting
 

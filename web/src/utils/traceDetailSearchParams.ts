@@ -1,6 +1,7 @@
 const SPAN_QUERY_PARAM = 'span';
 const SECTION_QUERY_PARAM = 'tab';
 const EVENTS_VIEW_QUERY_PARAM = 'events_view';
+const COPILOT_QUERY_PARAM = 'copilot';
 
 const TRACE_DETAIL_SECTIONS = ['execution', 'events', 'metrics', 'engine', 'replay'] as const;
 export type TraceDetailSectionId = (typeof TRACE_DETAIL_SECTIONS)[number];
@@ -63,6 +64,26 @@ export function serializeEventsViewParam(
     nextSearchParams.delete(EVENTS_VIEW_QUERY_PARAM);
   } else {
     nextSearchParams.set(EVENTS_VIEW_QUERY_PARAM, view);
+  }
+  return nextSearchParams;
+}
+
+/** The `copilot` param: whether the copilot panel is open. */
+export function parseCopilotParam(searchParams: URLSearchParams): boolean {
+  return searchParams.get(COPILOT_QUERY_PARAM) === '1';
+}
+
+/** Closed is the default, so it removes `copilot`. */
+export function serializeCopilotParam(
+  searchParams: URLSearchParams,
+  open: boolean
+): URLSearchParams {
+  const nextSearchParams = new URLSearchParams(searchParams);
+
+  if (open) {
+    nextSearchParams.set(COPILOT_QUERY_PARAM, '1');
+  } else {
+    nextSearchParams.delete(COPILOT_QUERY_PARAM);
   }
   return nextSearchParams;
 }
