@@ -126,3 +126,36 @@ func TestKeysFallBackToTheFileWithoutAKeychain(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"openai":"sk-proj-abc"}`, string(data))
 }
+
+// An old key that stays in the file would win over a new one in the keychain, so a set that
+// cannot remove it puts the keychain back.
+func TestKeysSetChangesNothingWhenTheFileStays(t *testing.T) {
+	for name, old := range map[string]string{"no key in the keychain": "", "a key in the keychain": "sk-ant-keychain"} {
+		t.Run(name, func(t *testing.T) {
+			keyring.MockInit()
+			clearKeyEnv(t)
+			if old != "" {
+				require.NoError(t, keyring.Set("continua", "anthropic", old))
+			}
+			file := filepath.Join(t.TempDir(), "credentials.json")
+			require.NoError(t, os.WriteFile(file, []byte("not JSON"), 0o600))
+
+			_, err := (&keyStore{file: file}).set("anthropic", "sk-ant-new")
+			require.ErrorContains(t, err, "credentials file")
+			stored, err := keyring.Get("continua", "anthropic")
+			if old == "" {
+				require.ErrorIs(t, err, keyring.ErrNotFound)
+			}
+			assert.Equal(t, old, stored)
+		})
+	}
+}
+
+// A locked keychain can still hold the key.
+func TestKeysDeleteReportsAKeychainThatFails(t *testing.T) {
+	locked := errors.New("the keychain is locked")
+	keyring.MockInitWithError(locked)
+	t.Cleanup(keyring.MockInit)
+	clearKeyEnv(t)
+	require.ErrorIs(t, (&keyStore{file: filepath.Join(t.TempDir(), "credentials.json")}).delete("anthropic"), locked)
+}

@@ -69,26 +69,44 @@ func (k *keyStore) get(provider string) (string, KeySource, error) {
 }
 
 // set stores the key of provider in the keychain or, where the keychain fails, in the
-// file, and returns where it went.
+// file, and returns where it went. When it fails, both are as before: get would take an old
+// key that stays in the file over the new one in the keychain.
 func (k *keyStore) set(provider, key string) (KeySource, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if err := keyring.Set(keyringService, provider, key); err == nil {
-		// A key that an earlier set left in the file must not stay on disk.
-		return KeyFromKeychain, k.writeFile(provider, "")
+	old, oldErr := keyring.Get(keyringService, provider)
+	if err := keyring.Set(keyringService, provider, key); err != nil {
+		return KeyFromFile, k.writeFile(provider, key)
 	}
-	return KeyFromFile, k.writeFile(provider, key)
+	// A key that an earlier set left in the file must not stay on disk.
+	fileErr := k.writeFile(provider, "")
+	if fileErr == nil {
+		return KeyFromKeychain, nil
+	}
+	restore := func() error { return keyring.Set(keyringService, provider, old) }
+	if oldErr != nil {
+		restore = func() error { return keyring.Delete(keyringService, provider) }
+	}
+	if err := restore(); err != nil {
+		return "", errors.Join(fileErr, fmt.Errorf("restore the %s key in the OS keychain: %w", provider, err))
+	}
+	return "", fileErr
 }
 
 // delete removes the stored key of provider from the keychain and the file. A key in
-// the environment stays.
+// the environment stays. A keychain that fails, such as a locked one, can still hold the
+// key, so delete fails too, unless the key is in the file: it is there because the keychain
+// fails, for example on a server without one.
 func (k *keyStore) delete(provider string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if _, err := keyring.Get(keyringService, provider); err == nil {
-		if err := keyring.Delete(keyringService, provider); err != nil {
-			return fmt.Errorf("delete the %s key from the OS keychain: %w", provider, err)
-		}
+	keys, err := k.readFile()
+	if err != nil {
+		return err
+	}
+	err = keyring.Delete(keyringService, provider)
+	if err != nil && !errors.Is(err, keyring.ErrNotFound) && keys[provider] == "" {
+		return fmt.Errorf("delete the %s key from the OS keychain: %w", provider, err)
 	}
 	return k.writeFile(provider, "")
 }
