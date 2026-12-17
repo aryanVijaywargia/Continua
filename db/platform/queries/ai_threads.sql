@@ -16,6 +16,9 @@ LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 -- name: DeleteAIThread :execrows
 DELETE FROM ai_threads WHERE id = $1 AND project_id = $2;
 
+-- name: AddAIThreadSource :exec
+INSERT INTO ai_thread_sources (source_id, thread_id) VALUES ($1, $2) ON CONFLICT DO NOTHING;
+
 -- name: TouchAIThread :exec
 UPDATE ai_threads
 SET updated_at = sqlc.arg(now), title = CASE WHEN title = '' THEN sqlc.arg(title)::text ELSE title END

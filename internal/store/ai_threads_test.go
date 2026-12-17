@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -192,4 +193,60 @@ func TestStores_InterruptAIRunsEndsTheRunningRunsOfTheProject(t *testing.T) {
 	got, err := s.GetAIRun(ctx, store.BoundScope(other.ID), elsewhere.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "running", got.Status)
+}
+
+// The steps and the answers of a thread can quote payload text, so a thread goes with the
+// trace or session that it is about, and with each one that it read.
+func TestStores_AIThreadsGoWithTheTracesAndSessionsTheyRead(t *testing.T) {
+	s, exec := testutil.NewStoreAndExec(t)
+	ctx := context.Background()
+	project := testutil.CreateProject(t, s)
+	trace := func() uuid.UUID {
+		return testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
+			ProjectID: project.ID, TraceID: testutil.UniqueID("trace"), Status: "completed", StartTime: &t0,
+		}).ID
+	}
+	session := testutil.UpsertSession(t, s, project.ID, testutil.UniqueID("session"), store.SessionContextParams{}).ID
+	about, read, other := trace(), trace(), trace()
+
+	reads := func(sources ...uuid.UUID) store.AIThread {
+		thread := createAIThread(t, s, project.ID, "project", "")
+		run := createAIRun(t, s, thread.ID, "q")
+		now := aiNow()
+		step := store.AIStep{
+			RunID: run.ID, Seq: 2, ThreadID: thread.ID, Kind: "tool", Tool: "get_trace",
+			Result: json.RawMessage(`{"input":"payload"}`), CreatedAt: now, SourceIDs: sources,
+		}
+		again := step
+		again.Seq = 3
+		require.NoError(t, s.SaveAIRun(ctx, &run, nil, step, again))
+		return thread
+	}
+	aboutTrace := createAIThread(t, s, project.ID, "trace", about.String())
+	readTraces, readSession, readOther := reads(read, other), reads(session), reads(other)
+
+	left := func() []uuid.UUID {
+		threads, err := s.ListAIThreads(ctx, store.BoundScope(project.ID), store.AIThreadFilter{}, 10, 0)
+		require.NoError(t, err)
+		ids := make([]uuid.UUID, len(threads))
+		for i := range threads {
+			ids[i] = threads[i].ID
+		}
+		return ids
+	}
+	require.ElementsMatch(t, []uuid.UUID{aboutTrace.ID, readTraces.ID, readSession.ID, readOther.ID}, left())
+	exec("DELETE FROM traces WHERE id = $1", about.String())
+	assert.ElementsMatch(t, []uuid.UUID{readTraces.ID, readSession.ID, readOther.ID}, left())
+	exec("DELETE FROM traces WHERE id = $1", read.String())
+	assert.ElementsMatch(t, []uuid.UUID{readSession.ID, readOther.ID}, left())
+	exec("DELETE FROM sessions WHERE id = $1", session.String())
+	assert.Equal(t, []uuid.UUID{readOther.ID}, left())
+	if _, ok := s.(*pg.Store); ok {
+		// Engine retention, which only Postgres has, keeps the trace without its detail.
+		exec("UPDATE traces SET engine_projection_state = 'summary_only' WHERE id = $1", other.String())
+		assert.Empty(t, left())
+	}
+	steps, err := s.ListAIThreadSteps(ctx, readTraces.ID)
+	require.NoError(t, err)
+	assert.Empty(t, steps)
 }

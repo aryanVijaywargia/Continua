@@ -15,13 +15,18 @@ import (
 
 // CreateAIThread implements store.Store.
 func (s *Store) CreateAIThread(ctx context.Context, thread *store.AIThread) error {
-	return s.q.CreateAIThread(ctx, platform.CreateAIThreadParams{
-		ID:        thread.ID,
-		ProjectID: thread.ProjectID,
-		ScopeKind: thread.ScopeKind,
-		ScopeID:   thread.ScopeID,
-		Title:     thread.Title,
-		Now:       thread.CreatedAt,
+	return s.inTx(ctx, func(tx *Tx) error {
+		if err := tx.q.CreateAIThread(ctx, platform.CreateAIThreadParams{
+			ID:        thread.ID,
+			ProjectID: thread.ProjectID,
+			ScopeKind: thread.ScopeKind,
+			ScopeID:   thread.ScopeID,
+			Title:     thread.Title,
+			Now:       thread.CreatedAt,
+		}); err != nil || thread.ScopeID == "" {
+			return err
+		}
+		return tx.addAIThreadSource(ctx, thread.ID, thread.ScopeID)
 	})
 }
 
@@ -150,7 +155,7 @@ func (s *Store) SaveAIRun(ctx context.Context, run *store.AIRun, usage *store.AI
 }
 
 func (t *Tx) insertAIStep(ctx context.Context, step *store.AIStep) error {
-	return t.q.InsertAIStep(ctx, platform.InsertAIStepParams{
+	if err := t.q.InsertAIStep(ctx, platform.InsertAIStepParams{
 		RunID:         step.RunID,
 		Seq:           step.Seq,
 		ThreadID:      step.ThreadID,
@@ -163,7 +168,19 @@ func (t *Tx) insertAIStep(ctx context.Context, step *store.AIStep) error {
 		DataJson:      step.Data,
 		DurationMs:    step.DurationMS,
 		CreatedAt:     step.CreatedAt,
-	})
+	}); err != nil {
+		return err
+	}
+	for _, source := range step.SourceIDs {
+		if err := t.addAIThreadSource(ctx, step.ThreadID, source.String()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *Tx) addAIThreadSource(ctx context.Context, threadID uuid.UUID, source string) error {
+	return t.q.AddAIThreadSource(ctx, platform.AddAIThreadSourceParams{SourceID: source, ThreadID: threadID})
 }
 
 // ListAIStepsAfter implements store.Store.

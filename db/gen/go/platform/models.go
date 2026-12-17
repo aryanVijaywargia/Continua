@@ -60,6 +60,11 @@ type AiThread struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+type AiThreadSource struct {
+	SourceID string    `json:"source_id"`
+	ThreadID uuid.UUID `json:"thread_id"`
+}
+
 type AiUsageDaily struct {
 	Day          string `json:"day"`
 	Provider     string `json:"provider"`
