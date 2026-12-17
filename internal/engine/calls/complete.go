@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/google/uuid"
 
@@ -37,6 +38,10 @@ type Completion struct {
 // A write whose outcome is unknown becomes in_doubt. Its span stays open, as that of each
 // step in doubt, until the step is settled. The pass then counts as denied for the call: when
 // the outcome arrives, the next equal call of the pass gets it.
+//
+// A caller that abandoned the step and then completes it contradicts itself. The step stays
+// abandoned, and Complete logs a warning: the call went upstream, and the journal says that
+// it did not.
 func Complete(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, seq int64, c *Completion,
 ) (st journal.Step, err error) {
@@ -108,6 +113,9 @@ func Complete(
 		span.StartTime, span.EndTime = *st.StartedAt, &now
 		return tx.UpdateStepSpan(ctx, run.TraceID, st.SpanID, &span)
 	})
+	if errors.Is(err, ErrNotHeld) && st.Status == journal.StepStatusAbandoned {
+		slog.WarnContext(ctx, "engine_abandoned_step_went_upstream", "run_id", runID, "seq", seq, "effect", st.Effect)
+	}
 	return st, err
 }
 

@@ -1,9 +1,11 @@
 package calls_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -818,6 +820,33 @@ func TestAbandon(t *testing.T) {
 	answer = f.begin(t, f.attach(t, "shim-3").mergeCall(`{"pr":2}`))
 	assert.Equal(t, calls.ActionReplay, answer.Action)
 	assert.Equal(t, json.RawMessage(`2`), answer.Value)
+}
+
+// A completion of an abandoned step shows that the call went upstream after all. The step
+// stays as it is, and the server warns about it. This test does not run beside others: it
+// reads the log of the process.
+func TestACompletionOfAnAbandonedStepIsLogged(t *testing.T) {
+	var log bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	f := newFixture(t, shortGrace)
+	shim := f.attach(t, "shim-1")
+	abandoned, held := shim.mergeCall(`{"pr":1}`), shim.mergeCall(`{"pr":2}`)
+	f.abandon(t, abandoned)
+	f.begin(t, held)
+	complete := func(seq int64, clientCallID string) error {
+		_, err := calls.Complete(context.Background(), f.engine, f.project, f.run.ID, seq,
+			&calls.Completion{ClientCallID: clientCallID, Result: json.RawMessage(`1`)})
+		return err
+	}
+
+	require.ErrorIs(t, complete(2, abandoned.ClientCallID), calls.ErrNotHeld)
+	require.ErrorIs(t, complete(1, held.ClientCallID), calls.ErrNotHeld)
+	assert.Empty(t, log.String(), "a caller that never held the step says nothing about it")
+	require.ErrorIs(t, complete(1, abandoned.ClientCallID), calls.ErrNotHeld)
+	assert.Contains(t, log.String(), fmt.Sprintf("level=WARN msg=engine_abandoned_step_went_upstream run_id=%s seq=1 effect=write", f.run.ID))
+	assert.Equal(t, journal.StepStatusAbandoned, f.detail(t).Steps[0].Status)
 }
 
 // The snapshots of a run have one entry for each server, and the last one of a server
