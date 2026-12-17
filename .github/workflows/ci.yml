@@ -223,6 +223,12 @@ jobs:
       - name: Run Playwright AI specs
         run: make test-web-ai
 
+      # Asks the questions of the AI eval (#625) with the same scripted model: a check of
+      # the harness and of the citation check, not of the answers. The report goes up with
+      # the Playwright traces when a step fails.
+      - name: Run the AI eval harness
+        run: go run ./scripts/aieval -bin bin/continua-aifake -smoke -out web/test-results/aieval
+
       - name: Upload Playwright traces
         if: failure()
         uses: actions/upload-artifact@v7

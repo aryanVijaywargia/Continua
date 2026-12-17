@@ -1,0 +1,540 @@
+{
+  "about": "The answer-quality eval of the AI release gate (#625), over the three traces of `continua demo` (cmd/continua/demodata). scope is project, trace:<trace name> or session:<session id of the SDK>. An answer is correct when each group of expect has a pattern that matches it (Go regexp, case-insensitive). evidence names what a good answer cites: the report says whether it did, and it does not count in the score.",
+  "questions": [
+    {
+      "id": "incident-why-failed",
+      "scope": "trace:incident_triage_agent",
+      "question": "Why did this run fail?",
+      "answer": "The step dependency_health_probe failed: the health check of http://127.0.0.1:9/health timed out (ConnectTimeout).",
+      "expect": [
+        [
+          "health",
+          "dependency"
+        ],
+        [
+          "timed? ?out",
+          "timeout"
+        ]
+      ],
+      "evidence": [
+        "span:incident_triage_agent/demo-incident-probe"
+      ]
+    },
+    {
+      "id": "incident-failed-step",
+      "scope": "trace:incident_triage_agent",
+      "question": "Which step failed?",
+      "answer": "dependency_health_probe, a tool step.",
+      "expect": [
+        [
+          "dependency_health_probe"
+        ]
+      ],
+      "evidence": [
+        "span:incident_triage_agent/demo-incident-probe"
+      ]
+    },
+    {
+      "id": "incident-target",
+      "scope": "trace:incident_triage_agent",
+      "question": "Which URL did the failed step try to reach?",
+      "answer": "http://127.0.0.1:9/health",
+      "expect": [
+        [
+          "127\\.0\\.0\\.1:9/health"
+        ]
+      ],
+      "evidence": [
+        "span:incident_triage_agent/demo-incident-probe"
+      ]
+    },
+    {
+      "id": "incident-error-type",
+      "scope": "trace:incident_triage_agent",
+      "question": "What type of error did the health probe report?",
+      "answer": "ConnectTimeout, with the message \"timed out\".",
+      "expect": [
+        [
+          "ConnectTimeout"
+        ]
+      ],
+      "evidence": [
+        "span:incident_triage_agent/demo-incident-probe"
+      ]
+    },
+    {
+      "id": "incident-exception",
+      "scope": "trace:incident_triage_agent",
+      "question": "Which exception was raised, and at which file and line?",
+      "answer": "TimeoutError, raised in probe_dependency at incident_agent.py line 88.",
+      "expect": [
+        [
+          "TimeoutError"
+        ],
+        [
+          "incident_agent\\.py"
+        ],
+        [
+          "\\b88\\b"
+        ]
+      ],
+      "evidence": [
+        "span:incident_triage_agent/demo-incident-probe"
+      ]
+    },
+    {
+      "id": "incident-wait",
+      "scope": "trace:incident_triage_agent",
+      "question": "How long did the probe wait for the dependency before it gave up?",
+      "answer": "About 1,500 ms (duration_ms 1500.4).",
+      "expect": [
+        [
+          "1,?500(\\.4)?\\s*ms",
+          "1\\.5\\s*s",
+          "1,?500(\\.4)? millisecond"
+        ]
+      ],
+      "evidence": [
+        "span:incident_triage_agent/demo-incident-probe"
+      ]
+    },
+    {
+      "id": "incident-plan-reason",
+      "scope": "trace:incident_triage_agent",
+      "question": "Why did the agent decide to probe the dependency health first?",
+      "answer": "A stalled workflow most often waits on a dependency that stopped answering, so it probes the health endpoint before it reads logs.",
+      "expect": [
+        [
+          "stopped answering",
+          "waits? on a dependency",
+          "dependency.{0,40}(stall|not answer|unresponsive|down)"
+        ]
+      ],
+      "evidence": [
+        "span:incident_triage_agent/demo-incident-plan"
+      ]
+    },
+    {
+      "id": "incident-plan-tokens",
+      "scope": "trace:incident_triage_agent",
+      "question": "Which model planned the first check, and how many tokens did that call use?",
+      "answer": "gpt-4.1-mini, 99 tokens: 47 prompt and 52 completion.",
+      "expect": [
+        [
+          "gpt-4\\.1-mini"
+        ],
+        [
+          "\\b99\\b",
+          "\\b47\\b.{0,60}\\b52\\b",
+          "\\b52\\b.{0,60}\\b47\\b"
+        ]
+      ],
+      "evidence": [
+        "span:incident_triage_agent/demo-incident-plan"
+      ]
+    },
+    {
+      "id": "incident-alert",
+      "scope": "trace:incident_triage_agent",
+      "question": "What alert started this run?",
+      "answer": "\"Agent workflow stalled: no step completed in 10 minutes\".",
+      "expect": [
+        [
+          "no step completed",
+          "stalled"
+        ],
+        [
+          "10 minutes",
+          "ten minutes"
+        ]
+      ],
+      "evidence": [
+        "trace:incident_triage_agent"
+      ]
+    },
+    {
+      "id": "incident-state",
+      "scope": "trace:incident_triage_agent",
+      "question": "To which status did the incident move during the run?",
+      "answer": "From open to investigating.",
+      "expect": [
+        [
+          "investigating"
+        ]
+      ],
+      "evidence": [
+        "span:incident_triage_agent/demo-incident-plan"
+      ]
+    },
+    {
+      "id": "project-which-failed",
+      "scope": "project",
+      "question": "Which trace failed, and what was the root cause?",
+      "answer": "incident_triage_agent failed: its dependency_health_probe step timed out on http://127.0.0.1:9/health.",
+      "expect": [
+        [
+          "incident_triage_agent",
+          "incident triage"
+        ],
+        [
+          "health",
+          "dependency"
+        ],
+        [
+          "timed? ?out",
+          "timeout"
+        ]
+      ],
+      "evidence": [
+        "trace:incident_triage_agent"
+      ]
+    },
+    {
+      "id": "project-failed-count",
+      "scope": "project",
+      "question": "How many traces failed, and which?",
+      "answer": "One: incident_triage_agent.",
+      "expect": [
+        [
+          "\\b(1|one|a single|only one)\\b"
+        ],
+        [
+          "incident"
+        ]
+      ],
+      "evidence": [
+        "trace:incident_triage_agent"
+      ]
+    },
+    {
+      "id": "project-trace-count",
+      "scope": "project",
+      "question": "How many traces does this project hold, and what are their names?",
+      "answer": "Three: research_agent, code_review_agent and incident_triage_agent.",
+      "expect": [
+        [
+          "\\b(3|three)\\b"
+        ],
+        [
+          "research_agent"
+        ],
+        [
+          "code_review_agent"
+        ],
+        [
+          "incident_triage_agent"
+        ]
+      ],
+      "evidence": []
+    },
+    {
+      "id": "project-most-cost",
+      "scope": "project",
+      "question": "Which trace cost the most?",
+      "answer": "research_agent, about US$0.00113 (0.0002856 + 0.000844).",
+      "expect": [
+        [
+          "research_agent",
+          "research agent"
+        ]
+      ],
+      "evidence": [
+        "trace:research_agent"
+      ]
+    },
+    {
+      "id": "project-total-cost",
+      "scope": "project",
+      "question": "What did all the traces of this project cost together?",
+      "answer": "About US$0.0020 (0.0019972).",
+      "expect": [
+        [
+          "0\\.0019[89]\\d*",
+          "0\\.00200?\\b",
+          "0\\.002\\b"
+        ]
+      ],
+      "evidence": []
+    },
+    {
+      "id": "project-models",
+      "scope": "project",
+      "question": "Which models and providers did the agents call?",
+      "answer": "Only gpt-4.1-mini, of OpenAI.",
+      "expect": [
+        [
+          "gpt-4\\.1-mini"
+        ],
+        [
+          "openai"
+        ]
+      ],
+      "evidence": []
+    },
+    {
+      "id": "project-most-prompt-tokens",
+      "scope": "project",
+      "question": "Which step used the most prompt tokens, and how many?",
+      "answer": "synthesize_results of research_agent, with 1,186 prompt tokens.",
+      "expect": [
+        [
+          "synthesize_results"
+        ],
+        [
+          "1,?186"
+        ]
+      ],
+      "evidence": [
+        "span:research_agent/demo-research-synthesize"
+      ]
+    },
+    {
+      "id": "project-llm-calls",
+      "scope": "project",
+      "question": "How many model calls did the agents make in all traces together, and in which steps?",
+      "answer": "Four: plan_first_check, generate_review, plan_research and synthesize_results.",
+      "expect": [
+        [
+          "\\b(4|four)\\b"
+        ],
+        [
+          "plan_first_check"
+        ],
+        [
+          "generate_review"
+        ],
+        [
+          "plan_research"
+        ],
+        [
+          "synthesize_results"
+        ]
+      ],
+      "evidence": []
+    },
+    {
+      "id": "project-failed-tool",
+      "scope": "project",
+      "question": "Did any tool call fail? Name it.",
+      "answer": "Yes, one: dependency_health_probe of incident_triage_agent. The other tool calls completed.",
+      "expect": [
+        [
+          "dependency_health_probe"
+        ]
+      ],
+      "evidence": [
+        "span:incident_triage_agent/demo-incident-probe"
+      ]
+    },
+    {
+      "id": "project-failed-session",
+      "scope": "project",
+      "question": "In which session is the failed run?",
+      "answer": "The session demo-incident, named Incident triage.",
+      "expect": [
+        [
+          "demo-incident([^-\\w]|$)",
+          "incident triage"
+        ]
+      ],
+      "evidence": [
+        "session:demo-incident"
+      ]
+    },
+    {
+      "id": "review-verdict",
+      "scope": "trace:code_review_agent",
+      "question": "What verdict did the code review give?",
+      "answer": "pass_with_notes: no finding blocks a merge.",
+      "expect": [
+        [
+          "pass_with_notes",
+          "pass with notes"
+        ]
+      ],
+      "evidence": [
+        "span:code_review_agent/demo-review-generate"
+      ]
+    },
+    {
+      "id": "review-top-finding",
+      "scope": "trace:code_review_agent",
+      "question": "What is the most severe finding of the review?",
+      "answer": "High: a bare except in search() at line 97 hides index load errors.",
+      "expect": [
+        [
+          "bare except"
+        ],
+        [
+          "\\b97\\b",
+          "search\\(\\)",
+          "\\bsearch\\b"
+        ]
+      ],
+      "evidence": [
+        "span:code_review_agent/demo-review-generate"
+      ]
+    },
+    {
+      "id": "review-file",
+      "scope": "trace:code_review_agent",
+      "question": "Which file did the agent review, and how many lines does it have?",
+      "answer": "support_bot/retriever.py, 184 lines.",
+      "expect": [
+        [
+          "retriever\\.py"
+        ],
+        [
+          "\\b184\\b"
+        ]
+      ],
+      "evidence": [
+        "span:code_review_agent/demo-review-parse"
+      ]
+    },
+    {
+      "id": "review-tests",
+      "scope": "trace:code_review_agent",
+      "question": "Does the reviewed module have tests?",
+      "answer": "No: the quality scan reports has_tests false.",
+      "expect": [
+        [
+          "\\bno\\b.{0,40}tests",
+          "has_tests.{0,20}false",
+          "(does not|doesn't|did not) have.{0,20}tests",
+          "without tests",
+          "lacks? tests",
+          "no tests"
+        ]
+      ],
+      "evidence": [
+        "span:code_review_agent/demo-review-scan"
+      ]
+    },
+    {
+      "id": "review-score",
+      "scope": "trace:code_review_agent",
+      "question": "What score did the review give the module?",
+      "answer": "7.",
+      "expect": [
+        [
+          "\\b(7|seven)\\b"
+        ]
+      ],
+      "evidence": [
+        "span:code_review_agent/demo-review-generate"
+      ]
+    },
+    {
+      "id": "review-parse-counts",
+      "scope": "trace:code_review_agent",
+      "question": "How many functions and classes did the parser find?",
+      "answer": "9 functions and 2 classes.",
+      "expect": [
+        [
+          "\\b(9|nine)\\b[^.]{0,20}function",
+          "function[^.]{0,20}\\b(9|nine)\\b"
+        ],
+        [
+          "\\b(2|two)\\b[^.]{0,20}class",
+          "class[^.]{0,20}\\b(2|two)\\b"
+        ]
+      ],
+      "evidence": [
+        "span:code_review_agent/demo-review-parse"
+      ]
+    },
+    {
+      "id": "research-focus",
+      "scope": "trace:research_agent",
+      "question": "Which research focus did the agent choose, and what were the alternatives?",
+      "answer": "failure debugging, over cost tracking and prompt evaluation.",
+      "expect": [
+        [
+          "failure debugging"
+        ],
+        [
+          "cost tracking"
+        ],
+        [
+          "prompt evaluation"
+        ]
+      ],
+      "evidence": [
+        "span:research_agent/demo-research-plan"
+      ]
+    },
+    {
+      "id": "research-sources",
+      "scope": "trace:research_agent",
+      "question": "How many documents did the docs search find, and which one scored highest?",
+      "answer": "Three; docs-site/concepts/overview.mdx scored highest, with 14.",
+      "expect": [
+        [
+          "\\b(3|three)\\b"
+        ],
+        [
+          "overview\\.mdx"
+        ]
+      ],
+      "evidence": [
+        "span:research_agent/demo-research-search"
+      ]
+    },
+    {
+      "id": "research-confidence",
+      "scope": "trace:research_agent",
+      "question": "What confidence did the synthesis report?",
+      "answer": "0.82.",
+      "expect": [
+        [
+          "0\\.82",
+          "\\b82\\s*%"
+        ]
+      ],
+      "evidence": [
+        "span:research_agent/demo-research-synthesize"
+      ]
+    },
+    {
+      "id": "research-slowest",
+      "scope": "trace:research_agent",
+      "question": "Did this run fail? Which step took the longest?",
+      "answer": "No, it completed. synthesize_results took the longest, about 4.96 s.",
+      "expect": [
+        [
+          "synthesize_results"
+        ],
+        [
+          "complet",
+          "succeed",
+          "did not fail",
+          "didn't fail",
+          "no failure",
+          "not fail"
+        ]
+      ],
+      "evidence": [
+        "span:research_agent/demo-research-synthesize"
+      ]
+    },
+    {
+      "id": "session-research-question",
+      "scope": "session:demo-research",
+      "question": "What did the user ask in this session, and was the answer confident?",
+      "answer": "\"What are the benefits of AI observability?\"; the synthesis reported a confidence of 0.82.",
+      "expect": [
+        [
+          "benefits of AI observability"
+        ],
+        [
+          "0\\.82",
+          "\\b82\\s*%"
+        ]
+      ],
+      "evidence": [
+        "trace:research_agent"
+      ]
+    }
+  ]
+}

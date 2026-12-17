@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - AI preview: the session page has a copilot panel, as the trace page has. A chat in the panel can be deleted, and a cited trace or step opens its page, whose Back link returns to the chat. The setting **Trace AI runs**, off by default, makes each AI run a trace in the project `continua-ai`, with the times, tokens and sizes of its model turns and tool calls but no question, answer or recorded data (#624)
+- AI preview: the release gate has an answer-quality eval of 31 questions over the `continua demo` traces, a resource check with the AI service on (`make measure-ai`), and `make ai-gate`, which runs both on a hosted model, a local Ollama model and Claude Code over MCP. CI runs the eval with the scripted model. New tests cover each tool's project boundary, unknown filter fields and ops, an injection corpus and the Host/Origin checks of each AI route (#625)
 
 ### Fixed
 - AI preview: the redactor finds cookies, objects below a secret key, JSON that is cut short, more token formats and Authorization schemes, and keeps code, ids and the counts of a model's tokens. A key that the AI settings could not remove from the credentials file no longer hides a newer key in the keychain, and `localhoſt` is no longer a loopback host (#670)

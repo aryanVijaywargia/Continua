@@ -43,7 +43,7 @@ VERSION_LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.d
 
 .PHONY: all setup generate build build-engine test test-go test-go-postgres test-js lint lint-go lint-js \
         dev-server dev-web clean help migrate migrate-down e2e e2e-sqlite test-web-ai \
-        docs docs-dev docs-check measure release-snapshot docker
+        docs docs-dev docs-check measure measure-ai ai-eval ai-eval-smoke ai-gate release-snapshot docker
 
 # Default target
 all: generate build
@@ -174,6 +174,20 @@ test-web-ai: build-web ## Run web/e2e-ai: the console in a real server whose AI 
 
 measure: ## Measure startup, idle cost and a 5,000-span ingest (SQLite; MEASURE_STORE=postgres for Postgres, see scripts/measure)
 	go run ./scripts/measure
+
+measure-ai: ## Measure with the AI preview on: idle memory and SQL before and after the first AI use, and ingest with semantic search on (see scripts/measure)
+	MEASURE_AI=1 go run ./scripts/measure
+
+# The AI release gate (#625): scripts/aieval/README.md
+ai-eval: ## Ask the AI eval questions of the model that CONTINUA_AI_PROVIDER and CONTINUA_AI_MODEL name; the key comes from the environment or the keychain
+	go run ./scripts/aieval $(AI_EVAL_FLAGS)
+
+ai-eval-smoke: ## Run the AI eval harness against the scripted model of an aifake build, as CI does
+	go build -tags aifake -o bin/continua-aifake ./cmd/continua
+	go run ./scripts/aieval -bin bin/continua-aifake -smoke
+
+ai-gate: ## Run the owner's part of the AI release gate: the eval on a hosted model, Ollama and Claude Code, and the resource check
+	./scripts/ai-gate.sh
 
 # ============================================================================
 # Linting

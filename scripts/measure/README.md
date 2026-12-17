@@ -15,6 +15,20 @@ The tool builds `./cmd/continua` into a temp directory and runs `continua migrat
 | Ingest | 250 `POST /v1/ingest` batches from 4 clients to the same server. One batch is 1 trace, 20 spans and 10 events, about 31 KB of JSON. |
 | Peak RSS | Maximum resident memory of that server process over its whole run (startup, idle and ingest), from the OS after it exits. |
 
+## With the AI preview on (`MEASURE_AI=1`, #625)
+
+`make measure-ai` measures the resource rows of the AI release gate. It starts the server with `CONTINUA_AI_PREVIEW=1` and a local stub of an OpenAI-compatible embedding server, which answers at once with a vector made from each text. Its key, `not-a-real-key`, keeps the server away from the keychain, and the temp `CONTINUA_HOME` keeps it away from `~/.continua`. No request leaves the machine.
+
+| Step | What it adds |
+|---|---|
+| Idle, before the first AI request | The rows above, over 60 s, as the gate asks for a minute. |
+| Ingest | 1,500 batches: 30,000 spans. |
+| First AI request | `GET /api/ai/settings`, which starts the AI service. On SQLite, semantic search on with the stub, and a semantic query; the row records the time until the index covers every span. Postgres answers 501, and the semantic rows are n/a. |
+| Idle, after the first AI request | The same rows, over 60 s. |
+| Ingest with semantic search on | 30,000 more spans, with a semantic query each 100 ms, so the index catches up all the time. |
+
+The run ends with an "AI release gate" table, and exits with an error when a row fails: idle RSS at most 45 MB before and after the first AI request, no more idle SQL after it than before it, and ingest at least 10,000 spans/s, also with semantic search on. On SQLite the idle SQL row compares the growth of the database files, which does not show reads; only Postgres counts each statement. A run takes about 3 minutes.
+
 ## Baseline
 
 2026-12-11, commit `94b4a57` (before Phase 1). Apple M5 Pro (18 cores, 24 GB), macOS 27, Go 1.25.12, PostgreSQL 16.13 (Homebrew, default configuration, shared with other local databases).
