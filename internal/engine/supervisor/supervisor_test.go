@@ -503,11 +503,7 @@ func TestMigrationsTakeTurns(t *testing.T) {
 		for s, call := range calls {
 			go func() { results <- call(s) }()
 		}
-		// The name of the lock must not change: versions of continua share it.
-		assert.Eventually(t, func() bool {
-			_, err := os.Stat(path + ".lock-62026121601")
-			return err == nil
-		}, 10*time.Second, time.Millisecond)
+		awaitOwnerLock(t, path)
 		return nil
 	}))
 	for range calls {
@@ -515,6 +511,17 @@ func TestMigrationsTakeTurns(t *testing.T) {
 	}
 	version, _ := engineVersion(t, path)
 	assert.Equal(t, knownVersion(t), version)
+}
+
+// awaitOwnerLock waits until a process took the owner lock of the file at path, the
+// first time: a start that has it waits next for the file's writer.
+func awaitOwnerLock(t *testing.T, path string) {
+	t.Helper()
+	// The name of the lock must not change: versions of continua share it.
+	assert.Eventually(t, func() bool {
+		_, err := os.Stat(path + ".lock-62026121601")
+		return err == nil
+	}, 10*time.Second, time.Millisecond)
 }
 
 // A request that waits while another one starts the engine ends with its own context.
@@ -527,10 +534,7 @@ func TestStartEndsWithItsRequest(t *testing.T) {
 	started := make(chan error, 1)
 	require.NoError(t, openStore(t, f.path).WithEngineTx(ctx, func(*sql.Tx, store.Tx) error {
 		go func() { started <- s.Start(ctx) }()
-		assert.Eventually(t, func() bool {
-			_, err := os.Stat(f.path + ".lock-62026121601")
-			return err == nil
-		}, 10*time.Second, time.Millisecond)
+		awaitOwnerLock(t, f.path)
 		cancel()
 		assert.ErrorIs(t, s.Start(cancelled), context.Canceled)
 		return nil
@@ -549,4 +553,97 @@ func TestReadCreatesNoTable(t *testing.T) {
 	require.ErrorIs(t, err, journal.ErrNotFound)
 	_, recorded := engineVersion(t, path)
 	assert.False(t, recorded)
+}
+
+// Stop ends a start, and a migration before a read, that waits for another process: the
+// server must not wait for them to stop (#688).
+func TestStopEndsTheWaitOfAStart(t *testing.T) {
+	t.Parallel()
+	calls := map[string]func(context.Context, *supervisor.Supervisor) error{
+		"start": func(ctx context.Context, s *supervisor.Supervisor) error { return s.Start(ctx) },
+		"migration before a read": func(ctx context.Context, s *supervisor.Supervisor) error {
+			_, err := s.Journal(ctx)
+			return err
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			path := filepath.Join(t.TempDir(), "continua.db")
+			f := &fixture{db: openStore(t, path), path: path}
+			setEngineVersion(t, f, 0)
+			s := supervise(t, f.db)
+
+			ended := make(chan error, 1)
+			// Another process writes, so the migration of the engine tables waits.
+			require.NoError(t, openStore(t, path).WithEngineTx(ctx, func(*sql.Tx, store.Tx) error {
+				go func() { ended <- call(ctx, s) }()
+				awaitOwnerLock(t, path)
+				s.Stop()
+				select {
+				case err := <-ended:
+					assert.ErrorIs(t, err, supervisor.ErrStopping)
+				case <-time.After(10 * time.Second):
+					t.Error("Stop must end the wait")
+				}
+				return nil
+			}))
+		})
+	}
+}
+
+// lockTheFile holds SQLite's write lock on the file at path, outside the write gate, as a
+// sqlite3 shell in a transaction does, until release.
+func lockTheFile(t *testing.T, path string) (release func()) {
+	t.Helper()
+	ctx := context.Background()
+	shell, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	conn, err := shell.Conn(ctx)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE")
+	require.NoError(t, err)
+	return func() {
+		_, err := conn.ExecContext(ctx, "ROLLBACK")
+		assert.NoError(t, err)
+		assert.NoError(t, conn.Close())
+		assert.NoError(t, shell.Close())
+	}
+}
+
+// While another program holds SQLite's write lock, the first engine writes wait for one
+// start. When it gives up after busy_timeout, they fail with it at once, not one after
+// another. Once the lock is free, a write starts the engine (#688).
+func TestWritesThatWaitForAStartFailWithIt(t *testing.T) {
+	t.Parallel()
+	// busyTimeout is how long a start waits for SQLite's write lock.
+	const busyTimeout = 5 * time.Second
+	const writes = 4
+	ctx := context.Background()
+	f := newFixture(t)
+	s := supervise(t, f.db)
+	release := lockTheFile(t, f.path)
+
+	ended := make(chan time.Time, writes)
+	for range writes {
+		go func() {
+			err := s.WithTx(ctx, func(context.Context, *journal.Tx) error {
+				t.Error("no write may run while another program holds the write lock")
+				return nil
+			})
+			var busy *store.ConflictError
+			assert.ErrorAs(t, err, &busy)
+			ended <- time.Now()
+		}()
+	}
+	first := <-ended
+	last := first
+	for range writes - 1 {
+		last = <-ended
+	}
+	assert.Less(t, last.Sub(first), busyTimeout, "a second start would wait busy_timeout again")
+
+	release()
+	require.NoError(t, s.WithTx(ctx, func(context.Context, *journal.Tx) error { return nil }))
 }
