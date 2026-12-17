@@ -43,6 +43,9 @@ var Registry = []Tool{
 		PathParams:     []string{"id"},
 		QueryParams:    []string{"fields", "limit", "pattern"},
 		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"fields\":{\"description\":\"Span fields to search. All fields when not set.\",\"items\":{\"enum\":[\"name\",\"status_message\",\"input\",\"output\",\"metadata\"],\"type\":\"string\"},\"type\":\"array\"},\"id\":{\"description\":\"The id of the trace, from the id field of a trace.\",\"format\":\"uuid\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Most matches to return.\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"pattern\":{\"description\":\"RE2 regular expression, where ^ and $ match at line starts and ends. Use (?i) for a case-insensitive match.\",\"maxLength\":500,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"id\",\"pattern\"],\"type\":\"object\"}"),
+		PayloadInputs: []PayloadInput{
+			{Name: "fields", Free: []string{"name", "status_message"}},
+		},
 		Entities: []Entity{
 			{Kind: "span", Path: []string{"matches", "*"}},
 		},
@@ -93,6 +96,12 @@ var Registry = []Tool{
 		PathParams:     []string{"id", "span_uuid"},
 		QueryParams:    []string{"grep", "json_path", "max_chars", "offset"},
 		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"grep\":{\"description\":\"RE2 regular expression, where ^ and $ match at line starts and ends. Only the matching lines of the payload text are returned; a long line is cut to the text around each match. The search looks for no more matches after 3 seconds, and reads the first 256 KB of the text; `incomplete` reports both.\",\"maxLength\":500,\"type\":\"string\"},\"id\":{\"description\":\"The id of the trace, from the id field of a trace.\",\"format\":\"uuid\",\"type\":\"string\"},\"json_path\":{\"description\":\"Dotted path into {input, output, metadata}, for example `output.choices.0.message.content`. Write a key that holds dots as it is, such as `metadata.gen_ai.request.model`: the longest key that leads to a value wins. A string value is returned as its contents, any other value as indented JSON.\",\"maxLength\":500,\"type\":\"string\"},\"max_chars\":{\"default\":4000,\"description\":\"Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars.\",\"maximum\":10000,\"minimum\":1,\"type\":\"integer\"},\"offset\":{\"default\":0,\"description\":\"Character offset in the payload text where the window starts.\",\"minimum\":0,\"type\":\"integer\"},\"span_uuid\":{\"description\":\"Internal span UUID (the `id` field of a Span)\",\"format\":\"uuid\",\"type\":\"string\"}},\"required\":[\"id\",\"span_uuid\"],\"type\":\"object\"}"),
+		PayloadInputs: []PayloadInput{
+			{Name: "grep"},
+			{Name: "json_path"},
+			{Name: "max_chars"},
+			{Name: "offset"},
+		},
 		Untrusted: []UntrustedField{
 			{Source: "span.input", Path: []string{"input"}},
 			{Source: "span.metadata", Path: []string{"metadata"}},

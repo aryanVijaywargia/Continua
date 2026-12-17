@@ -1,0 +1,197 @@
+---
+title: "Connect a coding agent over MCP (preview)"
+description: "Give Claude Code, Codex or Cursor read-only access to the traces of one Continua project."
+hidden: true
+---
+
+<Warning>
+This is an unreleased preview. It can change or go away, and it is off unless you set
+`CONTINUA_AI_PREVIEW=1`.
+</Warning>
+
+Continua can serve its traces over the [Model Context Protocol](https://modelcontextprotocol.io)
+(MCP). A coding agent can then find a failed run, read its spans and events, and work on the
+code that caused it. The tools only read, and they read one project.
+
+There are two ways to connect:
+
+| | `continua mcp serve` | `/v1/mcp` |
+| --- | --- | --- |
+| Transport | stdio: the agent starts the process | Streamable HTTP, on the Continua server |
+| Needs a running server | No | Yes |
+| Project | `--project` | `project_id` or `X-Continua-Project` |
+| Use it when | The agent runs on the machine that has the data | Continua runs on another machine |
+
+## Run it on your machine
+
+The agent starts `continua mcp serve` and talks to it over standard input and output. The
+command opens the database for reads at each call: the SQLite file in `$CONTINUA_HOME`, or
+Postgres with `DATABASE_URL`. It never creates or migrates the database. It works while the
+Continua server runs and while it does not.
+
+Replace `my-agent` with the name of your project. Without `--project`, the command reads
+the `default` project.
+
+<Tabs>
+  <Tab title="Claude Code">
+    ```bash
+    claude mcp add --env CONTINUA_AI_PREVIEW=1 --transport stdio continua -- \
+      continua mcp serve --project my-agent
+    ```
+  </Tab>
+  <Tab title="Codex">
+    Add this to `~/.codex/config.toml`:
+
+    ```toml
+    [mcp_servers.continua]
+    command = "continua"
+    args = ["mcp", "serve", "--project", "my-agent"]
+
+    [mcp_servers.continua.env]
+    CONTINUA_AI_PREVIEW = "1"
+    ```
+  </Tab>
+  <Tab title="Cursor">
+    Add this to `.cursor/mcp.json` in your repository, or to `~/.cursor/mcp.json`:
+
+    ```json
+    {
+      "mcpServers": {
+        "continua": {
+          "command": "continua",
+          "args": ["mcp", "serve", "--project", "my-agent"],
+          "env": { "CONTINUA_AI_PREVIEW": "1" }
+        }
+      }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+| Flag | Default | Purpose |
+| --- | --- | --- |
+| `--project` | `default` | The name of the project to read. It must exist |
+| `--no-payloads` | off | Never return or search the text of prompts, outputs, metadata and events |
+| `--console-url` | From `HOST` and `PORT`: `http://127.0.0.1:8080` | The address that the links in the results start with. Set it when your server uses another address or port. It takes no query and no fragment |
+
+If you set `CONTINUA_HOME` or `DATABASE_URL` for the server, set the same value in the
+environment of the MCP configuration. An agent may not pass on the variables of your shell.
+
+## Connect to a running server
+
+Start the server with `CONTINUA_AI_PREVIEW=1`. It then answers MCP requests at `/v1/mcp`.
+The [token, Host and Origin checks](/api-reference/auth-and-headers) of the API apply.
+Leave out the token when the server has no `CONTINUA_AUTH_TOKEN`.
+
+The URL or a header picks the project, as for every API request:
+
+- `?project_id=<uuid>` picks an existing project. The console shows the id in its URLs.
+- `X-Continua-Project: <name>` picks a project by name, and creates it when it does not exist.
+- With neither, the server reads the `default` project.
+
+<Tabs>
+  <Tab title="Claude Code">
+    ```bash
+    claude mcp add --transport http continua \
+      "https://continua.example.com/v1/mcp?project_id=<project id>" \
+      --header "Authorization: Bearer <token>"
+    ```
+  </Tab>
+  <Tab title="Codex">
+    ```toml
+    [mcp_servers.continua]
+    url = "https://continua.example.com/v1/mcp?project_id=<project id>"
+    bearer_token_env_var = "CONTINUA_AUTH_TOKEN"
+    ```
+  </Tab>
+  <Tab title="Cursor">
+    ```json
+    {
+      "mcpServers": {
+        "continua": {
+          "url": "https://continua.example.com/v1/mcp?project_id=<project id>",
+          "headers": { "Authorization": "Bearer ${env:CONTINUA_AUTH_TOKEN}" }
+        }
+      }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+The links in the results use the host of the request. A proxy that ends TLS must keep the
+`Host` header and set `X-Forwarded-Proto: https`.
+
+`/v1/mcp` has no switch that removes payload text. To keep that text from an agent, use
+`continua mcp serve --no-payloads`.
+
+## Use it
+
+Ask the agent about a run, for example "Why did my last Continua trace fail?". Or start the
+prompt `debug_trace` with the id of a trace, which is the UUID after `/traces/` in its
+console URL. In Claude Code:
+
+```text
+/mcp__continua__debug_trace 01a28467-83ac-754b-8026-1880fb02d957
+```
+
+`continua tools list` prints the tools.
+
+## What the agent sees
+
+Each result holds metadata: names, status, timings, tokens, cost, ids, tags, links to the
+console, and the first 160 characters of error messages. It leaves out prompts, outputs,
+metadata objects, and event messages and data. `omitted_payloads` in the result names what
+it left out.
+
+An agent gets that text when it sets `include_payload` to `true` on a call. `get_span`
+returns it in windows of 4,000 characters, with `next_offset` for the next one.
+
+With `--no-payloads`, the argument does not exist and no call returns the text. No call
+searches it either, because an agent could work out the text from the matches, one guess at
+a time. `find_in_trace` searches only span names and error messages, and `get_span` takes
+no `grep`, `json_path`, `offset` or `max_chars`.
+
+Names, ids, tags and the start of error messages always stay, so do not put private data in
+them. A search reads the whole error message, so an agent can also work out the part after
+the first 160 characters.
+
+The project setting **Redact secrets and PII** is on by default and applies to every result,
+with or without payloads. The agent sees a placeholder such as `[SECRET_1]` or `[EMAIL_1]`.
+Over stdio, a value keeps its placeholder until the process ends. Over `/v1/mcp`, the
+numbers start again in each result.
+
+Redaction is best effort. A secret that matches no known pattern goes through. A search
+matches the original text, so an agent that makes many guesses with `find_in_trace` or
+`grep` can work out a value behind a placeholder.
+
+## Traces can hold hostile text
+
+The traced program writes everything in a trace: the payloads, and also the names, ids, tags
+and error messages. If that program handles web pages, emails or user input, a trace can
+hold text that tries to give your coding agent instructions.
+
+Continua marks each result with `"content_trust": "untrusted_trace_data"`, puts payload text
+and error messages in an envelope that says `"untrusted": true`, and tells the agent not to
+follow instructions in trace data. This lowers the risk and does not remove it:
+
+- Keep your agent's approval prompts on for commands, edits and network access.
+- Use `--no-payloads` when you do not need payload text.
+- Read a command or a change that the agent took from a trace before you approve it.
+
+## Turn it off
+
+Remove `CONTINUA_AI_PREVIEW`, or set `CONTINUA_AI_DISABLED=1`, which wins over it.
+`/v1/mcp` then answers `404`, and `continua mcp serve` does not start.
+
+## Troubleshooting
+
+These messages stop `continua mcp serve` at its start. Run the command in a terminal to see
+them. A tool call that fails later returns its message to the agent.
+
+| Message | Cause |
+| --- | --- |
+| `set CONTINUA_AI_PREVIEW=1 to use it` | The variable is not in the environment of the MCP configuration |
+| `continua.db does not exist` | The directory has no database yet. Start the Continua server once, or set `CONTINUA_HOME` in the MCP configuration to the directory that the server uses |
+| `no project is named "..."` | `--project` names no project of this database |
+| `database schema is newer than this binary` | A newer Continua migrated the file. Update the `continua` that the agent starts |
+| `database schema is older than this binary` | Start the Continua server once. It migrates the file |

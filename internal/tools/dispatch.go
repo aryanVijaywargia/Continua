@@ -53,6 +53,9 @@ type Dispatcher struct {
 	allowWrites bool
 	// maxResultBytes caps each result under its tool's own cap; 0 means no such cap.
 	maxResultBytes int
+	linkBase       string
+	redact         func(string) string
+	omitPayloads   bool
 }
 
 // Option configures a Dispatcher.
@@ -67,6 +70,25 @@ func AllowWrites() Option {
 // model with a small context window.
 func CapResults(n int) Option {
 	return func(d *Dispatcher) { d.maxResultBytes = n }
+}
+
+// LinkBase makes each url absolute: base, such as http://localhost:8080, goes before
+// its path.
+func LinkBase(base string) Option {
+	return func(d *Dispatcher) { d.linkBase = base }
+}
+
+// Redact passes each answer, a JSON document, through redact before it is shaped, so
+// that no cut splits a secret and no url holds one.
+func Redact(redact func(string) string) Option {
+	return func(d *Dispatcher) { d.redact = redact }
+}
+
+// OmitPayloads leaves every untrusted field out of the results, except error text,
+// which it cuts to 160 characters. A result lists the sources that it left out in
+// omitted_payloads.
+func OmitPayloads() Option {
+	return func(d *Dispatcher) { d.omitPayloads = true }
 }
 
 // NewDispatcher returns a Dispatcher that serves each call with router: the handler
@@ -115,7 +137,7 @@ func (d *Dispatcher) call(ctx context.Context, tool *Tool, projectID uuid.UUID, 
 		if err != nil {
 			return nil, fmt.Errorf("tool %s: %w", name, err)
 		}
-		root, err := decorate(tool, projectID, body)
+		root, err := d.decorate(tool, projectID, body)
 		if err != nil {
 			return nil, fmt.Errorf("tool %s: %w", name, err)
 		}

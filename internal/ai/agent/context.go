@@ -123,7 +123,7 @@ func (r *run) focusCalls(ctx context.Context) ([]toolCall, error) {
 	// A span that the trace lacks is one that has not arrived yet.
 	if i := slices.IndexFunc(spans, func(span store.SpanSummary) bool { return span.SpanID == r.focus.SpanID }); i >= 0 {
 		add("get_span", map[string]any{"id": r.focus.TraceID, "span_uuid": spans[i].ID},
-			tools.Ref{Kind: "span", TraceID: r.focus.TraceID.String(), ID: r.focus.SpanID, Name: spans[i].Name})
+			tools.Ref{Kind: "span", TraceID: r.focus.TraceID.String(), ID: r.focus.SpanID, Name: r.redact(spans[i].Name)})
 	}
 	return calls, nil
 }

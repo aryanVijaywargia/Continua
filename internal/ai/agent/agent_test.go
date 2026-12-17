@@ -1008,7 +1008,7 @@ func TestRedactionCoversEveryText(t *testing.T) {
 	)
 	w.models.model.Redact = true
 	w.api.HandleFunc("GET /api/sessions", func(rw http.ResponseWriter, _ *http.Request) {
-		answer(rw, http.StatusOK, map[string]any{"sessions": []any{map[string]any{"id": uuid.New(), "user_id": email}}})
+		answer(rw, http.StatusOK, map[string]any{"sessions": []any{map[string]any{"id": uuid.New(), "user_id": email, "name": email}}})
 	})
 	run, steps := w.ask(t, fast("What did "+email+" do?"))
 
@@ -1020,6 +1020,8 @@ func TestRedactionCoversEveryText(t *testing.T) {
 	}
 	requests := w.script.Requests()
 	assert.Contains(t, toolResults(&requests[1])[0].Content, `"user_id":"[EMAIL_1]"`)
+	read := ofKind(steps, KindTool)[0]
+	assert.NotContains(t, string(read.Result)+string(read.EntityIDs), email)
 }
 
 // Pro writes a plan in a turn of its own, without tool calls, before it works.

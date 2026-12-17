@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/ai/redact"
 )
 
 var projectID = uuid.MustParse("01a276ed-7dbb-730d-8b9c-91fa106b5c06")
@@ -36,12 +38,13 @@ func TestDecorate(t *testing.T) {
 		"spans": [{"trace_id": "t1", "span_id": "s/1", "output": [1, 2]}, {"trace_id": "t1"}],
 		"session": {"external_id": "no id"}
 	}`
-	root, err := decorate(tool, projectID, []byte(body))
+	root, err := (&Dispatcher{}).decorate(tool, projectID, []byte(body))
 	require.NoError(t, err)
 
 	want := map[string]any{
-		"id":  "t1",
-		"url": "/traces/t1?project_id=" + projectID.String(),
+		"content_trust": "untrusted_trace_data",
+		"id":            "t1",
+		"url":           "/traces/t1?project_id=" + projectID.String(),
 		"input": map[string]any{
 			"untrusted": true, "source": "trace.input", "text": `{"q":"a <b> & 1.50"}`,
 		},
@@ -62,8 +65,65 @@ func TestDecorate(t *testing.T) {
 
 func TestDecorate_RefusesAnAnswerThatIsNotAnObject(t *testing.T) {
 	t.Parallel()
-	_, err := decorate(&Tool{}, projectID, []byte(`[1, 2]`))
+	_, err := (&Dispatcher{}).decorate(&Tool{}, projectID, []byte(`[1, 2]`))
 	require.Error(t, err)
+}
+
+// OmitPayloads takes every untrusted field out of the answer and names the sources. Error
+// text stays, cut to 160 characters.
+func TestDecorate_OmitsPayloads(t *testing.T) {
+	t.Parallel()
+	tool := &Tool{Untrusted: []UntrustedField{
+		{Source: "engine.error_message", Path: []string{"error"}},
+		{Source: "trace.input", Path: []string{"input"}},
+		{Source: "trace.output", Path: []string{"output"}},
+		{Source: "span.error_message", Path: []string{"spans", "*", "error_message"}},
+		{Source: "span.metadata", Path: []string{"spans", "*", "metadata"}},
+		{Source: "span.snippet", Path: []string{"spans", "*", "snippets", "*"}},
+	}}
+	body := `{
+		"id": "t1", "error": "timeout", "input": {"q": "secret"}, "output": null,
+		"spans": [
+			{"name": "a", "error_message": "` + strings.Repeat("é", 161) + `", "metadata": {"k": 1}},
+			{"name": "b", "metadata": {"k": 2}, "snippets": ["x", "y"]}
+		]
+	}`
+	root, err := NewDispatcher(nil, OmitPayloads()).decorate(tool, projectID, []byte(body))
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]any{
+		"content_trust":    "untrusted_trace_data",
+		"omitted_payloads": []string{"span.metadata", "span.snippet", "trace.input"},
+		"id":               "t1",
+		"error":            map[string]any{"untrusted": true, "source": "engine.error_message", "text": "timeout"},
+		"output":           nil,
+		"spans": []any{
+			map[string]any{"name": "a", "error_message": map[string]any{
+				"untrusted": true, "source": "span.error_message", "text": strings.Repeat("é", 154) + "…[cut]",
+			}},
+			map[string]any{"name": "b", "snippets": []any{}},
+		},
+	}, root)
+}
+
+// Redact sees the whole answer before a link or an envelope holds a part of it, and
+// LinkBase makes the links absolute.
+func TestDecorate_RedactsAndLinksToTheBase(t *testing.T) {
+	t.Parallel()
+	tool := &Tool{
+		Entities:  []Entity{{Kind: "span", Path: []string{"span"}}},
+		Untrusted: []UntrustedField{{Source: "span.input", Path: []string{"span", "input"}}},
+	}
+	body := `{"span": {"trace_id": "t1", "span_id": "ann@example.com", "name": "mail ann@example.com", "input": {"to": "ann@example.com"}}}`
+	d := NewDispatcher(nil, LinkBase("http://localhost:8080"), Redact(redact.New().Redact))
+	root, err := d.decorate(tool, projectID, []byte(body))
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]any{
+		"trace_id": "t1", "span_id": "[EMAIL_1]", "name": "mail [EMAIL_1]",
+		"input": map[string]any{"untrusted": true, "source": "span.input", "text": `{"to":"[EMAIL_1]"}`},
+		"url":   "http://localhost:8080/traces/t1?project_id=" + projectID.String() + "&span=%5BEMAIL_1%5D",
+	}, root["span"])
 }
 
 // fit keeps a result under the cap whole. Over it, it cuts the largest array from its

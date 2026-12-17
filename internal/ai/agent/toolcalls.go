@@ -110,7 +110,11 @@ func (r *run) callTools(ctx context.Context, calls []llm.ToolCall) error {
 // the end of each one, and returns the results, each of at most resultBytes, in the order
 // of the calls.
 func (r *run) runTools(ctx context.Context, calls []toolCall, resultBytes int) ([]toolResult, error) {
-	dispatcher := tools.NewDispatcher(r.router, tools.CapResults(resultBytes))
+	options := []tools.Option{tools.CapResults(resultBytes)}
+	if r.redactor != nil {
+		options = append(options, tools.Redact(r.redactor.Redact))
+	}
+	dispatcher := tools.NewDispatcher(r.router, options...)
 	results := make([]toolResult, len(calls))
 	startSeq := make([]int64, len(calls))
 	ended := make(chan toolResult, len(calls))
@@ -180,8 +184,8 @@ func (r *run) callTool(ctx context.Context, dispatcher *tools.Dispatcher, call *
 	return result
 }
 
-// readTool reads the answer of a tool. Every result passes here, with the redactor of the
-// run and the context that the endpoint gets (#698).
+// readTool reads the answer of a tool. The dispatcher redacts an answer and not an error.
+// Every call passes here with the context that the endpoint gets (#698).
 func (r *run) readTool(ctx context.Context, dispatcher *tools.Dispatcher, call *llm.ToolCall) (result toolResult) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -198,7 +202,7 @@ func (r *run) readTool(ctx context.Context, dispatcher *tools.Dispatcher, call *
 	if err != nil {
 		return failedCall(r.redact(err.Error()))
 	}
-	return toolResult{content: r.redact(string(raw)), refs: refs, summary: countRefs(refs)}
+	return toolResult{content: string(raw), refs: refs, summary: countRefs(refs)}
 }
 
 func failedCall(why string) toolResult {

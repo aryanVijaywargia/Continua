@@ -44,7 +44,8 @@ type Server struct {
 	// version is the build version that GET /api/health reports.
 	version BuildVersion
 	// aiService builds the AI service on the first /api/ai request, so nothing AI
-	// runs at start. It is nil when the /api/ai routes are off (config.AIConfig).
+	// runs at start. It is nil when the /api/ai routes and /v1/mcp are off
+	// (config.AIConfig).
 	aiService func() *ai.Service
 	// aiRunner builds the runner of the AI runs on first use. It is nil with aiService.
 	aiRunner func() *agent.Runner
@@ -95,8 +96,7 @@ func newConfiguredServer(p serverParams) *Server {
 	if p.Config.AI.Enabled {
 		server.aiService = sync.OnceValue(func() *ai.Service { return ai.NewService(p.Store, &p.Config.AI) })
 		server.aiRunner = sync.OnceValue(func() *agent.Runner {
-			// The tools call a server of their own, which has no token and no AI routes.
-			router := NewInProcessRouter(NewServer(p.Store, p.Ingest), middleware.NewLocalProjectResolver(p.Store))
+			router := NewInProcessRouter(server, middleware.NewLocalProjectResolver(p.Store))
 			return agent.NewRunner(p.Store, server.aiService(), router)
 		})
 	}
