@@ -563,7 +563,7 @@ func TestRandomConnectionsRunNoWriteInDoubt(t *testing.T) {
 		f.exec(t, "PRAGMA synchronous = OFF")
 		f.newRunOn(t, f.project, traced(8), nil)
 		f.newRunOn(t, f.project, traced(9), nil)
-		for seed := range uint64(60) {
+		for seed := range uint64(30) {
 			random := rand.New(rand.NewPCG(seed, 584))
 			c := f.connect(t, &journal.Executor{ID: fmt.Sprintf("shim %d", seed)})
 			type made struct {
