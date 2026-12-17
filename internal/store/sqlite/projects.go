@@ -46,7 +46,11 @@ func (s *Store) ListProjects(ctx context.Context, limit, offset int32) ([]store.
 	}
 	projects := make([]store.Project, len(rows))
 	for i := range rows {
-		projects[i] = projectFromRow(&rows[i])
+		row := &rows[i]
+		projects[i] = store.Project{
+			ID: row.ID, Name: row.Name, CreatedAt: fromMicros(row.CreatedAt), UpdatedAt: fromMicros(row.UpdatedAt),
+			LastTraceAt: store.LastTraceAt(fromMicros(row.LastTraceAt)),
+		}
 	}
 	return projects, nil
 }

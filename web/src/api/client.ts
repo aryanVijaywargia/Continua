@@ -137,6 +137,8 @@ export interface Project {
   name: string;
   created_at: string;
   updated_at: string;
+  /** Sort time of the project's newest trace; absent when it has none. */
+  last_trace_at?: string;
 }
 
 export interface ProjectList {

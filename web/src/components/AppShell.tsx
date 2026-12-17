@@ -20,6 +20,7 @@ import {
   getProjectIdFromSearchParams,
   mergeProjectIntoSearch,
 } from '../utils/projectSearchParams';
+import { pickStartProject } from '../utils/startProject';
 import { serializeCopilotParam } from '../utils/traceDetailSearchParams';
 
 interface NavItem {
@@ -113,7 +114,7 @@ export function AppShell() {
   const projects = projectsQuery.data?.projects ?? EMPTY_PROJECTS;
   const preferredProjectId = currentProjectId ?? lastProjectId;
   const selectedProjectId = (
-    projects.find((project) => project.id === preferredProjectId) ?? projects[0]
+    projects.find((project) => project.id === preferredProjectId) ?? pickStartProject(projects)
   )?.id;
   const projectReady =
     selectedProjectId !== undefined && currentProjectId === selectedProjectId;

@@ -54,9 +54,8 @@ The file must have the name `continua.db`. This server reads and writes only `sh
 so the receiver's own traces in `~/.continua` do not change. When their own server already
 uses port 8080, this one takes the next free port, prints its URL, and opens it.
 
-If the page says **No traces yet**, select the sender's project in the project list at the
-top left. The trace keeps its project, and the debugger can open on the empty `default`
-project.
+The trace keeps the sender's project, and the debugger opens on the project with the
+newest trace.
 
 If `continua` stops with `database schema is newer than this binary`, the sender has a later
 version. The receiver needs the same version or a later one.
