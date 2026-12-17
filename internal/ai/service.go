@@ -35,6 +35,8 @@ const (
 	// settingFastCapabilities holds what Test measured for a fast model of its own.
 	settingFastCapabilities = "fast_capabilities"
 	settingDailyCap         = "daily_token_cap"
+	// settingTraceRuns holds "on" when the AI runs leave traces.
+	settingTraceRuns = "trace_runs"
 	// settingAPIKey names the API key in Settings.FromEnv. The key is never stored in
 	// ai_settings.
 	settingAPIKey = "api_key"
@@ -101,6 +103,8 @@ type Settings struct {
 	// DailyTokenCap is the most input and output tokens that the runs of all projects may
 	// use in one UTC day. 0 means no cap.
 	DailyTokenCap int64
+	// TraceRuns reports that the runs of every project leave traces (agent.TraceProject).
+	TraceRuns bool
 }
 
 // Capabilities are what a model can do: the provider's defaults until Test measures
@@ -127,6 +131,7 @@ type Update struct {
 	ConsentHost *string
 	// DailyTokenCap sets the daily token cap; 0 removes it.
 	DailyTokenCap *int64
+	TraceRuns     *bool
 }
 
 // Service reads and changes the AI settings, and builds the configured model.
@@ -206,6 +211,10 @@ func redacts(stored map[string]string, projectID uuid.UUID) bool {
 	return stored[redactPrefix+projectID.String()] != "off"
 }
 
+func tracesRuns(stored map[string]string) bool {
+	return stored[settingTraceRuns] == "on"
+}
+
 // Settings returns the effective settings of the project.
 func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, error) {
 	cfg, err := s.load(ctx)
@@ -224,6 +233,7 @@ func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, 
 		FromEnv:       cfg.fromEnv,
 		Redact:        redacts(cfg.stored, projectID),
 		DailyTokenCap: dailyCap,
+		TraceRuns:     tracesRuns(cfg.stored),
 	}
 	if cfg.provider == "" {
 		return settings, nil
@@ -314,6 +324,12 @@ func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) err
 		}
 		values[settingDailyCap] = strconv.FormatInt(*u.DailyTokenCap, 10)
 	}
+	if u.TraceRuns != nil {
+		values[settingTraceRuns] = ""
+		if *u.TraceRuns {
+			values[settingTraceRuns] = "on"
+		}
+	}
 	if u.APIKey != nil {
 		if err := s.putKey(cfg.provider, strings.TrimSpace(*u.APIKey), true); err != nil {
 			return err
@@ -364,9 +380,10 @@ type Model struct {
 	Name         string
 	// RemoteHost is the host of the provider when it is not this machine.
 	RemoteHost string
-	// Redact and DailyTokenCap are as in Settings.
+	// Redact, DailyTokenCap and TraceRuns are as in Settings.
 	Redact        bool
 	DailyTokenCap int64
+	TraceRuns     bool
 	// Semantic reports that the semantic search is on.
 	Semantic bool
 }
@@ -398,6 +415,7 @@ func (s *Service) Model(ctx context.Context, projectID uuid.UUID, fast bool) (Mo
 		RemoteHost:    remoteHost(cfg.baseURL),
 		Redact:        redacts(cfg.stored, projectID),
 		DailyTokenCap: dailyCap,
+		TraceRuns:     tracesRuns(cfg.stored),
 		Semantic:      semanticOn(cfg.stored),
 	}, nil
 }

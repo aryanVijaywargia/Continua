@@ -1,12 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type RefObject,
-} from 'react';
+import { lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -16,11 +8,11 @@ import {
   type Span,
   type Trace,
 } from '../api/client';
+import { CopilotDock } from '../components/ai/CopilotDock';
+import { useCopilotKeys } from '../components/ai/useCopilotKeys';
 import { SegmentedToggle } from '../components/trace/SegmentedToggle';
 import { useStepDurations } from '../components/trace/useStepDurations';
 import { ReasoningTab } from '../components/ReasoningTab';
-import { Btn } from '../components/DebuggerKit';
-import { ErrorBoundary } from '../components/ui/ErrorBoundary';
 import { LoadErrorState, NotFoundState } from '../components/ui/PageState';
 import { TabPanel } from '../components/ui/Tabs';
 import { useAIEnabled } from '../hooks/useAIEnabled';
@@ -564,19 +556,14 @@ function TraceDetailBody({
       </div>
 
       {copilotOpen ? (
-        <ErrorBoundary
-          key={trace.id}
-          fallback={<CopilotLoadError onClose={() => setCopilotOpen(false)} />}
-        >
-          <Suspense fallback={null}>
-            <TraceCopilotPanel
-              initialDraft={copilotDrafts.current.get(trace.id)}
-              onClose={() => setCopilotOpen(false)}
-              onDraftChange={(draft) => copilotDrafts.current.set(trace.id, draft)}
-              onOpenStep={openStepFromCopilot}
-            />
-          </Suspense>
-        </ErrorBoundary>
+        <CopilotDock key={trace.id} onClose={() => setCopilotOpen(false)}>
+          <TraceCopilotPanel
+            initialDraft={copilotDrafts.current.get(trace.id)}
+            onClose={() => setCopilotOpen(false)}
+            onDraftChange={(draft) => copilotDrafts.current.set(trace.id, draft)}
+            onOpenStep={openStepFromCopilot}
+          />
+        </CopilotDock>
       ) : null}
 
       {isMediumUp && isTraceContextOpen ? (
@@ -597,62 +584,5 @@ function TraceDetailBody({
         />
       ) : null}
     </div>
-  );
-}
-
-/**
- * Cmd+I (Ctrl+I) opens and closes the copilot. When it closes, the focus goes to
- * returnFocusTo, which is the button unless the close names another element.
- */
-function useCopilotKeys(enabled: boolean, isOpen: boolean, setOpen: (open: boolean) => void) {
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const returnFocusTo = useRef<RefObject<HTMLElement>>(buttonRef);
-  const wasOpen = useRef(isOpen);
-
-  useEffect(() => {
-    if (wasOpen.current && !isOpen) {
-      returnFocusTo.current.current?.focus({ preventScroll: true });
-      returnFocusTo.current = buttonRef;
-    }
-    wasOpen.current = isOpen;
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      const pressed =
-        (event.metaKey || event.ctrlKey) &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === 'i';
-      // A dialog, such as the command palette, has the keyboard while it is open.
-      if (pressed && !document.querySelector('[aria-modal="true"]')) {
-        event.preventDefault();
-        setOpen(!isOpen);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [enabled, isOpen, setOpen]);
-
-  return { buttonRef, returnFocusTo };
-}
-
-/** Takes the place of the panel when its code did not load, such as after an upgrade of the server. */
-function CopilotLoadError({ onClose }: { onClose: () => void }) {
-  return (
-    <aside
-      aria-label="Copilot"
-      className="flex w-full flex-col items-start gap-3 p-4 text-xs text-err md:w-[25rem] md:shrink-0 md:border-l md:border-line-strong"
-    >
-      <p role="alert" className="m-0">
-        The copilot stopped because of an error. Load the page again.
-      </p>
-      <Btn kind="secondary" size="sm" type="button" onClick={onClose}>
-        Close
-      </Btn>
-    </aside>
   );
 }

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -62,6 +63,16 @@ func (r *run) begin(ctx context.Context) error {
 		b.WriteString("Entities that this conversation read before. Read one again when you need its details:\n")
 		b.Write(encode(map[string]any{"untrusted": true, "source": "evidence", "entities": known}))
 		b.WriteString("\n\n")
+	}
+	if r.focus.SessionID != uuid.Nil {
+		// The narrative names the turns of the session, not the session itself.
+		ref := tools.Ref{Kind: "session", ID: r.focus.SessionID.String()}
+		session, err := r.store.GetSessionWithTraceCount(ctx, store.BoundScope(r.projectID), r.focus.SessionID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("read the session: %w", err)
+		}
+		ref.Name = tools.CutRefName(r.redact(session.ExternalID))
+		r.ledger.add([]tools.Ref{ref})
 	}
 	if err := r.loadFocus(ctx, &b); err != nil {
 		return err
@@ -173,7 +184,8 @@ type exchange struct {
 }
 
 // loadHistory puts the text of the thread's earlier runs, the latest first while they
-// fit, into the conversation, and the entities that their tools read into the ledger.
+// fit, into the conversation, and the entities that their tools read into the ledger. The
+// ones that an answer cited count as named again there, so they stay among the latest.
 func (r *run) loadHistory(ctx context.Context) error {
 	steps, err := r.store.ListAIThreadSteps(ctx, r.record.ThreadID)
 	if err != nil {
@@ -191,7 +203,7 @@ func (r *run) loadHistory(ctx context.Context) error {
 			past = append(past, &exchange{question: step.Summary})
 		case KindUsage:
 			newTurn = true
-		case KindTool:
+		case KindTool, KindEvidence:
 			var refs []tools.Ref
 			if err := json.Unmarshal(step.EntityIDs, &refs); err != nil {
 				return fmt.Errorf("read the entities of step %d: %w", step.Seq, err)

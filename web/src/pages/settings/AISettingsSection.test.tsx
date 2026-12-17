@@ -28,6 +28,7 @@ const UNCONFIGURED: AISettings = {
   remote_host: '',
   consent_required: false,
   daily_token_cap: 2000000,
+  trace_runs: false,
   providers: PROVIDERS,
 };
 
@@ -603,6 +604,24 @@ describe('AISettingsSection', () => {
     await waitFor(() => expect(toggle).not.toBeChecked());
     expect(sent('PUT', '/api/ai/settings').map((request) => request.body)).toEqual([
       { redact: false },
+    ]);
+  });
+
+  it('turns the tracing of AI runs on', async () => {
+    const user = userEvent.setup();
+    const { sent } = fakeServer(OPENAI);
+    const { section } = await renderAISection();
+
+    const toggle = section.getByRole('checkbox', { name: 'Trace AI runs' });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription(
+      /project continua-ai.*holds no question, answer or recorded data/
+    );
+    await user.click(toggle);
+
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(sent('PUT', '/api/ai/settings').map((request) => request.body)).toEqual([
+      { trace_runs: true },
     ]);
   });
 

@@ -37,8 +37,9 @@ func (m fakeModel) Stream(ctx context.Context, req *llm.Request) (llm.Stream, er
 }
 
 var (
-	fakeTraceID = regexp.MustCompile(`about the trace with the id ([0-9a-f-]{36})`)
-	fakeSpanID  = regexp.MustCompile(`"span_id":"([^"]+)"`)
+	fakeTraceID   = regexp.MustCompile(`about the trace with the id ([0-9a-f-]{36})`)
+	fakeSessionID = regexp.MustCompile(`about the session with the id ([0-9a-f-]{36})`)
+	fakeSpanID    = regexp.MustCompile(`"span_id":"([^"]+)"`)
 	// The time in a question about the project (web/src/components/ai/aiScope.ts).
 	fakeNow   = regexp.MustCompile(`The time now is (\S+) \(`)
 	fakeFound = regexp.MustCompile(`"id":"([0-9a-f-]{36})"`)
@@ -62,6 +63,12 @@ func fakeTurn(req *llm.Request) llmtest.Turn {
 	traceID, spanID := submatch(fakeTraceID, asked), submatch(fakeSpanID, asked)
 	_, question, _ := strings.Cut(asked, "The developer's question:\n")
 	found, answers := last.Parts[0].(llm.ToolResult)
+	sessionID := submatch(fakeSessionID, asked)
+	if sessionID != "" {
+		// The first record of the context that is not the session is one of its traces.
+		traceID = submatch(fakeFound, strings.ReplaceAll(asked, sessionID, ""))
+		spanID = submatch(fakeSpanID, found.Content)
+	}
 	switch {
 	case answers || len(req.Tools) == 0:
 	case traceID == "":
@@ -77,6 +84,9 @@ func fakeTurn(req *llm.Request) llmtest.Turn {
 		"| Step | Result |\n| --- | --- |\n| `dependency_health_probe` | timed out |\n\n",
 		"The whole run is [[trace:" + traceID + "]].\n\n## Hypotheses\n\n",
 		"- The target was down. I did not see [[span:" + traceID + "/never-read]].",
+	}
+	if sessionID != "" {
+		answer = []string{"The turn [[trace:" + traceID + "]] ", "ran [[span:" + traceID + "/" + spanID + "]] in [[session:" + sessionID + "]]."}
 	}
 	if traceID == "" {
 		answer = []string{"No trace matches."}

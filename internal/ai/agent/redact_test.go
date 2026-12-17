@@ -71,7 +71,7 @@ func TestRunShowsNoPartOfASecret(t *testing.T) {
 				turns = append(turns, llmtest.Turn{ToolCalls: []llm.ToolCall{call}})
 			}
 			script := llmtest.New(append(turns, llmtest.Turn{Text: []string{"Done."}})...)
-			runner := agent.NewRunner(s, redacting{ai.Model{Provider: script, ProviderName: "fake", Name: t.Name(), Redact: true}}, router)
+			runner := agent.NewRunner(s, redacting{ai.Model{Provider: script, ProviderName: "fake", Name: t.Name(), Redact: true}}, router, service)
 			t.Cleanup(runner.Stop)
 			thread, err := runner.CreateThread(ctx, project.ID, agent.ScopeProject, uuid.Nil, "")
 			require.NoError(t, err)
