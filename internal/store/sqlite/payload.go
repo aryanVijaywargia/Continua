@@ -21,7 +21,8 @@ const (
 	// the write lock for about 30 ms with redaction.
 	payloadBatch = 200
 	// payloadYield is how many times the duration of a batch the catch-up waits after it, so
-	// that an ingest gets the write lock: with 2, ingest goes on at about 10,000 spans/s.
+	// that an ingest gets the write lock. With 2, a sequential ingest of batches of 50 spans
+	// kept about 15,000 spans/s during a catch-up of 100,000 spans, and 2,100 without a wait.
 	payloadYield = 2
 	// payloadDeleteBatch is how many documents one write transaction deletes.
 	payloadDeleteBatch = 2000
@@ -156,7 +157,7 @@ func (t *Tx) indexPayloadBatch(
 // putPayloadTexts writes a JSON array of [span rowid, text] pairs to fts_payload. FTS5
 // flushes the text that it holds in memory to a new segment at the start of each statement
 // in a transaction, and with a statement for each span, the merges of those segments made
-// a batch of 500 spans take seconds. sqlc reads no parameter of json_each.
+// one batch take seconds. sqlc reads no parameter of json_each.
 const putPayloadTexts = `INSERT INTO fts_payload (rowid, text)
 	SELECT CAST(json_extract(j.value, '$[0]') AS INTEGER), CAST(json_extract(j.value, '$[1]') AS TEXT)
 	FROM json_each(?) AS j`
