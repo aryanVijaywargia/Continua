@@ -148,8 +148,7 @@ func ResolvePath(doc json.RawMessage, path string) (json.RawMessage, error) {
 // ends first or the text is longer than maxSearchBytes.
 //
 // A pattern such as a.*b|a can read the rest of the text at every match, so findAll
-// asks for 1, 2, 4 and more matches and looks at ctx in between. The repeated work at
-// most doubles the time.
+// asks for 1, 2, 4 and more matches and looks at ctx in between.
 func findAll(ctx context.Context, re *regexp.Regexp, text string, limit int) (found [][]int, complete bool) {
 	searched := text[:runeStart(text, maxSearchBytes)]
 	for n := 1; ctx.Err() == nil; n *= 2 {
@@ -172,13 +171,12 @@ func Grep(ctx context.Context, re *regexp.Regexp, text string) (lines string, co
 	var segments []segment
 	found, complete := findAll(ctx, re, text, -1)
 	for _, match := range found {
-		lineStart := strings.LastIndexByte(text[:match[0]], '\n') + 1
-		lineEnd := len(text)
-		if next := strings.IndexByte(text[match[1]:], '\n'); next >= 0 {
-			lineEnd = match[1] + next
+		from := runeStart(text, match[0]-grepContext)
+		from += strings.LastIndexByte(text[from:match[0]], '\n') + 1
+		to := max(match[1], runeStart(text, match[1]+grepContext))
+		if next := strings.IndexByte(text[match[1]:to], '\n'); next >= 0 {
+			to = match[1] + next
 		}
-		from := max(lineStart, runeStart(text, match[0]-grepContext))
-		to := min(lineEnd, runeStart(text, match[1]+grepContext))
 		if n := len(segments); n > 0 && from <= segments[n-1].to {
 			segments[n-1].to = max(segments[n-1].to, to)
 			continue

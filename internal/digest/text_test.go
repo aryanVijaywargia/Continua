@@ -113,6 +113,7 @@ func TestGrep(t *testing.T) {
 			name: "near matches on a long line share a segment", text: "x" + strings.Repeat("y", 300) + "EE" + strings.Repeat("z", 300), pattern: "E",
 			want: "…" + strings.Repeat("y", grepContext) + "EE" + strings.Repeat("z", grepContext) + "…",
 		},
+		{name: "bytes that are not UTF-8", text: strings.Repeat("\x80", 1000), pattern: ".", want: strings.Repeat("\x80", 1000)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
