@@ -76,11 +76,17 @@ func Launch(cfg *LaunchConfig) (exitCode int, err error) {
 	cmd := &exec.Cmd{
 		Path: program, Args: cfg.Argv, Env: l.environment(), Stdin: cfg.Stdin, Stdout: cfg.Stdout, Stderr: cfg.Stderr,
 	}
+	// The command can stop itself before it does anything else, so this process listens first.
+	changes := make(chan os.Signal, 1)
+	for _, sig := range changeSignals {
+		signal.Notify(changes, sig)
+	}
+	defer signal.Stop(changes)
 	if err := cmd.Start(); err != nil {
 		l.end(nil, err)
 		return 0, err
 	}
-	end := l.follow(cmd)
+	end := l.follow(cmd, changes)
 	l.end(end, nil)
 	if end.signal != 0 {
 		return endWith(end.signal), nil
@@ -185,13 +191,9 @@ func (l *launch) environment() []string {
 	return env
 }
 
-// follow passes signals on until the command ends.
-func (l *launch) follow(cmd *exec.Cmd) *commandEnd {
-	changes := make(chan os.Signal, 1)
-	for _, sig := range changeSignals {
-		signal.Notify(changes, sig)
-	}
-	defer signal.Stop(changes)
+// follow passes signals on until the command ends. changes gets a signal when the command
+// stops or ends.
+func (l *launch) follow(cmd *exec.Cmd, changes <-chan os.Signal) *commandEnd {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
