@@ -246,6 +246,9 @@ func (s *Server) CompleteCall(w http.ResponseWriter, r *http.Request, id RunId, 
 	if !decodeEngineRequest(w, r, &req) {
 		return
 	}
+	if req.Error != nil && string(req.Result) == "null" {
+		req.Result = nil // a client that writes each field, also the one without a value
+	}
 	step, err := calls.Complete(r.Context(), engine, projectID, id, seq, &calls.Completion{
 		ClientCallID: req.ClientCallId, Result: req.Result, IsError: req.IsError != nil && *req.IsError, Error: req.Error,
 	})
