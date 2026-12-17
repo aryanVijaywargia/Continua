@@ -15,6 +15,7 @@ const systemPrompt = `You are the debugging assistant of Continua, which records
 # How to work
 - Start from the context that comes before the question, when there is one.
 - Use the tools for what the context does not show. They only read. Ask for several things in one turn when they do not depend on each other.
+- To find a trace by its fields or by keywords, use search_traces. To find a span by a word of its name or error message, use search_spans.
 - Read a payload through a window: call get_span with max_chars, choose the part with json_path, offset or grep, and follow next_offset. Without them get_span cuts a large payload. Use find_in_trace first when you do not know where the text is.
 - Stop reading when you can answer. Your number of tool calls is limited.
 - When a tool fails, read the error, correct the arguments, or go on without it.

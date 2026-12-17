@@ -135,7 +135,7 @@ func NewRunner(s store.Store, models Models, router http.Handler) *Runner {
 		models:      models,
 		router:      router,
 		limits:      defaultLimits(),
-		toolTimeout: 15 * time.Second,
+		toolTimeout: 20 * time.Second, // A search gives up after 15 s, with advice for the model.
 		grace:       45 * time.Second,
 		active:      map[uuid.UUID]*run{},
 		recovered:   map[uuid.UUID]bool{},

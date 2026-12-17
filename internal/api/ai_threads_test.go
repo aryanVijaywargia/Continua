@@ -232,6 +232,40 @@ func TestAIRunOnTheProductionWiring(t *testing.T) {
 	assert.Contains(t, sent, "card declined")
 }
 
+// What a search finds is evidence, as what the other tools read.
+func TestAISearchResultsCanBeCited(t *testing.T) {
+	w := newAIWorld(t)
+	w.http.Start()
+	testutil.UpsertTrace(t, w.store, &store.UpsertTraceParams{
+		ProjectID: w.project.ID, TraceID: "t1", Name: testutil.StrPtr("checkout"), StartTime: testutil.Ptr(time.Now().UTC()),
+	})
+	trace := testutil.TraceByExternalID(t, w.store, w.project.ID, "t1")
+	testutil.UpsertSpan(t, w.store, &store.UpsertSpanParams{
+		ProjectID: w.project.ID, TraceID: trace.ID, SpanID: "s1", Name: "charge", Type: "tool", Status: "failed", Level: "default",
+		StatusMessage: testutil.StrPtr("card declined"), StartTime: time.Now().UTC(),
+	})
+	w.models.model.Provider = llmtest.New(
+		llmtest.Turn{ToolCalls: []llm.ToolCall{
+			llmtest.Call("search_spans", `{"query":"declined"}`),
+			llmtest.Call("search_traces", `{"filters":[{"field":"name","op":"eq","value":"checkout"}]}`),
+		}},
+		llmtest.Turn{Text: []string{"See [[span:s1]] of [[trace:" + trace.ID.String() + "]]."}},
+	)
+	runs := "/api/ai/threads/" + w.thread(t).Id.String() + "/runs"
+	events := readEvents(t, w.request(context.Background(), t, http.MethodPost, runs, askFast, w.project.ID)).rest(t)
+
+	var cited []string
+	for _, event := range events {
+		if event.Type == AIRunEventTypeEvidence {
+			for _, entity := range *event.Entities {
+				cited = append(cited, string(entity.Kind)+" "+entity.Id)
+			}
+		}
+	}
+	assert.Equal(t, []string{"span s1", "trace " + trace.ID.String()}, cited)
+	assert.Zero(t, events[len(events)-1].Usage.BadCitations)
+}
+
 // Clients that drop the stream and come back with the last seq get every event once and
 // in order, while the run writes them and after it.
 func TestAIStreamResumesBySeq(t *testing.T) {

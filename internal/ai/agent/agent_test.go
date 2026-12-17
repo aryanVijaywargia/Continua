@@ -223,6 +223,9 @@ func allText(req *llm.Request) string {
 	return b.String()
 }
 
+// smallWindow is a context window with 2,100 tokens beside the prompt and the answer.
+func smallWindow() int { return (promptBytes()/bytesPerToken + 2100) * 4 / 3 }
+
 // listSessions returns a turn with text and calls of list_sessions.
 func listSessions(calls int) llmtest.Turn {
 	turn := llmtest.Turn{Text: []string{"What I know so far."}}
@@ -295,26 +298,32 @@ func TestToolErrorsGoToTheModel(t *testing.T) {
 			llmtest.Call("drop_tables", `{}`),
 			llmtest.Call("get_trace", `{"trace":"t1"}`),
 			llmtest.Call("list_sessions", `{}`),
+			llmtest.Call("search_spans", `{"query":"a"}`),
 			llmtest.Call("list_spans", `{"id":"4f2`),
 		}},
 		llmtest.Turn{Text: []string{"I could not find it."}},
 	)
 	w.toolTimeout = 20 * time.Millisecond
 	w.api.HandleFunc("GET /api/sessions", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	w.api.HandleFunc("POST /api/spans/search", func(rw http.ResponseWriter, _ *http.Request) {
+		answer(rw, http.StatusUnprocessableEntity, map[string]any{"code": "search_too_broad", "message": "Use rarer words."})
+	})
 	run, steps := w.ask(t, fast("Where is it?"))
 
 	assert.Equal(t, statusDone, run.Status)
-	assert.Equal(t, int64(4), run.ToolCalls)
+	assert.Equal(t, int64(5), run.ToolCalls)
 	requests := w.script.Requests()
 	require.Len(t, requests, 2)
 	results := toolResults(&requests[1])
-	require.Len(t, results, 5)
-	for i, want := range []string{"Trace not found", "no tool has this name", "invalid tool arguments", "no answer in 20ms", "not a JSON object"} {
+	require.Len(t, results, 6)
+	for i, want := range []string{
+		"Trace not found", "no tool has this name", "invalid tool arguments", "no answer in 20ms", "Use rarer words.", "not a JSON object",
+	} {
 		assert.True(t, results[i].IsError)
 		assert.Contains(t, results[i].Content, want)
 	}
 	calls := callsOf(&requests[1].Messages[1])
-	assert.JSONEq(t, `{}`, string(calls[4].Input), "the cut arguments are replaced, so the request encodes")
+	assert.JSONEq(t, `{}`, string(calls[5].Input), "the cut arguments are replaced, so the request encodes")
 	for _, step := range ofKind(steps, KindTool) {
 		assert.True(t, dataOf(t, &step).Failed)
 	}
@@ -710,7 +719,7 @@ func TestResultsOfATurnShareTheRoom(t *testing.T) {
 		calls, window int
 	}{
 		{ModeFast, 6, 200_000}, {ModePro, 20, 200_000}, {ModePro, 60, 200_000},
-		{ModeFast, 6, 8192}, {ModePro, 20, 16_384}, {ModePro, 60, 16_384},
+		{ModeFast, 6, smallWindow()}, {ModePro, 20, 16_384}, {ModePro, 60, 16_384},
 	} {
 		t.Run(fmt.Sprintf("%d calls in %d tokens", tc.calls, tc.window), func(t *testing.T) {
 			t.Parallel()
@@ -800,7 +809,7 @@ func TestAFullWindowEndsTheRun(t *testing.T) {
 		t.Run(fmt.Sprintf("%d calls", calls), func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, slices.Repeat([]llmtest.Turn{listSessions(calls)}, 30)...)
-			w.script.Caps.ContextWindow = 8192
+			w.script.Caps.ContextWindow = smallWindow()
 			w.api.HandleFunc("GET /api/sessions", func(rw http.ResponseWriter, _ *http.Request) {
 				answer(rw, http.StatusOK, map[string]any{"sessions": []any{map[string]any{"id": uuid.New(), "name": strings.Repeat("n", 9000)}}})
 			})
@@ -822,34 +831,43 @@ func TestAFullWindowEndsTheRun(t *testing.T) {
 // the answer in a small context window. A question that does not fit fails the run.
 func TestTheFirstRequestFitsASmallWindow(t *testing.T) {
 	t.Parallel()
-	call := llmtest.Call("list_spans", fmt.Sprintf(`{"id":%q}`, traceID))
-	answered := llmtest.Turn{Text: []string{strings.Repeat("It failed. ", 100)}}
-	w := newWorld(t, llmtest.Turn{ToolCalls: []llm.ToolCall{call}}, answered, answered)
-	w.api = http.NewServeMux()
-	w.router = w.api
-	spans := make([]any, 100)
-	for i := range spans {
-		spans[i] = map[string]any{"trace_id": traceID, "span_id": fmt.Sprintf("s%d", i), "name": "charge"}
-	}
-	for _, route := range []string{"GET /api/traces/{id}/spans", "GET /api/traces/{id}/digest"} {
-		w.api.HandleFunc(route, func(rw http.ResponseWriter, _ *http.Request) {
-			answer(rw, http.StatusOK, map[string]any{"trace": map[string]any{"id": traceID}, "spans": spans, "failing_spans": spans})
+	for window, status := range map[int]string{
+		smallWindow(): statusDone,
+		// The default of a local model has no room for a tool result (#702).
+		8192: statusBudget,
+	} {
+		t.Run(fmt.Sprintf("%d tokens", window), func(t *testing.T) {
+			t.Parallel()
+			call := llmtest.Call("list_spans", fmt.Sprintf(`{"id":%q}`, traceID))
+			answered := llmtest.Turn{Text: []string{strings.Repeat("It failed. ", 100)}}
+			w := newWorld(t, llmtest.Turn{ToolCalls: []llm.ToolCall{call}}, answered, answered)
+			w.api = http.NewServeMux()
+			w.router = w.api
+			spans := make([]any, 100)
+			for i := range spans {
+				spans[i] = map[string]any{"trace_id": traceID, "span_id": fmt.Sprintf("s%d", i), "name": "charge"}
+			}
+			for _, route := range []string{"GET /api/traces/{id}/spans", "GET /api/traces/{id}/digest"} {
+				w.api.HandleFunc(route, func(rw http.ResponseWriter, _ *http.Request) {
+					answer(rw, http.StatusOK, map[string]any{"trace": map[string]any{"id": traceID}, "spans": spans, "failing_spans": spans})
+				})
+			}
+			w.ask(t, fast("Why did it fail?"))
+			w.script.Caps.ContextWindow = window
+			run, _ := w.ask(t, &Request{Message: "Are you sure?", Mode: ModeFast, Focus: Focus{TraceID: traceID}})
+
+			assert.Equal(t, status, run.Status, run.Error)
+			requests := w.script.Requests()
+			require.Len(t, requests, 3)
+			assert.LessOrEqual(t, (promptBytes()+sizeOf(requests[2].Messages))/bytesPerToken+requests[2].MaxTokens, window)
+			assert.Contains(t, allText(&requests[2]), `"failing_spans":[{`)
+
+			run, _ = w.ask(t, fast(strings.Repeat("What is this? ", 1000)))
+			assert.Equal(t, statusFailed, run.Status)
+			assert.Contains(t, run.Error, "does not fit in the context window")
+			assert.Len(t, w.script.Requests(), 3)
 		})
 	}
-	w.ask(t, fast("Why did it fail?"))
-	w.script.Caps.ContextWindow = 8192
-	run, _ := w.ask(t, &Request{Message: "Are you sure?", Mode: ModeFast, Focus: Focus{TraceID: traceID}})
-
-	assert.Equal(t, statusDone, run.Status, run.Error)
-	requests := w.script.Requests()
-	require.Len(t, requests, 3)
-	assert.LessOrEqual(t, (promptBytes()+sizeOf(requests[2].Messages))/bytesPerToken+requests[2].MaxTokens, 8192)
-	assert.Contains(t, allText(&requests[2]), `"failing_spans":[{`)
-
-	run, _ = w.ask(t, fast(strings.Repeat("What is this? ", 1000)))
-	assert.Equal(t, statusFailed, run.Status)
-	assert.Contains(t, run.Error, "does not fit in the context window")
-	assert.Len(t, w.script.Requests(), 3)
 }
 
 // Some local servers count the calls of each turn from 0. Each call still has its own
