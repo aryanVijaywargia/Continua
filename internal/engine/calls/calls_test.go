@@ -563,9 +563,18 @@ func TestAbandon(t *testing.T) {
 		&calls.Completion{ClientCallID: c.ClientCallID, Result: json.RawMessage(`1`)})
 	require.ErrorIs(t, err, calls.ErrNotHeld)
 
-	answer := f.begin(t, f.attach(t, "shim-2").mergeCall(`{"pr":2}`))
+	next := f.attach(t, "shim-2")
+	c = next.mergeCall(`{"pr":2}`)
+	answer := f.begin(t, c)
 	assert.Equal(t, calls.ActionExecute, answer.Action)
 	assert.NotEqual(t, began.Step.Seq, answer.Step.Seq)
+
+	// The next pass makes the call once, and finds the step that ran, not the abandoned one.
+	f.complete(t, &answer, c.ClientCallID, `2`)
+	next.die()
+	answer = f.begin(t, f.attach(t, "shim-3").mergeCall(`{"pr":2}`))
+	assert.Equal(t, calls.ActionReplay, answer.Action)
+	assert.Equal(t, json.RawMessage(`2`), answer.Value)
 }
 
 // The snapshots of a run have one entry for each server, and the last one of a server
