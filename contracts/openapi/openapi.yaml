@@ -2377,8 +2377,7 @@ paths:
           rollups (duration, spans, errors, cost, tokens) and deep links. One span must
           pass all the kind, model and provider filters. So ne on one of them keeps a
           trace that has the value on one span and not on another. With a query, new
-          traces can shift the next page, so a trace can repeat or be missed. mode semantic
-          or hybrid also finds traces by meaning, when the user turned semantic search on.
+          traces can shift the next page, so a trace can repeat or be missed.
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
       requestBody:
@@ -2487,9 +2486,7 @@ paths:
           Keyword search over span names, status messages and span ids. Returns trace and
           span ids, a snippet of the match and a deep link. The answer gives duration_ms as
           latency_ms, and status running as SCHEDULED or STARTED. New spans can shift the
-          next page, so a span can repeat or be missed. mode semantic or hybrid also
-          finds LLM, tool, agent and failed spans by meaning, when the user turned semantic
-          search on.
+          next page, so a span can repeat or be missed.
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
       requestBody:
@@ -5878,8 +5875,8 @@ components:
       enum: [keyword, semantic, hybrid]
       default: keyword
       description: >-
-        How the query matches: by its words, by its meaning, or both. semantic and hybrid
-        need a query and the semantic search of the AI settings.
+        Match words, meaning or both. The last two need a query, and semantic search on in
+        Settings.
 
     SearchIndexCoverage:
       type: number

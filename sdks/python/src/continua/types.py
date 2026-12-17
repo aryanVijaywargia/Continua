@@ -990,7 +990,7 @@ class SpanSearchFilter(BaseModel):
 
 class SearchMode(Enum):
     """
-    How the query matches: by its words, by its meaning, or both. semantic and hybrid need a query and the semantic search of the AI settings.
+    Match words, meaning or both. The last two need a query, and semantic search on in Settings.
     """
 
     keyword = "keyword"
