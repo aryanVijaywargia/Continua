@@ -12,6 +12,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -142,27 +143,46 @@ func TestIndexNewRowsReadsOnlyNewRows(t *testing.T) {
 	assert.Contains(t, plan, "SEARCH t USING INTEGER PRIMARY KEY (rowid>?)")
 }
 
-// The migration indexes the traces and spans that a file had before it.
-func TestFTSMetaBackfill(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
+// openFileBefore returns a file with the migrations that come before this one.
+func openFileBefore(t *testing.T, migration string) *sql.DB {
+	t.Helper()
 	names, err := fs.Glob(schema.Platform, "*.sql")
 	require.NoError(t, err)
 	earlier := fstest.MapFS{}
-	for _, name := range names[:slices.Index(names, "0006_fts_meta.sql")] {
+	for _, name := range names[:slices.Index(names, migration)] {
 		body, err := fs.ReadFile(schema.Platform, name)
 		require.NoError(t, err)
 		earlier[name] = &fstest.MapFile{Data: body}
 	}
 	db := openFile(t, filepath.Join(t.TempDir(), "continua.db"))
-	require.NoError(t, sqlite.Migrate(ctx, db, "platform", earlier))
+	require.NoError(t, sqlite.Migrate(context.Background(), db, "platform", earlier))
+	return db
+}
+
+// insertEarlierSpan writes a span named n with the columns that each version of the file
+// has: the query of the store needs the latest one.
+func insertEarlierSpan(t *testing.T, db *sql.DB, trace *platformsqlite.Trace, spanID string) {
+	t.Helper()
+	_, err := db.Exec(`
+		INSERT INTO spans (id, project_id, trace_id, span_id, name, type, status, level, start_time,
+			server_received_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, 'n', 'default', 'running', 'default', ?5, ?5, ?5, ?5)`,
+		uuid.NewString(), trace.ProjectID.String(), trace.ID.String(), spanID, t0)
+	require.NoError(t, err)
+}
+
+// The migration indexes the traces and spans that a file had before it.
+func TestFTSMetaBackfill(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openFileBefore(t, "0006_fts_meta.sql")
 	q := platformsqlite.New(db)
 	projectID := createProject(t, q, "p", t0).ID
 	session := createSession(t, q, projectID, "sess-9", t0)
 	params := traceParams(projectID, "t-1", t0)
 	params.Name, params.UserID, params.SessionID = testutil.Ptr("checkout"), testutil.Ptr("alice"), &session.ID
 	trace := upsertTrace(t, q, params)
-	upsertSpan(t, q, spanParams(projectID, trace.ID, "s-1", t0))
+	insertEarlierSpan(t, db, &trace, "s-1")
 	upsertTrace(t, q, traceParams(projectID, "t-2", t0))
 
 	require.NoError(t, sqlite.Migrate(ctx, db, "platform", schema.Platform))
@@ -171,6 +191,25 @@ func TestFTSMetaBackfill(t *testing.T) {
 		{"trace", "checkout", nil, "t-1 alice sess-9"},
 		{"span", "n", nil, "s-1"},
 	}, ftsRows(t, db))
+}
+
+// A span that a file had before the engine's mark (#455) is not the engine's: ingest still
+// changes it, and the index follows.
+func TestEngineSpansMigration(t *testing.T) {
+	t.Parallel()
+	db := openFileBefore(t, "0008_engine_spans.sql")
+	q := platformsqlite.New(db)
+	projectID, trace := newTrace(t, q)
+	insertEarlierSpan(t, db, &trace, "s-1")
+	require.NoError(t, q.IndexNewRows(context.Background()))
+
+	require.NoError(t, sqlite.Migrate(context.Background(), db, "platform", schema.Platform))
+	params := spanParams(projectID, trace.ID, "s-1", t0)
+	params.Name = "later"
+	span := upsertSpan(t, q, params)
+	assert.Equal(t, "later", span.Name)
+	assert.Zero(t, span.EngineOwned)
+	assert.Equal(t, [][4]any{{"trace", nil, nil, "t"}, {"span", "later", nil, "s-1"}}, ftsRows(t, db))
 }
 
 // Both searches rank the rows whose words match by bm25, and the span search marks the

@@ -36,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -164,7 +165,7 @@ func (s *Supervisor) prepare(ctx context.Context) (marked int64, err error) {
 	if err := s.journal.Migrate(ctx); err != nil {
 		return 0, err
 	}
-	err = s.journal.WithTx(ctx, func(tx *journal.Tx) (err error) {
+	err = s.journal.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) (err error) {
 		marked, err = tx.MarkInDoubt(ctx, nil)
 		return err
 	})
@@ -196,9 +197,9 @@ func (s *Supervisor) unlockStarting() {
 	<-s.starting
 }
 
-// WithTx runs fn in one write transaction of the journal. It starts the engine first, so
-// only the owner writes.
-func (s *Supervisor) WithTx(ctx context.Context, fn func(*journal.Tx) error) error {
+// WithTx runs fn in a write transaction of the journal (journal.Store.WithTx). It starts
+// the engine first, so only the owner writes.
+func (s *Supervisor) WithTx(ctx context.Context, fn func(context.Context, *journal.Tx) error) error {
 	if err := s.Start(ctx); err != nil {
 		return err
 	}
@@ -322,11 +323,11 @@ func (s *Supervisor) endGrace() {
 func (s *Supervisor) markInDoubt(executorID string) bool {
 	for {
 		marked := make(map[string]int64)
-		err := s.journal.WithTx(s.stopping, func(tx *journal.Tx) error {
+		err := s.journal.WithTx(s.stopping, func(ctx context.Context, tx *journal.Tx) error {
 			executors := []string{executorID}
 			if executorID == "" {
 				var err error
-				if executors, err = tx.RunningExecutors(s.stopping); err != nil {
+				if executors, err = tx.RunningExecutors(ctx); err != nil {
 					return err
 				}
 			}
@@ -335,7 +336,7 @@ func (s *Supervisor) markInDoubt(executorID string) bool {
 				if s.Liveness(id) == LivenessLive {
 					continue
 				}
-				steps, err := tx.MarkInDoubt(s.stopping, &id)
+				steps, err := tx.MarkInDoubt(ctx, &id)
 				if err != nil {
 					return err
 				}
@@ -406,6 +407,31 @@ func (s *Supervisor) AwaitLiveness(ctx context.Context, executorID string) (Live
 	}
 }
 
+// AwaitDetach waits until one of the executors holds no attachment, and at most until this
+// time: it reports which came first. Do not call it inside WithTx.
+func (s *Supervisor) AwaitDetach(ctx context.Context, executorIDs []string, until time.Time) (detached bool, err error) {
+	timer := time.NewTimer(time.Until(until))
+	defer timer.Stop()
+	for {
+		s.mu.Lock()
+		detached = slices.ContainsFunc(executorIDs, func(id string) bool { return s.attached[id] == 0 })
+		changed := s.changed
+		s.mu.Unlock()
+		if detached {
+			return true, nil
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			return false, nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-s.stopping.Done():
+			return false, ErrStopping
+		}
+	}
+}
+
 // Stopping is closed once Stop runs. A request that the server holds open, such as an
 // attachment, ends then.
 func (s *Supervisor) Stopping() <-chan struct{} {
@@ -432,7 +458,7 @@ func (s *Supervisor) Close() {
 	}
 }
 
-// broadcast wakes every AwaitLiveness. The caller holds mu.
+// broadcast wakes every AwaitLiveness and AwaitDetach. The caller holds mu.
 func (s *Supervisor) broadcast() {
 	close(s.changed)
 	s.changed = make(chan struct{})

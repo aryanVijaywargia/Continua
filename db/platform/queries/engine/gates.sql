@@ -66,3 +66,8 @@ SET status = sqlc.arg(status),
     consumed_seq = sqlc.narg(consumed_seq)
 WHERE id = sqlc.arg(id) AND status = sqlc.arg(expected_status)
 RETURNING *;
+
+-- name: CancelRunGates :exec
+UPDATE engine_gates
+SET status = 'cancelled'
+WHERE run_id = sqlc.arg(run_id) AND status = 'pending';

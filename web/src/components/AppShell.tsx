@@ -14,6 +14,7 @@ import {
   type EngineStatus,
 } from './ui/engineStatus';
 import { EngineStatusPill } from './ui/EngineStatusPill';
+import { PageErrorBoundary } from './ui/PageErrorBoundary';
 import {
   buildProjectPath,
   getProjectIdFromSearchParams,
@@ -232,7 +233,9 @@ export function AppShell() {
       message="The server creates the default project when it starts, and a client creates a project when it first names one in X-Continua-Project."
     />
   ) : projectReady ? (
-    <Outlet />
+    <PageErrorBoundary key={location.pathname}>
+      <Outlet />
+    </PageErrorBoundary>
   ) : (
     <ShellStateCard title="Loading projects" message="Loading the project list." />
   );
