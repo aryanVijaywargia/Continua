@@ -159,8 +159,9 @@ func (r *run) save(ctx context.Context, tokens *store.AIUsage, steps ...store.AI
 }
 
 // panicError logs p, which a goroutine of a run recovered, and returns the error to go on
-// with. It leaves out the text of p, which can hold recorded data. Every goroutine of a
-// run recovers: the HTTP server does so for its own only, and a panic ends the process.
+// with. It leaves out the text of p, which can hold recorded data. Each goroutine of a run
+// that does work recovers: the HTTP server does so for its own only, and any other panic
+// ends the process.
 func panicError(ctx context.Context, p any) error {
 	slog.ErrorContext(ctx, "panic in an AI run", "panic", p, "stack", string(debug.Stack()))
 	return errors.New("internal error: see the server log")
