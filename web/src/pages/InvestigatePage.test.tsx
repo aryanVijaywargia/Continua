@@ -66,6 +66,7 @@ function eventStream(events: AIRunEvent[]): Response {
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let asked: { threadId: string; request: AIRunRequest }[];
+let deleted: string[];
 
 function serve({
   settings = READY,
@@ -77,6 +78,7 @@ function serve({
   onAsk?: (request: AIRunRequest) => Response;
 } = {}) {
   asked = [];
+  deleted = [];
   const thread = (id: string) => ({
     id,
     scope_kind: 'project',
@@ -105,6 +107,11 @@ function serve({
           return jsonResponse({ result: { note: 'stored result' } });
         }
         const id = path.replace('threads/', '');
+        if (init?.method === 'DELETE') {
+          deleted.push(id);
+          delete threads[id];
+          return new Response(null, { status: 204 });
+        }
         return threads[id]
           ? jsonResponse({
               thread: thread(id),
@@ -188,27 +195,54 @@ describe('the Investigate page', () => {
     expect(asked).toHaveLength(1);
     expect(asked[0].threadId).toBe(CREATED);
     expect(asked[0].request.message).toMatch(
-      /^What broke\?\n\nScope: only traces that have the status failed and are engine runs\. The time now is /
+      /^What broke\?\n\nScope: only traces that have the status failed and are engine runs\. Searches and counts find no other traces\. The time now is /
     );
+    expect(asked[0].request.filters).toEqual({ status: 'failed', engine_only: true });
     // The question shows what the model was told.
     expect(screen.getByRole('article')).toHaveTextContent('Scope: only traces that have the status');
     expect(requestedPaths()).not.toContain(`/api/ai/threads/${CREATED}`);
   });
 
-  it('asks a failed question again with the scope that it had', async () => {
+  it('asks a question again with the scope that it had, and with the time of now', async () => {
     serve({
       onAsk: (request) =>
         eventStream([
-          ...finishedRun('run-x', request.message).slice(0, 1),
+          { ...finishedRun('run-x', request.message)[0], filters: request.filters },
           { seq: 2, run_id: 'run-x', type: 'run.finished', status: 'cancelled', created_at: '' },
         ]),
     });
-    open('/investigate?status=failed');
+    open('/investigate?range=24h&status=failed');
     await userEvent.type(await question(), 'What broke?{Enter}');
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Trace status' }), '');
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask again' }));
+    const again = await screen.findByRole('button', { name: 'Ask again' });
+    vi.useFakeTimers({ now: Date.now() + 3_600_000, toFake: ['Date'] });
+    fireEvent.click(again);
+    vi.useRealTimers();
     await waitFor(() => expect(asked).toHaveLength(2));
-    expect(asked[1].request.message).toBe(asked[0].request.message);
+    const [first, second] = asked.map(({ request }) => request);
+    expect(second.filters).toEqual(first.filters);
+    expect(second.filters).toMatchObject({ status: 'failed' });
+    const [scope, time] = first.message.split('The time now is ');
+    expect(second.message.startsWith(`${scope}The time now is `)).toBe(true);
+    expect(second.message.endsWith(time)).toBe(false);
+  });
+
+  it('asks a question without a scope again without the scope of the chips', async () => {
+    serve({
+      threads: {
+        [THREAD_A]: [
+          [
+            finishedRun('run-a', 'Why?')[0],
+            { seq: 2, run_id: 'run-a', type: 'run.finished', status: 'cancelled', created_at: '' },
+          ],
+        ],
+      },
+    });
+    open(`/investigate/${THREAD_A}?status=failed`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask again' }));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0].request.filters).toEqual({});
+    expect(asked[0].request.message).toMatch(/^Why\?\n\nScope: all traces\./);
   });
 
   it('says that a chat is gone, and starts a new one', async () => {
@@ -221,12 +255,56 @@ describe('the Investigate page', () => {
     expect(await question()).toHaveFocus();
   });
 
-  it('keeps the question when the daily cap is used up', async () => {
-    serve({ onAsk: () => jsonResponse({ code: 'daily_token_cap', message: 'cap' }, 429) });
-    open('/investigate');
+  it('keeps the question, and no empty chat, when the daily cap is used up', async () => {
+    let full = true;
+    serve({
+      onAsk: (request) =>
+        full
+          ? jsonResponse({ code: 'daily_token_cap', message: 'cap' }, 429)
+          : eventStream(finishedRun('run-new', request.message)),
+    });
+    const { router } = open('/investigate');
     await userEvent.type(await question(), 'What broke?{Enter}');
     expect(await screen.findByRole('alert')).toHaveTextContent('The daily token cap is used up.');
     expect(screen.getByText('What broke?')).toBeInTheDocument();
+    expect(deleted).toEqual([CREATED]);
+    expect(router.state.location.pathname).toBe('/investigate');
+
+    full = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('article', { name: /^What broke/ })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/investigate/${CREATED}`);
+  });
+
+  it('opens the new chat when the server does not answer, because the run can exist', async () => {
+    serve({
+      onAsk: () => {
+        throw new TypeError('Failed to fetch');
+      },
+    });
+    const { router } = open('/investigate');
+    await userEvent.type(await question(), 'What broke?{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The Continua server did not answer.');
+    expect(router.state.location.pathname).toBe(`/investigate/${CREATED}`);
+    expect(deleted).toEqual([]);
+  });
+
+  it('deletes the open chat after a confirmation', async () => {
+    serve({ threads: { [THREAD_A]: [finishedRun('run-a', 'About A')] } });
+    const { router } = open(`/investigate/${THREAD_A}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete chat' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Delete chat' })).toHaveFocus();
+    expect(deleted).toEqual([]);
+
+    await userEvent.keyboard('{Enter}');
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
+    expect(deleted).toEqual([THREAD_A]);
+    expect(router.state.location.pathname).toBe('/investigate');
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete chat' })).not.toBeInTheDocument();
+    expect(await question()).toHaveFocus();
   });
 
   it('needs a model that calls tools', async () => {
@@ -305,7 +383,7 @@ describe('the work of an answer', () => {
     await userEvent.click(work().getByRole('button', { name: 'Export CSV' }));
     expect(downloadTextFile).toHaveBeenCalledWith(
       'continua-evidence-run-a.csv',
-      '"Kind","Name","ID","Trace ID","Status","Cited","Read in step"\r\n' +
+      '\uFEFF"Kind","Name","ID","Trace ID","Status","Cited","Read in step"\r\n' +
         `"Trace","'=HYPERLINK(""x"")","${TRACE_ONE.id}","","FAILED","Yes","1"\r\n`
     );
   });

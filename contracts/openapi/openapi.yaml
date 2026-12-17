@@ -4462,6 +4462,26 @@ components:
           $ref: '#/components/schemas/AIRunMode'
         context:
           $ref: '#/components/schemas/AIRunContext'
+        filters:
+          $ref: '#/components/schemas/AIRunFilters'
+
+    AIRunFilters:
+      type: object
+      description: >-
+        Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate`
+        find in the run, whatever the model asks for. The tools that read one trace or session by
+        its id, and `list_sessions`, are not limited.
+      properties:
+        start_time_from:
+          type: string
+          format: date-time
+          description: Keeps the traces that started at or after this time.
+        status:
+          type: string
+          enum: [running, completed, failed]
+        engine_only:
+          type: boolean
+          description: Keeps the traces of engine runs.
 
     AIRunContext:
       type: object
@@ -4484,7 +4504,8 @@ components:
       description: |
         One event of a run. Each type has its own fields:
 
-        - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+        - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`,
+          and the `filters` of the request
         - `plan`: `text`, of a `pro` run
         - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
           looks at
@@ -4534,6 +4555,8 @@ components:
           type: string
         limits:
           $ref: '#/components/schemas/AIRunLimits'
+        filters:
+          $ref: '#/components/schemas/AIRunFilters'
         tool:
           type: string
         args:

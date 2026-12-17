@@ -2095,6 +2095,19 @@ export interface components {
             message: string;
             mode: components["schemas"]["AIRunMode"];
             context?: components["schemas"]["AIRunContext"];
+            filters?: components["schemas"]["AIRunFilters"];
+        };
+        /** @description Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited. */
+        AIRunFilters: {
+            /**
+             * Format: date-time
+             * @description Keeps the traces that started at or after this time.
+             */
+            start_time_from?: string;
+            /** @enum {string} */
+            status?: "running" | "completed" | "failed";
+            /** @description Keeps the traces of engine runs. */
+            engine_only?: boolean;
         };
         /** @description What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about. */
         AIRunContext: {
@@ -2107,7 +2120,8 @@ export interface components {
         };
         /** @description One event of a run. Each type has its own fields:
          *
-         *     - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+         *     - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`,
+         *       and the `filters` of the request
          *     - `plan`: `text`, of a `pro` run
          *     - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
          *       looks at
@@ -2141,6 +2155,7 @@ export interface components {
             provider?: string;
             model?: string;
             limits?: components["schemas"]["AIRunLimits"];
+            filters?: components["schemas"]["AIRunFilters"];
             tool?: string;
             /** @description The arguments of the tool call. */
             args?: {

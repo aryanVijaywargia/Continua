@@ -5,7 +5,6 @@ import { flushSync } from 'react-dom';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { fetchAISettings } from '../api/client';
 import { AIChat } from '../components/ai/AIChat';
-import { withScope } from '../components/ai/aiScope';
 import { AI_SETTINGS_KEY, missingSetup } from '../components/ai/aiSetup';
 import { AIThreadSelect } from '../components/ai/AIThreadSelect';
 import { useProjectAIChat } from '../components/ai/useAIChat';
@@ -14,6 +13,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { DEFAULT_PAGE_SIZE } from '../utils/pagination';
 import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import { serializeTracesParams } from '../utils/tracesSearchParams';
+import { DeleteChat } from './investigate/DeleteChat';
 import { RunCanvas } from './investigate/RunCanvas';
 import { ScopeChips } from './investigate/ScopeChips';
 import { ThreadList } from './investigate/ThreadList';
@@ -113,6 +113,11 @@ function Investigation({ projectId }: { projectId?: string }) {
             <Plus aria-hidden="true" className="h-4 w-4" />
           </button>
         </div>
+        {chat.threadId ? (
+          <div className="max-md:contents xl:ml-auto">
+            <DeleteChat key={chat.threadId} threadId={chat.threadId} onDeleted={newChat} />
+          </div>
+        ) : null}
         <div className="max-md:w-full xl:hidden">
           <SegmentedToggle label="View" options={VIEW_OPTIONS} value={view} onChange={setView} />
         </div>
@@ -133,8 +138,8 @@ function Investigation({ projectId }: { projectId?: string }) {
             initialDraft={draft.text}
             inputRef={inputRef}
             onDraftChange={(text) => setDraft({ key: draft.key, text })}
-            prepareQuestion={(text) => withScope(text, scope, new Date())}
             projectId={projectId}
+            scope={scope}
             starters={STARTERS}
           />
         </section>

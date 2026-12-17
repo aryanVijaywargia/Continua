@@ -27,6 +27,7 @@ export function CommandPalette({ commands, textCommand }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const listboxId = useId();
   const shortcutHint = shortcutLabel('K');
   const filteredCommands = useMemo(() => {
@@ -48,6 +49,12 @@ export function CommandPalette({ commands, textCommand }: CommandPaletteProps) {
     return textCommand ? [...matches, textCommand(query.trim())] : matches;
   }, [commands, query, textCommand]);
 
+  /** Closes without a command, so the user goes on where the palette opened. */
+  const dismiss = () => {
+    setIsOpen(false);
+    openerRef.current?.focus();
+  };
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -56,12 +63,16 @@ export function CommandPalette({ commands, textCommand }: CommandPaletteProps) {
         }
 
         event.preventDefault();
-        setIsOpen((open) => !open);
+        if (isOpen) {
+          dismiss();
+        } else {
+          setIsOpen(true);
+        }
         return;
       }
 
-      if (event.key === 'Escape') {
-        setIsOpen(false);
+      if (isOpen && event.key === 'Escape') {
+        dismiss();
       }
     };
 
@@ -85,6 +96,7 @@ export function CommandPalette({ commands, textCommand }: CommandPaletteProps) {
       return;
     }
 
+    openerRef.current = document.activeElement as HTMLElement | null;
     searchInputRef.current?.focus();
   }, [isOpen]);
 
@@ -123,18 +135,13 @@ export function CommandPalette({ commands, textCommand }: CommandPaletteProps) {
       return;
     }
 
-    if (event.key === 'Enter') {
+    // Enter also ends the input of a composed character, such as in Japanese.
+    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
       event.preventDefault();
       const command = filteredCommands[activeIndex];
       if (command) {
         executeCommand(command);
       }
-      return;
-    }
-
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      setIsOpen(false);
     }
   };
 
@@ -157,7 +164,7 @@ export function CommandPalette({ commands, textCommand }: CommandPaletteProps) {
         <div
           data-testid="command-palette-backdrop"
           className="fixed inset-0 z-[80] flex items-start justify-center bg-black/40 px-4 py-20"
-          onClick={() => setIsOpen(false)}
+          onClick={dismiss}
         >
           <div
             role="dialog"

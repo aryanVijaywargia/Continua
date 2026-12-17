@@ -3,7 +3,6 @@
 package ai
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,11 +39,9 @@ func (m fakeModel) Stream(ctx context.Context, req *llm.Request) (llm.Stream, er
 var (
 	fakeTraceID = regexp.MustCompile(`about the trace with the id ([0-9a-f-]{36})`)
 	fakeSpanID  = regexp.MustCompile(`"span_id":"([^"]+)"`)
-	// The scope of a question about the project (web/src/components/ai/aiScope.ts).
-	fakeNow    = regexp.MustCompile(`The time now is (\S+Z)\.`)
-	fakeSince  = regexp.MustCompile(`started at or after (\S+Z)`)
-	fakeStatus = regexp.MustCompile(`have the status (\w+)`)
-	fakeFound  = regexp.MustCompile(`"id":"([0-9a-f-]{36})"`)
+	// The time in a question about the project (web/src/components/ai/aiScope.ts).
+	fakeNow   = regexp.MustCompile(`The time now is (\S+) \(`)
+	fakeFound = regexp.MustCompile(`"id":"([0-9a-f-]{36})"`)
 )
 
 func fakeTurn(req *llm.Request) llmtest.Turn {
@@ -107,27 +104,16 @@ func fakeTurn(req *llm.Request) llmtest.Turn {
 	return llmtest.Turn{Text: answer}
 }
 
-// fakeSearch looks for the traces in the scope that the question names, and counts them.
+// fakeSearch looks for all traces and counts them. It does not name the scope of the
+// question, so only the filters of the run keep the other traces out.
 func fakeSearch(question string) llmtest.Turn {
-	var filters []string
-	since := submatch(fakeSince, question)
-	if since != "" {
-		filters = append(filters, fmt.Sprintf(`{"field":"start_time","op":"gte","value":%q}`, since))
-	}
-	if status := submatch(fakeStatus, question); status != "" {
-		filters = append(filters, fmt.Sprintf(`{"field":"status","op":"eq","value":%q}`, status))
-	}
-	if strings.Contains(question, "are engine runs") {
-		filters = append(filters, `{"field":"engine_run_id","op":"exists"}`)
-	}
-	scope := strings.Join(filters, ",")
 	return llmtest.Turn{
 		Text: []string{"I will search the traces."},
 		ToolCalls: []llm.ToolCall{
-			llmtest.Call("search_traces", fmt.Sprintf(`{"filters":[%s]}`, scope)),
+			llmtest.Call("search_traces", `{}`),
 			llmtest.Call("aggregate", fmt.Sprintf(
-				`{"entity":"traces","measures":["count"],"group_by":["status"],"start_time_from":%q,"start_time_to":%q,"filters":[%s]}`,
-				cmp.Or(since, "2020-01-01T00:00:00Z"), submatch(fakeNow, question), scope,
+				`{"entity":"traces","measures":["count"],"group_by":["status"],"start_time_from":"2020-01-01T00:00:00Z","start_time_to":%q}`,
+				submatch(fakeNow, question),
 			)),
 		},
 	}

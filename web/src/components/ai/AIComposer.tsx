@@ -77,7 +77,12 @@ export function AIComposer({
         onKeyDown={(event) => {
           // Enter also ends the input of a composed character, such as in Japanese.
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-            send(event);
+            // A held key repeats: the Enter that opened this page is not for this field.
+            if (event.repeat) {
+              event.preventDefault();
+            } else {
+              send(event);
+            }
           }
         }}
       />

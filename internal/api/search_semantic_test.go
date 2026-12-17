@@ -22,6 +22,7 @@ import (
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 	"github.com/continua-ai/continua/internal/testutil"
+	"github.com/continua-ai/continua/internal/tools"
 )
 
 // semanticWorld is a server on a new SQLite file, with a fake embedding model.
@@ -251,6 +252,36 @@ func TestSemanticSearchOverMCP(t *testing.T) {
 	assert.Contains(t, text, `"index_coverage":1`)
 	for _, document := range w.model.Texts() {
 		assert.NotContains(t, document, "ann@")
+	}
+}
+
+// The limits of an AI run hold for a search by meaning: they cut the candidates, not the
+// answer.
+func TestSemanticSearchInALimitedRun(t *testing.T) {
+	w := newSemanticWorld(t)
+	w.turnOn(t)
+	w.seed(t, "charge", "payment card declined")
+	name, message := "fetch", "latency"
+	trace := testutil.UpsertTrace(t, w.store, &store.UpsertTraceParams{ProjectID: w.project, TraceID: "t-fetch", Name: &name, Status: "failed"})
+	testutil.UpsertSpan(t, w.store, &store.UpsertSpanParams{
+		ProjectID: w.project, TraceID: trace.ID, SpanID: "s-fetch", Name: name, Type: "tool", Status: "failed",
+		StatusMessage: &message, Level: "default", StartTime: trace.ServerReceivedAt,
+	})
+	router := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		status, answer := w.call(t, r.Method, r.URL.Path, string(body), nil)
+		rw.WriteHeader(status)
+		_, _ = io.WriteString(rw, answer)
+	})
+	dispatcher := tools.NewDispatcher(router, tools.OnlyTraces(tools.TraceFilter{Status: "failed"}))
+	for _, tool := range []string{"search_spans", "search_traces"} {
+		for _, mode := range []string{"semantic", "hybrid"} {
+			result, err := dispatcher.Call(context.Background(), w.project, tool, json.RawMessage(`{"query":"refund","mode":"`+mode+`"}`))
+			require.NoError(t, err)
+			assert.Contains(t, string(result), `"name":"fetch"`, "%s %s", tool, mode)
+			assert.NotContains(t, string(result), "charge", "%s %s", tool, mode)
+		}
 	}
 }
 

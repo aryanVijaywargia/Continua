@@ -43,14 +43,18 @@ test('answers about the project in the scope of the chips, and keeps the chat in
     'page'
   );
 
-  // The scripted model took its filters from the words of the scope.
+  // The scripted model asked for all traces, and the server kept to the scope.
+  await expect(work.getByText('Searches and counts were limited')).toBeVisible();
   await work.getByRole('button', { name: /search_traces/ }).click();
-  await expect(work.getByText(/"field": "status",\s+"op": "eq",\s+"value": "failed"/)).toBeVisible();
-  await expect(work.getByText(/"field": "start_time",\s+"op": "gte"/)).toBeVisible();
+  await expect(work.getByText('{}', { exact: true })).toBeVisible();
   await work.getByRole('button', { name: /search_traces/ }).click();
   // An aggregate names no record, so only its stored result shows what the model read.
-  await work.getByRole('button', { name: /aggregate/ }).click();
+  await work.getByRole('button', { name: /aggregate\s*1 group/ }).click();
   await expect(work.getByText('groups', { exact: false }).first()).toBeVisible();
+  await work.getByRole('tab', { name: /Evidence/ }).click();
+  const statuses = work.getByRole('cell', { name: /^(FAILED|COMPLETED|RUNNING)$/ });
+  await expect(statuses.first()).toBeVisible();
+  expect(new Set(await statuses.allTextContents())).toEqual(new Set(['FAILED']));
 
   await page.reload();
   await expect(chip).toBeVisible();
@@ -58,6 +62,13 @@ test('answers about the project in the scope of the chips, and keeps the chat in
   await expect(page.getByRole('heading', { level: 1, name: FAILED_TRACE })).toBeVisible();
   await page.goBack();
   await expect(chip).toBeVisible();
+
+  // The next question of the chat has its own scope.
+  await chat.getByRole('combobox', { name: 'Trace status' }).selectOption('completed');
+  await ask(page, 'And the others?');
+  await work.getByRole('tab', { name: /Evidence/ }).click();
+  await expect(statuses.first()).toHaveText('COMPLETED');
+  expect(new Set(await statuses.allTextContents())).toEqual(new Set(['COMPLETED']));
 });
 
 test('exports the evidence without a formula that a recorded name holds', async ({
@@ -84,6 +95,7 @@ test('exports the evidence without a formula that a recorded name holds', async 
   await work.getByRole('button', { name: 'Export CSV' }).click();
   const rows = (await readFile(await (await download).path(), 'utf8')).split('\r\n');
   expect(rows).toHaveLength(3);
+  expect(rows[0]).toMatch(/^\uFEFF"Kind"/);
   expect(rows[1]).toMatch(
     /^"Trace","'=HYPERLINK\(""https:\/\/evil\.example"",""click, me""\)","[0-9a-f-]{36}","","FAILED","Yes","1"$/
   );
@@ -134,13 +146,96 @@ test('says that a deleted chat is gone', async ({ page, request }) => {
   await expect(page.getByRole('textbox', { name: 'Question' })).toBeFocused();
 });
 
-test('takes a question of the palette into the field, and sends it on Enter', async ({ page }) => {
+test('deletes a chat after a confirmation, also on a narrow page', async ({ page }) => {
+  const { chat, chats } = await openInvestigate(page);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await ask(page, `Delete me at ${width}`);
+    await expect(chat.getByText(/The last trace that matches is/)).toBeVisible();
+    await page.getByRole('button', { name: 'Delete chat' }).click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(page).toHaveURL(/\/investigate\?/);
+    await expect(chat.getByRole('article')).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: 'Question' })).toBeFocused();
+    await expect(chats.getByText(`Delete me at ${width}`)).toHaveCount(0);
+  }
+});
+
+test('keeps no empty chat when the daily cap is used up', async ({ page, request }) => {
+  await saveSettings(request, projectId, { daily_token_cap: 1 });
+  const { chat, chats } = await openInvestigate(page);
+  await ask(page, 'Over the cap');
+  await expect(chat.getByRole('alert')).toContainText('The daily token cap is used up.');
+  await expect(chat.getByText('Over the cap')).toBeVisible();
+  await expect(page).toHaveURL(/\/investigate\?/);
+  await saveSettings(request, projectId, { daily_token_cap: 2_000_000 });
+
+  await chat.getByRole('button', { name: 'Try again' }).click();
+  await expect(chat.getByText(/The last trace that matches is/)).toBeVisible();
+  await expect(chats.getByRole('link', { name: /Over the cap/ })).toBeVisible();
+  await expect(chats.getByRole('link', { name: /Untitled chat/ })).toHaveCount(0);
+});
+
+/** The questions that the page sends. */
+function recordRuns(page: Page): string[] {
   const runs: string[] = [];
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().includes('/api/ai/')) {
       runs.push(request.url());
     }
   });
+  return runs;
+}
+
+test('does not send the question of the palette while Enter is held down', async ({ page }) => {
+  const runs = recordRuns(page);
+  await openInvestigate(page);
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.type('Why did it fail?');
+  const field = page.getByRole('textbox', { name: 'Question' });
+  await page.keyboard.down('Enter');
+  await expect(field).toHaveValue('Why did it fail?');
+  await expect(field).toBeFocused();
+  // Each next down without an up is a repeat.
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await expect(field).toHaveValue('Why did it fail?');
+  await expect(page.getByRole('article')).toHaveCount(0);
+  expect(runs).toEqual([]);
+});
+
+test('sends no start question on a double click in the palette', async ({ page }) => {
+  const runs = recordRuns(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openInvestigate(page);
+  const starters = page.getByRole('button', { name: /^Which / });
+  await expect(starters).toHaveCount(3);
+  const boxes = await starters.evaluateAll((buttons) =>
+    buttons.map((button) => button.getBoundingClientRect().toJSON() as DOMRect)
+  );
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.type('Why?');
+  const option = (await page.getByRole('option', { name: 'Ask Continua: Why?' }).boundingBox())!;
+  // A place where the command is over a start question, for both clicks.
+  const under = boxes.find(({ top, bottom }) => bottom > option.y + 2 && top < option.y + option.height - 2)!;
+  const x = Math.max(under.x, option.x) + 10;
+  const y =
+    (Math.max(under.y, option.y) +
+      Math.min(under.y + under.height, option.y + option.height)) /
+    2;
+  await page.mouse.move(x, y);
+  await page.mouse.down({ clickCount: 1 });
+  await page.mouse.up({ clickCount: 1 });
+  await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('Why?');
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(page.getByRole('article')).toHaveCount(0);
+  expect(runs).toEqual([]);
+});
+
+test('takes a question of the palette into the field, and sends it on Enter', async ({ page }) => {
+  const runs = recordRuns(page);
   await page.goto(`/traces?project_id=${projectId}`);
   await expect(page.getByRole('link', { name: 'Investigate' })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+k');
@@ -158,6 +253,9 @@ test('takes a question of the palette into the field, and sends it on Enter', as
 
 test('opens the palette from the question field, so that its text is not sent', async ({ page }) => {
   const { chat } = await openInvestigate(page);
+  await expect(page.getByRole('textbox', { name: 'Question' })).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('textbox', { name: 'Question' })).toBeFocused();
   await page.keyboard.press('ControlOrMeta+k');
   await page.keyboard.type('go to sessions');

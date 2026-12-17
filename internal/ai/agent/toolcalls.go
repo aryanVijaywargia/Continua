@@ -208,7 +208,7 @@ type toolError struct {
 // result goes nowhere.
 func (r *run) callTool(ctx context.Context, call *toolCall) toolResult {
 	start := time.Now()
-	options := []tools.Option{tools.CapResults(call.room)}
+	options := []tools.Option{tools.CapResults(call.room), tools.OnlyTraces(r.filters)}
 	if r.redactor != nil {
 		options = append(options, tools.Redact(r.redactor.Redact))
 	}
@@ -249,9 +249,15 @@ func (r *run) readTool(ctx context.Context, dispatcher *tools.Dispatcher, call *
 		return failedCall(r.redact(err.Error()))
 	}
 	summary := countRefs(refs)
-	if call.Name == "get_span" {
+	switch call.Name {
+	case "get_span":
 		// Its answer is the payload text of one span, without the ids of the span.
 		summary = "1 span"
+	case "aggregate":
+		// Its groups name no record.
+		if summary, err = countGroups(raw); err != nil {
+			return failedCall(err.Error())
+		}
 	}
 	return toolResult{content: string(raw), refs: refs, summary: summary}
 }
@@ -280,6 +286,20 @@ func countRefs(refs []tools.Ref) string {
 		return "no records"
 	}
 	return strings.Join(parts, ", ")
+}
+
+// countGroups describes the result of aggregate in one line: "3 groups".
+func countGroups(result json.RawMessage) (string, error) {
+	var counted struct {
+		Groups []json.RawMessage `json:"groups"`
+	}
+	if err := json.Unmarshal(result, &counted); err != nil {
+		return "", fmt.Errorf("decode the result of aggregate: %w", err)
+	}
+	if len(counted.Groups) == 1 {
+		return "1 group", nil
+	}
+	return fmt.Sprintf("%d groups", len(counted.Groups)), nil
 }
 
 func (r *run) redact(text string) string {

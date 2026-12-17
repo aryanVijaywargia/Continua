@@ -4,7 +4,7 @@ import { memo, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { fetchAIStepResult } from '../../api/client';
 import { ToolCallIcon } from '../../components/ai/AIRun';
-import { describeAIError, describeRun, type AIToolCall } from '../../components/ai/aiRunView';
+import { describeAIError, describeRun, KIND_LABELS, type AIToolCall } from '../../components/ai/aiRunView';
 import { splitScope } from '../../components/ai/aiScope';
 import type { AIChatRun } from '../../components/ai/useAIChat';
 import { Btn } from '../../components/DebuggerKit';
@@ -19,7 +19,6 @@ import {
   collectEvidence,
   describeSteps,
   evidenceCsv,
-  KIND_LABELS,
   toolCalls,
   type EvidenceRow,
 } from './evidence';
@@ -83,7 +82,14 @@ export const RunCanvas = memo(function RunCanvas({ runs }: { runs: AIChatRun[] }
       </div>
       <TabPanel key={run.id} idPrefix={TABS_ID} id={tab} className="min-h-0 flex-1 overflow-y-auto">
         {tab === 'steps' ? (
-          <StepList calls={calls} runId={run.id} running={view.running} />
+          <>
+            {calls.length > 0 && Object.keys(view.filters).length > 0 ? (
+              <p className="m-0 border-b border-line px-4 py-2 text-xs text-fg-3">
+                Searches and counts were limited to the scope of the question.
+              </p>
+            ) : null}
+            <StepList calls={calls} runId={run.id} running={view.running} />
+          </>
         ) : (
           <Evidence rows={rows} runId={run.id} />
         )}

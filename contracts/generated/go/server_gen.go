@@ -58,6 +58,13 @@ const (
 	AIRunEventTypeUsage        AIRunEventType = "usage"
 )
 
+// Defines values for AIRunFiltersStatus.
+const (
+	AIRunFiltersStatusCompleted AIRunFiltersStatus = "completed"
+	AIRunFiltersStatusFailed    AIRunFiltersStatus = "failed"
+	AIRunFiltersStatusRunning   AIRunFiltersStatus = "running"
+)
+
 // Defines values for AIRunMode.
 const (
 	Fast AIRunMode = "fast"
@@ -719,16 +726,16 @@ const (
 
 // Defines values for ListTracesParamsEngineRunStatus.
 const (
-	Cancelled      ListTracesParamsEngineRunStatus = "cancelled"
-	Completed      ListTracesParamsEngineRunStatus = "completed"
-	ContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
-	Failed         ListTracesParamsEngineRunStatus = "failed"
-	Quarantined    ListTracesParamsEngineRunStatus = "quarantined"
-	Queued         ListTracesParamsEngineRunStatus = "queued"
-	Running        ListTracesParamsEngineRunStatus = "running"
-	Suspended      ListTracesParamsEngineRunStatus = "suspended"
-	Terminated     ListTracesParamsEngineRunStatus = "terminated"
-	Waiting        ListTracesParamsEngineRunStatus = "waiting"
+	ListTracesParamsEngineRunStatusCancelled      ListTracesParamsEngineRunStatus = "cancelled"
+	ListTracesParamsEngineRunStatusCompleted      ListTracesParamsEngineRunStatus = "completed"
+	ListTracesParamsEngineRunStatusContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
+	ListTracesParamsEngineRunStatusFailed         ListTracesParamsEngineRunStatus = "failed"
+	ListTracesParamsEngineRunStatusQuarantined    ListTracesParamsEngineRunStatus = "quarantined"
+	ListTracesParamsEngineRunStatusQueued         ListTracesParamsEngineRunStatus = "queued"
+	ListTracesParamsEngineRunStatusRunning        ListTracesParamsEngineRunStatus = "running"
+	ListTracesParamsEngineRunStatusSuspended      ListTracesParamsEngineRunStatus = "suspended"
+	ListTracesParamsEngineRunStatusTerminated     ListTracesParamsEngineRunStatus = "terminated"
+	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
 )
 
 // AICapabilities defines model for AICapabilities.
@@ -821,7 +828,8 @@ type AIRunContext struct {
 
 // AIRunEvent One event of a run. Each type has its own fields:
 //
-//   - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`
+//   - `run.started`: `text` (the user's message), `mode`, `provider`, `model`, `limits`,
+//     and the `filters` of the request
 //   - `plan`: `text`, of a `pro` run
 //   - `tool.started`: `tool`, `args`, and `context` when the server loads what the user
 //     looks at
@@ -845,7 +853,10 @@ type AIRunEvent struct {
 	DurationMs *int64                  `json:"duration_ms,omitempty"`
 	Entities   *[]AIEntity             `json:"entities,omitempty"`
 	Failed     *bool                   `json:"failed,omitempty"`
-	Limits     *AIRunLimits            `json:"limits,omitempty"`
+
+	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+	Filters *AIRunFilters `json:"filters,omitempty"`
+	Limits  *AIRunLimits  `json:"limits,omitempty"`
 
 	// Mode `fast` answers in a minute, on the fast model when one is configured. `pro` plans first and reads more, for up to 10 minutes.
 	Mode     *AIRunMode         `json:"mode,omitempty"`
@@ -874,6 +885,19 @@ type AIRunEventReason string
 // AIRunEventType defines model for AIRunEvent.Type.
 type AIRunEventType string
 
+// AIRunFilters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+type AIRunFilters struct {
+	// EngineOnly Keeps the traces of engine runs.
+	EngineOnly *bool `json:"engine_only,omitempty"`
+
+	// StartTimeFrom Keeps the traces that started at or after this time.
+	StartTimeFrom *time.Time          `json:"start_time_from,omitempty"`
+	Status        *AIRunFiltersStatus `json:"status,omitempty"`
+}
+
+// AIRunFiltersStatus defines model for AIRunFilters.Status.
+type AIRunFiltersStatus string
+
 // AIRunLimits defines model for AIRunLimits.
 type AIRunLimits struct {
 	InputTokens int64 `json:"input_tokens"`
@@ -889,6 +913,9 @@ type AIRunMode string
 type AIRunRequest struct {
 	// Context What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
 	Context *AIRunContext `json:"context,omitempty"`
+
+	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+	Filters *AIRunFilters `json:"filters,omitempty"`
 
 	// Message The question, of at most 32 KB.
 	Message string `json:"message"`

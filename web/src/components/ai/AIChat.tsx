@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import {
   fetchAISettings,
   type AIRunContext,
+  type AIRunFilters,
   type AIRunMode,
   type AISettings,
 } from '../../api/client';
@@ -13,6 +14,7 @@ import { AIComposer } from './AIComposer';
 import { AIQuestion, AIRun, Working } from './AIRun';
 import { AISetupCard } from './AISetupCard';
 import { describeAIError, describeRun } from './aiRunView';
+import { scopeFilters, splitScope, withScope, type AIQuestionScope } from './aiScope';
 import { AI_SETTINGS_KEY, missingSetup } from './aiSetup';
 import type { OpenTrace } from './EvidenceChip';
 import type { AIChat as Chat } from './useAIChat';
@@ -34,8 +36,8 @@ export function AIChat({
   note,
   onDraftChange,
   openTrace,
-  prepareQuestion = (question) => question,
   projectId,
+  scope,
   starters,
 }: {
   chat: Chat;
@@ -54,9 +56,9 @@ export function AIChat({
   onDraftChange?: (draft: string) => void;
   /** Set on the page of a trace. */
   openTrace?: OpenTrace;
-  /** Completes a new question before it goes out. A question that is asked again stays as it is. */
-  prepareQuestion?: (question: string) => string;
   projectId?: string;
+  /** The traces that the next question is about, in a chat about the project. */
+  scope?: AIQuestionScope;
   /** The questions that an empty chat offers. */
   starters: string[];
 }) {
@@ -74,11 +76,20 @@ export function AIChat({
   const canAsk = settings !== undefined && !missing && !chat.busy;
   const { contentRef, listRef } = useFollowedList();
 
-  const ask = (message: string, askedMode: AIRunMode) =>
-    void chat.ask({ message, mode: askedMode, context });
+  const ask = (question: string, askedMode: AIRunMode, askedFilters?: AIRunFilters) => {
+    const now = new Date();
+    const filters = scope && (askedFilters ?? scopeFilters(scope, now));
+    const message = filters ? withScope(question, filters, now) : question;
+    void chat.ask({ message, mode: askedMode, context, filters });
+  };
   // A button that asks goes away with the click, so the focus moves to the conversation.
-  const askFromList = (message: string, askedMode: AIRunMode) => {
-    ask(message, askedMode);
+  const askFromList = (question: string) => {
+    ask(question, mode);
+    listRef.current?.focus();
+  };
+  /** Asks with the scope that the question had, and with the time of now. */
+  const askAgain = (message: string, askedMode: AIRunMode, filters?: AIRunFilters) => {
+    ask(scope ? splitScope(message).question : message, askedMode, filters);
     listRef.current?.focus();
   };
 
@@ -101,7 +112,7 @@ export function AIChat({
               openTrace={openTrace}
               onAskAgain={
                 id === lastRun?.id && lastView && canAsk && !pending
-                  ? () => askFromList(lastView.question, lastView.mode)
+                  ? () => askAgain(lastView.question, lastView.mode, lastView.filters)
                   : undefined
               }
             />
@@ -122,7 +133,7 @@ export function AIChat({
                   ? undefined
                   : () => {
                       if (pending) {
-                        askFromList(pending.message, pending.mode);
+                        askAgain(pending.message, pending.mode, pending.filters);
                       } else if (chat.deleted) {
                         chat.newChat();
                       } else {
@@ -158,7 +169,12 @@ export function AIChat({
                   key={starter}
                   type="button"
                   className="rounded-[3px] border border-line-strong bg-panel px-3 py-1.5 text-left text-[13px] text-fg hover:bg-hover"
-                  onClick={() => askFromList(prepareQuestion(starter), mode)}
+                  onClick={(event) => {
+                    // The second click of a double click in the command palette lands here.
+                    if (event.detail < 2) {
+                      askFromList(starter);
+                    }
+                  }}
                 >
                   {starter}
                 </button>
@@ -186,7 +202,7 @@ export function AIChat({
             note={note ?? (settings.remote_host ? `Send goes to ${settings.remote_host}` : undefined)}
             onDraftChange={onDraftChange}
             onModeChange={setPickedMode}
-            onSend={(question) => ask(prepareQuestion(question), mode)}
+            onSend={(question) => ask(question, mode)}
             onStop={running && lastRun ? () => void chat.stop(lastRun.id) : undefined}
           />
         </div>

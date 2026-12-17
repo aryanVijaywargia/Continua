@@ -169,6 +169,19 @@ func (s *Server) StartAIRun(w http.ResponseWriter, r *http.Request, id AIThreadI
 			req.Focus.SessionID = *looksAt.SessionId
 		}
 	}
+	if filters := body.Filters; filters != nil {
+		if err := enumParamError("filters.status", filters.Status, AIRunFiltersStatusRunning, AIRunFiltersStatusCompleted, AIRunFiltersStatusFailed); err != nil {
+			writeParamError(w, r, err)
+			return
+		}
+		if filters.StartTimeFrom != nil {
+			req.Filters.StartTimeFrom = *filters.StartTimeFrom
+		}
+		if filters.Status != nil {
+			req.Filters.Status = string(*filters.Status)
+		}
+		req.Filters.EngineOnly = filters.EngineOnly != nil && *filters.EngineOnly
+	}
 	run, err := runner.Start(r.Context(), projectID, id, &req)
 	if err != nil {
 		writeAIError(w, r, err)

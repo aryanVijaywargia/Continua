@@ -101,6 +101,7 @@ function renderShell(initialEntry = `/dashboard?project_id=${PRIMARY_PROJECT_ID}
                 element={<Page label="Session compare content" />}
               />
               <Route path="/settings" element={<Page label="Settings content" />} />
+              <Route path="/investigate/bad" element={<BrokenPage />} />
               <Route path="/investigate/:threadId?" element={<Page label="Investigate content" />} />
               <Route path="/broken" element={<BrokenPage />} />
             </Route>
@@ -373,6 +374,28 @@ describe('AppShell', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('tree too deep');
     expect(screen.getByRole('navigation', { name: 'Primary' })).toBeInTheDocument();
+    consoleError.mockRestore();
+  });
+
+  it('clears a page error in one chat when the user goes to another chat or project', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    aiPreview = true;
+    const user = userEvent.setup();
+    const openBadChat = async () => {
+      const shell = renderShell(`/investigate/bad?project_id=${PRIMARY_PROJECT_ID}`);
+      expect(await screen.findByRole('alert')).toHaveTextContent('tree too deep');
+      return shell;
+    };
+
+    const { unmount } = await openBadChat();
+    await user.click(await screen.findByRole('link', { name: 'Investigate' }));
+    expect(await screen.findByText('Investigate content')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    unmount();
+
+    await openBadChat();
+    await user.selectOptions(screen.getByLabelText('Active project'), SECONDARY_PROJECT_ID);
+    expect(await screen.findByText('Investigate content')).toBeInTheDocument();
     consoleError.mockRestore();
   });
 

@@ -14,7 +14,7 @@ const chipClass = (active: boolean) =>
       : 'border-line-strong bg-panel text-fg-2 hover:bg-hover'
   }`;
 
-/** Narrows the next question to some traces. See withScope for what it guarantees. */
+/** Limits the searches and counts of the next question. A read by ID is not limited. */
 export function ScopeChips({ scope, setScope }: ReturnType<typeof useQuestionScope>) {
   return (
     <div
@@ -22,7 +22,7 @@ export function ScopeChips({ scope, setScope }: ReturnType<typeof useQuestionSco
       aria-label="Scope of the question"
       className="flex flex-wrap items-center gap-1.5"
     >
-      <span className="text-[11px] text-fg-3">Tell the model to read only</span>
+      <span className="text-[11px] text-fg-3">Limit searches and counts to</span>
       <select
         aria-label="Time range"
         className={chipClass(scope.range !== undefined)}

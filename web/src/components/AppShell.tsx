@@ -319,7 +319,10 @@ export function AppShell() {
       message="The server creates the default project when it starts, and a client creates a project when it first names one in X-Continua-Project."
     />
   ) : projectReady ? (
-    <PageErrorBoundary key={pageKey(location.pathname)}>
+    <PageErrorBoundary
+      key={pageKey(location.pathname)}
+      resetKey={`${location.pathname}?${currentProjectId}`}
+    >
       <Outlet />
     </PageErrorBoundary>
   ) : (

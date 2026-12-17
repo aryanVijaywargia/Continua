@@ -1,5 +1,5 @@
 import type { AIEntity } from '../../api/client';
-import { entityKey, type AIRunView, type AIToolCall } from '../../components/ai/aiRunView';
+import { entityKey, KIND_LABELS, type AIRunView, type AIToolCall } from '../../components/ai/aiRunView';
 import { toCsv } from '../../utils/csv';
 
 /** One record that the run read or cited. */
@@ -10,13 +10,6 @@ export interface EvidenceRow {
   /** The numbers of the steps whose results name it. None when an earlier answer read it. */
   steps: number[];
 }
-
-export const KIND_LABELS: Record<AIEntity['kind'], string> = {
-  trace: 'Trace',
-  span: 'Step',
-  session: 'Session',
-  run: 'Run',
-};
 
 /** The tool calls of a run in their order. The number of a step is its place here, from 1. */
 export function toolCalls(view: AIRunView): AIToolCall[] {

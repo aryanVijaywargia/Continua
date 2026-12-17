@@ -5,6 +5,7 @@ import {
   ApiError,
   cancelAIRun,
   createAIThread,
+  deleteAIThread,
   fetchAIThread,
   fetchAIThreads,
   type AIRunEvent,
@@ -248,18 +249,25 @@ function useChat(
   const ask = (request: AIRunRequest) =>
     start(async (send, signal) => {
       send({ type: 'asked', request });
-      let { threadId } = state;
-      if (!threadId) {
-        threadId = (await createAIThread({ kind, id })).id;
-        send({ type: 'opened', threadId });
-        if (!signal.aborted) {
+      const threadId = state.threadId ?? (await createAIThread({ kind, id })).id;
+      const openCreated = () => {
+        if (!state.threadId && !signal.aborted) {
+          send({ type: 'opened', threadId });
           onCreated?.(threadId);
         }
-      }
+      };
       let events: AsyncGenerator<AIRunEvent>;
       try {
         events = await startAIRun(threadId, request, signal);
+        openCreated();
       } catch (error) {
+        if (!state.threadId && error instanceof ApiError) {
+          // The server refused the question, so the new chat would stay empty.
+          await deleteAIThread(threadId);
+          throw error;
+        }
+        // Without an answer of the server, the run can exist.
+        openCreated();
         if (error instanceof ApiError && error.status === 409) {
           // The model setup changed, or another window asked in this chat.
           void queryClient.invalidateQueries({ queryKey: AI_SETTINGS_KEY });

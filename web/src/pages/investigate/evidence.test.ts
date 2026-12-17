@@ -39,7 +39,7 @@ describe('collectEvidence', () => {
 
   it('exports each record on one row', () => {
     expect(evidenceCsv(rows).split('\r\n')).toEqual([
-      '"Kind","Name","ID","Trace ID","Status","Cited","Read in step"',
+      '\uFEFF"Kind","Name","ID","Trace ID","Status","Cited","Read in step"',
       '"Trace","refund","b","","FAILED","Yes","1, 2"',
       '"Step","","s1","a","","Yes","Earlier answer"',
       '"Trace","checkout","a","","","No","1"',
