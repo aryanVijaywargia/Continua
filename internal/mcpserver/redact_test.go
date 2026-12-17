@@ -132,6 +132,7 @@ func TestNoCutShowsAPartOfASecret(t *testing.T) {
 					"/api/traces/": first.ID, "/api/sessions/": *first.SessionID, "span_uuid": spans[0].ID,
 					"baseline_trace_id": first.ID, "candidate_trace_id": testutil.TraceByExternalID(t, s, project.ID, "b "+c.Name).ID,
 					"pattern": mark, "query": mark,
+					"entity": "spans", "measures": []string{"count"}, "start_time_from": t0, "start_time_to": t0.Add(time.Hour),
 				},
 			}
 			client := w.connect(t, mcpserver.Options{})
@@ -156,7 +157,11 @@ func TestNoCutShowsAPartOfASecret(t *testing.T) {
 			}
 			for i := range tools.Registry {
 				tool := &tools.Registry[i]
-				text := run(tool, w.argsFor(t, tool))
+				args := w.argsFor(t, tool)
+				if tool.Name == "aggregate" {
+					args["group_by"] = []string{"name"}
+				}
+				text := run(tool, args)
 				if tool.Name == "find_in_trace" || tool.Name == "search_spans" || tool.Name == "search_traces" {
 					assert.Contains(t, text, mark, tool.Name)
 				}

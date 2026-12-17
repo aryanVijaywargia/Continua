@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -204,6 +205,61 @@ func TestCall_RefusesASearchForARedactedValue(t *testing.T) {
 		assert.Contains(t, string(answer.Body), "this project redacts them")
 
 		w.call(t, tc.tool, tc.args)
+	}
+}
+
+// The counts of an aggregation do not tell whether a hidden value holds a text.
+func TestCall_RedactedAggregateTakesNoPartOfAText(t *testing.T) {
+	w := newWorld(t)
+	for _, entity := range []string{"traces", "spans"} {
+		for _, tc := range []struct {
+			filter map[string]any
+			want   string
+		}{
+			{map[string]any{"field": "user_id", "op": "contains", "value": "zed"}, "contains for tags only"},
+			{map[string]any{"field": "user_id", "op": "eq", "value": "zed@example.com"}, "this project redacts them"},
+			{map[string]any{"field": "tags", "op": "contains", "value": "zed@example.com"}, "this project redacts them"},
+			{map[string]any{"field": "tags", "op": "contains", "value": "zed"}, ""},
+			{map[string]any{"field": "name", "op": "in", "value": []string{"plan"}}, ""},
+		} {
+			args := map[string]any{
+				"entity": entity, "measures": []string{"count"}, "start_time_from": t0, "start_time_to": t0.Add(time.Hour),
+				"filters": []any{tc.filter},
+			}
+			w.call(t, "aggregate", args)
+			_, err := tools.NewDispatcher(w.router, tools.Redact(redact.New().Redact)).
+				Call(context.Background(), w.project.ID, "aggregate", mustJSON(t, args))
+			if tc.want == "" {
+				assert.NoError(t, err)
+				continue
+			}
+			assert.ErrorContains(t, err, tc.want)
+		}
+	}
+}
+
+// Groups with the same count come in the order of ingest, also at the limit: the order of
+// their names would compare a hidden name with a visible one.
+func TestCall_RedactedAggregateOrder(t *testing.T) {
+	w := newWorld(t)
+	for _, name := range []string{"b", apiKey, "a", "ann@example.com", "z"} {
+		w.seed(t, w.project.ID, &ingest.IngestRequest{BatchKey: name, Traces: []ingest.TraceInput{{
+			TraceID: name, Name: testutil.Ptr(name), StartTime: testutil.Ptr(t0.Add(24 * time.Hour)),
+		}}})
+	}
+	names := func(limit int) []any {
+		var names []any
+		for _, group := range w.callRedacted(t, "aggregate", map[string]any{
+			"entity": "traces", "measures": []string{"count"}, "group_by": []string{"name"}, "limit": limit,
+			"start_time_from": t0.Add(24 * time.Hour), "start_time_to": t0.Add(25 * time.Hour),
+		})["groups"].([]any) {
+			names = append(names, group.(map[string]any)["name"])
+		}
+		return names
+	}
+	if all := names(10); os.Getenv("CONTINUA_TEST_STORE") != "postgres" { // Postgres makes random ids.
+		assert.Equal(t, []any{"b", "[SECRET_1]", "a", "[EMAIL_1]", "z"}, all)
+		assert.Equal(t, all[:2], names(2))
 	}
 }
 

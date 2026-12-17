@@ -39,8 +39,9 @@ const (
 	// can end some seconds later.
 	searchTimeout = 3 * time.Second
 
-	// queryTimeout bounds a search over the traces or the spans of a project. A word in
-	// each of 1,000,000 spans, with 50 filters, took 8 s on SQLite.
+	// queryTimeout bounds a search or an aggregation over the traces or the spans of a
+	// project. On 1,000,000 spans on SQLite, a word in each span with 50 filters took 8 s,
+	// and the percentiles of all spans in as many groups 9 s.
 	queryTimeout = 15 * time.Second
 )
 
@@ -258,7 +259,8 @@ func writeSearchError(w http.ResponseWriter, err error, message string) {
 	switch {
 	case errors.As(err, &filterErr):
 		writeError(w, http.StatusBadRequest, "invalid_filter", filterErr.Error())
-	case errors.As(err, &traceFilterErr), errors.Is(err, store.ErrInvalidQuery), errors.Is(err, errRedactedValue):
+	case errors.As(err, &traceFilterErr), errors.Is(err, store.ErrInvalidQuery), errors.Is(err, store.ErrInvalidAggregation),
+		errors.Is(err, errRedactedValue), errors.Is(err, errRedactedContains):
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		writeError(w, http.StatusUnprocessableEntity, "search_too_broad", fmt.Sprintf(

@@ -34,6 +34,11 @@ const (
 var errRedactedValue = errors.New("the search has a secret or personal data in it, such as a key or an email address, " +
 	"and this project redacts them (the setting \"Redact secrets and PII\"): search for another text")
 
+// errRedactedContains refuses an aggregation that tests a part of a text. Its counts would
+// tell whether a redacted value holds that part, and it returns no rows to check.
+var errRedactedContains = errors.New("this project redacts secrets and personal data (the setting \"Redact secrets and PII\"), " +
+	"so an aggregation takes the op contains for tags only: use eq or in with whole values, or find the rows with a search")
+
 // redactedSearch checks the rows of one search.
 type redactedSearch struct {
 	// redactor is not the one of the answer: a placeholder that only a dropped row used
@@ -262,6 +267,26 @@ func (s *Server) searchSessions(ctx context.Context, filter *store.SessionFilter
 		return rs.showsMatch([]string{session.ID.String(), session.ExternalID, deref(session.Name), deref(session.UserID)}), nil
 	})
 	return store.SessionSearchResult{Sessions: sessions[:min(len(sessions), int(filter.Limit))], Total: int64(kept)}, err
+}
+
+// aggregate is store.Aggregate, with the checks of newRedactedSearch when ctx has a
+// redactor. The order of two groups then does not compare a redacted name with another one.
+func (s *Server) aggregate(ctx context.Context, query *store.Aggregation) ([]store.AggregateGroup, error) {
+	if redact.FromContext(ctx) != nil {
+		conditions, err := query.Validate()
+		if err != nil {
+			return nil, err
+		}
+		rs, err := newRedactedSearch("", conditions)
+		if err != nil {
+			return nil, err
+		}
+		if len(rs.contains) > 0 {
+			return nil, errRedactedContains
+		}
+		query.TiesByID = true
+	}
+	return s.store.Aggregate(ctx, query)
 }
 
 // showsMatch reports whether the text that the answer shows explains why the query matched
