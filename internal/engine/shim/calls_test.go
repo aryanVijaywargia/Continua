@@ -517,7 +517,7 @@ func TestAnswersThatAreNotJSON(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"result":{"content":[],"structuredContent":{"id":7,"mean":NaN}}}`,
 		`{"result":{"content":[],"structuredContent":{"id":7,"max":[-Infinity,"\"}"]}},"id":1.0,"jsonrpc":"2.0"}`,
 		"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"a\tb\"}]}}",
-		"{\n\"id\": 1,\r\n\"result\": {\"mean\": NaN}\n}",
+		"{\n\"jsonrpc\": \"2.0\", \"id\": 1,\r\n\"result\": {\"mean\": NaN}\n}",
 		`{"jsonrpc":"2.0","id":1,"result":` + strings.Repeat("[", 10001) + strings.Repeat("]", 10001) + `}`,
 		`{"jsonrpc":"2.0","id":1}`,
 	}
@@ -546,12 +546,42 @@ func TestAnswersThatAreNotJSON(t *testing.T) {
 	}
 }
 
+// Text with the id of a call is no answer to the call, also when it is JSON, and the shim
+// waits for the answer. Only an answer names JSON-RPC at its top.
+func TestTextIsNoAnswer(t *testing.T) {
+	texts := []string{
+		`INFO loaded user {"id": 1, "name": "ann"}`,
+		`DEBUG sending {"jsonrpc":"2.0","id":1,"result":{"content":[]}}`,
+		`{"level":"info","id":1}`,
+		`{"level":"error","id":1,"error":"no such user"}`,
+		`{"level":"info","id":1,"mean":NaN,"sent":{"jsonrpc":"2.0"}}`,
+		`{"level":"info"} {"jsonrpc":"2.0","id":1,"result":{}}`,
+		`b"}]},"jsonrpc":"2.0","id":1}`,
+	}
+	f := newFakeContinua(t)
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		events(w, "data: "+strings.Join(texts, "\n\ndata: ")+"\n\ndata: "+responseText(m, doneResult)+"\n\n")
+	}, nil)
+	s := startShim(t, f, server.URL)
+	s.call(1)
+	for _, text := range texts {
+		assert.Equal(t, text, s.next())
+	}
+	assert.Equal(t, doneLine(1), s.next())
+	end := requireSent[map[string]json.RawMessage](t, f, "complete", 1)
+	assert.NotContains(t, end, "outcome_unknown")
+	assert.Equal(t, doneResult, string(end["result"]))
+	assert.Empty(t, s.log())
+}
+
 // A request of the MCP server that is not valid JSON can have the id of a call. It is no
 // answer to the call.
 func TestLooseMessages(t *testing.T) {
 	tests := map[string]message{
-		`{"id":1,"method":"sampling/createMessage","params":{"temperature":NaN}}`: {id: json.RawMessage("1"), method: "sampling/createMessage"},
-		`{"params":{"id":1,"method":"x","n":NaN}}`:                                {},
+		`{"jsonrpc":"2.0","id":1,"method":"sampling/createMessage","params":{"temperature":NaN}}`: {jsonrpc: true, id: json.RawMessage("1"), method: "sampling/createMessage"},
+		`{"jsonrpc":"2.0","id":1,"result":NaN} {"id":2}`:                                          {jsonrpc: true, id: json.RawMessage("1")},
+		`{"result":{"jsonrpc":"2.0"},"id":1,"n":NaN}`:                                             {id: json.RawMessage("1")},
+		`{"params":{"id":1,"method":"x","n":NaN}}`:                                                {},
 		`{"id":NaN}`:              {},
 		`{"id":{"a":NaN}}`:        {},
 		`{"id":"a\"b","n":NaN}`:   {id: json.RawMessage(`"a\"b"`)},

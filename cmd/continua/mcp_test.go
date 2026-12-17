@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -643,6 +644,38 @@ func TestWrapAnAnswerThatIsNotJSON(t *testing.T) {
 	a.call(1, "append_line", write)
 	assert.Contains(t, a.nextResult(1, true), "This call may have run, but its result was lost.")
 	assert.Equal(t, []string{"one"}, linesOf(path))
+}
+
+// Some MCP servers write their log to the standard output. A line of it can have the id of a
+// call, and is no answer to it: Continua gets the real answer.
+func TestWrapALogLineIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t)...)
+	run := createRun(t, server)
+	path := filepath.Join(t.TempDir(), "counter")
+	a := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+	logs := []string{
+		`INFO loaded user {"id": ID, "name": "ann"}`,
+		`DEBUG sending {"jsonrpc":"2.0","id":ID,"result":{"content":[]}}`,
+		`{"level":"info","id":ID}`,
+		`{"level":"error","id":ID,"error":"no such user","mean":NaN}`,
+		// An answer with a raw line break in it: only the second line has the id.
+		`{"result":{"content":[{"type":"text","text":"a` + "\n" + `b"}]},"jsonrpc":"2.0","id":ID}`,
+	}
+	want := make([]api.StepStatus, len(logs))
+	for i, log := range logs {
+		want[i] = "completed"
+		log = strings.ReplaceAll(log, "ID", strconv.Itoa(i+1))
+		args, err := json.Marshal(map[string]string{"path": path, "line": strconv.Itoa(i), "say": log})
+		require.NoError(t, err)
+		a.call(i+1, "append_line", string(args))
+		for line := range strings.SplitSeq(log, "\n") {
+			assert.Equal(t, line+"\n", a.next(), "the agent gets the line as it is")
+		}
+		assert.Equal(t, fmt.Sprintf("appended %d", i), a.nextResult(i+1, false))
+	}
+	requireSteps(t, server, run.Id, want...)
+	assert.Zero(t, a.exit())
 }
 
 // A call that runs for longer than a restart of continua and its start grace is not in

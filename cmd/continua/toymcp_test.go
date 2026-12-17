@@ -102,7 +102,7 @@ func (s *toyServer) handle(line []byte) {
 
 // call runs a tool. Its arguments also say how it ends: after sleep_ms, when the file until
 // exists, or with the death of the server, which can come in the middle of the answer. With
-// nan, the answer is not valid JSON.
+// nan, the answer is not valid JSON. The toy writes the text of say before its answer.
 func (s *toyServer) call(id json.RawMessage, tool string, arguments json.RawMessage) {
 	var args struct {
 		Path    string `json:"path"`
@@ -112,6 +112,7 @@ func (s *toyServer) call(id json.RawMessage, tool string, arguments json.RawMess
 		Die     bool   `json:"die"`
 		Cut     bool   `json:"cut"`
 		NaN     bool   `json:"nan"`
+		Say     string `json:"say"`
 	}
 	_ = json.Unmarshal(arguments, &args)
 	switch tool {
@@ -123,6 +124,9 @@ func (s *toyServer) call(id json.RawMessage, tool string, arguments json.RawMess
 			if _, err := os.Stat(args.Until); err == nil {
 				break
 			}
+		}
+		if args.Say != "" {
+			s.write(args.Say)
 		}
 		if args.Cut {
 			_, _ = os.Stdout.WriteString(`{"jsonrpc":"2.0","id":` + string(id) + `,"result":{"content":[`)
