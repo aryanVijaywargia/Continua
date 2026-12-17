@@ -4117,6 +4117,7 @@ components:
         - remote_host
         - consent_required
         - daily_token_cap
+        - trace_runs
         - providers
       properties:
         provider:
@@ -4154,6 +4155,9 @@ components:
           type: integer
           format: int64
           description: The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.
+        trace_runs:
+          type: boolean
+          description: 'Whether each AI run of any project leaves a trace in the project `continua-ai`: its model turns and tool calls with their times, tokens and sizes. The trace holds no question, answer, argument or result. A run about `continua-ai` leaves none. It is off unless the user turns it on.'
         providers:
           type: array
           description: The providers that the server supports.
@@ -4349,6 +4353,8 @@ components:
           type: integer
           format: int64
           minimum: 0
+        trace_runs:
+          type: boolean
     AIScopeKind:
       type: string
       description: What a thread is about.

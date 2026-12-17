@@ -16,7 +16,7 @@ import { AISetupCard } from './AISetupCard';
 import { describeAIError, describeRun } from './aiRunView';
 import { scopeFilters, splitScope, withScope, type AIQuestionScope } from './aiScope';
 import { AI_SETTINGS_KEY, missingSetup } from './aiSetup';
-import type { OpenTrace } from './EvidenceChip';
+import type { OpenRecord } from './EvidenceChip';
 import type { AIChat as Chat } from './useAIChat';
 
 /** How near to its end, in pixels, the list has to be to follow new text. */
@@ -35,7 +35,7 @@ export function AIChat({
   needsTools = false,
   note,
   onDraftChange,
-  openTrace,
+  openRecord,
   projectId,
   scope,
   starters,
@@ -54,8 +54,8 @@ export function AIChat({
   /** Names the context under the question field. */
   note?: string;
   onDraftChange?: (draft: string) => void;
-  /** Set on the page of a trace. */
-  openTrace?: OpenTrace;
+  /** Set on the page of a trace or a session. */
+  openRecord?: OpenRecord;
   projectId?: string;
   /** The traces that the next question is about, in a chat about the project. */
   scope?: AIQuestionScope;
@@ -109,7 +109,7 @@ export function AIChat({
             <AIRun
               key={id}
               events={events}
-              openTrace={openTrace}
+              openRecord={openRecord}
               onAskAgain={
                 id === lastRun?.id && lastView && canAsk && !pending
                   ? () => askAgain(lastView.question, lastView.mode, lastView.filters)

@@ -92,7 +92,7 @@ func TestUpdateStoresSettingsKeysConsentAndRedaction(t *testing.T) {
 		Provider: ptr("openrouter"), Model: ptr(" anthropic/claude-opus-5.5 "), APIKey: ptr("sk-or-v1-0123456789"), Redact: ptr(false),
 	}))
 	require.ErrorIs(t, svc.Update(ctx, project, ai.Update{ConsentHost: ptr("api.openai.com")}), ai.ErrInvalidSetting)
-	require.NoError(t, svc.Update(ctx, project, ai.Update{ConsentHost: ptr("OpenRouter.ai")}))
+	require.NoError(t, svc.Update(ctx, project, ai.Update{ConsentHost: ptr("OpenRouter.ai"), TraceRuns: ptr(true)}))
 
 	settings, err = svc.Settings(ctx, project)
 	require.NoError(t, err)
@@ -105,9 +105,15 @@ func TestUpdateStoresSettingsKeysConsentAndRedaction(t *testing.T) {
 		RemoteHost:    "openrouter.ai",
 		Capabilities:  &ai.Capabilities{Caps: llm.Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
 		DailyTokenCap: ai.DefaultDailyTokenCap,
+		TraceRuns:     true,
 	}, settings)
+	model, err := svc.Model(ctx, project, false)
+	require.NoError(t, err)
+	assert.True(t, model.TraceRuns)
+	require.NoError(t, svc.Update(ctx, project, ai.Update{TraceRuns: ptr(false)}))
 	otherSettings, err := svc.Settings(ctx, other)
 	require.NoError(t, err)
+	assert.False(t, otherSettings.TraceRuns)
 	assert.True(t, otherSettings.Redact, "redaction is a per-project flag")
 	for id, want := range map[uuid.UUID]bool{project: false, other: true} {
 		redacts, err := svc.Redacts(ctx, id)

@@ -7,13 +7,13 @@ import { fetchAISettings } from '../api/client';
 import { AIChat } from '../components/ai/AIChat';
 import { AI_SETTINGS_KEY, missingSetup } from '../components/ai/aiSetup';
 import { AIThreadSelect } from '../components/ai/AIThreadSelect';
+import { DeleteChat } from '../components/ai/DeleteChat';
 import { useProjectAIChat } from '../components/ai/useAIChat';
 import { SegmentedToggle } from '../components/trace/SegmentedToggle';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { DEFAULT_PAGE_SIZE } from '../utils/pagination';
 import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import { serializeTracesParams } from '../utils/tracesSearchParams';
-import { DeleteChat } from './investigate/DeleteChat';
 import { RunCanvas } from './investigate/RunCanvas';
 import { ScopeChips } from './investigate/ScopeChips';
 import { ThreadList } from './investigate/ThreadList';
@@ -115,7 +115,12 @@ function Investigation({ projectId }: { projectId?: string }) {
         </div>
         {chat.threadId ? (
           <div className="max-md:contents xl:ml-auto">
-            <DeleteChat key={chat.threadId} threadId={chat.threadId} onDeleted={newChat} />
+            <DeleteChat
+              key={chat.threadId}
+              confirmClassName="max-md:w-full"
+              threadId={chat.threadId}
+              onDeleted={newChat}
+            />
           </div>
         ) : null}
         <div className="max-md:w-full xl:hidden">

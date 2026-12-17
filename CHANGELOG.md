@@ -9,8 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `continua run -- COMMAND` records an agent as one run: the calls of each `continua mcp wrap` that the agent starts join it, also when the agent does not pass `CONTINUA_RUN_ID` on. A `continua mcp wrap` outside of it starts a new run after 10 minutes without a call (#584)
+- AI preview: the session page has a copilot panel, as the trace page has. A chat in the panel can be deleted, and a cited trace or step opens its page, whose Back link returns to the chat. The setting **Trace AI runs**, off by default, makes each AI run a trace in the project `continua-ai`, with the times, tokens and sizes of its model turns and tool calls but no question, answer or recorded data (#624)
 
 ### Fixed
+- AI preview: a chat that was open when the server answered "not found" now always starts a new chat. Before, the chat could stay on a deleted thread when its actions were applied out of order (#624)
 - The trace digest of an engine v2 run does not count a call abandoned before it went upstream as a failed span, an error event or a root cause; `totals.abandoned_call_count` counts such calls. The digest knows them by their status message until #710 marks them (#710)
 
 ## [0.2.0] - 2026-12-18

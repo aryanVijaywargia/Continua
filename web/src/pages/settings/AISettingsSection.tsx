@@ -14,6 +14,7 @@ import { AI_SETTINGS_KEY } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
 import { DateTime } from '../../components/ui/DateTime';
 import { useAIEnabled } from '../../hooks/useAIEnabled';
+import { AI_TRACES_PROJECT } from '../../utils/startProject';
 import { ConsentDialog, Fact, Field, ProviderOptions } from './AIControls';
 import { SettingsSection } from './SettingsSection';
 
@@ -143,12 +144,11 @@ function AISettingsForm({
   // The new key lives only in this state until Save sends it; the server
   // never returns it.
   const [apiKey, setApiKey] = useState('');
-  const [busy, setBusy] = useState<'save' | 'test' | 'redact' | 'key' | null>(null);
+  const [busy, setBusy] = useState<'save' | 'test' | 'flag' | 'key' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [consentOpen, setConsentOpen] = useState(false);
   const [confirmRemoveKey, setConfirmRemoveKey] = useState(false);
-  const redactNoteId = useId();
 
   const locked = (field: ModelField | 'api_key') => settings.from_env.includes(field);
   const value = (field: ModelField) => draft[field] ?? settings[field];
@@ -268,13 +268,23 @@ function AISettingsForm({
   };
 
   const changeRedact = async (redact: boolean) => {
-    start('redact');
+    start('flag');
     try {
       setSettings(await updateAISettings({ redact }));
       // The semantic index follows the flag.
       void queryClient.invalidateQueries({ queryKey: ['ai-semantic', projectId ?? null] });
     } catch (err) {
       setError(`Changing redaction failed: ${errorMessage(err)}`);
+    }
+    setBusy(null);
+  };
+
+  const changeTraceRuns = async (traceRuns: boolean) => {
+    start('flag');
+    try {
+      setSettings(await updateAISettings({ trace_runs: traceRuns }));
+    } catch (err) {
+      setError(`Changing the tracing of AI runs failed: ${errorMessage(err)}`);
     }
     setBusy(null);
   };
@@ -477,22 +487,21 @@ function AISettingsForm({
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-1 border-t border-line pt-4">
-        <label className="flex w-fit cursor-pointer items-center gap-2 text-[13px] font-medium text-fg">
-          <input
-            aria-describedby={redactNoteId}
-            checked={settings.redact}
-            className="h-[13px] w-[13px] accent-[var(--accent)]"
-            disabled={busy !== null}
-            type="checkbox"
-            onChange={(event) => void changeRedact(event.target.checked)}
-          />
-          Redact secrets and PII
-        </label>
-        <p id={redactNoteId} className="m-0 text-xs text-fg-2">
-          Before data from this project goes to a model, API keys, tokens, passwords, emails,
-          phone numbers and card numbers become placeholders.
-        </p>
+      <div className="flex flex-col gap-4 border-t border-line pt-4">
+        <Flag
+          checked={settings.redact}
+          disabled={busy !== null}
+          label="Redact secrets and PII"
+          note="Before data from this project goes to a model, API keys, tokens, passwords, emails, phone numbers and card numbers become placeholders."
+          onChange={(checked) => void changeRedact(checked)}
+        />
+        <Flag
+          checked={settings.trace_runs}
+          disabled={busy !== null}
+          label="Trace AI runs"
+          note={`Each AI run of any project adds a trace to the project ${AI_TRACES_PROJECT}: the model turns and tool calls with their times, tokens and sizes. It holds no question, answer or recorded data. A run about ${AI_TRACES_PROJECT} adds none.`}
+          onChange={(checked) => void changeTraceRuns(checked)}
+        />
       </div>
 
       {consentOpen ? (
@@ -506,6 +515,40 @@ function AISettingsForm({
           onCancel={() => setConsentOpen(false)}
         />
       ) : null}
+    </div>
+  );
+}
+
+function Flag({
+  checked,
+  disabled,
+  label,
+  note,
+  onChange,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  label: string;
+  note: string;
+  onChange: (checked: boolean) => void;
+}) {
+  const noteId = useId();
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="flex w-fit cursor-pointer items-center gap-2 text-[13px] font-medium text-fg">
+        <input
+          aria-describedby={noteId}
+          checked={checked}
+          className="h-[13px] w-[13px] accent-[var(--accent)]"
+          disabled={disabled}
+          type="checkbox"
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        {label}
+      </label>
+      <p id={noteId} className="m-0 text-xs text-fg-2">
+        {note}
+      </p>
     </div>
   );
 }

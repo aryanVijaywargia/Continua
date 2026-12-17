@@ -1948,6 +1948,8 @@ export interface components {
              * @description The most input and output tokens that the AI runs of all projects may use in one UTC day. 0 means no cap.
              */
             daily_token_cap: number;
+            /** @description Whether each AI run of any project leaves a trace in the project `continua-ai`: its model turns and tool calls with their times, tokens and sizes. The trace holds no question, answer, argument or result. A run about `continua-ai` leaves none. It is off unless the user turns it on. */
+            trace_runs: boolean;
             /** @description The providers that the server supports. */
             providers: components["schemas"]["AIProviderInfo"][];
         };
@@ -2059,6 +2061,7 @@ export interface components {
             consent_host?: string;
             /** Format: int64 */
             daily_token_cap?: number;
+            trace_runs?: boolean;
         };
         /**
          * @description What a thread is about.

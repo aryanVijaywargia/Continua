@@ -157,6 +157,9 @@ func (r *run) runTools(ctx context.Context, calls []toolCall) ([]toolResult, err
 		result.refs = append(result.refs, call.about...)
 		results[result.index] = result
 		r.ledger.add(result.refs)
+		if r.trace != nil {
+			r.traceTool(startSeq[result.index], call, &result)
+		}
 		took := result.took.Milliseconds()
 		saveErr := r.save(ctx, nil, store.AIStep{
 			Kind: KindTool, Tool: call.Name, Args: call.Input,

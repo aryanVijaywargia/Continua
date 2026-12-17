@@ -12,10 +12,8 @@ install script, pip, or a download), the
 
 ## Release build
 
-From the first published release on, each release has a `.tar.gz` archive for macOS and
-Linux and a `.zip` archive for Windows, on amd64 and arm64, and a checksum file. The
-binary embeds the UI and needs nothing else. None of the methods in this section works
-before the first release. Until then, build the [binary from source](#built-binary).
+Each release has a `.tar.gz` archive for macOS and Linux and a `.zip` archive for Windows,
+on amd64 and arm64, and a checksum file. The binary embeds the UI and needs nothing else.
 
 ### Homebrew
 
@@ -66,14 +64,15 @@ curl -fsSL https://raw.githubusercontent.com/aryanVijaywargia/Continua/main/inst
 
 ### Python package
 
-From the first release with platform wheels on, one install gives the `continua` command and
-the Python SDK (`import continua`), both with the same version:
+One install gives the `continua` command and the Python SDK (`import continua`), both with
+the same version:
 
 ```bash
 pip install continua-sdk
 ```
 
-PyPI still has only 0.1.0, which has no `continua` command. The package is `continua-sdk`:
+The `continua` command comes with the wheels for macOS, Linux and Windows, on amd64 and
+arm64. On other platforms, pip installs the SDK only. The package is `continua-sdk`:
 the PyPI project `continua` is a different project, by another author. See
 [Python SDK installation](/sdk/python/installation).
 
