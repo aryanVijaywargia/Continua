@@ -45,7 +45,9 @@ func TestEngineRoutesWithoutTheEngineAnswerUnavailable(t *testing.T) {
 		router.ServeHTTP(rec, req)
 
 		assert.Equal(t, http.StatusNotImplemented, rec.Code, "%s %s", method, route)
-		assert.Equal(t, errEngineUnavailable, decodeJSONBody[Error](t, rec).Code, "%s %s", method, route)
+		body := decodeJSONBody[Error](t, rec)
+		assert.Equal(t, errEngineUnavailable, body.Code, "%s %s", method, route)
+		assert.Contains(t, body.Message, "Go workflows need Postgres", "%s %s", method, route)
 		return nil
 	}))
 	assert.Positive(t, engineRoutes)

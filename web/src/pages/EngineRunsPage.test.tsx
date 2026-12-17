@@ -376,7 +376,7 @@ describe('EngineRunsPage', () => {
       const url = new URL(readRequestUrl(input), 'http://localhost');
       if (url.pathname.startsWith('/v1/engine')) {
         return jsonResponse(
-          { code: 'engine_unavailable', message: 'The engine is available in the next release.' },
+          { code: 'engine_unavailable', message: 'Go workflows need Postgres.' },
           501
         );
       }

@@ -45,9 +45,9 @@ func (e *engineSchema) ensure(ctx context.Context) error {
 }
 
 // errEngineUnavailable is the code of the 501 that every /v1/engine request gets
-// from a server without the engine control plane: one that stores its data in
-// SQLite (no DATABASE_URL). The engine needs Postgres until it moves to SQLite
-// (#462).
+// from a server without the control plane of Go workflows: one that stores its
+// data in SQLite (no DATABASE_URL). Go workflows need Postgres. The journal of
+// engine v2 is in the SQLite file and has its own routes.
 const errEngineUnavailable = "engine_unavailable"
 
 // engineHealthPath is the route that the web shell polls on every page load.
@@ -69,8 +69,8 @@ func engineMiddleware(server *Server) func(http.Handler) http.Handler {
 			}
 			if server.engineControl == nil {
 				writeError(w, http.StatusNotImplemented, errEngineUnavailable,
-					"The engine is available in the next release. To use it now, start the server "+
-						"with DATABASE_URL set to a Postgres database.")
+					"This server stores its data in SQLite, and Go workflows need Postgres. To run them, "+
+						"start the server with DATABASE_URL set to a Postgres database.")
 				return
 			}
 

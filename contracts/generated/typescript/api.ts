@@ -4305,10 +4305,11 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The engine is not available on this server: it stores its data in SQLite (no
-         *     `DATABASE_URL`), and the engine needs Postgres until the next release. Every
-         *     `/v1/engine` request gets this answer, with code `engine_unavailable`. Start the
-         *     server with `DATABASE_URL` set to a Postgres database to use the engine.
+        /** @description This server cannot run Go workflows: it stores its data in SQLite (no
+         *     `DATABASE_URL`), and Go workflows need Postgres. Every `/v1/engine` request gets
+         *     this answer, with code `engine_unavailable`. Start the server with `DATABASE_URL`
+         *     set to a Postgres database to run Go workflows. The journal of engine v2 is in the
+         *     SQLite file: its routes, such as `/v1/runs`, work on this server.
          *      */
         EngineUnavailable: {
             headers: {
