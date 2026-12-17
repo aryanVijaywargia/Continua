@@ -44,6 +44,9 @@ type Store interface {
 	// SearchSpans returns the spans that match search, best match first. It fails as
 	// search.Validate does.
 	SearchSpans(ctx context.Context, search SpanSearch) ([]SpanMatch, error)
+	// Aggregate returns at most a.Limit groups of a, in the order of a.OrderBy. It fails as
+	// a.Validate does.
+	Aggregate(ctx context.Context, a *Aggregation) ([]AggregateGroup, error)
 
 	// ListSpanSummariesByTrace returns the spans of a trace without their payloads.
 	ListSpanSummariesByTrace(ctx context.Context, scope Scope, traceID uuid.UUID) ([]SpanSummary, error)

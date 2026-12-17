@@ -1215,6 +1215,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analytics/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Count and measure traces or spans in groups
+         * @description Computes measures over the traces or the spans that started in a time range, in
+         *     one group for each combination of the group_by values.
+         *
+         *     entity decides what is counted, and each row counts once. With traces, the
+         *     measures read the totals of each trace, and kind, model and provider are not
+         *     dimensions, because a trace has many spans and would be in many groups. A filter
+         *     on them keeps a trace when one of its spans passes, and the trace still counts
+         *     once, with its whole cost. With spans, the measures read each span, so group the
+         *     spans for the cost of a model or the speed of a tool.
+         *
+         *     A row without a value, such as the duration of a running span or the cost of a
+         *     span that reports none, is no part of a sum, an average or a percentile; it does
+         *     not count as zero. The cost and the tokens of a trace are never without a value:
+         *     they are the sums over its spans, and 0 when no span has any.
+         *
+         */
+        post: operations["queryAnalytics"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/traces/{id}": {
         parameters: {
             query?: never;
@@ -2367,6 +2401,121 @@ export interface components {
             spans: components["schemas"]["SpanSearchHit"][];
             /** @description Pass as cursor to read the next page; absent on the last page */
             next_cursor?: string;
+        };
+        /**
+         * @description count is the number of traces or spans. sum_cost_usd and sum_tokens (input plus
+         *     output) add up the rows that have a value. avg_duration_ms, p50_duration_ms and
+         *     p95_duration_ms cover the rows that have ended. A percentile is nearest-rank: the
+         *     smallest duration that at least 50 % or 95 % of the durations do not exceed, so it
+         *     is the duration of one row and not interpolated. error_rate is failed / (completed
+         *     + failed), from 0 to 1, by the status of the row itself; running rows are in
+         *     neither.
+         *
+         * @enum {string}
+         */
+        AnalyticsMeasure: "count" | "sum_cost_usd" | "sum_tokens" | "avg_duration_ms" | "p50_duration_ms" | "p95_duration_ms" | "error_rate";
+        AnalyticsQueryRequest: {
+            /**
+             * @description What is counted, each once. traces: the measures read the totals of each
+             *     trace. spans: the measures read each span; a trace with ten spans counts ten
+             *     times.
+             *
+             * @enum {string}
+             */
+            entity: "traces" | "spans";
+            /** @description The measures to compute. Each group has its count in any case. */
+            measures: components["schemas"]["AnalyticsMeasure"][];
+            /** @description One group for each combination of these values; without it, everything is one
+             *     group. status is running, completed or failed. name is the name of the trace
+             *     with entity traces, and of the span with entity spans. kind, model and
+             *     provider need entity spans. day and hour are the UTC day and hour of the
+             *     start, on the calendar: hour is not the hour of the day over all days.
+             *      */
+            group_by?: ("status" | "name" | "kind" | "model" | "provider" | "day" | "hour")[];
+            /**
+             * Format: date-time
+             * @description Count the traces or spans that started at or after this time. A trace without a
+             *     start counts at the time the server received it.
+             *
+             */
+            start_time_from: string;
+            /**
+             * Format: date-time
+             * @description Count the traces or spans that started before this time
+             */
+            start_time_to: string;
+            /** @description A row must pass all of them. With entity spans, they are those of the span
+             *     search. With entity traces, they are those of the trace search: status, name,
+             *     start_time, duration_ms, total_cost, tokens_in and tokens_out test the trace,
+             *     the fields with the prefix trace_ are not valid, and kind, model and provider
+             *     keep a trace when one of its spans passes all of the filters on them.
+             *      */
+            filters?: components["schemas"]["SpanSearchFilter"][];
+            /**
+             * @description One of measures, the first by default. The group with the largest value is
+             *     first and groups without a value are last, also when the groups are days or
+             *     hours.
+             *
+             * @enum {string}
+             */
+            order_by?: "count" | "sum_cost_usd" | "sum_tokens" | "avg_duration_ms" | "p50_duration_ms" | "p95_duration_ms" | "error_rate";
+            /**
+             * @description The most groups to return
+             * @default 50
+             */
+            limit: number;
+        };
+        /** @description The fields named in group_by, count, and the fields named in measures. A field that
+         *     was asked for and is not here has no value: the spans of the group have no model,
+         *     for example, or no row of the group has a duration.
+         *      */
+        AnalyticsGroup: {
+            /** @description running, completed or failed */
+            status?: string;
+            name?: string;
+            /** @description The span kind, as the filter on kind takes it, such as llm */
+            kind?: string;
+            model?: string;
+            provider?: string;
+            /**
+             * Format: date
+             * @description The UTC day
+             */
+            day?: string;
+            /**
+             * Format: date-time
+             * @description The start of the hour, in UTC
+             */
+            hour?: string;
+            /** Format: int64 */
+            count: number;
+            /** Format: double */
+            sum_cost_usd?: number;
+            /** Format: int64 */
+            sum_tokens?: number;
+            /** Format: double */
+            avg_duration_ms?: number;
+            /** Format: int64 */
+            p50_duration_ms?: number;
+            /** Format: int64 */
+            p95_duration_ms?: number;
+            /** Format: double */
+            error_rate?: number;
+        };
+        AnalyticsQueryResponse: {
+            /**
+             * Format: date-time
+             * @description The start of the range that was applied, in UTC; it is in the range
+             */
+            start_time_from: string;
+            /**
+             * Format: date-time
+             * @description The end of the range that was applied, in UTC; it is not in the range
+             */
+            start_time_to: string;
+            groups: components["schemas"]["AnalyticsGroup"][];
+            /** @description More groups exist than limit let through */
+            groups_truncated: boolean;
         };
         SessionList: {
             sessions: components["schemas"]["Session"][];
@@ -6004,6 +6153,60 @@ export interface operations {
                 };
             };
             /** @description The search took longer than 15 seconds; use fewer or rarer words */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    queryAnalytics: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalyticsQueryRequest"];
+            };
+        };
+        responses: {
+            /** @description The groups, the largest by order_by first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsQueryResponse"];
+                };
+            };
+            /** @description The time range is missing or empty, the entity, a measure or a dimension is unknown, traces are grouped by a dimension of spans, or order_by is not one of the measures (code invalid_request); or a filter is not valid (code invalid_filter) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The query took longer than 15 seconds; use a shorter time range, or leave out the percentiles (code query_too_broad) */
             422: {
                 headers: {
                     [name: string]: unknown;

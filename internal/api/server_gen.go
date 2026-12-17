@@ -26,6 +26,34 @@ const (
 	Keychain AIKeySource = "keychain"
 )
 
+// Defines values for AnalyticsMeasure.
+const (
+	AnalyticsMeasureAvgDurationMs AnalyticsMeasure = "avg_duration_ms"
+	AnalyticsMeasureCount         AnalyticsMeasure = "count"
+	AnalyticsMeasureErrorRate     AnalyticsMeasure = "error_rate"
+	AnalyticsMeasureP50DurationMs AnalyticsMeasure = "p50_duration_ms"
+	AnalyticsMeasureP95DurationMs AnalyticsMeasure = "p95_duration_ms"
+	AnalyticsMeasureSumCostUsd    AnalyticsMeasure = "sum_cost_usd"
+	AnalyticsMeasureSumTokens     AnalyticsMeasure = "sum_tokens"
+)
+
+// Defines values for AnalyticsQueryRequestEntity.
+const (
+	AnalyticsEntitySpans  AnalyticsQueryRequestEntity = "spans"
+	AnalyticsEntityTraces AnalyticsQueryRequestEntity = "traces"
+)
+
+// Defines values for AnalyticsQueryRequestGroupBy.
+const (
+	AnalyticsDimensionDay      AnalyticsQueryRequestGroupBy = "day"
+	AnalyticsDimensionHour     AnalyticsQueryRequestGroupBy = "hour"
+	AnalyticsDimensionKind     AnalyticsQueryRequestGroupBy = "kind"
+	AnalyticsDimensionModel    AnalyticsQueryRequestGroupBy = "model"
+	AnalyticsDimensionName     AnalyticsQueryRequestGroupBy = "name"
+	AnalyticsDimensionProvider AnalyticsQueryRequestGroupBy = "provider"
+	AnalyticsDimensionStatus   AnalyticsQueryRequestGroupBy = "status"
+)
+
 // Defines values for CallAction.
 const (
 	CallActionDeny    CallAction = "deny"
@@ -719,6 +747,105 @@ type AISettingsUpdate struct {
 	Model       *string `json:"model,omitempty"`
 	Provider    *string `json:"provider,omitempty"`
 	Redact      *bool   `json:"redact,omitempty"`
+}
+
+// AnalyticsGroup The fields named in group_by, count, and the fields named in measures. A field that
+// was asked for and is not here has no value: the spans of the group have no model,
+// for example, or no row of the group has a duration.
+type AnalyticsGroup struct {
+	AvgDurationMs *float64 `json:"avg_duration_ms,omitempty"`
+	Count         int64    `json:"count"`
+
+	// Day The UTC day
+	Day       *openapi_types.Date `json:"day,omitempty"`
+	ErrorRate *float64            `json:"error_rate,omitempty"`
+
+	// Hour The start of the hour, in UTC
+	Hour *time.Time `json:"hour,omitempty"`
+
+	// Kind The span kind, as the filter on kind takes it, such as llm
+	Kind          *string `json:"kind,omitempty"`
+	Model         *string `json:"model,omitempty"`
+	Name          *string `json:"name,omitempty"`
+	P50DurationMs *int64  `json:"p50_duration_ms,omitempty"`
+	P95DurationMs *int64  `json:"p95_duration_ms,omitempty"`
+	Provider      *string `json:"provider,omitempty"`
+
+	// Status running, completed or failed
+	Status     *string  `json:"status,omitempty"`
+	SumCostUsd *float64 `json:"sum_cost_usd,omitempty"`
+	SumTokens  *int64   `json:"sum_tokens,omitempty"`
+}
+
+// AnalyticsMeasure count is the number of traces or spans. sum_cost_usd and sum_tokens (input plus
+// output) add up the rows that have a value. avg_duration_ms, p50_duration_ms and
+// p95_duration_ms cover the rows that have ended. A percentile is nearest-rank: the
+// smallest duration that at least 50 % or 95 % of the durations do not exceed, so it
+// is the duration of one row and not interpolated. error_rate is failed / (completed
+// + failed), from 0 to 1, by the status of the row itself; running rows are in
+// neither.
+type AnalyticsMeasure string
+
+// AnalyticsQueryRequest defines model for AnalyticsQueryRequest.
+type AnalyticsQueryRequest struct {
+	// Entity What is counted, each once. traces: the measures read the totals of each
+	// trace. spans: the measures read each span; a trace with ten spans counts ten
+	// times.
+	Entity AnalyticsQueryRequestEntity `json:"entity"`
+
+	// Filters A row must pass all of them. With entity spans, they are those of the span
+	// search. With entity traces, they are those of the trace search: status, name,
+	// start_time, duration_ms, total_cost, tokens_in and tokens_out test the trace,
+	// the fields with the prefix trace_ are not valid, and kind, model and provider
+	// keep a trace when one of its spans passes all of the filters on them.
+	Filters *[]SpanSearchFilter `json:"filters,omitempty"`
+
+	// GroupBy One group for each combination of these values; without it, everything is one
+	// group. status is running, completed or failed. name is the name of the trace
+	// with entity traces, and of the span with entity spans. kind, model and
+	// provider need entity spans. day and hour are the UTC day and hour of the
+	// start, on the calendar: hour is not the hour of the day over all days.
+	GroupBy *[]AnalyticsQueryRequestGroupBy `json:"group_by,omitempty"`
+
+	// Limit The most groups to return
+	Limit *int `json:"limit,omitempty"`
+
+	// Measures The measures to compute. Each group has its count in any case.
+	Measures []AnalyticsMeasure `json:"measures"`
+
+	// OrderBy One of measures, the first by default. The group with the largest value is
+	// first and groups without a value are last, also when the groups are days or
+	// hours.
+	OrderBy *AnalyticsMeasure `json:"order_by,omitempty"`
+
+	// StartTimeFrom Count the traces or spans that started at or after this time. A trace without a
+	// start counts at the time the server received it.
+	StartTimeFrom time.Time `json:"start_time_from"`
+
+	// StartTimeTo Count the traces or spans that started before this time
+	StartTimeTo time.Time `json:"start_time_to"`
+}
+
+// AnalyticsQueryRequestEntity What is counted, each once. traces: the measures read the totals of each
+// trace. spans: the measures read each span; a trace with ten spans counts ten
+// times.
+type AnalyticsQueryRequestEntity string
+
+// AnalyticsQueryRequestGroupBy defines model for AnalyticsQueryRequest.GroupBy.
+type AnalyticsQueryRequestGroupBy string
+
+// AnalyticsQueryResponse defines model for AnalyticsQueryResponse.
+type AnalyticsQueryResponse struct {
+	Groups []AnalyticsGroup `json:"groups"`
+
+	// GroupsTruncated More groups exist than limit let through
+	GroupsTruncated bool `json:"groups_truncated"`
+
+	// StartTimeFrom The start of the range that was applied, in UTC; it is in the range
+	StartTimeFrom time.Time `json:"start_time_from"`
+
+	// StartTimeTo The end of the range that was applied, in UTC; it is not in the range
+	StartTimeTo time.Time `json:"start_time_to"`
 }
 
 // BindRunRequest defines model for BindRunRequest.
@@ -2935,6 +3062,12 @@ type UpdateAISettingsParams struct {
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
+// QueryAnalyticsParams defines parameters for QueryAnalytics.
+type QueryAnalyticsParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -3220,6 +3353,9 @@ type OTLPTracesJSONBody = openapi_types.File
 // UpdateAISettingsJSONRequestBody defines body for UpdateAISettings for application/json ContentType.
 type UpdateAISettingsJSONRequestBody = AISettingsUpdate
 
+// QueryAnalyticsJSONRequestBody defines body for QueryAnalytics for application/json ContentType.
+type QueryAnalyticsJSONRequestBody = AnalyticsQueryRequest
+
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
 
@@ -3482,6 +3618,9 @@ type ServerInterface interface {
 	// Test the connection to the configured model
 	// (POST /api/ai/settings/test)
 	TestAISettings(w http.ResponseWriter, r *http.Request)
+	// Count and measure traces or spans in groups
+	// (POST /api/analytics/query)
+	QueryAnalytics(w http.ResponseWriter, r *http.Request, params QueryAnalyticsParams)
 	// List all projects in the deployment
 	// (GET /api/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
@@ -3713,6 +3852,12 @@ func (_ Unimplemented) UpdateAISettings(w http.ResponseWriter, r *http.Request, 
 // Test the connection to the configured model
 // (POST /api/ai/settings/test)
 func (_ Unimplemented) TestAISettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Count and measure traces or spans in groups
+// (POST /api/analytics/query)
+func (_ Unimplemented) QueryAnalytics(w http.ResponseWriter, r *http.Request, params QueryAnalyticsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4222,6 +4367,39 @@ func (siw *ServerInterfaceWrapper) TestAISettings(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.TestAISettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// QueryAnalytics operation middleware
+func (siw *ServerInterfaceWrapper) QueryAnalytics(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params QueryAnalyticsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.QueryAnalytics(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7022,6 +7200,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/ai/settings/test", wrapper.TestAISettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/analytics/query", wrapper.QueryAnalytics)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/projects", wrapper.ListProjects)

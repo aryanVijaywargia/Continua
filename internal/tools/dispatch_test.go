@@ -139,6 +139,16 @@ func TestCall_EveryToolDispatches(t *testing.T) {
 		args  map[string]any
 		check func(t *testing.T, result map[string]any)
 	}{
+		"aggregate": {
+			args: map[string]any{
+				"entity": "spans", "measures": []string{"avg_duration_ms"}, "group_by": []string{"name"},
+				"start_time_from": t0, "start_time_to": t0.Add(time.Hour),
+			},
+			check: func(t *testing.T, result map[string]any) {
+				assert.Equal(t, []any{map[string]any{"name": "plan", "count": 2.0, "avg_duration_ms": 100.0}}, result["groups"])
+				assert.Equal(t, false, result["groups_truncated"])
+			},
+		},
 		"list_traces": {
 			args: map[string]any{"status": "completed", "limit": 10},
 			check: func(t *testing.T, result map[string]any) {
@@ -382,6 +392,14 @@ func TestCall_StaysInTheCallersProject(t *testing.T) {
 		assert.Len(t, w.call(t, tool, args)[list], 2, tool)
 		args["filters"] = []any{map[string]any{"field": "session_id", "op": "eq", "value": otherSession}}
 		assert.Empty(t, w.call(t, tool, args)[list], tool)
+	}
+
+	// The other project has a trace and a span of these names too.
+	for _, entity := range []string{"traces", "spans"} {
+		args := map[string]any{"entity": entity, "measures": []string{"count"}, "start_time_from": t0, "start_time_to": t0.Add(time.Hour)}
+		assert.Equal(t, []any{map[string]any{"count": 2.0}}, w.call(t, "aggregate", args)["groups"], entity)
+		args["filters"] = []any{map[string]any{"field": "session_id", "op": "eq", "value": otherSession}}
+		assert.Equal(t, []any{map[string]any{"count": 0.0}}, w.call(t, "aggregate", args)["groups"], entity)
 	}
 
 	_, err := w.dispatcher.Call(ctx, w.project.ID, "list_traces", mustJSON(t, map[string]any{"project_id": w.other.ID}))

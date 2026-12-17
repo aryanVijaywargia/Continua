@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from enum import Enum
 from typing import Any
 from uuid import UUID
@@ -939,6 +940,142 @@ class SpanSearchResponse(BaseModel):
     next_cursor: str | None = Field(
         None,
         description="Pass as cursor to read the next page; absent on the last page",
+    )
+
+
+class AnalyticsMeasure(Enum):
+    """
+    count is the number of traces or spans. sum_cost_usd and sum_tokens (input plus
+    output) add up the rows that have a value. avg_duration_ms, p50_duration_ms and
+    p95_duration_ms cover the rows that have ended. A percentile is nearest-rank: the
+    smallest duration that at least 50 % or 95 % of the durations do not exceed, so it
+    is the duration of one row and not interpolated. error_rate is failed / (completed
+    + failed), from 0 to 1, by the status of the row itself; running rows are in
+    neither.
+
+    """
+
+    count = "count"
+    sum_cost_usd = "sum_cost_usd"
+    sum_tokens = "sum_tokens"
+    avg_duration_ms = "avg_duration_ms"
+    p50_duration_ms = "p50_duration_ms"
+    p95_duration_ms = "p95_duration_ms"
+    error_rate = "error_rate"
+
+
+class Entity(Enum):
+    """
+    What is counted, each once. traces: the measures read the totals of each
+    trace. spans: the measures read each span; a trace with ten spans counts ten
+    times.
+
+    """
+
+    traces = "traces"
+    spans = "spans"
+
+
+class GroupByEnum(Enum):
+    status = "status"
+    name = "name"
+    kind = "kind"
+    model = "model"
+    provider = "provider"
+    day = "day"
+    hour = "hour"
+
+
+class OrderBy(Enum):
+    """
+    One of measures, the first by default. The group with the largest value is
+    first and groups without a value are last, also when the groups are days or
+    hours.
+
+    """
+
+    count = "count"
+    sum_cost_usd = "sum_cost_usd"
+    sum_tokens = "sum_tokens"
+    avg_duration_ms = "avg_duration_ms"
+    p50_duration_ms = "p50_duration_ms"
+    p95_duration_ms = "p95_duration_ms"
+    error_rate = "error_rate"
+
+
+class AnalyticsQueryRequest(BaseModel):
+    entity: Entity = Field(
+        ...,
+        description="What is counted, each once. traces: the measures read the totals of each\ntrace. spans: the measures read each span; a trace with ten spans counts ten\ntimes.\n",
+    )
+    measures: list[AnalyticsMeasure] = Field(
+        ...,
+        description="The measures to compute. Each group has its count in any case.",
+        min_length=1,
+    )
+    group_by: list[GroupByEnum] | None = Field(
+        None,
+        description="One group for each combination of these values; without it, everything is one\ngroup. status is running, completed or failed. name is the name of the trace\nwith entity traces, and of the span with entity spans. kind, model and\nprovider need entity spans. day and hour are the UTC day and hour of the\nstart, on the calendar: hour is not the hour of the day over all days.\n",
+    )
+    start_time_from: AwareDatetime = Field(
+        ...,
+        description="Count the traces or spans that started at or after this time. A trace without a\nstart counts at the time the server received it.\n",
+    )
+    start_time_to: AwareDatetime = Field(
+        ..., description="Count the traces or spans that started before this time"
+    )
+    filters: list[SpanSearchFilter] | None = Field(
+        None,
+        description="A row must pass all of them. With entity spans, they are those of the span\nsearch. With entity traces, they are those of the trace search: status, name,\nstart_time, duration_ms, total_cost, tokens_in and tokens_out test the trace,\nthe fields with the prefix trace_ are not valid, and kind, model and provider\nkeep a trace when one of its spans passes all of the filters on them.\n",
+        max_length=50,
+    )
+    order_by: OrderBy | None = Field(
+        None,
+        description="One of measures, the first by default. The group with the largest value is\nfirst and groups without a value are last, also when the groups are days or\nhours.\n",
+    )
+    limit: int | None = Field(50, description="The most groups to return", ge=1, le=200)
+
+
+class AnalyticsGroup(BaseModel):
+    """
+    The fields named in group_by, count, and the fields named in measures. A field that
+    was asked for and is not here has no value: the spans of the group have no model,
+    for example, or no row of the group has a duration.
+
+    """
+
+    status: str | None = Field(None, description="running, completed or failed")
+    name: str | None = None
+    kind: str | None = Field(
+        None, description="The span kind, as the filter on kind takes it, such as llm"
+    )
+    model: str | None = None
+    provider: str | None = None
+    day: date | None = Field(None, description="The UTC day")
+    hour: AwareDatetime | None = Field(
+        None, description="The start of the hour, in UTC"
+    )
+    count: int
+    sum_cost_usd: float | None = None
+    sum_tokens: int | None = None
+    avg_duration_ms: float | None = None
+    p50_duration_ms: int | None = None
+    p95_duration_ms: int | None = None
+    error_rate: float | None = None
+
+
+class AnalyticsQueryResponse(BaseModel):
+    start_time_from: AwareDatetime = Field(
+        ...,
+        description="The start of the range that was applied, in UTC; it is in the range",
+    )
+    start_time_to: AwareDatetime = Field(
+        ...,
+        description="The end of the range that was applied, in UTC; it is not in the range",
+    )
+    groups: list[AnalyticsGroup]
+    groups_truncated: bool = Field(
+        ..., description="More groups exist than limit let through"
     )
 
 
