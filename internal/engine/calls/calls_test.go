@@ -1064,7 +1064,7 @@ func TestNamedStepsInAnotherOrder(t *testing.T) {
 			}
 			first.die()
 			second := f.attach(t, "sdk-2")
-			var got []string
+			got := make([]string, 0, len(tt.second))
 			for _, user := range tt.second {
 				got = append(got, charge(second, user))
 			}
