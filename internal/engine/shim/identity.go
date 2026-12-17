@@ -60,11 +60,12 @@ func findAgent(pid int, chain []contract.ProcessIdentity, executorID string) (pa
 	if err != nil || input == "" {
 		return executorID, calls.UnknownAgent
 	}
-	for other := input; ; chain = chain[1:] {
+	for ; ; chain = chain[1:] {
 		if len(chain) == 0 {
 			return executorID, calls.UnknownAgent
 		}
-		if other, err = stdio(int(chain[0].Pid), 0); err != nil {
+		other, err := stdio(int(chain[0].Pid), 0)
+		if err != nil {
 			return executorID, calls.UnknownAgent
 		}
 		if other != input {

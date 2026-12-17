@@ -83,7 +83,7 @@ func printAppended(session *mcp.ClientSession, path, line string) {
 	if err != nil {
 		panic(err)
 	}
-	var texts []string
+	texts := make([]string, 0, len(result.Content))
 	for _, content := range result.Content {
 		texts = append(texts, content.(*mcp.TextContent).Text)
 	}

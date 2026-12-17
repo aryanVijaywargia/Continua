@@ -286,7 +286,7 @@ func TestARunOfAnUnknownAgent(t *testing.T) {
 	group := calls.UnknownAgent
 	answer := f.connect(t, &journal.Executor{ID: "shim", CaptureGroup: &group}).write(t)
 	f.run.ID = answer.Step.RunID
-	assert.Nil(t, f.detail(t).Run.CaptureGroup)
+	assert.Nil(t, f.detail(t).CaptureGroup)
 }
 
 // sessionMode is how the agents of sessionModel live.
@@ -498,7 +498,7 @@ func (m *sessionModel) session(a *sessionAgent) *session {
 		c.pass = a.pass
 		s = &session{connection: c}
 	} else {
-		s = &session{connection: a.life.connect(m.t)}
+		s = &session{connection: a.connect(m.t)}
 	}
 	a.sessions = append(a.sessions, s)
 	return s
@@ -520,7 +520,7 @@ func (m *sessionModel) call(a *sessionAgent) {
 		m.logf("idle")
 		time.Sleep(idle)
 	}
-	call, answer := s.connection.call(key, tc)
+	call, answer := s.call(key, tc)
 	m.logf("%s write %s: %s step %d %s %s", call.ClientCallID, key, answer.Action, answer.Step.Seq, answer.Value, answer.Reason)
 	a.todo[key]--
 	step := stepID(&answer)
@@ -543,7 +543,7 @@ func (m *sessionModel) call(a *sessionAgent) {
 		if m.chance(5) {
 			m.logf("its session ends first")
 			gone := true
-			s.connection.end(call, &answer, calls.Completion{Result: answer.Value, Undelivered: &gone})
+			s.end(call, &answer, calls.Completion{Result: answer.Value, Undelivered: &gone})
 			a.owed[step] = true
 			a.todo[key]++
 			if !m.mode.traces {
@@ -575,7 +575,7 @@ func (m *sessionModel) move(a *sessionAgent) {
 			return
 		}
 		s.flying = s.flying[1:]
-		s.connection.end(c.Call, &c.answer, calls.Completion{Result: c.result})
+		s.end(c.Call, &c.answer, calls.Completion{Result: c.result})
 		m.logf("%s has its result", c.ClientCallID)
 		a.ran[c.key]++
 		a.got[stepID(&c.answer)] = true
@@ -605,7 +605,7 @@ func (m *sessionModel) endSession(a *sessionAgent, s *session) {
 			continue // the call never goes upstream, and nobody knows that
 		}
 		arrive := func(undelivered *bool) {
-			s.connection.end(c.Call, &c.answer, calls.Completion{Result: c.result, Undelivered: undelivered})
+			s.end(c.Call, &c.answer, calls.Completion{Result: c.result, Undelivered: undelivered})
 			m.logf("the result of %s arrives, and the agent does not get it", c.ClientCallID)
 		}
 		switch m.random.IntN(3) {

@@ -44,7 +44,7 @@ const handleOffset = 160
 func stdio(pid, fd int) (string, error) {
 	for _, kind := range fdKinds {
 		info := make([]byte, kind.size)
-		n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, pidFDInfo, uintptr(pid), uintptr(kind.flavor), uintptr(fd),
+		n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, pidFDInfo, uintptr(pid), uintptr(kind.flavor), uintptr(fd), //nolint:staticcheck // libproc makes this call, and x/sys/unix has no wrapper of it
 			uintptr(unsafe.Pointer(&info[0])), uintptr(kind.size)) //nolint:gosec // the kernel fills info
 		switch {
 		case errno == 0 && int(n) == kind.size:
