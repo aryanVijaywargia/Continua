@@ -6,8 +6,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -273,6 +275,16 @@ func TestRemoteCallWithoutAnswer(t *testing.T) {
 			w.Header().Set("Location", "https://other.example.com/mcp")
 			w.WriteHeader(http.StatusTemporaryRedirect)
 		}, "it answered HTTP 307 Temporary Redirect: it redirects to https://other.example.com/mcp", false},
+		{"redirected with a secret", func(w http.ResponseWriter, _ *message) {
+			w.Header().Set("Location", "https://me:s3cret@other.example.com/mcp?token=s3cret#s3cret")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		}, "it answered HTTP 307 Temporary Redirect: it redirects to https://other.example.com/mcp", false},
+		{"redirected to its outcome", func(w http.ResponseWriter, _ *message) {
+			w.Header().Set("Location", "/done?token=s3cret")
+			w.WriteHeader(http.StatusSeeOther)
+		}, "/done", true},
+		{"too slow", func(w http.ResponseWriter, _ *message) { w.WriteHeader(http.StatusRequestTimeout) },
+			"it answered HTTP 408 Request Timeout", true},
 		{"failed", func(w http.ResponseWriter, _ *message) { w.WriteHeader(http.StatusBadGateway) },
 			"it answered HTTP 502 Bad Gateway", true},
 		{"accepted only", func(w http.ResponseWriter, _ *message) { w.WriteHeader(http.StatusAccepted) },
@@ -339,6 +351,41 @@ func TestRemoteErrorResponse(t *testing.T) {
 	end := requireSent[completeRequest](t, f, "complete", 1)
 	assert.Equal(t, "No such tool (JSON-RPC error -32601)", *end.Error)
 	assert.False(t, *end.OutcomeUnknown)
+}
+
+// A line of a stream can end with CR, LF or both, and the stream can start with a byte
+// order mark.
+func TestReadEvents(t *testing.T) {
+	for name, stream := range map[string]string{
+		"LF":         "id: 1\ndata: a\ndata: b\n\ndata: c\n\n",
+		"CRLF":       "id: 1\r\ndata: a\r\ndata: b\r\n\r\ndata: c\r\n\r\n",
+		"CR":         "id: 1\rdata: a\rdata: b\r\rdata: c\r\r",
+		"mixed":      "id: 1\rdata: a\r\ndata: b\n\rdata: c\n\r\n",
+		"BOM":        "\xef\xbb\xbfid: 1\ndata: a\ndata: b\n\ndata: c\n\n",
+		"incomplete": "id: 1\ndata: a\ndata: b\n\ndata: c\n\ndata: d\n",
+	} {
+		for _, r := range []io.Reader{strings.NewReader(stream), iotest.OneByteReader(strings.NewReader(stream))} {
+			var got []string
+			require.NoError(t, readEvents(r, func(e *event) { got = append(got, e.id+":"+string(e.data)) }), name)
+			assert.Equal(t, []string{"1:a\nb", ":c"}, got, name)
+		}
+	}
+}
+
+// An event that ends with CR does not wait for the next byte.
+func TestReadEventsAtOnce(t *testing.T) {
+	r, w := io.Pipe()
+	got := make(chan string, 1)
+	go func() { _ = readEvents(r, func(e *event) { got <- string(e.data) }) }()
+	_, err := io.WriteString(w, "data: a\r\r")
+	require.NoError(t, err)
+	select {
+	case data := <-got:
+		assert.Equal(t, "a", data)
+	case <-time.After(testTimeout):
+		require.FailNow(t, "the event waits")
+	}
+	require.NoError(t, w.Close())
 }
 
 // A redirect can lead to another path of the same server only.

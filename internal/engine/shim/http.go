@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"net/http/httptrace"
@@ -211,8 +212,11 @@ func (r *remote) receive(
 	if resp.StatusCode < http.StatusMultipleChoices {
 		return true, fmt.Errorf("it answered HTTP %s without a response", resp.Status)
 	}
-	// With a status under 500 the upstream refused the request.
-	return resp.StatusCode >= http.StatusInternalServerError, statusError(resp)
+	// With a 303 the outcome of the request is at another address. A server that times out, or
+	// has a status of 500 or more, can have run it. With any other status it refused it.
+	sent = resp.StatusCode == http.StatusSeeOther || resp.StatusCode == http.StatusRequestTimeout ||
+		resp.StatusCode >= http.StatusInternalServerError
+	return sent, statusError(resp)
 }
 
 // stream reads a response that is a stream of events. When the stream ends before the
@@ -490,8 +494,10 @@ func statusError(resp *http.Response) error {
 	if m := parseMessage(body); m.rpcError != nil {
 		text = errorText(m.rpcError)
 	}
-	if location := resp.Header.Get("Location"); location != "" {
-		text = "it redirects to " + location
+	if location, err := resp.Location(); err == nil {
+		// The rest of the address can have a secret.
+		location.User, location.RawQuery, location.Fragment = nil, "", ""
+		text = "it redirects to " + location.String()
 	}
 	if len(text) > 300 {
 		text = strings.ToValidUTF8(text[:300], "") + "..."
@@ -542,18 +548,15 @@ func (e *event) resume(last *string, delay *time.Duration) {
 // readEvents calls handle for each event of a stream that has data, an id or a retry
 // time. It returns nil at the end of the stream.
 func readEvents(r io.Reader, handle func(*event)) error {
-	lines := bufio.NewReaderSize(r, 64<<10)
+	lines := bufio.NewScanner(r)
+	lines.Buffer(nil, math.MaxInt)
+	lines.Split(eventLines())
 	var e event
-	for {
-		line, err := lines.ReadBytes('\n')
-		if err != nil {
-			// An event without the empty line after it is not complete.
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
+	for first := true; lines.Scan(); first = false {
+		line := lines.Bytes()
+		if first {
+			line = bytes.TrimPrefix(line, []byte("\xef\xbb\xbf"))
 		}
-		line = bytes.TrimRight(line, "\r\n")
 		if len(line) == 0 {
 			if e.data = bytes.TrimSuffix(e.data, []byte("\n")); len(e.data) > 0 || e.id != "" || e.retry > 0 {
 				handle(&e)
@@ -577,5 +580,28 @@ func readEvents(r io.Reader, handle func(*event)) error {
 				e.retry = time.Duration(ms) * time.Millisecond
 			}
 		}
+	}
+	// An event without the empty line after it is not complete.
+	return lines.Err()
+}
+
+// eventLines splits a stream at LF, CR or CRLF. A line that ends with CR is complete
+// before the next byte comes, so an LF there belongs to it and not to the next line.
+func eventLines() bufio.SplitFunc {
+	afterCR, searched := false, 0
+	return func(data []byte, _ bool) (advance int, line []byte, err error) {
+		start := 0
+		if afterCR && len(data) > 0 && data[0] == '\n' {
+			start = 1
+		}
+		from := max(start, searched)
+		end := bytes.IndexAny(data[from:], "\r\n")
+		if end < 0 {
+			searched = len(data) // the next call has the same data and more
+			return 0, nil, nil
+		}
+		end += from
+		afterCR, searched = data[end] == '\r', 0
+		return end + 1, data[start:end], nil
 	}
 }
