@@ -151,9 +151,9 @@ func TestDenseResultsKeepTheInputTokenLimit(t *testing.T) {
 func TestPromptFor(t *testing.T) {
 	t.Parallel()
 	names := func(p prompt) []string {
-		var out []string
-		for _, tool := range p.tools {
-			out = append(out, tool.Name)
+		out := make([]string, len(p.tools))
+		for i, tool := range p.tools {
+			out[i] = tool.Name
 		}
 		return out
 	}
@@ -167,7 +167,7 @@ func TestPromptFor(t *testing.T) {
 		{"a trace", llm.Caps{Tools: true, ContextWindow: smallWindow}, trace, []string{"find_in_trace", "get_span", "list_spans"}},
 		{"a session", llm.Caps{Tools: true, ContextWindow: smallWindow}, session, []string{"find_in_trace", "get_span", "get_trace_digest", "list_spans"}},
 		{"the project", llm.Caps{Tools: true, ContextWindow: 16_384}, Focus{}, []string{"find_in_trace", "get_span", "get_trace_digest", "list_spans", "list_traces"}},
-		{"no tools", llm.Caps{ContextWindow: smallWindow}, trace, nil},
+		{"no tools", llm.Caps{ContextWindow: smallWindow}, trace, []string{}},
 		{"a large window", llm.Caps{Tools: true, ContextWindow: 32_768}, trace, names(fullPrompt())},
 	} {
 		p := promptFor(tc.caps, tc.focus)
