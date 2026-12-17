@@ -2456,8 +2456,12 @@ type UpdateAISettingsParams struct {
 type ListSessionsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
-	Limit     *int               `form:"limit,omitempty" json:"limit,omitempty"`
-	Offset    *int               `form:"offset,omitempty" json:"offset,omitempty"`
+
+	// Limit The most sessions to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset The number of sessions to skip.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 
 	// Q Search sessions by internal ID, external ID, user ID, or name
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
@@ -2487,8 +2491,12 @@ type GetSessionParams struct {
 // GetSessionCompareParams defines parameters for GetSessionCompare.
 type GetSessionCompareParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
-	ProjectId        *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
-	BaselineTraceId  openapi_types.UUID `form:"baseline_trace_id" json:"baseline_trace_id"`
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// BaselineTraceId The id of the session's trace to compare from.
+	BaselineTraceId openapi_types.UUID `form:"baseline_trace_id" json:"baseline_trace_id"`
+
+	// CandidateTraceId The id of the session's trace to compare with the baseline.
 	CandidateTraceId openapi_types.UUID `form:"candidate_trace_id" json:"candidate_trace_id"`
 }
 
@@ -2501,9 +2509,15 @@ type GetSessionNarrativeParams struct {
 // ListTracesParams defines parameters for ListTraces.
 type ListTracesParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
-	ProjectId *SelectedProjectId  `form:"project_id,omitempty" json:"project_id,omitempty"`
-	Limit     *int                `form:"limit,omitempty" json:"limit,omitempty"`
-	Offset    *int                `form:"offset,omitempty" json:"offset,omitempty"`
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// Limit The most traces to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset The number of traces to skip.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+
+	// SessionId Filter by session id (the id field of a session).
 	SessionId *openapi_types.UUID `form:"session_id,omitempty" json:"session_id,omitempty"`
 
 	// Q Full-text search query (searches trace name and user_id)

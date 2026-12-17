@@ -20,6 +20,20 @@ servers:
 security:
   - bearerAuth: []
 
+# Tools. An operation with x-continua-tool is a tool that the AI surfaces call
+# (`continua tools`, MCP, the in-app agent): tools/toolgen writes the registry
+# internal/tools/registry_gen.go from it at `make generate`. Its fields are name
+# (snake_case), description (written for a model), readOnly and maxResultBytes (the cap
+# on a result). The inputs are the path and query parameters and the properties of the
+# JSON body; none is named project_id. They must be flat: no composition, no object
+# inside an object, no object without properties. On answer schemas, x-continua-entity
+# (trace, span or session) gives each such object a url deep link, and
+# x-continua-untrusted names the source of ingested data, such as span.output, that
+# reaches a model marked untrusted. Every free-form answer field (an object without
+# properties or with additional ones, or a value of any type) needs it, and so does a
+# string of free text, such as an error message. The package comment of tools/toolgen
+# has all the rules.
+
 paths:
   # Note: /api/health is routed directly in Chi router (public, no auth)
   # It is NOT in OpenAPI to avoid middleware bypass complexity
@@ -2156,22 +2170,31 @@ paths:
   /api/traces:
     get:
       operationId: listTraces
+      x-continua-tool:
+        name: list_traces
+        readOnly: true
+        maxResultBytes: 24000
+        description: >-
+          List the traces of the project, newest first. Filters: status, start time range, user, session, engine run fields, has_errors and min_duration_ms; q searches trace names and user ids. Returns each trace's id, name, status, timings, token and cost totals, error count and url. Page with limit and offset; a page cut to fit has next_offset, the offset of the next trace.
       summary: List traces
       tags: [Traces]
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
         - name: limit
           in: query
+          description: The most traces to return.
           schema:
             type: integer
             default: 50
         - name: offset
           in: query
+          description: The number of traces to skip.
           schema:
             type: integer
             default: 0
         - name: session_id
           in: query
+          description: Filter by session id (the id field of a session).
           schema:
             type: string
             format: uuid
@@ -2309,12 +2332,19 @@ paths:
   /api/traces/{id}:
     get:
       operationId: getTrace
+      x-continua-tool:
+        name: get_trace
+        readOnly: true
+        maxResultBytes: 24000
+        description: >-
+          Get one trace by its id: status, timings, totals, tags, environment, engine run, and its input and output payloads.
       summary: Get a trace by ID
       tags: [Traces]
       parameters:
         - name: id
           in: path
           required: true
+          description: The id of the trace, from the id field of a trace.
           schema:
             type: string
             format: uuid
@@ -2342,6 +2372,12 @@ paths:
   /api/traces/{id}/spans:
     get:
       operationId: listSpansByTrace
+      x-continua-tool:
+        name: list_spans
+        readOnly: true
+        maxResultBytes: 32000
+        description: >-
+          List every span of a trace without payloads: id, span_id and parent_span_id, name, kind, status, timings, tokens, cost, model and error message. Call get_span with a span's id for its input and output.
       summary: List spans for a trace
       description: |
         Returns every span of the trace without its input, output, or metadata
@@ -2351,6 +2387,7 @@ paths:
         - name: id
           in: path
           required: true
+          description: The id of the trace, from the id field of a trace.
           schema:
             type: string
             format: uuid
@@ -2378,12 +2415,19 @@ paths:
   /api/traces/{id}/spans/{span_uuid}/payload:
     get:
       operationId: getSpanPayload
+      x-continua-tool:
+        name: get_span
+        readOnly: true
+        maxResultBytes: 24000
+        description: >-
+          Get the input, output and metadata payloads of one span. span_uuid is the span's id from list_spans, not its span_id.
       summary: Get the input, output, and metadata payloads of one span
       tags: [Spans]
       parameters:
         - name: id
           in: path
           required: true
+          description: The id of the trace, from the id field of a trace.
           schema:
             type: string
             format: uuid
@@ -2418,12 +2462,19 @@ paths:
   /api/traces/{id}/events:
     get:
       operationId: getTraceEvents
+      x-continua-tool:
+        name: get_trace_events
+        readOnly: true
+        maxResultBytes: 24000
+        description: >-
+          List the timeline of a trace in time order: span starts, completions and failures, and the events the agent logged. Page with limit and after, the next_cursor of the previous page.
       summary: List timeline events for a trace
       tags: [Traces]
       parameters:
         - name: id
           in: path
           required: true
+          description: The id of the trace, from the id field of a trace.
           schema:
             type: string
             format: uuid
@@ -2470,17 +2521,25 @@ paths:
   /api/sessions:
     get:
       operationId: listSessions
+      x-continua-tool:
+        name: list_sessions
+        readOnly: true
+        maxResultBytes: 16000
+        description: >-
+          List the sessions of the project, newest first, with their trace counts; q searches session ids, user ids and names. Page with limit and offset; a page cut to fit has next_offset, the offset of the next session.
       summary: List sessions
       tags: [Sessions]
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
         - name: limit
           in: query
+          description: The most sessions to return.
           schema:
             type: integer
             default: 50
         - name: offset
           in: query
+          description: The number of sessions to skip.
           schema:
             type: integer
             default: 0
@@ -2529,12 +2588,19 @@ paths:
   /api/sessions/{id}:
     get:
       operationId: getSession
+      x-continua-tool:
+        name: get_session
+        readOnly: true
+        maxResultBytes: 8000
+        description: >-
+          Get one session by its id: external id, name, user, metadata and trace count.
       summary: Get a session by ID
       tags: [Sessions]
       parameters:
         - name: id
           in: path
           required: true
+          description: The id of the session, from the id field of a session.
           schema:
             type: string
             format: uuid
@@ -2562,12 +2628,19 @@ paths:
   /api/sessions/{id}/narrative:
     get:
       operationId: getSessionNarrative
+      x-continua-tool:
+        name: get_session_narrative
+        readOnly: true
+        maxResultBytes: 24000
+        description: >-
+          Get the story of a session: its traces in order with status, timings, cost and tokens, the semantic events of each, and how the traces link to each other.
       summary: Get a session narrative by ID
       tags: [Sessions]
       parameters:
         - name: id
           in: path
           required: true
+          description: The id of the session, from the id field of a session.
           schema:
             type: string
             format: uuid
@@ -2595,12 +2668,19 @@ paths:
   /api/sessions/{id}/compare:
     get:
       operationId: getSessionCompare
+      x-continua-tool:
+        name: compare_sessions
+        readOnly: true
+        maxResultBytes: 32000
+        description: >-
+          Compare two traces of one session span by span: the spans that were added, removed or changed, and how their status, timings, tokens and cost differ.
       summary: Compare two traces within a session
       tags: [Sessions]
       parameters:
         - name: id
           in: path
           required: true
+          description: The id of the session, from the id field of a session.
           schema:
             type: string
             format: uuid
@@ -2608,12 +2688,14 @@ paths:
         - name: baseline_trace_id
           in: query
           required: true
+          description: The id of the session's trace to compare from.
           schema:
             type: string
             format: uuid
         - name: candidate_trace_id
           in: query
           required: true
+          description: The id of the session's trace to compare with the baseline.
           schema:
             type: string
             format: uuid
@@ -3152,6 +3234,7 @@ components:
 
     EngineWaitState:
       type: object
+      x-continua-untrusted: engine.wait_state
       additionalProperties: true
       properties:
         kind:
@@ -3469,6 +3552,7 @@ components:
             exact-match this value while still accepting arbitrary strings.
         error_message:
           type: string
+          x-continua-untrusted: engine.error_message
         status:
           type: string
 
@@ -3494,12 +3578,14 @@ components:
               type: string
             custom_status:
               type: object
+              x-continua-untrusted: engine.custom_status
             wait_state:
               $ref: '#/components/schemas/EngineWaitState'
             pending_work:
               $ref: '#/components/schemas/EnginePendingWork'
             result:
               description: Terminal workflow result payload when available.
+              x-continua-untrusted: engine.result
             failure:
               $ref: '#/components/schemas/EngineFailureSummary'
             created_at:
@@ -3514,6 +3600,7 @@ components:
 
     Trace:
       type: object
+      x-continua-entity: trace
       required: [id, name, status, started_at]
       properties:
         id:
@@ -3546,6 +3633,7 @@ components:
           description: Count of failed spans in this trace
         metadata:
           type: object
+          x-continua-untrusted: trace.metadata
         engine:
           $ref: '#/components/schemas/EngineTraceInfo'
 
@@ -3568,6 +3656,7 @@ components:
               type: string
             input:
               description: Trace input payload (any valid JSON), truncated past 64 KB
+              x-continua-untrusted: trace.input
             input_truncated:
               type: boolean
               description: True when the stored input was truncated
@@ -3579,6 +3668,7 @@ components:
               type: string
             output:
               description: Trace output payload (any valid JSON), truncated past 64 KB
+              x-continua-untrusted: trace.output
             output_truncated:
               type: boolean
               description: True when the stored output was truncated
@@ -3908,6 +3998,7 @@ components:
 
     Span:
       type: object
+      x-continua-entity: span
       description: |
         A span without its payloads. has_input and has_output tell whether a
         payload is stored; getSpanPayload returns the payloads.
@@ -3950,6 +4041,7 @@ components:
           type: integer
         error_message:
           type: string
+          x-continua-untrusted: span.error_message
         model:
           type: string
         provider:
@@ -3980,10 +4072,13 @@ components:
       properties:
         input:
           description: Span input payload (any valid JSON)
+          x-continua-untrusted: span.input
         output:
           description: Span output payload (any valid JSON)
+          x-continua-untrusted: span.output
         metadata:
           type: object
+          x-continua-untrusted: span.metadata
 
     SpanList:
       type: object
@@ -3996,6 +4091,7 @@ components:
 
     Session:
       type: object
+      x-continua-entity: session
       required: [id, external_id, created_at]
       properties:
         id:
@@ -4014,6 +4110,7 @@ components:
           description: Number of traces in this session
         metadata:
           type: object
+          x-continua-untrusted: session.metadata
         created_at:
           type: string
           format: date-time
@@ -4107,6 +4204,7 @@ components:
 
     SessionNarrativeTrace:
       type: object
+      x-continua-entity: trace
       required:
         [
           id,
@@ -4237,6 +4335,7 @@ components:
 
     CompareSessionHeader:
       type: object
+      x-continua-entity: session
       required: [id, external_id]
       properties:
         id:
@@ -4249,6 +4348,7 @@ components:
 
     CompareTraceHeader:
       type: object
+      x-continua-entity: trace
       required: [id, trace_id, name, status, started_at]
       properties:
         id:
@@ -4448,6 +4548,7 @@ components:
           type: integer
         error_message:
           type: string
+          x-continua-untrusted: span.error_message
         model:
           type: string
 
@@ -4468,8 +4569,10 @@ components:
           format: date-time
         message:
           type: string
+          x-continua-untrusted: event.message
         payload:
           type: object
+          x-continua-untrusted: event.payload
 
     IngestRequest:
       type: object
@@ -4738,9 +4841,11 @@ components:
           description: Explicit-event ordering value used to preserve same-timestamp ingest order. Absent for synthetic events.
         message:
           type: string
+          x-continua-untrusted: event.message
         payload:
           type: object
           description: Event payload details for explicit events and helper metadata for synthetic events
+          x-continua-untrusted: event.payload
 
     TimelineResponse:
       type: object
