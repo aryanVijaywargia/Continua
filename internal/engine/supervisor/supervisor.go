@@ -38,6 +38,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
@@ -93,9 +94,12 @@ type Supervisor struct {
 
 	// starting holds one value while Start, Close or the migration before a read runs: a
 	// mutex whose wait ends with the request. It guards unlock, which releases the owner
-	// lock and is nil while this process does not own the engine.
+	// lock and is nil while this process does not own the engine, and startErr.
 	starting chan struct{}
 	unlock   func()
+	// failedStarts counts the starts that failed, and startErr is the error of the last.
+	failedStarts atomic.Uint64
+	startErr     error
 
 	// mu guards the fields below. No database call runs under it.
 	mu sync.Mutex
@@ -132,17 +136,35 @@ func New(db *sqlite.Store, grace time.Duration) *Supervisor {
 // calls do nothing. It fails with ErrOwnedElsewhere while another process owns the
 // engine, and a later call tries again. It fails with journal.ErrSchemaTooNew on engine
 // tables that a newer continua migrated.
+//
+// The calls that wait while one call starts the engine fail with it when it fails, at
+// once: while another program locks the file, each waiting request would otherwise wait
+// for the lock in turn (#688). A start that its caller's context ended answers only that
+// caller. A wait ends when Stop runs, with ErrStopping.
 func (s *Supervisor) Start(ctx context.Context) error {
+	return s.untilStop(ctx, s.start)
+}
+
+func (s *Supervisor) start(ctx context.Context) (err error) {
+	failed := s.failedStarts.Load()
 	if err := s.lockStarting(ctx); err != nil {
 		return err
 	}
 	defer s.unlockStarting()
-	if s.unlock != nil {
+	switch {
+	case s.unlock != nil:
 		return nil
-	}
-	if s.stopping.Err() != nil {
+	case s.stopping.Err() != nil:
 		return ErrStopping
+	case s.failedStarts.Load() != failed:
+		return s.startErr
 	}
+	defer func() {
+		if err != nil && ctx.Err() == nil {
+			s.startErr = err
+			s.failedStarts.Add(1)
+		}
+	}()
 	endTurn, err := s.db.Lock(ctx, turnLockKey)
 	if err != nil {
 		return fmt.Errorf("wait to own the engine: %w", err)
@@ -187,6 +209,20 @@ func (s *Supervisor) own(ctx context.Context) (unlock func(), err error) {
 	return unlock, nil
 }
 
+// untilStop runs fn with ctx, which then also ends when Stop runs: a start or a migration
+// that waits for another process must not hold up the stop of the server (#688). fn then
+// fails with ErrStopping. A wait for SQLite's write lock ends only after busy_timeout.
+func (s *Supervisor) untilStop(ctx context.Context, fn func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(s.stopping, cancel)()
+	err := fn(ctx)
+	if err != nil && s.stopping.Err() != nil && !errors.Is(err, ErrStopping) {
+		return fmt.Errorf("%w: %w", ErrStopping, err)
+	}
+	return err
+}
+
 func (s *Supervisor) lockStarting(ctx context.Context) error {
 	select {
 	case s.starting <- struct{}{}:
@@ -216,7 +252,7 @@ func (s *Supervisor) WithTx(ctx context.Context, fn func(context.Context, *journ
 func (s *Supervisor) Journal(ctx context.Context) (*journal.Store, error) {
 	err := s.journal.CheckSchema(ctx)
 	if errors.Is(err, journal.ErrSchemaOutdated) {
-		err = s.migrate(ctx)
+		err = s.untilStop(ctx, s.migrate)
 	}
 	if err != nil {
 		return nil, err

@@ -137,7 +137,7 @@ OpenAPI currently defines:
 - `GET /api/sessions/{id}/narrative`
 - `GET /api/sessions/{id}/compare`
 - `/v1/engine/*`: engine control (always on; the contract is not frozen)
-- the engine v2 endpoints (#583), SQLite only: the executors (`POST /v1/executors`, `GET /v1/executors/{id}` and `/attach`, #460), the runs (`POST` and `GET /v1/runs`, `GET /v1/runs/{id}`, `POST /v1/runs/{id}/finish` and `/cancel`), the calls (`POST /v1/runs/{id}/calls:begin`, `/calls/{seq}:complete`, `/calls/{seq}:abandon`, `/v1/calls:resolve`), the tool catalogs (`PUT` and `GET /v1/runs/{id}/tool-catalogs/{server}`, #150) and `GET /v1/payloads/{sha256}` work (#455); the others answer `501 not_implemented` until their story
+- the engine v2 endpoints (#583), SQLite only: the executors (`POST /v1/executors`, `GET /v1/executors/{id}` and `/attach`, #460), the runs (`POST` and `GET /v1/runs`, `GET /v1/runs/{id}` and `/digest`, `POST /v1/runs/{id}/finish` and `/cancel`), the calls (`POST /v1/runs/{id}/calls:begin`, `/calls/{seq}:complete`, `/calls/{seq}:abandon`, `/v1/calls:resolve`), the tool catalogs (`PUT` and `GET /v1/runs/{id}/tool-catalogs/{server}`, #150) and `GET /v1/payloads/{sha256}` work (#455); the others answer `501 not_implemented` until their story
 
 If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints, or replay endpoints already exist, verify first. They do not today.
 

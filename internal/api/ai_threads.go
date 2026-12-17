@@ -168,6 +168,9 @@ func (s *Server) StartAIRun(w http.ResponseWriter, r *http.Request, id AIThreadI
 		if looksAt.SessionId != nil {
 			req.Focus.SessionID = *looksAt.SessionId
 		}
+		if looksAt.RunId != nil {
+			req.Focus.RunID = *looksAt.RunId
+		}
 	}
 	if filters := body.Filters; filters != nil {
 		if err := enumParamError("filters.status", filters.Status, AIRunFiltersStatusRunning, AIRunFiltersStatusCompleted, AIRunFiltersStatusFailed); err != nil {

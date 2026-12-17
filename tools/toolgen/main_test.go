@@ -200,6 +200,27 @@ func TestParse_PayloadInputs(t *testing.T) {
 	assert.Contains(t, string(code), `{Name: "kind"},`)
 }
 
+// x-continua-tool-value is a query argument that the tool always sends, and no input.
+func TestParse_FixedValues(t *testing.T) {
+	t.Parallel()
+	const kind = "          schema: {type: string, enum: [a, b], examples: [a]}\n"
+	spec := strings.Replace(string(specWith(filters)), kind, kind+`        - name: brief
+          in: query
+          x-continua-tool-value: true
+          schema: {type: boolean}
+`, 1)
+	tools, err := parse([]byte(spec))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"brief": "true"}, tools[0].fixed)
+	assert.NotContains(t, string(tools[0].inputSchema), "brief")
+	code, err := render(tools)
+	require.NoError(t, err)
+	assert.Contains(t, string(code), `"brief": "true",`)
+
+	_, err = parse([]byte(strings.Replace(string(specWith(filters)), "        in: path\n", "        in: path\n        x-continua-tool-value: x\n", 1)))
+	require.ErrorContains(t, err, "x-continua-tool-value needs a scalar query parameter")
+}
+
 // A tool input must be flat and name no project, and the extension complete. An entity
 // must carry the ids of its link, free-form answer data must be marked untrusted, and
 // an answer must leave the dispatcher's own fields free.
@@ -239,6 +260,7 @@ func TestParse_Rejects(t *testing.T) {
 		{name: "an unknown field", old: "readOnly: true\n", new: "readOnly: true\n        hidden: true\n", wantErr: `unknown field "hidden"`},
 		{name: "a name that is not snake_case", old: "name: find_things", new: "name: Find-Things", wantErr: "not snake_case"},
 		{name: "a span without its span_id", old: "    span_id: {type: string}", wantErr: "a span entity needs the property span_id"},
+		{name: "a run without its trace_id", old: "x-continua-entity: trace", new: "x-continua-entity: run", wantErr: "a run entity needs the property trace_id"},
 		{name: "an unmarked object", old: metadata, new: "metadata: {type: object}", wantErr: "things.*.metadata holds free-form data"},
 		{name: "an unmarked open object", old: metadata, new: "metadata: {type: object, properties: {a: {type: string}}, additionalProperties: true}", wantErr: "things.*.metadata holds free-form data"},
 		{name: "an unmarked value of any type", old: metadata, new: "metadata: {description: Any JSON.}", wantErr: "things.*.metadata holds free-form data"},

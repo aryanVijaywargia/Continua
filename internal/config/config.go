@@ -47,8 +47,7 @@ type ServerConfig struct {
 
 // DatabaseConfig names the platform database. Exactly one field is set.
 type DatabaseConfig struct {
-	// URL is DATABASE_URL: the platform uses Postgres there. The engine needs it until
-	// it moves to SQLite (#462).
+	// URL is DATABASE_URL: the platform uses Postgres there. Go workflows need it.
 	URL string
 	// Path is the SQLite file $CONTINUA_HOME/continua.db, used when DATABASE_URL is
 	// not set. The default home is ~/.continua.

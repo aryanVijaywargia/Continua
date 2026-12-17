@@ -242,9 +242,13 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	// Before ErrOwnedElsewhere: the error of a read that cannot migrate is both.
 	case errors.Is(err, journal.ErrSchemaOutdated):
-		writeError(w, http.StatusConflict, "engine_schema_outdated",
-			"The engine tables are from an older continua, and another continua process owns the engine, so this "+
-				"one cannot migrate them. Stop the other process and try again.")
+		message := "The engine tables are from an older continua, and this command only reads. Start the Continua " +
+			"server once. It migrates them when you open its Engine runs page."
+		if errors.Is(err, supervisor.ErrOwnedElsewhere) {
+			message = "The engine tables are from an older continua, and another continua process owns the engine, so " +
+				"this one cannot migrate them. Stop the other process and try again."
+		}
+		writeError(w, http.StatusConflict, "engine_schema_outdated", message)
 	case errors.Is(err, journal.ErrSchemaTooNew):
 		writeError(w, http.StatusConflict, "engine_schema_too_new",
 			"A newer continua wrote the engine tables. Upgrade this one to use them.")

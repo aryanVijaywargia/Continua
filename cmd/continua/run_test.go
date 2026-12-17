@@ -420,3 +420,41 @@ func TestRunSendsNoSecrets(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "secret")
 }
+
+// The run list filters the runs of `continua run` as other runs: by their end and by their
+// start, and without their launch when the client asks for metadata only (#617).
+func TestTheRunListHasTheRunsOfContinuaRun(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	ended, endedID := startRun(t, server)
+	ended.send("exit 0")
+	assert.Zero(t, ended.exit())
+	between := time.Now().UTC().Format(time.RFC3339Nano)
+	_, openID := startRun(t, server)
+	list := func(query string) []api.Run {
+		t.Helper()
+		var runs api.RunList
+		require.Equal(t, http.StatusOK, engineRequest(t, http.MethodGet, server+"/v1/runs?"+query, "", &runs))
+		return runs.Runs
+	}
+	ids := func(runs []api.Run) []string {
+		out := make([]string, 0, len(runs))
+		for i := range runs {
+			out = append(out, runs[i].Id.String())
+		}
+		return out
+	}
+	assert.Equal(t, []string{endedID}, ids(list("ended=true")))
+	assert.Equal(t, []string{openID}, ids(list("ended=false")))
+	assert.Equal(t, []string{openID}, ids(list("created_from="+between)))
+	all := list("")
+	assert.Equal(t, []string{openID, endedID}, ids(all))
+	for i := range all {
+		assert.NotNil(t, all[i].Launch)
+	}
+	metadata := list("metadata_only=true")
+	assert.Equal(t, ids(all), ids(metadata))
+	for i := range metadata {
+		assert.Nil(t, metadata[i].Launch)
+	}
+}

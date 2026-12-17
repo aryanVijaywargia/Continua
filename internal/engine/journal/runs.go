@@ -118,8 +118,12 @@ type RunFilter struct {
 	Status    *RunStatus
 	Origin    *RunOrigin
 	Name      *string
-	Limit     int
-	Offset    int
+	// CreatedFrom keeps the runs created at or after it.
+	CreatedFrom *time.Time
+	// Ended keeps the runs that ended, or with false the ones that did not.
+	Ended  *bool
+	Limit  int
+	Offset int
 }
 
 // RunList is one page of runs, and the number of runs that the filter selects.
@@ -369,16 +373,21 @@ func (s *Store) ToolCatalogs(ctx context.Context, projectID, id uuid.UUID) (map[
 // ListRuns returns the page of runs that f selects, and their number.
 func (s *Store) ListRuns(ctx context.Context, f RunFilter) (RunList, error) {
 	return read(ctx, s, nil, func(r reader) (RunList, error) {
-		status, origin := optionalText(f.Status), optionalText(f.Origin)
+		status, origin, createdFrom := optionalText(f.Status), optionalText(f.Origin), microsPtr(f.CreatedFrom)
+		var ended *int64
+		if f.Ended != nil {
+			value := flag(*f.Ended)
+			ended = &value
+		}
 		rows, err := r.q.ListRuns(ctx, enginesqlite.ListRunsParams{
-			ProjectID: f.ProjectID, Status: status, Origin: origin, Name: f.Name,
+			ProjectID: f.ProjectID, Status: status, Origin: origin, Name: f.Name, CreatedFrom: createdFrom, Ended: ended,
 			PageLimit: int64(f.Limit), PageOffset: int64(f.Offset),
 		})
 		if err != nil {
 			return RunList{}, fmt.Errorf("list runs: %w", err)
 		}
 		total, err := r.q.CountRuns(ctx, enginesqlite.CountRunsParams{
-			ProjectID: f.ProjectID, Status: status, Origin: origin, Name: f.Name,
+			ProjectID: f.ProjectID, Status: status, Origin: origin, Name: f.Name, CreatedFrom: createdFrom, Ended: ended,
 		})
 		if err != nil {
 			return RunList{}, fmt.Errorf("count runs: %w", err)

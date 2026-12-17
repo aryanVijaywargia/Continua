@@ -263,6 +263,21 @@ describe('the copilot of a trace', () => {
     expect(new URLSearchParams(router.state.location.search).get('copilot')).toBe('1');
   });
 
+  it('links a cited engine run of the open trace to its page', async () => {
+    const run = {
+      kind: 'run' as const,
+      id: 'run-9',
+      trace_id: TRACE_ONE.id,
+      name: 'release',
+      url: `/engine/runs?run=run-9&trace=${TRACE_ONE.id}`,
+    };
+    const evidence: Event = { type: 'evidence', entities: [run] };
+    const cited: Event = { type: 'text.delta', text: '[[run:run-9]]' };
+    serve({ threads: { a: [events('run-1', [STARTED, evidence, cited, DONE])] } });
+    const { panel } = await openPanel();
+    expect(await panel.findByRole('link', { name: /release/ })).toHaveAttribute('href', run.url);
+  });
+
   it('shows a citation that has no evidence as not verified', async () => {
     serve({ threads: { a: [events('run-1', [STARTED, { type: 'text.delta', text: CITED }, DONE])] } });
     const { panel } = await openPanel();
