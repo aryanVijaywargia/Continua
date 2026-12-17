@@ -8,13 +8,7 @@ database server and no migration step.
 
 ## 1. Install and start Continua
 
-<Warning>
-  Continua has no published release yet. Until the first release, the install command below
-  stops with `found no release`. [Build from source](#build-from-source) instead: that works
-  now.
-</Warning>
-
-On macOS or Linux (amd64 or arm64), from the first release on:
+On macOS or Linux (amd64 or arm64):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/aryanVijaywargia/Continua/main/install.sh | sh
@@ -52,20 +46,19 @@ Where these pages say `continua`, run `./bin/continua` from the checkout.
 
 ## 2. Send your first trace
 
-This step uses the Python SDK and needs Python 3.10+ and Git. If your app already uses
+This step uses the Python SDK and needs Python 3.10+. If your app already uses
 OpenTelemetry, you need no SDK: [send its traces over OTLP](/guides/opentelemetry).
 
-In a second terminal, install the SDK from the repository:
+In a second terminal, install the SDK from PyPI:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install "git+https://github.com/aryanVijaywargia/Continua.git#subdirectory=sdks/python"
+pip install continua-sdk
 ```
 
-This installs `continua-sdk` 0.2.0, which the code below uses. PyPI still has only 0.1.0,
-which takes an API key. From the first release with platform wheels on,
-`pip install continua-sdk` installs the SDK and the `continua` command together.
+On macOS, Linux and Windows (amd64 or arm64), this installs the SDK and the `continua` command
+together.
 
 Save this as `hello.py`:
 
