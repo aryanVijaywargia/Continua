@@ -20,15 +20,24 @@ const (
 	truncationRoom = 64
 	// minCutString is the length that fit cuts a long string down to at most.
 	minCutString = 256
-	// cutMark ends a string that fit cut.
+	// cutMark ends a string that was cut.
 	cutMark = "…[cut]"
+	// maxErrorChars is the length of error text in a result without payloads.
+	maxErrorChars = 160
+	// contentTrust is the content_trust field of every result. It covers the plain
+	// fields too: the traced program also writes names, ids and tags.
+	contentTrust = "untrusted_trace_data"
 )
 
 // decorate decodes a JSON object answer and marks it up for a model: each entity gets
 // a url deep link into the console, and each untrusted payload goes in an envelope,
 // {"untrusted": true, "source": "span.output", "text": "..."}, whose text is the
-// payload's JSON (a string payload as it is).
-func decorate(t *Tool, projectID uuid.UUID, body []byte) (map[string]any, error) {
+// payload's JSON (a string payload as it is). With OmitPayloads, the payloads go and
+// omitted_payloads lists their sources.
+func (d *Dispatcher) decorate(t *Tool, projectID uuid.UUID, body []byte) (map[string]any, error) {
+	if d.redact != nil {
+		body = []byte(d.redact(string(body)))
+	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var root any
@@ -39,23 +48,31 @@ func decorate(t *Tool, projectID uuid.UUID, body []byte) (map[string]any, error)
 		root = visit(root, e.Path, func(v any) any {
 			if obj, ok := v.(map[string]any); ok {
 				if link, ok := entityURL(e.Kind, obj, projectID); ok {
-					obj["url"] = link
+					obj["url"] = d.linkBase + link
 				}
 			}
 			return v
 		})
 	}
+	var omitted []string
 	for _, u := range t.Untrusted {
 		var err error
 		root = visit(root, u.Path, func(v any) any {
 			if v == nil {
 				return nil
 			}
+			if d.omitPayloads && !u.isError() {
+				omitted = append(omitted, u.Source)
+				return removed{}
+			}
 			text, ok := v.(string)
 			if !ok {
 				var encoded []byte
 				encoded, err = encode(v)
 				text = string(encoded)
+			}
+			if d.omitPayloads {
+				text = cutError(text)
 			}
 			return envelope(u.Source, text)
 		})
@@ -67,8 +84,25 @@ func decorate(t *Tool, projectID uuid.UUID, body []byte) (map[string]any, error)
 	if !ok {
 		return nil, fmt.Errorf("the answer is a JSON %T, not an object", root)
 	}
+	obj["content_trust"] = contentTrust
+	if len(omitted) > 0 {
+		slices.Sort(omitted)
+		obj["omitted_payloads"] = slices.Compact(omitted)
+	}
 	return obj, nil
 }
+
+// cutError cuts error text to maxErrorChars characters.
+func cutError(text string) string {
+	runes := []rune(text)
+	if len(runes) <= maxErrorChars {
+		return text
+	}
+	return string(runes[:maxErrorChars-utf8.RuneCountInString(cutMark)]) + cutMark
+}
+
+// removed is the value that takes the old one out of its object or array in visit.
+type removed struct{}
 
 // visit replaces each value at path in v with fn of it, and returns v. "*" in path
 // stands for each item of an array. A path that v lacks changes nothing.
@@ -80,12 +114,16 @@ func visit(v any, path []string, fn func(any) any) any {
 	case map[string]any:
 		if child, ok := x[path[0]]; ok {
 			x[path[0]] = visit(child, path[1:], fn)
+			if x[path[0]] == (removed{}) {
+				delete(x, path[0])
+			}
 		}
 	case []any:
 		if path[0] == "*" {
 			for i := range x {
 				x[i] = visit(x[i], path[1:], fn)
 			}
+			return slices.DeleteFunc(x, func(item any) bool { return item == removed{} })
 		}
 	}
 	return v

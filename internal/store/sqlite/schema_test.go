@@ -42,10 +42,10 @@ var pgOnlyTables = []string{
 var pgOnly = map[string]string{
 	"column spans.thinking":           "nothing writes it",
 	"column spans.thinking_truncated": "nothing writes it",
-	"column spans.search_vector":      "search on SQLite is an escaped LIKE (#451)",
-	"column traces.search_vector":     "search on SQLite is an escaped LIKE (#451)",
-	"index spans (search_vector)":     "search on SQLite is an escaped LIKE (#451)",
-	"index traces (search_vector)":    "search on SQLite is an escaped LIKE (#451)",
+	"column spans.search_vector":      "SQLite keeps the search index in fts_meta (#614)",
+	"column traces.search_vector":     "SQLite keeps the search index in fts_meta (#614)",
+	"index spans (search_vector)":     "SQLite keeps the search index in fts_meta (#614)",
+	"index traces (search_vector)":    "SQLite keeps the search index in fts_meta (#614)",
 
 	"index ingest_batches (project_id, batch_key)":       "the unique key has these columns",
 	"index traces (project_id, trace_id)":                "the unique key has these columns",
@@ -165,7 +165,9 @@ func postgresSchema(t *testing.T, pool *pgxpool.Pool) map[string]string {
 	return described
 }
 
-// sqliteSchema describes the platform tables of db.
+// sqliteSchema describes the platform tables of db. It leaves out the virtual table
+// fts_meta and its shadow tables, the search index that Postgres keeps in the
+// search_vector columns (#614).
 func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 	t.Helper()
 	described := map[string]string{}
@@ -173,7 +175,7 @@ func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 	rows, err := db.Query(`
 		SELECT m.name, c.name, c.type, c."notnull", COALESCE(c.dflt_value, '')
 		FROM sqlite_schema AS m, pragma_table_info(m.name) AS c
-		WHERE m.type = 'table' AND m.name != 'schema_versions'`)
+		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table') AND m.name != 'schema_versions'`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -189,7 +191,7 @@ func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 		       (SELECT group_concat(COALESCE(x.name, 'expression') || iif(x."desc", ' DESC', ''), ', ' ORDER BY x.seqno)
 		        FROM pragma_index_xinfo(il.name) AS x WHERE x.key)
 		FROM sqlite_schema AS m, pragma_index_list(m.name) AS il
-		WHERE m.type = 'table' AND m.name != 'schema_versions' AND il.origin != 'pk'`)
+		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table') AND m.name != 'schema_versions' AND il.origin != 'pk'`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -203,7 +205,7 @@ func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 	rows, err = db.Query(`
 		SELECT m.name || '.' || f."from", f."table" || '.' || f."to" || ' ON DELETE ' || f.on_delete
 		FROM sqlite_schema AS m, pragma_foreign_key_list(m.name) AS f
-		WHERE m.type = 'table'`)
+		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table')`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {

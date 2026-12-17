@@ -208,6 +208,25 @@ func TestACallAndItsSpan(t *testing.T) {
 	assert.NotNil(t, f.detail(t).LastCallAt)
 }
 
+// The keyword search finds what the journal writes: the trace of a run and the spans of its
+// steps (#614).
+func TestSearchFindsTheStepsOfARun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, shortGrace)
+	answer := f.begin(t, f.attach(t, "shim").mergeCall(`{}`))
+
+	scope := store.BoundScope(f.project)
+	spans, err := f.db.SearchSpans(ctx, store.SpanSearch{Scope: scope, Query: "merge", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, spans, 1)
+	assert.Equal(t, answer.Step.SpanID, spans[0].SpanID)
+	traces, err := f.db.ListTracesFiltered(ctx, store.TraceFilter{Scope: scope, Query: "agent", ByRank: true, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, traces.Traces, 1)
+	assert.Equal(t, f.run.TraceID, traces.Traces[0].ID)
+}
+
 // A call that fails counts as a failed span of the trace, with a result or without one.
 func TestCompletionsThatFail(t *testing.T) {
 	t.Parallel()

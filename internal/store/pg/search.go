@@ -11,13 +11,15 @@ import (
 )
 
 // ListTracesFiltered returns traces matching the filter criteria.
-// Supports full-text search on trace name, user_id, and span names.
+// Supports full-text search on trace name, user_id, and span names, and a substring
+// match on the trace's ids and name and on its spans' names, status messages and ids.
 // Results are ordered by relevance when a search query is provided.
 //
 //nolint:gocritic // Pass-by-value keeps this immutable and avoids accidental caller mutation.
 func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter) (store.TraceSearchResult, error) {
 	result := store.TraceSearchResult{}
-	if err := filter.Validate(); err != nil {
+	conditions, err := filter.Validate()
+	if err != nil {
 		return result, err
 	}
 
@@ -65,6 +67,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 				AND (
 					s.search_vector @@ q.search_query
 					OR COALESCE(s.name, '') ILIKE $%[1]d
+					OR s.status_message ILIKE $%[1]d
 					OR s.span_id ILIKE $%[1]d
 				)
 			)
@@ -194,7 +197,14 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 		whereClauses = append(whereClauses,
 			fmt.Sprintf("EXTRACT(EPOCH FROM (COALESCE(t.end_time, now()) - COALESCE(t.start_time, t.server_received_at))) * 1000 >= $%d", argNum))
 		args = append(args, *filter.MinDurationMs)
-		argNum++
+	}
+
+	onTrace, onSpan := conditionsSQL(conditions, &args)
+	argNum = len(args) + 1
+	whereClauses = append(whereClauses, onTrace...)
+	if len(onSpan) > 0 {
+		whereClauses = append(whereClauses, "EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = t.id AND s.project_id = t.project_id AND "+
+			strings.Join(onSpan, " AND ")+")")
 	}
 
 	whereClause := strings.Join(whereClauses, " AND ")
@@ -202,7 +212,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	// Count query - count distinct traces
 	countQuery := fmt.Sprintf(`SELECT COUNT(DISTINCT t.id) %s WHERE %s`, fromClause, whereClause)
 
-	err := s.pool.QueryRow(ctx, countQuery, args...).Scan(&result.Total)
+	err = s.pool.QueryRow(ctx, countQuery, args...).Scan(&result.Total)
 	if err != nil {
 		return result, fmt.Errorf("count traces: %w", err)
 	}
@@ -234,6 +244,12 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 			idDirectionSQL = "ASC"
 		}
 		orderByClause = fmt.Sprintf("sort_time %s, t.id %s", sortDirectionSQL, idDirectionSQL)
+	}
+
+	if filter.After != nil {
+		whereClause += fmt.Sprintf(" AND (COALESCE(t.start_time, t.server_received_at), t.id) < ($%d, $%d)", argNum, argNum+1)
+		args = append(args, filter.After.StartedAt, filter.After.ID)
+		argNum += 2
 	}
 
 	// Main query with limit and offset
@@ -303,6 +319,60 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	}
 
 	return result, nil
+}
+
+// SearchSpans implements store.Store. A span matches when its name and status message
+// together have the query's word stems, or when its name, status message or span_id
+// contains the query (ILIKE). search_vector indexes the name only, so the stems of a
+// status message are computed per span; few spans have one. The snippet is ts_headline
+// over the name and status message, which marks the stems of the query between « and »;
+// a span that matched by ILIKE only gets the text without marks. Spans rank by ts_rank
+// of the name, then newest first.
+func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]store.SpanMatch, error) {
+	conditions, err := search.Validate()
+	if err != nil {
+		return nil, err
+	}
+	query := strings.TrimSpace(search.Query)
+	if query == "" {
+		return nil, nil
+	}
+	args := []any{search.Scope.ProjectID(), query, "%" + escapeLike(query) + "%", search.Limit, search.Offset}
+	onTrace, onSpan := conditionsSQL(conditions, &args)
+	where := append([]string{
+		"s.project_id = $1",
+		`(s.search_vector @@ q.query
+			OR (s.status_message IS NOT NULL AND to_tsvector('english', s.name || ' ' || s.status_message) @@ q.query)
+			OR s.name ILIKE $3 OR s.status_message ILIKE $3 OR s.span_id ILIKE $3)`,
+	}, append(onTrace, onSpan...)...)
+	rows, err := s.pool.Query(ctx, `
+		SELECT s.id, s.trace_id, s.span_id, s.name, s.type, s.status, s.status_message, s.model, s.provider,
+		       s.start_time, s.duration_ms,
+		       ts_headline('english', concat_ws(' ', s.name, s.status_message), q.query,
+		                   'StartSel=«, StopSel=», MaxWords=12, MinWords=4')
+		FROM spans s
+		JOIN traces t ON t.id = s.trace_id
+		CROSS JOIN plainto_tsquery('english', $2) AS q(query)
+		WHERE `+strings.Join(where, " AND ")+`
+		ORDER BY ts_rank(s.search_vector, q.query) DESC, s.start_time DESC, s.id DESC
+		LIMIT $4 OFFSET $5`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search spans: %w", err)
+	}
+	defer rows.Close()
+	var matches []store.SpanMatch
+	for rows.Next() {
+		var m store.SpanMatch
+		if err := rows.Scan(&m.ID, &m.TraceID, &m.SpanID, &m.Name, &m.Type, &m.Status, &m.StatusMessage, &m.Model,
+			&m.Provider, &m.StartTime, &m.DurationMs, &m.Snippet); err != nil {
+			return nil, fmt.Errorf("scan span: %w", err)
+		}
+		matches = append(matches, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate spans: %w", err)
+	}
+	return matches, nil
 }
 
 // likeEscaper makes a search string match only itself inside a LIKE pattern, where
