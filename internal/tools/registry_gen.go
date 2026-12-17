@@ -170,4 +170,36 @@ var Registry = []Tool{
 			{Source: "trace.metadata", Path: []string{"traces", "*", "metadata"}},
 		},
 	},
+	{
+		Name:           "search_spans",
+		Description:    "Keyword search over span names, status messages and span ids, with the same filters as search_traces. Returns trace and span ids, a snippet of the match and a deep link.",
+		ReadOnly:       true,
+		MaxResultBytes: 24000,
+		Method:         "POST",
+		Path:           "/api/spans/search",
+		Paging:         "cursor",
+		BodyParams:     []string{"cursor", "filters", "limit", "query"},
+		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"cursor\":{\"description\":\"The next_cursor of the previous page\",\"type\":\"string\"},\"filters\":{\"items\":{\"additionalProperties\":false,\"description\":\"One condition: field op value. The ops a field takes depend on its type:\\ntext fields (name, user_id, environment, release, model, provider,\\nengine_instance_key, engine_definition_name, engine_definition_version,\\nengine_child_key) take eq, ne, in, contains (a case-insensitive substring) and\\nexists; enum fields (status, kind, engine_run_status, engine_projection_state)\\ntake eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,\\nengine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,\\ntotal_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,\\ngte and lte; start_time takes gte and lte; tags takes contains (has the tag).\\nne also keeps rows where the field has no value. A filter on an engine field\\nkeeps engine runs only.\\n\",\"properties\":{\"field\":{\"description\":\"status is running, completed or failed. kind is the span kind: llm, tool,\\nchain, agent, retrieval, embedding, generation, evaluator, guardrail or\\ncustom. kind, model and provider test a span; the other\\nfields test the trace. start_time is the trace start, or the time the server\\nreceived it. session_id is the session's id (a UUID), not its external id.\\nduration_ms has no value while a trace runs.\\n\",\"enum\":[\"status\",\"name\",\"user_id\",\"session_id\",\"environment\",\"release\",\"tags\",\"start_time\",\"duration_ms\",\"total_cost\",\"tokens_in\",\"tokens_out\",\"error_count\",\"kind\",\"model\",\"provider\",\"engine_run_id\",\"engine_parent_run_id\",\"engine_root_run_id\",\"engine_instance_key\",\"engine_definition_name\",\"engine_definition_version\",\"engine_run_status\",\"engine_child_key\",\"engine_child_depth\",\"engine_projection_state\"],\"type\":\"string\"},\"op\":{\"enum\":[\"eq\",\"ne\",\"in\",\"gte\",\"lte\",\"contains\",\"exists\"],\"type\":\"string\"},\"value\":{\"description\":\"A string or a number; a list of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.\"}},\"required\":[\"field\",\"op\"],\"type\":\"object\"},\"type\":\"array\"},\"limit\":{\"default\":20,\"maximum\":100,\"minimum\":1,\"type\":\"integer\"},\"query\":{\"description\":\"Keywords; a span matches when its name, status message and span id hold every word\",\"minLength\":1,\"type\":\"string\"}},\"required\":[\"query\"],\"type\":\"object\"}"),
+		Entities: []Entity{
+			{Kind: "span", Path: []string{"spans", "*"}},
+		},
+		Untrusted: []UntrustedField{
+			{Source: "span.error_message", Path: []string{"spans", "*", "error_message"}},
+			{Source: "span.snippet", Path: []string{"spans", "*", "snippet"}},
+		},
+	},
+	{
+		Name:           "search_traces",
+		Description:    "Find traces with typed filters and an optional keyword query. Returns ids, rollups (duration, spans, errors, cost, tokens) and deep links.",
+		ReadOnly:       true,
+		MaxResultBytes: 24000,
+		Method:         "POST",
+		Path:           "/api/traces/search",
+		Paging:         "cursor",
+		BodyParams:     []string{"cursor", "filters", "limit", "query"},
+		InputSchema:    json.RawMessage("{\"additionalProperties\":false,\"properties\":{\"cursor\":{\"description\":\"The next_cursor of the previous page\",\"type\":\"string\"},\"filters\":{\"items\":{\"additionalProperties\":false,\"description\":\"One condition: field op value. The ops a field takes depend on its type:\\ntext fields (name, user_id, environment, release, model, provider,\\nengine_instance_key, engine_definition_name, engine_definition_version,\\nengine_child_key) take eq, ne, in, contains (a case-insensitive substring) and\\nexists; enum fields (status, kind, engine_run_status, engine_projection_state)\\ntake eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,\\nengine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,\\ntotal_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,\\ngte and lte; start_time takes gte and lte; tags takes contains (has the tag).\\nne also keeps rows where the field has no value. A filter on an engine field\\nkeeps engine runs only.\\n\",\"properties\":{\"field\":{\"description\":\"status is running, completed or failed. kind is the span kind: llm, tool,\\nchain, agent, retrieval, embedding, generation, evaluator, guardrail or\\ncustom. kind, model and provider test a span; the other\\nfields test the trace. start_time is the trace start, or the time the server\\nreceived it. session_id is the session's id (a UUID), not its external id.\\nduration_ms has no value while a trace runs.\\n\",\"enum\":[\"status\",\"name\",\"user_id\",\"session_id\",\"environment\",\"release\",\"tags\",\"start_time\",\"duration_ms\",\"total_cost\",\"tokens_in\",\"tokens_out\",\"error_count\",\"kind\",\"model\",\"provider\",\"engine_run_id\",\"engine_parent_run_id\",\"engine_root_run_id\",\"engine_instance_key\",\"engine_definition_name\",\"engine_definition_version\",\"engine_run_status\",\"engine_child_key\",\"engine_child_depth\",\"engine_projection_state\"],\"type\":\"string\"},\"op\":{\"enum\":[\"eq\",\"ne\",\"in\",\"gte\",\"lte\",\"contains\",\"exists\"],\"type\":\"string\"},\"value\":{\"description\":\"A string or a number; a list of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.\"}},\"required\":[\"field\",\"op\"],\"type\":\"object\"},\"type\":\"array\"},\"limit\":{\"default\":20,\"maximum\":100,\"minimum\":1,\"type\":\"integer\"},\"query\":{\"description\":\"Keywords; a trace matches when it or one of its spans has every word\",\"type\":\"string\"}},\"type\":\"object\"}"),
+		Entities: []Entity{
+			{Kind: "trace", Path: []string{"traces", "*"}},
+		},
+	},
 }
