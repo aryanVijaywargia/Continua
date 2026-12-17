@@ -2001,6 +2001,7 @@ export interface components {
         };
         TraceList: {
             traces: components["schemas"]["Trace"][];
+            /** @description The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound. */
             total: number;
         };
         /** @description A span without its payloads. has_input and has_output tell whether a
@@ -2327,7 +2328,7 @@ export interface components {
         };
         TraceSearchResponse: {
             traces: components["schemas"]["TraceSearchHit"][];
-            /** @description The number of matching traces over every page */
+            /** @description The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound. */
             total: number;
             /** @description Pass as cursor to read the next page; absent on the last page */
             next_cursor?: string;
@@ -2370,6 +2371,7 @@ export interface components {
         };
         SessionList: {
             sessions: components["schemas"]["Session"][];
+            /** @description The number of matching sessions over every page. In a tool result of a project that redacts, q makes it a lower bound. */
             total: number;
         };
         SessionNarrativeResponse: {
@@ -6107,7 +6109,7 @@ export interface operations {
             query?: {
                 /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
-                /** @description Character offset in the payload text where the window starts. */
+                /** @description Character offset in the payload text where the window starts. In redacted text, a placeholder such as [SECRET_1] counts as one character. */
                 offset?: number;
                 /** @description Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars. */
                 max_chars?: number;

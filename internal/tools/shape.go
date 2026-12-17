@@ -35,14 +35,14 @@ const (
 // payload's JSON (a string payload as it is). With OmitPayloads, the payloads go and
 // omitted_payloads lists their sources.
 func (d *Dispatcher) decorate(t *Tool, projectID uuid.UUID, body []byte) (map[string]any, error) {
-	if d.redact != nil {
-		body = []byte(d.redact(string(body)))
+	root, err := decode(body)
+	if err != nil {
+		return nil, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var root any
-	if err := dec.Decode(&root); err != nil {
-		return nil, fmt.Errorf("decode the answer: %w", err)
+	if d.redact != nil {
+		if root, err = d.redactAnswer(t, root); err != nil {
+			return nil, err
+		}
 	}
 	for _, e := range t.Entities {
 		root = visit(root, e.Path, func(v any) any {
@@ -56,7 +56,6 @@ func (d *Dispatcher) decorate(t *Tool, projectID uuid.UUID, body []byte) (map[st
 	}
 	var omitted []string
 	for _, u := range t.Untrusted {
-		var err error
 		root = visit(root, u.Path, func(v any) any {
 			if v == nil {
 				return nil
@@ -90,6 +89,54 @@ func (d *Dispatcher) decorate(t *Tool, projectID uuid.UUID, body []byte) (map[st
 		obj["omitted_payloads"] = slices.Compact(omitted)
 	}
 	return obj, nil
+}
+
+func decode(body []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var root any
+	if err := dec.Decode(&root); err != nil {
+		return nil, fmt.Errorf("decode the answer: %w", err)
+	}
+	return root, nil
+}
+
+// redactAnswer redacts an answer, except for the text that the API handler cut from
+// redacted text (handlerRedacts). A cut can make that text look like another value, such
+// as a part of a long number like a phone number, and a window must not lose it.
+func (d *Dispatcher) redactAnswer(t *Tool, root any) (any, error) {
+	var kept []any
+	for _, u := range t.Untrusted {
+		if handlerRedacts(u.Source) {
+			root = visit(root, u.Path, func(v any) any {
+				kept = append(kept, v)
+				return nil
+			})
+		}
+	}
+	body, err := encode(root)
+	if err != nil {
+		return nil, err
+	}
+	if root, err = decode([]byte(d.redact(string(body)))); err != nil {
+		return nil, err
+	}
+	for _, u := range t.Untrusted {
+		if handlerRedacts(u.Source) {
+			root = visit(root, u.Path, func(any) any {
+				v := kept[0]
+				kept = kept[1:]
+				return v
+			})
+		}
+	}
+	return root, nil
+}
+
+// handlerRedacts reports a field that its API handler makes from redacted text: a window
+// of a payload, and a snippet around a match.
+func handlerRedacts(source string) bool {
+	return source == "span.payload" || source == "span.snippet"
 }
 
 // cutError cuts error text to maxErrorChars characters.

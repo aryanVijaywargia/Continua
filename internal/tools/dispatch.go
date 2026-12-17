@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"github.com/continua-ai/continua/internal/ai/redact"
 )
 
 // ErrUnknownTool reports a call of a name that no tool has.
@@ -70,10 +72,11 @@ func LinkBase(base string) Option {
 	return func(d *Dispatcher) { d.linkBase = base }
 }
 
-// Redact passes each answer, a JSON document, through redact before it is shaped, so
-// that no cut splits a secret and no url holds one.
-func Redact(redact func(string) string) Option {
-	return func(d *Dispatcher) { d.redact = redact }
+// Redact passes each answer, a JSON document, through clean before it is shaped, so
+// that no cut splits a secret and no url holds one. The API handlers that cut, mark or
+// search text get clean too (redact.NewContext) and use it before they do.
+func Redact(clean func(string) string) Option {
+	return func(d *Dispatcher) { d.redact = clean }
 }
 
 // OmitPayloads leaves every untrusted field out of the results, except error text,
@@ -233,6 +236,9 @@ func (d *Dispatcher) serve(ctx context.Context, t *Tool, projectID uuid.UUID, in
 			return nil, fmt.Errorf("%w: %w", ErrInvalidArguments, err)
 		}
 		body = bytes.NewReader(encoded)
+	}
+	if d.redact != nil {
+		ctx = redact.NewContext(ctx, d.redact)
 	}
 	// The loopback host passes the router's Host check, as a local client does.
 	req, err := http.NewRequestWithContext(ctx, t.Method, "http://localhost"+path+"?"+query.Encode(), body)

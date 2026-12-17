@@ -2567,7 +2567,7 @@ paths:
         - $ref: '#/components/parameters/SelectedProjectId'
         - name: offset
           in: query
-          description: Character offset in the payload text where the window starts.
+          description: Character offset in the payload text where the window starts. In redacted text, a placeholder such as [SECRET_1] counts as one character.
           x-continua-payload-free: []
           schema:
             type: integer
@@ -4389,6 +4389,7 @@ components:
             $ref: '#/components/schemas/Trace'
         total:
           type: integer
+          description: The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound.
     Span:
       type: object
       x-continua-entity: span
@@ -5137,7 +5138,7 @@ components:
             $ref: '#/components/schemas/TraceSearchHit'
         total:
           type: integer
-          description: The number of matching traces over every page
+          description: The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound.
         next_cursor:
           type: string
           description: Pass as cursor to read the next page; absent on the last page
@@ -5248,6 +5249,7 @@ components:
             $ref: '#/components/schemas/Session'
         total:
           type: integer
+          description: The number of matching sessions over every page. In a tool result of a project that redacts, q makes it a lower bound.
     SessionNarrativeResponse:
       type: object
       required:
@@ -5403,6 +5405,7 @@ components:
         link_kind:
           type: string
           description: Optional metadata-provided lineage classification string.
+          x-continua-untrusted: trace.metadata
     ComparisonTooLargeError:
       type: object
       required:

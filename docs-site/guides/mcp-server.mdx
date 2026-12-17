@@ -160,9 +160,21 @@ with or without payloads. The agent sees a placeholder such as `[SECRET_1]` or `
 Over stdio, a value keeps its placeholder until the process ends. Over `/v1/mcp`, the
 numbers start again in each result.
 
-Redaction is best effort. A secret that matches no known pattern goes through. A search
-matches the original text, so an agent that makes many guesses with `find_in_trace` or
-`grep` can work out a value behind a placeholder.
+Continua redacts a text before it cuts, marks or searches it, so a window, a snippet or the
+start of an error message never shows a part of a value behind a placeholder. In the
+`offset` of `get_span`, a placeholder counts as one character.
+
+Searches match what the agent sees:
+
+- `find_in_trace` and `grep` search the redacted text.
+- A search with `query`, `q` or a `contains` filter leaves out a trace, span or session that
+  matches only in a redacted value. `total` then counts the matches up to the page that you
+  read, and one more when another page follows.
+- A search for a whole redacted value, such as an email address in `user_id`, fails and says
+  why. To search for such values, turn the setting off.
+
+Redaction is best effort. A secret that matches no known pattern goes through. A search that
+leaves out many matches takes longer, so its time can tell an agent that such matches exist.
 
 ## Traces can hold hostile text
 

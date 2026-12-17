@@ -2192,7 +2192,9 @@ type SessionCompareResponse struct {
 // SessionList defines model for SessionList.
 type SessionList struct {
 	Sessions []Session `json:"sessions"`
-	Total    int       `json:"total"`
+
+	// Total The number of matching sessions over every page. In a tool result of a project that redacts, q makes it a lower bound.
+	Total int `json:"total"`
 }
 
 // SessionNarrativeLineage defines model for SessionNarrativeLineage.
@@ -2750,6 +2752,7 @@ type TraceFindResult struct {
 
 // TraceList defines model for TraceList.
 type TraceList struct {
+	// Total The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound.
 	Total  int     `json:"total"`
 	Traces []Trace `json:"traces"`
 }
@@ -2794,7 +2797,7 @@ type TraceSearchResponse struct {
 	// NextCursor Pass as cursor to read the next page; absent on the last page
 	NextCursor *string `json:"next_cursor,omitempty"`
 
-	// Total The number of matching traces over every page
+	// Total The number of matching traces over every page. In a tool result of a project that redacts, a query or a contains filter makes it a lower bound.
 	Total  int              `json:"total"`
 	Traces []TraceSearchHit `json:"traces"`
 }
@@ -3138,7 +3141,7 @@ type GetSpanPayloadParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// Offset Character offset in the payload text where the window starts.
+	// Offset Character offset in the payload text where the window starts. In redacted text, a placeholder such as [SECRET_1] counts as one character.
 	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 
 	// MaxChars Most characters to return in the window. A window also ends at 23000 bytes of JSON text, so follow next_offset, not offset plus max_chars.
