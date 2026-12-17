@@ -159,10 +159,10 @@ func TestSearchRanksByBM25(t *testing.T) {
 		SpanID: "s-2", Name: "fetch",
 		StatusMessage: testutil.Ptr("the upstream service answered slowly and then a timeout ended the long request"),
 	})
-	// A part of a span id matches without a word: no snippet, and last.
+	// A part of a word matches without a whole word: no snippet, and last.
 	seed("t-3", "other", t0Time().Add(2*time.Minute), store.UpsertSpanParams{SpanID: "abc-timeoutx-1", Name: "other"})
 
-	traces, err := s.ListTracesFiltered(ctx, store.TraceFilter{Scope: scope, Query: "timeout", Limit: 10})
+	traces, err := s.ListTracesFiltered(ctx, store.TraceFilter{Scope: scope, Query: "timeout", ByRank: true, Limit: 10})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"t-1", "t-2", "t-3"}, traceExternalIDs(traces.Traces))
 
@@ -178,6 +178,62 @@ func TestSearchRanksByBM25(t *testing.T) {
 		{"s-2", testutil.Ptr("the upstream service answered slowly and then a «timeout» ended the long…")},
 		{"abc-timeoutx-1", (*string)(nil)},
 	}, got)
+}
+
+// Without ByRank, each group of equal matches is newest first, also when an older trace
+// has a better rank: the console refreshes its search and shows a new trace on top.
+func TestSearchListsEachGroupNewestFirst(t *testing.T) {
+	t.Parallel()
+	s := openStore(t, filepath.Join(t.TempDir(), "continua.db"))
+	projectID := testutil.CreateProject(t, s).ID
+	at := t0Time()
+	for _, group := range []struct{ id, traceName, spanName string }{
+		{"exact", "timeout", "fetch"},
+		{"contains", "timeout retry", "fetch"},
+		{"span", "other", "timeout"},
+	} {
+		// The longer id of the newer trace and its span gives them the lower rank.
+		for _, id := range []string{group.id, group.id + " with a longer id than the older trace"} {
+			at = at.Add(time.Minute)
+			trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
+				ProjectID: projectID, TraceID: id, Name: &group.traceName, StartTime: &at,
+			})
+			testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
+				ProjectID: projectID, TraceID: trace.ID, SpanID: id, Name: group.spanName, Type: "default",
+				Status: "completed", Level: "default", StartTime: at,
+			})
+		}
+	}
+	result, err := s.ListTracesFiltered(context.Background(), store.TraceFilter{Scope: store.BoundScope(projectID), Query: "timeout", Limit: 10})
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"exact with a longer id than the older trace", "exact",
+		"contains with a longer id than the older trace", "contains",
+		"span with a longer id than the older trace", "span",
+	}, traceExternalIDs(result.Traces))
+}
+
+// An exported file has its trace in fts_meta before any server writes to it.
+func TestExportTraceIndexesTheTrace(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	s := openStore(t, filepath.Join(dir, "continua.db"))
+	projectID := testutil.CreateProject(t, s).ID
+	// The exported rows get other rowids than they have in the store.
+	for _, id := range []string{"t-1", "t-2"} {
+		trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{ProjectID: projectID, TraceID: id, Name: testutil.Ptr("checkout " + id)})
+		testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
+			ProjectID: projectID, TraceID: trace.ID, SpanID: "s-" + id, Name: "charge", Type: "tool", Status: "completed",
+			Level: "default", StartTime: t0Time(),
+		})
+	}
+	dest := filepath.Join(dir, "export.db")
+	_, err := s.ExportTrace(context.Background(), "t-2", dest)
+	require.NoError(t, err)
+	assert.Equal(t, [][4]any{
+		{"trace", "checkout t-2", nil, "t-2"},
+		{"span", "charge", nil, "s-t-2"},
+	}, ftsRows(t, openFile(t, dest)))
 }
 
 // A query is words, never FTS5 syntax, so no query fails.

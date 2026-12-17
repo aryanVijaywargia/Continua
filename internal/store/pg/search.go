@@ -18,10 +18,7 @@ import (
 //nolint:gocritic // Pass-by-value keeps this immutable and avoids accidental caller mutation.
 func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter) (store.TraceSearchResult, error) {
 	result := store.TraceSearchResult{}
-	if err := filter.Validate(); err != nil {
-		return result, err
-	}
-	conditions, err := store.ValidateFilters(filter.Filters)
+	conditions, err := filter.Validate()
 	if err != nil {
 		return result, err
 	}
@@ -249,6 +246,12 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 		orderByClause = fmt.Sprintf("sort_time %s, t.id %s", sortDirectionSQL, idDirectionSQL)
 	}
 
+	if filter.After != nil {
+		whereClause += fmt.Sprintf(" AND (COALESCE(t.start_time, t.server_received_at), t.id) < ($%d, $%d)", argNum, argNum+1)
+		args = append(args, filter.After.StartedAt, filter.After.ID)
+		argNum += 2
+	}
+
 	// Main query with limit and offset
 	limitArg := argNum
 	offsetArg := argNum + 1
@@ -326,7 +329,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 // a span that matched by ILIKE only gets the text without marks. Spans rank by ts_rank
 // of the name, then newest first.
 func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]store.SpanMatch, error) {
-	conditions, err := store.ValidateFilters(search.Filters)
+	conditions, err := search.Validate()
 	if err != nil {
 		return nil, err
 	}

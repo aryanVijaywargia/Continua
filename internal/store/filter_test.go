@@ -2,7 +2,9 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +16,7 @@ import (
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-func TestValidateFiltersRejects(t *testing.T) {
+func TestValidateTraceFiltersRejects(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		filter store.Filter
@@ -40,25 +42,57 @@ func TestValidateFiltersRejects(t *testing.T) {
 		{store.Filter{Field: store.FieldUserID, Op: store.OpIn, Value: "alice"}, "filters[0]: in takes a non-empty list"},
 		{store.Filter{Field: store.FieldUserID, Op: store.OpIn, Value: []any{"alice", 2.0}}, "filters[0]: field user_id takes a string"},
 		{store.Filter{Field: store.FieldUserID, Op: store.OpExists, Value: "yes"}, "filters[0]: exists takes true or false"},
+		{store.Filter{Field: store.FieldUserID, Op: store.OpIn, Value: slices.Repeat([]any{"a"}, 501)}, "filters[0]: in takes at most 500 values"},
+		{store.Filter{Field: store.FieldName, Op: store.OpContains, Value: strings.Repeat("é", 1001)}, "filters[0]: the value of field name has more than 1000 characters"},
+		{store.Filter{Field: store.FieldTags, Op: store.OpContains, Value: "a\x00b"}, "filters[0]: the value of field tags has a NUL character"},
+		{store.Filter{Field: "trace_status", Op: store.OpEq, Value: "failed"}, `filters[0]: unknown field "trace_status"`},
 	}
 	for _, tt := range tests {
-		_, err := store.ValidateFilters([]store.Filter{tt.filter})
+		_, err := store.ValidateTraceFilters([]store.Filter{tt.filter})
 		var filterErr *store.FilterError
 		require.ErrorAs(t, err, &filterErr, tt.want)
 		assert.EqualError(t, err, tt.want)
 	}
 
-	_, err := store.ValidateFilters([]store.Filter{
+	_, err := store.ValidateTraceFilters([]store.Filter{
 		{Field: store.FieldName, Op: store.OpEq, Value: "a"},
 		{Field: store.FieldName, Op: store.OpLte, Value: "a"},
 	})
 	assert.EqualError(t, err, `filters[1]: field name takes the ops eq, ne, in, contains, exists, not "lte"`)
+
+	_, err = store.ValidateTraceFilters(make([]store.Filter, 51))
+	assert.EqualError(t, err, "filters[50]: a search takes at most 50 filters")
 }
 
-func TestValidateFiltersConverts(t *testing.T) {
+// In a span search a name that a trace and a span share is the span's, and trace_ before
+// it gives the trace's.
+func TestValidateSpanFilters(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[store.FilterField]store.Condition{
+		"status":       {Field: store.FieldStatus, OnSpan: true},
+		"trace_status": {Field: store.FieldStatus},
+		"kind":         {Field: store.FieldKind, OnSpan: true},
+	} {
+		value := map[store.FilterField]string{store.FieldStatus: "failed", store.FieldKind: "llm"}[want.Field]
+		want.Op, want.Values = store.OpEq, []any{value}
+		conditions, err := store.ValidateSpanFilters([]store.Filter{{Field: name, Op: store.OpEq, Value: value}})
+		require.NoError(t, err)
+		assert.Equal(t, []store.Condition{want}, conditions)
+	}
+
+	// Only the shared names take the prefix.
+	for _, name := range []store.FilterField{"trace_user_id", "trace_kind", "trace_", "trace_trace_status"} {
+		_, err := store.ValidateSpanFilters([]store.Filter{{Field: name, Op: store.OpEq, Value: "a"}})
+		assert.EqualError(t, err, fmt.Sprintf("filters[0]: unknown field %q", name))
+	}
+	_, err := store.ValidateSpanFilters([]store.Filter{{Field: "trace_name", Op: store.OpGte, Value: "a"}})
+	assert.EqualError(t, err, `filters[0]: field trace_name takes the ops eq, ne, in, contains, exists, not "gte"`)
+}
+
+func TestValidateTraceFiltersConverts(t *testing.T) {
 	t.Parallel()
 	sessionID := uuid.New()
-	conditions, err := store.ValidateFilters([]store.Filter{
+	conditions, err := store.ValidateTraceFilters([]store.Filter{
 		{Field: store.FieldStatus, Op: store.OpIn, Value: []any{"FAILED", "running"}},
 		{Field: store.FieldDurationMs, Op: store.OpGte, Value: 1500.0},
 		{Field: store.FieldStartTime, Op: store.OpLte, Value: "2026-12-01T14:30:00+05:30"},
@@ -72,11 +106,10 @@ func TestValidateFiltersConverts(t *testing.T) {
 		{Field: store.FieldDurationMs, Op: store.OpGte, Values: []any{int64(1500)}},
 		{Field: store.FieldStartTime, Op: store.OpLte, Values: conditions[2].Values},
 		{Field: store.FieldSessionID, Op: store.OpEq, Values: []any{sessionID}},
-		{Field: store.FieldModel, Op: store.OpExists, Set: true},
+		{Field: store.FieldModel, OnSpan: true, Op: store.OpExists, Set: true},
 		{Field: store.FieldEngineRunID, Op: store.OpExists, Set: false},
 	}, conditions)
 	assert.True(t, conditions[2].Values[0].(time.Time).Equal(time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)))
-	assert.True(t, conditions[4].OnSpan())
 	assert.True(t, conditions[5].OnEngineRun())
 }
 
@@ -356,13 +389,131 @@ func TestStores_SearchSpans(t *testing.T) {
 	assert.Equal(t, []string{"pay-123"}, spanIDs(search("card issuer")), "every word")
 	assert.Equal(t, []string{"pay-123"}, spanIDs(search("ay-12")), "a part of a span id")
 	assert.Equal(t, []string{"llm-1"}, spanIDs(search("card", store.Filter{Field: store.FieldKind, Op: store.OpEq, Value: "llm"})), "a span filter")
-	assert.Equal(t, []string{"pay-123"}, spanIDs(search("card", store.Filter{Field: store.FieldStatus, Op: store.OpEq, Value: "failed"})), "a trace filter")
+	assert.Equal(t, []string{"pay-123"}, spanIDs(search("card", store.Filter{Field: "trace_status", Op: store.OpEq, Value: "failed"})), "a trace filter")
 	assert.Empty(t, search("refund"))
 	assert.Empty(t, search(" "), "a blank query finds no span")
 
 	page, err := s.SearchSpans(ctx, store.SpanSearch{Scope: scope, Query: "card", Limit: 1, Offset: 1})
 	require.NoError(t, err)
 	assert.Len(t, page, 1)
+}
+
+// Each field that a trace and a span share, in a span search: the plain name tests the
+// span, and the name with the prefix trace_ its trace. Every value of the span differs
+// from the one of its trace.
+func TestStores_SpanSearchFilters(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	projectID := testutil.CreateProject(t, s).ID
+	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
+		ProjectID: projectID, TraceID: "t", Name: testutil.Ptr("checkout"), UserID: testutil.Ptr("alice"), Status: "completed",
+		StartTime: testutil.Ptr(t0), EndTime: testutil.Ptr(t0.Add(10 * time.Second)),
+	})
+	for i, span := range []store.UpsertSpanParams{
+		{SpanID: "failed", Status: "failed", EndTime: testutil.Ptr(t0.Add(3 * time.Second)), PromptTokens: testutil.Ptr[int64](30), CompletionTokens: testutil.Ptr[int64](3), TotalCost: testutil.Ptr(0.3)},
+		{SpanID: "completed", Status: "completed", EndTime: testutil.Ptr(t0.Add(4 * time.Second)), PromptTokens: testutil.Ptr[int64](70), CompletionTokens: testutil.Ptr[int64](7), TotalCost: testutil.Ptr(0.7)},
+		{SpanID: "running", Status: "running"},
+	} {
+		span.ProjectID, span.TraceID, span.Type, span.Level = projectID, trace.ID, "tool", "default"
+		span.Name, span.StartTime = "step "+span.SpanID, t0.Add(time.Duration(i+1)*time.Second)
+		testutil.UpsertSpan(t, s, &span)
+	}
+	require.NoError(t, s.WithTx(ctx, func(tx store.Tx) error { return tx.RollupTrace(ctx, trace.ID) }))
+
+	all := []string{"running", "completed", "failed"} // newest first
+	tests := []struct {
+		field store.FilterField
+		op    store.FilterOp
+		value any
+		want  []string
+	}{
+		{"status", store.OpEq, "failed", []string{"failed"}},
+		{"status", store.OpEq, "running", []string{"running"}},
+		{"trace_status", store.OpEq, "completed", all},
+		{"trace_status", store.OpEq, "failed", nil},
+		{"name", store.OpContains, "fail", []string{"failed"}},
+		{"trace_name", store.OpEq, "checkout", all},
+		{"start_time", store.OpGte, t0.Add(2 * time.Second).Format(time.RFC3339), []string{"running", "completed"}},
+		{"trace_start_time", store.OpGte, t0.Add(2 * time.Second).Format(time.RFC3339), nil},
+		{"duration_ms", store.OpEq, 2000.0, []string{"completed", "failed"}},
+		{"trace_duration_ms", store.OpEq, 10000.0, all},
+		{"total_cost", store.OpGte, 0.5, []string{"completed"}},
+		{"trace_total_cost", store.OpGte, 1.0, all},
+		{"tokens_in", store.OpLte, 30.0, []string{"failed"}},
+		{"trace_tokens_in", store.OpEq, 100.0, all},
+		{"tokens_out", store.OpEq, 7.0, []string{"completed"}},
+		{"trace_tokens_out", store.OpEq, 10.0, all},
+		{"user_id", store.OpEq, "alice", all},
+	}
+	for _, tt := range tests {
+		matches, err := s.SearchSpans(ctx, store.SpanSearch{
+			Scope: store.BoundScope(projectID), Query: "step", Limit: 10,
+			Filters: []store.Filter{{Field: tt.field, Op: tt.op, Value: tt.value}},
+		})
+		require.NoError(t, err, tt.field)
+		var got []string
+		for i := range matches {
+			got = append(got, matches[i].SpanID)
+		}
+		assert.Equal(t, tt.want, got, "%s %s %v", tt.field, tt.op, tt.value)
+	}
+}
+
+// Both searches match a part of a word in a span's name and status message, without
+// case. A CJK text has no spaces, so a word in it is always a part.
+func TestStores_SearchMatchesPartOfAWord(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	projectID := testutil.CreateProject(t, s).ID
+	scope := store.BoundScope(projectID)
+	trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{ProjectID: projectID, TraceID: "t"})
+	testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
+		ProjectID: projectID, TraceID: trace.ID, SpanID: "s", Name: "查询订单状态", Type: "tool", Status: "failed",
+		StatusMessage: testutil.Ptr("ReadTimeoutError: 100% of the reads timed out 请求超时了"), Level: "default", StartTime: t0,
+	})
+	for query, want := range map[string]int{
+		"timeout": 1, "订单": 1, "超时": 1, "100% of": 1, "% of": 1, "0_ of": 0, "refund": 0,
+	} {
+		traces, err := s.ListTracesFiltered(ctx, store.TraceFilter{Scope: scope, Query: query, Limit: 10})
+		require.NoError(t, err)
+		assert.Len(t, traces.Traces, want, "traces for %q", query)
+		spans, err := s.SearchSpans(ctx, store.SpanSearch{Scope: scope, Query: query, Limit: 10})
+		require.NoError(t, err)
+		assert.Len(t, spans, want, "spans for %q", query)
+	}
+}
+
+// After gives the traces that follow a trace, also when traces have the same start or
+// none, and the total of every page.
+func TestStores_TracesAfterAPosition(t *testing.T) {
+	s := testutil.NewStore(t)
+	projectID := testutil.CreateProject(t, s).ID
+	for i := range 6 {
+		params := store.UpsertTraceParams{ProjectID: projectID, TraceID: fmt.Sprintf("t%d", i)}
+		if i > 0 {
+			params.StartTime = testutil.Ptr(t0.Add(time.Duration(i/3) * time.Second))
+		}
+		testutil.UpsertTrace(t, s, &params)
+	}
+	list := func(limit int32, after *store.TracePosition) store.TraceSearchResult {
+		t.Helper()
+		result, err := s.ListTracesFiltered(context.Background(), store.TraceFilter{
+			Scope: store.BoundScope(projectID), Limit: limit, After: after,
+		})
+		require.NoError(t, err)
+		return result
+	}
+	all := list(10, nil).Traces
+	require.Len(t, all, 6)
+	for i := range all {
+		startedAt := all[i].ServerReceivedAt
+		if all[i].StartTime != nil {
+			startedAt = *all[i].StartTime
+		}
+		page := list(10, &store.TracePosition{StartedAt: startedAt, ID: all[i].ID})
+		assert.Equal(t, traceExternalIDs(all[i+1:]), traceExternalIDs(page.Traces))
+		assert.Equal(t, int64(6), page.Total)
+	}
 }
 
 // The kind filter finds each span type under the kind that the API reports for it.

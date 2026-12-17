@@ -48,9 +48,9 @@
 //     the trace row only (#522).
 //   - Search finds words with the FTS5 table fts_meta, which folds case and diacritics
 //     but has no stemmer: "checkouts" does not match "checkout", where Postgres matches
-//     word stems (#614). The substring match of the trace search is a LIKE, whose case
-//     folding covers ASCII letters only, and the span search matches a substring of the
-//     span_id only, where Postgres also matches one of the name and status message (see
+//     word stems (#614). The substring match is a LIKE, whose case folding covers ASCII
+//     letters only. A trace search is newest first in each group of matches unless
+//     filter.ByRank is set, where Postgres always ranks the matches (see
 //     ListTracesFiltered and SearchSpans).
 //   - A JSON document reads back as the text that was stored. Postgres jsonb reformats
 //     it and reorders its keys.

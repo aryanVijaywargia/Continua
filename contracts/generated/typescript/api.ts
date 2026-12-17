@@ -1158,12 +1158,23 @@ export interface paths {
         put?: never;
         /**
          * Search traces
-         * @description Finds traces with typed filters and an optional keyword query, best match first
-         *     when there is a query and newest first otherwise. The query matches the words of
-         *     trace names, ids, user ids and session ids, and of span names, status messages and
-         *     span ids; it also matches part of an id. Each filter tests one field; a trace must
-         *     pass all of them. The span fields (kind, model, provider) keep a trace when one of
-         *     its spans passes all of them.
+         * @description Finds traces with typed filters and an optional keyword query. Each filter tests
+         *     one field; a trace must pass all of them. The span fields (kind, model, provider)
+         *     keep a trace when one of its spans passes all of the filters on them.
+         *
+         *     Without a query the newest trace is first, and a cursor continues after the last
+         *     trace of its page. With a query, the traces with a field equal to it are first,
+         *     then the traces that match in their own fields, then those that match in a span
+         *     only; the best match is first in each group. New traces change the ranks, so with
+         *     a query a trace can move between two pages.
+         *
+         *     A query matches, without case, as a part of the trace's name, trace_id, user id
+         *     or session external id, or of a span's name, status message or span id. A query
+         *     of 8 to 36 hex digits and dashes also matches as a part of the trace's id. A
+         *     query also matches word by word, in any order. On the default SQLite store, every
+         *     word must be in those fields of the trace, or of one span; a word matches without
+         *     case and accents, but not by its stem. On a Postgres store, a word matches by its
+         *     English stem, and only in the trace's name and user id, or in a span's name.
          *
          */
         post: operations["searchTraces"];
@@ -1184,11 +1195,17 @@ export interface paths {
         put?: never;
         /**
          * Search spans by keyword
-         * @description Finds spans whose name, status message or span id has the words of the query,
-         *     best match first, with a snippet that shows each matched word between « and ».
-         *     The query also matches part of a span id; such a span can have no snippet. The
-         *     filters are those of searchTraces: the span fields test the span, the other
-         *     fields its trace.
+         * @description Finds spans by a keyword query on their name, status message and span id, best
+         *     match first. The query matches as a part of one of them, or when every one of its
+         *     words is in them, without case. On the default SQLite store a word also matches
+         *     without accents, but not by its stem; on a Postgres store it matches by its
+         *     English stem, in the name and status message only. The snippet shows each matched
+         *     word between « and ». A span that matched only a part of a word has no snippet on
+         *     SQLite, and one without marks on Postgres.
+         *
+         *     The filters test the span, except those on a field that only a trace has, such as
+         *     user_id, and those with the prefix trace_, such as trace_status: they test the
+         *     span's trace.
          *
          */
         post: operations["searchSpans"];
@@ -2025,11 +2042,45 @@ export interface components {
             field: "status" | "name" | "user_id" | "session_id" | "environment" | "release" | "tags" | "start_time" | "duration_ms" | "total_cost" | "tokens_in" | "tokens_out" | "error_count" | "kind" | "model" | "provider" | "engine_run_id" | "engine_parent_run_id" | "engine_root_run_id" | "engine_instance_key" | "engine_definition_name" | "engine_definition_version" | "engine_run_status" | "engine_child_key" | "engine_child_depth" | "engine_projection_state";
             /** @enum {string} */
             op: "eq" | "ne" | "in" | "gte" | "lte" | "contains" | "exists";
-            /** @description A string or a number; a list of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive. */
+            /** @description A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive. */
+            value?: unknown;
+        };
+        /** @description One condition: field op value. The ops a field takes depend on its type:
+         *     text fields (name, user_id, environment, release, model, provider,
+         *     engine_instance_key, engine_definition_name, engine_definition_version,
+         *     engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+         *     exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+         *     take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+         *     engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+         *     total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+         *     gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+         *     field with the prefix trace_ takes the ops of the field without it. ne also keeps
+         *     rows where the field has no value. A filter on an engine field keeps engine runs
+         *     only.
+         *      */
+        SpanSearchFilter: {
+            /**
+             * @description status, name, start_time, duration_ms, total_cost, tokens_in, tokens_out,
+             *     kind, model and provider test the span. trace_status, trace_name,
+             *     trace_start_time, trace_duration_ms, trace_total_cost, trace_tokens_in and
+             *     trace_tokens_out test the span's trace, and so do user_id, session_id,
+             *     environment, release, tags, error_count and the engine fields, which a span
+             *     does not have. status and trace_status are running, completed or failed. kind
+             *     is the span kind: llm, tool, chain, agent, retrieval, embedding, generation,
+             *     evaluator, guardrail or custom. session_id is the session's id (a UUID), not
+             *     its external id. duration_ms and trace_duration_ms have no value before the
+             *     end of the span or trace.
+             *
+             * @enum {string}
+             */
+            field: "status" | "name" | "user_id" | "session_id" | "environment" | "release" | "tags" | "start_time" | "duration_ms" | "total_cost" | "tokens_in" | "tokens_out" | "error_count" | "kind" | "model" | "provider" | "engine_run_id" | "engine_parent_run_id" | "engine_root_run_id" | "engine_instance_key" | "engine_definition_name" | "engine_definition_version" | "engine_run_status" | "engine_child_key" | "engine_child_depth" | "engine_projection_state" | "trace_status" | "trace_name" | "trace_start_time" | "trace_duration_ms" | "trace_total_cost" | "trace_tokens_in" | "trace_tokens_out";
+            /** @enum {string} */
+            op: "eq" | "ne" | "in" | "gte" | "lte" | "contains" | "exists";
+            /** @description A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive. */
             value?: unknown;
         };
         TraceSearchRequest: {
-            /** @description Keywords; a trace matches when it or one of its spans has every word */
+            /** @description Keywords or a part of a name, message or id; no NUL character */
             query?: string;
             filters?: components["schemas"]["SearchFilter"][];
             /** @default 20 */
@@ -2071,9 +2122,9 @@ export interface components {
             next_cursor?: string;
         };
         SpanSearchRequest: {
-            /** @description Keywords; a span matches when its name, status message and span id hold every word */
+            /** @description Keywords or a part of a name, status message or span id; no NUL character */
             query: string;
-            filters?: components["schemas"]["SearchFilter"][];
+            filters?: components["schemas"]["SpanSearchFilter"][];
             /** @default 20 */
             limit: number;
             /** @description The next_cursor of the previous page */
@@ -5559,7 +5610,7 @@ export interface operations {
                 offset?: number;
                 /** @description Filter by session id (the id field of a session). */
                 session_id?: string;
-                /** @description Full-text search query (searches trace name and user_id) */
+                /** @description Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character. */
                 q?: string;
                 /** @description Sort traces by started time. Ignored when q is present. */
                 sort_by?: "started_at";
@@ -5660,7 +5711,7 @@ export interface operations {
                     "application/json": components["schemas"]["TraceSearchResponse"];
                 };
             };
-            /** @description A filter names an unknown field, an op that its field does not take, or a value of the wrong type (code invalid_filter); or the cursor is not valid (code invalid_cursor) */
+            /** @description The query is too long or has a NUL character (code invalid_request); a filter names an unknown field, an op that its field does not take, or a value of the wrong type, or there are too many filters or values (code invalid_filter); or the cursor is not valid (code invalid_cursor) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5705,7 +5756,7 @@ export interface operations {
                     "application/json": components["schemas"]["SpanSearchResponse"];
                 };
             };
-            /** @description The query is blank (code invalid_request); a filter is not valid (code invalid_filter); or the cursor is not valid (code invalid_cursor) */
+            /** @description The query is blank, is too long or has a NUL character (code invalid_request); a filter is not valid (code invalid_filter); or the cursor is not valid (code invalid_cursor) */
             400: {
                 headers: {
                     [name: string]: unknown;

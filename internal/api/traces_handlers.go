@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/continua-ai/continua/internal/store"
@@ -43,12 +45,7 @@ func (s *Server) ListTraces(w http.ResponseWriter, r *http.Request, params ListT
 	case traceNeedsDynamicQuery(&filter):
 		result, err := s.store.ListTracesFiltered(r.Context(), filter)
 		if err != nil {
-			var filterErr *store.TraceFilterValidationError
-			if errors.As(err, &filterErr) {
-				writeError(w, http.StatusBadRequest, "invalid_request", filterErr.Error())
-				return
-			}
-			writeError(w, http.StatusInternalServerError, "internal_error", "Failed to search traces")
+			writeSearchError(w, err, "Failed to search traces")
 			return
 		}
 		traces = result.Traces
@@ -106,29 +103,47 @@ func (s *Server) SearchTraces(w http.ResponseWriter, r *http.Request, _ SearchTr
 	if !decodeJSONRequest(w, r, &req) {
 		return
 	}
-	offset, ok := searchCursorOffset(w, req.Cursor)
-	if !ok {
+	limit := normalizeLimit(req.Limit, defaultSearchLimit, maxSearchLimit)
+	// One trace past the page tells whether another page follows.
+	filter := store.TraceFilter{
+		Scope:   scope,
+		Query:   strings.TrimSpace(deref(req.Query)),
+		Filters: storeFilters(req.Filters),
+		ByRank:  true,
+		Limit:   limit + 1,
+	}
+	// Without a query the order does not change, so the next page starts after the last
+	// trace of this one, also when new traces arrive between the two requests. A rank
+	// changes with each new trace, so with a query a page starts at an offset.
+	var err error
+	if filter.Query == "" {
+		filter.After, err = parsePositionCursor(req.Cursor)
+	} else {
+		filter.Offset, err = parseOffsetCursor(req.Cursor)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_cursor", err.Error())
 		return
 	}
 
-	result, err := s.store.ListTracesFiltered(r.Context(), store.TraceFilter{
-		Scope:   scope,
-		Query:   deref(req.Query),
-		Filters: storeFilters(req.Filters),
-		Limit:   normalizeLimit(req.Limit, defaultSearchLimit, maxSearchLimit),
-		Offset:  offset,
-	})
+	result, err := s.store.ListTracesFiltered(r.Context(), filter)
 	if err != nil {
 		writeSearchError(w, err, "Failed to search traces")
 		return
 	}
 
-	resp := TraceSearchResponse{Traces: make([]TraceSearchHit, len(result.Traces)), Total: int(result.Total)}
+	resp := TraceSearchResponse{Total: int(result.Total)}
+	if len(result.Traces) > int(limit) {
+		result.Traces = result.Traces[:limit]
+		if filter.Query == "" {
+			resp.NextCursor = positionCursor(&result.Traces[limit-1])
+		} else {
+			resp.NextCursor = offsetCursor(filter.Offset + limit)
+		}
+	}
+	resp.Traces = make([]TraceSearchHit, len(result.Traces))
 	for i := range result.Traces {
 		resp.Traces[i] = traceSearchHitToAPI(&result.Traces[i])
-	}
-	if next := offset + int32(len(result.Traces)); int64(next) < result.Total {
-		resp.NextCursor = encodeSearchCursor(next)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -149,8 +164,9 @@ func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpa
 		writeError(w, http.StatusBadRequest, "invalid_request", "query is required")
 		return
 	}
-	offset, ok := searchCursorOffset(w, req.Cursor)
-	if !ok {
+	offset, err := parseOffsetCursor(req.Cursor)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_cursor", err.Error())
 		return
 	}
 
@@ -171,7 +187,7 @@ func (s *Server) SearchSpans(w http.ResponseWriter, r *http.Request, _ SearchSpa
 	var resp SpanSearchResponse
 	if len(matches) > int(limit) {
 		matches = matches[:limit]
-		resp.NextCursor = encodeSearchCursor(offset + limit)
+		resp.NextCursor = offsetCursor(offset + limit)
 	}
 	resp.Spans = make([]SpanSearchHit, len(matches))
 	for i := range matches {
@@ -189,39 +205,74 @@ func storeFilters(filters *[]SearchFilter) []store.Filter {
 	return converted
 }
 
-// writeSearchError answers a filter the store rejected with 400, and any other error
+// writeSearchError answers a search that the store rejected with 400, and any other error
 // with 500.
 func writeSearchError(w http.ResponseWriter, err error, message string) {
 	var filterErr *store.FilterError
-	if errors.As(err, &filterErr) {
+	var traceFilterErr *store.TraceFilterValidationError
+	switch {
+	case errors.As(err, &filterErr):
 		writeError(w, http.StatusBadRequest, "invalid_filter", filterErr.Error())
-		return
+	case errors.As(err, &traceFilterErr), errors.Is(err, store.ErrInvalidQuery):
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "internal_error", message)
 	}
-	writeError(w, http.StatusInternalServerError, "internal_error", message)
 }
 
-// encodeSearchCursor returns the cursor of the search page that starts at offset. A
-// client treats it as opaque, so the encoding can change.
-func encodeSearchCursor(offset int32) *string {
-	cursor := base64.RawURLEncoding.EncodeToString([]byte(strconv.Itoa(int(offset))))
+// A search cursor is base64url text, opaque to a client: the offset of the next page, or
+// the start in microseconds and the id of the last trace of the page.
+
+var errInvalidSearchCursor = errors.New("invalid cursor")
+
+func offsetCursor(offset int32) *string {
+	return encodeSearchCursor(strconv.Itoa(int(offset)))
+}
+
+func positionCursor(last *store.TraceRead) *string {
+	return encodeSearchCursor(strconv.FormatInt(traceStartedAt(last).UnixMicro(), 10) + "/" + last.ID.String())
+}
+
+func encodeSearchCursor(text string) *string {
+	cursor := base64.RawURLEncoding.EncodeToString([]byte(text))
 	return &cursor
 }
 
-// searchCursorOffset returns the offset of the page that cursor names: 0 for no cursor.
-// It answers 400 for a cursor that encodeSearchCursor did not write.
-func searchCursorOffset(w http.ResponseWriter, cursor *string) (int32, bool) {
-	if cursor == nil || *cursor == "" {
-		return 0, true
+// parseOffsetCursor returns the offset of an offsetCursor: 0 for no cursor.
+func parseOffsetCursor(cursor *string) (int32, error) {
+	if deref(cursor) == "" {
+		return 0, nil
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(*cursor)
-	if err == nil {
-		offset, err := strconv.ParseInt(string(raw), 10, 32)
-		if err == nil && offset >= 0 {
-			return int32(offset), true
-		}
+	text, err := base64.RawURLEncoding.DecodeString(*cursor)
+	if err != nil {
+		return 0, errInvalidSearchCursor
 	}
-	writeError(w, http.StatusBadRequest, "invalid_cursor", "Invalid cursor")
-	return 0, false
+	offset, err := strconv.ParseUint(string(text), 10, 31)
+	if err != nil {
+		return 0, errInvalidSearchCursor
+	}
+	return int32(offset), nil
+}
+
+// parsePositionCursor returns the trace of a positionCursor: nil for no cursor.
+func parsePositionCursor(cursor *string) (*store.TracePosition, error) {
+	if deref(cursor) == "" {
+		return nil, nil
+	}
+	text, err := base64.RawURLEncoding.DecodeString(*cursor)
+	if err != nil {
+		return nil, errInvalidSearchCursor
+	}
+	start, id, _ := strings.Cut(string(text), "/")
+	micros, err := strconv.ParseInt(start, 10, 64)
+	if err != nil {
+		return nil, errInvalidSearchCursor
+	}
+	traceID, err := uuid.Parse(id)
+	if err != nil {
+		return nil, errInvalidSearchCursor
+	}
+	return &store.TracePosition{StartedAt: time.UnixMicro(micros), ID: traceID}, nil
 }
 
 // GetTrace returns a trace by ID.

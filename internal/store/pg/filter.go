@@ -7,9 +7,9 @@ import (
 	"github.com/continua-ai/continua/internal/store"
 )
 
-// filterColumns maps each filter field to its column expression over the trace t and
-// the span s, as internal/store/sqlite does.
-var filterColumns = map[store.FilterField]string{
+// traceFilterColumns maps each filter field of a trace to its column expression over
+// the trace t, as internal/store/sqlite does.
+var traceFilterColumns = map[store.FilterField]string{
 	store.FieldStatus: `CASE WHEN t.status IN ('completed', 'ok') THEN 'completed'
 		WHEN t.status IN ('failed', 'error', 'cancelled') THEN 'failed' ELSE 'running' END`,
 	store.FieldName:        "t.name",
@@ -24,10 +24,6 @@ var filterColumns = map[store.FilterField]string{
 	store.FieldTokensIn:    "t.total_tokens_in",
 	store.FieldTokensOut:   "t.total_tokens_out",
 	store.FieldErrorCount:  "t.error_count",
-	store.FieldKind: `CASE WHEN s.type IN ('llm', 'tool', 'chain', 'agent', 'retrieval', 'embedding', 'generation',
-		'evaluator', 'guardrail') THEN s.type ELSE 'custom' END`,
-	store.FieldModel:    "s.model",
-	store.FieldProvider: "s.provider",
 
 	store.FieldEngineRunID:             "t.engine_run_id",
 	store.FieldEngineParentRunID:       "t.engine_parent_run_id",
@@ -41,6 +37,23 @@ var filterColumns = map[store.FilterField]string{
 	store.FieldEngineProjectionState:   "t.engine_projection_state",
 }
 
+// spanFilterColumns maps each filter field of a span to its column expression over the
+// span s.
+var spanFilterColumns = map[store.FilterField]string{
+	store.FieldStatus: `CASE WHEN s.status = 'completed' THEN 'completed'
+		WHEN s.status IN ('failed', 'error') THEN 'failed' ELSE 'running' END`,
+	store.FieldName:       "s.name",
+	store.FieldStartTime:  "s.start_time",
+	store.FieldDurationMs: "s.duration_ms",
+	store.FieldTotalCost:  "s.total_cost",
+	store.FieldTokensIn:   "s.prompt_tokens",
+	store.FieldTokensOut:  "s.completion_tokens",
+	store.FieldKind: `CASE WHEN s.type IN ('llm', 'tool', 'chain', 'agent', 'retrieval', 'embedding', 'generation',
+		'evaluator', 'guardrail') THEN s.type ELSE 'custom' END`,
+	store.FieldModel:    "s.model",
+	store.FieldProvider: "s.provider",
+}
+
 // conditionsSQL returns the SQL of the trace conditions and of the span conditions in
 // conditions, each list to AND. It appends each value to args as a positional argument.
 func conditionsSQL(conditions []store.Condition, args *[]any) (onTrace, onSpan []string) {
@@ -51,7 +64,7 @@ func conditionsSQL(conditions []store.Condition, args *[]any) (onTrace, onSpan [
 	engineOnly := false
 	for i := range conditions {
 		c := &conditions[i]
-		if c.OnSpan() {
+		if c.OnSpan {
 			onSpan = append(onSpan, conditionSQL(c, bind))
 			continue
 		}
@@ -65,7 +78,10 @@ func conditionsSQL(conditions []store.Condition, args *[]any) (onTrace, onSpan [
 }
 
 func conditionSQL(c *store.Condition, bind func(value any) string) string {
-	column := filterColumns[c.Field]
+	column := traceFilterColumns[c.Field]
+	if c.OnSpan {
+		column = spanFilterColumns[c.Field]
+	}
 	switch c.Op {
 	case store.OpExists:
 		if c.Set {

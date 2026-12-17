@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,7 +13,7 @@ import (
 // TraceFilter defines filter options for trace search.
 type TraceFilter struct {
 	Scope                   Scope      // Resolved read scope: the one project the request reads
-	Query                   string     // Full-text search query
+	Query                   string     // Full-text search query, at most MaxSearchText characters
 	Filters                 []Filter   // Typed filters; the trace must pass every one
 	Status                  string     // running, completed, failed
 	StartTimeFrom           *time.Time // Filter traces starting at or after this time
@@ -35,6 +36,14 @@ type TraceFilter struct {
 	SortDir                 SortDirection
 	Limit                   int32
 	Offset                  int32
+
+	// ByRank orders the traces that match the Query equally well (see
+	// sqlite.ListTracesFiltered) by rank rather than newest first. The Postgres store
+	// always orders them by rank.
+	ByRank bool
+	// After keeps the traces that follow it when the order is newest first, which needs
+	// no Query and no SortDir. TraceSearchResult.Total counts the others too.
+	After *TracePosition
 }
 
 // TraceSearchResult contains the results of a trace search.
@@ -53,6 +62,16 @@ func CanBePartOfID(query string) bool {
 	return len(query) >= 8 && len(query) <= 36 && strings.Trim(query, "0123456789abcdefABCDEF-") == ""
 }
 
+// TracePosition is the place of a trace in the newest-first order.
+type TracePosition struct {
+	// StartedAt is the trace's start, or the time the server received it.
+	StartedAt time.Time
+	ID        uuid.UUID
+}
+
+// ErrInvalidQuery reports a search query that is too long or has a NUL character.
+var ErrInvalidQuery = errors.New("invalid query")
+
 type TraceFilterValidationError struct {
 	Field string
 	Value string
@@ -62,27 +81,40 @@ func (e *TraceFilterValidationError) Error() string {
 	return fmt.Sprintf("invalid %s %q", e.Field, e.Value)
 }
 
-// Validate returns a *TraceFilterValidationError when the filter names an engine run
-// status or projection state that does not exist. It does not check Filters:
-// ValidateFilters does.
-func (f *TraceFilter) Validate() error {
+// Validate returns the conditions of f.Filters. It fails with ErrInvalidQuery, with a
+// *FilterError as ValidateTraceFilters does, and with a *TraceFilterValidationError when
+// the filter names an engine run status or projection state that does not exist.
+func (f *TraceFilter) Validate() ([]Condition, error) {
 	if f.EngineRunStatus != "" && !slices.Contains(engineRunStatuses, strings.ToLower(strings.TrimSpace(f.EngineRunStatus))) {
-		return &TraceFilterValidationError{Field: "engine_run_status", Value: f.EngineRunStatus}
+		return nil, &TraceFilterValidationError{Field: "engine_run_status", Value: f.EngineRunStatus}
 	}
 	if f.EngineProjectionState != "" && !slices.Contains(engineProjectionStates, strings.TrimSpace(f.EngineProjectionState)) {
-		return &TraceFilterValidationError{Field: "engine_projection_state", Value: f.EngineProjectionState}
+		return nil, &TraceFilterValidationError{Field: "engine_projection_state", Value: f.EngineProjectionState}
 	}
-	return nil
+	if err := checkSearchText(f.Query); err != nil {
+		return nil, fmt.Errorf("%w: it %w", ErrInvalidQuery, err)
+	}
+	return ValidateTraceFilters(f.Filters)
 }
 
 // SpanSearch is a keyword search over spans: their names, status messages and span ids.
 type SpanSearch struct {
 	Scope Scope
-	// Query is the keyword query. A blank query finds no span.
+	// Query is the keyword query, at most MaxSearchText characters. A blank query finds
+	// no span.
 	Query   string
 	Filters []Filter // the span and its trace must pass every one
 	Limit   int32
 	Offset  int32
+}
+
+// Validate returns the conditions of s.Filters. It fails with ErrInvalidQuery, and with
+// a *FilterError as ValidateSpanFilters does.
+func (s *SpanSearch) Validate() ([]Condition, error) {
+	if err := checkSearchText(s.Query); err != nil {
+		return nil, fmt.Errorf("%w: it %w", ErrInvalidQuery, err)
+	}
+	return ValidateSpanFilters(s.Filters)
 }
 
 // SpanMatch is a span that a SpanSearch found.

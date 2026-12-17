@@ -62,12 +62,6 @@ func TestStores_DocumentedDifferences(t *testing.T) {
 		}
 	})
 
-	t.Run("span search matches a substring of a name on Postgres only", func(t *testing.T) {
-		matches, err := s.SearchSpans(ctx, store.SpanSearch{Scope: scope, Query: "o", Limit: 10})
-		require.NoError(t, err)
-		assert.Len(t, matches, byStore(onPostgres, 1, 0))
-	})
-
 	t.Run("JSON reads back as Postgres jsonb reformats it", func(t *testing.T) {
 		payload, err := s.GetSpanPayload(ctx, scope, trace.ID, span.ID)
 		require.NoError(t, err)

@@ -2050,7 +2050,7 @@ type SearchFilter struct {
 	Field SearchFilterField `json:"field"`
 	Op    SearchFilterOp    `json:"op"`
 
-	// Value A string or a number; a list of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.
+	// Value A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive.
 	Value interface{} `json:"value,omitempty"`
 }
 
@@ -2270,6 +2270,20 @@ type SpanPayload struct {
 	Output interface{} `json:"output,omitempty"`
 }
 
+// SpanSearchFilter One condition: field op value. The ops a field takes depend on its type:
+// text fields (name, user_id, environment, release, model, provider,
+// engine_instance_key, engine_definition_name, engine_definition_version,
+// engine_child_key) take eq, ne, in, contains (a case-insensitive substring) and
+// exists; enum fields (status, kind, engine_run_status, engine_projection_state)
+// take eq, ne and in; id fields (session_id, engine_run_id, engine_parent_run_id,
+// engine_root_run_id) take eq, ne, in and exists; number fields (duration_ms,
+// total_cost, tokens_in, tokens_out, error_count, engine_child_depth) take eq, ne,
+// gte and lte; start_time takes gte and lte; tags takes contains (has the tag). A
+// field with the prefix trace_ takes the ops of the field without it. ne also keeps
+// rows where the field has no value. A filter on an engine field keeps engine runs
+// only.
+type SpanSearchFilter = SearchFilter
+
 // SpanSearchHit defines model for SpanSearchHit.
 type SpanSearchHit struct {
 	ErrorMessage *string            `json:"error_message,omitempty"`
@@ -2299,11 +2313,11 @@ type SpanSearchHitStatus string
 // SpanSearchRequest defines model for SpanSearchRequest.
 type SpanSearchRequest struct {
 	// Cursor The next_cursor of the previous page
-	Cursor  *string         `json:"cursor,omitempty"`
-	Filters *[]SearchFilter `json:"filters,omitempty"`
-	Limit   *int            `json:"limit,omitempty"`
+	Cursor  *string             `json:"cursor,omitempty"`
+	Filters *[]SpanSearchFilter `json:"filters,omitempty"`
+	Limit   *int                `json:"limit,omitempty"`
 
-	// Query Keywords; a span matches when its name, status message and span id hold every word
+	// Query Keywords or a part of a name, status message or span id; no NUL character
 	Query string `json:"query"`
 }
 
@@ -2497,7 +2511,7 @@ type TraceSearchRequest struct {
 	Filters *[]SearchFilter `json:"filters,omitempty"`
 	Limit   *int            `json:"limit,omitempty"`
 
-	// Query Keywords; a trace matches when it or one of its spans has every word
+	// Query Keywords or a part of a name, message or id; no NUL character
 	Query *string `json:"query,omitempty"`
 }
 
@@ -2721,7 +2735,7 @@ type ListTracesParams struct {
 	// SessionId Filter by session id (the id field of a session).
 	SessionId *openapi_types.UUID `form:"session_id,omitempty" json:"session_id,omitempty"`
 
-	// Q Full-text search query (searches trace name and user_id)
+	// Q Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. No NUL character.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
 	// SortBy Sort traces by started time. Ignored when q is present.
